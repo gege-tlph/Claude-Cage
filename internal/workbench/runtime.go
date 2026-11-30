@@ -419,6 +419,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err := s.requireStorageReady(); err != nil {
 		return err
 	}
+	if _, err := cage.GetStorageLocation(s.profile); errors.Is(err, cage.ErrStorageMissing) {
+		return usererror.Fail("启动环境", "原因是环境存储目录已不存在", "选择一个本地文件夹作为新的环境存储", err, usererror.ToolSettingsProject)
+	}
 	if err := s.requireCurrentLinuxTransferMount(); err != nil {
 		return err
 	}

@@ -85,6 +85,7 @@ function Initialization({ initial, onComplete }) {
   const { account, refresh } = useAccount();
   const navigation = useSSHNavigation();
   const [step, setStep] = useState(initial.started || account?.guest_system ? "install" : "system");
+  const storageRedirected = useRef(false);
   const [status, setStatus] = useState(null);
   const [proxy, setProxy] = useState(null);
   // Only after 从 Ferry 配置 (user, 2026-11-29): the chain the Ferry setup
@@ -147,6 +148,11 @@ function Initialization({ initial, onComplete }) {
   useTrayState(setupState({ disconnected: Boolean(connectionError), busy }));
   const confirm = options => new Promise(resolve => setDialog({ ...options, resolve }));
   const settleDialog = value => { dialog?.resolve(value); setDialog(null); };
+  useEffect(() => {
+    if (storageRedirected.current || !storage?.location?.missing) return;
+    storageRedirected.current = true;
+    setStep("system");
+  }, [storage]);
 
   useEffect(() => {
     alive.current = true;

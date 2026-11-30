@@ -163,6 +163,12 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if code != http.StatusOK || !gone.Missing || gone.Directory != moved.Directory || gone.HasEnvironment || !strings.Contains(gone.Error, "已不存在") {
 		t.Fatal("deleted storage hid the location from settings", code, raw)
 	}
+	status := request(s, "GET", "/api/status", s.origin, "", true)
+	// As JSON: Windows paths have their backslashes escaped.
+	directory, _ := json.Marshal(moved.Directory)
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"storage_missing":true`) || !strings.Contains(status.Body.String(), string(directory)) {
+		t.Fatal("status hid the deleted environment folder", status.Code, status.Body.String())
+	}
 	next := filepath.Join(t.TempDir(), "New CageData")
 	if job := write(map[string]any{"directory": next, "previous": gone.Directory, "migrate": false}); job.Error == "" {
 		t.Fatal("a request unaware of the deleted directory was accepted")

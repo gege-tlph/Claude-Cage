@@ -54,6 +54,7 @@ import { TerminalMenu } from "./terminal-menu";
 import { TitleBar } from "./window-controls";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
+import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import { desktopLabel, desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled } from "./account-desktop-state.mjs";
@@ -2379,6 +2380,10 @@ function App() {
                     <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装环境")}</h1>
                     <SetupProgress job={status.job}
                       onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
+                  </> : status.storage_missing ? <>
+                    <h1>{tr("环境目录已不存在")}</h1>
+                    <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
+                    <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
                   <h1>
                     {busy

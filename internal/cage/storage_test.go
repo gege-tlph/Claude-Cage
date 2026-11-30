@@ -313,3 +313,44 @@ func TestStorageDeletedAndRecreatedEmptyIsMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestDeletedStorageLinkWithoutRecordCanBeReplaced(t *testing.T) {
+	profile, root := newStorageFixture(t)
+	external := filepath.Join(root, "CageData")
+	target := filepath.Join(external, "state")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkStorage(storageAnchor(profile), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(external); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := GetStorageLocation(profile)
+	if !errors.Is(err, ErrStorageMissing) || !loc.Missing || loc.Directory != external {
+		t.Fatalf("deleted CageData without a storage record: %+v %v", loc, err)
+	}
+	replacement := filepath.Join(root, "NewCageData")
+	moved, err := MoveStorage(context.Background(), profile, replacement, loc, nil)
+	if err != nil || moved.Missing || moved.Directory == external {
+		t.Fatalf("replacement: %+v %v", moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(replacement, "state")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRealAnchorIsNotTreatedAsDeletedStorage(t *testing.T) {
+	profile, root := newStorageFixture(t)
+	external := filepath.Join(root, "CageData")
+	writeStorageFixture(t, filepath.Join(profile, "state", "lima", "instance", "disk"), []byte("local-disk"))
+	writeStorageFixture(t, filepath.Join(profile, locationFile), []byte(`{"directory":"`+filepath.ToSlash(external)+`","id":"0123456789abcdef0123456789abcdef"}`))
+	loc, err := GetStorageLocation(profile)
+	if errors.Is(err, ErrStorageMissing) || loc.Missing {
+		t.Fatalf("local state was offered as a deleted directory: %+v %v", loc, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "重新连接原磁盘") {
+		t.Fatalf("expected the reconnect error, got %+v %v", loc, err)
+	}
+}
