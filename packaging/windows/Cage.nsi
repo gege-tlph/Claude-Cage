@@ -327,6 +327,8 @@ Function PublisherTrusted
   ${EndIf}
 FunctionEnd
 
+!include "CageInstallerDirectory.nsh"
+
 Function SetDefaultInstallDirectory
   ${If} $CageInstallDirectory != ""
     StrCpy $INSTDIR $CageInstallDirectory
@@ -340,12 +342,15 @@ Function SetDefaultInstallDirectory
   ${EndIf}
   System::Call 'kernel32::GetDriveTypeW(w "D:\") i .r0'
   ${If} $0 == 3
-    StrCpy $1 $INSTDIR
-    StrCpy $INSTDIR "D:\Cage"
-    ; Another program's D:\Cage keeps the per-user default.
-    Call ClassifyDestination
-    ${If} $0 == "foreign"
-      StrCpy $INSTDIR $1
+    ; D:\ is preferred only when its root lets us create the stage folder,
+    ; and another program's D:\Cage keeps the per-user default.
+    StrCpy $2 $INSTDIR
+    !insertmacro PreferWritableInstallParent "D:\" "D:\Cage"
+    ${If} $INSTDIR == "D:\Cage"
+      Call ClassifyDestination
+      ${If} $0 == "foreign"
+        StrCpy $INSTDIR $2
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -631,10 +636,14 @@ Section "Cage" Main
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
   ${GetParent} "$INSTDIR" $0
-  CreateDirectory "$0"
-  GetTempFileName $StageDir "$0"
-  Delete "$StageDir"
-  CreateDirectory "$StageDir"
+  !insertmacro InstallPhase "creating_staging_directory"
+  CreateDirectory "$0\"
+  !insertmacro CreateCageStage "$0\" $StageDir
+  ${If} $StageDir == ""
+    StrCpy $HelperExit "cannot_create_staging_directory"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage)"
+  ${EndIf}
 !ifdef UPDATE_ONLY
   ; The patched folder is copied in and checked against this installer's
   ; list before anything moves; it may lie on another drive than $INSTDIR.
@@ -666,9 +675,15 @@ Section "Cage" Main
   SetOutPath "$StageDir"
   ClearErrors
 !else
-  !insertmacro InstallPhase "unpacking_application"
-  SetOutPath "$StageDir"
   ClearErrors
+  SetOutPath "$StageDir"
+  ${If} ${Errors}
+    RMDir "$StageDir"
+    StrCpy $HelperExit "cannot_enter_staging_directory"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage)"
+  ${EndIf}
+  !insertmacro InstallPhase "unpacking_application"
 !ifdef NSIS_WIN32_MAKENSIS
   File /r "${APP_DIR}\*"
 !else
