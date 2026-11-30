@@ -46,7 +46,7 @@ import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
-import { TitleBar } from "./window-controls";
+import { TitleBar, WindowFrameHost } from "./window-controls";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { ProjectRecovery } from "./project-recovery";
@@ -2791,5 +2791,5 @@ function App() {
   );
 }
 export default function Workbench() {
-  return <AccountProvider><AppearanceProvider><AccountGate><InitializationGate><App /></InitializationGate></AccountGate></AppearanceProvider></AccountProvider>;
+  return <AccountProvider><AppearanceProvider><WindowFrameHost /><AccountGate><InitializationGate><App /></InitializationGate></AccountGate></AppearanceProvider></AccountProvider>;
 }

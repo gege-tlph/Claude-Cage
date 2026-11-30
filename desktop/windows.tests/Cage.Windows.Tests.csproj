@@ -29,6 +29,7 @@
     <Compile Include="../windows/SharedClipboard.cs" Link="SharedClipboard.cs" />
     <Compile Include="../windows/TrayMenu.cs" Link="TrayMenu.cs" />
     <Compile Include="../windows/WindowChrome.cs" Link="WindowChrome.cs" />
+    <Compile Include="../windows/WindowFrame.cs" Link="WindowFrame.cs" />
     <Compile Include="../windows/InterfaceLanguage.cs" Link="InterfaceLanguage.cs" />
     <Compile Include="../windows/UpdateWindow.cs" Link="UpdateWindow.cs" />
     <Compile Include="../windows/UpdateWait.cs" Link="UpdateWait.cs" />
@@ -37,6 +38,7 @@
   <ItemGroup Condition="'$(WindowsNativeInputTests)' != 'true'">
     <Compile Remove="NativeInputTests.cs" />
     <Compile Remove="TrayMenuTests.cs" />
+    <Compile Remove="WindowFrameTests.cs" />
     <Compile Remove="UpdateWaitTests.cs" />
   </ItemGroup>
 </Project>

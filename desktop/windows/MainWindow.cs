@@ -51,6 +51,12 @@ internal sealed class MainWindow : Form
     // The tray balloon reports clicks without saying which balloon was clicked.
     // Once two targets are outstanding, a click only brings Cage forward.
     private bool pendingNotificationAmbiguous;
+    // Windows 11: no system title bar (WindowFrame.cs). Null keeps the system one.
+    private readonly WindowFrameOverlay? frame = WindowFrame.Supported() ? new WindowFrameOverlay() : null;
+    // The workbench page has its title bar row on screen; the colours under the window buttons.
+    private bool pageTitleBar, fullScreenElement;
+    private Color? pageSurface, pageInk;
+    private bool? publishedMaximized;
 
     public MainWindow()
     {
@@ -72,6 +78,19 @@ internal sealed class MainWindow : Form
         status.Controls.AddRange([message, retry, existing, complete]);
         Controls.Add(web); Controls.Add(status);
         Controls.Add(nativeInput);
+        status.VisibleChanged += (_, _) => ArrangeFrame();
+        WatchWeb();
+        if (frame != null)
+        {
+            Controls.Add(frame); frame.BringToFront();
+            frame.ButtonClicked += FrameCommand;
+            // Windows 11 shows snap layouts over maximize instead of a tooltip.
+            frame.LabelButtons(button => button switch {
+                FrameButton.Minimize => InterfaceLanguage.Text("最小化"),
+                FrameButton.Close => InterfaceLanguage.Text("关闭"),
+                _ => null,
+            });
+        }
         retry.Click += async (_, _) => {
             if (webFailed || web.CoreWebView2 == null) await Initialize(true); else await Bootstrap();
         };
@@ -117,7 +136,7 @@ internal sealed class MainWindow : Form
             _ = RevealStartupText();
             await Initialize();
         };
-        Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
+        Resize += (_, _) => { PublishVisibility(); ArrangeFrame(); }; VisibleChanged += (_, _) => PublishVisibility();
         FormClosing += (_, e) => {
             SaveWindowPlacement();
             // A pending update being completed keeps running behind the
@@ -177,12 +196,76 @@ internal sealed class MainWindow : Form
         StartPosition = FormStartPosition.Manual;
         Bounds = WindowLayout.Bounds(work, DeviceDpi, saved);
         if (saved?.Maximized == true) WindowState = FormWindowState.Maximized;
+        ArrangeFrame();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
         MinimumSize = WindowLayout.Minimum(Screen.FromHandle(Handle).WorkingArea, e.DeviceDpiNew);
+        ArrangeFrame();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (frame != null)
+        {
+            if (m.Msg == WindowFrame.WM_NCCALCSIZE && m.WParam != IntPtr.Zero) { WindowFrame.CalculateClientArea(ref m); return; }
+            if (m.Msg == WindowFrame.WM_NCHITTEST)
+            {
+                // The overlay answers for itself; this covers the window's
+                // own checks, such as whether a right-click hit the caption.
+                base.WndProc(ref m);
+                if ((int)m.Result == WindowFrame.HTCLIENT && frame.Visible)
+                    m.Result = frame.Geometry.HitTest(PointToClient(WindowFrame.ScreenPoint(m.LParam)), frame.CaptionRow, frame.ButtonsVisible);
+                return;
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    // Each WebView2 this window creates reports when it shows or hides.
+    private void WatchWeb() => web.VisibleChanged += (_, _) => ArrangeFrame();
+
+    // The status panel covers the page; the overlay stays above both.
+    private void ShowStatus() { status.Show(); status.BringToFront(); frame?.BringToFront(); }
+
+    // Lays out the overlay for the window's size, DPI and state. Without a
+    // workbench title bar on screen (startup splash, status panel, a page
+    // that is not the workbench) the overlay is the whole caption row.
+    private void ArrangeFrame()
+    {
+        if (frame == null || !IsHandleCreated || IsDisposed) return;
+        var maximized = WindowState == FormWindowState.Maximized;
+        var captionRow = !(pageTitleBar && web.Visible && !status.Visible);
+        frame.Visible = !fullScreenElement;
+        frame.Arrange(ClientSize.Width, DeviceDpi, maximized, captionRow, buttons: true);
+        var palette = (chrome ?? WindowChrome.SystemDefault()).Palette;
+        frame.SetColors(
+            captionRow ? BackColor : pageSurface ?? palette.MenuBackground,
+            captionRow ? palette.MenuForeground : pageInk ?? palette.MenuForeground);
+        if (publishedMaximized == maximized) return;
+        publishedMaximized = maximized;
+        frame.Release();
+        Script("window.dispatchEvent(new CustomEvent('cage-window-state',{detail:{maximized:" + (maximized ? "true" : "false") + "}}));");
+    }
+
+    private const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_MAXIMIZE = 0xF030, SC_RESTORE = 0xF120, SC_CLOSE = 0xF060;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    // The window buttons do what the system's own do (animations, snapping,
+    // and close hiding to the tray through FormClosing).
+    private void FrameCommand(FrameButton button)
+    {
+        var command = button switch {
+            FrameButton.Minimize => SC_MINIMIZE,
+            FrameButton.Maximize => WindowState == FormWindowState.Maximized ? SC_RESTORE : SC_MAXIMIZE,
+            FrameButton.Close => SC_CLOSE,
+            _ => 0,
+        };
+        if (command != 0) PostMessage(Handle, WM_SYSCOMMAND, command, IntPtr.Zero);
     }
 
     private void SaveWindowPlacement()
@@ -225,6 +308,7 @@ internal sealed class MainWindow : Form
     {
         base.OnHandleCreated(e);
         ApplyWindowChrome();
+        if (frame != null) WindowFrame.RefreshFrame(Handle);
     }
 
     protected override void OnSystemColorsChanged(EventArgs e)
@@ -237,6 +321,7 @@ internal sealed class MainWindow : Form
             message.ForeColor = chrome.Foreground;
         }
         ApplyWindowChrome();
+        ArrangeFrame();
     }
 
     private bool ConfirmStop() => MessageBox.Show(this,
@@ -329,7 +414,7 @@ internal sealed class MainWindow : Form
     {
         _ = Backend.Report(text);
         EndStartup();
-        message.Text = text; status.Show(); status.BringToFront(); retry.Show(); web.Hide();
+        message.Text = text; ShowStatus(); retry.Show(); web.Hide();
     }
 
     private void EndStartup()
@@ -345,7 +430,7 @@ internal sealed class MainWindow : Form
     {
         try { await Task.Delay(TimeSpan.FromSeconds(4), lifetime.Token); }
         catch (OperationCanceledException) { return; }
-        if (starting && !web.Visible) { status.Show(); status.BringToFront(); }
+        if (starting && !web.Visible) ShowStatus();
     }
 
     private async Task Initialize(bool recreate = false, params string[] bootstrapOptions)
@@ -359,11 +444,11 @@ internal sealed class MainWindow : Form
             if (recreate)
             {
                 message.Text = InterfaceLanguage.Text("正在启动工作台…");
-                status.Show(); status.BringToFront();
+                ShowStatus();
                 retry.Hide(); existing.Hide(); complete.Hide();
                 Controls.Remove(web); web.Dispose();
                 web = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
-                Controls.Add(web); status.BringToFront();
+                Controls.Add(web); WatchWeb(); pageTitleBar = false; ShowStatus();
             }
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"));
             await web.EnsureCoreWebView2Async(environment);
@@ -375,6 +460,12 @@ internal sealed class MainWindow : Form
             core.Settings.IsPinchZoomEnabled = false; core.Settings.IsSwipeNavigationEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false; core.Settings.IsGeneralAutofillEnabled = false;
+            // `app-region: drag` in the page's title bar moves the window,
+            // double-click maximizes and right-click opens the system menu.
+            core.Settings.IsNonClientRegionSupportEnabled = frame != null;
+            // A new document has no title bar until it reports one.
+            core.ContentLoading += (_, _) => { pageTitleBar = false; ArrangeFrame(); };
+            core.ContainsFullScreenElementChanged += (_, _) => { fullScreenElement = core.ContainsFullScreenElement; ArrangeFrame(); };
             core.NavigationStarting += (_, e) => {
                 if (splashPending && (e.Uri.StartsWith("data:text/html", StringComparison.Ordinal) || e.Uri == "about:blank"))
                 {
@@ -427,6 +518,7 @@ internal sealed class MainWindow : Form
                 status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true);
             };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(BridgeScript);
+            if (frame != null) await core.AddScriptToExecuteOnDocumentCreatedAsync(FrameScript);
             if (Program.SmokeOutput != null) await core.AddScriptToExecuteOnDocumentCreatedAsync(SmokeDiagnosticsScript);
             webFailed = false;
             if (starting && !recreate)
@@ -566,7 +658,7 @@ internal sealed class MainWindow : Form
         bootstrapping = true;
         completingUpdate = options.Contains("--complete-update");
         message.Text = InterfaceLanguage.Text("正在连接工作台…");
-        if (!starting) { status.Show(); status.BringToFront(); }
+        if (!starting) ShowStatus();
         retry.Hide(); existing.Hide(); complete.Hide();
         try
         {
@@ -579,7 +671,7 @@ internal sealed class MainWindow : Form
             if (data.Text("status") == "upgrade_pending")
             {
                 if (starting) { EndStartup(); web.Hide(); }
-                message.Text = data.Text("message"); status.Show(); status.BringToFront(); existing.Show(); complete.Show(); return;
+                message.Text = data.Text("message"); ShowStatus(); existing.Show(); complete.Show(); return;
             }
             var entry = UpdatePolicy.Entry(data.Text("url")); expectedPort = entry.Port;
             smokePhase = "loading_workbench";
@@ -869,7 +961,28 @@ internal sealed class MainWindow : Form
                         background, foreground, darkVariant,
                         menuBackground, menuForeground, muted, border, hover, selectedColor, danger));
                     ApplyWindowChrome();
+                    ArrangeFrame();
                     web.CoreWebView2.Profile.PreferredColorScheme = mode == "dark" ? CoreWebView2PreferredColorScheme.Dark : mode == "light" ? CoreWebView2PreferredColorScheme.Light : CoreWebView2PreferredColorScheme.Auto;
+                    result = true; break;
+                case "windowControl":
+                    if (frame == null) throw new InvalidDataException("此窗口使用系统标题栏");
+                    switch (request.Text("operation"))
+                    {
+                        // The page's title bar row came or went; surface and
+                        // ink are the colours under the window buttons.
+                        case "titlebar":
+                            pageTitleBar = request.TryGetProperty("present", out var present) && present.ValueKind == JsonValueKind.True;
+                            pageSurface = WindowChrome.TryParseHexColor(request.Text("surface"), out var surfaceColor) ? surfaceColor : null;
+                            pageInk = WindowChrome.TryParseHexColor(request.Text("ink"), out var inkColor) ? inkColor : null;
+                            publishedMaximized = null;
+                            ArrangeFrame();
+                            break;
+                        case "minimize": FrameCommand(FrameButton.Minimize); break;
+                        case "maximize": if (WindowState != FormWindowState.Maximized) FrameCommand(FrameButton.Maximize); break;
+                        case "restore": if (WindowState == FormWindowState.Maximized) FrameCommand(FrameButton.Maximize); break;
+                        case "close": FrameCommand(FrameButton.Close); break;
+                        default: throw new InvalidDataException("未知窗口操作");
+                    }
                     result = true; break;
                 case "accountDevice":
                     if (request.Text("operation") != "status") throw new InvalidDataException("此平台暂不支持快捷登录");
@@ -951,6 +1064,22 @@ internal sealed class MainWindow : Form
             // Primitive/cross-origin rejections are counted without exporting arbitrary values.
             record({ type: 'unhandledrejection', message: frames.length ? scrub(event.reason?.message) : 'Unhandled rejection', stack: frames });
           });
+        })();
+        """;
+
+    // Before the workbench's own scripts run: draw the title bar row, and
+    // leave the window buttons to this window (WindowFrame.cs).
+    private const string FrameScript = """
+        (() => {
+          if (window !== window.top || location.protocol !== 'http:' || location.hostname !== 'localhost') return;
+          const mark = () => {
+            const root = document.documentElement;
+            if (!root) return false;
+            root.dataset.windowFrame = 'custom';
+            root.dataset.windowButtons = 'native';
+            return true;
+          };
+          if (!mark()) document.addEventListener('readystatechange', mark, { once: true });
         })();
         """;
 

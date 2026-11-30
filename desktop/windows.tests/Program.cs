@@ -36,6 +36,11 @@ if (args is ["render-update-window", var renderDirectory])
     UpdateWaitTests.Render(renderDirectory);
     return;
 }
+if (args is ["render-window-frame", var frameDirectory])
+{
+    WindowFrameTests.Render(frameDirectory);
+    return;
+}
 // Manual check: the update window through a whole update, as the helper
 // drives it, for the App installed in target (CLAUDE_CAGE_CONFIG selects the
 // profile whose starts it brings forward).
@@ -52,6 +57,7 @@ if (args is ["--app-updater-only"]) return;
 #if WINDOWS
 NativeInputTests.Run();
 TrayMenuTests.Run();
+WindowFrameTests.Run();
 await UpdateWaitTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
 using (var preview = new System.Drawing.Bitmap(2, 2))

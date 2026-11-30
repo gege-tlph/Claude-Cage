@@ -80,6 +80,19 @@
 }
 .window-controls .window-close svg { shape-rendering: geometricPrecision; margin-right: 6px; }
 @media (prefers-reduced-motion: reduce) { .window-controls button::before { transition: none; } }
+/* The Windows App draws these buttons natively in the same place
+   (desktop/windows/WindowFrame.cs); the row keeps their width. */
+:root[data-window-buttons="native"] .window-controls { visibility: hidden; }
+/* Pages without the workbench row (sign-in, first run): an invisible strip
+   to move the window by; the native buttons sit over its right end. */
+.titlebar-bare {
+  position: fixed;
+  z-index: 70;
+  inset: 0 0 auto 0;
+  height: var(--titlebar-height);
+  app-region: drag;
+}
+:root[data-window-frame="custom"] .account-gate { padding-top: max(24px, var(--titlebar-height)); }
 
 /* One frame: the sidebar's brand row moved up into the title bar, and the
    sidebar loses its edge line so it runs straight into the title bar. */
