@@ -727,7 +727,8 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         return false;
       }
       if (key === "v") {
-        if (!nativeAvailable()) return true;
+        // Native paste events may be absent when the shortcut key is non-Latin.
+        if (!nativeAvailable() && event.key.toLowerCase() === "v") return true;
         event.preventDefault();
         receiveClipboard(readClipboardContent());
         return false;
