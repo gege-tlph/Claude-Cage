@@ -15,8 +15,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,7 +77,10 @@ func clipboardRelay(t *testing.T) (ws *websocket.Conn, guestOut io.Writer, guest
 		defer close(finished)
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		s.streamClipboard(w, r.WithContext(ctx), "", "cage", outR, inW, cancel)
+		// As with the real SSH (stopClipboardGently): ending the connection
+		// closes the helper's stdin, and the helper then exits, ending its output.
+		stop := func() { cancel(); inW.Close(); outW.Close() }
+		s.streamClipboard(w, r.WithContext(ctx), "", "cage", outR, inW, stop)
 	}))
 	s.origin = server.URL
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": {server.URL}})
@@ -233,10 +239,14 @@ func TestClipboardSlotHandoffAcrossDesktopTargets(t *testing.T) {
 	if _, _, _, dup := s.acquireClipboardSlot(t.Context(), ""); dup {
 		t.Fatal("duplicate default clipboard slot should be rejected")
 	}
-	// Switching to an account Desktop supersedes the outgoing default slot.
+	// Switching to an account Desktop supersedes the outgoing default slot,
+	// once the outgoing connection has finished closing.
 	id := strings.Repeat("a", 24)
+	var closed atomic.Bool
 	go func() {
 		<-ctx1.Done()
+		time.Sleep(200 * time.Millisecond)
+		closed.Store(true)
 		release1()
 	}()
 	ctx2, _, release2, ok := s.acquireClipboardSlot(t.Context(), id)
@@ -244,8 +254,56 @@ func TestClipboardSlotHandoffAcrossDesktopTargets(t *testing.T) {
 		t.Fatal("expected account desktop clipboard slot to supersede default slot")
 	}
 	defer release2()
+	if !closed.Load() {
+		t.Fatal("the new connection got the slot before the outgoing one had closed")
+	}
 	if ctx2.Err() != nil {
 		t.Fatalf("new slot context cancelled unexpectedly: %v", ctx2.Err())
+	}
+}
+
+// An ended clipboard connection closes the helper's stdin and lets it
+// finish, so SSH closes its guest connection itself; only a helper that
+// does not exit is killed, after the grace period.
+func TestClipboardStopLetsTheHelperExitBeforeKilling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell as the helper")
+	}
+	start := func(script string) (*exec.Cmd, func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopClipboardGently(cmd, in)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, cancel
+	}
+	marker := filepath.Join(t.TempDir(), "finished")
+	// Like the helper: wait for stdin's EOF, then take a moment to clean up.
+	cmd, cancel := start("cat >/dev/null; sleep 0.3; echo done >" + marker)
+	cancel()
+	_ = cmd.Wait()
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the helper was stopped before it finished on its own: %v", err)
+	}
+	if !cmd.ProcessState.Exited() || cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("the helper did not exit on its own: %v", cmd.ProcessState)
+	}
+
+	// A helper that ignores the EOF still ends, killed after the grace period.
+	cmd, cancel = start("exec sleep 30")
+	began := time.Now()
+	cancel()
+	_ = cmd.Wait()
+	if elapsed := time.Since(began); elapsed < clipboardExitGrace || elapsed > clipboardExitGrace+3*time.Second {
+		t.Fatalf("a helper ignoring EOF ended after %v, want about %v", elapsed, clipboardExitGrace)
+	}
+	if cmd.ProcessState.Exited() {
+		t.Fatalf("a helper ignoring EOF exited on its own: %v", cmd.ProcessState)
 	}
 }
 
