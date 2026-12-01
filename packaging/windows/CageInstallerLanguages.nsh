@@ -38,6 +38,7 @@ LangString CageSetupDetail12 ${LANG_SIMPCHINESE} "安装仍有待恢复的文件
 LangString CageSetupDetail13 ${LANG_SIMPCHINESE} "安装回执未能完成，记录保留在 $TransactionRecord。"
 LangString CageSetupDetail14 ${LANG_SIMPCHINESE} "存在待恢复的安装事务，请先处理 $INSTDIR.cage-installation.json 中记录的目录。"
 LangString CageSetupDetail15 ${LANG_SIMPCHINESE} "部分程序文件正在使用或无法读取，卸载未完成。个人文件已保留，请关闭占用程序后重试。"
+LangString CageSetupPowerShellPolicy ${LANG_SIMPCHINESE} "Windows PowerShell 被 WDAC 或 AppLocker 策略限制为受限语言模式（ConstrainedLanguage），Cage lite 的安装脚本无法运行。请设备管理员调整策略后重试。"
 
 LangString CageDirectoryHelp ${LANG_ENGLISH} "Choose where to install Cage lite."
 LangString CageShortcutsTitle ${LANG_ENGLISH} "Install options"
@@ -74,6 +75,7 @@ LangString CageSetupDetail12 ${LANG_ENGLISH} "The installation still has files t
 LangString CageSetupDetail13 ${LANG_ENGLISH} "The install record couldn't be completed; it's kept in $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_ENGLISH} "An install transaction is pending recovery. First handle the folders recorded in $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_ENGLISH} "Some program files are in use or unreadable; uninstall didn't finish. Personal files are kept. Close the programs using them and try again."
+LangString CageSetupPowerShellPolicy ${LANG_ENGLISH} "A WDAC or AppLocker policy limits Windows PowerShell to ConstrainedLanguage mode, so the Cage lite setup script can't run. Ask your device administrator to change the policy, then try again."
 
 LangString CageInstallerLanguage ${LANG_SIMPCHINESE} "安装语言"
 LangString CageInstallerLanguage ${LANG_ENGLISH} "Installer language"

@@ -368,6 +368,25 @@ internal static class UpdateInstaller
         }
     }
 
+    private static string PowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+
+    // installation-files.ps1, which the installer and recovery both run, needs
+    // .NET calls and Add-Type. A WDAC or AppLocker policy that locks PowerShell
+    // to ConstrainedLanguage stops it before it runs (upstream 0f11df9a, #1266).
+    // Checked before the environment stops.
+    internal static async Task RequireFullLanguagePowerShell(string version, CancellationToken cancellation)
+    {
+        using var process = new Process { StartInfo = Backend.StartInfo(PowerShell, "-NoProfile", "-NonInteractive", "-Command", "$ExecutionContext.SessionState.LanguageMode") };
+        if (!process.Start()) throw new IOException(UpdateFailure("Windows PowerShell 无法启动", $"仍在用 {version}"));
+        using var abort = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
+        var errors = Backend.Drain(process.StandardError, cancellation);
+        var mode = await Backend.ReadLimited(process.StandardOutput, 4096, cancellation);
+        await process.WaitForExitAsync(cancellation);
+        await errors;
+        if (process.ExitCode == 0 && mode.Trim() != "FullLanguage")
+            throw new IOException(UpdateFailure("Windows PowerShell 被 WDAC 或 AppLocker 策略限制为受限语言模式（ConstrainedLanguage）", $"仍在用 {version}", "请设备管理员调整策略后重试更新"));
+    }
+
     // An earlier rollback that moved nothing left its receipt: archive it,
     // as the installer does, before refusing a receipt that still needs one.
     public static async Task HealPendingTransaction(string target)
@@ -390,12 +409,12 @@ internal static class UpdateInstaller
     // A failed update in the three-part wording the interface splits back
     // (ui/src/failure-text.mjs; notes/failure-text-audit-2026-11-28.md U2–U4):
     // 「更新失败，原因是{reason}，{仍在用 / 已恢复 版本}。解决建议：重试更新。」
-    internal static string UpdateFailure(string reason, string state)
+    internal static string UpdateFailure(string reason, string state, string next = "重试更新")
     {
         reason = reason.Trim().TrimEnd('。', '；');
         // A space between Chinese and a Latin word or a number.
         var gap = reason.Length > 0 && char.IsAsciiLetterOrDigit(reason[0]) ? " " : "";
-        return "更新失败，原因是" + gap + reason + (state.Length > 0 ? "，" + state : "") + "。解决建议：重试更新。";
+        return "更新失败，原因是" + gap + reason + (state.Length > 0 ? "，" + state : "") + "。解决建议：" + next + "。";
     }
 
     private static string? InstallerPhase(string diagnostics)
@@ -415,7 +434,7 @@ internal static class UpdateInstaller
     // checks the patched folder instead.
     internal static int? InstallPercent(string? phase) => phase switch
     {
-        null or "initializing" or "acquiring_installation_lock" or "healing_transaction_record" or "recovering_previous_installation" => 2,
+        null or "initializing" or "acquiring_installation_lock" or "checking_powershell_language" or "healing_transaction_record" or "recovering_previous_installation" => 2,
         "checking_destination" => 5,
         "unpacking_application" or "copying_patched_application" => 10,
         "verifying_patched_application" => 30,

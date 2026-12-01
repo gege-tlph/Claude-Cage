@@ -235,6 +235,22 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro RequireFullLanguagePowerShell
+  ; installation-files.ps1 needs .NET calls and Add-Type. A WDAC or AppLocker
+  ; policy that locks PowerShell to ConstrainedLanguage stops it before it runs
+  ; (upstream 0f11df9a, #1266).
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ExecutionContext.SessionState.LanguageMode"'
+  Pop $0
+  Pop $1
+  StrCpy $1 $1 12
+  ${If} $0 == 0
+  ${AndIf} $1 != "FullLanguage"
+    StrCpy $HelperExit "powershell_constrained_language"
+    SetErrorLevel 2
+    Abort "$(CageSetupPowerShellPolicy)"
+  ${EndIf}
+!macroend
+
 Function .onGUIEnd
   ${If} $InstallationMutex != ""
     System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
@@ -633,6 +649,8 @@ FunctionEnd
 Section "Cage" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
+  !insertmacro InstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
   ${If} ${FileExists} "$TransactionRecord"
     ; An in-app update rollback that moved nothing leaves a receipt that would
@@ -1021,6 +1039,8 @@ Section "Uninstall"
   ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
   ; managed compiler reference from the plugin working directory.
   SetOutPath "$TEMP"
+  !insertmacro UninstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
   ; Before its files go: cage.exe removes its own PATH entry.
   !insertmacro UninstallPhase "removing_user_path"
   nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path remove "$INSTDIR\resources"'
