@@ -157,7 +157,7 @@ func (s *Server) startClaudeDesktop() error {
 		return err
 	}
 	s.syncHostToolsConfigNow(s.operationContext())
-	ctx, cancel := context.WithTimeout(s.operationContext(), 55*time.Second)
+	ctx, cancel := context.WithTimeout(s.operationContext(), cage.ClaudeDesktopOpenTimeout)
 	defer cancel()
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "/usr/local/libexec/claude-desktop-start")
 	cmd.Stdin = bytes.NewReader(key)

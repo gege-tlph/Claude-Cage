@@ -1,6 +1,10 @@
 package cage
 
-import _ "embed"
+import (
+	_ "embed"
+	"strconv"
+	"time"
+)
 
 //go:embed claude-desktop-install.sh
 var claudeDesktopInstall string
@@ -19,6 +23,25 @@ var guestOpen string
 
 //go:embed browser-login.mjs
 var browserLogin string
+
+//go:embed desktop-start.sh
+var desktopStart string
+
+// ClaudeDesktopStartTimeout is the unit's TimeoutStartSec: how long Claude
+// Desktop may take from the start of its unit to its first window. It is the
+// only limit on that start; the session and cage-claude-start follow the unit
+// instead of keeping limits of their own (see desktop-start.sh). Issue #1177:
+// on a 2 vCPU WHPX guest under host load, Electron takes one to three minutes.
+const ClaudeDesktopStartTimeout = 180 * time.Second
+
+// claudeDesktopStopTimeout is the unit's TimeoutStopSec. A start that ends
+// unsuccessfully stops the unit, which may take this long in addition.
+const claudeDesktopStopTimeout = 20 * time.Second
+
+// ClaudeDesktopOpenTimeout bounds the host's call to cage-claude-start. It
+// stays above everything that call may wait for in the guest: the whole start,
+// then stopping a start that failed.
+const ClaudeDesktopOpenTimeout = ClaudeDesktopStartTimeout + claudeDesktopStopTimeout + 10*time.Second
 
 //go:embed desktop-finish.sh
 var desktopFinish string
@@ -51,9 +74,11 @@ func ClaudeDesktopInstallScript() string {
 }
 
 // DesktopFileSupportScript installs the session FileChooser portal helper and
-// syncs the shared host transfer workspace for both default and account Desktops.
+// the start helper every desktop session uses, and syncs the shared host
+// transfer workspace. Each way of opening a desktop session runs it first.
 func DesktopFileSupportScript() string {
-	return fileInputScript() + `
+	return fileInputScript() +
+		"sudo install -d -m 0755 /usr/local/lib\nsudo tee /usr/local/lib/desktop-start.sh >/dev/null <<'DESKTOP_START'\n" + desktopStart + "\nDESKTOP_START\n" + `
 sudo install -d -m 0755 /etc/workbench
 sudo python3 - <<'CAGE_DESKTOP_DOWNLOAD_CONFIG'
 import json, os
@@ -110,11 +135,15 @@ ExecStart=/usr/local/libexec/service-log /usr/local/libexec/claude-desktop-sessi
 ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh /run/desktop-session desktop-session.service
 LogNamespace=services
 KillMode=control-group
-TimeoutStartSec=45
-TimeoutStopSec=20
+TimeoutStartSec=` + unitSeconds(ClaudeDesktopStartTimeout) + `
+TimeoutStopSec=` + unitSeconds(claudeDesktopStopTimeout) + `
 DESKTOP_UNIT
   sudo mv -f /etc/systemd/system/.desktop-session.tmp "$unit"
 fi
 sudo systemctl daemon-reload
 `
+}
+
+func unitSeconds(d time.Duration) string {
+	return strconv.Itoa(int(d / time.Second))
 }
