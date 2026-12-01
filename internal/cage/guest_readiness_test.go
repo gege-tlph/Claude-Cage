@@ -16,6 +16,7 @@ import (
 )
 
 func TestGuestReadinessWaitsForAuthenticatedBrowser(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("Python unavailable")
