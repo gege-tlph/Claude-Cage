@@ -188,6 +188,16 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
 		}
+		// The core dials an address only after the name resolved: the address
+		// it was given is what this computer cannot reach (upstream 5f5442ed, #1220).
+		if failure.DomainServer && failure.Cause == "timeout" {
+			reason = fmt.Sprintf("原因是%s的域名已解析，但连接解析到的地址超时", node)
+		} else if failure.DomainServer && failure.Cause == "unreachable" {
+			reason = fmt.Sprintf("原因是%s的域名已解析，但本机网络没有到解析地址的路由", node)
+		}
+		if failure.DomainServer && (failure.Cause == "timeout" || failure.Cause == "unreachable") {
+			next = "在网络与代理的「节点域名解析」里换一个 DoH，或向服务商确认节点地址"
+		}
 		return usererror.Because(reason, next, ErrProxyConnectFailed,
 			usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics).OnRoute()
 	}

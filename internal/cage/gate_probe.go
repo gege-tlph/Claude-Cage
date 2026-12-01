@@ -351,7 +351,10 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 		return failure, false, false
 	}
 	type kind struct{ stage, cause string }
-	counts, hops := map[kind]int{}, map[kind]map[string]bool{}
+	// ips: some record of that kind named its server by address. A domain
+	// server is reported only when every record of the kind names one
+	// (upstream 5f5442ed).
+	counts, hops, ips := map[kind]int{}, map[kind]map[string]bool{}, map[kind]bool{}
 	var most kind
 	onlyTimeouts = true
 	for _, event := range events {
@@ -372,6 +375,7 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 		}
 		counts[k]++
 		hops[k][record.Hop] = true
+		ips[k] = ips[k] || !record.DomainServer
 		if counts[k] > counts[most] {
 			most = k
 		}
@@ -379,7 +383,7 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 	if counts[most] == 0 {
 		return failure, logged, false
 	}
-	failure = managedproxy.DialFailure{Stage: most.stage, Cause: most.cause}
+	failure = managedproxy.DialFailure{Stage: most.stage, Cause: most.cause, DomainServer: !ips[most]}
 	if len(hops[most]) == 1 {
 		for hop := range hops[most] {
 			failure.Hop = hop
