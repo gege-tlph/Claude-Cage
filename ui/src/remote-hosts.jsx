@@ -13,6 +13,7 @@ import {
   Computer,
   LoaderCircle,
   Plus,
+  RefreshCw,
   Server,
   ShieldCheck,
 } from "lucide-react";
@@ -234,8 +235,11 @@ function Environment({ context, refresh, unreachable, children }) {
       ? "本机环境"
       : "选择工作环境";
   const route = () => ({ connection_id: context.connection_id || "" });
+  const hostRead = useRef(0);
   const load = useCallback(async () => {
+    const read = ++hostRead.current;
     const { hosts = [] } = await api("/client/hosts");
+    if (read !== hostRead.current) return;
     setHosts(hosts);
     setSelected((id) =>
       hosts.some((item) => item.id === id) ? id : hosts[0]?.id || "",
@@ -259,6 +263,7 @@ function Environment({ context, refresh, unreachable, children }) {
     load().catch((e) => setError(e.message));
     return () => {
       shellPresent.current = false;
+      ++hostRead.current;
       ++serial.current;
     };
   }, [load]);
@@ -619,6 +624,20 @@ function Environment({ context, refresh, unreachable, children }) {
             <div className="ssh-sidebar-body">
               <div className="ssh-list-heading">
                 <span>{tr("已保存的主机")}</span>
+                <button
+                  className="icon-button"
+                  aria-label={tr("刷新")}
+                  title={tr("刷新")}
+                  disabled={Boolean(busy) || verifying}
+                  onClick={() => act("refresh-hosts", async () => {
+                    // An external edit can change the selected host's address or credentials.
+                    secretForTrust.current = null;
+                    setPassword("");
+                    await load();
+                  })}
+                >
+                  <RefreshCw size={16} className={busy === "refresh-hosts" ? "spin" : undefined} />
+                </button>
                 <button
                   className="icon-button"
                   aria-label={tr("添加远程主机")}
