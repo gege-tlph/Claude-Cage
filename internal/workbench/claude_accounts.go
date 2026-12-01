@@ -471,7 +471,7 @@ func (list claudeAccountList) explicitCodeAccount(id string) (claudeSelection, e
 	if a == nil || a.CodeUnlinked || a.Status != "ready" || !validClaudeID(a.ID) || !validClaudeGuestID(a.guestID()) {
 		return claudeSelection{}, errClaudeNeedsLogin
 	}
-	subject := (claudeGuestSnapshot{LoggedIn: true, Email: a.Email, Organization: a.Organization}).subject()
+	subject := a.subject()
 	if subject == "" {
 		return claudeSelection{}, errClaudeNeedsLogin
 	}
@@ -638,7 +638,7 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 		if a.Source == "default" {
 			joined[a.ID] = a.Enabled
 		}
-		if a.Source == "default" && (defaultSubject == "" || defaultSubject != claudeIdentityHash(a.Email, a.Organization)) {
+		if a.Source == "default" && !a.signedInByDefault(defaultSubject) {
 			a.Enabled = false // local selection view, not the persisted preference
 		}
 	}

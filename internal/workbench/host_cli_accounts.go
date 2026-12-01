@@ -199,25 +199,39 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 	return c.event(hostCLIEvent{Type: "exit"})
 }
 
-func (s *Server) cliDefaultAccount(project string) (claudeSelection, error) {
+func (s *Server) cliDefaultAccount(ctx context.Context, project string) (claudeSelection, error) {
 	id, err := s.cliPinnedAccount()
 	if err != nil {
 		return claudeSelection{}, err
 	}
 	selection, err := s.selectClaudeAccount(id, false, project)
-	if id != "" || !errors.Is(err, errNoClaudeAllocation) {
+	if id != "" || err != nil && !errors.Is(err, errNoClaudeAllocation) {
 		return selection, err
 	}
 	// A single account registered by the desktop is not automatically
-	// enrolled in scheduling. It is still the user's only CLI identity.
+	// enrolled in scheduling. It is still the user's only CLI identity, and
+	// its configuration stays where keepsDefaultConfig places it. Here the
+	// allocation can already have picked it (onlyUsableClaudeAccount), so
+	// the check also runs after a successful one (upstream #1204).
 	list, readErr := s.cliAccountRoster()
 	if readErr != nil {
-		return selection, readErr
+		if err != nil {
+			return selection, readErr
+		}
+		return selection, nil
 	}
 	if len(list.Accounts) == 1 {
 		a := list.Accounts[0]
-		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked {
-			return s.selectClaudeAccount(a.ID, false, project)
+		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked && (err != nil || selection.ID == a.ID) {
+			if a.guestID() != "default" {
+				// An unreadable default directory leaves the account's own one.
+				if reading, _, readErr := s.inspectClaudeDefault(ctx, true); readErr == nil && a.keepsDefaultConfig(reading.subject()) {
+					return claudeSelection{ID: a.ID, GuestID: "default", Subject: a.subject()}, nil
+				}
+			}
+			if err != nil {
+				return s.selectClaudeAccount(a.ID, false, project)
+			}
 		}
 	}
 	return selection, err

@@ -171,7 +171,7 @@ func (s *Server) hostCLIHistoryAccount(ctx context.Context, args []string, proje
 	value, resume := cliOption(args, "--resume", "-r")
 	_, cont := cliOption(args, "--continue", "-c")
 	if !resume && !cont {
-		return s.cliDefaultAccount(project)
+		return s.cliDefaultAccount(ctx, project)
 	}
 	s.claudeAccounts.mu.Lock()
 	list, err := s.loadClaudeAccounts()
@@ -244,14 +244,14 @@ func (s *Server) hostCLIHistoryAccount(ctx context.Context, args []string, proje
 		if strings.HasSuffix(strings.ReplaceAll(pick.Config, "\\", "/"), "/.claude") {
 			// No shell login among the accounts: the conversation is shared,
 			// so the account a new one would use takes it.
-			return s.cliDefaultAccount(project)
+			return s.cliDefaultAccount(ctx, project)
 		}
 		return claudeSelection{}, errors.New("原会话的 Claude 账号不可用，请在工作台检查")
 	}
 	if resume && validCLIUUID(value) && len(list.Accounts) > 1 {
 		return claudeSelection{}, errors.New("未能确认原会话的账号，请使用 cage account run 指定原账号")
 	}
-	return s.cliDefaultAccount(project)
+	return s.cliDefaultAccount(ctx, project)
 }
 
 var errResumeUnverified = errors.New("接回会话失败，原因是无法确认它是否正在运行。解决建议：稍后重试；仍失败时重启环境。")
