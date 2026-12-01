@@ -2380,7 +2380,7 @@ function App() {
                     <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装环境")}</h1>
                     <SetupProgress job={status.job}
                       onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
-                  </> : status.storage_missing ? <>
+                  </> : status.storage_missing && status.local_vm_storage && !isRemoteClient() ? <>
                     <h1>{tr("环境目录已不存在")}</h1>
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
