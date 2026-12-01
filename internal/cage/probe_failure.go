@@ -228,7 +228,7 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 // password or UUID (upstream #1189), or the exit reaches no IPv4 (#1146).
 func probeNotForwarded(cause error) *usererror.Failure {
 	return usererror.Because("原因是节点接受了连接，却没有转发数据",
-		"更新订阅或核对节点的密码和 UUID，或向服务商确认节点有 IPv4 出口", cause,
+		"更新订阅，或核对节点的密码、UUID 和 REALITY 参数（client-fingerprint、public-key、short-id），或向服务商确认节点有 IPv4 出口", cause,
 		usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics).OnRoute()
 }
 
