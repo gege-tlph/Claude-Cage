@@ -56,7 +56,7 @@ import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
-import { desktopLabel, desktopTitle, fallbackDesktopInstance } from "./account-desktop-state.mjs";
+import { desktopLabel, desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled } from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./claude-accounts";
 import { startLoginOnRoute } from "./account-exit.mjs";
@@ -512,7 +512,13 @@ function App() {
   const activeDesktopID = desktopPanes.some(pane => pane.id === activeDesktopPane)
     ? activeDesktopPane : desktopPanes.at(-1)?.id || "default";
   const viewingAccountDesktop = desktopOpen && activeDesktopID !== "default";
-  const audioEnabled = running && !viewingAccountDesktop && !storageRecovery && !status?.environment_update_required && !connectionError;
+  // Guest audio is shared by every Desktop: a numbered one in front keeps it (upstream #1290).
+  const audioEnabled = workbenchAudioEnabled({
+    running,
+    storageRecovery,
+    environmentUpdateRequired: status?.environment_update_required,
+    connectionError,
+  });
   const audio = useAudioOutput(audioEnabled);
   const mic = useAudioInput(audioEnabled);
   useEffect(() => {

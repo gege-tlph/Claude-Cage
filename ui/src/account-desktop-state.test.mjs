@@ -15,6 +15,7 @@ import {
   reconcileAccountDesktopPanes,
   soleDesktopInstance,
   visibleDesktopCount,
+  workbenchAudioEnabled,
 } from "./account-desktop-state.mjs";
 import { setMessages } from "./message-catalog.mjs";
 
@@ -36,6 +37,21 @@ test("catalog refresh keeps the mixed split, but merging accounts never shows th
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA] }), mixed);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], redirects: { default: instanceA.id } }), [instanceA]);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop] }), [defaultDesktop]);
+});
+
+test("shared audio and microphone stay enabled while viewing numbered account desktops (#1290)", () => {
+  const active = {
+    running: true,
+    storageRecovery: false,
+    environmentUpdateRequired: false,
+    connectionError: "",
+  };
+  assert.equal(workbenchAudioEnabled(active), true);
+  assert.equal(workbenchAudioEnabled({ ...active, accountDesktopShown: true }), true);
+  assert.equal(workbenchAudioEnabled({ ...active, running: false }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
 });
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {

@@ -100,6 +100,22 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
   };
 }
 
+// Guest PulseAudio mixes playback and captures microphone input across the
+// whole environment (default Desktop, numbered account Desktops, account
+// browsers, and plugin desktop apps), so viewing an isolated Desktop pane
+// keeps the workbench speaker and microphone bridges active (#1290).
+export function workbenchAudioEnabled({
+  running,
+  storageRecovery,
+  environmentUpdateRequired,
+  connectionError,
+}) {
+  return Boolean(
+    running && !storageRecovery && !environmentUpdateRequired && !connectionError,
+  );
+}
+
+
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {
   const nextRedirect = catalog?.redirects?.default || "";
   if (!nextRedirect || nextRedirect === previousRedirect) return null;
