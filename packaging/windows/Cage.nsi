@@ -247,6 +247,8 @@ FunctionEnd
   ${AndIf} $1 != "FullLanguage"
     StrCpy $HelperExit "powershell_constrained_language"
     SetErrorLevel 2
+    ; The status line shows one line and cuts this text short.
+    MessageBox MB_ICONSTOP "$(CageSetupPowerShellPolicy)" /SD IDOK
     Abort "$(CageSetupPowerShellPolicy)"
   ${EndIf}
 !macroend
