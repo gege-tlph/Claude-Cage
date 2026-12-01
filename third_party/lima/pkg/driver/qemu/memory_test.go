@@ -9,12 +9,32 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
+
+func TestVirtioBalloonDeviceArg(t *testing.T) {
+	if !strings.HasPrefix(virtioBalloonDeviceArg, "virtio-balloon,") {
+		t.Fatalf("unexpected balloon device arg: %q", virtioBalloonDeviceArg)
+	}
+	for _, flag := range []string{"free-page-reporting=on", "deflate-on-oom=on"} {
+		if !strings.Contains(virtioBalloonDeviceArg, flag) {
+			t.Fatalf("balloon device arg %q missing %q", virtioBalloonDeviceArg, flag)
+		}
+	}
+}
+
+// Memory taken at start (driver.PreallocateMemory) stays taken: its balloon
+// reports no free pages to the host.
+func TestPreallocatedBalloonReportsNoFreePages(t *testing.T) {
+	if strings.Contains(preallocatedBalloonDeviceArg, "free-page-reporting") || !strings.Contains(preallocatedBalloonDeviceArg, "deflate-on-oom=on") {
+		t.Fatalf("preallocated balloon device arg: %q", preallocatedBalloonDeviceArg)
+	}
+}
 
 func TestMemoryTargetQMPProtocolAndCancellation(t *testing.T) {
 	for _, stall := range []bool{false, true} {

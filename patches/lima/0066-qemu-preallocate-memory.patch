@@ -1,0 +1,91 @@
+Optionally take all guest memory from the host at start.
+
+With PreallocateMemory set by the embedding application, QEMU gets
+-mem-prealloc and touches every guest page before the guest runs, instead
+of taking host memory as the guest first uses it. Memory taken that way
+stays taken: the balloon then reports no free pages (no
+free-page-reporting), and the embedding application never shrinks it.
+
+(Was 0057 before upstream took that number.)
+
+diff --git a/pkg/driver/memory.go b/pkg/driver/memory.go
+index 4fc8fbb..dbaf099 100644
+--- a/pkg/driver/memory.go
++++ b/pkg/driver/memory.go
+@@ -5,6 +5,11 @@ package driver
+ 
+ import "context"
+ 
++// PreallocateMemory has QEMU take all guest memory from the host at start
++// instead of as the guest first uses it. The embedding application sets it
++// before the VM starts.
++var PreallocateMemory bool
++
+ // MemoryBalloon adjusts guest memory within the configured boot capacity.
+ // Acceptance is asynchronous; callers must observe the guest before reclaiming more.
+ type MemoryBalloon interface {
+diff --git a/pkg/driver/qemu/memory.go b/pkg/driver/qemu/memory.go
+index f4b6087..f870250 100644
+--- a/pkg/driver/qemu/memory.go
++++ b/pkg/driver/qemu/memory.go
+@@ -23,6 +23,10 @@ import (
+ //   - deflate-on-oom=on lets the guest kernel auto-deflate ballooned pages if it hits OOM.
+ const virtioBalloonDeviceArg = "virtio-balloon,free-page-reporting=on,deflate-on-oom=on"
+ 
++// preallocatedBalloonDeviceArg is the balloon of a VM whose memory was all
++// taken at start (driver.PreallocateMemory): it reports no free pages.
++const preallocatedBalloonDeviceArg = "virtio-balloon,deflate-on-oom=on"
++
+ func (l *LimaQemuDriver) SetMemoryTarget(ctx context.Context, target uint64) error {
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+diff --git a/pkg/driver/qemu/memory_test.go b/pkg/driver/qemu/memory_test.go
+index c3be4e5..a639c7b 100644
+--- a/pkg/driver/qemu/memory_test.go
++++ b/pkg/driver/qemu/memory_test.go
+@@ -28,6 +28,14 @@ func TestVirtioBalloonDeviceArg(t *testing.T) {
+ 	}
+ }
+ 
++// Memory taken at start (driver.PreallocateMemory) stays taken: its balloon
++// reports no free pages to the host.
++func TestPreallocatedBalloonReportsNoFreePages(t *testing.T) {
++	if strings.Contains(preallocatedBalloonDeviceArg, "free-page-reporting") || !strings.Contains(preallocatedBalloonDeviceArg, "deflate-on-oom=on") {
++		t.Fatalf("preallocated balloon device arg: %q", preallocatedBalloonDeviceArg)
++	}
++}
++
+ func TestMemoryTargetQMPProtocolAndCancellation(t *testing.T) {
+ 	for _, stall := range []bool{false, true} {
+ 		t.Run(map[bool]string{false: "command", true: "cancelled"}[stall], func(t *testing.T) {
+diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
+index 753a05b..90f1c3d 100644
+--- a/pkg/driver/qemu/qemu.go
++++ b/pkg/driver/qemu/qemu.go
+@@ -28,6 +28,7 @@ import (
+ 	"github.com/mattn/go-shellwords"
+ 	"github.com/sirupsen/logrus"
+ 
++	"github.com/lima-vm/lima/v2/pkg/driver"
+ 	"github.com/lima-vm/lima/v2/pkg/fileutils"
+ 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+ 	"github.com/lima-vm/lima/v2/pkg/iso9660util"
+@@ -535,11 +536,17 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+ 	}
+ 	memBytes = adjustMemBytesDarwinARM64HVF(memBytes, accel)
+ 	args = appendArgsIfNoConflict(args, "-m", strconv.Itoa(int(memBytes>>20)))
++	balloon := virtioBalloonDeviceArg
++	if driver.PreallocateMemory {
++		args = append(args, "-mem-prealloc")
++		// Memory taken at start stays taken: no pages go back to the host.
++		balloon = preallocatedBalloonDeviceArg
++	}
+ 	// A balloon returns guest pages to the host without restarting the VM.
+ 	// Free page reporting returns freed pages passively, and deflate-on-oom
+ 	// lets the guest kernel reclaim ballooned pages before OOM killing processes.
+ 	if *y.OS == limatype.LINUX {
+-		args = append(args, "-device", virtioBalloonDeviceArg)
++		args = append(args, "-device", balloon)
+ 	}
+ 
+ 	if *y.MountType == limatype.VIRTIOFS {

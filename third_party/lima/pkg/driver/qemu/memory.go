@@ -17,6 +17,16 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
 
+// virtioBalloonDeviceArg configures virtio-balloon for Linux guests across
+// Linux, Windows, and Intel macOS hosts:
+//   - free-page-reporting=on passively returns freed guest pages without shrinking guest MemTotal;
+//   - deflate-on-oom=on lets the guest kernel auto-deflate ballooned pages if it hits OOM.
+const virtioBalloonDeviceArg = "virtio-balloon,free-page-reporting=on,deflate-on-oom=on"
+
+// preallocatedBalloonDeviceArg is the balloon of a VM whose memory was all
+// taken at start (driver.PreallocateMemory): it reports no free pages.
+const preallocatedBalloonDeviceArg = "virtio-balloon,deflate-on-oom=on"
+
 func (l *LimaQemuDriver) SetMemoryTarget(ctx context.Context, target uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
