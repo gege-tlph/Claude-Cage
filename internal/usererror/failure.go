@@ -139,6 +139,12 @@ func (f *Failure) OnRoute() *Failure {
 	return f
 }
 
+// AlsoCause joins err to f's cause, so errors.Is matches it too, and returns f.
+func (f *Failure) AlsoCause(err error) *Failure {
+	f.cause = errors.Join(f.cause, err)
+	return f
+}
+
 // WithLevel sets the level and returns f.
 func (f *Failure) WithLevel(level string) *Failure {
 	f.Level = level

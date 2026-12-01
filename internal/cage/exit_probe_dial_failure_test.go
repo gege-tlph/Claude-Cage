@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,11 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 			if ip != "" || !errors.Is(err, tc.cause) || errors.Is(err, ErrTLSHandshakeFailed) {
 				t.Fatalf("got ip=%q err=%v, want %v", ip, err, tc.cause)
 			}
+			// Only timeouts everywhere let the live monitor retry within its
+			// lease (upstream 8db62ace).
+			if retry := errors.Is(err, context.DeadlineExceeded); retry != strings.Contains(tc.record, "/timeout") {
+				t.Fatalf("monitor timeout retry = %t", retry)
+			}
 			f, ok := usererror.AsFailure(err)
 			if !ok || f.Route != tc.route {
 				t.Fatalf("failure %+v (route %v)", f, tc.route)
@@ -63,6 +69,38 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("missing %q: %s", want, err)
 				}
+			}
+		})
+	}
+}
+
+// A connection the node closed, or a rejection the core logged among the
+// timeouts, closes the gate at once: no retry (upstream 8db62ace).
+func TestExitProbeDoesNotRetryAfterAClosedConnectionOrARejection(t *testing.T) {
+	for _, mixedLogs := range []bool{false, true} {
+		name := "one probe closed"
+		if mixedLogs {
+			name = "one node rejection"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := useDiagnosticStore(t)
+			var once sync.Once
+			services := stallingTLSServices(t, func() {
+				once.Do(func() {
+					timeout := managedproxy.DialFailureMarker + "handshake/timeout"
+					_ = store.Record("warn", "proxy", timeout)
+					if mixedLogs {
+						_ = store.Record("warn", "proxy", managedproxy.DialFailureMarker+"handshake/rejected")
+						_ = store.Record("warn", "proxy", timeout)
+					}
+				})
+			})
+			if !mixedLogs {
+				services[1].endpoint = "https://" + closingTLSListener(t, func() {})
+			}
+			_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
+			if !errors.Is(err, ErrProxyHandshakeFailed) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected a node handshake failure without retry, got %v", err)
 			}
 		})
 	}

@@ -246,7 +246,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	// Through the applied route only a failure at one of its hops counts: the
 	// core dials other nodes meanwhile (speed tests, other accounts' exits,
 	// an auto 前置's health checks), and their failures are not this probe's.
-	failure, dialLogged := coreDialFailure(probeStarted, selected)
+	failure, dialLogged, onlyCoreTimeouts := coreDialFailure(probeStarted, selected)
 	if failure.Stage != "" && !targetAnswered {
 		// The core never reached the node, so the tunnel carried nothing to a
 		// target site: any timeout or EOF seen by the services is a
@@ -254,7 +254,14 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		if !selected {
 			failure.Hop = ""
 		}
-		return "", probeDialFailure(failure)
+		f := probeDialFailure(failure)
+		if allTimedOut && onlyCoreTimeouts {
+			// Every request and every classified core failure timed out: the
+			// live monitor may retry within its existing lease (upstream
+			// 8db62ace). The message stays specific to the node.
+			f.AlsoCause(context.DeadlineExceeded)
+		}
+		return "", f
 	}
 	if allSchemeMismatch {
 		// A plain HTTP answer proves the node is reachable, so the
@@ -321,18 +328,21 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 // among equals, and its hop when every record of it names the same one. With
 // onRoute only failures at a hop of the applied route count. logged reports
 // whether the core logged any failed dial at all.
-func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFailure, logged bool) {
+//
+// onlyTimeouts reports that every counted failure was a timeout.
+func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFailure, logged, onlyTimeouts bool) {
 	store := diagnostics.Default()
 	if store == nil {
-		return failure, false
+		return failure, false, false
 	}
 	events, err := store.EventsSince(since, "proxy")
 	if err != nil {
-		return failure, false
+		return failure, false, false
 	}
 	type kind struct{ stage, cause string }
 	counts, hops := map[kind]int{}, map[kind]map[string]bool{}
 	var most kind
+	onlyTimeouts = true
 	for _, event := range events {
 		record, ok := managedproxy.ParseDialFailure(event.Message)
 		if !ok {
@@ -341,6 +351,9 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 		logged = true
 		if onRoute && record.Hop == "" {
 			continue
+		}
+		if record.Cause != "timeout" {
+			onlyTimeouts = false
 		}
 		k := kind{record.Stage, record.Cause}
 		if hops[k] == nil {
@@ -353,7 +366,7 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 		}
 	}
 	if counts[most] == 0 {
-		return failure, logged
+		return failure, logged, false
 	}
 	failure = managedproxy.DialFailure{Stage: most.stage, Cause: most.cause}
 	if len(hops[most]) == 1 {
@@ -361,7 +374,7 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 			failure.Hop = hop
 		}
 	}
-	return failure, logged
+	return failure, logged, onlyTimeouts
 }
 
 func connectionInterrupted(err error) bool {

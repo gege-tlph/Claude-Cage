@@ -144,7 +144,7 @@ func probeReality(hop string, cause error) *usererror.Failure {
 // core logged no failed dial: a check that goes only through the proxy (the
 // Debian mirror measurement) tells the node apart from its targets this way.
 func ProxyDialFailureSince(since time.Time) *usererror.Failure {
-	failure, logged := coreDialFailure(since, false)
+	failure, logged, _ := coreDialFailure(since, false)
 	if !logged || failure.Stage == "" {
 		return nil
 	}

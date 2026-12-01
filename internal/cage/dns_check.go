@@ -131,7 +131,7 @@ func DNSNodeFailure(since time.Time, checks []DNSEndpointCheck) *usererror.Failu
 			return nil
 		}
 	}
-	failure, _ := coreDialFailure(since, true)
+	failure, _, _ := coreDialFailure(since, true)
 	if failure.Stage == "" {
 		return nil
 	}
