@@ -140,6 +140,17 @@ var (
 	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
 
+// ExitProbeTransient reports whether an exit probe failed only because every
+// request timed out, with nothing but timeouts in the core's dial log
+// meanwhile. The live monitor may take such a sample again within the network
+// lease it already holds. Every other failure, such as a node that refused,
+// failed authentication or closed the connection, is definite: the gate
+// closes at once. Each return in probeExitIPServices that reports a timeout
+// must keep this true; nothing else may.
+func ExitProbeTransient(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
 type exitProbeStageTiming struct {
 	stage      string
 	dialMS     int64
