@@ -189,6 +189,7 @@ function Environment({ context, refresh, unreachable, children }) {
   const [localStatus, setLocalStatus] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [obsoleteFailure, setObsoleteFailure] = useState("");
   const [password, setPassword] = useState("");
   const runningAction = useRef(false);
   const serial = useRef(0);
@@ -207,8 +208,9 @@ function Environment({ context, refresh, unreachable, children }) {
   const showHosts = expanded || (!ready && !defaultLocal && !windowOnlyChooser);
   const candidate = gateway ? context.candidate : null;
   const verifying = candidate?.connection?.state === "connecting";
-  const connection =
-    candidate?.connection || (!gateway ? context.connection : null);
+  const attempt = candidate?.connection || (!gateway ? context.connection : null);
+  const connection = attempt?.state === "failed" && attempt.connection_id && attempt.connection_id === obsoleteFailure
+    ? null : attempt;
   const localFailed = defaultLocal && (Boolean(error) || candidate?.connection?.state === "failed");
   const openingLocal = defaultLocal && !localFailed && !expanded;
   // This page is up while no environment is connected. Losing one, or failing
@@ -238,12 +240,20 @@ function Environment({ context, refresh, unreachable, children }) {
   const hostRead = useRef(0);
   const load = useCallback(async () => {
     const read = ++hostRead.current;
-    const { hosts = [] } = await api("/client/hosts");
+    let result;
+    try {
+      result = await api("/client/hosts");
+    } catch (e) {
+      if (read === hostRead.current) throw e;
+      return;
+    }
     if (read !== hostRead.current) return;
+    const { hosts = [] } = result;
     setHosts(hosts);
     setSelected((id) =>
       hosts.some((item) => item.id === id) ? id : hosts[0]?.id || "",
     );
+    return hosts;
   }, []);
   const statusSerial = useRef(0);
   const readLocal = useCallback(async () => {
@@ -310,6 +320,18 @@ function Environment({ context, refresh, unreachable, children }) {
       setBusy("");
     }
   };
+  async function refreshHosts() {
+    secretForTrust.current = null;
+    setPassword("");
+    const updated = await load();
+    if (!updated || connection?.state !== "failed" || !connection.connection_id) return;
+    // A fingerprint or deployment prompt applies only to the settings that produced it.
+    const settings = list => {
+      const item = list.find(host => host.id === connectionHostID);
+      return item && JSON.stringify({ ...item, name: undefined });
+    };
+    if (settings(hosts) !== settings(updated)) setObsoleteFailure(connection.connection_id);
+  }
   const closeSidebar = () => {
     secretForTrust.current = null;
     setExpanded(false);
@@ -629,12 +651,7 @@ function Environment({ context, refresh, unreachable, children }) {
                   aria-label={tr("刷新")}
                   title={tr("刷新")}
                   disabled={Boolean(busy) || verifying}
-                  onClick={() => act("refresh-hosts", async () => {
-                    // An external edit can change the selected host's address or credentials.
-                    secretForTrust.current = null;
-                    setPassword("");
-                    await load();
-                  })}
+                  onClick={() => act("refresh-hosts", refreshHosts)}
                 >
                   <RefreshCw size={16} className={busy === "refresh-hosts" ? "spin" : undefined} />
                 </button>
