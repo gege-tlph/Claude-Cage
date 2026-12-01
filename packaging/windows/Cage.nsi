@@ -651,6 +651,18 @@ Section "Cage" Main
     DetailPrint "$1"
   ${EndIf}
   ${If} ${FileExists} "$TransactionRecord"
+    ; An installer whose rollback finished but whose receipt stayed (#1208,
+    ; upstream 1789a9ed): the old program matches the receipt and the stage
+    ; and backup are gone. The helper verifies that and archives the receipt.
+    !insertmacro InstallPhase "recovering_previous_installation"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation recover-rollback -Target "$INSTDIR" $DiagnosticArguments'
+    Pop $0
+    Pop $1
+    StrCpy $HelperExit $0
+    Call WriteInstallDiagnostic
+    DetailPrint "$1"
+  ${EndIf}
+  ${If} ${FileExists} "$TransactionRecord"
     SetErrorLevel 2
     Abort "$(CageSetupDetail5)"
   ${EndIf}

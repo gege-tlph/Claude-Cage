@@ -376,6 +376,14 @@ internal static class UpdateInstaller
         if (!File.Exists(receipt)) return;
         try { await PreserveFiles("heal", "", target, receipt); }
         catch (IOException) { }
+        // An installer rollback that finished but kept its receipt (#1208,
+        // upstream 1789a9ed): the helper verifies the old program against it
+        // and archives it; anything else keeps the receipt.
+        if (File.Exists(receipt))
+        {
+            try { await PreserveFiles("recover-rollback", "", target, receipt); }
+            catch (IOException) { }
+        }
         UpdateRecovery.EnsureNoPendingTransaction(target);
     }
 
@@ -407,7 +415,7 @@ internal static class UpdateInstaller
     // checks the patched folder instead.
     internal static int? InstallPercent(string? phase) => phase switch
     {
-        null or "initializing" or "acquiring_installation_lock" or "healing_transaction_record" => 2,
+        null or "initializing" or "acquiring_installation_lock" or "healing_transaction_record" or "recovering_previous_installation" => 2,
         "checking_destination" => 5,
         "unpacking_application" or "copying_patched_application" => 10,
         "verifying_patched_application" => 30,
