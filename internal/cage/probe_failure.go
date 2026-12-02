@@ -134,8 +134,14 @@ func probeNode(hop string) string {
 // it and ClientHello splitting would not help. The hop is named only when the
 // probe went through the applied route and the core's records agree.
 func probeReality(hop string, cause error) *usererror.Failure {
+	next := "核对节点的 public-key、short-id 和 servername 后重新导入"
+	if hop == managedproxy.RouteHopExit {
+		// A 前置 that sniffs SNI forwards the exit's REALITY handshake to the
+		// real site its servername names (upstream d9a84111).
+		next = "核对节点的 public-key、short-id 和 servername 后重新导入，或换一个不做 SNI 嗅探的前置"
+	}
 	return usererror.Because(fmt.Sprintf("原因是%s的 REALITY 认证没有通过（代理核心日志：REALITY authentication failed）", probeNode(hop)),
-		"核对节点的 public-key、short-id 和 servername 后重新导入", cause,
+		next, cause,
 		usererror.ToolSettingsNetwork, usererror.ToolDiagnostics).OnRoute()
 }
 

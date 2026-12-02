@@ -190,32 +190,36 @@ func failedHop(line, runtimePath string) string {
 		return ""
 	}
 	endpoint := endpoints[len(endpoints)-1][1]
-	route := runtimeRouteEndpoints(runtimePath)
+	hops := runtimeRouteHops(runtimePath)
 	failed, found := -1, 0
-	for i, hop := range route {
-		if strings.EqualFold(hop, endpoint) {
-			failed, found = i, found+1
+	for i, candidates := range hops {
+		for _, hop := range candidates {
+			if strings.EqualFold(hop, endpoint) {
+				failed, found = i, found+1
+				break
+			}
 		}
 	}
 	switch {
 	case found != 1:
 		return ""
-	case len(route) == 1:
+	case len(hops) == 1:
 		return RouteHopSingle
-	case failed == len(route)-1:
+	case failed == len(hops)-1:
 		return RouteHopExit
 	default:
 		return RouteHopRelay
 	}
 }
 
-// runtimeRouteEndpoints lists the server endpoints from entry to exit of the
-// group's selected node, following dialer-proxy as the core does. An auto
-// relay group (CAGE-RELAY-*) is one hop whose endpoint is left empty: the core
-// picks its node at run time, and its candidates are probed by health checks
-// whose failures do not mean the route failed. The route goes on through the
-// dialer its candidates share.
-func runtimeRouteEndpoints(path string) []string {
+// runtimeRouteHops lists, from entry to exit, the server endpoints each hop
+// of the group's selected node may dial, following dialer-proxy as the core
+// does (upstream d9a84111). An auto relay group (CAGE-RELAY-*) is one hop
+// whose candidates are its members: the core picks one per connection, and
+// only connections write a "[TCP] dial … error" line (mihomo tunnel.go), not
+// the group's health checks, so a candidate in such a line is the one that
+// connection used. The route goes on through the dialer the candidates share.
+func runtimeRouteHops(path string) [][]string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -235,55 +239,69 @@ func runtimeRouteEndpoints(path string) []string {
 	if yaml.Unmarshal(data, &config) != nil {
 		return nil
 	}
+	type proxyInfo struct {
+		endpoint string
+		dialer   string
+	}
+	proxies := make(map[string]proxyInfo, len(config.Proxies))
+	for _, p := range config.Proxies {
+		proxies[p.Name] = proxyInfo{
+			endpoint: net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port)),
+			dialer:   p.Dialer,
+		}
+	}
+	groups := make(map[string][]string, len(config.Groups))
 	selected := ""
-	relayGroups := map[string][]string{}
 	for _, group := range config.Groups {
+		groups[group.Name] = group.Proxies
 		if group.Name == Group && len(group.Proxies) == 1 {
 			selected = group.Proxies[0]
 		}
-		if strings.HasPrefix(group.Name, relayGroupPrefix) {
-			relayGroups[group.Name] = group.Proxies
-		}
 	}
-	dialerOf := func(name string) (string, bool) {
-		for _, proxy := range config.Proxies {
-			if proxy.Name == name {
-				return proxy.Dialer, true
-			}
-		}
-		return "", false
-	}
-	var reversed []string
+	var reversed [][]string
 	seen := map[string]bool{}
 	// The bind relay (#777) is no hop of the route: the core dials the first
 	// hop through it, and the relay logs its failed dials as that hop's
-	// (M777-1).
+	// (M777-1). This holds for a relay group's candidates too.
 	for name := selected; name != "" && name != BindRelayName && !seen[name]; {
 		seen[name] = true
-		next := ""
-		if candidates, group := relayGroups[name]; group {
-			reversed = append(reversed, "")
-			for _, candidate := range candidates {
-				if dialer, found := dialerOf(candidate); found {
-					next = dialer
-					break
-				}
-			}
-			name = next
+		if p, ok := proxies[name]; ok {
+			reversed = append(reversed, []string{p.endpoint})
+			name = p.dialer
 			continue
 		}
-		for _, proxy := range config.Proxies {
-			if proxy.Name == name {
-				reversed = append(reversed, net.JoinHostPort(strings.Trim(proxy.Server, "[]"), fmt.Sprint(proxy.Port)))
-				next = proxy.Dialer
-				break
+		members, ok := groups[name]
+		if !ok {
+			break
+		}
+		var hopEndpoints []string
+		next := ""
+		haveNext, sameNext := false, true
+		for _, member := range members {
+			p, ok := proxies[member]
+			if !ok {
+				continue
+			}
+			hopEndpoints = append(hopEndpoints, p.endpoint)
+			if !haveNext {
+				next, haveNext = p.dialer, true
+			} else if p.dialer != next {
+				sameNext = false
 			}
 		}
-		name = next
+		if len(hopEndpoints) == 0 {
+			break
+		}
+		reversed = append(reversed, hopEndpoints)
+		if sameNext {
+			name = next
+		} else {
+			name = ""
+		}
 	}
-	route := make([]string, len(reversed))
-	for i, endpoint := range reversed {
-		route[len(reversed)-1-i] = endpoint
+	hops := make([][]string, len(reversed))
+	for i, candidates := range reversed {
+		hops[len(reversed)-1-i] = candidates
 	}
-	return route
+	return hops
 }

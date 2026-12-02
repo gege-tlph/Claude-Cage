@@ -59,11 +59,13 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 		want     string
 		unwanted []string
 	}{
-		{"relay on applied route", true, []string{managedproxy.RouteHopRelay}, "原因是代理链前置节点的", []string{"出口节点"}},
+		// Only an exit behind a 前置 may be cut off by a 前置 that sniffs
+		// SNI (upstream d9a84111).
+		{"relay on applied route", true, []string{managedproxy.RouteHopRelay}, "原因是代理链前置节点的", []string{"出口节点", "SNI"}},
 		{"exit on applied route", true, []string{managedproxy.RouteHopExit}, "原因是代理链出口节点的", []string{"前置节点"}},
-		{"single node", true, []string{managedproxy.RouteHopSingle}, "原因是所选节点的", []string{"前置节点", "出口节点"}},
-		{"conflicting hops", true, []string{managedproxy.RouteHopRelay, managedproxy.RouteHopExit}, "原因是代理节点的", []string{"前置节点", "出口节点"}},
-		{"other route", false, []string{managedproxy.RouteHopRelay}, "原因是代理节点的", []string{"前置节点", "出口节点"}},
+		{"single node", true, []string{managedproxy.RouteHopSingle}, "原因是所选节点的", []string{"前置节点", "出口节点", "SNI"}},
+		{"conflicting hops", true, []string{managedproxy.RouteHopRelay, managedproxy.RouteHopExit}, "原因是代理节点的", []string{"前置节点", "出口节点", "SNI"}},
+		{"other route", false, []string{managedproxy.RouteHopRelay}, "原因是代理节点的", []string{"前置节点", "出口节点", "SNI"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := useDiagnosticStore(t)
@@ -88,7 +90,11 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 				t.Fatalf("expected ErrRealityAuthFailed only, got ip=%q err=%v", ip, err)
 			}
 			message := err.Error()
-			for _, want := range []string{"REALITY 认证没有通过", tc.want, "public-key", "short-id", "servername"} {
+			wanted := []string{"REALITY 认证没有通过", tc.want, "public-key", "short-id", "servername"}
+			if tc.markers[0] == managedproxy.RouteHopExit {
+				wanted = append(wanted, "不做 SNI 嗅探的前置")
+			}
+			for _, want := range wanted {
 				if !strings.Contains(message, want) {
 					t.Fatalf("missing %q: %s", want, message)
 				}

@@ -360,4 +360,26 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 	if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
 		t.Fatalf("chain exit: %q", hop)
 	}
+	// An auto relay group's candidates (upstream d9a84111) dial through the
+	// bind relay too, or one is bound to another adapter (Tailscale) and does
+	// not: either way the route ends at the group.
+	for _, second := range []string{", dialer-proxy: " + BindRelayName, ", interface-name: tailscale0"} {
+		write("proxies:\n" + relayNode +
+			"  - {name: r1, type: ss, server: 198.51.100.1, port: 443, dialer-proxy: " + BindRelayName + "}\n" +
+			"  - {name: r2, type: ss, server: 198.51.100.2, port: 443" + second + "}\n" +
+			"  - {name: exit, type: ss, server: 203.0.113.9, port: 443, dialer-proxy: CAGE-RELAY-0}\n" +
+			"proxy-groups:\n  - {name: CAGE, type: select, proxies: [exit]}\n  - {name: CAGE-RELAY-0, type: fallback, proxies: [r1, r2]}\n")
+		if hops := runtimeRouteHops(path); len(hops) != 2 || len(hops[0]) != 2 || hops[1][0] != "203.0.113.9:443" {
+			t.Fatalf("relay group route (%s): %q", second, hops)
+		}
+		if hop := failedHop(line("203.0.113.9:443", "198.51.100.2:443"), path); hop != RouteHopRelay {
+			t.Fatalf("relay group candidate (%s): %q", second, hop)
+		}
+		if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
+			t.Fatalf("exit behind relay group (%s): %q", second, hop)
+		}
+		if hop := failedHop(line("203.0.113.9:443", "198.51.100.1:443", "127.0.0.1:41234"), path); hop != "" {
+			t.Fatalf("relay endpoint behind relay group (%s): %q", second, hop)
+		}
+	}
 }

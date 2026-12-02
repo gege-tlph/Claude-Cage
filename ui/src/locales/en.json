@@ -7081,5 +7081,6 @@
   "原因是电脑可用内存或 Windows 系统提交余量不足": "the computer is low on available memory or Windows commit headroom",
   "关闭其他程序，或把 Windows 分页文件设为系统管理的大小": "Close other apps, or set the Windows paging file to system managed size",
   "连接代理节点超时": "Connecting to the proxy node timed out",
-  "与代理节点握手超时": "The handshake with the proxy node timed out"
+  "与代理节点握手超时": "The handshake with the proxy node timed out",
+  "核对节点的 public-key、short-id 和 servername 后重新导入，或换一个不做 SNI 嗅探的前置": "Check the node's public-key, short-id and servername, then import again, or switch to a relay that does not sniff SNI"
 }

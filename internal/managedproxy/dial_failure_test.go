@@ -91,8 +91,9 @@ func TestDialFailureRecordSurvivesRedaction(t *testing.T) {
 }
 
 func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
-	const relay, exit = "0123456789abcdef01234567", "89abcdef0123456789abcdef"
+	const relay, relay2, exit = "0123456789abcdef01234567", "fedcba9876543210fedcba98", "89abcdef0123456789abcdef"
 	chain := "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: " + relay + "}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}]\n"
+	relayGroupChain := "proxies: [{name: " + relay + ", type: anytls, server: 198.51.100.1, port: 443}, {name: " + relay2 + ", type: anytls, server: 198.51.100.2, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + ", " + relay2 + "]}]\n"
 	single := func(server string) string {
 		return "proxies: [{name: " + exit + ", type: vless, server: " + server + ", port: 443}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}]\n"
 	}
@@ -108,6 +109,13 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			DialFailure{DialStageConnect, "refused", RouteHopRelay, false}},
 		{"exit closed behind the relay", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: EOF",
 			DialFailure{DialStageHandshake, "closed", RouteHopExit, true}},
+		{"exit behind relay group", relayGroupChain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: REALITY authentication failed",
+			DialFailure{DialStageHandshake, "reality", RouteHopExit, true}},
+		{"relay group candidate failed", relayGroupChain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: 198.51.100.2:443 connect error: dial tcp 198.51.100.2:443: connect: connection refused",
+			DialFailure{DialStageConnect, "refused", RouteHopRelay, false}},
+		{"shared endpoint with relay group", "proxies: [{name: " + relay + ", type: anytls, server: 198.51.100.1, port: 443}, {name: " + relay2 + ", type: anytls, server: exit.example.com, port: 8443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + ", " + relay2 + "]}]\n",
+			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: REALITY authentication failed",
+			DialFailure{DialStageHandshake, "reality", "", true}},
 		{"single", single(`"2001:db8::1"`), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: [2001:db8::1]:443 connect error: REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", RouteHopSingle, false}},
 		{"single unbound", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: connectex: The requested address is not valid in its context.",
@@ -115,15 +123,12 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 		{"shared endpoint", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: 198.51.100.1, port: 443, dialer-proxy: " + relay + "}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}]\n",
 			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: 198.51.100.1:443 connect error: REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", "", false}},
-		// An auto 前置 (CAGE-RELAY-*) is one hop the core picks at run time:
-		// the exit behind it is named, a candidate's failure is no hop's
-		// (health checks dial every candidate).
+		// An auto 前置 (CAGE-RELAY-*) is one hop whose candidates the core
+		// picks per connection (upstream d9a84111): the exit behind it is
+		// named, and so is the candidate a connection used (above).
 		{"exit behind auto relay", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + "]}]\n",
 			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", RouteHopExit, true}},
-		{"auto relay candidate", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + "]}]\n",
-			"[TCP] dial CAGE-RELAY-0 --> www.gstatic.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: i/o timeout",
-			DialFailure{DialStageConnect, "timeout", "", false}},
 		{"endpoint outside route", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 192.0.2.9:443 connect error: REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", "", false}},
 		{"single domain timed out", single("node.example.com"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: node.example.com:443 connect error: dial tcp 203.0.113.5:443: i/o timeout",
@@ -150,7 +155,7 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			}
 			var failures []DialFailure
 			for _, event := range events {
-				for _, private := range []string{"198.51.100.1", "exit.example.com", "node.example.com", "203.0.113.5", "2001:db8::1", "192.0.2.9", relay, exit} {
+				for _, private := range []string{"198.51.100.1", "198.51.100.2", "exit.example.com", "node.example.com", "203.0.113.5", "2001:db8::1", "192.0.2.9", relay, relay2, exit} {
 					if strings.Contains(strings.ToLower(event.Message), private) {
 						t.Fatalf("stored core log kept %q: %s", private, event.Message)
 					}
