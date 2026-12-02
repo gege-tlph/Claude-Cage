@@ -93,6 +93,14 @@ func TestExecutionFailureNamesMissingQEMU(t *testing.T) {
 	}
 }
 
+func TestExecutionFailureNamesUnreadableFirmware(t *testing.T) {
+	output := `level=fatal msg="packaged firmware \"C:\Program Files\Cage lite\qemu\share\edk2-x86_64-code.fd\" must be a readable, non-empty regular file"`
+	message := executionFailure("准备 Debian 13 镜像", errors.New("exit status 1"), output).Error()
+	if message != "准备 Debian 13 镜像失败：随包的 UEFI 固件文件损坏或无法读取。请重新安装 Cage lite。" {
+		t.Fatalf("%q", message)
+	}
+}
+
 func TestExecutionFailureNamesLimaHomeConflict(t *testing.T) {
 	rawSamples := []string{
 		`Error: could not query Lima: agent-vm's Lima home C:\Users\alice\.claude-cage\state\lima is also your own Lima's home: set AGENT_VM_LIMA_HOME to a folder for agent-vm alone`,

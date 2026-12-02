@@ -36,6 +36,8 @@ func TestEnvironmentFailureNamesWhereStartingGotStuck(t *testing.T) {
 			"原因是 Windows 虚拟化未就绪", []string{"start"}},
 		{"stop state", "stop", "Error: hostagent is gone, but the VM is still running, or lima cannot say",
 			"原因是无法确认虚拟机已停止", []string{"stop", "diagnostics"}},
+		{"packaged firmware", "up", `level=fatal msg="packaged firmware \"C:\Program Files\Cage lite\qemu\share\edk2-x86_64-code.fd\" must be a readable, non-empty regular file"`,
+			"原因是随包的 UEFI 固件文件损坏或无法读取", []string{"diagnostics"}},
 		{"base missing", "up", "Error: base vm not found",
 			"原因是环境安装未完成（基础模板缺失）", []string{"continue-install"}},
 		{"container ssh", "up", "Error: 容器 SSH 服务 30 秒内未就绪，请稍后重试启动；原容器文件已保留",

@@ -6837,5 +6837,8 @@
   "尚未配置有效节点": "No valid node configured yet",
   "原因是本次采样超时，未取得出口地址": "this sample timed out and returned no exit address",
   "原因是经所选代理可以访问连通性检查地址，但出口地址查询未得到应答": "the connectivity check address is reachable through the selected proxy, but the exit address lookup got no answer",
-  "稍后再验证一次": "Verify again later"
+  "稍后再验证一次": "Verify again later",
+  "原因是随包的 UEFI 固件文件损坏或无法读取": "the UEFI firmware file shipped with the app is damaged or can't be read",
+  "随包的 UEFI 固件文件损坏或无法读取": "The UEFI firmware file shipped with the app is damaged or can't be read",
+  "请重新安装 Cage lite。": "Reinstall Cage lite."
 }

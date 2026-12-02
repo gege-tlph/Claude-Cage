@@ -11,6 +11,10 @@ import (
 
 const failureHelp = "在设置中导出诊断包，并附上出错时正在执行的操作。"
 
+// firmwareUnreadable is Lima's refusal of the UEFI firmware packaged beside
+// QEMU on Windows, lower-cased.
+const firmwareUnreadable = "must be a readable, non-empty regular file"
+
 type failureRule struct {
 	patterns     []string
 	reason, next string
@@ -25,6 +29,7 @@ var failureRules = []failureRule{
 	{[]string{strings.ToLower(host.HypervisorPlatformMissing), strings.ToLower(host.HypervisorNotReady)}, "Windows 虚拟化尚未就绪", "请在“启用或关闭 Windows 功能”中启用 Windows Hypervisor Platform（Windows 虚拟机监控程序平台），确认固件已开启 CPU 虚拟化，重启电脑后再继续。"},
 	{[]string{"is still running, or lima cannot say"}, "无法确认环境已停止：环境进程状态异常（例如虚拟机管理进程已退出而虚拟机仍在运行）", "Cage lite 已保留环境。请重试停止；仍失败时在设置中导出诊断包，不要删除环境目录。"},
 	{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, "lima needs 'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
+	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请重新安装 Cage lite。"},
 	{[]string{"base vm not found"}, "基础模板缺失，无法创建或重置环境", "请先完成环境安装；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"base vm setup did not complete"}, "基础模板尚未安装完成", "请继续环境安装后重试；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"desktop file service state=failed"}, "Claude Desktop 的文件服务已经退出", "请从 Cage lite 重新打开 Claude Desktop；若应用反复退出，请在设置中查看资源用量并导出诊断包。"},
