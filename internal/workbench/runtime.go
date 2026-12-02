@@ -208,9 +208,9 @@ func (s *Server) attach() error {
 	s.mu.Unlock()
 	if err != nil {
 		if errors.Is(err, errGuestRecoveryRequired) {
-			_ = s.closeProxyGate("环境组件清单缺失或上次更新中断，外网保持关闭")
+			_ = s.closeProxyGate("环境组件清单缺失或上次更新中断")
 		} else if errors.Is(err, errGuestUpdateRequired) {
-			_ = s.closeProxyGate("环境组件需要更新，外网保持关闭")
+			_ = s.closeProxyGate("环境组件需要更新")
 		}
 		return err
 	}
@@ -838,7 +838,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			return err
 		}
 		if pendingStaticDraftErr != nil {
-			_ = s.closeProxyGate("已保存待验证的静态 IP 基准，实时出口与完整检查通过前外网保持关闭")
+			_ = s.closeProxyGate("已保存待验证的静态 IP 基准")
 		}
 	}
 	// A project is a live directory grant in the same VM, never a lifecycle change.

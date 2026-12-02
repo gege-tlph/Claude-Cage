@@ -63,7 +63,7 @@ func (s *Server) resumeNetworkIntentAt(generation uint64) error {
 	err := s.saveNetworkIntentLocked(false)
 	s.mu.Unlock()
 	if err != nil {
-		_ = s.closeProxyGate("网络恢复意图无法保存，外网保持关闭")
+		_ = s.closeProxyGate("网络恢复意图无法保存")
 	}
 	return err
 }

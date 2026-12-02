@@ -6823,5 +6823,18 @@
   "环境内重置返回了无效结果，请核对恢复批次": "The reset inside the environment returned an invalid result; check the recovery batch",
   "环境重新启动后的验证未通过，请核对恢复批次：{0}": "Verification after the environment restart failed; check the recovery batch: {0}",
   "下载源文件已变化，请从原应用重新保存": "The downloaded file changed at its source; save it again from the original app",
-  "客机": "Guest"
+  "客机": "Guest",
+  "网络恢复意图无法保存": "The request to restore internet access couldn't be saved",
+  "控制服务正在退出": "The control service is exiting",
+  "内置代理已停止": "The built-in proxy stopped",
+  "内置代理未就绪": "The built-in proxy isn't ready",
+  "代理配置无法读取": "The proxy configuration can't be read",
+  "本机中转已撤销": "Local relay revoked",
+  "环境组件清单缺失或上次更新中断": "The environment component list is missing or the last update was interrupted",
+  "环境组件需要更新": "The environment components need an update",
+  "已保存待验证的静态 IP 基准": "Static IP baseline saved, pending verification",
+  "检测未启动": "The check didn't start",
+  "联网检查尚未完成，还没有取得全部检测结果": "The network check hasn't finished and not all results are in yet",
+  "旧代理核心尚未停止，请迁移到远程节点后重新应用": "The old proxy core hasn't stopped. Move to a remote node and apply again",
+  "尚未配置有效节点": "No valid node configured yet"
 }

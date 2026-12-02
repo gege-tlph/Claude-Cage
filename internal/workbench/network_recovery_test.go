@@ -573,6 +573,19 @@ func appliedProxyHealthServer(t *testing.T) (*Server, *cage.EgressGate) {
 	return s, newGate
 }
 
+// A gate closed by the workbench of 0.2.6 or earlier keeps that version's
+// wording while its host agent outlives the update.
+func TestProxyHealthRecoveryAcceptsLegacyNotReadyReason(t *testing.T) {
+	s, gate := appliedProxyHealthServer(t)
+	gate.Close(legacyProxyNotReadyReason)
+	closed := gate.Status()
+	s.publishGate(closed)
+	s.checkProxyHealthWith(func(context.Context, string, managedproxy.Store) string { return "" })
+	if gate.Status().Mode != cage.GateClosed || s.recovery.RunID != closed.RunID || s.recovery.Epoch != closed.Epoch {
+		t.Fatalf("legacy proxy reason scheduled no full recheck: recovery=%+v gate=%+v", s.recovery, gate.Status())
+	}
+}
+
 func TestProxyHealthRecoverySchedulesFullRecheckAfterCoreRecovers(t *testing.T) {
 	s, gate := appliedProxyHealthServer(t)
 	unhealthy := func(context.Context, string, managedproxy.Store) string { return "readiness.configs.timeout" }

@@ -879,7 +879,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.safetyOp.Unlock()
 	if err != nil {
 		if previous != nil {
-			_, _ = client.CloseObserved(context.Background(), *previous, "检测未启动，外网保持关闭")
+			_, _ = client.CloseObserved(context.Background(), *previous, "检测未启动")
 		}
 		return err
 	}
@@ -892,7 +892,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		paused := s.networkPaused
 		s.mu.Unlock()
 		if !granted && !paused {
-			reason := "联网检查尚未完成，还没有取得全部检测结果。外网保持关闭。"
+			reason := "联网检查尚未完成，还没有取得全部检测结果"
 			if returned != nil {
 				reason = returned.Error()
 			}

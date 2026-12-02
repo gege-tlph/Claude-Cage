@@ -658,7 +658,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		}
 	}
 	if action == "stop" {
-		if err = s.closeProxyGate("内置代理已停止，外网保持关闭"); err != nil {
+		if err = s.closeProxyGate("内置代理已停止"); err != nil {
 			return err
 		}
 		s.mu.Lock()
@@ -1565,7 +1565,15 @@ func (s *Server) retireLocalProxyCore() error {
 	return nil
 }
 
-const proxyNotReadyReason = "内置代理未就绪；外网保持关闭"
+const proxyNotReadyReason = "内置代理未就绪"
+
+// A host agent started by 0.2.6 or earlier can outlive an update, and a gate
+// the old workbench closed keeps that version's wording.
+const legacyProxyNotReadyReason = "内置代理未就绪；外网保持关闭"
+
+func proxyNotReady(reason string) bool {
+	return reason == proxyNotReadyReason || reason == legacyProxyNotReadyReason
+}
 
 func (s *Server) checkProxyHealth() {
 	s.checkProxyHealthWith(managedproxy.RunningStage)
@@ -1580,7 +1588,7 @@ func (s *Server) checkProxyHealthWith(runningStage func(context.Context, string,
 		return
 	}
 	if err != nil {
-		_ = s.closeProxyGate("代理配置无法读取，外网保持关闭")
+		_ = s.closeProxyGate("代理配置无法读取")
 		return
 	}
 	// Every five seconds: reuse the parse while the store bytes are unchanged.
@@ -1645,7 +1653,7 @@ func (s *Server) observeCoreForRecovery(ctx context.Context, configuration strin
 	if gate == nil || gate.Mode != cage.GateClosed || gate.Configuration != configuration {
 		return false
 	}
-	if coreReady && !existing.coreUnavailable && (gate.Reason != proxyNotReadyReason ||
+	if coreReady && !existing.coreUnavailable && (!proxyNotReady(gate.Reason) ||
 		recoveryMatches(existing, *gate, configuration, false, pauseVersion)) {
 		return false // A steady healthy tick cannot advance the queue.
 	}
@@ -1679,7 +1687,7 @@ func (s *Server) observeCoreForRecovery(ctx context.Context, configuration strin
 		}
 		return true
 	}
-	if coreReady && state.Reason == proxyNotReadyReason {
+	if coreReady && proxyNotReady(state.Reason) {
 		s.recovery = networkRecovery{
 			RunID: state.RunID, Configuration: state.Configuration, Epoch: state.Epoch,
 			PauseVersion: pauseVersion, Next: time.Now().Add(15 * time.Second),
