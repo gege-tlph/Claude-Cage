@@ -898,23 +898,37 @@ var powerButtonRepeat = 5 * time.Second
 // right after a start took the whole timeout. The button is pressed again
 // every powerButtonRepeat, and the guest powers off cleanly once it can.
 // exited is false when ctx ended first; closed reports a closed wait channel.
+//
+// press waits for QEMU's reply without a limit, so the presses run beside the
+// wait (upstream #1309): a hung QEMU never answers, and the wait must still
+// end at the timeout so that the caller kills it.
 func awaitPowerdown(ctx context.Context, qWaitCh <-chan error, press func() error) (qWaitErr error, exited, closed bool) {
-	ticker := time.NewTicker(powerButtonRepeat)
+	pressing, stop := context.WithCancel(ctx)
+	defer stop()
+	go repeatPowerButton(pressing, powerButtonRepeat, press)
+	select {
+	case err, ok := <-qWaitCh:
+		return err, true, !ok
+	case <-ctx.Done():
+		return nil, false, false
+	}
+}
+
+// repeatPowerButton presses the power button every interval until ctx ends.
+func repeatPowerButton(ctx context.Context, interval time.Duration, press func() error) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for presses := 1; ; {
+	for repeated := false; ; repeated = true {
 		select {
-		case err, ok := <-qWaitCh:
-			return err, true, !ok
-		case <-ticker.C:
-			presses++
-			if presses == 2 {
-				logrus.Info("QEMU has not exited yet; pressing the power button again until the guest handles it")
-			}
-			if err := press(); err != nil {
-				logrus.WithError(err).Debug("failed to press the power button again")
-			}
 		case <-ctx.Done():
-			return nil, false, false
+			return
+		case <-ticker.C:
+		}
+		if !repeated {
+			logrus.Info("QEMU has not exited yet; pressing the power button again until the guest handles it")
+		}
+		if err := press(); err != nil {
+			logrus.WithError(err).Debug("failed to press the power button again")
 		}
 	}
 }

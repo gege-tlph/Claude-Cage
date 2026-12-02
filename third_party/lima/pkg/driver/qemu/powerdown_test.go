@@ -58,6 +58,26 @@ func TestAwaitPowerdownStopsAtTheTimeoutAndOnAClosedChannel(t *testing.T) {
 		t.Fatalf("exited=%v closed=%v presses=%d, want a timeout after repeated presses", exited, closed, presses.Load())
 	}
 
+	// A hung QEMU never answers a press. The wait still ends at the timeout,
+	// or the caller could never kill it.
+	ctx, cancel = context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	hung := make(chan struct{})
+	defer close(hung)
+	done := make(chan bool, 1)
+	go func() {
+		_, exited, _ := awaitPowerdown(ctx, make(chan error), func() error { <-hung; return nil })
+		done <- exited
+	}()
+	select {
+	case exited := <-done:
+		if exited {
+			t.Fatal("hung QEMU: reported an exit")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hung QEMU: the wait did not end at the timeout")
+	}
+
 	qWaitCh := make(chan error)
 	close(qWaitCh)
 	if _, exited, closed := awaitPowerdown(t.Context(), qWaitCh, func() error { return nil }); !exited || !closed {
