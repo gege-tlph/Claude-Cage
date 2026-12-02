@@ -11,34 +11,10 @@ function size(bytes) {
   return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
-function GuestDiskSpace({ status, onConfirm }) {
-  const tr = useTranslation();
-  const [info, setInfo] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function inspect(clean = false) {
-    if (clean && !(await onConfirm({title: tr("清理 APT 安装包缓存"), body: tr("APT 安装包缓存可重新下载"), confirm: tr("清理")}))) return;
-    setBusy(true);
-    setError("");
-    try {
-      setInfo(await api("/environment/disk-space", clean ? {action:"clean-packages", plan_id:info.plan_id} : {action:"inspect"}));
-    } catch (e) { setInfo(null); setError(e.message); }
-    finally { setBusy(false); }
-  }
-  // Works with the external network closed: it only needs the local channel.
-  const low = info && info.available < Math.min(info.total * 0.05, 1024 ** 3);
-  return <div className="guest-disk-space">
-    <div className="environment-version-actions">
-      <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect()}>{tr("查看环境磁盘用量")}</button>
-      {info?.plan_id && <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect(true)}>{tr("清理 APT 安装包缓存")}</button>}
-    </div>
-    {info && <p role="status">{low && <strong>{tr("环境磁盘空间不足")} · </strong>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(info.available), size(info.total), size(info.packages))}</p>}
-    {error && <p role="alert" className="error-message">{localizeBackendMessage(error, tr)}</p>}
-  </div>;
-}
-
 export function EnvironmentCache({ status, onConfirm }) {
   const tr = useTranslation();
+  const [disk, setDisk] = useState(null);
+  const [diskError, setDiskError] = useState("");
   const [inventory, setInventory] = useState(null);
   const [selected, setSelected] = useState([]);
   const [working, setWorking] = useState(false);
@@ -52,11 +28,35 @@ export function EnvironmentCache({ status, onConfirm }) {
     setSelected([]);
   }
 
+  async function readDisk(input) {
+    setDiskError("");
+    try {
+      setDisk(await api("/environment/disk-space", input));
+    } catch (failure) {
+      setDisk(null);
+      setDiskError(failure.message);
+    }
+  }
+
+  async function cleanPackages() {
+    setWorking(true);
+    try {
+      if (await onConfirm({
+        title: "清理 APT 安装包缓存",
+        body: "APT 安装包缓存可重新下载",
+        confirm: "清理",
+      })) await readDisk({ action: "clean-packages", plan_id: disk.plan_id });
+    } finally { setWorking(false); }
+  }
+
   async function refresh() {
     setWorking(true);
     setError("");
     setResult(null);
-    try { await inspect(); }
+    try {
+      if (status.vm_running) await readDisk({ action: "inspect" });
+      if (status.ready) await inspect();
+    }
     catch (failure) { setInventory(null); setSelected([]); setError(failure.message); }
     finally { setWorking(false); }
   }
@@ -90,12 +90,16 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   return <section className="environment-cache" aria-label={tr("环境清理")} aria-busy={working}>
     <h4>{tr("环境清理")}</h4>
-    <GuestDiskSpace status={status} onConfirm={onConfirm} />
     <div className="environment-version-actions">
-      <button disabled={disabled} onClick={refresh}>{working ? tr("正在处理…") : inventory ? tr("重新盘点") : tr("只读盘点")}</button>
+      {(status.vm_running || status.ready) && <button disabled={working || status.job?.running} onClick={refresh}>
+        {working ? tr("正在处理…") : disk || inventory ? tr("重新盘点") : status.ready ? tr("只读盘点") : tr("查看环境磁盘用量")}
+      </button>}
+      {status.vm_running && disk?.plan_id && <button disabled={working || status.job?.running} onClick={cleanPackages}>{tr("清理 APT 安装包缓存")}</button>}
       {inventory && <button disabled={disabled || !selected.length} onClick={() => mutate("clean")}>{tr("清理所选缓存")}{selected.length ? `（${selected.length}）` : ""}</button>}
     </div>
-    {!status.ready && <p className="field-help">{tr("请先启动环境")}</p>}
+    {status.vm_running && disk && <p role="status">{disk.available < Math.min(disk.total * 0.05, 1024 ** 3) && <><strong>{tr("环境磁盘空间不足")}</strong>{" · "}</>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(disk.available), size(disk.total), size(disk.packages))}</p>}
+    {diskError && <p role="alert" className="error-message">{localizeBackendMessage(diskError, tr)}</p>}
+    {!status.ready && !status.vm_running && <p className="field-help">{tr("请先启动环境")}</p>}
     {error && <p role="alert" className="error-message">{tr(error)}</p>}
     {result && <div role="status" className="cache-result">
       <strong>{result.status === "partial" ? tr("部分项目未完成，请查看原因") : result.action === "clean" ? tr("缓存清理完成，恢复副本已保留") : tr("缓存恢复完成")}</strong>
