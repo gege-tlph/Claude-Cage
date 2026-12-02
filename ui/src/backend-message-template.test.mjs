@@ -97,3 +97,41 @@ test("an allocation failure lists each account's reason in English", () => {
     setMessages({});
   }
 });
+
+// A job's error is the failure's joined text where a page shows it without
+// the failure card (换机 page, disk cleanup): each part reads in English, the
+// default language keeps it as it is.
+test("a three-part failure joined into text is translated part by part", () => {
+  setMessages(english);
+  try {
+    // usererror.Fail(action, reason, next, …), and rebuildArchiveKept(…,
+    // reason, next, …) for 彻底换新机; a reason built at run time ends with the
+    // archive's ID.
+    const parts = String.raw`"(原因是[^"]+)"(\s*\+\s*[\w.]+)?,\s*"([^"]+)"`;
+    const calls = new RegExp(String.raw`(?:usererror\.Fail\(\s*"([^"]+)",|rebuildArchiveKept\([^"]*?)\s*` + parts, "g");
+    const joined = [];
+    for (const name of ["device_reset.go", "guest_disk_recovery.go"]) {
+      const text = readFileSync(new URL(`../../internal/workbench/${name}`, import.meta.url), "utf8");
+      for (const [, action = "彻底换新机", reason, id, next] of text.matchAll(calls)) {
+        joined.push(`${action}失败，${reason}${id ? "0123456789abcdef" : ""}。解决建议：${next}。`);
+      }
+    }
+    assert.ok(joined.length >= 12, `found only ${joined.length} failures`);
+    for (const text of joined) {
+      const english = localizeBackendMessage(text, translate);
+      assert.doesNotMatch(english, /\p{Script=Han}/u, `untranslated: ${text} -> ${english}`);
+      assert.match(english, /\. (Suggestion): .+\.$/u, english);
+      assert.equal(localizeBackendMessage(text, (source) => source), text);
+    }
+    assert.equal(
+      localizeBackendMessage("快速换机失败，原因是环境内重置未完成。解决建议：重启环境后核对恢复批次。", translate),
+      "Quick switch failed, the reset inside the environment didn't finish. Suggestion: Restart the environment, then check the recovery batch.",
+    );
+    assert.equal(
+      localizeBackendMessage("启动环境失败，卡在启动浏览器，原因未识别（最后一条错误：exit status 1）。解决建议：导出诊断包后重试。", translate),
+      "Start environment failed, stuck at Start browser, cause not recognized (last error: exit status 1). Suggestion: Export a diagnostics bundle, then try again.",
+    );
+  } finally {
+    setMessages({});
+  }
+});

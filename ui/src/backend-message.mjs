@@ -1,3 +1,4 @@
+import { failureFromText } from "./failure-text.mjs";
 import { catalog, translate } from "./message-catalog.mjs";
 
 const JOB_NAMES = new Set([
@@ -462,6 +463,27 @@ function localizeSentences(text, localize) {
   return out.join(" ");
 }
 
+// A three-part failure handed over as its joined text (usererror.Failure's
+// Error, such as a job's error shown outside the failure card):
+// 「{lead}，{reason}（最后一条错误：{raw}）。解决建议：{next}。」. Each part is
+// translated as the failure card does; null unless all of them are.
+function localizeJoinedFailure(text, localize) {
+  const failure = failureFromText(text);
+  if (!failure) return null;
+  const lead = localizeBackendMessage(failure.lead, localize);
+  const stuck = /^卡在(.+?)，(.+)$/su.exec(failure.reason);
+  const reason = stuck
+    ? translateTemplate(localize, "卡在{0}，{1}", localizeBackendMessage(stuck[1], localize), localizeBackendMessage(stuck[2], localize))
+    : localizeBackendMessage(failure.reason, localize);
+  const next = failure.next ? localizeBackendMessage(failure.next, localize) : "";
+  if (reason === null || /\p{Script=Han}/u.test(lead + reason + next)) return null;
+  // The last error line keeps what has no English as it came.
+  const raw = failure.raw ? localize("（最后一条错误：{0}）", localizeBackendMessage(failure.raw, localize)) : "";
+  const label = failure.level === "info" ? "下一步" : "解决建议";
+  const head = `${lead}${localize("，")}${reason}${raw}`.replace(/[.。]?$/u, ".");
+  return next ? `${head} ${localize(label)}${localize("：")}${next.replace(/[.。]?$/u, ".")}` : head;
+}
+
 // Template keys the explicit rules in localizeComposed translate themselves.
 let ruleKeySet = null;
 const ruleKeys = { has: key => (ruleKeySet ??= new Set(backendMessageKeys)).has(key) };
@@ -624,6 +646,8 @@ function localizeComposed(trimmed, localize) {
   // whole lead ("操作失败"); it is only the last resort.
   const templated = localizeByTemplate(trimmed, localize);
   if (templated !== null && !/\p{Script=Han}/u.test(templated)) return templated;
+  const joined = localizeJoinedFailure(trimmed, localize);
+  if (joined !== null) return joined;
   if ((m = trimmed.match(/^(.+)失败$/)) && JOB_NAMES.has(m[1])) {
     return translateTemplate(localize, "{0}失败", localize(m[1])) ?? trimmed;
   }

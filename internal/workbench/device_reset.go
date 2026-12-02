@@ -860,17 +860,19 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	rawOutcome, err := s.runGuestDeviceReset(ctx, guestReq)
 	release()
 	if err != nil {
-		return fmt.Errorf("环境内重置未完成，请先核对恢复批次：%w", err)
+		// The guest may have moved data already: its services stay stopped
+		// until a restart, and the batch shows what it moved.
+		return usererror.Fail("快速换机", "原因是环境内重置未完成", "重启环境后核对恢复批次", err, usererror.ToolRestart, usererror.ToolLog)
 	}
 	var outcome guestResetActionResponse
 	if json.Unmarshal(rawOutcome, &outcome) != nil || outcome.Irreversible || (outcome.Status != "ok" && outcome.Status != "partial") ||
 		(outcome.BatchID != "" && (len(outcome.BatchID) != 32 || !deviceResetIDPattern.MatchString(outcome.BatchID))) {
-		return errors.New("环境内重置返回了无效结果，请核对恢复批次")
+		return usererror.Fail("快速换机", "原因是环境内重置返回了无效结果", "重启环境后核对恢复批次", nil, usererror.ToolRestart, usererror.ToolLog)
 	}
 	if outcome.BatchID == "" {
 		for _, item := range outcome.Outcomes {
 			if item.Status == "cleaned" {
-				return errors.New("已移动资料但未收到恢复批次编号，请先核对恢复列表")
+				return usererror.Fail("快速换机", "原因是资料已移动但没有收到恢复批次编号", "重启环境后核对恢复批次", nil, usererror.ToolRestart, usererror.ToolLog)
 			}
 		}
 	}
@@ -915,7 +917,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 
 	s.setMessage("正在停止环境以应用新硬件身份…")
 	if err := s.hookStopEnv(ctx); err != nil {
-		return fmt.Errorf("停止环境失败：%w", err)
+		return quickResetFailure(err, "原因是停止环境失败", "重启环境后重试快速换机", usererror.ToolRestart, usererror.ToolLog)
 	}
 
 	vzReset := false
@@ -946,7 +948,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	s.saveLastDeviceResetResult(result)
 	s.setMessage("正在以全新身份重新启动环境…")
 	if err := s.hookStartEnv(false); err != nil {
-		return fmt.Errorf("环境重新启动后的验证未通过，请核对恢复批次：%w", err)
+		return quickResetFailure(err, "原因是环境重新启动后的验证未通过", "启动环境后核对恢复批次", usererror.ToolStart, usererror.ToolLog)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -984,6 +986,16 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=quick runtime=%s irreversible=%v", runtimeKind, irreversible))
 	return nil
+}
+
+// quickResetFailure is a quick switch's failure at a step that has its own:
+// a stop or a start already says what failed (the network check included),
+// anything else gets reason and next.
+func quickResetFailure(err error, reason, next string, tools ...string) error {
+	if _, ok := usererror.AsFailure(err); ok {
+		return err
+	}
+	return usererror.Fail("快速换机", reason, next, err, tools...)
 }
 
 // quickProfileNotSaved ends a quick switch whose new device profile could not

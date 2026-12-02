@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // All operations run locally inside the selected guest. The client can neither
@@ -54,7 +56,7 @@ func (s *Server) registerGuestDiskRecovery(mux *discoverableMux, execute func(co
 			}
 			plan = ""
 			if _, err := execute(ctx, cleanGuestPackages); err != nil {
-				requestError(w, errors.New("安装包缓存未能清理，请确认 APT 空闲后重新盘点"))
+				requestError(w, usererror.Fail("清理 APT 安装包缓存", "原因是 APT 清理命令未成功", "确认 APT 空闲后重新盘点", err, usererror.ToolLog))
 				return
 			}
 		}
