@@ -1,3 +1,5 @@
+import { localizeBackendMessage } from "./backend-message.mjs";
+
 // Why the workbench closed networking until the checks run again, as the
 // backend writes it (internal/workbench closeProxyGate, CloseObserved and the
 // network error). The reason shows on its own, after 「首次关闭原因：」, after
@@ -26,6 +28,23 @@ const gateCloseReason = new RegExp(`(?:^|[：。])(?:${gateCloseReasons.map(reas
 export function isSafetyCheckMessage(message) {
   return typeof message === "string" && (gateCloseReason.test(message) ||
     /关键(?:检查|检测)(?:尚未|未|失败|证据不完整)|完成关键检查|外网(?:未放行|保持关闭)|浏览器配置检查未通过/.test(message));
+}
+
+export function interruptionReason(interruption, tr) {
+  return interruption.reason
+    ? tr("首次关闭原因：{0}", localizeBackendMessage(interruption.reason, tr))
+    : tr("首次关闭原因未记录");
+}
+
+// The line under the welcome title while a job runs or networking is not
+// open, as SafetyMessage props: source is the backend text a translated
+// message stands for.
+export function welcomeStatus(status, busy, network, tr) {
+  if (busy) return { message: localizeBackendMessage(status.job.message, tr), source: status.job.message };
+  if (!status.ready) return { message: status.environment_update_error || "浏览器连接暂时不可用" };
+  const interruption = status.network_interruption;
+  if (interruption && !status.network_paused) return { message: interruptionReason(interruption, tr), source: interruption.reason || "" };
+  return { message: tr(network.label), source: network.label };
 }
 
 export function networkState(status, now = Date.now()) {

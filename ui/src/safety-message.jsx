@@ -36,11 +36,13 @@ export function SafetyChecklistButton({ message }) {
   return <button type="button" className="text-button" onClick={openChecklist}>{tr("查看检查清单")}</button>;
 }
 
-export function SafetyMessage({ message }) {
+// source is the backend text when message is already translated: the link
+// is decided on the Chinese original.
+export function SafetyMessage({ message, source = message }) {
   const tr = useTranslation();
   const openChecklist = useContext(SafetyChecklistContext);
   const text = localizeBackendMessage(message, tr);
-  if (!openChecklist || !isSafetyCheckMessage(message)) return text;
+  if (!openChecklist || !isSafetyCheckMessage(source)) return text;
   return <>
     <span className="safety-message-text">{text}</span>
     <button type="button" className="text-button safety-checklist-link" onClick={openChecklist}>

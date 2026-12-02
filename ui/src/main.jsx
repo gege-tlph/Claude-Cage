@@ -84,9 +84,9 @@ import {
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
-import { SafetyPanel, interruptionReason } from "./safety";
+import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkState, isGuestLocalURL } from "./safety-state.mjs";
+import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitText } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
@@ -2413,13 +2413,7 @@ function App() {
                   <div className="welcome-status">
                   {busy || (running && (!status.ready || network.mode !== "open")) ? (
                     <p className="welcome-subtitle">
-                      <SafetyMessage message={busy
-                        ? localizeBackendMessage(status.job.message, tr)
-                        : !status.ready
-                          ? status.environment_update_error || "浏览器连接暂时不可用"
-                          : status.network_interruption && !status.network_paused
-                            ? interruptionReason(status.network_interruption, tr)
-                            : tr(network.label)} />
+                      <SafetyMessage {...welcomeStatus(status, busy, network, tr)} />
                     </p>
                   ) : !running && (
                     <ol className="onboarding-steps" aria-label={tr("开始使用 Cage lite")}>

@@ -8,7 +8,9 @@ import {
   canonicalExitPolicy,
   gateCloseReasons,
   isSafetyCheckMessage,
+  welcomeStatus,
 } from "./safety-state.mjs";
+import { formatMessage } from "./message-catalog.mjs";
 
 test("check failures and incomplete evidence link to the checklist without tagging unrelated errors", () => {
   for (const message of [
@@ -50,6 +52,38 @@ test("network close reasons link to the checklist in the new and the old wording
     "环境组件清单缺失或上次更新中断，请重新启动环境以重建组件清单。",
     "内置代理已停止运行的说明",
   ]) assert.equal(isSafetyCheckMessage(message), false, message);
+});
+
+test("the welcome line decides the checklist link on the Chinese reason in every interface language", () => {
+  const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
+  const english = (source, ...values) => formatMessage(Object.hasOwn(en, source) ? en[source] : source, ...values);
+  const chinese = (source, ...values) => formatMessage(source, ...values);
+  const network = { mode: "closed", label: "外网已关闭" };
+  const status = { ready: true, network_interruption: { reason: "内置代理已停止" } };
+  const line = welcomeStatus(status, false, network, english);
+  assert.equal(line.message, "First closed because: The built-in proxy stopped");
+  assert.equal(isSafetyCheckMessage(line.message), false);
+  assert.equal(isSafetyCheckMessage(line.source), true);
+  assert.equal(welcomeStatus(status, false, network, chinese).message, "首次关闭原因：内置代理已停止");
+  assert.equal(isSafetyCheckMessage(welcomeStatus(status, false, network, chinese).source), true);
+  for (const tr of [english, chinese]) {
+    // Old wording from an old host agent, an unrecorded reason, a pause.
+    assert.equal(isSafetyCheckMessage(welcomeStatus({ ready: true, network_interruption: { reason: "本机中转已撤销，外网保持关闭" } }, false, network, tr).source), true);
+    assert.equal(isSafetyCheckMessage(welcomeStatus({ ready: true, network_interruption: {} }, false, network, tr).source), false);
+    assert.equal(isSafetyCheckMessage(welcomeStatus({ ...status, network_paused: true }, false, network, tr).source), false);
+  }
+  const busy = welcomeStatus({ job: { message: "正在启动环境…" } }, true, network, english);
+  assert.equal(busy.source, "正在启动环境…");
+  assert.notEqual(busy.message, busy.source);
+  assert.deepEqual(welcomeStatus({ ready: false, environment_update_error: "环境组件需要更新，请先保存浏览器和编辑器中的修改。" }, false, network, english),
+    { message: "环境组件需要更新，请先保存浏览器和编辑器中的修改。" });
+});
+
+test("the welcome card hands the Chinese source to SafetyMessage, which decides the link on it", () => {
+  const main = readFileSync(new URL("./main.jsx", import.meta.url), "utf8");
+  assert.match(main, /<SafetyMessage \{\.\.\.welcomeStatus\(status, busy, network, tr\)\} \/>/);
+  const component = readFileSync(new URL("./safety-message.jsx", import.meta.url), "utf8");
+  assert.match(component, /function SafetyMessage\(\{ message, source = message \}\)[^}]*?isSafetyCheckMessage\(source\)/);
 });
 
 test("every listed close reason is still written by the backend", () => {
