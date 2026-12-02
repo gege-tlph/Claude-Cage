@@ -87,7 +87,7 @@ func TestJobKeepsTheFailureAndItsStage(t *testing.T) {
 	var m jobManager
 	var operation sync.Mutex
 	_, err := m.submit(&operation, "start", 0, nil, nil, func() error {
-		m.execution().message("正在启动浏览器、编辑器与共享文件…")
+		m.execution().message("正在启动浏览器与共享文件…")
 		return usererror.Unrecognized("启动环境", "browser-display.service failed", "重试启动", errors.New("exit status 1"), usererror.ToolStart)
 	})
 	if err != nil {

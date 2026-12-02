@@ -3027,7 +3027,7 @@
   "正在应用出口所在地的时区与语言建议…": "Applying the exit's timezone and language…",
   "代理出口无法通过检查，正在启动离线环境…": "Proxy exit failed the check; starting the environment offline…",
   "首次准备 Linux 环境与开发工具，可能需要数分钟…": "Preparing Linux and developer tools for the first time…",
-  "正在启动浏览器、编辑器与共享文件…": "Starting the browser, editor and shared files…",
+  "正在启动浏览器与共享文件…": "Starting the browser and shared files…",
   "正在验证新出口，现有环境保持运行…": "Verifying the new exit; the environment keeps running…",
   "正在连接项目文件夹…": "Connecting project folders…",
   "正在重新连接环境…": "Reconnecting to the environment…",
