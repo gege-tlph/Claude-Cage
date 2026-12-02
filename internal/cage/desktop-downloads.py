@@ -364,7 +364,10 @@ class Downloads:
                     if not name or not valid_name(name):
                         continue
                     if _is_temp_download_name(name):
-                        if mask & 0x40 and cookie:
+                        # Only Chromium's .crdownload pairs with a prompt:
+                        # rsync's .name.XXXXXX and x.tmp -> x are other
+                        # programs writing into place, not a download.
+                        if mask & 0x40 and cookie and name.lower().endswith('.crdownload'):
                             now = time.monotonic()
                             for old in [c for c, seen in renames.items() if now - seen > 30]:
                                 del renames[old]
