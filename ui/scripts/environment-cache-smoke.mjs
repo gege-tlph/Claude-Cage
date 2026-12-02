@@ -55,7 +55,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
     await diskDialog.getByRole("button",{name:"取消"}).click();
     assert.deepEqual(diskCalls,[{action:"inspect"}]);
     await panel.getByRole("button",{name:"清理 APT 安装包缓存"}).click();
-    await diskDialog.getByRole("button",{name:"清理 APT 安装包缓存"}).click();
+    await diskDialog.getByRole("button",{name:"清理",exact:true}).click();
     await panel.getByText("环境磁盘空间不足",{exact:true}).waitFor({state:"hidden"});
     assert.deepEqual(diskCalls[1],{action:"clean-packages",plan_id:"disk-plan"});
     const cli = panel.getByRole("checkbox", { name: "Claude Code · 默认账户缓存", exact: true });
