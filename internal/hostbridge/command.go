@@ -57,14 +57,17 @@ type Command struct {
 // CommandRequest is one command awaiting approval. Dir is the directory it
 // would run in and Project the allowed project directory that contains it (or
 // empty when running outside any open project), both with symlinks resolved.
-// Shell is empty when the platform's default shell is used.
+// Shell is empty when the platform's default shell is used. Background says
+// the call returns at once while the command goes on, for up to Timeout.
 type CommandRequest struct {
-	Command string
-	Shell   string
-	Dir     string
-	Project string
-	Stdin   string
-	Env     map[string]string
+	Command    string
+	Shell      string
+	Dir        string
+	Project    string
+	Stdin      string
+	Env        map[string]string
+	Background bool
+	Timeout    time.Duration
 }
 
 type commandInput struct {
@@ -237,31 +240,32 @@ func (c Command) run(ctx context.Context, in commandInput) (commandOutput, error
 	if _, err := shellCommand(in.Command, shell); err != nil {
 		return commandOutput{}, err
 	}
+	if in.Background && c.Jobs == nil {
+		return commandOutput{}, errors.New("background commands are not available")
+	}
+	timeout, longest := defaultCommandTimeout, maxCommandTimeout
+	if in.Background {
+		timeout, longest = defaultBackgroundTimeout, maxBackgroundTimeout
+	}
+	if in.TimeoutSeconds > 0 {
+		timeout = min(time.Duration(in.TimeoutSeconds)*time.Second, longest)
+	}
 	if c.Approve != nil {
 		if err := c.Approve(ctx, CommandRequest{
-			Command: in.Command,
-			Shell:   shell,
-			Dir:     dir,
-			Project: project,
-			Stdin:   in.Stdin,
-			Env:     in.Env,
+			Command:    in.Command,
+			Shell:      shell,
+			Dir:        dir,
+			Project:    project,
+			Stdin:      in.Stdin,
+			Env:        in.Env,
+			Background: in.Background,
+			Timeout:    timeout,
 		}); err != nil {
 			return commandOutput{}, err
 		}
 	}
 	if in.Background {
-		if c.Jobs == nil {
-			return commandOutput{}, errors.New("background commands are not available")
-		}
-		timeout := defaultBackgroundTimeout
-		if in.TimeoutSeconds > 0 {
-			timeout = min(time.Duration(in.TimeoutSeconds)*time.Second, maxBackgroundTimeout)
-		}
 		return c.Jobs.start(in.Command, shell, dir, in.Stdin, in.Env, timeout)
-	}
-	timeout := defaultCommandTimeout
-	if in.TimeoutSeconds > 0 {
-		timeout = min(time.Duration(in.TimeoutSeconds)*time.Second, maxCommandTimeout)
 	}
 	output := &cappedBuffer{limit: commandOutputLimit}
 	return execute(ctx, in.Command, shell, dir, in.Stdin, in.Env, timeout, output)

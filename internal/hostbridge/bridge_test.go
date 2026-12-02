@@ -310,6 +310,45 @@ func TestBackgroundCommandShowsOutputWhileRunningAndCanBeStopped(t *testing.T) {
 	}
 }
 
+// The approval sees whether a command goes on in the background after the
+// call returns, and the time limit it will run with.
+func TestCommandApprovalSeesBackgroundAndTimeLimit(t *testing.T) {
+	dir := t.TempDir()
+	jobs := NewJobs()
+	t.Cleanup(jobs.Close)
+	var asked []CommandRequest
+	command := Command{Dirs: func() []string { return []string{dir} }, Jobs: jobs, Approve: func(_ context.Context, request CommandRequest) error {
+		asked = append(asked, request)
+		return errors.New("the user refused this command")
+	}}
+	for _, each := range []struct {
+		in         commandInput
+		background bool
+		timeout    time.Duration
+	}{
+		{commandInput{Command: "echo a"}, false, defaultCommandTimeout},
+		{commandInput{Command: "echo a", TimeoutSeconds: 60}, false, time.Minute},
+		{commandInput{Command: "echo a", TimeoutSeconds: 24 * 3600}, false, maxCommandTimeout},
+		{commandInput{Command: "echo a", Background: true}, true, defaultBackgroundTimeout},
+		{commandInput{Command: "echo a", Background: true, TimeoutSeconds: 90}, true, 90 * time.Second},
+		{commandInput{Command: "echo a", Background: true, TimeoutSeconds: 24 * 3600}, true, maxBackgroundTimeout},
+	} {
+		asked = nil
+		if _, err := command.run(context.Background(), each.in); err == nil {
+			t.Fatalf("%+v: a refused command ran", each.in)
+		}
+		if len(asked) != 1 || asked[0].Background != each.background || asked[0].Timeout != each.timeout {
+			t.Fatalf("%+v: asked about %+v", each.in, asked)
+		}
+	}
+	// Without Jobs a background command could not run: no one is asked.
+	asked = nil
+	command.Jobs = nil
+	if _, err := command.run(context.Background(), commandInput{Command: "echo a", Background: true}); err == nil || len(asked) != 0 {
+		t.Fatalf("asked %d times: %v", len(asked), err)
+	}
+}
+
 func TestBackgroundCommandsAreBoundedAndEndWithTheBridge(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the commands are for a POSIX shell")

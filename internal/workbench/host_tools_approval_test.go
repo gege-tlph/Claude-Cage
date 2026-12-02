@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
@@ -205,6 +206,54 @@ func TestHostApprovalShowsEnvironmentVariables(t *testing.T) {
 	err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: command, Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": "1"}})
 	if err == nil || !strings.Contains(err.Error(), "约 31 行") {
 		t.Fatalf("variables past the last line: %v", err)
+	}
+}
+
+// A background command goes on after the call returns: the dialog says so
+// first, with how long it may run, locally and on a remote client.
+func TestHostApprovalShowsBackgroundState(t *testing.T) {
+	var asked atomic.Int32
+	var shown string
+	approvals := approvalsAnswering(desktop.Once, true, &asked, &shown)
+	var remote remoteApprovalPrompt
+	approvals.remoteAsk = func(_ context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool) {
+		remote = prompt
+		return desktop.Deny, false
+	}
+	for limit, state := range map[time.Duration]string{
+		30 * time.Minute:             "后台运行 · 最长 30 分钟",
+		90 * time.Second:             "后台运行 · 最长 1 分 30 秒",
+		6 * time.Hour:                "后台运行 · 最长 6 小时",
+		2*time.Hour + 15*time.Minute: "后台运行 · 最长 2 小时 15 分钟",
+		0:                            "后台运行",
+	} {
+		request := hostbridge.CommandRequest{Command: "make", Dir: "/p/a", Background: true, Timeout: limit}
+		if err := approvals.approve(context.Background(), request); err != nil {
+			t.Fatal(err)
+		}
+		if want := state + "\n\nmake"; remote.Command != want || !strings.Contains(shown, "\n\n"+want+"\n\n") {
+			t.Fatalf("%s: the remote client is asked about %q, the dialog shows:\n%s", limit, remote.Command, shown)
+		}
+		if _, msg := formatRemoteApprovalDialog("prod-vps", remote); !strings.Contains(msg, state+"\n\nmake") {
+			t.Fatalf("the remote dialog: %s", msg)
+		}
+	}
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "make", Dir: "/p/a", Timeout: 2 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(shown, "后台运行") || remote.Command != "make" {
+		t.Fatalf("a command that waits says it runs in the background:\n%s", shown)
+	}
+
+	// The state takes two lines: 28 lines of command fit only when the call
+	// waits for it.
+	command := strings.TrimSuffix(strings.Repeat("echo a\n", 28), "\n")
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: command, Dir: "/p/a"}); err != nil {
+		t.Fatal(err)
+	}
+	err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: command, Dir: "/p/a", Background: true, Timeout: 30 * time.Minute})
+	if err == nil || !strings.Contains(err.Error(), "约 31 行") {
+		t.Fatalf("the state past the last line: %v", err)
 	}
 }
 

@@ -260,9 +260,9 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
 }
 
-// hostCommandApprovalText is what the user approves for a command: the
-// command, the environment variables the caller sets, one KEY=VALUE a line,
-// and its standard input. A request the dialog cannot show in full is
+// hostCommandApprovalText is what the user approves for a command: whether
+// it runs in the background and for how long, the command, the environment
+// variables the caller sets, one KEY=VALUE a line, and its standard input. A request the dialog cannot show in full is
 // refused before anyone is asked, saying what to change.
 func hostCommandApprovalText(request hostbridge.CommandRequest) (string, error) {
 	for name, value := range request.Env {
@@ -278,6 +278,15 @@ func hostCommandApprovalText(request hostbridge.CommandRequest) (string, error) 
 	}
 	if request.Stdin != "" {
 		body = body + "\n\n标准输入\n" + request.Stdin
+	}
+	// A background command goes on after the call returns, for up to its
+	// time limit: said first, as a state.
+	if request.Background {
+		status := "后台运行"
+		if limit := usererror.Duration(request.Timeout); limit != "" {
+			status = "后台运行 · 最长 " + limit
+		}
+		body = status + "\n\n" + body
 	}
 	if hiddenText(body + request.Dir + request.Shell + request.Project) {
 		return "", usererror.Fail("运行命令", "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再运行", nil)
