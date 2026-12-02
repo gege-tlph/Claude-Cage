@@ -436,7 +436,7 @@ internal static class UpdateInstaller
     {
         null or "initializing" or "acquiring_installation_lock" or "checking_powershell_language" or "healing_transaction_record" or "recovering_previous_installation" => 2,
         "checking_destination" => 5,
-        "unpacking_application" or "copying_patched_application" => 10,
+        "unpacking_application" or "copying_patched_application" or "writing_uninstaller" => 10,
         "verifying_patched_application" => 30,
         "detecting_webview_runtime" => 45,
         "installing_webview_runtime" => 50,
