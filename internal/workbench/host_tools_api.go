@@ -373,6 +373,12 @@ func (s *Server) recordHostPluginOn(name string, on bool) error {
 			return nil
 		}
 		next.HostModeOn = on
+		// Host mode starts from asking each time it is turned on: an "always
+		// allow" given while it was on does not outlast turning it off. Taken
+		// back on both turns, it must be gone before host mode is on.
+		if err := s.hostGrantStore().revokeHostMode(); err != nil && on {
+			return err
+		}
 	} else {
 		if on != slices.Contains(off, name) {
 			return nil

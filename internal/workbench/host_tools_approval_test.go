@@ -458,3 +458,50 @@ func TestRemotePromptOffersAlwaysOnlyForAPluginsTool(t *testing.T) {
 		}
 	}
 }
+
+// Host mode starts from asking each time it is turned on: turning it off
+// takes back its "always allow" and the grants for projects from before it.
+// Other plugins keep theirs.
+func TestTurningHostModeOffTakesBackAlways(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	grants := s.hostGrantStore()
+	grantAll := func() {
+		t.Helper()
+		for _, key := range []string{hostGrantPlugin + hostCommandsPlugin, hostGrantProject + "/p/a", hostGrantPlugin + "clock"} {
+			if err := grants.grant(key, hostCommandsPermissions); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		if grants.allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) || len(grants.projects()) != 0 {
+			t.Fatalf("%s: host mode is still allowed without asking", when)
+		}
+		if !grants.allowed(hostGrantPlugin+"clock", hostCommandsPermissions) {
+			t.Fatalf("%s: another plugin's grant was taken back", when)
+		}
+	}
+	// A grant left from before this rule is gone once host mode is on.
+	grantAll()
+	if err := s.setHostPluginOn(hostCommandsPlugin, true); err != nil || !s.preferences.HostModeOn {
+		t.Fatalf("turning host mode on: %v", err)
+	}
+	check("turned on")
+	grantAll()
+	if err := s.setHostPluginOn(hostCommandsPlugin, false); err != nil || s.preferences.HostModeOn {
+		t.Fatalf("turning host mode off: %v", err)
+	}
+	check("turned off")
+
+	if err := s.setHostPluginOn(hostCommandsPlugin, true); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	approvals := approvalsAnswering(desktop.Once, true, &asked, nil)
+	approvals.allowAnyDir = true
+	approvals.grants = grants
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a"}); err != nil || asked.Load() != 1 {
+		t.Fatalf("host mode turned on again did not ask (%d): %v", asked.Load(), err)
+	}
+}
