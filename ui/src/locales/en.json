@@ -6822,5 +6822,15 @@
   "任务记录已不可用": "The job record is no longer available",
   "Error: Lima 找不到要运行的 QEMU：{0}\n  检查 QEMU_SYSTEM_X86_64 指向的程序是否存在且可执行。\n": "Error: Lima can't find the QEMU to run: {0}\n  Check that the program QEMU_SYSTEM_X86_64 names exists and is executable.\n",
   "Error: 没有可读取的 x86_64 UEFI 固件（OVMF），Debian 环境以 UEFI 启动，无法运行。\n  Debian/Ubuntu 安装：sudo apt install ovmf\n  其他发行版安装对应的 OVMF（edk2）固件包；自定义 QEMU 可将 edk2-x86_64-code.fd 放在其安装前缀的 share/qemu/ 或 ~/.local/share/qemu/ 下。\n  详情：{0}\n": "Error: no readable x86_64 UEFI firmware (OVMF); the Debian environment boots with UEFI and can't run.\n  Debian/Ubuntu: sudo apt install ovmf\n  Other distributions: install their OVMF (edk2) firmware package; a custom QEMU can take edk2-x86_64-code.fd in its prefix's share/qemu/ or in ~/.local/share/qemu/.\n  Details: {0}\n",
-  "已检测到 Debian 工作台所需的 Linux 虚拟化组件与 UEFI 固件（{0}）。": "The Linux virtualization components and UEFI firmware ({0}) the Debian workbench needs were found."
+  "已检测到 Debian 工作台所需的 Linux 虚拟化组件与 UEFI 固件（{0}）。": "The Linux virtualization components and UEFI firmware ({0}) the Debian workbench needs were found.",
+  "删除恢复批次": "Delete recovery batch",
+  "已保留恢复批次 {0}": "Recovery batch {0} kept",
+  "已移动资料但未收到恢复批次编号，请先核对恢复列表": "Data was moved but no recovery batch number came back; check the recovery list first",
+  "恢复批次 {0} 的删除结果未确认": "Deletion of recovery batch {0} is unconfirmed",
+  "恢复批次 {0} 的删除结果未确认：{1}": "Deletion of recovery batch {0} is unconfirmed: {1}",
+  "恢复批次操作结果未确认，请刷新状态后核对": "The recovery batch operation result is unconfirmed; refresh the status and check",
+  "无法记录已保留的恢复批次 {0}：{1}": "Couldn't record kept recovery batch {0}: {1}",
+  "环境内重置未完成，请先核对恢复批次：{0}": "The reset inside the environment didn't finish; check the recovery batch first: {0}",
+  "环境内重置返回了无效结果，请核对恢复批次": "The reset inside the environment returned an invalid result; check the recovery batch",
+  "环境重新启动后的验证未通过，请核对恢复批次：{0}": "Verification after the environment restart failed; check the recovery batch: {0}"
 }

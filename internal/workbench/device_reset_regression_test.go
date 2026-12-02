@@ -96,15 +96,14 @@ func TestQuickDeviceResetContainerGoesOnWithoutOldIdentity(t *testing.T) {
 	}
 }
 
+// Data left behind would follow the new identity, so a partial cleanup
+// stops before the environment is stopped or its identity rotated, keeps the
+// recovery batch, and reports an unfinished reset (never a completed one).
 func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
-	for _, tc := range []struct {
-		name, status string
-		startErr     error
-	}{
+	batch := strings.Repeat("c", 32)
+	for _, tc := range []struct{ name, status string }{
 		{name: "partial", status: "partial"},
 		{name: "inconsistent status", status: "ok"},
-		{name: "restart failed", status: "partial", startErr: errors.New("restart failed")},
-		{name: "network failed", status: "partial", startErr: networkCheckError{errors.New("network failed")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testServer(t)
@@ -117,7 +116,6 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			id.Hostname = profile.Hostname
-			var hardware *guestidentity.Identity
 			s.deviceReset = deviceResetHooks{
 				currentLima: func(context.Context, string) (vm.IdentityInfo, error) {
 					return vm.IdentityInfo{VMType: "qemu", Identity: id}, nil
@@ -126,59 +124,95 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 					if req["action"] == "inspect" {
 						return []byte(`{"version":1}`), nil
 					}
+					if req["irreversible"] != false {
+						t.Fatalf("the guest must keep the batch until verification: %+v", req)
+					}
 					return json.Marshal(map[string]any{
-						"status": tc.status, "os_rotated": true,
+						"status": tc.status, "batch_id": batch, "os_rotated": true,
 						"outcomes": []map[string]string{
 							{"id": "browser_profile", "status": "error", "reason": "permission denied"},
 							{"id": "claude_code", "status": "cleaned"},
 						},
 					})
 				},
-				stopEnv: func() error { return nil },
-				rotateLima: func(_ context.Context, _ string, next *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
-					hardware = next
-					return id, false, nil
+				stopEnv: func() error { t.Fatal("stopped after a partial cleanup"); return nil },
+				rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
+					t.Fatal("rotated hardware after a partial cleanup")
+					return nil, false, nil
 				},
-				startEnv: func(bool) error {
-					current, err := guestprofile.Load(s.profile)
-					if err != nil || hardware == nil || current.Hostname != hardware.Hostname || current.Hostname == "ORIGINAL" {
-						t.Fatalf("restart received inconsistent identity: profile=%+v hardware=%+v err=%v", current, hardware, err)
-					}
-					return tc.startErr
-				},
+				startEnv: func(bool) error { t.Fatal("restarted after a partial cleanup"); return nil },
 			}
-			err = s.executeQuickDeviceReset([]string{"browser_profile", "claude_code"}, false)
-			stage := "清理所选资料"
-			var netErr networkCheckError
-			if tc.startErr != nil && !errors.As(tc.startErr, &netErr) {
-				stage = "重新启动环境"
-			} else {
-				failure, ok := usererror.AsFailure(err)
-				if !ok || failure.Level != usererror.LevelWarn {
-					t.Fatalf("failed cleanup must report an incomplete reset with a usable environment: %v", err)
-				}
-				if _, submitErr := s.jobs.submit(&sync.Mutex{}, "device-reset", 0, nil, nil, func() error { return err }); submitErr != nil {
-					t.Fatal(submitErr)
-				}
-				job := waitDeviceResetJob(t, s)
-				if job.Failure == nil || job.Failure.Level != usererror.LevelWarn || len(job.Failure.Tools) == 0 {
-					t.Fatalf("job lost the actionable cleanup warning: %+v", job.Failure)
-				}
-				if tc.startErr != nil && !strings.Contains(job.Error, "联网检查未通过") {
-					t.Fatalf("job hid the network check failure: %s", job.Error)
-				}
+			err = s.executeQuickDeviceReset([]string{"browser_profile", "claude_code"}, true)
+			failure, ok := usererror.AsFailure(err)
+			if !ok || failure.Level != usererror.LevelWarn {
+				t.Fatalf("failed cleanup must report an incomplete reset: %v", err)
 			}
-			if tc.startErr != nil && !errors.Is(err, tc.startErr) {
-				t.Fatalf("lost startup failure: %v", err)
+			if _, submitErr := s.jobs.submit(&sync.Mutex{}, "device-reset", 0, nil, nil, func() error { return err }); submitErr != nil {
+				t.Fatal(submitErr)
+			}
+			job := waitDeviceResetJob(t, s)
+			if job.Failure == nil || job.Failure.Level != usererror.LevelWarn || len(job.Failure.Tools) == 0 {
+				t.Fatalf("job lost the actionable cleanup warning: %+v", job.Failure)
 			}
 			last := s.loadLastDeviceResetResult()
-			if last == nil || !last.Incomplete || last.CompletedAt != 0 || last.Stage != stage || last.After.Hostname != hardware.Hostname {
+			if last == nil || !last.Incomplete || last.CompletedAt != 0 || last.Stage != "清理所选资料" ||
+				last.BatchID != batch || last.BatchState != "retained" || last.Irreversible {
 				t.Fatalf("lost incomplete cleanup result: %+v", last)
 			}
 			if len(last.SkippedItems) != 1 || last.SkippedItems[0] != "browser_profile" || len(last.CleanedItems) != 1 || last.CleanedItems[0] != "claude_code" {
 				t.Fatalf("lost cleanup outcomes: %+v", last)
 			}
+			unchanged, err := guestprofile.Load(s.profile)
+			if err != nil || unchanged.Hostname != "ORIGINAL" {
+				t.Fatalf("profile rotated after a partial cleanup: %+v, %v", unchanged, err)
+			}
 		})
+	}
+}
+
+// A failed restart (the network check included) is a failed verification:
+// the reset stays unfinished at that stage and the batch is not deleted.
+func TestQuickDeviceResetKeepsBatchWhenVerificationFails(t *testing.T) {
+	batch := strings.Repeat("d", 32)
+	for _, startErr := range []error{errors.New("restart failed"), networkCheckError{errors.New("network failed")}} {
+		s := testServer(t)
+		profile, err := guestprofile.Create(s.profile, guestprofile.Options{Hostname: "ORIGINAL"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := guestidentity.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id.Hostname = profile.Hostname
+		s.deviceReset = deviceResetHooks{
+			currentLima: func(context.Context, string) (vm.IdentityInfo, error) {
+				return vm.IdentityInfo{VMType: "qemu", Identity: id}, nil
+			},
+			runGuestReset: func(_ context.Context, req map[string]any) ([]byte, error) {
+				switch req["action"] {
+				case "inspect":
+					return []byte(`{"version":1}`), nil
+				case "delete_batch":
+					t.Fatal("deleted the batch after a failed verification")
+				}
+				return json.Marshal(map[string]any{
+					"status": "ok", "batch_id": batch, "os_rotated": true,
+					"outcomes": []map[string]string{{"id": "claude_code", "status": "cleaned"}},
+				})
+			},
+			stopEnv:    func() error { return nil },
+			rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) { return id, false, nil },
+			startEnv:   func(bool) error { return startErr },
+		}
+		if err := s.executeQuickDeviceReset([]string{"claude_code"}, true); !errors.Is(err, startErr) {
+			t.Fatalf("lost startup failure: %v", err)
+		}
+		last := s.loadLastDeviceResetResult()
+		if last == nil || !last.Incomplete || last.CompletedAt != 0 || last.Stage != "重新启动环境" ||
+			last.BatchID != batch || last.BatchState != "retained" || last.After.Hostname == "" {
+			t.Fatalf("lost unfinished reset state: %+v", last)
+		}
 	}
 }
 

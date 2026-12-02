@@ -103,6 +103,7 @@ type deviceResetResult struct {
 	Irreversible      bool               `json:"irreversible"`
 	ArchiveID         string             `json:"archive_id,omitempty"`
 	BatchID           string             `json:"batch_id,omitempty"`
+	BatchState        string             `json:"batch_state,omitempty"`
 	Before            deviceResetSummary `json:"before"`
 	After             deviceResetSummary `json:"after"`
 	CleanedItems      []string           `json:"cleaned_items"`
@@ -413,6 +414,9 @@ func (s *Server) saveLastDeviceResetResult(result *deviceResetResult) error {
 		}
 		path = filepath.Join(dir, filepath.Base(path))
 	}
+	if err := host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
+		return err
+	}
 	return writePrivate(path, result)
 }
 
@@ -668,7 +672,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	guestReq := map[string]any{
 		"action":       "reset",
 		"items":        items,
-		"irreversible": irreversible,
+		"irreversible": false, // Retain the batch until restart and verification have succeeded.
 		"rotate_os":    true,
 		"rotate_ssh":   runtimeKind != "container",
 		"hostname":     nextIdentity.Hostname,
@@ -685,16 +689,25 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	rawOutcome, err := s.runGuestDeviceReset(ctx, guestReq)
 	release()
 	if err != nil {
-		return fmt.Errorf("客机内重置失败，请重试：%w", err)
+		return fmt.Errorf("环境内重置未完成，请先核对恢复批次：%w", err)
 	}
 	var outcome guestResetActionResponse
-	if json.Unmarshal(rawOutcome, &outcome) != nil || outcome.Status == "" {
-		return errors.New("客机内重置返回了无效结果")
+	if json.Unmarshal(rawOutcome, &outcome) != nil || outcome.Irreversible || (outcome.Status != "ok" && outcome.Status != "partial") ||
+		(outcome.BatchID != "" && (len(outcome.BatchID) != 32 || !deviceResetIDPattern.MatchString(outcome.BatchID))) {
+		return errors.New("环境内重置返回了无效结果，请核对恢复批次")
 	}
+	if outcome.BatchID == "" {
+		for _, item := range outcome.Outcomes {
+			if item.Status == "cleaned" {
+				return errors.New("已移动资料但未收到恢复批次编号，请先核对恢复列表")
+			}
+		}
+	}
+	// Each stage is recorded before it runs, so an interrupted reset is shown
+	// as unfinished at that stage, never as completed.
 	result := &deviceResetResult{
 		Mode: "quick", Incomplete: true, Stage: "停止环境",
-		Irreversible: irreversible, BatchID: outcome.BatchID,
-		Before: beforeSummary, OSRotated: outcome.OSRotated,
+		BatchID: outcome.BatchID, Before: beforeSummary, OSRotated: outcome.OSRotated,
 		CleanedItems: []string{}, SkippedItems: []string{},
 	}
 	for _, o := range outcome.Outcomes {
@@ -704,7 +717,26 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 			result.SkippedItems = append(result.SkippedItems, o.ID)
 		}
 	}
-	s.saveLastDeviceResetResult(result)
+	if result.BatchID != "" {
+		result.BatchState = "retained"
+	}
+	if outcome.Status == "partial" || len(result.SkippedItems) > 0 {
+		// Data left behind would follow the new identity: stop before rotating.
+		result.Stage = "清理所选资料"
+		if err := s.saveLastDeviceResetResult(result); err != nil {
+			return fmt.Errorf("保存换机结果失败：%w", err)
+		}
+		return usererror.Fail("快速换机", "原因是部分所选资料未清理", "检查未清理项目后重试快速换机", nil, usererror.ToolLog, usererror.ToolDiagnostics).WithLevel(usererror.LevelWarn)
+	}
+	if err := s.saveLastDeviceResetResult(result); err != nil {
+		if result.BatchID != "" {
+			return fmt.Errorf("无法记录已保留的恢复批次 %s：%w", result.BatchID, err)
+		}
+		return fmt.Errorf("保存换机结果失败：%w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	s.setMessage("正在停止环境以应用新硬件身份…")
 	if err := s.hookStopEnv(); err != nil {
@@ -741,22 +773,35 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	result.After = buildDeviceSummary(nextProfile, nextIdentity, runtimeKind, nextIdentity.Hostname, prefixOf(nextIdentity.MachineID(), 8))
 	s.saveLastDeviceResetResult(result)
 	s.setMessage("正在以全新身份重新启动环境…")
-	startErr := s.hookStartEnv(false)
-	var netErr networkCheckError
-	if startErr != nil && !errors.As(startErr, &netErr) {
-		return fmt.Errorf("新身份已写入，但重启环境未就绪：%w", startErr)
+	if err := s.hookStartEnv(false); err != nil {
+		return fmt.Errorf("环境重新启动后的验证未通过，请核对恢复批次：%w", err)
 	}
-	if outcome.Status == "partial" || len(result.SkippedItems) > 0 {
-		result.Stage = "清理所选资料"
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if irreversible && result.BatchID != "" {
+		// A lost reply cannot certify whether the guest completed deletion.
+		// Keep the reference until the guest acknowledges this exact batch.
+		result.Stage = "删除恢复批次"
+		result.BatchState = "cleanup_unconfirmed"
 		if err := s.saveLastDeviceResetResult(result); err != nil {
-			return fmt.Errorf("保存换机结果失败：%w", errors.Join(err, startErr))
+			return err
 		}
-		reason, next := "原因是部分所选资料未清理", "检查未清理项目后重试快速换机"
-		if startErr != nil {
-			reason = "原因是部分所选资料未清理，且联网检查未通过"
-			next = "检查未清理项目和网络设置后重试快速换机"
+		if err := ctx.Err(); err != nil {
+			result.BatchState = "retained"
+			return errors.Join(err, s.saveLastDeviceResetResult(result))
 		}
-		return usererror.Fail("快速换机", reason, next, startErr, usererror.ToolLog, usererror.ToolDiagnostics).WithLevel(usererror.LevelWarn)
+		data, err := s.runGuestDeviceReset(ctx, map[string]any{"action": "delete_batch", "batch": result.BatchID})
+		if err != nil {
+			return fmt.Errorf("恢复批次 %s 的删除结果未确认：%w", result.BatchID, err)
+		}
+		var deleted guestResetActionResponse
+		if json.Unmarshal(data, &deleted) != nil || deleted.Status != "ok" || deleted.BatchID != result.BatchID {
+			return fmt.Errorf("恢复批次 %s 的删除结果未确认", result.BatchID)
+		}
+		result.BatchState = "deleted"
+		result.BatchID = ""
+		result.Irreversible = true
 	}
 
 	result.CompletedAt = time.Now().Unix()
@@ -766,9 +811,6 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 		return fmt.Errorf("保存换机结果失败：%w", err)
 	}
 	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=quick runtime=%s irreversible=%v", runtimeKind, irreversible))
-	if startErr != nil {
-		return fmt.Errorf("换机已完成，环境已启动，联网检查未通过：%w", startErr)
-	}
 	return nil
 }
 
@@ -1029,7 +1071,7 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 	for _, t := range defaultDeviceResetTargets() {
 		allIDs = append(allIDs, t.ID)
 	}
-	s.saveLastDeviceResetResult(&deviceResetResult{
+	recordErr := s.saveLastDeviceResetResult(&deviceResetResult{
 		Mode:              "rebuild",
 		CompletedAt:       time.Now().Unix(),
 		Irreversible:      irreversible,
@@ -1041,10 +1083,10 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 		SMBIOSRotated:     newRuntime == "qemu",
 		OSRotated:         true,
 	})
-	if cleanupErr == nil {
+	if cleanupErr == nil && recordErr == nil {
 		diagnostics.Log("info", "device-reset", fmt.Sprintf("rebuild completed runtime=%s irreversible=%v archive=%s", newRuntime, irreversible, finalArchiveID))
 	}
-	return cleanupErr
+	return errors.Join(cleanupErr, recordErr)
 }
 
 type rebuildContainer interface {
@@ -1136,7 +1178,7 @@ func (s *Server) executeContainerRebuild(ctx context.Context, env rebuildContain
 	for _, t := range defaultDeviceResetTargets() {
 		allIDs = append(allIDs, t.ID)
 	}
-	s.saveLastDeviceResetResult(&deviceResetResult{
+	recordErr := s.saveLastDeviceResetResult(&deviceResetResult{
 		Mode:         "rebuild",
 		CompletedAt:  time.Now().Unix(),
 		Irreversible: irreversible,
@@ -1146,7 +1188,7 @@ func (s *Server) executeContainerRebuild(ctx context.Context, env rebuildContain
 		CleanedItems: allIDs,
 		OSRotated:    true,
 	})
-	return cleanupErr
+	return errors.Join(cleanupErr, recordErr)
 }
 
 func (s *Server) deviceResetRestoreHandler(w http.ResponseWriter, r *http.Request) {
@@ -1194,6 +1236,10 @@ func (s *Server) deviceResetRestoreHandler(w http.ResponseWriter, r *http.Reques
 		s.restartAfterRestore()
 		if err != nil {
 			requestError(w, errors.New("恢复批次失败，已有数据与恢复副本均保留"))
+			return
+		}
+		if err := s.recordBatchAction(input.ID, "restore", data); err != nil {
+			requestError(w, err)
 			return
 		}
 		jsonReply(w, json.RawMessage(data))
@@ -1451,6 +1497,10 @@ func (s *Server) deviceResetDeleteArchiveHandler(w http.ResponseWriter, r *http.
 			requestError(w, errors.New("删除恢复批次失败"))
 			return
 		}
+		if err := s.recordBatchAction(input.ID, "delete_batch", data); err != nil {
+			requestError(w, err)
+			return
+		}
 		jsonReply(w, json.RawMessage(data))
 		return
 	}
@@ -1483,6 +1533,24 @@ func (s *Server) deviceResetDeleteArchiveHandler(w http.ResponseWriter, r *http.
 		return
 	}
 	jsonReply(w, map[string]any{"status": "ok", "id": input.ID})
+}
+
+// Reconcile a user-initiated restore or delete with the saved receipt.
+func (s *Server) recordBatchAction(id, action string, data []byte) error {
+	var reply guestResetActionResponse
+	if json.Unmarshal(data, &reply) != nil || reply.BatchID != id || (reply.Status != "ok" && !(action == "restore" && reply.Status == "partial")) {
+		return errors.New("恢复批次操作结果未确认，请刷新状态后核对")
+	}
+	last := s.loadLastDeviceResetResult()
+	if last == nil || last.BatchID != id || reply.Status == "partial" {
+		return nil
+	}
+	last.BatchID = ""
+	last.BatchState = ""
+	if action == "delete_batch" {
+		last.BatchState = "deleted"
+	}
+	return s.saveLastDeviceResetResult(last)
 }
 
 // Keep the manifest until the other contents are gone. A partially deleted

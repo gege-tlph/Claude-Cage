@@ -112,7 +112,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
   const [summaryClosed, setSummaryClosed] = useState(readSummaryClosed);
   // An irreversible reset whose old archive is still listed did not finish
   // its cleanup; the archive row says so instead of a summary.
-  const showSummary = lastResult && !resetIncomplete && summaryKey(lastResult) !== summaryClosed
+  const showSummary = lastResult?.completed_at && !resetIncomplete && summaryKey(lastResult) !== summaryClosed
     && !maintenance.job?.running && !maintenance.job?.error && !(lastResult.irreversible && lastResult.archive_id);
   function closeSummary() {
     const key = summaryKey(lastResult);
@@ -535,6 +535,12 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </p>
           )}
 
+          {lastResult?.batch_state === "retained" && (
+            <p role="status">{tr("已保留恢复批次 {0}", lastResult.batch_id)}</p>
+          )}
+          {lastResult?.batch_state === "cleanup_unconfirmed" && (
+            <p role="alert">{tr("删除未完成")} · {lastResult.batch_id}</p>
+          )}
           {resetIncomplete && !status.job?.running && (
             <div role="status" className="cache-result" aria-label={tr("最近一次换机摘要")}>
               <strong>{tr("快速换机未完成")}</strong>
