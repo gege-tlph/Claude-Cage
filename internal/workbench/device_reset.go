@@ -606,6 +606,13 @@ func (s *Server) recoverDeviceResetArchives() {
 				continue
 			}
 		}
+		// A container rebuild names its container archive in the manifest
+		// right after archiving it: without the name, stopped around that
+		// step, the old container may be in an archive this one cannot
+		// restore.
+		if manifest.RuntimeKind == "container" && manifest.ContainerArchiveID == "" {
+			exact = false
+		}
 		manifest.State = archiveIncomplete
 		if claimed && exact {
 			manifest.State = archiveReady

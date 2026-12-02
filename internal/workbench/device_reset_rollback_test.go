@@ -308,6 +308,10 @@ func TestStartupRecoversStagingArchives(t *testing.T) {
 	writeStagingArchive(t, s, deviceResetArchive{ID: "e5e5e5e5e5e5e5e5"}, "lima-instance")
 	emptyFolder := writeStagingArchive(t, s, deviceResetArchive{ID: "f6f6f6f6f6f6f6f6"})
 	writeStagingArchive(t, s, deviceResetArchive{ID: "0707070707070707", State: archiveReady, CreatedAt: 4, HasInstance: true}, "lima-instance")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "1818181818181818", State: archiveStaging, CreatedAt: 5, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "1818181818181818"}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "2929292929292929", State: archiveStaging, CreatedAt: 6, RuntimeKind: "container",
+		HasGuestProfile: true}, "guest-profile.json")
 	if len(s.listDeviceResetArchives()) != 1 {
 		t.Fatal("staging archives were listed before recovery")
 	}
@@ -324,12 +328,14 @@ func TestStartupRecoversStagingArchives(t *testing.T) {
 		"c3c3c3c3c3c3c3c3": archiveIncomplete, // a restore's swap, stopped half way
 		"e5e5e5e5e5e5e5e5": archiveIncomplete, // stopped before its manifest
 		"0707070707070707": archiveReady,
+		"1818181818181818": archiveReady,      // archived container named
+		"2929292929292929": archiveIncomplete, // stopped around archiving the container
 	} {
 		if states[id].State != want {
 			t.Errorf("archive %s: %+v, want %s", id, states[id], want)
 		}
 	}
-	if len(states) != 5 {
+	if len(states) != 7 {
 		t.Errorf("listed archives: %+v", states)
 	}
 	if b := states["b2b2b2b2b2b2b2b2"]; b.HasInstance || !b.HasBaseTemplate {
