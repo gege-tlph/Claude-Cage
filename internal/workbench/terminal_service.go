@@ -648,6 +648,12 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 			cause:    err,
 			exitCode: exitCode,
 		}
+	case strings.Contains(stderr, "正在安装 Claude Code"):
+		return &accountProbeError{
+			message:  "正在安装 Claude Code，请等安装完成后重试",
+			cause:    err,
+			exitCode: exitCode,
+		}
 	case strings.Contains(stderr, "未找到官方 Claude Code CLI") ||
 		strings.Contains(lower, "claude is not installed") ||
 		strings.Contains(lower, "claude: command not found"):
