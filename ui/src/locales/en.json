@@ -6819,5 +6819,8 @@
   "清理旧容器归档 {0} 失败：{1}": "Cleaning up old container archive {0} failed: {1}",
   "清理旧环境归档 {0} 失败：{1}": "Cleaning up old environment archive {0} failed: {1}",
   "重建新机失败：{0}": "Rebuilding the environment failed: {0}",
-  "任务记录已不可用": "The job record is no longer available"
+  "任务记录已不可用": "The job record is no longer available",
+  "Error: Lima 找不到要运行的 QEMU：{0}\n  检查 QEMU_SYSTEM_X86_64 指向的程序是否存在且可执行。\n": "Error: Lima can't find the QEMU to run: {0}\n  Check that the program QEMU_SYSTEM_X86_64 names exists and is executable.\n",
+  "Error: 没有可读取的 x86_64 UEFI 固件（OVMF），Debian 环境以 UEFI 启动，无法运行。\n  Debian/Ubuntu 安装：sudo apt install ovmf\n  其他发行版安装对应的 OVMF（edk2）固件包；自定义 QEMU 可将 edk2-x86_64-code.fd 放在其安装前缀的 share/qemu/ 或 ~/.local/share/qemu/ 下。\n  详情：{0}\n": "Error: no readable x86_64 UEFI firmware (OVMF); the Debian environment boots with UEFI and can't run.\n  Debian/Ubuntu: sudo apt install ovmf\n  Other distributions: install their OVMF (edk2) firmware package; a custom QEMU can take edk2-x86_64-code.fd in its prefix's share/qemu/ or in ~/.local/share/qemu/.\n  Details: {0}\n",
+  "已检测到 Debian 工作台所需的 Linux 虚拟化组件与 UEFI 固件（{0}）。": "The Linux virtualization components and UEFI firmware ({0}) the Debian workbench needs were found."
 }
