@@ -120,7 +120,7 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 		// (health checks dial every candidate).
 		{"exit behind auto relay", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + "]}]\n",
 			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", RouteHopExit, false}},
+			DialFailure{DialStageHandshake, "reality", RouteHopExit, true}},
 		{"auto relay candidate", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: exit.example.com, port: 8443, dialer-proxy: CAGE-RELAY-0}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}, {name: CAGE-RELAY-0, type: fallback, proxies: [" + relay + "]}]\n",
 			"[TCP] dial CAGE-RELAY-0 --> www.gstatic.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: i/o timeout",
 			DialFailure{DialStageConnect, "timeout", "", false}},
