@@ -1040,11 +1040,13 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 			active := s.networkOpenLocked(time.Now()) && g.RunID == observed.RunID && g.Epoch == observed.Epoch
 			s.mu.Unlock()
 			if active {
-				reason := "本次采样未取得出口地址"
+				// The grant stays and this request is not retried: a warning
+				// with the next step, not a closure.
+				reason := "原因是本次采样超时，未取得出口地址"
 				if errors.Is(err, cage.ErrExitProbeBlocked) {
-					reason = "经所选代理可以访问连通性检查地址，但出口地址查询未得到应答"
+					reason = "原因是经所选代理可以访问连通性检查地址，但出口地址查询未得到应答"
 				}
-				err = usererror.New("验证代理出口", reason, transientExitProbeMessage, err)
+				err = usererror.Fail("验证代理出口", reason, "稍后再验证一次", err).WithLevel(usererror.LevelWarn)
 			}
 		}
 		requestError(w, err)

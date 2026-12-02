@@ -6788,8 +6788,6 @@
   "代理配置无法验证": "The proxy configuration can't be verified",
   "出口检测暂时超时，正在重试": "The exit check timed out for now; retrying",
   "出口检测暂时超时，正在重试一次…": "The exit check timed out for now; retrying once…",
-  "本次采样未取得出口地址": "This sample got no exit address",
-  "经所选代理可以访问连通性检查地址，但出口地址查询未得到应答": "The connectivity check address is reachable through the selected proxy, but the exit address lookup got no answer",
   "联网检测所属的授权已失效": "The grant this network check belonged to has expired",
   "自动重检正在等待内置代理就绪": "The automatic recheck is waiting for the built-in proxy",
   "请重启环境加载新版网络组件。{0}": "Restart the environment to load the new network components. {0}",
@@ -6836,5 +6834,8 @@
   "检测未启动": "The check didn't start",
   "联网检查尚未完成，还没有取得全部检测结果": "The network check hasn't finished and not all results are in yet",
   "旧代理核心尚未停止，请迁移到远程节点后重新应用": "The old proxy core hasn't stopped. Move to a remote node and apply again",
-  "尚未配置有效节点": "No valid node configured yet"
+  "尚未配置有效节点": "No valid node configured yet",
+  "原因是本次采样超时，未取得出口地址": "this sample timed out and returned no exit address",
+  "原因是经所选代理可以访问连通性检查地址，但出口地址查询未得到应答": "the connectivity check address is reachable through the selected proxy, but the exit address lookup got no answer",
+  "稍后再验证一次": "Verify again later"
 }
