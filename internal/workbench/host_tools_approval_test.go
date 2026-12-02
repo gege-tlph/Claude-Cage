@@ -225,26 +225,33 @@ func TestHostApprovalForAPluginIsSeparateFromProjects(t *testing.T) {
 	}
 }
 
-// Commands can be allowed for good on the plugin page, one open project at
-// a time: Windows's dialog has only allow and deny.
-func TestCommandsAreAllowedForAProjectOnThePluginPage(t *testing.T) {
+// A grant for one project, from before host mode, lets no command or file
+// operation through and cannot be made again; it can still be taken back.
+func TestLegacyProjectGrantAllowsNothing(t *testing.T) {
 	project := t.TempDir()
 	real, err := filepath.EvalSymlinks(project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{profile: t.TempDir(), projectShares: map[string]*projectShare{project: {}}}
-	if err := s.setHostPluginAlways(hostCommandsPlugin, filepath.Join(t.TempDir(), "elsewhere"), true); err == nil {
-		t.Fatal("commands were allowed for a folder that is not an open project")
+	if err := s.setHostPluginAlways(hostCommandsPlugin, project, true); err == nil || len(s.hostGrantStore().projects()) != 0 {
+		t.Fatalf("commands were allowed for one project: %v", err)
 	}
-	if err := s.setHostPluginAlways(hostCommandsPlugin, project, true); err != nil {
+	if err := s.hostGrantStore().grant(hostGrantProject+real, []string{"commands"}); err != nil {
 		t.Fatal(err)
 	}
-	if projects := s.hostGrantStore().projects(); len(projects) != 1 || projects[0] != real {
-		t.Fatalf("allowed projects %q, want %q", projects, real)
-	}
-	if !s.hostGrantStore().allowed(hostGrantProject+real, []string{"commands"}) {
-		t.Fatal("the grant does not let commands through")
+	for _, anyDir := range []bool{true, false} {
+		var asked atomic.Int32
+		approvals := approvalsAnswering(desktop.Deny, true, &asked, nil)
+		approvals.allowAnyDir = anyDir
+		approvals.grants = s.hostGrantStore()
+		if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: real, Project: real}); err == nil || asked.Load() != 1 {
+			t.Fatalf("any dir %v: a legacy project grant let a command through (asked %d): %v", anyDir, asked.Load(), err)
+		}
+		long := hostbridge.CommandRequest{Command: "echo " + strings.Repeat("a", hostApprovalCommandMax), Dir: real, Project: real}
+		if err := approvals.approve(context.Background(), long); err == nil {
+			t.Fatalf("any dir %v: a legacy project grant let a command too long to show through", anyDir)
+		}
 	}
 	if err := s.setHostPluginAlways(hostCommandsPlugin, real, false); err != nil || len(s.hostGrantStore().projects()) != 0 {
 		t.Fatalf("taking the grant back: %v %q", err, s.hostGrantStore().projects())

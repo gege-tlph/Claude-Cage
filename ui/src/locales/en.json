@@ -6841,5 +6841,8 @@
   "原因是随包的 UEFI 固件文件损坏或无法读取": "the UEFI firmware file shipped with the app is damaged or can't be read",
   "随包的 UEFI 固件文件损坏或无法读取": "The UEFI firmware file shipped with the app is damaged or can't be read",
   "请重新安装 Cage lite。": "Reinstall Cage lite.",
-  "远程主机　{0}\n插件「{1}」\n工具　{2}{3}\n\n{4}\n\n插件将在远程主机上运行。": "Remote host  {0}\nPlugin \"{1}\"\nTool  {2}{3}\n\n{4}\n\nThe plugin runs on the remote host."
+  "远程主机　{0}\n插件「{1}」\n工具　{2}{3}\n\n{4}\n\n插件将在远程主机上运行。": "Remote host  {0}\nPlugin \"{1}\"\nTool  {2}{3}\n\n{4}\n\nThe plugin runs on the remote host.",
+  "设置始终允许": "Set always allow",
+  "原因是主机模式不按项目授权": "host mode is not granted per project",
+  "在插件页把授权改为「始终允许」": "On the plugin page, set the permission to \"Always allow\""
 }

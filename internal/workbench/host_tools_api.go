@@ -17,6 +17,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -40,8 +41,9 @@ type hostPluginView struct {
 	Icon      bool `json:"icon,omitempty"`
 	Supported bool `json:"supported"`
 	// Always says calls to the plugin's tools are allowed without asking.
-	// AlwaysProjects, for the built-in plugin, are the folders in which
-	// commands are.
+	// AlwaysProjects, for the built-in plugin, are grants for one project
+	// each from before host mode. They allow nothing and are listed to be
+	// taken back.
 	Always         bool     `json:"always"`
 	AlwaysProjects []string `json:"always_projects,omitempty"`
 	// Enabled is false for a plugin the user turned off.
@@ -311,21 +313,6 @@ func (s *Server) setHostPluginOn(name string, on bool) error {
 	return s.recordHostPluginOn(name, on)
 }
 
-// hostToolProject finds dir among the project folders the commands may run
-// in, given as listed in folders or with links resolved, and returns it as
-// the commands name it: with links resolved.
-func (s *Server) hostToolProject(dir string) (string, bool) {
-	if dir == "" {
-		return "", false
-	}
-	for _, allowed := range s.hostToolDirs() {
-		if real, err := filepath.EvalSymlinks(allowed); err == nil && (allowed == dir || real == dir) {
-			return real, true
-		}
-	}
-	return "", false
-}
-
 // setHostPluginAlways records that the plugin's tools need no asking, or
 // takes that back. A grant taken back holds for calls already allowed in
 // this start too, so the tools are started again.
@@ -333,16 +320,13 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	grants := s.hostGrantStore()
 	if name == hostCommandsPlugin {
 		if always {
-			if project == "" {
-				return grants.grant(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions)
+			// A host-mode command reaches the whole computer from any
+			// folder: a grant for one project would not keep it there.
+			// Those from before host mode can only be taken back.
+			if project != "" {
+				return usererror.Fail("设置始终允许", "原因是主机模式不按项目授权", "在插件页把授权改为「始终允许」", nil)
 			}
-			// Legacy per-project grant path remains supported when a specific
-			// open project folder is passed.
-			real, ok := s.hostToolProject(project)
-			if !ok {
-				return errors.New("请选择一个已打开的项目")
-			}
-			return grants.grant(hostGrantProject+real, []string{"commands"})
+			return grants.grant(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions)
 		}
 		var err error
 		if project == "" {
@@ -432,8 +416,8 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		Plugin string `json:"plugin"`
 		On     *bool  `json:"on"`
 		// Always, with Plugin, allows that plugin's tools without asking, or
-		// takes that back. For "commands" it can only be taken back: for
-		// every project, or for the one in Project.
+		// takes that back. For "commands", Project names a grant for one
+		// project from before host mode, which can only be taken back.
 		Always  *bool  `json:"always"`
 		Project string `json:"project"`
 		// Settings, with Plugin, are values to keep for the plugin, by

@@ -68,10 +68,11 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 			return err
 		}
 	}
-	// Allowed for good on the plugin page (or a legacy project grant): long
-	// scripts and agent prompts run without a dialog to fit in.
-	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) ||
-		(request.Project != "" && a.alwaysAllowed(hostGrantProject+request.Project, []string{"commands"})) {
+	// Allowed for good on the plugin page: long scripts and agent prompts run
+	// without a dialog to fit in. A grant for one project, from before host
+	// mode, allows nothing: it was given for commands that could reach only
+	// the project, and a host-mode command reaches the whole computer.
+	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
 		if strings.ContainsRune(request.Command, '\x00') || strings.ContainsRune(request.Stdin, '\x00') {
 			return unshowableRequest("the request contains NUL bytes and was not run")
 		}
