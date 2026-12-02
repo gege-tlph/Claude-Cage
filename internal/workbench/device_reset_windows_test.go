@@ -58,7 +58,7 @@ func TestQuickDeviceResetUsesWindowsStorageContext(t *testing.T) {
 			t.Setenv("CAGE_LOGICAL_LIMA_HOME", "unrelated-logical-home")
 			cleanupFailed := false
 			s.deviceReset = deviceResetHooks{
-				stopEnv:  func() error { return nil },
+				stopEnv:  func(context.Context) error { return nil },
 				startEnv: func(bool) error { return nil },
 				runGuestReset: func(_ context.Context, req map[string]any) ([]byte, error) {
 					if req["action"] == "inspect" {

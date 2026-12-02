@@ -347,7 +347,7 @@ func TestSettingAsideUbuntuEnvironmentMovesItUnchangedBeforeDebian(t *testing.T)
 	before := profileFilesForTest(t, s.profile)
 	stopped, started := 0, 0
 	s.deviceReset = deviceResetHooks{
-		stopEnv:  func() error { stopped++; return nil },
+		stopEnv:  func(context.Context) error { stopped++; return nil },
 		startEnv: func(bool) error { started++; return nil },
 	}
 	var queried []string
@@ -440,7 +440,7 @@ func TestSettingAsideRunningUbuntuEnvironmentChangesNothing(t *testing.T) {
 	ubuntuEnvironmentForTest(t, s, "ubuntu-24.04")
 	before := profileFilesForTest(t, s.profile)
 	s.deviceReset = deviceResetHooks{
-		stopEnv:  func() error { return nil },
+		stopEnv:  func(context.Context) error { return nil },
 		startEnv: func(bool) error { t.Error("started with the old environment in place"); return nil },
 	}
 	s.abandonedVMState = func(_ context.Context, name string) (bool, error) { return name == "base", nil }
@@ -507,7 +507,7 @@ func TestSettingAsideStartedUbuntuInstallation(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.deviceReset = deviceResetHooks{stopEnv: func() error { return nil }, startEnv: func(bool) error { return nil }}
+	s.deviceReset = deviceResetHooks{stopEnv: func(context.Context) error { return nil }, startEnv: func(bool) error { return nil }}
 	s.abandonedVMState = func(context.Context, string) (bool, error) { return false, nil }
 	if response := desktopRequestForTest(s, http.MethodPost, "/api/start", []byte(`{"set_aside_abandoned":true}`)); response.Code != http.StatusOK {
 		t.Fatalf("%d %s", response.Code, response.Body.String())

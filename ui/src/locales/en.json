@@ -6795,9 +6795,6 @@
   "首次关闭原因：{0}": "First closed because: {0}",
   "首次关闭原因未记录": "First close reason not recorded",
   "下次重检：{0}": "Next recheck: {0}",
-  "{0}；停止新环境失败，已保留旧环境归档 {1}：{2}": "{0}; stopping the new environment failed, so old environment archive {1} was kept: {2}",
-  "{0}；未能完整回滚，已保留旧环境归档 {1}": "{0}; the rollback did not finish, so old environment archive {1} was kept",
-  "{0}；未能完整回滚，已保留旧环境归档 {1}：{2}": "{0}; the rollback did not finish, so old environment archive {1} was kept: {2}",
   "创建新容器失败：{0}": "Creating the new container failed: {0}",
   "启动新容器失败：{0}": "Starting the new container failed: {0}",
   "已回滚到原有环境：{0}": "Rolled back to the previous environment: {0}",
@@ -6865,5 +6862,13 @@
   "{0}\n\n原文\n{1}\n\n新文\n{2}": "{0}\n\nOld text\n{1}\n\nNew text\n{2}",
   "原因是确认内容约 {0} 行，超过确认框能完整显示的 {1} 行": "the request takes about {0} lines, more than the {1} lines the dialog can show in full",
   "后台运行": "In the background",
-  "后台运行 · 最长 {0}": "In the background · up to {0}"
+  "后台运行 · 最长 {0}": "In the background · up to {0}",
+  "归档不完整": "Incomplete archive",
+  "彻底换新机": "Full new machine",
+  "彻底换新机失败": "Full new machine switch failed",
+  "原因是回滚时未能停止新环境，旧环境保留在归档 {0}": "the new environment couldn't be stopped during the rollback; the old environment is kept in archive {0}",
+  "原因是回滚时有旧环境文件未能放回，旧环境保留在归档 {0}": "some old environment files couldn't be put back during the rollback; the old environment is kept in archive {0}",
+  "原因是回滚时未能恢复旧容器，旧环境保留在归档 {0}": "the old container couldn't be restored during the rollback; the old environment is kept in archive {0}",
+  "停止环境后在「旧环境归档与恢复」中回滚到此旧机": "Stop the environment, then use Roll back to this old machine under Old environment archives and restore",
+  "在「旧环境归档与恢复」中回滚到此旧机": "Use Roll back to this old machine under Old environment archives and restore"
 }

@@ -300,6 +300,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			}
 			// One read for the home screen. Later polls reuse this snapshot.
 			s.cacheDeletedStorage()
+			// No job runs yet: an old environment left in a staging archive
+			// is listed again before anything can move it.
+			s.recoverDeviceResetArchives()
 		}
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()

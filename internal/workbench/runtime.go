@@ -333,13 +333,18 @@ func (s *Server) monitor(ctx context.Context) {
 }
 
 func (s *Server) runCage(args ...string) error {
+	return s.runCageContext(s.operationContext(), args...)
+}
+
+// runCageContext is runCage under ctx in place of the operation's context:
+// a rollback stops the environment even after its job was canceled.
+func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	boot := len(args) > 0 && args[0] == "vm-start"
 	if boot {
 		if err := s.requireCurrentLinuxTransferMount(); err != nil {
 			return err
 		}
 	}
-	ctx := s.operationContext()
 	// Setup and startup can both install dependencies. Downloads own their
 	// inactivity timeouts; the operation context still permits an explicit stop.
 	if !boot && (len(args) != 1 || args[0] != "setup") {
@@ -641,7 +646,13 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	return browserNotReady(time.Since(waited))
 }
-func (s *Server) stopEnvironment() (returned error) {
+func (s *Server) stopEnvironment() error {
+	return s.stopEnvironmentContext(s.operationContext())
+}
+
+// stopEnvironmentContext is stopEnvironment with the stop commands run under
+// ctx in place of the operation's context.
+func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 	s.desktopStatus.invalidate()
 	defer s.desktopStatus.invalidate()
 	explicitStop := s.jobs.snapshot().Kind == "stop"
@@ -652,7 +663,7 @@ func (s *Server) stopEnvironment() (returned error) {
 	}()
 	s.setMessage("正在停止环境…")
 	if (explicitStop || s.jobs.snapshot().Kind == "storage") && cage.InstanceJobID(filepath.Join(s.profile, "state"), "base-building") != "" {
-		if err := s.runCage("stop", "--keep-proxy", "base-building"); err != nil {
+		if err := s.runCageContext(ctx, "stop", "--keep-proxy", "base-building"); err != nil {
 			return err
 		}
 	}
@@ -683,7 +694,7 @@ func (s *Server) stopEnvironment() (returned error) {
 	}
 	// Internal restarts keep the already validated core alive. Explicit stop
 	// releases it above only after the environment has stopped successfully.
-	if err := s.runCage("stop", "--keep-proxy"); err != nil {
+	if err := s.runCageContext(ctx, "stop", "--keep-proxy"); err != nil {
 		return err
 	}
 	return nil

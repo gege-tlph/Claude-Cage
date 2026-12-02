@@ -38,7 +38,7 @@ func TestQuickDeviceResetChecksInstanceBeforeGuestChanges(t *testing.T) {
 			}
 			return []byte(`{"version":1,"status":"ok"}`), nil
 		},
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
 			return nil, false, readErr
 		},
@@ -78,7 +78,7 @@ func TestQuickDeviceResetContainerGoesOnWithoutOldIdentity(t *testing.T) {
 			}
 			return []byte(`{"version":1,"status":"ok"}`), nil
 		},
-		stopEnv:  func() error { return nil },
+		stopEnv:  func(context.Context) error { return nil },
 		startEnv: func(bool) error { return nil },
 		rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
 			t.Error("a container's Lima identity was rotated")
@@ -135,7 +135,7 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 						},
 					})
 				},
-				stopEnv: func() error { t.Fatal("stopped after a partial cleanup"); return nil },
+				stopEnv: func(context.Context) error { t.Fatal("stopped after a partial cleanup"); return nil },
 				rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
 					t.Fatal("rotated hardware after a partial cleanup")
 					return nil, false, nil
@@ -201,9 +201,11 @@ func TestQuickDeviceResetKeepsBatchWhenVerificationFails(t *testing.T) {
 					"outcomes": []map[string]string{{"id": "claude_code", "status": "cleaned"}},
 				})
 			},
-			stopEnv:    func() error { return nil },
-			rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) { return id, false, nil },
-			startEnv:   func(bool) error { return startErr },
+			stopEnv: func(context.Context) error { return nil },
+			rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
+				return id, false, nil
+			},
+			startEnv: func(bool) error { return startErr },
 		}
 		if err := s.executeQuickDeviceReset([]string{"claude_code"}, true); !errors.Is(err, startErr) {
 			t.Fatalf("lost startup failure: %v", err)
@@ -242,7 +244,7 @@ func TestQuickDeviceResetKeepsIncompleteResult(t *testing.T) {
 				"outcomes": []map[string]string{{"id": "browser_profile", "status": "cleaned"}},
 			})
 		},
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		rotateLima: func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
 			return nil, false, writeErr
 		},
