@@ -1,5 +1,31 @@
+// Why the workbench closed networking until the checks run again, as the
+// backend writes it (internal/workbench closeProxyGate, CloseObserved and the
+// network error). The reason shows on its own, after 「首次关闭原因：」, after
+// the restart hint for an old host agent, or as the reason of a failure.
+export const gateCloseReasons = [
+  "网络恢复意图无法保存",
+  "控制服务正在退出",
+  "内置代理已停止",
+  "内置代理未就绪",
+  "代理配置无法读取",
+  "本机中转已撤销",
+  "环境组件清单缺失或上次更新中断",
+  "环境组件需要更新",
+  "已保存待验证的静态 IP 基准",
+  "检测未启动",
+  "联网检查尚未完成，还没有取得全部检测结果",
+  "旧代理核心尚未停止，请迁移到远程节点后重新应用",
+  "尚未配置有效节点",
+];
+
+// A whole reason only: 「环境组件需要更新，请先保存…」 is an update notice.
+const gateCloseReason = new RegExp(`(?:^|[：。])(?:${gateCloseReasons.map(reason => reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:$|[。；])`);
+
+// 「外网保持关闭」 is the old wording: a host agent started by 0.2.6 or earlier
+// can outlive an update and still reports it.
 export function isSafetyCheckMessage(message) {
-  return typeof message === "string" && /关键(?:检查|检测)(?:尚未|未|失败|证据不完整)|完成关键检查|外网(?:未放行|保持关闭)|浏览器配置检查未通过/.test(message);
+  return typeof message === "string" && (gateCloseReason.test(message) ||
+    /关键(?:检查|检测)(?:尚未|未|失败|证据不完整)|完成关键检查|外网(?:未放行|保持关闭)|浏览器配置检查未通过/.test(message));
 }
 
 export function networkState(status, now = Date.now()) {

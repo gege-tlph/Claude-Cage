@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import {
   networkState,
   reportForSharing,
   isGuestLocalURL,
   canonicalExitPolicy,
+  gateCloseReasons,
   isSafetyCheckMessage,
 } from "./safety-state.mjs";
 
@@ -18,6 +20,43 @@ test("check failures and incomplete evidence link to the checklist without taggi
   ]) assert.equal(isSafetyCheckMessage(message), true, message);
   for (const message of [undefined, "", "关键检查已通过", "关键检查进行中", "项目文件夹连接失败", "Git 设置已写入，但检查尚未通过。", "资源限制未通过核验"])
     assert.equal(isSafetyCheckMessage(message), false, message);
+});
+
+test("network close reasons link to the checklist in the new and the old wording", () => {
+  for (const reason of gateCloseReasons) {
+    for (const message of [reason, `首次关闭原因：${reason}`, `请重启环境加载新版网络组件。${reason}`])
+      assert.equal(isSafetyCheckMessage(message), true, message);
+  }
+  for (const message of [
+    "验证代理出口失败：内置代理未就绪。请先启动环境",
+    "内置代理未就绪；正在重新检测",
+  ]) assert.equal(isSafetyCheckMessage(message), true, message);
+  // Wording of 0.2.6 and earlier, still reported by an old host agent.
+  for (const message of [
+    "内置代理未就绪；外网保持关闭",
+    "首次关闭原因：本机中转已撤销，外网保持关闭",
+    "首次关闭原因：联网检查尚未完成，还没有取得全部检测结果。外网保持关闭。",
+    "请重启环境加载新版网络组件。尚未配置有效节点，外网保持关闭",
+    "已保存待验证的静态 IP 基准，实时出口与完整检查通过前外网保持关闭",
+    "旧代理核心尚未停止，请迁移到远程节点后重新应用；外网保持关闭",
+  ]) assert.equal(isSafetyCheckMessage(message), true, message);
+  for (const message of [
+    "首次关闭原因未记录",
+    "首次关闭原因：网络保持暂停，请手动恢复后再联网",
+    "当前节点已被移除，请选择新节点",
+    "已保存待验证的静态 IP",
+    "已保存待验证的静态 IP 基准（8.8.8.8）。待代理恢复后请重新检测联网，实时出口、国家与隔离检查全部通过前不会放行外网：代理未连接",
+    "环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。",
+    "环境组件清单缺失或上次更新中断，请重新启动环境以重建组件清单。",
+    "内置代理已停止运行的说明",
+  ]) assert.equal(isSafetyCheckMessage(message), false, message);
+});
+
+test("every listed close reason is still written by the backend", () => {
+  const root = new URL("../../internal/workbench/", import.meta.url);
+  const source = readdirSync(root).filter(name => name.endsWith(".go") && !name.endsWith("_test.go"))
+    .map(name => readFileSync(new URL(name, root), "utf8")).join("\n");
+  for (const reason of gateCloseReasons) assert.ok(source.includes(JSON.stringify(reason)), reason);
 });
 
 test("an unchanged exit policy does not restart the VM because of empty optional fields", () => {
