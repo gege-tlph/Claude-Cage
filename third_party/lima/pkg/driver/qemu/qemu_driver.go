@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"text/template"
 	"time"
@@ -849,21 +850,8 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 		logrus.WithError(err).Warnf("failed to open the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
 		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
 	}
-	// Disconnect only closes the socket: it also ends a Connect or a press
-	// still waiting for a hung QEMU.
-	defer func() { _ = qmpClient.Disconnect() }()
-	connect := func() (func() error, error) {
-		if err := qmpClient.Connect(); err != nil {
-			return nil, fmt.Errorf("failed to connect to the QMP socket %#q: %w", qmpSockPath, err)
-		}
-		rawClient := raw.NewMonitor(qmpClient)
-		return func() error {
-			if err := rawClient.SystemPowerdown(); err != nil {
-				return fmt.Errorf("failed to send system_powerdown command via the QMP socket %#q: %w", qmpSockPath, err)
-			}
-			return nil
-		}, nil
-	}
+	connect, disconnect := qmpPowerButton(qmpClient, qmpSockPath)
+	defer disconnect()
 	timeoutCtx, timeoutCancel := context.WithTimeout(ctx, timeout)
 	defer timeoutCancel()
 
@@ -894,6 +882,50 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 		logrus.Warnf("QEMU did not exit in %v, forcibly killing QEMU", timeout)
 		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
 	}
+}
+
+// qmpPowerButton returns the steps awaitPowerdown runs on QEMU's monitor:
+// connect, which yields the power button press, and disconnect, for when the
+// shutdown is over.
+//
+// go-qemu's Disconnect waits for the reply stream that only a successful
+// Connect creates: before that it blocks forever. So disconnect closes the
+// monitor only once connected, and a Connect that succeeds after the shutdown
+// ended closes it itself. A Connect still waiting for a hung QEMU returns when
+// killing QEMU closes the socket.
+func qmpPowerButton(mon *qmp.SocketMonitor, sockPath string) (connect func() (func() error, error), disconnect func()) {
+	var mu sync.Mutex
+	var connected, finished bool
+	connect = func() (func() error, error) {
+		if err := mon.Connect(); err != nil {
+			return nil, fmt.Errorf("failed to connect to the QMP socket %#q: %w", sockPath, err)
+		}
+		mu.Lock()
+		if finished {
+			mu.Unlock()
+			_ = mon.Disconnect()
+			return nil, errors.New("the shutdown ended before QMP connected")
+		}
+		connected = true
+		mu.Unlock()
+		rawClient := raw.NewMonitor(mon)
+		return func() error {
+			if err := rawClient.SystemPowerdown(); err != nil {
+				return fmt.Errorf("failed to send system_powerdown command via the QMP socket %#q: %w", sockPath, err)
+			}
+			return nil
+		}, nil
+	}
+	disconnect = func() {
+		mu.Lock()
+		finished = true
+		wasConnected := connected
+		mu.Unlock()
+		if wasConnected {
+			_ = mon.Disconnect()
+		}
+	}
+	return connect, disconnect
 }
 
 // powerButtonRepeat is how often awaitPowerdown presses the power button
