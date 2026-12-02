@@ -879,7 +879,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.safetyOp.Unlock()
 	if err != nil {
 		if previous != nil {
-			_, _ = client.CloseObserved(context.Background(), *previous, "检测未启动，外网保持关闭")
+			_, _ = client.CloseObserved(context.Background(), *previous, "检测未启动")
 		}
 		return err
 	}
@@ -892,7 +892,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		paused := s.networkPaused
 		s.mu.Unlock()
 		if !granted && !paused {
-			reason := "联网检查尚未完成，还没有取得全部检测结果。外网保持关闭。"
+			reason := "联网检查尚未完成，还没有取得全部检测结果"
 			if returned != nil {
 				reason = returned.Error()
 			}
@@ -1048,7 +1048,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		}
 		hostReach, hostReachConfirmed := hostReachIssue(boundary, boundaryInput["proxy_port"] != nil)
 		if hostReach == "" && !boundary.ManagementConnected && after.Counters.PrivateDenied > state.Counters.PrivateDenied && s.managementRequiresSession(ctx) {
-			evidence := "guest 到宿主管理端口的连接被拒绝；本机接口无会话访问被拒绝；链路本地元数据地址的直连探针未连通"
+			evidence := "环境到宿主管理端口的连接被拒绝；本机接口无会话访问被拒绝；链路本地元数据地址的直连探针未连通"
 			if boundaryInput["proxy_port"] != nil {
 				evidence += "；用户代理端口的直连探针未连通"
 			}

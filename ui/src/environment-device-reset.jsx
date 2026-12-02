@@ -610,11 +610,11 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <div className="setting-summary-row" key={archive.id}>
                   <span>
                     {new Date(archive.created_at * 1000).toLocaleString(activeInterfaceLanguage())} · {archive.previous_hostname || archive.id} ·{" "}
-                    {archive.state === "deleting" ? tr("删除未完成") : formatBytes(archive.bytes)}
+                    {archive.state === "deleting" ? tr("删除未完成") : archive.state === "incomplete" ? tr("归档不完整") : formatBytes(archive.bytes)}
                   </span>
                   <span className="device-reset-archive-actions">
                     <button
-                      disabled={busy || archive.state === "deleting"}
+                      disabled={busy || archive.state !== "ready"}
                       onClick={() => restoreRecord("archive", archive.id, archive.previous_hostname || archive.id)}
                     >
                       {tr("回滚到此旧机")}

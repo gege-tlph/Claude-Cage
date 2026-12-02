@@ -1,3 +1,4 @@
+import { failureFromText } from "./failure-text.mjs";
 import { catalog, translate } from "./message-catalog.mjs";
 
 const JOB_NAMES = new Set([
@@ -39,9 +40,11 @@ const PROGRESS_TEMPLATES = [
 // Errors that carry a value: [pattern, catalog key, indexes of values that
 // are messages themselves and are localized in turn]. From internal/cage
 // storage.go, internal/workbench failure_message.go, storage.go, runtime.go,
-// internal/managedproxy interface.go, preflight.go and internal/vm
-// stop_windows.go.
+// internal/managedproxy interface.go, preflight.go, internal/vm
+// stop_windows.go and internal/cage gate_control.go (a host agent too old for
+// observed closes gets the restart hint before the reason).
 const VALUE_TEMPLATES = [
+  [/^请重启环境加载新版网络组件。([\s\S]+)$/, "请重启环境加载新版网络组件。{0}", [0]],
   [/^代理节点无法连通：([\s\S]+?)。(通过所选代理访问连通性检查地址也未成功[\s\S]*)$/, "代理节点无法连通：{0}。{1}", [0, 1]],
   [/^(\d+) 个出口检测服务均失败（(.+)）$/, "{0} 个出口检测服务均失败（{1}）", [1]],
   [/^服务返回 HTTP (\d+)，尚未取得可识别的具体原因$/, "服务返回 HTTP {0}，尚未取得可识别的具体原因", []],
@@ -77,7 +80,7 @@ export const backendMessageKeys = [
   "节点 {0}：{1}",
   // Local relay (#595)
   "本机中转只能作为代理链第一跳",
-  "本机中转已撤销，外网保持关闭",
+  "本机中转已撤销",
   "请在这台电脑的 Cage lite 窗口中设置本机中转",
   "不能使用 Cage lite 自己的代理端口",
   "端口应为 1–65535",
@@ -152,7 +155,7 @@ export const backendMessageKeys = [
   "使用订阅节点 DNS 时，节点服务器必须是具体域名或 IP，不能包含通配符或匹配规则",
   // Proxy fetch, store, core, delay & workbench errors
   "尚未选择代理节点，请在网络与代理中添加来源并选择节点",
-  "代理节点尚未应用或配置不一致，请重新应用节点；外网保持关闭",
+  "代理节点尚未应用或配置不一致，请重新应用节点",
   "订阅重定向被拒绝",
   "订阅服务器必须使用公网地址",
   "代理基础设施域名无效",
@@ -230,10 +233,7 @@ export const backendMessageKeys = [
   "测速列表包含重复节点",
   "测速已取消",
   "代理核心操作失败（{0}）",
-  "未找到可用的物理 IPv4 网卡；Cage lite 外网保持关闭，请连接网络后重试",
-  "未找到带 IPv4 默认路由的物理或云主机网卡；Cage lite 外网保持关闭，请连接网络后重试",
-  "未找到可用的 IPv4 出口网卡。请连接以太网、Wi-Fi 或 PPPoE 宽带；仅有虚拟网卡的 Windows 虚拟机和云主机暂不可用。Cage lite 外网保持关闭",
-  "内置代理未就绪；外网保持关闭",
+  "内置代理未就绪",
   "正在识别物理网卡并重新绑定代理…",
   "这份配置已经更新或不在原位置，请点击“重新检测”后再导入",
   "请在这台电脑的 Cage lite 窗口中导入本机代理配置；其他连接可手动上传配置文件",
@@ -293,7 +293,7 @@ export const backendMessageKeys = [
   "{0}失败",
   "环境已启动，联网检查未通过",
   "设置已保存，等待环境恢复",
-  "已保存待验证的静态 IP，外网保持关闭",
+  "已保存待验证的静态 IP",
   "设置已保存，环境已启动，联网检查未通过",
   "已取消：已被{0}替换",
   "设置已保存，后续操作已被{0}取消",
@@ -464,6 +464,27 @@ function localizeSentences(text, localize) {
   return out.join(" ");
 }
 
+// A three-part failure handed over as its joined text (usererror.Failure's
+// Error, such as a job's error shown outside the failure card):
+// 「{lead}，{reason}（最后一条错误：{raw}）。解决建议：{next}。」. Each part is
+// translated as the failure card does; null unless all of them are.
+function localizeJoinedFailure(text, localize) {
+  const failure = failureFromText(text);
+  if (!failure) return null;
+  const lead = localizeBackendMessage(failure.lead, localize);
+  const stuck = /^卡在(.+?)，(.+)$/su.exec(failure.reason);
+  const reason = stuck
+    ? translateTemplate(localize, "卡在{0}，{1}", localizeBackendMessage(stuck[1], localize), localizeBackendMessage(stuck[2], localize))
+    : localizeBackendMessage(failure.reason, localize);
+  const next = failure.next ? localizeBackendMessage(failure.next, localize) : "";
+  if (reason === null || /\p{Script=Han}/u.test(lead + reason + next)) return null;
+  // The last error line keeps what has no English as it came.
+  const raw = failure.raw ? localize("（最后一条错误：{0}）", localizeBackendMessage(failure.raw, localize)) : "";
+  const label = failure.level === "info" ? "下一步" : "解决建议";
+  const head = `${lead}${localize("，")}${reason}${raw}`.replace(/[.。]?$/u, ".");
+  return next ? `${head} ${localize(label)}${localize("：")}${next.replace(/[.。]?$/u, ".")}` : head;
+}
+
 // Template keys the explicit rules in localizeComposed translate themselves.
 let ruleKeySet = null;
 const ruleKeys = { has: key => (ruleKeySet ??= new Set(backendMessageKeys)).has(key) };
@@ -626,6 +647,8 @@ function localizeComposed(trimmed, localize) {
   // whole lead ("操作失败"); it is only the last resort.
   const templated = localizeByTemplate(trimmed, localize);
   if (templated !== null && !/\p{Script=Han}/u.test(templated)) return templated;
+  const joined = localizeJoinedFailure(trimmed, localize);
+  if (joined !== null) return joined;
   if ((m = trimmed.match(/^(.+)失败$/)) && JOB_NAMES.has(m[1])) {
     return translateTemplate(localize, "{0}失败", localize(m[1])) ?? trimmed;
   }

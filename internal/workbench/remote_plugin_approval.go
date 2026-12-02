@@ -39,6 +39,16 @@ type remoteApprovalPrompt struct {
 	Command   string `json:"command,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	FromView  bool   `json:"from_view,omitempty"`
+	// OnceOnly says the question offers no "always allow".
+	OnceOnly bool `json:"once_only,omitempty"`
+}
+
+// offersAlways says whether the dialog for p offers "always allow": only for
+// an external plugin's tool. Commands and the host-mode file tools are
+// allowed for good only on the plugin page, whatever a server of an older
+// version asks.
+func (p remoteApprovalPrompt) offersAlways() bool {
+	return p.Kind == "tool" && p.Plugin != hostCommandsPlugin && !p.OnceOnly
 }
 
 type approvalFrame struct {
@@ -347,6 +357,11 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 		if err := check(p.Dir, 1024); err != nil {
 			return err
 		}
+		// Lines below the screen's edge would be cut off unseen, whatever
+		// version the server is.
+		if hostApprovalLines(p.Command)+hostApprovalLines(p.Dir) > hostApprovalLineMax {
+			return errors.New("approval prompt has more lines than the dialog can show")
+		}
 		if err := check(p.Shell, 32); err != nil {
 			return err
 		}
@@ -360,6 +375,9 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 		}
 		if err := check(p.Tool, 200); err != nil {
 			return err
+		}
+		if p.Plugin == hostCommandsPlugin && hostApprovalLines(p.Arguments) > hostApprovalLineMax {
+			return errors.New("approval prompt has more lines than the dialog can show")
 		}
 		return check(p.Arguments, hostApprovalCommandMax)
 	default:
@@ -400,13 +418,17 @@ func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title,
 		title = fmt.Sprintf("允许远程主机「%s」上的插件页面使用工具？", label)
 		source = "\n来源　插件自己的页面"
 	}
+	if !p.offersAlways() {
+		return title, "远程主机　" + label + "\n插件「" + p.Plugin + "」\n工具　" + p.Tool + source + "\n\n" + p.Arguments +
+			"\n\n插件将在远程主机上运行。"
+	}
 	return title, "远程主机　" + label + "\n插件「" + p.Plugin + "」\n工具　" + p.Tool + source + "\n\n" + p.Arguments +
 		"\n\n插件将在远程主机上运行。「始终允许」会记住远程主机上对该插件的授权，以后不再询问；可在插件页随时撤销。"
 }
 
 // runRemoteApprovalClient attaches to a remote server's approval channel and
 // displays native confirmation dialogs on this desktop computer until ctx ends.
-func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool)) {
+func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, hostName string, ask approvalAsk) {
 	if ask == nil {
 		ask = desktop.AskScope
 	}
@@ -435,7 +457,7 @@ func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, h
 	}
 }
 
-func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool)) error {
+func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, ask approvalAsk) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopSession := context.AfterFunc(session.Context, cancel)
@@ -540,7 +562,11 @@ func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, h
 					return
 				}
 				title, msg := formatRemoteApprovalDialog(hostName, prompt)
-				scope, answered := ask(askCtx, title, msg)
+				always := prompt.offersAlways()
+				scope, answered := ask(askCtx, title, msg, always)
+				if scope == desktop.Always && !always {
+					scope = desktop.Once
+				}
 				_ = send(approvalFrame{Type: "answer", ID: id, Scope: formatApprovalScope(scope), Answered: answered})
 			}()
 		}

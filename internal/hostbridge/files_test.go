@@ -3,6 +3,7 @@ package hostbridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -218,6 +219,49 @@ func TestHostModeFileToolsReadWriteEditListSearch(t *testing.T) {
 	})
 	if sRes.IsError || len(sOut.Matches) != 2 || sOut.Matches[0].Line != 2 || sOut.Matches[1].Line != 4 {
 		t.Fatalf("search failed: res=%v out=%+v", sRes, sOut)
+	}
+}
+
+// The approval sees what a write puts in the file and what an edit replaces;
+// a refused change leaves the file as it was.
+func TestHostModeFileApprovalSeesTheChange(t *testing.T) {
+	var asked []FileRequest
+	refuse := false
+	token, err := NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := Start(token, Command{
+		AllowAnyDir: true,
+		DefaultDir:  t.TempDir,
+		ApproveFile: func(_ context.Context, request FileRequest) error {
+			asked = append(asked, request)
+			if refuse {
+				return errors.New("refused")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close() })
+	target := filepath.Join(t.TempDir(), "notes.txt")
+	if _, res := callToolJSON[writeLocalFileOutput](t, bridge, "write_local_file", writeLocalFileInput{Path: target, Content: "alpha\n"}); res.IsError {
+		t.Fatalf("write: %v", res)
+	}
+	if _, res := callToolJSON[editLocalFileOutput](t, bridge, "edit_local_file", editLocalFileInput{Path: target, OldText: "alpha", NewText: "beta"}); res.IsError {
+		t.Fatalf("edit: %v", res)
+	}
+	if len(asked) != 2 || asked[0].Content != "alpha\n" || asked[1].OldText != "alpha" || asked[1].NewText != "beta" {
+		t.Fatalf("asked about %+v", asked)
+	}
+	refuse = true
+	if _, res := callToolJSON[writeLocalFileOutput](t, bridge, "write_local_file", writeLocalFileInput{Path: target, Content: strings.Repeat("x", 3<<20)}); !res.IsError {
+		t.Fatal("a refused write returned a result")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "beta\n" {
+		t.Fatalf("a refused write changed the file: %q %v", data, err)
 	}
 }
 

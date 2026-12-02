@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { api } from "./api";
 import "./environment-cache.css";
+import { FailureCard } from "./failure-card";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 
@@ -15,6 +16,7 @@ export function EnvironmentCache({ status, onConfirm }) {
   const tr = useTranslation();
   const [disk, setDisk] = useState(null);
   const [diskError, setDiskError] = useState("");
+  const [diskFailure, setDiskFailure] = useState(null);
   const [inventory, setInventory] = useState(null);
   const [selected, setSelected] = useState([]);
   const [working, setWorking] = useState(false);
@@ -30,11 +32,13 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   async function readDisk(input) {
     setDiskError("");
+    setDiskFailure(null);
     try {
       setDisk(await api("/environment/disk-space", input));
     } catch (failure) {
       setDisk(null);
-      setDiskError(failure.message);
+      if (failure.failure) setDiskFailure(failure.failure);
+      else setDiskError(failure.message);
     }
   }
 
@@ -98,6 +102,7 @@ export function EnvironmentCache({ status, onConfirm }) {
       {inventory && <button disabled={disabled || !selected.length} onClick={() => mutate("clean")}>{tr("清理所选缓存")}{selected.length ? `（${selected.length}）` : ""}</button>}
     </div>
     {status.vm_running && disk && <p role="status">{disk.available < Math.min(disk.total * 0.05, 1024 ** 3) && <><strong>{tr("环境磁盘空间不足")}</strong>{" · "}</>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(disk.available), size(disk.total), size(disk.packages))}</p>}
+    {diskFailure && <FailureCard compact failure={diskFailure} />}
     {diskError && <p role="alert" className="error-message">{localizeBackendMessage(diskError, tr)}</p>}
     {!status.ready && !status.vm_running && <p className="field-help">{tr("请先启动环境")}</p>}
     {error && <p role="alert" className="error-message">{tr(error)}</p>}

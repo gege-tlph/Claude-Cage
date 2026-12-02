@@ -79,9 +79,9 @@ func AgentOperations() []AgentOperation {
 		post("proxy."+action, description, "/api/proxy/"+action, schema)
 		return schema
 	}
-	importSchema := proxy("import", "Create a source from a name and either Clash/Mihomo YAML, share links (content), or an HTTPS subscription (url). Check proxy.status before retrying.", []string{"name"}, "content", "url", "host_download", "interval_hours")
+	importSchema := proxy("import", "Create a source from a name and either Clash/Mihomo YAML, share links (content), or an HTTPS subscription (url). host_download fetches the subscription over this computer's network, via_node through the applied node, once. Check proxy.status before retrying.", []string{"name"}, "content", "url", "host_download", "via_node", "interval_hours")
 	importSchema["anyOf"] = []map[string][]string{{"required": {"content"}}, {"required": {"url"}}}
-	proxy("refresh", "Refresh the source id from proxy.status. Local sources need new content. Use confirm_refresh with the reviewed job ID to confirm a conflicting update.", []string{"id"}, "content", "host_download", "confirm_refresh")
+	proxy("refresh", "Refresh the source id from proxy.status. Local sources need new content. host_download fetches over this computer's network, via_node through the applied node, once. Use confirm_refresh with the reviewed job ID to confirm a conflicting update.", []string{"id"}, "content", "host_download", "via_node", "confirm_refresh")
 	proxy("edit", "Edit a source by id from proxy.status. Supply its name, an optional subscription URL and the refresh interval in hours. Omitting the interval selects manual refresh.", []string{"id", "name"}, "url", "interval_hours")
 	proxy("edit-node", "Update a local node's server and port. Read both the source id and node_id from proxy.status.", []string{"id", "node_id", "server", "server_port"})
 	proxy("delete", "Remove the source identified by id from proxy.status.", []string{"id"})

@@ -149,7 +149,7 @@ func (s *Server) closeService() error {
 			browser.close()
 		}
 		s.link().session.close()
-		s.closeErr = s.closeProxyGate("控制服务正在退出，外网保持关闭")
+		s.closeErr = s.closeProxyGate("控制服务正在退出")
 		s.closeErr = errors.Join(s.closeErr, managedproxy.Stop(s.profile))
 		if s.controlPublished {
 			if err := os.Remove(filepath.Join(s.profile, "control.json")); err != nil && !os.IsNotExist(err) {

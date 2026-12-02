@@ -440,6 +440,14 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
         moved = outside / 'notes.txt'
         moved.write_bytes(b'moved')
         moved.rename(user_downloads / 'notes.txt')
+        # Programs that write a temporary file and rename it into place are
+        # not browser downloads: only Chromium's .crdownload asks.
+        written = user_downloads / 'x.tmp'
+        written.write_bytes(b'tool')
+        written.rename(user_downloads / 'x')
+        synced = user_downloads / '.data.csv.Xa81Qz'
+        synced.write_bytes(b'rsync')
+        synced.rename(user_downloads / 'data.csv')
         # A finished browser download (temporary file renamed) still asks.
         partial = user_downloads / 'deck.pptx.crdownload'
         partial.write_bytes(b'browser')
@@ -447,13 +455,15 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             snap = manager.snapshot()
-            if len(snap) == 3 and all(item['state'] == 'saved' for item in snap):
+            if len(snap) == 5 and all(item['state'] == 'saved' for item in snap):
                 break
             time.sleep(0.05)
         by_name = {item['name']: item for item in manager.snapshot()}
-        self.assertEqual(set(by_name), {'report.txt', 'notes.txt', 'deck.pptx'})
+        self.assertEqual(set(by_name), {'report.txt', 'notes.txt', 'x', 'data.csv', 'deck.pptx'})
         self.assertIs(by_name['report.txt'].get('autoPrompt'), False)
         self.assertIs(by_name['notes.txt'].get('autoPrompt'), False)
+        self.assertIs(by_name['x'].get('autoPrompt'), False)
+        self.assertIs(by_name['data.csv'].get('autoPrompt'), False)
         self.assertNotIn('autoPrompt', by_name['deck.pptx'])
 
 

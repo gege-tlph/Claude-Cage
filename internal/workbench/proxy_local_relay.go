@@ -70,7 +70,7 @@ func (s *Server) changeLocalRelay(port int, allow bool, resumeVersion *uint64) e
 		if before == nil {
 			// The applied route went through the port. Networking stays
 			// closed until the user applies another route.
-			if err := s.closeProxyGate("本机中转已撤销，外网保持关闭"); err != nil {
+			if err := s.closeProxyGate("本机中转已撤销"); err != nil {
 				return err
 			}
 			if err := managedproxy.Stop(s.profile); err != nil {

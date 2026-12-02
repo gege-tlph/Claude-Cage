@@ -27,8 +27,11 @@ func TestHostApprovalsNeverAlwaysEnforcesPerCallConfirmation(t *testing.T) {
 	approvals.grants = grants
 	approvals.permissions = map[string][]string{workspaceControlPlugin: {}}
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
-	approvals.ask = func(ctx context.Context, title, msg string) (desktop.Scope, bool) {
+	approvals.ask = func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool) {
 		asks++
+		if always {
+			t.Error("a tool confirmed on every call offered always allow")
+		}
 		// Even if the native dialog returns Always, forceAsk must treat it as Once.
 		return desktop.Always, true
 	}

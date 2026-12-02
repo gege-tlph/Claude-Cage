@@ -48,6 +48,12 @@ func windowsBuildConPTYDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(moduleRoot(t), "_output", "windows-amd64", "app", "resources", "runtime", "conpty")
 	if !conptyBundleReady(dir) {
+		// Windows CI (scripts/ci-windows-build.ps1 on GitHub Actions) runs
+		// this after build-windows.ps1, so there it must exist. A local
+		// go test usually has no build.
+		if os.Getenv("GITHUB_ACTIONS") == "" {
+			t.Skipf("built runtime/conpty is missing at %s; run scripts/build-windows.ps1 first", dir)
+		}
 		t.Fatalf("built runtime/conpty is missing at %s; Windows CI runs this after build-windows.ps1", dir)
 	}
 	return dir

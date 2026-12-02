@@ -40,10 +40,10 @@ const Ubuntu2204 = "ubuntu-22.04"
 
 func (i Installation) Validate() error {
 	if i.Version != 1 || i.ID == uuid.Nil || (i.System != MacOS && i.System != Windows11 && !hostimage.IsLinux(i.System) && !hostimage.AbandonedLinux(i.System)) {
-		return errors.New("客户机安装记录无效")
+		return errors.New("环境安装记录无效")
 	}
 	if i.SourceKind != "" && (i.SourceKind != LinuxImageSource || i.System != Ubuntu2204 || i.Source.Host.System != i.System) {
-		return errors.New("客户机镜像选择方式无效")
+		return errors.New("系统镜像选择方式无效")
 	}
 	if i.Media != "" && (!filepath.IsAbs(i.Media) || strings.ContainsAny(i.Media, "\r\n\x00") || filepath.Clean(i.Media) != i.Media) {
 		return errors.New("请选择本机的安装镜像")
@@ -88,7 +88,7 @@ func LoadInstallation(profile string) (*Installation, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 32<<10 {
-		return nil, errors.New("客户机安装记录无法读取")
+		return nil, errors.New("环境安装记录无法读取")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -98,7 +98,7 @@ func LoadInstallation(profile string) (*Installation, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&i) != nil || decoder.Decode(new(any)) != io.EOF {
-		return nil, errors.New("客户机安装记录格式无效")
+		return nil, errors.New("环境安装记录格式无效")
 	}
 	if err := i.Validate(); err != nil {
 		return nil, err
@@ -228,7 +228,7 @@ func ClearUnstartedInstallation(profile string, id uuid.UUID) error {
 		return err
 	}
 	if pending == nil || pending.ID != id {
-		return errors.New("客户机安装选择已改变")
+		return errors.New("环境安装选择已改变")
 	}
 	// A macOS or Windows installation can no longer continue, so its record
 	// is withdrawn even after it started. Whatever it created stays on disk.
@@ -238,7 +238,7 @@ func ClearUnstartedInstallation(profile string, id uuid.UUID) error {
 			return err
 		}
 		if !canClear {
-			return errors.New("已开始创建客户机，请继续原安装")
+			return errors.New("已开始创建环境，请继续原安装")
 		}
 	}
 	if hostimage.IsLinux(pending.System) || hostimage.AbandonedLinux(pending.System) {

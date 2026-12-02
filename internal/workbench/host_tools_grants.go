@@ -96,6 +96,14 @@ func (g *hostGrants) revokePlugin(name string) error {
 	return g.remove(func(key string) bool { return key == hostGrantPlugin+name || key == hostGrantRemotePlugin+name })
 }
 
+// revokeHostMode takes back host mode's grant and every project's grant for
+// commands from before host mode.
+func (g *hostGrants) revokeHostMode() error {
+	return g.remove(func(name string) bool {
+		return name == hostGrantPlugin+hostCommandsPlugin || strings.HasPrefix(name, hostGrantProject)
+	})
+}
+
 // revokeProjects takes back every project's grant for commands.
 func (g *hostGrants) revokeProjects() error {
 	return g.remove(func(name string) bool { return strings.HasPrefix(name, hostGrantProject) })

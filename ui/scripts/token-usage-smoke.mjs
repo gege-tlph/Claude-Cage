@@ -141,16 +141,15 @@ try {
   const dailyCurve=main.getByRole("group",{name:"每日全部 Token曲线",exact:true});
   const curvePoint=dailyCurve.getByRole("img",{name:/^2026-11-16，/});
   const guide=dailyCurve.locator(".token-curve-guide");
-  const caption=main.locator(".token-chart-caption");
+  // Our curve has no caption line: the hovered point grows and gets a guide.
   await curvePoint.hover();
   await guide.waitFor({state:"attached"});
-  assert.match(await caption.textContent(),/^2026-11-16，/);
+  assert.equal(await curvePoint.getAttribute("r"),"5");
   stored.snapshot.days=rows.filter(row=>row.date!==dayRow.date);
   await page.clock.fastForward(15000);
   await curvePoint.waitFor({state:"hidden"});
   assert.ok(await dailyCurve.isVisible(),"the curve must survive a refresh that removes the hovered point");
   assert.equal(await guide.count(),0);
-  assert.equal(await caption.textContent(),"无记录的日期留空；周用量汇总该周已有记录。");
   await main.getByRole("button",{name:"清除统计",exact:true}).click();
   await page.getByRole("dialog").getByRole("button",{name:"取消",exact:true}).click();
   assert.equal(operations.filter(op=>op.action==="clear").length,0);

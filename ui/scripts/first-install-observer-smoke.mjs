@@ -25,14 +25,18 @@ const fixture = await createWorkbench({
 });
 try {
   const { page, state, errors } = fixture;
-  const install = page.getByRole("heading", { name: "安装并检查环境", exact: true });
+  // Our first run names its steps; the install step is 「安装与检查」 (initialization.jsx).
+  const install = page.getByRole("heading", { name: "安装与检查", exact: true });
+  const current = page.getByRole("list", { name: "首次设置步骤", exact: true }).locator('[aria-current="step"]');
   await install.waitFor();
+  assert.match(await current.innerText(), /安装与检查/);
   assert.equal(begins, 1);
   releaseStatus();
   await page.getByText("正在安装 Python", { exact: true }).first().waitFor();
   state.status.job.setup_progress = { phase: "services", label: "正在配置桌面服务" };
   await page.reload();
-  await page.getByRole("heading", { name: "正在准备你的环境", exact: true }).waitFor();
+  await install.waitFor();
+  assert.match(await current.innerText(), /安装与检查/);
   await page.getByText("正在配置桌面服务", { exact: true }).first().waitFor();
   assert.equal(begins, 1);
   assert.ok(!state.requests.some(entry => entry.path === "/start" || entry.path === "/stop"));

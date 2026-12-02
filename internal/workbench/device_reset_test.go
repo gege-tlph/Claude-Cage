@@ -131,7 +131,7 @@ func TestDeviceResetQuickModeEndToEnd(t *testing.T) {
 			rotatedTo = next
 			return oldID, true, nil
 		},
-		stopEnv:  func() error { stopped = true; return nil },
+		stopEnv:  func(context.Context) error { stopped = true; return nil },
 		startEnv: func(bool) error { restarted = true; return nil },
 		runGuestReset: func(_ context.Context, req map[string]any) ([]byte, error) {
 			if req["action"] == "inspect" {
@@ -237,7 +237,7 @@ func TestDeviceResetRebuildRecoverableRestoreAndDelete(t *testing.T) {
 	_, instDir, baseDir := seedFakeLimaEnvironment(t, profileDir, "OLD-BOX1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		startEnv: func(bool) error {
 			// Simulate fresh VM created during rebuild
 			_ = os.MkdirAll(instDir, 0700)
@@ -299,7 +299,7 @@ func TestDeviceResetRebuildAutoRollbackOnFailure(t *testing.T) {
 	_, instDir, baseDir := seedFakeLimaEnvironment(t, profileDir, "KEEP-OLD1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		startEnv: func(bool) error {
 			// Simulate partial new VM creation followed by failure
 			_ = os.MkdirAll(instDir, 0700)
@@ -355,7 +355,7 @@ func TestDeviceResetRebuildMovesGuestProfileAcrossVolumes(t *testing.T) {
 	_, instDir, _ := seedFakeLimaEnvironment(t, profileDir, "OLD-XDEV1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		startEnv: func(bool) error {
 			return os.MkdirAll(instDir, 0700)
 		},
@@ -403,7 +403,7 @@ func TestDeviceResetRebuildRollbackRestoresGuestProfileAcrossVolumes(t *testing.
 	seedFakeLimaEnvironment(t, profileDir, "KEEP-XDEV1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv:  func() error { return nil },
+		stopEnv:  func(context.Context) error { return nil },
 		startEnv: func(bool) error { return errors.New("simulated setup failure") },
 	}
 	w := desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/execute",
@@ -459,7 +459,7 @@ func TestDeviceResetRebuildIrreversibleDeletesArchiveAfterSuccess(t *testing.T) 
 	_, instDir, _ := seedFakeLimaEnvironment(t, profileDir, "OLD-GONE1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv: func() error { return nil },
+		stopEnv: func(context.Context) error { return nil },
 		startEnv: func(bool) error {
 			// While startEnv is running, the staging archive must still exist for rollback!
 			entries, _ := os.ReadDir(s.deviceResetArchivesRoot())
@@ -495,7 +495,7 @@ func TestDeviceResetStatusPreviewAndDeleteArchive(t *testing.T) {
 	_, instDir, _ := seedFakeLimaEnvironment(t, profileDir, "STAT-BOX1")
 
 	s.deviceReset = deviceResetHooks{
-		stopEnv:  func() error { return nil },
+		stopEnv:  func(context.Context) error { return nil },
 		startEnv: func(bool) error { _ = os.MkdirAll(instDir, 0700); return nil },
 	}
 	// GET status
@@ -552,7 +552,7 @@ func TestRebuildValidationFailureKeepsOriginalDisk(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.stopEnv = func(context.Context) error { return nil }
 			s.deviceReset.startEnv = func(bool) error { return networkCheckError{errors.New("validation incomplete")} }
 			err = s.executeRebuildDeviceReset(guestprofile.Options{}, irreversible)
 			if err == nil || !strings.Contains(err.Error(), "回滚") {
@@ -609,7 +609,7 @@ func TestContainerRebuildPreservesDataOnValidationOrCleanupFailure(t *testing.T)
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.stopEnv = func(context.Context) error { return nil }
 			s.deviceReset.startEnv = func(bool) error {
 				if tc.cleanupFailure {
 					return nil
@@ -673,7 +673,7 @@ func TestQuickMaintenanceRetainsBackupUntilVerified(t *testing.T) {
 			s.deviceReset.rotateLima = func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
 				return nil, false, nil
 			}
-			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.stopEnv = func(context.Context) error { return nil }
 			s.deviceReset.startEnv = func(bool) error {
 				if tc.failure == "validation" {
 					return networkCheckError{errors.New("not verified")}

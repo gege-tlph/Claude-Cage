@@ -14,7 +14,7 @@ import {
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
-import { networkState, reportForSharing } from "./safety-state.mjs";
+import { interruptionReason, networkState, reportForSharing } from "./safety-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -41,12 +41,6 @@ const diagnostics = [
     ],
   },
 ];
-
-export function interruptionReason(interruption, tr) {
-  return interruption.reason
-    ? tr("首次关闭原因：{0}", localizeBackendMessage(interruption.reason, tr))
-    : tr("首次关闭原因未记录");
-}
 
 function InterruptionDetails({ interruption, status, tr }) {
   const formatTime = value => new Date(value).toLocaleString(activeInterfaceLanguage());

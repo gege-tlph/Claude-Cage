@@ -300,6 +300,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			}
 			// One read for the home screen. Later polls reuse this snapshot.
 			s.cacheDeletedStorage()
+			// No job runs yet: an old environment left in a staging archive
+			// is listed again before anything can move it.
+			s.recoverDeviceResetArchives()
 		}
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
@@ -315,7 +318,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if e := s.retireLocalProxyCore(); e != nil {
 			// Revoke the gate even if the old process cannot be stopped.
 			// Keep the workbench available for importing its replacement.
-			s.safety.monitorError = "旧代理核心尚未停止，请迁移到远程节点后重新应用；外网保持关闭"
+			s.safety.monitorError = "旧代理核心尚未停止，请迁移到远程节点后重新应用"
 			diagnostics.Log("error", "proxy", "停止旧代理核心失败："+e.Error())
 		}
 		go func() {
@@ -325,7 +328,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		}()
 		// A previously running VM cannot keep an unmanaged endpoint online.
 		if cfg, e := loadConfig(configPath); e != nil || cfg.RequireManagedProxy(profile) != nil {
-			_ = s.closeProxyGate("尚未配置有效节点，外网保持关闭")
+			_ = s.closeProxyGate("尚未配置有效节点")
 		}
 		if s.networkPaused {
 			_ = s.closeProxyGate("网络保持暂停，请手动恢复后再联网")
@@ -1040,11 +1043,13 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 			active := s.networkOpenLocked(time.Now()) && g.RunID == observed.RunID && g.Epoch == observed.Epoch
 			s.mu.Unlock()
 			if active {
-				reason := "本次采样未取得出口地址"
+				// The grant stays and this request is not retried: a warning
+				// with the next step, not a closure.
+				reason := "原因是本次采样超时，未取得出口地址"
 				if errors.Is(err, cage.ErrExitProbeBlocked) {
-					reason = "经所选代理可以访问连通性检查地址，但出口地址查询未得到应答"
+					reason = "原因是经所选代理可以访问连通性检查地址，但出口地址查询未得到应答"
 				}
-				err = usererror.New("验证代理出口", reason, transientExitProbeMessage, err)
+				err = usererror.Fail("验证代理出口", reason, "稍后再验证一次", err).WithLevel(usererror.LevelWarn)
 			}
 		}
 		requestError(w, err)
@@ -1166,7 +1171,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	}
 	pending, err := guestos.LoadInstallation(s.profile)
 	if err != nil {
-		http.Error(w, "客户机安装记录无法读取，请保留现有数据", http.StatusConflict)
+		http.Error(w, "环境安装记录无法读取，请保留现有数据", http.StatusConflict)
 		return
 	}
 	if pending != nil && !hostimage.IsLinux(pending.System) {
@@ -1196,7 +1201,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.System != "" && input.System != boundSystem {
-		http.Error(w, "当前环境无法启动所选客户机系统，请保留原环境并重新检查安装选择", http.StatusConflict)
+		http.Error(w, "当前环境无法启动所选系统，请保留原环境并重新检查安装选择", http.StatusConflict)
 		return
 	}
 	kind := "start"

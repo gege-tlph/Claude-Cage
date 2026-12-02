@@ -84,7 +84,7 @@ func (s *Server) guestInstallView() (guestInstallView, error) {
 	}
 	// Debian images matched to the host were offered on x86_64 Linux hosts.
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || pending.Source.Host.Arch != runtime.GOARCH {
-		return v, errors.New("客户机安装记录与这台宿主不匹配")
+		return v, errors.New("环境安装记录与这台宿主不匹配")
 	}
 	v.Available = true
 	return v, nil
@@ -92,7 +92,7 @@ func (s *Server) guestInstallView() (guestInstallView, error) {
 
 func (s *Server) guestInstallation(w http.ResponseWriter, r *http.Request) {
 	if !s.hasTrustedView(r) || !s.localVMStorage() {
-		http.Error(w, "请在本机 Cage lite 窗口选择客户机系统", http.StatusForbidden)
+		http.Error(w, "请在本机 Cage lite 窗口选择系统", http.StatusForbidden)
 		return
 	}
 	v, err := s.guestInstallView()
@@ -143,7 +143,7 @@ func (s *Server) beginGuestInstall(w http.ResponseWriter, r *http.Request, in gu
 		return
 	}
 	if v.Pending == nil || !v.Available || !s.hasTrustedView(r) {
-		http.Error(w, "当前环境无法安装所选客户机系统", http.StatusConflict)
+		http.Error(w, "当前环境无法安装所选系统", http.StatusConflict)
 		return
 	}
 	if v.Pending.System != in.System || (in.Media != "" && in.Media != v.Pending.Media) || (in.SHA256 != "" && !strings.EqualFold(in.SHA256, v.Pending.SHA256)) {

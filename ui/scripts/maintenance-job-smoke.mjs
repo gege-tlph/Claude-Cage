@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
+// Waits until the button can be pressed: after a reload the page first reads
+// the receipt, then refreshes the environment state with the button disabled.
+async function enabled(button, label) {
+  for (const deadline = Date.now() + 10000; !(await button.isEnabled());) {
+    if (Date.now() > deadline) throw new Error(`${label} stayed disabled`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: true, quick: true}]) {
   let lastResult = null;
   let requestCount = 0;
@@ -39,7 +48,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
     await dialog.getByRole("button", { name: quick ? "确认快速换机（不可恢复）" : cleanup ? "确认彻底换新机（不可恢复）" : "开始一键换新机", exact: true }).click();
     if (cleanup) {
       await panel.getByRole("alert").getByText(task.error, { exact: true }).waitFor();
-      if (quick) await panel.getByText("旧资料已保留在恢复批次 aabbcc 中。", {exact: true}).waitFor();
+      if (quick) await panel.getByRole("status").getByText("已保留恢复批次 aabbcc", {exact: true}).waitFor();
     } else {
       await panel.getByRole("progressbar").waitFor();
       assert.equal(await start.isDisabled(), true);
@@ -57,7 +66,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
     if (!await environment.isVisible()) await settings.click();
     await environment.click();
     await panel.getByText(task.error || task.message, { exact: true }).waitFor();
-    assert.equal(await panel.getByRole("button", { name: "一键换新机", exact: true }).isEnabled(), true);
+    await enabled(panel.getByRole("button", { name: "一键换新机", exact: true }), "一键换新机");
     assert.equal(requestCount, 1);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

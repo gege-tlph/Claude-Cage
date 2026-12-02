@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 func interfaceMonitorServer(t *testing.T) (*Server, *cage.EgressGate) {
@@ -690,7 +692,19 @@ func TestSettingsProbeHTTPReportsTimeoutWithoutClosingGrant(t *testing.T) {
 	}
 	w := request(s, "POST", "/api/settings/probe", s.origin, string(body), true)
 	after := gate.Status()
-	if w.Code != 400 || !strings.Contains(w.Body.String(), transientExitProbeMessage) || after.Epoch != before.Epoch || !after.Until.Equal(before.Until) {
+	if w.Code != 400 || after.Epoch != before.Epoch || !after.Until.Equal(before.Until) {
 		t.Fatalf("probe response %d %s, gate %s -> %s", w.Code, w.Body.String(), before.Mode, after.Mode)
+	}
+	const want = "验证代理出口失败，原因是本次采样超时，未取得出口地址。解决建议：稍后再验证一次。"
+	if got := strings.TrimSpace(w.Body.String()); got != want {
+		t.Fatalf("probe response %q, want %q", got, want)
+	}
+	data, err := base64.RawURLEncoding.DecodeString(w.Header().Get("X-Cage-Failure"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure usererror.Failure
+	if err := json.Unmarshal(data, &failure); err != nil || failure.Level != usererror.LevelWarn || failure.Next != "稍后再验证一次" {
+		t.Fatalf("probe failure %s (%v)", data, err)
 	}
 }

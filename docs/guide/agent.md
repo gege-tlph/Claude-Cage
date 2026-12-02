@@ -101,7 +101,7 @@ cage agent call proxy.import --input /private/path/subscription.json --wait 2m
 cage agent call proxy.status
 ```
 
-`host_download:true` 明确允许主机联网下载这份订阅，仅用于订阅获取；环境不会因此获得直连回退。已有 Cage 代理时，可省略它让订阅经过现有代理。不要自动从本机浏览器、代理软件或其他 Agent 的凭据文件提取订阅。
+`host_download:true` 明确允许主机联网下载这份订阅，仅用于订阅获取；环境不会因此获得直连回退。省略时按设置「经所选节点下载订阅」：默认关闭，经这台电脑的网络下载；开启且已应用节点时经该节点下载。`via_node:true` 让这一次下载经已应用的节点，与窗口里的「经所选节点更新」相同，`proxy.import` 和 `proxy.refresh` 都可以带；与 `host_download` 同传时按 `via_node`。Ferry 来源始终经前置下载。不要自动从本机浏览器、代理软件或其他 Agent 的凭据文件提取订阅。
 
 从本地 YAML 文件导入时，CLI 仍接收 JSON，YAML 原文放入 `content` 字段。可用 Node.js 读取私有文件并直接通过管道传入，避免将节点内容拼到命令行参数中：
 

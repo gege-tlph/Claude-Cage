@@ -26,6 +26,21 @@ test("catalog keys with placeholders translate backend text built from them", ()
   }
 });
 
+test("an old host agent's close reason keeps the restart hint and the reason translated", () => {
+  setMessages(english);
+  try {
+    // GateClient.CloseObserved on a controller without observed closes.
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。内置代理未就绪", translate),
+      "Restart the environment to load the new network components. The built-in proxy isn't ready");
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。运行监测未能续期，请重新检测", translate),
+      "Restart the environment to load the new network components. Run monitoring couldn't be renewed. Check again");
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。读取代理出口失败：等待响应超时。请重新检测。", translate),
+      "Restart the environment to load the new network components. Read the proxy exit failed: Timed out waiting for a response. Check again.");
+  } finally {
+    setMessages({});
+  }
+});
+
 test("known sentences joined at run time are translated one by one", () => {
   setMessages(english);
   try {
@@ -78,6 +93,44 @@ test("an allocation failure lists each account's reason in English", () => {
       "Couldn't assign a Claude account: #01 needs to sign in; #02 工作号's sign-in identity changed; #03 isn't in rotation; 1 more unavailable. Suggestion: authorize Code for #01 in the accounts panel.");
     assert.equal(localizeBackendMessage("分配 Claude 账号失败，原因是 #01 额度用完，12-01 09:30 重置。解决建议：等待额度重置，或在账号面板添加账号。", translate),
       "Couldn't assign a Claude account: #01 is out of quota until 12-01 09:30. Suggestion: wait for the quota to reset, or add an account in the accounts panel.");
+  } finally {
+    setMessages({});
+  }
+});
+
+// A job's error is the failure's joined text where a page shows it without
+// the failure card (换机 page, disk cleanup): each part reads in English, the
+// default language keeps it as it is.
+test("a three-part failure joined into text is translated part by part", () => {
+  setMessages(english);
+  try {
+    // usererror.Fail(action, reason, next, …), and rebuildArchiveKept(…,
+    // reason, next, …) for 彻底换新机; a reason built at run time ends with the
+    // archive's ID.
+    const parts = String.raw`"(原因是[^"]+)"(\s*\+\s*[\w.]+)?,\s*"([^"]+)"`;
+    const calls = new RegExp(String.raw`(?:usererror\.Fail\(\s*"([^"]+)",|rebuildArchiveKept\([^"]*?)\s*` + parts, "g");
+    const joined = [];
+    for (const name of ["device_reset.go", "guest_disk_recovery.go"]) {
+      const text = readFileSync(new URL(`../../internal/workbench/${name}`, import.meta.url), "utf8");
+      for (const [, action = "彻底换新机", reason, id, next] of text.matchAll(calls)) {
+        joined.push(`${action}失败，${reason}${id ? "0123456789abcdef" : ""}。解决建议：${next}。`);
+      }
+    }
+    assert.ok(joined.length >= 12, `found only ${joined.length} failures`);
+    for (const text of joined) {
+      const english = localizeBackendMessage(text, translate);
+      assert.doesNotMatch(english, /\p{Script=Han}/u, `untranslated: ${text} -> ${english}`);
+      assert.match(english, /\. (Suggestion): .+\.$/u, english);
+      assert.equal(localizeBackendMessage(text, (source) => source), text);
+    }
+    assert.equal(
+      localizeBackendMessage("快速换机失败，原因是环境内重置未完成。解决建议：重启环境后核对恢复批次。", translate),
+      "Quick switch failed, the reset inside the environment didn't finish. Suggestion: Restart the environment, then check the recovery batch.",
+    );
+    assert.equal(
+      localizeBackendMessage("启动环境失败，卡在启动浏览器，原因未识别（最后一条错误：exit status 1）。解决建议：导出诊断包后重试。", translate),
+      "Start environment failed, stuck at Start browser, cause not recognized (last error: exit status 1). Suggestion: Export a diagnostics bundle, then try again.",
+    );
   } finally {
     setMessages({});
   }

@@ -157,7 +157,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
         .filter(animation => animation.animationName === "initialization-enter")
         .map(animation => animation.finished));
     });
-    assert.equal(await page.getByRole("combobox", { name: "客户机系统" }).count(), 0, "a new environment offers no system choice");
+    assert.equal(await page.getByRole("combobox", { name: "系统" }).count(), 0, "a new environment offers no system choice");
     assert.equal(await page.locator(".guest-system-picker").count(), 0);
     if (evidence) await page.screenshot({ path: `${evidence}/${platform}-system.png`, fullPage: true });
     await page.getByRole("button", { name: "下一步：配置代理" }).click();

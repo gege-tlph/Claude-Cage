@@ -247,6 +247,33 @@ class DeviceResetTest(unittest.TestCase):
         self.assertTrue(key.exists(), "container reset invalidated the pinned SSH identity")
         self.assertEqual(key.read_text(encoding="utf-8"), "old-key")
 
+    def test_partial_reset_keeps_the_system_identity(self):
+        # 审查 A2: the host stops before rotating hardware when data was left
+        # behind; the system identity must not change alone.
+        with mock.patch.object(MOD, "release_account_mounts", return_value=False):
+            result = self.resetter.reset({
+                "items": ["browser_profile", "claude_code"],
+                "irreversible": False,
+                "rotate_os": True,
+                "hostname": "NEW-PC123",
+                "machine_id": "fedcba9876543210fedcba9876543210",
+                "old_mac": "02:aa:bb:cc:dd:ee",
+                "new_mac": "02:11:22:33:44:55",
+                "old_extension_suffix": "0123456789abcdef",
+            })
+        self.assertEqual(result["status"], "partial")
+        self.assertFalse(result["os_rotated"])
+        self.assertTrue(result["batch_id"])
+        self.assertEqual(result["hostname"], "OLD-HOST")
+        self.assertEqual(result["machine_id_prefix"], "01234567")
+        self.assertEqual((self.etc_dir / "hosts").read_text(encoding="utf-8"), "127.0.0.1\tlocalhost\n127.0.1.1\tOLD-HOST\n")
+        self.assertIn("02:aa:bb:cc:dd:ee", (self.etc_dir / "netplan" / "50-cloud-init.yaml").read_text(encoding="utf-8"))
+        self.assertEqual((self.etc_dir / "ssh" / "ssh_host_ed25519_key").read_text(encoding="utf-8"), "old-key")
+        self.assertTrue((self.ext_root / "browser-panes-0123456789abcdef").exists())
+        # What was cleaned stays in the batch; the skipped data stays in place.
+        self.assertFalse((self.browser_home / "profile").exists())
+        self.assertTrue((self.work_home / ".claude" / "settings.json").exists())
+
     def test_rejects_invalid_inputs(self):
         with self.assertRaises(MOD.Refused):
             self.resetter.reset({"items": ["../evil"]})

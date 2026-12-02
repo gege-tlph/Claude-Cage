@@ -179,6 +179,20 @@ func TestScopeFromEachDialog(t *testing.T) {
 	s, ok = kdialogScope(result{err: exited, code: 1, stderr: "qt.qpa: could not connect to display"})
 	check("kdialog no display", s, ok, want{Deny, false})
 
+	// Without Always: kdialog --warningyesno exits 1 for Deny.
+	s, ok = kdialogOnceScope(result{})
+	check("kdialog two buttons once", s, ok, want{Once, true})
+	s, ok = kdialogOnceScope(result{err: exited, code: 1})
+	check("kdialog two buttons deny", s, ok, want{Deny, true})
+	s, ok = kdialogOnceScope(result{err: exited, code: 1, stderr: "qt.qpa: could not connect to display"})
+	check("kdialog two buttons no display", s, ok, want{Deny, false})
+	s, ok = onlyOffered(Always, true, false)
+	check("always not offered", s, ok, want{Deny, true})
+	s, ok = onlyOffered(Always, true, true)
+	check("always offered", s, ok, want{Always, true})
+	s, ok = onlyOffered(Once, true, false)
+	check("once without always", s, ok, want{Once, true})
+
 	s, ok = windowsScope("Yes", nil, false)
 	check("windows yes", s, ok, want{Once, true})
 	s, ok = windowsScope("No", nil, false)

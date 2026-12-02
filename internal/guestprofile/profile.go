@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
@@ -359,12 +360,28 @@ func Replace(directory string, p *Profile) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tempPath, filepath.Join(directory, Filename)); err != nil {
+	target := filepath.Join(directory, Filename)
+	err = renameProfile(tempPath, target)
+	// A reader that holds the old file for a moment (replaceBusy) only
+	// delays the replacement; the device reset must not fail on it.
+	for attempt := 0; err != nil && replaceBusy(err) && attempt < replaceRetries; attempt++ {
+		time.Sleep(replaceRetryDelay)
+		err = renameProfile(tempPath, target)
+	}
+	if err != nil {
 		return err
 	}
 	cleanup = false
 	return nil
 }
+
+// renameProfile is replaced in tests.
+var renameProfile = os.Rename
+
+const (
+	replaceRetries    = 10
+	replaceRetryDelay = 75 * time.Millisecond
+)
 
 // RotateInPlace generates fresh mutable device attributes (hostname, audio
 // model/name, virtual display/browser dimensions, control extension path/ID)

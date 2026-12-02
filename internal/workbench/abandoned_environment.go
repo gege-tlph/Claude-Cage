@@ -78,7 +78,7 @@ func (s *Server) setAsideAbandonedEnvironment() (string, error) {
 	}
 	stateDir := filepath.Join(s.profile, "state")
 	s.setMessage("正在停止旧 Ubuntu 环境…")
-	if err := s.hookStopEnv(); err != nil {
+	if err := s.hookStopEnv(s.operationContext()); err != nil {
 		return "", fmt.Errorf("停止旧 Ubuntu 环境失败，未做任何改动：%w", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(stateDir, "lima"))

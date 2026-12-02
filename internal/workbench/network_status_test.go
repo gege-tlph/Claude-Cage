@@ -57,7 +57,7 @@ func TestNetworkStatusImmediatelyAfterManualGrant(t *testing.T) {
 			issue := "代理出口探测超时"
 			if tc.failure == "proxy core" {
 				s.checkProxyHealth() // The isolated profile has no running proxy core.
-				issue = "内置代理未就绪；外网保持关闭"
+				issue = proxyNotReadyReason
 			} else {
 				s.finishSafetyObservation(t.Context(), client, openBeforeFailure, "", issue, true)
 			}

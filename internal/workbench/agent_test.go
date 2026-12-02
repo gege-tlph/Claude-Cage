@@ -339,8 +339,8 @@ func TestAgentProxyCapabilitiesMatchRequests(t *testing.T) {
 	for _, tc := range []struct {
 		op, fields, required string
 	}{
-		{"import", "content host_download interval_hours name url", "name"},
-		{"refresh", "confirm_refresh content host_download id", "id"},
+		{"import", "content host_download interval_hours name url via_node", "name"},
+		{"refresh", "confirm_refresh content host_download id via_node", "id"},
 		{"edit", "id interval_hours name url", "id name"},
 		{"edit-node", "id node_id server server_port", "id node_id server server_port"},
 		{"delete", "id", "id"},
@@ -362,6 +362,22 @@ func TestAgentProxyCapabilitiesMatchRequests(t *testing.T) {
 		if strings.Join(names, " ") != tc.fields || !slices.Equal(required, strings.Fields(tc.required)) {
 			t.Errorf("proxy.%s: fields %v, required %v", tc.op, names, required)
 		}
+	}
+	// 「经所选节点更新」 (via_node) reaches import and refresh like the window's button.
+	for _, tc := range []struct{ op, input string }{
+		{"proxy.import", `{"name":"Air","url":"https://example.test/sub","via_node":true}`},
+		{"proxy.refresh", `{"id":"air","via_node":true}`},
+	} {
+		if err := agentValidateInput(json.RawMessage(tc.input), ops[tc.op]); err != nil {
+			t.Errorf("%s rejected via_node: %v", tc.op, err)
+		}
+		var in proxyInput
+		if err := json.Unmarshal([]byte(tc.input), &in); err != nil || !in.ViaNode || checkProxyInput(strings.TrimPrefix(tc.op, "proxy."), in) != nil {
+			t.Errorf("%s: via_node not carried to the request (%v)", tc.op, err)
+		}
+	}
+	if err := agentValidateInput(json.RawMessage(`{"node_id":"exit","via_node":true}`), ops["proxy.select"]); err == nil {
+		t.Error("proxy.select accepted via_node")
 	}
 	raw, err := json.Marshal(ops["proxy.route"].InputSchema["examples"])
 	var examples []proxyInput
