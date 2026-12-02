@@ -129,7 +129,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		if path == "/homepage" && ((response.StatusCode == http.StatusInsufficientStorage && result.Code == "disk_full") ||
 			(response.StatusCode == http.StatusBadRequest && strings.HasPrefix(result.Error, "ENOSPC:"))) {
 			diagnostics.Log("warn", "browser", "operation=/homepage reason=disk_full")
-			return nil, usererror.Fail("保存浏览器主页", "原因是客机磁盘空间不足", "在环境清理里清理 APT 安装包缓存后重新检测", nil, usererror.ToolSettingsProject)
+			return nil, usererror.Fail("保存浏览器主页", "原因是环境磁盘空间不足", "在环境清理里清理 APT 安装包缓存后重新检测", nil, usererror.ToolSettingsProject)
 		}
 
 		known := map[string]string{

@@ -67,7 +67,7 @@ func (s *Server) registerGuestDiskRecovery(mux *discoverableMux, execute func(co
 			Plan      string `json:"plan_id,omitempty"`
 		}
 		if err != nil || json.Unmarshal(data, &info) != nil || info.Total <= 0 || info.Available < 0 || info.Available > info.Total || info.Packages < 0 {
-			requestError(w, errors.New("无法读取客机磁盘用量"))
+			requestError(w, errors.New("无法读取环境磁盘用量"))
 			return
 		}
 		if info.Packages > 0 {

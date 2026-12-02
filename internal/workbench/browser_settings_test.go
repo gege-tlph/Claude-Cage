@@ -151,7 +151,7 @@ func TestHomepageDiskFullHasRecoveryAdvice(t *testing.T) {
 			return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 		}))
 		err := s.setBrowserHome(context.Background(), "token", "https://example.test/")
-		if err == nil || strings.Contains(err.Error(), "/private/") || strings.Contains(err.Error(), "客机磁盘空间不足") != tc.full {
+		if err == nil || strings.Contains(err.Error(), "/private/") || strings.Contains(err.Error(), "环境磁盘空间不足") != tc.full {
 			t.Fatalf("status=%d: %v", tc.status, err)
 		}
 	}

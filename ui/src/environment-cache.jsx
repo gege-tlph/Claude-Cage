@@ -29,10 +29,10 @@ function GuestDiskSpace({ status, onConfirm }) {
   const low = info && info.available < Math.min(info.total * 0.05, 1024 ** 3);
   return <div className="guest-disk-space">
     <div className="environment-version-actions">
-      <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect()}>{tr("查看客机磁盘用量")}</button>
+      <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect()}>{tr("查看环境磁盘用量")}</button>
       {info?.plan_id && <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect(true)}>{tr("清理 APT 安装包缓存")}</button>}
     </div>
-    {info && <p role="status">{low && <strong>{tr("客机磁盘空间不足")} · </strong>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(info.available), size(info.total), size(info.packages))}</p>}
+    {info && <p role="status">{low && <strong>{tr("环境磁盘空间不足")} · </strong>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(info.available), size(info.total), size(info.packages))}</p>}
     {error && <p role="alert" className="error-message">{localizeBackendMessage(error, tr)}</p>}
   </div>;
 }
