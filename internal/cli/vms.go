@@ -72,10 +72,11 @@ func (e *app) stopCmd(ctx context.Context, args []string) int {
 // that fails (the VM never came up) would leave it running, cut off: it is
 // stopped. Not after an interrupt: that start goes on in the background, as
 // limactl's does, and the next command finds the VM up. Nor when the start
-// found the VM's hostagent running: that start never began, and the VM runs.
+// found the VM's hostagent running, or one still starting: that start never
+// began, and the VM runs or is coming up.
 func (e *app) startVM(ctx context.Context, b vm.Backend, name string, log io.Writer) error {
 	err := b.Start(ctx, name, log)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, vm.ErrHostAgentRunning) {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, vm.ErrHostAgentRunning) && !errors.Is(err, vm.ErrStartPending) {
 		if stopErr := b.Stop(ctx, name); stopErr != nil {
 			err = errors.Join(err, fmt.Errorf("stopping VM '%s' failed, it may still be running: %w", name, stopErr))
 		}

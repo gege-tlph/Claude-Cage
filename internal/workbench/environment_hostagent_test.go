@@ -32,3 +32,29 @@ func TestHostagentStillRunningOffersRestart(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+// A start whose hostagent has not registered yet is left running in the
+// background; a stop then waits for it too.
+func TestPendingStartAsksToWait(t *testing.T) {
+	healthyHost(t)
+	for op, want := range map[string]string{
+		"up":   "启动环境失败，原因是环境后台还在启动。解决建议：稍候再启动。",
+		"stop": "停止环境失败，原因是环境后台还在启动。解决建议：稍候再停止。",
+	} {
+		action := map[string]string{"up": "启动环境", "stop": "停止环境"}[op]
+		f := environmentFailure(op, action, errors.New("exit status 1"), "Error: "+vm.ErrStartPending.Error()+": proj (PID 42)", failureFacts{})
+		if f == nil || f.Error() != want {
+			t.Fatalf("%s: %+v", op, f)
+		}
+	}
+}
+
+// An incomplete shared-folder check keeps the VM; the start can be retried.
+func TestDirectoryProbeFailureOffersRetry(t *testing.T) {
+	healthyHost(t)
+	output := "Error: " + vm.DirectoryProbeFailure + " 'proj': guest probe exited with status 255. Check the guest connection and retry."
+	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{})
+	if f == nil || f.Error() != "启动环境失败，原因是多次检查后仍无法确认环境里的共享目录。解决建议：重试启动。" {
+		t.Fatalf("%+v", f)
+	}
+}

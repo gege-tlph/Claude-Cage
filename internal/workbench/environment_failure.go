@@ -106,6 +106,14 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// does not have. A stop ends that hostagent, then the start goes on.
 	case strings.Contains(output, vm.ErrHostAgentRunning.Error()):
 		return usererror.Fail(action, "原因是上次的环境后台仍在运行", "重启环境", cause, usererror.ToolRestart, usererror.ToolDiagnostics)
+	// A hostagent launched by an earlier start has not registered yet; the
+	// start goes on in the background (internal/vm ErrStartPending).
+	case strings.Contains(output, vm.ErrStartPending.Error()):
+		return fail("原因是环境后台还在启动", "稍候再"+strings.TrimPrefix(next, "重试"), retry...)
+	// The shared-folder check got no complete reply three times: the VM and
+	// its sessions are kept (internal/cli/probe.go).
+	case op == "up" && strings.Contains(output, vm.DirectoryProbeFailure):
+		return fail("原因是多次检查后仍无法确认环境里的共享目录", "重试启动", usererror.ToolStart, usererror.ToolDiagnostics)
 	// Only `cage stop` says it (internal/cli/vms.go).
 	case op != "up" && strings.Contains(lower, "is still running, or lima cannot say"):
 		return fail("原因是无法确认虚拟机已停止", "重试停止，不要手动删除环境目录", usererror.ToolStop, usererror.ToolDiagnostics)
