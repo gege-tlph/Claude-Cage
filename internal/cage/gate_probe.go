@@ -720,10 +720,10 @@ func diagnosticProbeReason(err error) string {
 		return "tls_timeout"
 	case errors.Is(err, ErrTLSHandshakeFailed):
 		return "tls_handshake"
-	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
 	case errors.Is(err, ErrProxyConnectFailed):
 		return "proxy_connect"
+	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
 	default:
 		return "probe_failed"
 	}
