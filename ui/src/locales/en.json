@@ -6865,7 +6865,7 @@
   "原因是回滚时未能恢复旧容器，旧环境保留在归档 {0}": "the old container couldn't be restored during the rollback; the old environment is kept in archive {0}",
   "停止环境后在「旧环境归档与恢复」中回滚到此旧机": "Stop the environment, then use Roll back to this old machine under Old environment archives and restore",
   "在「旧环境归档与恢复」中回滚到此旧机": "Use Roll back to this old machine under Old environment archives and restore",
-  "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动": "some of the selected data wasn't cleaned, and the browser, editor and shared files couldn't start again",
+  "原因是部分所选资料未清理，且浏览器与共享文件未能重新启动": "some of the selected data wasn't cleaned, and the browser and shared files couldn't start again",
   "重启环境后检查未清理项目": "Restart the environment, then check the uncleaned items",
   "原因是保存新设备配置失败": "the new device profile couldn't be saved",
   "原因是保存新设备配置失败，硬件身份也未能改回": "the new device profile couldn't be saved, and the hardware identity couldn't be set back",

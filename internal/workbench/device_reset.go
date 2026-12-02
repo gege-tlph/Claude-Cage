@@ -1035,7 +1035,7 @@ func (s *Server) restartAfterPartialReset(ctx context.Context) error {
 		return partial
 	}
 	defer func() { go s.afterClaudeDataRestore() }()
-	s.setMessage("正在启动浏览器、编辑器与共享文件…")
+	s.setMessage("正在启动浏览器与共享文件…")
 	err := s.prepareEnvironment()
 	if err == nil {
 		err = s.hookStartEnv(true)
@@ -1047,7 +1047,7 @@ func (s *Server) restartAfterPartialReset(ctx context.Context) error {
 	case errors.As(err, &network):
 		return usererror.Fail("快速换机", "原因是部分所选资料未清理，且联网检查未通过", "检查未清理项目和网络设置后重试快速换机", err, usererror.ToolRecheck, usererror.ToolLog).WithLevel(usererror.LevelWarn)
 	}
-	return usererror.Fail("快速换机", "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动", "重启环境后检查未清理项目", err, usererror.ToolRestart, usererror.ToolLog)
+	return usererror.Fail("快速换机", "原因是部分所选资料未清理，且浏览器与共享文件未能重新启动", "重启环境后检查未清理项目", err, usererror.ToolRestart, usererror.ToolLog)
 }
 
 func randomArchiveID() (string, error) {

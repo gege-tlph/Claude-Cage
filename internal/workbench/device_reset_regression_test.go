@@ -115,7 +115,7 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 		{name: "network check", status: "partial", startErr: networkCheckError{errors.New("dns leak")}, level: usererror.LevelWarn,
 			reason: "原因是部分所选资料未清理，且联网检查未通过", tool: usererror.ToolRecheck},
 		{name: "services", status: "partial", startErr: errors.New("vm-start failed"), level: usererror.LevelError,
-			reason: "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动", tool: usererror.ToolRestart},
+			reason: "原因是部分所选资料未清理，且浏览器与共享文件未能重新启动", tool: usererror.ToolRestart},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testServer(t)
