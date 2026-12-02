@@ -200,7 +200,7 @@ cage_install_tool() (
     # by a stopped or powered-off guest must not outlive that boot.
     local installing="$HOME/.cache/cage-claude-installing"
     mkdir -p "$HOME/.cache"
-    printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id)" >"$installing"
+    printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" >"$installing"
     trap 'rm -f "$installing"' EXIT
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"

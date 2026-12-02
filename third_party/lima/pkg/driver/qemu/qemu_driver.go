@@ -849,22 +849,30 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 		logrus.WithError(err).Warnf("failed to open the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
 		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
 	}
-	if err := qmpClient.Connect(); err != nil {
-		logrus.WithError(err).Warnf("failed to connect to the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
-		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
-	}
+	// Disconnect only closes the socket: it also ends a Connect or a press
+	// still waiting for a hung QEMU.
 	defer func() { _ = qmpClient.Disconnect() }()
-	rawClient := raw.NewMonitor(qmpClient)
-	logrus.Info("Sending QMP system_powerdown command")
-	if err := rawClient.SystemPowerdown(); err != nil {
-		logrus.WithError(err).Warnf("failed to send system_powerdown command via the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
-		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
+	connect := func() (func() error, error) {
+		if err := qmpClient.Connect(); err != nil {
+			return nil, fmt.Errorf("failed to connect to the QMP socket %#q: %w", qmpSockPath, err)
+		}
+		rawClient := raw.NewMonitor(qmpClient)
+		return func() error {
+			if err := rawClient.SystemPowerdown(); err != nil {
+				return fmt.Errorf("failed to send system_powerdown command via the QMP socket %#q: %w", qmpSockPath, err)
+			}
+			return nil
+		}, nil
 	}
 	timeoutCtx, timeoutCancel := context.WithTimeout(ctx, timeout)
 	defer timeoutCancel()
 
-	qWaitErr, exited, closed := awaitPowerdown(timeoutCtx, qWaitCh, rawClient.SystemPowerdown)
+	logrus.Info("Sending QMP system_powerdown command")
+	qWaitErr, exited, closed, pressErr := awaitPowerdown(timeoutCtx, qWaitCh, connect)
 	switch {
+	case pressErr != nil:
+		logrus.WithError(pressErr).Warn("forcibly killing QEMU")
+		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
 	case closed:
 		logrus.Info("QEMU wait channel was closed")
 		_ = l.removeVNCFiles()
@@ -897,20 +905,37 @@ var powerButtonRepeat = 5 * time.Second
 // that press; it would then run on until the timeout kills it, so stopping
 // right after a start took the whole timeout. The button is pressed again
 // every powerButtonRepeat, and the guest powers off cleanly once it can.
-// exited is false when ctx ended first; closed reports a closed wait channel.
+// exited is false when ctx ended first; closed reports a closed wait channel;
+// pressErr is set when connecting to QMP or the first press failed, and the
+// caller kills QEMU at once.
 //
-// press waits for QEMU's reply without a limit, so the presses run beside the
-// wait (upstream #1309): a hung QEMU never answers, and the wait must still
-// end at the timeout so that the caller kills it.
-func awaitPowerdown(ctx context.Context, qWaitCh <-chan error, press func() error) (qWaitErr error, exited, closed bool) {
+// Connecting and pressing wait for QEMU's replies without a limit, so they run
+// beside the wait (upstream #1309): a hung QEMU never answers, and the wait
+// must still end at the timeout so that the caller kills it. Killing QEMU
+// closes the socket, which ends whatever is still waiting.
+func awaitPowerdown(ctx context.Context, qWaitCh <-chan error, connect func() (func() error, error)) (qWaitErr error, exited, closed bool, pressErr error) {
 	pressing, stop := context.WithCancel(ctx)
 	defer stop()
-	go repeatPowerButton(pressing, powerButtonRepeat, press)
+	failed := make(chan error, 1)
+	interval := powerButtonRepeat // read before this returns, not by the goroutine
+	go func() {
+		press, err := connect()
+		if err == nil {
+			err = press()
+		}
+		if err != nil {
+			failed <- err
+			return
+		}
+		repeatPowerButton(pressing, interval, press)
+	}()
 	select {
 	case err, ok := <-qWaitCh:
-		return err, true, !ok
+		return err, true, !ok, nil
+	case err := <-failed:
+		return nil, false, false, err
 	case <-ctx.Done():
-		return nil, false, false
+		return nil, false, false, nil
 	}
 }
 
