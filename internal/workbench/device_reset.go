@@ -893,11 +893,15 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	if outcome.Status == "partial" || len(result.SkippedItems) > 0 {
 		// Data left behind would follow the new identity: stop before rotating.
+		// The guest keeps its system identity then (os_rotated false).
 		result.Stage = "清理所选资料"
 		if err := s.saveLastDeviceResetResult(result); err != nil {
 			return fmt.Errorf("保存换机结果失败：%w", err)
 		}
-		return usererror.Fail("快速换机", "原因是部分所选资料未清理", "检查未清理项目后重试快速换机", nil, usererror.ToolLog, usererror.ToolDiagnostics).WithLevel(usererror.LevelWarn)
+		if outcome.OSRotated {
+			diagnostics.Log("warn", "device-reset", "the guest rotated its system identity although the cleanup was partial")
+		}
+		return s.restartAfterPartialReset(ctx)
 	}
 	if err := s.saveLastDeviceResetResult(result); err != nil {
 		if result.BatchID != "" {
@@ -983,6 +987,34 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=quick runtime=%s irreversible=%v", runtimeKind, irreversible))
 	return nil
+}
+
+// restartAfterPartialReset ends a quick switch that left selected data
+// behind. The guest stopped the browser, Desktop and editor services and
+// released the account folders' mounts for the cleanup; they start again as
+// after a batch restore (restartAfterRestore), or the environment stays
+// without them (审查 A2). The environment keeps running: only its services
+// start, inside this job.
+func (s *Server) restartAfterPartialReset(ctx context.Context) error {
+	partial := usererror.Fail("快速换机", "原因是部分所选资料未清理", "检查未清理项目后重试快速换机", nil, usererror.ToolLog, usererror.ToolDiagnostics).WithLevel(usererror.LevelWarn)
+	if ctx.Err() != nil {
+		// Stopped or signed out meanwhile: nothing is left to start.
+		return partial
+	}
+	defer func() { go s.afterClaudeDataRestore() }()
+	s.setMessage("正在启动浏览器、编辑器与共享文件…")
+	err := s.prepareEnvironment()
+	if err == nil {
+		err = s.hookStartEnv(true)
+	}
+	var network networkCheckError
+	switch {
+	case err == nil:
+		return partial
+	case errors.As(err, &network):
+		return usererror.Fail("快速换机", "原因是部分所选资料未清理，且联网检查未通过", "检查未清理项目和网络设置后重试快速换机", err, usererror.ToolRecheck, usererror.ToolLog).WithLevel(usererror.LevelWarn)
+	}
+	return usererror.Fail("快速换机", "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动", "重启环境后检查未清理项目", err, usererror.ToolRestart, usererror.ToolLog)
 }
 
 func randomArchiveID() (string, error) {

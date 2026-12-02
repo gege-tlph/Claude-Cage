@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -99,11 +100,22 @@ func TestQuickDeviceResetContainerGoesOnWithoutOldIdentity(t *testing.T) {
 // Data left behind would follow the new identity, so a partial cleanup
 // stops before the environment is stopped or its identity rotated, keeps the
 // recovery batch, and reports an unfinished reset (never a completed one).
+// The guest stopped its services for the cleanup: they start again in the
+// running environment (审查 A2).
 func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 	batch := strings.Repeat("c", 32)
-	for _, tc := range []struct{ name, status string }{
-		{name: "partial", status: "partial"},
-		{name: "inconsistent status", status: "ok"},
+	for _, tc := range []struct {
+		name, status string
+		startErr     error
+		level        string
+		reason, tool string
+	}{
+		{name: "partial", status: "partial", level: usererror.LevelWarn, reason: "原因是部分所选资料未清理", tool: usererror.ToolLog},
+		{name: "inconsistent status", status: "ok", level: usererror.LevelWarn, reason: "原因是部分所选资料未清理", tool: usererror.ToolLog},
+		{name: "network check", status: "partial", startErr: networkCheckError{errors.New("dns leak")}, level: usererror.LevelWarn,
+			reason: "原因是部分所选资料未清理，且联网检查未通过", tool: usererror.ToolRecheck},
+		{name: "services", status: "partial", startErr: errors.New("vm-start failed"), level: usererror.LevelError,
+			reason: "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动", tool: usererror.ToolRestart},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testServer(t)
@@ -116,6 +128,7 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			id.Hostname = profile.Hostname
+			starts := 0
 			s.deviceReset = deviceResetHooks{
 				currentLima: func(context.Context, string) (vm.IdentityInfo, error) {
 					return vm.IdentityInfo{VMType: "qemu", Identity: id}, nil
@@ -127,8 +140,13 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 					if req["irreversible"] != false {
 						t.Fatalf("the guest must keep the batch until verification: %+v", req)
 					}
+					if req["rotate_os"] != true {
+						t.Fatalf("the guest decides on its system identity itself: %+v", req)
+					}
+					// device_reset.py keeps the system identity on a partial
+					// cleanup (device_reset_test.py).
 					return json.Marshal(map[string]any{
-						"status": tc.status, "batch_id": batch, "os_rotated": true,
+						"status": tc.status, "batch_id": batch, "os_rotated": false,
 						"outcomes": []map[string]string{
 							{"id": "browser_profile", "status": "error", "reason": "permission denied"},
 							{"id": "claude_code", "status": "cleaned"},
@@ -140,23 +158,26 @@ func TestQuickDeviceResetReportsCleanupFailure(t *testing.T) {
 					t.Fatal("rotated hardware after a partial cleanup")
 					return nil, false, nil
 				},
-				startEnv: func(bool) error { t.Fatal("restarted after a partial cleanup"); return nil },
+				startEnv: func(bool) error { starts++; return tc.startErr },
 			}
 			err = s.executeQuickDeviceReset([]string{"browser_profile", "claude_code"}, true)
 			failure, ok := usererror.AsFailure(err)
-			if !ok || failure.Level != usererror.LevelWarn {
-				t.Fatalf("failed cleanup must report an incomplete reset: %v", err)
+			if !ok || failure.Level != tc.level || failure.Reason != tc.reason || !slices.Contains(failure.Tools, tc.tool) {
+				t.Fatalf("failed cleanup must report an incomplete reset: %v (%+v)", err, failure)
+			}
+			if starts != 1 {
+				t.Fatalf("environment services started %d times after a partial cleanup", starts)
 			}
 			if _, submitErr := s.jobs.submit(&sync.Mutex{}, "device-reset", 0, nil, nil, func() error { return err }); submitErr != nil {
 				t.Fatal(submitErr)
 			}
 			job := waitDeviceResetJob(t, s)
-			if job.Failure == nil || job.Failure.Level != usererror.LevelWarn || len(job.Failure.Tools) == 0 {
+			if job.Failure == nil || job.Failure.Level != tc.level || len(job.Failure.Tools) == 0 {
 				t.Fatalf("job lost the actionable cleanup warning: %+v", job.Failure)
 			}
 			last := s.loadLastDeviceResetResult()
 			if last == nil || !last.Incomplete || last.CompletedAt != 0 || last.Stage != "清理所选资料" ||
-				last.BatchID != batch || last.BatchState != "retained" || last.Irreversible {
+				last.BatchID != batch || last.BatchState != "retained" || last.Irreversible || last.OSRotated {
 				t.Fatalf("lost incomplete cleanup result: %+v", last)
 			}
 			if len(last.SkippedItems) != 1 || last.SkippedItems[0] != "browser_profile" || len(last.CleanedItems) != 1 || last.CleanedItems[0] != "claude_code" {

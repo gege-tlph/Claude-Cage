@@ -637,8 +637,10 @@ class DeviceResetter:
                 shutil.rmtree(batch_dir, ignore_errors=True)
                 batch_id = ""
 
+        # Data left behind would follow a new identity: the host stops before
+        # it rotates the hardware, so the system identity is kept as well.
         os_rotated = False
-        if rotate_os:
+        if rotate_os and not had_failure:
             self.rotate_os_identity(hostname, machine_id, old_mac, new_mac, old_ext_suffix, bool(request.get("rotate_ssh", True)))
             os_rotated = True
 
