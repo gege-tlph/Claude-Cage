@@ -89,8 +89,10 @@ try {
     & (Join-Path $PSScriptRoot 'windows-qemu-cache.test.ps1')
     & (Join-Path $PSScriptRoot 'windows-repository-links.test.ps1')
     & (Join-Path $PSScriptRoot 'test-windows-installer-options.ps1')
-    # NSIS is x86 and resolves $SYSDIR to SysWOW64. Match its real helper host.
-    $installationPowerShell = Join-Path $env:SystemRoot 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
+    # The x86 installer runs its helper in the native PowerShell through
+    # Sysnative on 64-bit Windows (Cage.nsi SelectWindowsPowerShell, #1292).
+    # Match that host.
+    $installationPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     & (Join-Path $PSScriptRoot 'test-windows-installation-files.ps1') -HelperShell $installationPowerShell -InstallerSmoke
     if ($Release) {
         Enter-CiPhase 'Corresponding sources'

@@ -91,6 +91,8 @@ Var InstallerSystemLanguage
 Var UnpackReport
 Var UnpackInspected
 Var BusyImage
+; Windows PowerShell for the installation helper; see SelectWindowsPowerShell.
+Var PowerShell
 
 !include "CageInstallerLanguages.nsh"
 !include "CageInstallerLanguageSelection.nsh"
@@ -153,7 +155,7 @@ Function UnpackFailed
     File /oname=install-files.json "${FILE_MANIFEST}"
     ${IfNot} ${Errors}
       SetOutPath "$TEMP"
-      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation inspect-stage -Target "$StageDir" -Manifest "$PLUGINSDIR\install-files.json"'
+      nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation inspect-stage -Target "$StageDir" -Manifest "$PLUGINSDIR\install-files.json"'
       Pop $0
       Pop $1
       StrCpy $2 $1 1
@@ -245,11 +247,23 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro SelectWindowsPowerShell
+  ; This installer is a 32-bit program, so on 64-bit Windows $SYSDIR leads to
+  ; the 32-bit PowerShell. Its CLR crashes on some machines before the helper
+  ; runs, and installing reports that the installation could not be locked
+  ; (#1292). Sysnative reaches the native PowerShell from a 32-bit process.
+  StrCpy $PowerShell "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${RunningX64}
+  ${AndIf} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $PowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+!macroend
+
 !macro RequireFullLanguagePowerShell
   ; installation-files.ps1 needs .NET calls and Add-Type. A WDAC or AppLocker
   ; policy that locks PowerShell to ConstrainedLanguage stops it before it runs
   ; (upstream 0f11df9a, #1266).
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ExecutionContext.SessionState.LanguageMode"'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -NonInteractive -Command "$$ExecutionContext.SessionState.LanguageMode"'
   Pop $0
   Pop $1
   StrCpy $1 $1 12
@@ -345,7 +359,7 @@ FunctionEnd
 
 ; Sets $0 to 1 when the user or the machine trusts the release publisher.
 Function PublisherTrusted
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if ((Test-Path Cert:\CurrentUser\Root\${PUBLISHER_THUMBPRINT}) -or (Test-Path Cert:\LocalMachine\Root\${PUBLISHER_THUMBPRINT})) { exit 0 } else { exit 3 }"'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -NonInteractive -Command "if ((Test-Path Cert:\CurrentUser\Root\${PUBLISHER_THUMBPRINT}) -or (Test-Path Cert:\LocalMachine\Root\${PUBLISHER_THUMBPRINT})) { exit 0 } else { exit 3 }"'
   Pop $0
   Pop $1
   ${If} $0 == 0
@@ -439,6 +453,7 @@ FunctionEnd
 
 Function .onInit
   !insertmacro CageSelectInstallerLanguage
+  !insertmacro SelectWindowsPowerShell
   StrCpy $InstallerSystemLanguage $LANGUAGE
   StrCpy $InstallOutcome "running"
   StrCpy $HelperExit ""
@@ -617,7 +632,7 @@ Function FinishCancelledUpgrade
   ${If} $DiagnosticFile != ""
     StrCpy $2 '-Diagnostics "$DiagnosticFile.complete.json"'
   ${EndIf}
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $2'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $2'
   Pop $0
   Pop $1
   ${If} $0 != 0
@@ -632,7 +647,7 @@ Function FinishCancelledUpgrade
 FunctionEnd
 
 Function RestorePreservedFiles
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation restore -Target "$BackupDir" -Source "$StageDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation restore -Target "$BackupDir" -Source "$StageDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
   Pop $0
   Pop $1
   ${If} $0 != 0
@@ -641,7 +656,7 @@ Function RestorePreservedFiles
     Abort "$(CageSetupDetail2)"
   ${EndIf}
   ; The installation folder was kept, so the previous entries move back into it.
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$BackupDir" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$BackupDir" $DiagnosticArguments'
   Pop $0
   Pop $1
   ${If} $0 != 0
@@ -649,7 +664,7 @@ Function RestorePreservedFiles
     SetErrorLevel 2
     Abort "$(CageSetupDetail3)"
   ${EndIf}
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
   Pop $0
   Pop $1
   ${If} $0 != 0
@@ -673,7 +688,7 @@ Section "Cage" Main
     File /oname=installation-files.ps1 "installation-files.ps1"
     File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
     SetOutPath "$TEMP"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation heal -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation heal -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -685,7 +700,7 @@ Section "Cage" Main
     ; upstream 1789a9ed): the old program matches the receipt and the stage
     ; and backup are gone. The helper verifies that and archives the receipt.
     !insertmacro InstallPhase "recovering_previous_installation"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation recover-rollback -Target "$INSTDIR" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation recover-rollback -Target "$INSTDIR" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -724,7 +739,7 @@ Section "Cage" Main
   File /oname=installation-files.ps1 "installation-files.ps1"
   File /oname=install-files.json "${FILE_MANIFEST}"
   SetOutPath "$TEMP"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation verify-stage -Target "$StageDir" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation verify-stage -Target "$StageDir" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
   Pop $0
   Pop $1
   StrCpy $HelperExit $0
@@ -823,7 +838,7 @@ Section "Cage" Main
   ${If} $UpdateMode == "1"
   ${AndIf} $ExistingInstall == "1"
     !insertmacro InstallPhase "closing_reopened_application"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation close-app -Target "$INSTDIR"'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation close-app -Target "$INSTDIR"'
     Pop $0
     Pop $1
     DetailPrint "$1"
@@ -832,7 +847,7 @@ Section "Cage" Main
   !insertmacro InstallPhase "preparing_file_transaction"
   ; CageData is the default storage of a packaged Windows installation. It
   ; stays in place: a VM registered on it keeps its paths and open handles.
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation prepare -Target "$StageDir" -Source "$INSTDIR" -Backup "$BackupDir" -Receipt "$TransactionRecord" -KeepInPlace CageData $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation prepare -Target "$StageDir" -Source "$INSTDIR" -Backup "$BackupDir" -Receipt "$TransactionRecord" -KeepInPlace CageData $DiagnosticArguments'
   Pop $0
   Pop $1
   StrCpy $HelperExit $0
@@ -859,7 +874,7 @@ Section "Cage" Main
     !insertmacro InstallPhase "moving_previous_application"
     ; The installation folder itself stays; only its program and personal
     ; entries move, so kept data and open handles below it are untouched.
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation detach -Target "$BackupDir" -Source "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation detach -Target "$BackupDir" -Source "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -872,7 +887,7 @@ Section "Cage" Main
     ${EndIf}
     DetailPrint "$(CageSetupDetail8)"
     !insertmacro InstallPhase "moving_personal_files"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation move -Target "$StageDir" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation move -Target "$StageDir" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -894,7 +909,7 @@ Section "Cage" Main
     ; The kept installation folder receives the staged entries one by one.
     ; A pre-created empty folder whose handle is held by another process
     ; stays in place after RMDir and is populated the same way.
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$StageDir" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$StageDir" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -930,7 +945,7 @@ Section "Cage" Main
     ${If} $BackupDir == ""
       ; A first installation has nothing to restore: remove its receipt so a
       ; retry is not refused. The helper keeps it if any entry was involved.
-      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation abandon -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+      nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation abandon -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
       Pop $0
       Pop $1
     ${EndIf}
@@ -940,7 +955,7 @@ Section "Cage" Main
   ${If} $BackupDir != ""
     !insertmacro InstallPhase "cleaning_previous_application"
     DetailPrint "$(CageSetupDetail10)"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation cleanup -Target "$INSTDIR" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation cleanup -Target "$INSTDIR" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -953,7 +968,7 @@ Section "Cage" Main
     ${EndIf}
   ${Else}
     !insertmacro InstallPhase "completing_file_transaction"
-    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
     StrCpy $HelperExit $0
@@ -1023,6 +1038,7 @@ SectionEnd
 
 Function un.onInit
   !insertmacro CageSelectInstallerLanguage
+  !insertmacro SelectWindowsPowerShell
   StrCpy $InstallOutcome "running"
   StrCpy $HelperExit ""
   StrCpy $DiagnosticArguments ""
@@ -1075,7 +1091,7 @@ Section "Uninstall"
   nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path remove "$INSTDIR\resources"'
   Pop $0
   !insertmacro UninstallPhase "removing_owned_files"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
   Pop $0
   Pop $1
   StrCpy $HelperExit $0
