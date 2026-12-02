@@ -357,6 +357,11 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 		if err := check(p.Dir, 1024); err != nil {
 			return err
 		}
+		// Lines below the screen's edge would be cut off unseen, whatever
+		// version the server is.
+		if hostApprovalLines(p.Command)+hostApprovalLines(p.Dir) > hostApprovalLineMax {
+			return errors.New("approval prompt has more lines than the dialog can show")
+		}
 		if err := check(p.Shell, 32); err != nil {
 			return err
 		}
@@ -370,6 +375,9 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 		}
 		if err := check(p.Tool, 200); err != nil {
 			return err
+		}
+		if p.Plugin == hostCommandsPlugin && hostApprovalLines(p.Arguments) > hostApprovalLineMax {
+			return errors.New("approval prompt has more lines than the dialog can show")
 		}
 		return check(p.Arguments, hostApprovalCommandMax)
 	default:

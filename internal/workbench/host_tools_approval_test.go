@@ -196,13 +196,97 @@ func TestHostApprovalShowsEnvironmentVariables(t *testing.T) {
 	if asked.Load() != 0 {
 		t.Fatal("the user was asked about variables that cannot be shown")
 	}
-	long := strings.Repeat("x", hostApprovalCommandMax-len("ls\n\n环境变量\nA="))
-	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": long}}); err != nil {
-		t.Fatalf("variables that fit were refused: %v", err)
+	// The variables take lines too: 27 lines of command, the directory and
+	// the blank line, label and variable come to 31.
+	command := strings.TrimSuffix(strings.Repeat("echo a\n", 27), "\n")
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: command, Dir: "/p/a", Project: "/p/a"}); err != nil {
+		t.Fatalf("a command that fits was refused: %v", err)
 	}
-	err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": long + "x"}})
-	if err == nil || !strings.Contains(err.Error(), "4001 字节") || !strings.Contains(err.Error(), "4000 字节") {
+	err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: command, Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": "1"}})
+	if err == nil || !strings.Contains(err.Error(), "约 31 行") {
+		t.Fatalf("variables past the last line: %v", err)
+	}
+}
+
+// A dialog does not scroll: what falls below the screen's edge is cut off
+// unseen. A request is refused when it would take more lines than fit, long
+// lines counted as they wrap, wide characters taking two columns.
+func TestHostApprovalLimitsLines(t *testing.T) {
+	for text, want := range map[string]int{
+		"":                              1,
+		"a\nb":                          2,
+		strings.Repeat("x", 100):        1,
+		strings.Repeat("x", 101):        2,
+		strings.Repeat("汉", 50):         1,
+		strings.Repeat("汉", 51):         2,
+		strings.Repeat("\t", 25):        1,
+		strings.Repeat("\t", 26):        2,
+		"a\n" + strings.Repeat("ｘ", 60): 3,
+	} {
+		if got := hostApprovalLines(text); got != want {
+			t.Errorf("%q: %d lines, want %d", text, got, want)
+		}
+	}
+
+	var asked atomic.Int32
+	approvals := approvalsAnswering(desktop.Once, true, &asked, nil)
+	lines := func(n int, line string) string { return strings.TrimSuffix(strings.Repeat(line+"\n", n), "\n") }
+	// With the directory's line, 29 lines of command fill the dialog.
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: lines(29, "echo a"), Dir: "/p/a"}); err != nil || asked.Load() != 1 {
+		t.Fatalf("a command that fits was refused: %v", err)
+	}
+	asked.Store(0)
+	for name, request := range map[string]hostbridge.CommandRequest{
+		"30 lines":         {Command: lines(30, "echo a"), Dir: "/p/a"},
+		"one long line":    {Command: "echo " + strings.Repeat("x", 3000), Dir: "/p/a"},
+		"wide characters":  {Command: lines(20, "echo "+strings.Repeat("汉", 60)), Dir: "/p/a"},
+		"standard input":   {Command: "cat", Stdin: lines(27, "line"), Dir: "/p/a"},
+		"a long directory": {Command: lines(27, "echo a"), Dir: "/p/" + strings.Repeat("d", 300)},
+	} {
+		if len(request.Command)+len(request.Stdin) > hostApprovalCommandMax {
+			t.Fatalf("%s: too many bytes to test lines", name)
+		}
+		err := approvals.approve(context.Background(), request)
+		if err == nil || !strings.HasPrefix(err.Error(), "运行命令失败，原因是确认内容约 ") || !strings.Contains(err.Error(), "超过确认框能完整显示的 30 行") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for name, request := range map[string]hostbridge.FileRequest{
+		"write": {Tool: "write_local_file", Path: "/p/a/x.txt", Summary: "write /p/a/x.txt", Content: lines(27, "x"), Write: true},
+		"edit":  {Tool: "edit_local_file", Path: "/p/a/x.txt", Summary: "edit /p/a/x.txt", OldText: lines(13, "o"), NewText: lines(12, "n"), Write: true},
+	} {
+		err := approvals.approveFile(context.Background(), request)
+		if err == nil || !strings.Contains(err.Error(), "行，超过确认框能完整显示的 30 行") || !strings.Contains(err.Error(), "解决建议：分成几次较小的") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if asked.Load() != 0 {
+		t.Fatal("the user was asked about a request the dialog would cut off")
+	}
+
+	// The byte limit still holds where wide characters fit the lines: 26
+	// lines of 50 wide characters and one line of padding make 4000 bytes.
+	fits := lines(26, strings.Repeat("汉", 50)) + "\n" + strings.Repeat("x", 74)
+	if len(fits) != hostApprovalCommandMax {
+		t.Fatalf("%d bytes", len(fits))
+	}
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: fits, Dir: "/p/a"}); err != nil {
+		t.Fatalf("4000 bytes in 28 lines were refused: %v", err)
+	}
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: fits + "x", Dir: "/p/a"}); err == nil || !strings.Contains(err.Error(), "4001 字节") {
 		t.Fatalf("one byte over: %v", err)
+	}
+
+	// A remote client checks the lines too, whatever version the server is;
+	// an external plugin's arguments keep only the byte limit.
+	if validateRemoteApprovalPrompt(remoteApprovalPrompt{Kind: "command", Command: lines(30, "echo a"), Dir: "/srv"}) == nil {
+		t.Fatal("the remote client accepted a command the dialog would cut off")
+	}
+	if validateRemoteApprovalPrompt(remoteApprovalPrompt{Kind: "tool", Plugin: hostCommandsPlugin, Tool: "write_local_file", Arguments: lines(31, "x")}) == nil {
+		t.Fatal("the remote client accepted a write the dialog would cut off")
+	}
+	if err := validateRemoteApprovalPrompt(remoteApprovalPrompt{Kind: "tool", Plugin: "ops-cli", Tool: "deploy", Arguments: lines(31, "x")}); err != nil {
+		t.Fatalf("an external plugin's arguments: %v", err)
 	}
 }
 

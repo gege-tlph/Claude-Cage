@@ -14,11 +14,19 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"golang.org/x/text/width"
 )
 
 const (
 	hostApprovalWait       = 2 * time.Minute
 	hostApprovalCommandMax = 4000
+	// A dialog does not scroll: text below the screen's edge is cut off
+	// unseen. On a 1280x720 screen a Windows message box shows about 36
+	// lines, the macOS and zenity dialogs a few less; with the dialog's own
+	// lines around it, 30 lines of request fit. A line wraps at about 100
+	// columns, a wide character taking two.
+	hostApprovalLineMax   = 30
+	hostApprovalLineWidth = 100
 )
 
 var hostCommandsPermissions = []string{"commands", "files"}
@@ -274,8 +282,12 @@ func hostCommandApprovalText(request hostbridge.CommandRequest) (string, error) 
 	if hiddenText(body + request.Dir + request.Shell + request.Project) {
 		return "", usererror.Fail("运行命令", "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再运行", nil)
 	}
+	next := "拆成几条较短的命令，长输入先分几次写进文件，或去掉不需要的环境变量"
 	if len(body) > hostApprovalCommandMax {
-		return "", usererror.Fail("运行命令", hostApprovalTooLong(len(body)), "拆成几条较短的命令，或去掉不需要的环境变量", nil)
+		return "", usererror.Fail("运行命令", hostApprovalTooLong(len(body)), next, nil)
+	}
+	if lines := hostApprovalLines(body) + hostApprovalLines(request.Dir); lines > hostApprovalLineMax {
+		return "", usererror.Fail("运行命令", hostApprovalTooManyLines(lines), next, nil)
 	}
 	return body, nil
 }
@@ -320,11 +332,39 @@ func hostFileApprovalText(request hostbridge.FileRequest) (string, error) {
 	if len(body) > hostApprovalCommandMax {
 		return "", usererror.Fail(action, hostApprovalTooLong(len(body)), next, nil)
 	}
+	if lines := hostApprovalLines(body) + hostApprovalLines(request.Path); lines > hostApprovalLineMax {
+		return "", usererror.Fail(action, hostApprovalTooManyLines(lines), next, nil)
+	}
 	return body, nil
 }
 
 func hostApprovalTooLong(size int) string {
 	return fmt.Sprintf("原因是确认内容共 %d 字节，超过确认框能完整显示的 %d 字节", size, hostApprovalCommandMax)
+}
+
+func hostApprovalTooManyLines(lines int) string {
+	return fmt.Sprintf("原因是确认内容约 %d 行，超过确认框能完整显示的 %d 行", lines, hostApprovalLineMax)
+}
+
+// hostApprovalLines is about how many lines text takes in a dialog, a line
+// longer than hostApprovalLineWidth columns wrapping onto more.
+func hostApprovalLines(text string) int {
+	lines := 0
+	for _, line := range strings.Split(text, "\n") {
+		columns := 0
+		for _, r := range line {
+			switch kind := width.LookupRune(r).Kind(); {
+			case r == '\t':
+				columns += 4
+			case kind == width.EastAsianWide || kind == width.EastAsianFullwidth:
+				columns += 2
+			default:
+				columns++
+			}
+		}
+		lines += max(1, (columns+hostApprovalLineWidth-1)/hostApprovalLineWidth)
+	}
+	return lines
 }
 
 // hostApprovalMessage names where the command runs, in which shell, and the
