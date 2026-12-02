@@ -5,7 +5,7 @@ import { PasswordVaultSettings } from "./password-vault";
 import { KeyRound } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { LanguageSettings } from "./language-settings";
-import { clientKeyboard, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
+import { clientKeyboard, getClientContext, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
 import { shortcut, usesControl } from "./platform.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -966,6 +966,7 @@ export function SettingsPanel({
                 {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}
                 {!status.storage_recovery?.required && (
                   <EnvironmentDeviceReset
+                    key={getClientContext().connection_id}
                     status={status}
                     onConfirm={onConfirm}
                     onOpenProxy={() => setSection("network")}

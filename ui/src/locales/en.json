@@ -6807,5 +6807,17 @@
   "读取代理出口": "Read the proxy exit",
   "首次关闭原因：{0}": "First closed because: {0}",
   "首次关闭原因未记录": "First close reason not recorded",
-  "下次重检：{0}": "Next recheck: {0}"
+  "下次重检：{0}": "Next recheck: {0}",
+  "{0}；停止新环境失败，已保留旧环境归档 {1}：{2}": "{0}; stopping the new environment failed, so old environment archive {1} was kept: {2}",
+  "{0}；未能完整回滚，已保留旧环境归档 {1}": "{0}; the rollback did not finish, so old environment archive {1} was kept",
+  "{0}；未能完整回滚，已保留旧环境归档 {1}：{2}": "{0}; the rollback did not finish, so old environment archive {1} was kept: {2}",
+  "创建新容器失败：{0}": "Creating the new container failed: {0}",
+  "启动新容器失败：{0}": "Starting the new container failed: {0}",
+  "已回滚到原有环境：{0}": "Rolled back to the previous environment: {0}",
+  "无法标记待清理的归档 {0}：{1}": "Couldn't mark archive {0} for cleanup: {1}",
+  "旧环境归档状态无效": "The old environment archive is in an invalid state",
+  "清理旧容器归档 {0} 失败：{1}": "Cleaning up old container archive {0} failed: {1}",
+  "清理旧环境归档 {0} 失败：{1}": "Cleaning up old environment archive {0} failed: {1}",
+  "重建新机失败：{0}": "Rebuilding the environment failed: {0}",
+  "任务记录已不可用": "The job record is no longer available"
 }
