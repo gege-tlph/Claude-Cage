@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,8 +207,17 @@ func TestHostToolsViewListsPluginFolders(t *testing.T) {
 	if clock := byName["clock"]; clock.Loaded || !clock.Supported || clock.Problem != "" || clock.Version != "1.0.0" || clock.Permissions == nil {
 		t.Fatalf("clock %+v", clock)
 	}
-	if !byName["clock"].Enabled || !byName["commands"].Enabled {
-		t.Fatalf("plugins start turned on: %+v", view.Plugins)
+	// Plugins start turned on; host mode (commands) starts off.
+	if !byName["clock"].Enabled || byName["commands"].Enabled {
+		t.Fatalf("clock should start on and host mode off: %+v", view.Plugins)
+	}
+	if err := s.setHostPluginOn("commands", true); err != nil || !s.preferences.HostModeOn {
+		t.Fatalf("host mode on %v: %v", s.preferences.HostModeOn, err)
+	}
+	for _, plugin := range s.hostToolsView().Plugins {
+		if plugin.Name == "commands" && !plugin.Enabled {
+			t.Fatal("host mode still shown as off")
+		}
 	}
 	if err := s.setHostPluginOn("clock", false); err != nil {
 		t.Fatal(err)
@@ -219,7 +229,7 @@ func TestHostToolsViewListsPluginFolders(t *testing.T) {
 		t.Fatal("turned off a plugin that is not there")
 	}
 	saved, _ := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
-	if !strings.Contains(string(saved), `"host_plugins_off"`) || s.preferences.HostPluginsOff != "clock,commands" {
+	if !strings.Contains(string(saved), `"host_plugins_off"`) || s.preferences.HostPluginsOff != "clock" || s.preferences.HostModeOn {
 		t.Fatalf("saved %s, off %v", saved, s.preferences.HostPluginsOff)
 	}
 	for _, plugin := range s.hostToolsView().Plugins {
@@ -227,7 +237,7 @@ func TestHostToolsViewListsPluginFolders(t *testing.T) {
 			t.Fatalf("%s still shown as on", plugin.Name)
 		}
 	}
-	if err := s.setHostPluginOn("clock", true); err != nil || s.preferences.HostPluginsOff != "commands" {
+	if err := s.setHostPluginOn("clock", true); err != nil || s.preferences.HostPluginsOff != "" {
 		t.Fatalf("off %v: %v", s.preferences.HostPluginsOff, err)
 	}
 	if view.Catalog == nil || len(view.Catalog) != 0 {
@@ -415,5 +425,27 @@ func TestMissingProgramMessageAndProjectPlaceholderHelpers(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("blender not found in hostToolsView")
+	}
+}
+
+// An older "commands" entry in the turned-off list never turns host mode on
+// or keeps it off once the user turned it on: HostModeOn alone decides.
+func TestHostModeHasItsOwnSwitch(t *testing.T) {
+	for _, c := range []struct {
+		prefs Preferences
+		off   bool
+	}{
+		{Preferences{}, true},
+		{Preferences{HostPluginsOff: "clock"}, true},
+		{Preferences{HostModeOn: true}, false},
+		{Preferences{HostModeOn: true, HostPluginsOff: "clock,commands"}, false},
+	} {
+		off := hostPluginsOff(c.prefs)
+		if slices.Contains(off, hostCommandsPlugin) != c.off || strings.Count(strings.Join(off, ","), hostCommandsPlugin) > 1 {
+			t.Errorf("%+v: off %v", c.prefs, off)
+		}
+		if strings.Contains(c.prefs.HostPluginsOff, "clock") && !slices.Contains(off, "clock") {
+			t.Errorf("%+v lost clock: %v", c.prefs, off)
+		}
 	}
 }

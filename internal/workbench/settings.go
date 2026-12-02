@@ -34,7 +34,12 @@ type Preferences struct {
 	// HostPluginsOff names the plugins the user turned off, separated by
 	// commas; "commands" is the built-in one. One string keeps preferences
 	// comparable.
-	HostPluginsOff        string `json:"host_plugins_off,omitempty"`
+	HostPluginsOff string `json:"host_plugins_off,omitempty"`
+	// HostModeOn turns on the built-in commands plugin, which since upstream
+	// 75320542 is host mode: local file tools, and Claude's terminal commands
+	// moved to this computer. It stays off until the user turns it on here,
+	// whatever an older HostPluginsOff says.
+	HostModeOn            bool   `json:"host_mode_on,omitempty"`
 	MobileRelay           string `json:"mobile_relay,omitempty"`
 	Workspace             string `json:"workspace"`
 	BrowserHomeURL        string `json:"browser_home_url"`

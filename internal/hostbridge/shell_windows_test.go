@@ -267,7 +267,7 @@ func TestCmdShellKeepsQuotes(t *testing.T) {
 		{fmt.Sprintf(`if exist "%s" (echo yes) else (echo no)`, filepath.Join(dir, "a b")), "yes"},
 		{`if exist "C:\no such dir" (echo yes) else (echo no)`, "no"},
 	} {
-		out, err := execute(context.Background(), c.command, "cmd", dir, 30*time.Second, &cappedBuffer{limit: commandOutputLimit})
+		out, err := execute(context.Background(), c.command, "cmd", dir, "", nil, 30*time.Second, &cappedBuffer{limit: commandOutputLimit})
 		if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Output) != c.want {
 			t.Errorf("%s: %q exit %d, %v; want %q", c.command, out.Output, out.ExitCode, err, c.want)
 		}
@@ -284,7 +284,7 @@ func TestWindowsShellChineseOutput(t *testing.T) {
 		t.Fatalf("GBK read as %q", got)
 	}
 	for _, shell := range []string{"", "cmd"} {
-		out, err := execute(context.Background(), "echo 中文", shell, t.TempDir(), 30*time.Second, &cappedBuffer{limit: commandOutputLimit})
+		out, err := execute(context.Background(), "echo 中文", shell, t.TempDir(), "", nil, 30*time.Second, &cappedBuffer{limit: commandOutputLimit})
 		if err != nil || strings.TrimSpace(out.Output) != "中文" {
 			t.Errorf("shell %q: %q, %v", shell, out.Output, err)
 		}

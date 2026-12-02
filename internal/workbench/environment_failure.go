@@ -109,7 +109,11 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// A hostagent launched by an earlier start has not registered yet; the
 	// start goes on in the background (internal/vm ErrStartPending).
 	case strings.Contains(output, vm.ErrStartPending.Error()):
-		return fail("原因是环境后台还在启动", "稍候再"+strings.TrimPrefix(next, "重试"), retry...)
+		wait := "稍候再启动"
+		if op != "up" {
+			wait = "稍候再停止"
+		}
+		return fail("原因是环境后台还在启动", wait, retry...)
 	// The shared-folder check got no complete reply three times: the VM and
 	// its sessions are kept (internal/cli/probe.go).
 	case op == "up" && strings.Contains(output, vm.DirectoryProbeFailure):

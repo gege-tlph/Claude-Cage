@@ -199,11 +199,20 @@ func (s *Server) hostToolsView() hostToolsView {
 			}
 		}
 	}
-	view.Plugins = []hostPluginView{{Name: hostCommandsPlugin, BuiltIn: true, Supported: true, Enabled: !slices.Contains(off, hostCommandsPlugin),
-		AlwaysProjects: s.hostGrantStore().projects(),
-		Loaded:         tools != nil && tools.serving && !slices.Contains(off, hostCommandsPlugin), Permissions: []string{"commands"},
-		Tools:   []hostbridge.ToolInfo{{Name: "run_command"}, {Name: "command_job"}},
-		Prompts: (hostbridge.Command{}).PromptList()}}
+	grants := s.hostGrantStore()
+	view.Plugins = []hostPluginView{{
+		Name:           hostCommandsPlugin,
+		BuiltIn:        true,
+		Kind:           hostbridge.KindHost,
+		Supported:      true,
+		Enabled:        !slices.Contains(off, hostCommandsPlugin),
+		Always:         grants.allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions),
+		AlwaysProjects: grants.projects(),
+		Loaded:         tools != nil && tools.serving && !slices.Contains(off, hostCommandsPlugin),
+		Permissions:    hostCommandsPermissions,
+		Tools:          hostbridge.CommandToolInfos(true, true),
+		Prompts:        (hostbridge.Command{AllowAnyDir: true}).PromptList(),
+	}}
 	entries, _ := os.ReadDir(view.Directory)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var installedNames []string
@@ -324,9 +333,11 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	grants := s.hostGrantStore()
 	if name == hostCommandsPlugin {
 		if always {
-			// Commands are allowed for good one project at a time, here as in
-			// the dialog; Windows's dialog has no such choice, so this is the
-			// way there.
+			if project == "" {
+				return grants.grant(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions)
+			}
+			// Legacy per-project grant path remains supported when a specific
+			// open project folder is passed.
 			real, ok := s.hostToolProject(project)
 			if !ok {
 				return errors.New("请选择一个已打开的项目")
@@ -335,7 +346,7 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 		}
 		var err error
 		if project == "" {
-			err = grants.revokeProjects()
+			err = errors.Join(grants.revokePlugin(hostCommandsPlugin), grants.revokeProjects())
 		} else {
 			err = grants.revoke(hostGrantProject + project)
 		}
@@ -366,21 +377,34 @@ func (s *Server) recordHostPluginOn(name string, on bool) error {
 	s.mu.Lock()
 	next := s.preferences
 	s.mu.Unlock()
-	off := hostPluginsOff(next)
-	if on && !slices.Contains(off, name) {
-		return nil
+	var off []string
+	if next.HostPluginsOff != "" {
+		off = strings.Split(next.HostPluginsOff, ",")
 	}
-	off = slices.DeleteFunc(off, func(other string) bool { return other == name })
-	if !on {
-		off = append(off, name)
-		sort.Strings(off)
+	// Host mode is kept apart from the list; an older "commands" entry there
+	// goes once anything is recorded.
+	off = slices.DeleteFunc(off, func(other string) bool { return other == hostCommandsPlugin })
+	if name == hostCommandsPlugin {
+		if next.HostModeOn == on {
+			return nil
+		}
+		next.HostModeOn = on
+	} else {
+		if on != slices.Contains(off, name) {
+			return nil
+		}
+		off = slices.DeleteFunc(off, func(other string) bool { return other == name })
+		if !on {
+			off = append(off, name)
+			sort.Strings(off)
+		}
 	}
 	next.HostPluginsOff = strings.Join(off, ",")
 	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.preferences.HostPluginsOff = next.HostPluginsOff
+	s.preferences.HostPluginsOff, s.preferences.HostModeOn = next.HostPluginsOff, next.HostModeOn
 	s.mu.Unlock()
 	return nil
 }

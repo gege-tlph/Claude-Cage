@@ -376,18 +376,23 @@ func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title,
 		label = "远程主机"
 	}
 	if p.Kind == "command" {
-		project := filepath.Base(p.Project)
-		if project == "" || project == "." || project == string(filepath.Separator) {
-			project = p.Project
-		}
 		// The remote host's default shell is its own: named only when chosen.
 		shellLine := ""
 		if p.Shell != "" {
 			shellLine = "\n命令行　" + p.Shell
 		}
-		return fmt.Sprintf("允许在远程主机「%s」上运行命令？", label),
-			"远程主机　" + label + "\n项目「" + project + "」\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
+		title := fmt.Sprintf("允许在远程主机「%s」上运行命令？", label)
+		// A host-mode command may come without a project.
+		if strings.TrimSpace(p.Project) == "" {
+			return title, "远程主机　" + label + "\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
 				"\n\n命令将以远程主机的系统账户权限在该服务器上运行。"
+		}
+		project := filepath.Base(p.Project)
+		if project == "" || project == "." || project == string(filepath.Separator) {
+			project = p.Project
+		}
+		return title, "远程主机　" + label + "\n项目「" + project + "」\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
+			"\n\n命令将以远程主机的系统账户权限在该服务器上运行。"
 	}
 	title = fmt.Sprintf("允许远程主机「%s」上的 Claude 使用插件？", label)
 	source := ""

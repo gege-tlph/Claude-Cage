@@ -20,8 +20,21 @@ const permissions = {
   input: { title: "控制键盘和鼠标", text: "模拟键盘输入和鼠标操作。", icon: Keyboard },
   network: { title: "访问网络", text: "从这台电脑连接网络上的服务。", icon: Globe2 },
 };
-const builtIn = { commands: { title: "命令", description: "在已打开的项目文件夹中运行命令，较长的命令可在后台运行并稍后读取结果。" } };
-const toolNotes = { run_command: "在项目文件夹中运行一条命令", command_job: "读取或停止后台运行的命令" };
+const builtIn = {
+  commands: {
+    title: "主机模式",
+    description: "在这台电脑上运行命令、读写文件；打开时 Claude 的终端命令改在本机运行",
+  },
+};
+const toolNotes = {
+  run_command: "在本机任意目录运行命令",
+  command_job: "读取、等待或停止后台命令",
+  read_local_file: "读取本机文件",
+  write_local_file: "创建、覆盖或追加本机文件",
+  edit_local_file: "替换本机文件中的文本",
+  list_local_dir: "列出本机目录",
+  search_local_files: "搜索本机文件",
+};
 const knownIcons = { commands: SquareTerminal, clock: Clock };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
 const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
@@ -670,44 +683,42 @@ function CopyField({ value, label }) {
 
 // Grants shows whether the plugin's tools are asked about on each call or
 // allowed for good. The same grant covers calls from Claude and from the
-// plugin's own pages. Commands are allowed per open project, in the
-// confirmation window or here; Windows's window offers only allow and deny.
+// plugin's own pages. The built-in commands plugin (Host Mode) grants
+// computer-wide commands and local file access, while keeping any legacy
+// per-project grants visible so they can still be revoked.
 function Grants({ model, plugin, onConfirm }) {
   const tr = useTranslation();
   const { busy, change } = model;
-  const [choice, setChoice] = useState("");
   const key = `always:${plugin.name}`;
   if (plugin.built_in && plugin.name === "commands") {
+    const always = Boolean(plugin.always);
     const projects = plugin.always_projects || [];
-    const open = (model.view?.folders || []).filter(folder => !projects.includes(folder));
-    const project = open.includes(choice) ? choice : open[0] || "";
-    const revoke = async project => {
-      if (!project && !await onConfirm({ title: "撤销全部项目的授权？", body: "之后在任何项目中运行命令都会重新询问。", confirm: "全部撤销" })) return;
-      await change({ plugin: plugin.name, always: false, ...(project ? { project } : {}) }, key);
+    const setComputerAlways = async next => {
+      if (next && !await onConfirm({
+        title: "始终允许主机模式？",
+        confirm: "始终允许",
+        body: "在这台电脑上运行命令、读写文件不再询问",
+      })) return;
+      await change({ plugin: plugin.name, always: next }, key);
     };
-    const allow = async () => {
-      if (!project || !await onConfirm({ title: "在这个项目中始终允许运行命令？", confirm: "始终允许",
-        body: translate("之后 Claude 在 {0} 中运行命令时不再询问。命令以你的系统账户权限在这台电脑上运行，可以随时在这里撤销。", project) })) return;
-      await change({ plugin: plugin.name, always: true, project }, key);
+    const revokeProject = async project => {
+      await change({ plugin: plugin.name, always: false, project }, key);
     };
     return (
       <section className="plugin-grants" aria-label={tr("授权")}>
         <div className="plugin-grants-head">
           <div><strong>{tr("授权")}</strong></div>
-          {projects.length > 1 && <button type="button" disabled={Boolean(busy)} onClick={() => revoke("")}>{tr("全部撤销")}</button>}
+          <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
+            <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && setComputerAlways(false)}>{tr("每次询问")}</button>
+            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
+          </div>
         </div>
-        {open.length > 0 && <div className="plugin-grant-add">
-          <InlineSelect value={project} disabled={Boolean(busy)} onValueChange={setChoice} aria-label={tr("选择项目")}>
-            {open.map(folder => <option key={folder} value={folder}>{folder}</option>)}
-          </InlineSelect>
-          <button type="button" disabled={Boolean(busy)} onClick={allow}>{tr("始终允许")}</button>
-        </div>}
-        {projects.length ? <ul className="plugin-grant-projects">
+        {!always && projects.length > 0 && <ul className="plugin-grant-projects">
           {projects.map(project => <li key={project}>
             <Folder size={15} aria-hidden="true" /><code title={project}>{project}</code>
-            <button type="button" disabled={Boolean(busy)} onClick={() => revoke(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => revokeProject(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
           </li>)}
-        </ul> : <p className="plugin-grants-empty">{tr("还没有始终允许的项目")}</p>}
+        </ul>}
       </section>
     );
   }
@@ -851,6 +862,16 @@ function Detail({ model, name, onConfirm, onPage }) {
   const separator = view.directory.includes("\\") ? "\\" : "/";
   const installing = busy === `install:${name}`, removing = busy === `remove:${name}`, switching = busy === `switch:${name}`;
   const on = plugin?.enabled !== false;
+  // Host mode lets Claude act on this computer and moves its terminal
+  // commands here: turning it on is confirmed once.
+  const switchPlugin = async next => {
+    if (next && plugin?.built_in && name === "commands" && !await onConfirm({
+      title: "打开主机模式？",
+      body: "Claude 可以在这台电脑上运行命令、读写任何文件；终端命令改在本机运行",
+      confirm: "打开",
+    })) return;
+    await change({ plugin: name, on: next }, `switch:${name}`);
+  };
   const remove = async () => {
     const bodyText = plugin?.default
       ? "插件会停止运行并移到 plugins-removed 中保留。后续更新 Cage lite 不会强制重新安装它；如需恢复，可随时在插件设置中一键装回。"
@@ -888,7 +909,7 @@ function Detail({ model, name, onConfirm, onPage }) {
             {plugin && <label className={`plugin-enable ${on ? "on" : ""}`}>
               <span className="plugin-switch small">
                 <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy)} aria-label={tr("启用 {0}", (info.title))}
-                  onChange={() => change({ plugin: name, on: !on }, `switch:${name}`)} />
+                  onChange={() => switchPlugin(!on)} />
                 <span aria-hidden="true" />
               </span>
               {switching ? on ? tr("正在停用…") : tr("正在启用…") : on ? tr("已启用") : tr("已停用")}
@@ -910,7 +931,7 @@ function Detail({ model, name, onConfirm, onPage }) {
         </div>
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("命令已停用") : tr("插件已停用")}</strong>
+        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : tr("插件已停用")}</strong>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>

@@ -955,7 +955,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.ProjectFileCache = s.preferences.ProjectFileCache
 	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
-	hostTools, hostPluginsOff := s.preferences.HostTools, s.preferences.HostPluginsOff
+	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn
 	densityChecked := s.preferences.DisplayDensityChecked
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
@@ -976,7 +976,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	}
 	// The tools that act on this computer have their own route, open only to
 	// this computer's window; saving settings never changes them.
-	input.HostTools, input.HostPluginsOff = hostTools, hostPluginsOff
+	input.HostTools, input.HostPluginsOff, input.HostModeOn = hostTools, hostPluginsOff, hostModeOn
 	input.DisplayDensityChecked = densityChecked
 	old, err := loadConfig(s.configPath)
 	if err != nil {
