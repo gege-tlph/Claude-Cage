@@ -2,5 +2,5 @@
 
 package managedproxy
 
-// HostTUNActive: only Windows is checked (#614).
-func HostTUNActive() bool { return false }
+// HostTUNAdapter: only Windows is checked (#614).
+func HostTUNAdapter() string { return "" }
