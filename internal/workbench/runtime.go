@@ -461,7 +461,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	pending, err := guestos.LoadInstallation(s.profile)
 	if err != nil || (pending != nil && !hostimage.IsLinux(pending.System)) {
-		return errors.New("请从首次安装入口继续原生客户机安装")
+		return errors.New("请从首次安装入口继续原生系统安装")
 	}
 	linuxSystem, err := s.installedLinuxSystem()
 	if err != nil {

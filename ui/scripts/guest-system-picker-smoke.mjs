@@ -17,7 +17,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       const start = page.getByRole("button",{name:"启动环境",exact:true});
       await start.waitFor();
       assert.equal(await page.locator(".guest-system-picker").count(), 0);
-      assert.equal(await page.getByRole("combobox",{name:"客户机系统"}).count(), 0);
+      assert.equal(await page.getByRole("combobox",{name:"系统"}).count(), 0);
       const submitted = page.waitForRequest(req => req.url().endsWith("/api/start") && req.method()==="POST");
       await start.click();
       assert.deepEqual((await submitted).postDataJSON(), fresh ? {guest_system:"debian-13"} : {});

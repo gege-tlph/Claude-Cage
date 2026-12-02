@@ -22,9 +22,9 @@ try {
       state.status.guest_system = statusSystem;
       await page.reload();
       const sidebar = page.getByRole("complementary", { name: "项目与终端" });
-      const icon = sidebar.getByRole("img", { name: `客户机系统：${label}` });
+      const icon = sidebar.getByRole("img", { name: `系统：${label}` });
       await icon.waitFor();
-      assert.equal(await icon.getAttribute("title"), `客户机系统：${label}`);
+      assert.equal(await icon.getAttribute("title"), `系统：${label}`);
       const iconBox = await icon.boundingBox();
       const brandBox = await sidebar.locator(".sidebar-brand").boundingBox();
       const collapseBox = await sidebar.getByRole("button", { name: "收起侧栏" }).boundingBox();

@@ -1166,7 +1166,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	}
 	pending, err := guestos.LoadInstallation(s.profile)
 	if err != nil {
-		http.Error(w, "客户机安装记录无法读取，请保留现有数据", http.StatusConflict)
+		http.Error(w, "环境安装记录无法读取，请保留现有数据", http.StatusConflict)
 		return
 	}
 	if pending != nil && !hostimage.IsLinux(pending.System) {
@@ -1196,7 +1196,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.System != "" && input.System != boundSystem {
-		http.Error(w, "当前环境无法启动所选客户机系统，请保留原环境并重新检查安装选择", http.StatusConflict)
+		http.Error(w, "当前环境无法启动所选系统，请保留原环境并重新检查安装选择", http.StatusConflict)
 		return
 	}
 	kind := "start"

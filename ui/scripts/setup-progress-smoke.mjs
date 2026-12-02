@@ -57,7 +57,7 @@ try {
 {
   const {browser,page,state,errors} = await createWorkbench();
   try {
-    state.status.job = {id:"mac-install",kind:"guest-install",running:true,message:"正在安装所选客户机系统…",setup_progress:{system:"macos",operation:"download",phase:"image",label:"正在下载 macOS 系统镜像",received:8*1024**3,total:20*1024**3,bytes_per_second:26*1024**2}};
+    state.status.job = {id:"mac-install",kind:"guest-install",running:true,message:"正在安装所选系统…",setup_progress:{system:"macos",operation:"download",phase:"image",label:"正在下载 macOS 系统镜像",received:8*1024**3,total:20*1024**3,bytes_per_second:26*1024**2}};
     const panel = page.getByRole("region",{name:"环境安装进度"});
     const bar = panel.getByRole("progressbar");
     // Bytes and rate share one line; the bar is the whole install and only
