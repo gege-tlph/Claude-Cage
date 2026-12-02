@@ -7,7 +7,34 @@ import { activeInterfaceLanguage, translate, useTranslation } from "./interface-
 function size(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+}
+
+function GuestDiskSpace({ status, onConfirm }) {
+  const tr = useTranslation();
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function inspect(clean = false) {
+    if (clean && !(await onConfirm({title: tr("清理 APT 安装包缓存"), body: tr("APT 安装包缓存可重新下载"), confirm: tr("清理")}))) return;
+    setBusy(true);
+    setError("");
+    try {
+      setInfo(await api("/environment/disk-space", clean ? {action:"clean-packages", plan_id:info.plan_id} : {action:"inspect"}));
+    } catch (e) { setInfo(null); setError(e.message); }
+    finally { setBusy(false); }
+  }
+  // Works with the external network closed: it only needs the local channel.
+  const low = info && info.available < Math.min(info.total * 0.05, 1024 ** 3);
+  return <div className="guest-disk-space">
+    <div className="environment-version-actions">
+      <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect()}>{tr("查看客机磁盘用量")}</button>
+      {info?.plan_id && <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect(true)}>{tr("清理 APT 安装包缓存")}</button>}
+    </div>
+    {info && <p role="status">{low && <strong>{tr("客机磁盘空间不足")} · </strong>}{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(info.available), size(info.total), size(info.packages))}</p>}
+    {error && <p role="alert" className="error-message">{localizeBackendMessage(error, tr)}</p>}
+  </div>;
 }
 
 export function EnvironmentCache({ status, onConfirm }) {
@@ -63,6 +90,7 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   return <section className="environment-cache" aria-label={tr("环境清理")} aria-busy={working}>
     <h4>{tr("环境清理")}</h4>
+    <GuestDiskSpace status={status} onConfirm={onConfirm} />
     <div className="environment-version-actions">
       <button disabled={disabled} onClick={refresh}>{working ? tr("正在处理…") : inventory ? tr("重新盘点") : tr("只读盘点")}</button>
       {inventory && <button disabled={disabled || !selected.length} onClick={() => mutate("clean")}>{tr("清理所选缓存")}{selected.length ? `（${selected.length}）` : ""}</button>}
