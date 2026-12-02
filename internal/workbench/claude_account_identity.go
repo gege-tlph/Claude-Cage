@@ -196,8 +196,6 @@ func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
 // Preserve a file-backed default login in its own directory when first seen.
 // Platform keychains still belong to the official client; those identities keep
 // using the default slot, with a fresh subject check at terminal admission.
-// An archived record still satisfies keepsDefaultConfig, so the archive does
-// not move a user's unpinned CLI launches out of the default directory.
 func (s *Server) archiveDefaultIfAvailable(ctx context.Context, list *claudeAccountList, reading claudeGuestSnapshot, now time.Time, retry bool) error {
 	subject := reading.subject()
 	dismissed := subject != "" && slices.Contains(list.DismissedDefaults, subject)

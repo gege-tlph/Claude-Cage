@@ -32,5 +32,9 @@ func TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin(t *testing.T) {
 	if err != nil || got.ID != archived.ID || got.GuestID != archived.ProfileID {
 		t.Fatalf("another default identity took the archived account: %+v, %v", got, err)
 	}
+	got, err = s.hostCLIHistoryAccount(t.Context(), nil, "", "")
+	if err != nil || got.ID != archived.ID || got.GuestID != archived.ProfileID {
+		t.Fatalf("the previous launch changed the available accounts: %+v, %v", got, err)
+	}
 
 }

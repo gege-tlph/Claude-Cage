@@ -225,7 +225,12 @@ func (s *Server) cliDefaultAccount(ctx context.Context, project string) (claudeS
 		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked && (err != nil || selection.ID == a.ID) {
 			if a.guestID() != "default" {
 				// An unreadable default directory leaves the account's own one.
-				if reading, _, readErr := s.inspectClaudeDefault(ctx, true); readErr == nil && a.keepsDefaultConfig(reading.subject()) {
+				// Only the identity is read: the full default inspection could
+				// archive or wait on the lock and break the CLI's choice (upstream 210559e8).
+				probe, cancel := context.WithTimeout(ctx, claudeDefaultProbeTimeout)
+				reading, readErr := s.probeClaude(probe, "default")
+				cancel()
+				if readErr == nil && a.keepsDefaultConfig(reading.subject()) {
 					return claudeSelection{ID: a.ID, GuestID: "default", Subject: a.subject()}, nil
 				}
 			}
