@@ -31,8 +31,8 @@ func TestAwaitPowerdownPressesAgainUntilTheGuestExits(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err, exited, closed := awaitPowerdown(ctx, qWaitCh, press)
-	if !exited || closed || !errors.Is(err, exitErr) {
+	err, exited, closed, pressErr := awaitPowerdown(ctx, qWaitCh, connected(press))
+	if !exited || closed || pressErr != nil || !errors.Is(err, exitErr) {
 		t.Fatalf("got err=%v exited=%v closed=%v, want the guest's exit", err, exited, closed)
 	}
 	if presses.Load() < 2 {
@@ -50,17 +50,67 @@ func TestAwaitPowerdownStopsAtTheTimeoutAndOnAClosedChannel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
 	defer cancel()
 	var presses atomic.Int32
-	_, exited, closed := awaitPowerdown(ctx, make(chan error), func() error {
-		presses.Add(1)
-		return errors.New("QMP is busy")
-	})
-	if exited || closed || presses.Load() == 0 {
+	// The first press is answered; the later ones fail.
+	_, exited, closed, pressErr := awaitPowerdown(ctx, make(chan error), connected(func() error {
+		if presses.Add(1) > 1 {
+			return errors.New("QMP is busy")
+		}
+		return nil
+	}))
+	if exited || closed || pressErr != nil || presses.Load() < 2 {
 		t.Fatalf("exited=%v closed=%v presses=%d, want a timeout after repeated presses", exited, closed, presses.Load())
+	}
+
+	// A hung QEMU never answers the connection or a press. The wait still
+	// ends at the timeout, or the caller could never kill it.
+	hung := make(chan struct{})
+	defer close(hung)
+	done := make(chan bool, 1)
+	for name, connect := range map[string]func() (func() error, error){
+		"connect":     func() (func() error, error) { <-hung; return func() error { return nil }, nil },
+		"first press": connected(func() error { <-hung; return nil }),
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+		go func() {
+			_, exited, _, pressErr := awaitPowerdown(ctx, make(chan error), connect)
+			done <- exited || pressErr != nil
+		}()
+		select {
+		case early := <-done:
+			if early {
+				t.Fatalf("hung QEMU (%s): reported an exit or a failure", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("hung QEMU (%s): the wait did not end at the timeout", name)
+		}
+		cancel()
 	}
 
 	qWaitCh := make(chan error)
 	close(qWaitCh)
-	if _, exited, closed := awaitPowerdown(t.Context(), qWaitCh, func() error { return nil }); !exited || !closed {
+	if _, exited, closed, _ := awaitPowerdown(t.Context(), qWaitCh, connected(func() error { return nil })); !exited || !closed {
 		t.Fatalf("closed channel: exited=%v closed=%v", exited, closed)
+	}
+}
+
+// connected returns a QMP connection step that succeeds with press.
+func connected(press func() error) func() (func() error, error) {
+	return func() (func() error, error) { return press, nil }
+}
+
+// A failed connection or first press ends the wait at once: the caller kills
+// QEMU instead of waiting for the timeout.
+func TestAwaitPowerdownReportsAFailedConnectionAtOnce(t *testing.T) {
+	refused := errors.New("connection refused")
+	for name, connect := range map[string]func() (func() error, error){
+		"connect":     func() (func() error, error) { return nil, refused },
+		"first press": connected(func() error { return refused }),
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, exited, _, pressErr := awaitPowerdown(ctx, make(chan error), connect)
+		cancel()
+		if exited || !errors.Is(pressErr, refused) {
+			t.Fatalf("%s: exited=%v pressErr=%v, want the failure", name, exited, pressErr)
+		}
 	}
 }

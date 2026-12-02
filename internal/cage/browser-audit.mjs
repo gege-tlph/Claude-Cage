@@ -1,6 +1,50 @@
 import { randomUUID } from "node:crypto";
 import { collectDeviceObservation } from "./device-observation.mjs";
 
+// Pages and contexts whose close failed stay excluded from the tab strip.
+// Each audit starts closing them again, so a browser agent that runs for days
+// does not pile up hidden diagnostic pages (#956). Keyed by the caller's
+// exclusion set (browser-agent.mjs keeps one for the agent process; after a
+// browser restart the old IDs are gone and get dropped).
+//
+// A close fails mostly while the browser hangs, so the retry runs beside the
+// audit with a short limit per command: waiting for it would push the audit
+// past the host's limit and leave more pages behind (review R12).
+const leftoversFor = new WeakMap();
+const retries = new WeakMap();
+const retryLimit = 1500;
+
+function leftovers(exclusions) {
+  let list = leftoversFor.get(exclusions);
+  if (!list) leftoversFor.set(exclusions, (list = new Map()));
+  return list;
+}
+
+// Chromium's answers for a target or context it no longer has. A stopped
+// browser or a timeout does not match: those keep the record.
+const gone = (error) => /^No target with given id found|^Failed to find browser context with id/.test(error?.message || "");
+
+async function closeLeftovers(cdp, exclusions) {
+  const list = leftovers(exclusions);
+  for (const [key, close] of [...list]) {
+    try {
+      await close(cdp);
+    } catch (error) {
+      if (!gone(error)) continue;
+    }
+    list.delete(key);
+    exclusions.delete(key);
+  }
+}
+
+// retryLeftovers starts one retry at a time and returns it, for tests.
+export function retryLeftovers(cdp, exclusions) {
+  if (!retries.has(exclusions) && leftovers(exclusions).size) {
+    retries.set(exclusions, closeLeftovers(cdp, exclusions).finally(() => retries.delete(exclusions)));
+  }
+  return retries.get(exclusions) ?? Promise.resolve();
+}
+
 async function openSettingsTarget(cdp, url) {
   try {
     return await cdp("Target.createTarget", {
@@ -44,7 +88,8 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
         await cdp("Target.closeTarget", { targetId });
         exclusions.delete(url);
       } catch {
-        // Keep a page whose close failed excluded until the browser exits.
+        // Keep a page whose close failed excluded; the next audit retries.
+        leftovers(exclusions).set(url, (cdp) => cdp("Target.closeTarget", { targetId }, undefined, retryLimit));
       }
     } else exclusions.delete(url);
   }
@@ -58,6 +103,7 @@ export async function auditBrowser(
   expectedTimezone,
   device = false,
 ) {
+  void retryLeftovers(cdp, exclusions);
   const settings = await readBrowserSettings(cdp, exclusions, expectedTimezone, device);
   if (!network) return settings;
   const { browserContextId } = await cdp("Target.createBrowserContext", {
@@ -139,7 +185,18 @@ export async function auditBrowser(
       exclusions.delete(browserContextId);
     } catch {
       // If closing the page fails, leave its context alive and excluded from
-      // user tabs. Disposing it anyway would recreate the browser crash.
+      // user tabs. Disposing it anyway would recreate the browser crash. The
+      // next audit retries, page first.
+      leftovers(exclusions).set(browserContextId, async (cdp) => {
+        if (targetId) {
+          try {
+            await cdp("Target.closeTarget", { targetId }, undefined, retryLimit);
+          } catch (error) {
+            if (!gone(error)) throw error;
+          }
+        }
+        await cdp("Target.disposeBrowserContext", { browserContextId }, undefined, retryLimit);
+      });
     }
   }
 }

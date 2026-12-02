@@ -155,6 +155,9 @@ func ProxyDialFailureSince(since time.Time) *usererror.Failure {
 // (upstream #1189): leaving through the bound interface, resolving the node,
 // reaching its port, or being accepted by it. Each step has its own check;
 // none is helped by what a failed handshake with the target site suggests.
+// hostTUNAdapter is a variable for tests.
+var hostTUNAdapter = managedproxy.HostTUNAdapter
+
 func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 	node := probeNode(failure.Hop)
 	switch failure.Stage {
@@ -187,6 +190,17 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			reason, next = fmt.Sprintf("原因是本机网络没有到%s的路由", node), "确认本机网络已连接，或换一个节点"
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
+		case "timeout":
+			// Another app's TUN mode or a full-tunnel VPN takes the default
+			// route, and TCP nodes time out through the physical adapter the
+			// core binds (#614). Naming the adapter tells which app it is.
+			// This computer's routing comes before the node's address below:
+			// another DoH would not help.
+			if adapter := hostTUNAdapter(); adapter != "" {
+				reason = fmt.Sprintf("原因是连接%s超时（端口没有应答），本机网卡「%s」接管了默认路由", node, adapter)
+				return usererror.Because(reason, "关闭其他代理软件的 TUN 模式或全局 VPN 后重试", ErrProxyConnectFailed,
+					usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics).OnRoute()
+			}
 		}
 		// The core dials an address only after the name resolved: the address
 		// it was given is what this computer cannot reach (upstream 5f5442ed, #1220).

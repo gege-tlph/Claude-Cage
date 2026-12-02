@@ -4,7 +4,7 @@ import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fetchBuildArtifact, resolveArtifactURL } from "./fetch-build-artifact.mjs";
+import { curlSupportsRevokeBestEffort, fetchBuildArtifact, resolveArtifactURL } from "./fetch-build-artifact.mjs";
 
 const content = Buffer.from("verified build input");
 const checksum = createHash("sha256").update(content).digest("hex");
@@ -160,4 +160,12 @@ test("CAGE_GITHUB_MIRROR prefixes only GitHub HTTPS URLs and keeps checksum veri
   }, { mirror: "https://mirror.example.com/" });
   assert.equal(requested, "https://mirror.example.com/" + ghURL);
   assert.deepEqual(await readFile(destination), content);
+});
+
+// Older Windows 10 curl.exe (7.55) rejects --ssl-revoke-best-effort (#1371).
+test("passes --ssl-revoke-best-effort only to curl 7.70 and later", () => {
+  assert.equal(curlSupportsRevokeBestEffort("curl 7.55.1 (Windows) libcurl/7.55.1 WinSSL\r\n"), false);
+  assert.equal(curlSupportsRevokeBestEffort("curl 7.70.0 (x86_64-pc-win32)\n"), true);
+  assert.equal(curlSupportsRevokeBestEffort("curl 8.16.0 (Windows) libcurl/8.16.0 Schannel\n"), true);
+  assert.equal(curlSupportsRevokeBestEffort(""), false);
 });

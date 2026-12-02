@@ -1,10 +1,10 @@
 import vm from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auditBrowser } from "./browser-audit.mjs";
+import { auditBrowser, retryLeftovers } from "./browser-audit.mjs";
 
-function browser(failMethod, failStage = "network") {
-  const contexts = new Set(), excluded = new Set(), pages = new Map(), calls = [];
+function browser(failMethod, failStage = "network", excluded = new Set()) {
+  const contexts = new Set(), pages = new Map(), calls = [];
   let unsafeDisposal = false, stage = "settings";
   const observation = { timezone: "UTC", language: "ja-JP", platform: "Linux" };
   const cdp = async (method, params, sessionId) => {
@@ -190,4 +190,95 @@ test("settings audit does not open a new window on unrelated createTarget errors
   await assert.rejects(auditBrowser(cdp, excluded, false, "UTC"), /timed out/);
   assert.equal(calls, 1);
   assert.equal(excluded.size, 0);
+});
+
+// #956: a page or context whose close failed is closed by the next audit,
+// so a long-running browser does not collect hidden diagnostic pages.
+test("the next audit closes what an earlier audit could not", async () => {
+  const b = browser("Target.closeTarget", "settings");
+  await auditBrowser(b.cdp, b.excluded, false, "UTC");
+  assert.equal(b.pages.size, 1);
+  const healthy = browser(undefined, undefined, b.excluded);
+  const cdp = (method, params, sessionId) =>
+    method === "Target.closeTarget" && params.targetId === "settings-page" && b.pages.has("settings-page")
+      ? (b.pages.delete("settings-page"), Promise.resolve({ success: true }))
+      : healthy.cdp(method, params, sessionId);
+  await auditBrowser(cdp, b.excluded, false, "UTC");
+  await retryLeftovers(cdp, b.excluded);
+  assert.equal(b.pages.size, 0);
+  assert.equal(b.excluded.size, 0);
+
+  const n = browser("Target.closeTarget");
+  await auditBrowser(n.cdp, n.excluded, true, "UTC");
+  assert.equal(n.contexts.size, 1);
+  // The network page is closed, then its context disposed.
+  const retry = browser(undefined, undefined, n.excluded);
+  retry.pages.set("network-page", "audit-context");
+  retry.contexts.add("audit-context");
+  await auditBrowser(retry.cdp, n.excluded, true, "UTC");
+  await retryLeftovers(retry.cdp, n.excluded);
+  assert.equal(retry.unsafe(), false);
+  assert.equal(n.excluded.size, 0);
+});
+
+test("a leftover the browser no longer has is dropped", async () => {
+  const b = browser("Target.closeTarget", "settings");
+  await auditBrowser(b.cdp, b.excluded, false, "UTC");
+  const fresh = browser(undefined, undefined, b.excluded);
+  let restarted = true; // the old page went with an earlier browser
+  const cdp = (method, params, sessionId) => {
+    if (method === "Target.closeTarget" && restarted) {
+      restarted = false;
+      return Promise.reject(new Error("No target with given id found"));
+    }
+    return fresh.cdp(method, params, sessionId);
+  };
+  await auditBrowser(cdp, b.excluded, false, "UTC");
+  await retryLeftovers(cdp, b.excluded);
+  assert.equal(b.excluded.size, 0);
+});
+
+// A hung browser does not answer the retry either; the audit must not wait
+// for it (review R12), and a timeout keeps the record for the next audit.
+test("a retry that never returns does not hold up the audit", async () => {
+  const b = browser("Target.closeTarget", "settings");
+  await auditBrowser(b.cdp, b.excluded, false, "UTC");
+  const fresh = browser(undefined, undefined, b.excluded);
+  let hung = true;
+  const cdp = (method, params, sessionId, timeout) => {
+    if (method === "Target.closeTarget" && hung) {
+      hung = false;
+      assert.equal(timeout, 1500, "retries use a short limit");
+      return new Promise(() => {});
+    }
+    return fresh.cdp(method, params, sessionId);
+  };
+  const started = Date.now();
+  assert.deepEqual(await auditBrowser(cdp, b.excluded, false, "UTC"), fresh.observation);
+  assert.ok(Date.now() - started < 1000, "the audit waited for the retry");
+  assert.equal(b.excluded.size, 1, "the unanswered page stays excluded");
+});
+
+test("only Chromium's own answers count as a page that is gone", async () => {
+  for (const [message, dropped] of [
+    ["Browser command timed out: Target.closeTarget", false],
+    ["Browser stopped", false],
+    ["Failed to find browser context with id AB12", true],
+  ]) {
+    const b = browser("Target.closeTarget", "settings");
+    await auditBrowser(b.cdp, b.excluded, false, "UTC");
+    const fresh = browser(undefined, undefined, b.excluded);
+    let first = true;
+    const cdp = (method, params, sessionId) => {
+      if (method === "Target.closeTarget" && first) {
+        first = false;
+        return Promise.reject(new Error(message));
+      }
+      return fresh.cdp(method, params, sessionId);
+    };
+    const retry = retryLeftovers(cdp, b.excluded); // the one the audit starts
+    await auditBrowser(cdp, b.excluded, false, "UTC");
+    await retry;
+    assert.equal(b.excluded.size, dropped ? 0 : 1, message);
+  }
 });

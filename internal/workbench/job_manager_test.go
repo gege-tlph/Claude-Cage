@@ -412,3 +412,43 @@ func TestJobManagerRecordsInitiatorAndCancellationSource(t *testing.T) {
 		}
 	})
 }
+
+// That the settings were saved is said once, at the start; later steps name
+// only themselves. A job that succeeds ends with 设置已应用, one that is
+// canceled still says the settings were kept.
+func TestJobProgressSaysSavedOnce(t *testing.T) {
+	for _, outcome := range []error{nil, context.Canceled} {
+		var manager jobManager
+		var operation sync.Mutex
+		stepped, release := make(chan struct{}), make(chan struct{})
+		if _, err := manager.submit(&operation, "settings", 0, nil, nil, func() error {
+			e := manager.execution()
+			e.message("正在验证设置…")
+			e.settingsSaved()
+			e.message("正在启动浏览器、编辑器与共享文件…")
+			first := manager.snapshot().Message
+			e.message("正在验证代理出口…")
+			if first != "设置已保存，正在启动浏览器、编辑器与共享文件…" {
+				t.Errorf("first step after saving = %q", first)
+			}
+			close(stepped)
+			<-release
+			return outcome
+		}); err != nil {
+			t.Fatal(err)
+		}
+		awaitJobSignal(t, stepped)
+		if state := manager.snapshot(); state.Message != "正在验证代理出口…" || state.Stage != "验证出口" {
+			t.Errorf("later step = %q (stage %q)", state.Message, state.Stage)
+		}
+		close(release)
+		want := "设置已应用"
+		if outcome != nil {
+			want = "设置已保存，后续操作已取消"
+		}
+		if state := awaitJobIdle(t, &manager); state.Message != want {
+			t.Errorf("%v: end = %q, want %q", outcome, state.Message, want)
+		}
+		manager.close()
+	}
+}

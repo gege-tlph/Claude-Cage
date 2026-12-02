@@ -17,6 +17,7 @@ import (
 // The core's classified dial failures (upstream #1189) in our three lines:
 // the step, the hop, and a check that fits it (probeDialFailure).
 func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
+	withHostTUN(t, "")
 	for _, tc := range []struct {
 		record string
 		cause  error
@@ -190,6 +191,7 @@ func TestExitProbeSaysAResolvedNodeAddressIsUnreachable(t *testing.T) {
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			withHostTUN(t, "") // this computer's TUN would take precedence
 			store := useDiagnosticStore(t)
 			var once sync.Once
 			services := stallingTLSServices(t, func() {
@@ -207,5 +209,37 @@ func TestExitProbeSaysAResolvedNodeAddressIsUnreachable(t *testing.T) {
 				t.Fatalf("resolved-address advice = %t, want %t: %v", got, tc.want, err)
 			}
 		})
+	}
+}
+
+func withHostTUN(t *testing.T, adapter string) {
+	t.Helper()
+	saved := hostTUNAdapter
+	hostTUNAdapter = func() string { return adapter }
+	t.Cleanup(func() { hostTUNAdapter = saved })
+}
+
+// Another app's TUN mode: a TCP node times out through the bound physical
+// adapter, and the fix is on this computer, not the node (#614). Only a
+// timeout says so; a refused port is still the node's.
+func TestConnectTimeoutNamesHostTUN(t *testing.T) {
+	timeout := managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "timeout"}
+	withHostTUN(t, "Meta")
+	if f := probeDialFailure(timeout); !strings.Contains(f.Reason, "本机网卡「Meta」接管了默认路由") || f.Next != "关闭其他代理软件的 TUN 模式或全局 VPN 后重试" {
+		t.Fatalf("with TUN: %q / %q", f.Reason, f.Next)
+	}
+	// A domain node's resolved address timing out is this computer's routing
+	// too: TUN comes first, another DoH would not help.
+	domain := managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "timeout", DomainServer: true}
+	if f := probeDialFailure(domain); !strings.Contains(f.Reason, "接管了默认路由") || strings.Contains(f.Next, "DoH") {
+		t.Fatalf("domain node with TUN: %q / %q", f.Reason, f.Next)
+	}
+	refused := managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "refused"}
+	if f := probeDialFailure(refused); strings.Contains(f.Next, "TUN") {
+		t.Fatalf("refused with TUN: %q", f.Next)
+	}
+	withHostTUN(t, "")
+	if f := probeDialFailure(timeout); strings.Contains(f.Reason+f.Next, "TUN") {
+		t.Fatalf("without TUN: %q / %q", f.Reason, f.Next)
 	}
 }

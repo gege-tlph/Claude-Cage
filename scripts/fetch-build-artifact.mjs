@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
@@ -40,10 +40,28 @@ function permanentHTTPFailure(code, http) {
   return code === 22 && /^4\d\d$/.test(http) && !["408", "425", "429"].includes(http);
 }
 
+// Windows curl.exe (Schannel) fails with exit 35 when the certificate
+// revocation server cannot be reached, as behind many proxies (#1371). Only
+// curl 7.70 and later know the option; an older one rejects it.
+let revocation;
+export function curlSupportsRevokeBestEffort(versionOutput) {
+  const match = /^curl (\d+)\.(\d+)/m.exec(versionOutput || "");
+  return Boolean(match) && (Number(match[1]) > 7 || (Number(match[1]) === 7 && Number(match[2]) >= 70));
+}
+function revocationOptions() {
+  if (process.platform !== "win32") return [];
+  if (revocation === undefined) {
+    const result = spawnSync(curlCommand(), ["--version"], { encoding: "utf8" });
+    revocation = curlSupportsRevokeBestEffort(result.stdout) ? ["--ssl-revoke-best-effort"] : [];
+  }
+  return revocation;
+}
+
 function curl(url, file, resume) {
   return new Promise((done, reject) => {
     const child = spawn(curlCommand(), [
       "--disable", "--fail", "--location", "--max-redirs", "5",
+      ...revocationOptions(),
       "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20",
       "--speed-limit", "1", "--speed-time", "45",
       ...(resume ? ["--continue-at", "-"] : []), "--output", file,

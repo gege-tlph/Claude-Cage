@@ -195,6 +195,13 @@ cage_install_tool() (
     exit 0
   fi
   if [ "$tool" = claude ]; then
+    # Terminals opened meanwhile report "installing", not "not installed"
+    # (#1363). claude-account checks the process and the boot: a marker left
+    # by a stopped or powered-off guest must not outlive that boot.
+    local installing="$HOME/.cache/cage-claude-installing"
+    mkdir -p "$HOME/.cache"
+    printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" >"$installing"
+    trap 'rm -f "$installing"' EXIT
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi

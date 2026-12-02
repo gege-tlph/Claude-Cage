@@ -438,12 +438,30 @@ printf '%s\\n' "$@"
         self.assertEqual((alias / "new.md").read_text(), "new memory")
         self.assertFalse(alias.is_symlink())
 
+    def test_installing_marker_needs_a_live_process_in_this_boot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / ".cache").mkdir()
+            boot = home / "boot_id"
+            boot.write_text("this-boot\n")
+            marker = home / ".cache/cage-claude-installing"
+            with patch.object(helper.Path, "home", return_value=home):
+                self.assertFalse(helper.claude_cli_installing(str(boot)))
+                marker.write_text(f"{os.getpid()} this-boot\n")
+                self.assertTrue(helper.claude_cli_installing(str(boot)))
+                # Left behind by a guest that was stopped mid-install.
+                marker.write_text(f"{os.getpid()} earlier-boot\n")
+                self.assertFalse(helper.claude_cli_installing(str(boot)))
+                marker.write_text(f"{os.getpid()}\n")
+                self.assertFalse(helper.claude_cli_installing(str(boot)))
+
     def test_launch_errors_are_specific_and_do_not_expose_private_details(self):
         private = "private/path credential=secret"
         cases = [
             (helper.SubscriptionStatusTimeout(private), "读取 Claude 订阅状态超时"),
             (helper.SubscriptionStatusError(private), "无法读取 Claude 订阅状态"),
             (helper.ClaudeCLINotInstalled(private), "未找到官方 Claude Code CLI"),
+            (helper.ClaudeCLIInstalling(private), "正在安装 Claude Code"),
             (helper._runtime["RuntimePathConflict"](Path(private), Path(private)), "运行路径"),
             (OSError(private), "准备终端"),
         ]

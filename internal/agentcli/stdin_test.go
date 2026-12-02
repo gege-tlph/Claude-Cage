@@ -1,10 +1,10 @@
-//go:build !windows
-
 package agentcli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -47,5 +47,50 @@ func TestPendingInputNeverBlocks(t *testing.T) {
 			t.Errorf("%s file: %v", name, got)
 		}
 		f.Close()
+	}
+}
+
+// A parent that read stdin to its end hands on a handle at EOF (#1201).
+func TestPendingInputIgnoresConsumedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "in")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := io.ReadAll(f); err != nil {
+		t.Fatal(err)
+	}
+	if pendingInput(f) {
+		t.Fatal("a file read to its end has no input")
+	}
+}
+
+// .NET writes a UTF-8 byte order mark when it closes a redirected stdin it
+// never wrote to (#1365); that alone is not input.
+func TestPendingInputIgnoresLoneBOM(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows peeks the pipe without reading it")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if _, err := w.Write(utf8BOM); err != nil {
+		t.Fatal(err)
+	}
+	if pendingInput(r) {
+		t.Fatal("a lone byte order mark is not input")
+	}
+	if _, err := w.Write([]byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if !pendingInput(r) {
+		t.Fatal("data after the byte order mark was not noticed")
 	}
 }

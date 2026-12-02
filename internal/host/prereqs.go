@@ -81,14 +81,14 @@ func LinuxPrereqs(w io.Writer) bool {
 	// the disk image.
 	for _, b := range []string{bin, "qemu-img"} {
 		if _, err := exec.LookPath(b); err != nil {
-			fmt.Fprintf(w, "Error: Lima needs '%s' on PATH (not found).\n  Install with: %s\n", b, install)
+			fmt.Fprintf(w, "Error: %s'%s' on PATH (not found).\n  Install with: %s\n", QEMUMissing, b, install)
 			ok = false
 		}
 	}
 	_, err := os.Stat("/dev/kvm")
 	switch {
 	case err != nil:
-		fmt.Fprintln(w, "Error: /dev/kvm does not exist (KVM unavailable).")
+		fmt.Fprintln(w, "Error: "+KVMMissing+" (KVM unavailable).")
 		// Inside WSL the fix is on the Windows side: WSL1 can never run VMs,
 		// and WSL2 needs the host to let KVM through.
 		switch WSLVersion() {
@@ -101,7 +101,7 @@ func LinuxPrereqs(w io.Writer) bool {
 		}
 		ok = false
 	case !canReadWrite("/dev/kvm"):
-		fmt.Fprintln(w, "Error: /dev/kvm exists but you don't have read/write access.")
+		fmt.Fprintln(w, "Error: "+KVMAccessDenied+".")
 		if !inGroup("kvm") {
 			fmt.Fprintln(w, "  Fix: sudo usermod -aG kvm \"$USER\"\n  Then log out and back in (or run 'newgrp kvm') so the new\n  group membership takes effect.")
 		} else {
@@ -257,3 +257,11 @@ On a managed laptop, that is a request to your IT department.
 		}
 	}
 }
+
+// Linux prerequisite diagnostics. The workbench matches them to name the
+// failure (#891), so change both together.
+const (
+	QEMUMissing     = "Lima needs "
+	KVMMissing      = "/dev/kvm does not exist"
+	KVMAccessDenied = "/dev/kvm exists but you don't have read/write access"
+)

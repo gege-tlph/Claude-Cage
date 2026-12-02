@@ -63,6 +63,18 @@ func CorePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return corePathBeside(exe)
+}
+
+// corePathBeside looks next to the real executable: a command started through
+// a symbolic link, such as the one install-cli creates, reports the link's
+// path (#1364).
+func corePathBeside(exe string) (string, error) {
+	if runtime.GOOS != "windows" {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+	}
 	name := "mihomo"
 	if runtime.GOOS == "windows" {
 		name += ".exe"

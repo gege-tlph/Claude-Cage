@@ -321,6 +321,12 @@ func TestClassifyAccountProbeError(t *testing.T) {
 			want:   "无法读取 Claude 订阅状态",
 		},
 		{
+			name:   "claude code being installed",
+			err:    exit1,
+			stderr: "正在安装 Claude Code，请等安装完成后重试。\n",
+			want:   "正在安装 Claude Code",
+		},
+		{
 			name:   "deadline exceeded",
 			err:    context.DeadlineExceeded,
 			stderr: "",

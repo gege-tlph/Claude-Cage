@@ -144,6 +144,7 @@ Host *
  UpdateHostKeys ask
  AddressFamily AnY
  CheckHostIP yes
+ UseKeychain yes
  IgnoreUnknown UnknownFirst,UnknownSecond
 `
 	preview, err := parseSSHConfig(strings.NewReader(config), "local")
