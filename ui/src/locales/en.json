@@ -6636,6 +6636,8 @@
   "原因是节点接受了连接，却没有转发数据": "the node accepted the connection but forwarded nothing",
   "原因是解析{0}域名的 DNS 都没有应答": "none of the DNS servers for {0}'s domain answered",
   "原因是连接{0}超时（端口没有应答）": "connecting to {0} timed out (its port didn't answer)",
+  "原因是连接{0}超时（端口没有应答），本机另一个代理软件的 TUN 网卡接管了默认路由": "connecting to {0} timed out (its port didn't answer); another proxy app's TUN adapter on this computer has taken over the default route",
+  "关闭其他代理软件的 TUN 模式后重试": "Turn off TUN mode in other proxy apps and try again",
   "更新订阅或核对节点的密码和 UUID，或向服务商确认节点有 IPv4 出口": "Update the subscription or check the node's password and UUID, or ask your provider whether the node has an IPv4 exit",
   "更新订阅，或换一个节点": "Update the subscription, or switch nodes",
   "更新订阅，或核对节点的密码后重新导入": "Update the subscription, or check the node's password and import it again",

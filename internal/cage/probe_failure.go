@@ -155,6 +155,9 @@ func ProxyDialFailureSince(since time.Time) *usererror.Failure {
 // (upstream #1189): leaving through the bound interface, resolving the node,
 // reaching its port, or being accepted by it. Each step has its own check;
 // none is helped by what a failed handshake with the target site suggests.
+// hostTUNActive is a variable for tests.
+var hostTUNActive = managedproxy.HostTUNActive
+
 func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 	node := probeNode(failure.Hop)
 	switch failure.Stage {
@@ -187,6 +190,13 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			reason, next = fmt.Sprintf("原因是本机网络没有到%s的路由", node), "确认本机网络已连接，或换一个节点"
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
+		case "timeout":
+			// Another app's TUN mode takes the default route, and TCP nodes
+			// time out through the physical adapter the core binds (#614).
+			if hostTUNActive() {
+				reason = fmt.Sprintf("原因是连接%s超时（端口没有应答），本机另一个代理软件的 TUN 网卡接管了默认路由", node)
+				next = "关闭其他代理软件的 TUN 模式后重试"
+			}
 		}
 		return usererror.Because(reason, next, ErrProxyConnectFailed,
 			usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics).OnRoute()

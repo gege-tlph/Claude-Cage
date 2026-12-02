@@ -16,6 +16,7 @@ import (
 // The core's classified dial failures (upstream #1189) in our three lines:
 // the step, the hop, and a check that fits it (probeDialFailure).
 func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
+	withHostTUN(t, false)
 	for _, tc := range []struct {
 		record string
 		cause  error
@@ -128,5 +129,31 @@ func TestExitProbeKeepsTargetAnswerOverDialRecord(t *testing.T) {
 	_, err := probeExitIPServices(context.WithValue(t.Context(), selectedRouteProbe{}, true), service.Client(), services, time.Minute, "")
 	if err == nil || errors.Is(err, ErrProxyConnectFailed) || !strings.Contains(err.Error(), "429") {
 		t.Fatalf("expected the service's own answer, got %v", err)
+	}
+}
+
+func withHostTUN(t *testing.T, active bool) {
+	t.Helper()
+	saved := hostTUNActive
+	hostTUNActive = func() bool { return active }
+	t.Cleanup(func() { hostTUNActive = saved })
+}
+
+// Another app's TUN mode: a TCP node times out through the bound physical
+// adapter, and the fix is on this computer, not the node (#614). Only a
+// timeout says so; a refused port is still the node's.
+func TestConnectTimeoutNamesHostTUN(t *testing.T) {
+	timeout := managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "timeout"}
+	withHostTUN(t, true)
+	if f := probeDialFailure(timeout); !strings.Contains(f.Reason, "TUN 网卡") || f.Next != "关闭其他代理软件的 TUN 模式后重试" {
+		t.Fatalf("with TUN: %q / %q", f.Reason, f.Next)
+	}
+	refused := managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "refused"}
+	if f := probeDialFailure(refused); strings.Contains(f.Next, "TUN") {
+		t.Fatalf("refused with TUN: %q", f.Next)
+	}
+	withHostTUN(t, false)
+	if f := probeDialFailure(timeout); strings.Contains(f.Reason+f.Next, "TUN") {
+		t.Fatalf("without TUN: %q / %q", f.Reason, f.Next)
 	}
 }
