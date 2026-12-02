@@ -254,6 +254,10 @@ export function installRemoteInput(
   };
   const commit = (text) => {
     if (disposed || !isActive() || !text) return;
+    // AltGr arrives as a held Alt (AltRight) whose characters come through
+    // input, never a keydown. That Alt typed this text: it must not reach the
+    // guest as a lone press on release, which opens the menu bar (#1252).
+    pendingAlt = null;
     if (!webviewComposition()) {
       insertText(text).catch(() => {
         if (!disposed) onStatus("文字输入未完成，请重新连接画面后重试");
@@ -365,6 +369,7 @@ export function installRemoteInput(
     void syncCaret();
   });
   const endComposition = (text) => {
+    if (text) pendingAlt = null;
     const late = lateSymbolComposition;
     lateSymbolComposition = false;
     if (composing && late && symbolAnswer.test(text)) {

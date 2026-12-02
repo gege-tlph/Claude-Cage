@@ -1181,6 +1181,40 @@ test("an interrupted native Alt release sends nothing, a real release sends the 
   }
 });
 
+test("AltGr text does not send a lone Alt on release", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  const f = fixture(true, false, {
+    ...clock,
+    surface: {
+      width: 800,
+      height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    },
+    caretRect: async () => ({ available: true, context: "a".repeat(32), rect: [240, 120, 0, 24] }),
+    native: async (name, value) => {
+      if (name === "remoteInput") calls.push(value);
+      return true;
+    },
+  });
+  try {
+    f.setMode("native");
+    f.win.cageNativeIMEAvailable = true;
+    f.rfb.focus();
+    await clock.advance(0);
+    const { owner } = calls[0];
+    f.target.dispatchEvent = event => f.doc.dispatchEvent(event);
+    const native = (detail) => f.win.dispatchEvent(new CustomEvent("cage-native-input", { detail: { owner, ...detail } }));
+    // Windows reports AltGr as Ctrl plus AltRight; its character is input.
+    native({ kind: "keydown", key: "Alt", code: "AltRight", altKey: true, ctrlKey: true });
+    native({ kind: "input", text: "@" });
+    native({ kind: "keyup", key: "Alt", code: "AltRight" });
+    assert.deepEqual(f.keys.filter(([, code]) => code === "AltRight"), []);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test("Mac mode passes Option straight through", () => {
   const f = fixture();
   const transport = [];
