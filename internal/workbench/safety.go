@@ -389,7 +389,7 @@ func (s *Server) browserObservation(ctx context.Context, cfg cage.Config, networ
 	body, _ := json.Marshal(map[string]any{"network": network, "timezone": cfg.Timezone})
 	data, err := s.guestAPI(ctx, token, "POST", "/audit", body)
 	if err == nil && json.Unmarshal(data, &observation) != nil {
-		err = errors.New("浏览器返回的检测结果格式无效，请更新或重启环境")
+		err = errors.New("浏览器返回的检测结果格式无效")
 	}
 	if err != nil {
 		return observation, browserProbeError{err}
@@ -1180,7 +1180,8 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		if e != nil {
 			issue = "浏览器时区或语言的运行状态无法确认，请重新检测"
 			if probe, ok := errors.AsType[browserProbeError](e); ok {
-				issue += "。原因：" + probe.reason()
+				// The same form as the system settings' (monitorGuestSettings).
+				issue = "浏览器时区或语言的运行状态无法确认：" + probe.reason() + "。请重新检测"
 			}
 			recoverable = true
 		} else if mismatch := browserSettingsMismatch(browser, cfg); mismatch != "" {

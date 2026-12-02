@@ -57,13 +57,13 @@ func recoverBrowserControl(ctx context.Context, attach func() error, restart fun
 		return nil
 	}
 	diagnostics.Log("warn", "browser", "manual recheck: browser controller unavailable, restarting it once")
-	notify("浏览器控制通道未就绪，正在重启隔离浏览器，就绪后开始检测…")
+	notify("正在重启隔离浏览器…")
 	if err := restart(ctx); err != nil {
-		return usererror.Wrap("重启隔离浏览器", err, "请停止并重新启动环境后再检测；外网保持关闭。")
+		return usererror.Fail("重新检测", "原因是重启隔离浏览器失败（"+diagnostics.Redact(err.Error())+"）", "重启环境后再检测", err, usererror.ToolRestart)
 	}
 	if err := waitBrowserControl(ctx, attach, browserControlRestartWait); err != nil {
 		if errors.As(err, new(browserControlError)) {
-			return errors.New("隔离浏览器重启后仍未就绪：" + diagnostics.Redact(err.Error()) + " 请停止并重新启动环境后再检测；外网保持关闭。")
+			return usererror.Fail("重新检测", "原因是隔离浏览器重启后仍未就绪（"+diagnostics.Redact(err.Error())+"）", "重启环境后再检测", err, usererror.ToolRestart)
 		}
 		return err
 	}
