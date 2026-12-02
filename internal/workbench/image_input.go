@@ -53,7 +53,7 @@ func (s *Server) pasteInputStart(w http.ResponseWriter, r *http.Request) {
 		result, err := s.guestFiles(ctx, "desktop", "POST", "/start", bytes.NewReader(body), "")
 		id, _ := result["id"].(string)
 		if err != nil || !browserFileID.MatchString(id) {
-			http.Error(w, "粘贴目标未能绑定，请重新点击输入框。旧环境需要先同步环境组件", http.StatusConflict)
+			http.Error(w, "粘贴目标未能绑定，请重新点击输入框。环境组件较旧时需要先同步环境组件", http.StatusConflict)
 			return
 		}
 		jsonReply(w, map[string]any{"available": true, "transfer": id})
