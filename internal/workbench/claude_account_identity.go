@@ -54,7 +54,8 @@ func (s *Server) probeCodeLogin(ctx context.Context, guest, routeID string) (cla
 	if a.ProxyNodeID == "" {
 		return s.probeClaude(ctx, guest)
 	}
-	cmd, err := s.routeSelected(ctx, a, claudeSnapshotCommand(guest))
+	// Reading who signed in needs no network (see routeClaudeReport).
+	cmd, err := s.routeClaudeReport(ctx, guest, "", claudeSnapshotCommand(guest), false)
 	if err != nil {
 		return reading, err
 	}
