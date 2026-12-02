@@ -444,7 +444,7 @@ printf '%s\\n' "$@"
             (home / ".cache").mkdir()
             boot = home / "boot_id"
             boot.write_text("this-boot\n")
-            marker = home / ".cache/cage-claude-installing"
+            marker = home / ".cache/claude-installing"
             with patch.object(helper.Path, "home", return_value=home):
                 self.assertFalse(helper.claude_cli_installing(str(boot)))
                 marker.write_text(f"{os.getpid()} this-boot\n")
