@@ -619,7 +619,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
 		defer job.setSetupProgress(nil)
 	}
-	s.setMessage("正在启动浏览器、编辑器与共享文件…")
+	s.setMessage("正在启动浏览器与共享文件…")
 	s.markApplied()
 	// Since #1090 the public "up" only opens the desktop; vm-start boots the guest.
 	boot := []string{"vm-start"}

@@ -3,7 +3,7 @@ import test from "node:test";
 import { announcement, eventLog, jobNames, logGroups, logTime, normalLogLevel, rawLog, simpleLog, statusMessage, unreadFailure } from "./status-message.mjs";
 
 test("the status bar shows the stage, then a failure, then the resting text", () => {
-  const job = { id: "a", running: true, stage: "启动浏览器", message: "正在启动浏览器、编辑器与共享文件…" };
+  const job = { id: "a", running: true, stage: "启动浏览器", message: "正在启动浏览器与共享文件…" };
   assert.deepEqual(statusMessage({ job }), { text: "启动浏览器", tone: "busy", raw: "" });
   // A backend without stages still shows its message.
   assert.equal(statusMessage({ job: { running: true, message: "正在准备…" } }).text, "正在准备…");
@@ -47,7 +47,7 @@ test("the log groups entries by job and prints the raw output under each job", (
   const at = (s) => new Date(2026, 10, 28, 9, 5, s).toISOString();
   const entries = [
     { time: at(1), job: "a", kind: "start", message: "启动环境" },
-    { time: at(2), job: "a", kind: "start", message: "正在启动浏览器、编辑器与共享文件…" },
+    { time: at(2), job: "a", kind: "start", message: "正在启动浏览器与共享文件…" },
     { time: at(3), job: "a", kind: "start", message: "已完成", state: "done" },
     { time: at(4), job: "b", kind: "proxy-route", message: "切换节点" },
   ];

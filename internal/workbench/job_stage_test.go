@@ -48,7 +48,7 @@ func TestStagesAreShortNames(t *testing.T) {
 			t.Errorf("stage %q for %q is not a short name", entry.stage, entry.prefix)
 		}
 	}
-	if got := jobStage("settings", "设置已保存，正在启动浏览器、编辑器与共享文件…"); got != "启动浏览器" {
+	if got := jobStage("settings", "设置已保存，正在启动浏览器与共享文件…"); got != "启动浏览器" {
 		t.Fatalf("saved-settings lead: %q", got)
 	}
 	if got := jobStage("start", "正在准备…"); got != "启动环境" {
