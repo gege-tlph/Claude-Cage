@@ -137,3 +137,89 @@ func TestQuickResetRollsBackHardwareWhenProfileIsNotSaved(t *testing.T) {
 		})
 	}
 }
+
+// The steps of a quick switch, in order, as the hooks saw them; a failure
+// stops the ones after it (审查 A4).
+func TestQuickResetStopsAtTheStepThatFailed(t *testing.T) {
+	moved := errors.New("guest reply lost after the move")
+	stopFailed := errors.New("hostagent did not exit")
+	for _, tc := range []struct {
+		name  string
+		setup func(*quickResetFixture)
+		// want: the hooks called, the error's cause, the stage recorded
+		// ("" when nothing was recorded) and the failure's first tool.
+		calls []string
+		cause error
+		stage string
+		tool  string
+	}{
+		{
+			name: "guest reset fails after moving data",
+			setup: func(f *quickResetFixture) {
+				f.s.deviceReset.runGuestReset = func(_ context.Context, req map[string]any) ([]byte, error) {
+					if req["action"] == "inspect" {
+						return []byte(`{"version":1}`), nil
+					}
+					f.calls = append(f.calls, "guest-reset")
+					return nil, moved
+				}
+			},
+			calls: []string{"guest-reset"}, cause: moved, tool: usererror.ToolRestart,
+		},
+		{
+			name: "stop fails",
+			setup: func(f *quickResetFixture) {
+				f.s.deviceReset.stopEnv = func(context.Context) error { f.calls = append(f.calls, "stop"); return stopFailed }
+			},
+			calls: []string{"guest-reset", "stop"}, cause: stopFailed, stage: "停止环境", tool: usererror.ToolRestart,
+		},
+		{
+			name: "canceled between the guest reset and the stop",
+			setup: func(f *quickResetFixture) {
+				reset := f.s.deviceReset.runGuestReset
+				f.s.deviceReset.runGuestReset = func(ctx context.Context, req map[string]any) ([]byte, error) {
+					out, err := reset(ctx, req)
+					if req["action"] == "reset" {
+						f.cancel()
+					}
+					return out, err
+				}
+			},
+			calls: []string{"guest-reset"}, cause: context.Canceled, stage: "停止环境",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newQuickResetFixture(t)
+			tc.setup(f)
+
+			err := f.s.executeQuickDeviceReset([]string{"claude_code"}, true)
+			if !errors.Is(err, tc.cause) {
+				t.Fatalf("error %v, want %v", err, tc.cause)
+			}
+			if !slices.Equal(f.calls, tc.calls) {
+				t.Fatalf("steps %v, want %v", f.calls, tc.calls)
+			}
+			if tc.tool != "" {
+				failure, ok := usererror.AsFailure(err)
+				if !ok || err.Error() != failure.Error() || failure.Lead != "快速换机失败" || len(failure.Tools) == 0 || failure.Tools[0] != tc.tool {
+					t.Fatalf("not a quick switch failure with %s: %v (%+v)", tc.tool, err, failure)
+				}
+			}
+			if got := f.profileHostname(t); got != "ORIGINAL" {
+				t.Fatalf("device profile changed: %s", got)
+			}
+			last := f.s.loadLastDeviceResetResult()
+			if tc.stage == "" {
+				if last != nil {
+					t.Fatalf("a result was recorded before the guest answered: %+v", last)
+				}
+				return
+			}
+			// The recovery batch is kept: an irreversible switch deletes it
+			// only after the restarted environment is verified.
+			if last == nil || !last.Incomplete || last.Stage != tc.stage || last.BatchID != f.batch || last.BatchState != "retained" || last.Irreversible {
+				t.Fatalf("unfinished reset state: %+v", last)
+			}
+		})
+	}
+}
