@@ -6659,6 +6659,7 @@
   "原因是{0}的域名已解析，但连接解析到的地址超时": "{0}'s domain resolved, but connecting to the resolved address timed out",
   "原因是{0}的域名已解析，但本机网络没有到解析地址的路由": "{0}'s domain resolved, but this computer's network has no route to the resolved address",
   "在网络与代理的「节点域名解析」里换一个 DoH，或向服务商确认节点地址": "Choose another DoH under Node domain resolution in Network and proxy, or confirm the node address with your provider",
+  "原因是连接{0}超时（端口没有应答），本机网卡「{1}」接管了默认路由": "connecting to {0} timed out (its port didn't answer); the adapter “{1}” on this computer has taken over the default route",
   "关闭其他代理软件的 TUN 模式或全局 VPN 后重试": "Turn off TUN mode in other proxy apps, or a full-tunnel VPN, and try again",
   "更新订阅，或换一个节点": "Update the subscription, or switch nodes",
   "更新订阅，或核对节点的密码后重新导入": "Update the subscription, or check the node's password and import it again",
