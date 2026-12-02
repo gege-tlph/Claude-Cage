@@ -96,7 +96,7 @@ func TestExecutionFailureNamesLinuxPrerequisites(t *testing.T) {
 		"Error: " + host.QEMUMissing + "'qemu-system-x86_64' on PATH (not found).\n  Install with: sudo apt install qemu-system-x86": "软件包管理器安装 QEMU",
 		"Error: " + host.QEMUMissing + "'qemu-img' on PATH (not found).":                                                             "软件包管理器安装 QEMU",
 		"Error: " + host.KVMMissing + " (KVM unavailable).":                                                                          "/dev/kvm 不存在",
-		"Error: " + host.KVMAccessDenied + ".":                                                                                       "usermod -aG kvm",
+		"Error: " + host.KVMAccessDenied + ".":                                                                                       "/dev/kvm 的权限",
 	} {
 		message := executionFailure("准备 Debian 13 镜像", errors.New("exit status 1"), line).Error()
 		if !strings.Contains(message, want) || strings.Contains(message, "PATHEXT") {

@@ -27,7 +27,7 @@ var failureRules = []failureRule{
 	// Linux prerequisites (internal/host): before the Windows QEMU rule, whose
 	// next step only fits the Windows installer (#891).
 	{[]string{strings.ToLower(host.KVMMissing)}, "这台电脑无法使用 KVM 硬件虚拟化（/dev/kvm 不存在）", "请在 BIOS/UEFI 中开启 CPU 虚拟化；在 WSL 中运行时需要 WSL2 并开启嵌套虚拟化，在虚拟机中运行时需要开启嵌套虚拟化。"},
-	{[]string{strings.ToLower(host.KVMAccessDenied)}, "当前用户没有 /dev/kvm 的读写权限", "请运行 sudo usermod -aG kvm \"$USER\"，注销并重新登录后重试。"},
+	{[]string{strings.ToLower(host.KVMAccessDenied)}, "当前用户没有 /dev/kvm 的读写权限", "请按操作日志中给出的办法处理 /dev/kvm 的权限后重试。"},
 	{[]string{strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU", "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。"},
 	{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
 	{[]string{"base vm not found"}, "基础模板缺失，无法创建或重置环境", "请先完成环境安装；已有环境的磁盘应保留，不要删除或重置个人数据。"},

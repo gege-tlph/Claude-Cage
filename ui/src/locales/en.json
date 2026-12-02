@@ -3187,7 +3187,7 @@
   "这台电脑无法使用 KVM 硬件虚拟化（/dev/kvm 不存在）": "This computer cannot use KVM hardware virtualization (/dev/kvm does not exist)",
   "请在 BIOS/UEFI 中开启 CPU 虚拟化；在 WSL 中运行时需要 WSL2 并开启嵌套虚拟化，在虚拟机中运行时需要开启嵌套虚拟化。": "Turn on CPU virtualization in the BIOS/UEFI. Under WSL you need WSL2 with nested virtualization; inside a virtual machine, turn on nested virtualization.",
   "当前用户没有 /dev/kvm 的读写权限": "The current user cannot read and write /dev/kvm",
-  "请运行 sudo usermod -aG kvm \"$USER\"，注销并重新登录后重试。": "Run sudo usermod -aG kvm \"$USER\", then log out, log back in and retry.",
+  "请按操作日志中给出的办法处理 /dev/kvm 的权限后重试。": "Fix the /dev/kvm permissions as the operation log describes, then retry.",
   "找不到运行虚拟机所需的 QEMU": "QEMU, which the VM needs, is not installed",
   "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。": "Install QEMU with your package manager, using the command shown in the operation log, then retry.",
   "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。": "Run the Cage lite installer again to restore the bundled QEMU. When starting Cage lite from WSL or a script, make sure PATHEXT includes .EXE.",

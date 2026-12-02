@@ -74,14 +74,19 @@ class ClaudeCLIInstalling(ClaudeCLINotInstalled):
     pass
 
 
-def claude_cli_installing():
-    """guest-tools.sh is installing Claude Code right now (#1363)."""
+def claude_cli_installing(boot_id_path="/proc/sys/kernel/random/boot_id"):
+    """guest-tools.sh is installing Claude Code right now (#1363).
+
+    The marker holds the installer's process ID and the boot it ran in; a
+    marker from an earlier boot is stale even if its ID is in use again."""
     try:
-        pid = int((Path.home() / ".cache/cage-claude-installing").read_text().strip())
-        os.kill(pid, 0)
+        pid, boot = (Path.home() / ".cache/cage-claude-installing").read_text().split()
+        if boot != Path(boot_id_path).read_text().strip() or int(pid) <= 0:
+            return False
+        os.kill(int(pid), 0)
     except (OSError, ValueError):
         return False
-    return pid > 0
+    return True
 
 
 def profile(account_id):
