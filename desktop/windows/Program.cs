@@ -51,6 +51,8 @@ internal static class Program
         InterfaceLanguage.Refresh().GetAwaiter().GetResult();
         if (RuntimeInformation.OSArchitecture != Architecture.X64 || !SupportedWindowsBuild())
         {
+            // A smoke test runs unattended: no dialog to wait on (#1218).
+            if (SmokeOutput != null) return 1;
             MessageBox.Show(InterfaceLanguage.Text("Cage lite 需要 Windows 10 22H2（19045）、Windows 10 LTSC 2021 或 Windows 11，x64（Intel/AMD）系统。"), "Cage lite");
             return 1;
         }

@@ -489,7 +489,7 @@ Function .onInit
   ${EndIf}
   !insertmacro InstallPhase "initializing"
   ${IfNot} ${IsNativeAMD64}
-    MessageBox MB_ICONSTOP "$(CageSetupArch)"
+    MessageBox MB_ICONSTOP "$(CageSetupArch)" /SD IDOK
     SetErrorLevel 1633
     Quit
   ${EndIf}
@@ -508,7 +508,7 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   ${If} $2 != "supported"
-    MessageBox MB_ICONSTOP "$(CageSetupWindows)"
+    MessageBox MB_ICONSTOP "$(CageSetupWindows)" /SD IDOK
     SetErrorLevel 1633
     Quit
   ${EndIf}
