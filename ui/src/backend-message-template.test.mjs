@@ -26,6 +26,21 @@ test("catalog keys with placeholders translate backend text built from them", ()
   }
 });
 
+test("an old host agent's close reason keeps the restart hint and the reason translated", () => {
+  setMessages(english);
+  try {
+    // GateClient.CloseObserved on a controller without observed closes.
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。内置代理未就绪", translate),
+      "Restart the environment to load the new network components. The built-in proxy isn't ready");
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。运行监测未能续期，请重新检测", translate),
+      "Restart the environment to load the new network components. Run monitoring couldn't be renewed. Check again");
+    assert.equal(localizeBackendMessage("请重启环境加载新版网络组件。读取代理出口失败：等待响应超时。请重新检测。", translate),
+      "Restart the environment to load the new network components. Read the proxy exit failed: Timed out waiting for a response. Check again.");
+  } finally {
+    setMessages({});
+  }
+});
+
 test("known sentences joined at run time are translated one by one", () => {
   setMessages(english);
   try {

@@ -39,9 +39,11 @@ const PROGRESS_TEMPLATES = [
 // Errors that carry a value: [pattern, catalog key, indexes of values that
 // are messages themselves and are localized in turn]. From internal/cage
 // storage.go, internal/workbench failure_message.go, storage.go, runtime.go,
-// internal/managedproxy interface.go, preflight.go and internal/vm
-// stop_windows.go.
+// internal/managedproxy interface.go, preflight.go, internal/vm
+// stop_windows.go and internal/cage gate_control.go (a host agent too old for
+// observed closes gets the restart hint before the reason).
 const VALUE_TEMPLATES = [
+  [/^请重启环境加载新版网络组件。([\s\S]+)$/, "请重启环境加载新版网络组件。{0}", [0]],
   [/^代理节点无法连通：([\s\S]+?)。(通过所选代理访问连通性检查地址也未成功[\s\S]*)$/, "代理节点无法连通：{0}。{1}", [0, 1]],
   [/^(\d+) 个出口检测服务均失败（(.+)）$/, "{0} 个出口检测服务均失败（{1}）", [1]],
   [/^服务返回 HTTP (\d+)，尚未取得可识别的具体原因$/, "服务返回 HTTP {0}，尚未取得可识别的具体原因", []],
