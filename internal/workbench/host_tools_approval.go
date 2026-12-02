@@ -99,26 +99,38 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 	return err
 }
 
+// hostFileActions name each local file tool's operation in a refusal.
+var hostFileActions = map[string]string{
+	"read_local_file":    "读取文件",
+	"write_local_file":   "写入文件",
+	"edit_local_file":    "编辑文件",
+	"list_local_dir":     "列出目录",
+	"search_local_files": "搜索文件",
+}
+
 func (a *hostApprovals) approveFile(ctx context.Context, request hostbridge.FileRequest) error {
 	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
 		return nil
 	}
+	body, err := hostFileApprovalText(request)
+	if err != nil {
+		return err
+	}
+	// As for commands, the remote arguments are the whole text the dialog
+	// shows.
 	prompt := remoteApprovalPrompt{
 		Kind:      "tool",
 		Plugin:    hostCommandsPlugin,
 		Tool:      request.Tool,
-		Arguments: request.Summary,
+		Arguments: body,
 	}
 	action := "允许 Claude 读取这台电脑上的文件？"
 	if request.Write {
 		action = "允许 Claude 修改这台电脑上的文件？"
 	}
-	if err := showable(request.Summary, len(request.Summary)); err != nil {
-		return err
-	}
 	return a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
 		action,
-		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary, prompt, true, false)
+		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+body, prompt, true, false)
 }
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
@@ -280,6 +292,35 @@ func hostApprovalEnvText(env map[string]string) string {
 		lines[i] = name + "=" + env[name]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// hostFileApprovalText is what the user approves for a local file
+// operation: its summary and, for a write, the content; for an edit, the text
+// replaced and its replacement. A request the dialog cannot show in full is
+// refused before anyone is asked, saying what to change. Windows line ends
+// show as line breaks.
+func hostFileApprovalText(request hostbridge.FileRequest) (string, error) {
+	action := hostFileActions[request.Tool]
+	if action == "" {
+		action = request.Tool
+	}
+	lines := strings.NewReplacer("\r\n", "\n")
+	body, next := request.Summary, "缩短路径后再试"
+	switch request.Tool {
+	case "write_local_file":
+		body = body + "\n\n内容\n" + lines.Replace(request.Content)
+		next = "分成几次较小的写入，后几次用追加（append）写入"
+	case "edit_local_file":
+		body = body + "\n\n原文\n" + lines.Replace(request.OldText) + "\n\n新文\n" + lines.Replace(request.NewText)
+		next = "分成几次较小的编辑"
+	}
+	if hiddenText(body + request.Path) {
+		return "", usererror.Fail(action, "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再试", nil)
+	}
+	if len(body) > hostApprovalCommandMax {
+		return "", usererror.Fail(action, hostApprovalTooLong(len(body)), next, nil)
+	}
+	return body, nil
 }
 
 func hostApprovalTooLong(size int) string {

@@ -35,7 +35,9 @@ const (
 	binaryProbeBytes     = 8 << 10
 )
 
-// FileRequest is one local file operation awaiting user approval.
+// FileRequest is one local file operation awaiting user approval. Content is
+// what a write puts in the file; OldText and NewText are what an edit
+// replaces and its replacement.
 type FileRequest struct {
 	Tool    string
 	Path    string
@@ -43,6 +45,9 @@ type FileRequest struct {
 	Summary string
 	Bytes   int
 	Write   bool
+	Content string
+	OldText string
+	NewText string
 }
 
 type readLocalFileInput struct {
@@ -479,6 +484,7 @@ func (c Command) writeLocalFile(ctx context.Context, in writeLocalFileInput) (wr
 		Summary: summary,
 		Bytes:   len(in.Content),
 		Write:   true,
+		Content: in.Content,
 	}); err != nil {
 		return writeLocalFileOutput{}, err
 	}
@@ -551,6 +557,8 @@ func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (edit
 		Summary: summary,
 		Bytes:   len(in.NewText),
 		Write:   true,
+		OldText: in.OldText,
+		NewText: in.NewText,
 	}); err != nil {
 		return editLocalFileOutput{}, err
 	}
