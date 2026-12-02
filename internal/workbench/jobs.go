@@ -282,6 +282,9 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		diagnostics.Log("error", "task", fmt.Sprintf("%s: %v; cause=%s", m.state.Kind, err, usererror.Causes(err)))
 	default:
 		m.state.Message = "已完成"
+		if m.state.SettingsSaved {
+			m.state.Message = "设置已应用"
+		}
 		diagnostics.Log("info", "task", m.state.Kind+" completed")
 	}
 	m.state.Stage = finishedStage(m.state)
@@ -398,13 +401,20 @@ type jobExecution struct {
 	pauseVersion    uint64
 	log             *diagnostics.Stream
 	progressUpdated time.Time
+	// savedAnnounced: the first progress after the settings were saved said
+	// so; later steps name only themselves.
+	savedAnnounced bool
 }
 
 func (e *jobExecution) message(message string) {
 	e.owner.mu.Lock()
 	defer e.owner.mu.Unlock()
 	if e.id != "" && e.owner.state.ID == e.id && e.owner.state.Running {
-		if e.owner.state.SettingsSaved {
+		// That the settings were saved is said once at the start, and again
+		// only if the job fails or is canceled (finish, supersede); a job that
+		// succeeds ends with 设置已应用.
+		if e.owner.state.SettingsSaved && !e.savedAnnounced {
+			e.savedAnnounced = true
 			message = "设置已保存，" + message
 		}
 		e.owner.state.Message = message
