@@ -329,7 +329,7 @@ func checkCreatedContainer(container *engineContainer, expected *guestidentity.I
 		return err
 	}
 	if actual == nil || expected == nil || actual.Hostname != expected.Hostname || actual.UUID != expected.UUID {
-		return errors.New("容器创建后缺少有效的随机客机身份")
+		return errors.New("容器创建后缺少有效的随机环境身份")
 	}
 	return checkContainerConfiguration(container)
 }

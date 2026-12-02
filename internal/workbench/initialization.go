@@ -157,7 +157,7 @@ func (s *Server) finishInitialization(r *http.Request) error {
 	ready, gate := s.ready, s.safety.Gate
 	s.mu.Unlock()
 	if !ready || !s.vmRunning() {
-		return errors.New("客机尚未就绪，请继续安装并完成启动检查")
+		return errors.New("环境尚未就绪，请继续安装并完成启动检查")
 	}
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {

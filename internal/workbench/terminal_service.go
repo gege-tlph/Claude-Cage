@@ -644,7 +644,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		}
 	case isAccountProbeNamespacePermissionError(lower):
 		return &accountProbeError{
-			message:  "无法隔离读取账号状态：客机命名空间或 sudo 权限受限，请检查客机 unshare/user namespace 权限" + exitSuffix,
+			message:  "无法隔离读取账号状态：环境命名空间或 sudo 权限受限，请检查环境 unshare/user namespace 权限" + exitSuffix,
 			cause:    err,
 			exitCode: exitCode,
 		}
@@ -666,7 +666,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		(strings.Contains(lower, "no such file") || strings.Contains(lower, "not found") || strings.Contains(lower, "permission denied")),
 		exitCode == 127 && !strings.Contains(lower, "unshare"):
 		return &accountProbeError{
-			message:  "客机账号组件缺失或不可执行，请同步环境组件后重试" + exitSuffix,
+			message:  "环境账号组件缺失或不可执行，请同步环境组件后重试" + exitSuffix,
 			cause:    err,
 			exitCode: exitCode,
 		}
@@ -677,7 +677,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		strings.Contains(lower, "broken pipe") ||
 		strings.Contains(lower, "no route to host"):
 		return &accountProbeError{
-			message:  "无法连接客机以读取账号状态，请确认环境已启动" + exitSuffix,
+			message:  "无法连接环境以读取账号状态，请确认环境已启动" + exitSuffix,
 			cause:    err,
 			exitCode: exitCode,
 		}

@@ -114,7 +114,7 @@ export class DownloadManager {
     record.updatedAt = new Date().toISOString();
     const saved = !persist || this.persist();
     if (!saved) {
-      record.error = "无法保存下载记录，请检查客机可用空间。";
+      record.error = "无法保存下载记录，请检查环境可用空间。";
     }
     this.changed();
     return saved;

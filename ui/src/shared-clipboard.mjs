@@ -148,7 +148,7 @@ export function shareClipboard({ connect, native, onStatus, setActive, memory = 
       void native("clipboardSyncRelease", { files: id }).catch(() => {});
     };
   };
-  const disconnected = () => new Error("剪贴板连接已变化，请确认客机已连接后重新粘贴。");
+  const disconnected = () => new Error("剪贴板连接已变化，请确认环境已连接后重新粘贴。");
   const replaceGuestCopy = next => {
     const previous = guestCopy;
     guestCopy = next;

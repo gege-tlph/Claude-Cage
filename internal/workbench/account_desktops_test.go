@@ -169,7 +169,7 @@ func TestDesktopDeleteHTTP(t *testing.T) {
 	var calls []string
 	s.desktopAction = func(_ context.Context, id string, _ claudeAccount, action string) error {
 		calls = append(calls, action+":"+id)
-		return errors.New("无法清理客机内的 Desktop 实例数据，暂未删除记录，请重试")
+		return errors.New("无法清理环境内的 Desktop 实例数据，暂未删除记录，请重试")
 	}
 	if w := request(s, "DELETE", "/api/desktop-instances/default", s.origin, "", true); w.Code != http.StatusBadGateway {
 		t.Fatalf("failed default guest cleanup: %d %s", w.Code, w.Body.String())

@@ -350,7 +350,7 @@ function App() {
         if (!cancelled) {
           setToast(tabs.some(tab => [leftId, rightId].includes(tab.id) && tab.incognito)
             ? "无痕标签可与终端分屏；两个网页分屏目前仅支持普通标签。"
-            : "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且客机 Chromium 为 155 或更高版本。");
+            : "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且环境里的 Chromium 为 155 或更高版本。");
           setLayout(previous => ({ active: previous.active }));
         }
       }

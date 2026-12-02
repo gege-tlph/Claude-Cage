@@ -272,7 +272,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     await panel.getByRole("radio", { name: /彻底换新机（模板重建）/ }).check();
     await irrev.uncheck();
     await panel.getByRole("button", { name: "一键换新机", exact: true }).click();
-    dialog = page.getByRole("dialog", { name: "重建全新客机并归档旧环境？", exact: true });
+    dialog = page.getByRole("dialog", { name: "重建全新环境并归档旧环境？", exact: true });
     await dialog.getByRole("button", { name: "开始一键换新机", exact: true }).click();
     const rebuildExec = calls.filter((c) => c.suffix === "execute").at(-1);
     assert.equal(rebuildExec.input.mode, "rebuild");

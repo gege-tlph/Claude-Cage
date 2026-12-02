@@ -240,7 +240,7 @@ func (s *Server) applyResources(w http.ResponseWriter, r *http.Request) {
 			growCtx, cancel := context.WithTimeout(s.operationContext(), 60*time.Second)
 			defer cancel()
 			if _, growErr := s.guestControl(growCtx, cage.GuestDiskGrowScript, "disk-grow"); growErr != nil {
-				return fmt.Errorf("虚拟磁盘已扩大，但客机自动扩展分区失败：%w", growErr)
+				return fmt.Errorf("虚拟磁盘已扩大，但环境自动扩展分区失败：%w", growErr)
 			}
 		}
 		return nil

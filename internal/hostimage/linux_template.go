@@ -12,7 +12,7 @@ import (
 type AbandonedSystemError struct{ System string }
 
 func (e *AbandonedSystemError) Error() string {
-	return "此环境使用的 Ubuntu 客机已不再支持，现在只提供 Debian 环境；原有数据仍保留，未被改动。"
+	return "此环境使用的 Ubuntu 系统已不再支持，现在只提供 Debian 环境；原有数据仍保留，未被改动。"
 }
 
 // AbandonedEnvironment names the no longer supported Linux system that the

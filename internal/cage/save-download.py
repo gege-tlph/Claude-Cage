@@ -265,7 +265,7 @@ def main():
         except OSError:
             cleaned = False
         if not cleaned:
-            result['warning'] = '文件已保存到本机；客机中的下载源文件发生变化或暂时无法清理。'
+            result['warning'] = '文件已保存到本机；环境中的下载源文件发生变化或暂时无法清理。'
         print(json.dumps(result, ensure_ascii=False))
         return 0
     finally:

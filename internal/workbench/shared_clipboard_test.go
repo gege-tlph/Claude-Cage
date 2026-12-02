@@ -36,7 +36,7 @@ func TestLinuxClipboardCommandFitsWindowsProcessLimit(t *testing.T) {
 	}
 	// 给 SSH 路径、选项和 Windows 参数转义留足空间，防止脚本增长后重现启动失败。
 	if len(strings.Join(command.Args, " ")) > 24<<10 {
-		t.Fatal("Linux 客机剪贴板命令过长，可能超过 Windows 进程限制")
+		t.Fatal("Linux 环境剪贴板命令过长，可能超过 Windows 进程限制")
 	}
 
 	// 校验实际命令里的载荷，确保运行的是随当前后端发布的完整脚本。

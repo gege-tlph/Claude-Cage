@@ -60,7 +60,7 @@ const (
 // automatically: the CLI can persist the user's message before emitting its result.
 func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result, error) {
 	if r.Command == nil {
-		return Result{}, errors.New("尚未配置 Cage lite 客机 Claude Code 命令")
+		return Result{}, errors.New("尚未配置 Cage lite 环境里的 Claude Code 命令")
 	}
 	if turn.Workspace == "" || !sessionIDPattern.MatchString(turn.SessionID) {
 		return Result{}, errors.New("Claude Code 项目或会话标识无效")
@@ -96,13 +96,13 @@ func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result
 		return Result{}, err
 	}
 	if cmd == nil {
-		return Result{}, errors.New("无法准备 Claude Code 客机命令")
+		return Result{}, errors.New("无法准备环境里的 Claude Code 命令")
 	}
 	var input io.WriteCloser
 	if r.SupervisedStdin || r.Approve != nil {
 		input, err = cmd.StdinPipe()
 		if err != nil {
-			return Result{}, errors.New("无法准备 Claude Code 客机输入")
+			return Result{}, errors.New("无法准备环境里的 Claude Code 输入")
 		}
 		defer input.Close()
 	} else {
@@ -120,7 +120,7 @@ func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		return Result{}, errors.New("无法启动 Claude Code 客机连接")
+		return Result{}, errors.New("无法启动环境里的 Claude Code 连接")
 	}
 	if input != nil {
 		stop := context.AfterFunc(runCtx, func() { _ = input.Close() })
@@ -178,7 +178,7 @@ func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result
 		return result, err
 	}
 	if processErr != nil {
-		return result, errors.New("Claude Code 进程退出异常，请检查客机连接、CLI 版本和登录状态")
+		return result, errors.New("Claude Code 进程退出异常，请检查环境连接、CLI 版本和登录状态")
 	}
 	return result, nil
 }
@@ -223,7 +223,7 @@ func readResult(reader io.Reader, sessionID string, onText func(string), approva
 		var e cliEvent
 		if err := json.Unmarshal(line, &e); err != nil || e.Type == "" {
 			if approvals != nil && !approvals.ready {
-				return result, errors.New("客机 Claude Code 未返回逐次审批初始化消息，请检查 CLI 版本")
+				return result, errors.New("环境里的 Claude Code 未返回逐次审批初始化消息，请检查 CLI 版本")
 			}
 			return result, errors.New("Claude Code 返回了无效的消息格式")
 		}
@@ -315,7 +315,7 @@ func readResult(reader io.Reader, sessionID string, onText func(string), approva
 			}
 		}
 		if final.IsError || e.Subtype != "success" {
-			return result, errors.New("Claude Code 未完成本轮，请检查客机登录、网络和工具权限")
+			return result, errors.New("Claude Code 未完成本轮，请检查环境登录、网络和工具权限")
 		}
 		if !result.Started {
 			return result, errors.New("Claude Code 返回结果前未确认会话")
@@ -330,9 +330,9 @@ func readResult(reader io.Reader, sessionID string, onText func(string), approva
 	}
 	if !finished {
 		if approvals != nil && !approvals.ready {
-			return result, errors.New("客机 Claude Code 未确认逐次审批协议，请检查 CLI 版本")
+			return result, errors.New("环境里的 Claude Code 未确认逐次审批协议，请检查 CLI 版本")
 		}
-		return result, errors.New("Claude Code 未返回本轮结果，请检查客机连接、CLI 版本和登录状态")
+		return result, errors.New("Claude Code 未返回本轮结果，请检查环境连接、CLI 版本和登录状态")
 	}
 	return result, nil
 }

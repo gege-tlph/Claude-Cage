@@ -289,7 +289,7 @@ export class PhoneBrowser {
         try { await this.open(input.id, profile, size, url, signal); }
         catch (error) {
           if (error.status === 403 || error.status === 409) throw error;
-          throw phoneError(503, "客机浏览器暂时无法启动，请稍后重新打开");
+          throw phoneError(503, "环境里的浏览器暂时无法启动，请稍后重新打开");
         } finally {
           this.opening.delete(profile);
         }
@@ -357,7 +357,7 @@ export class PhoneBrowser {
       signal?.throwIfAborted();
       const { targetInfos } = await pipe.send("Target.getTargets");
       const target = targetInfos.find(t => t.type === "page" && t.url === "about:blank");
-      if (!target) throw phoneError(503, "客机浏览器尚未就绪，请稍后重新打开");
+      if (!target) throw phoneError(503, "环境里的浏览器尚未就绪，请稍后重新打开");
       s.targetId = target.targetId;
       const { sessionId } = await pipe.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
       s.send = (method, params) => pipe.send(method, params, sessionId);

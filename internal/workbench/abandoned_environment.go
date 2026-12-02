@@ -96,10 +96,10 @@ func (s *Server) setAsideAbandonedEnvironment() (string, error) {
 	for _, name := range machines {
 		running, err := s.abandonedVMRunning(s.operationContext(), name)
 		if err != nil {
-			return "", fmt.Errorf("无法确认旧客机 %s 已停止，未做任何改动：%w", name, err)
+			return "", fmt.Errorf("无法确认旧环境 %s 已停止，未做任何改动：%w", name, err)
 		}
 		if running {
-			return "", fmt.Errorf("旧客机 %s 仍在运行，请先关闭它后重试；未做任何改动", name)
+			return "", fmt.Errorf("旧环境 %s 仍在运行，请先关闭它后重试；未做任何改动", name)
 		}
 	}
 

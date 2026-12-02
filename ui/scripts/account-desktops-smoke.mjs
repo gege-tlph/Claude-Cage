@@ -74,7 +74,7 @@ try {
         return route.fulfill({ status: 400, contentType: "text/plain", body: "至少保留一个 Desktop 实例，不能删除最后一个" });
       }
       if (failDelete) {
-        return route.fulfill({ status: 502, contentType: "text/plain", body: "无法清理客机内的 Desktop 实例数据，暂未删除记录，请重试" });
+        return route.fulfill({ status: 502, contentType: "text/plain", body: "无法清理环境内的 Desktop 实例数据，暂未删除记录，请重试" });
       }
       deletedIDs.push(id);
       if (id === "default") defaultRemoved = true;
@@ -143,7 +143,7 @@ try {
   await renamedDefaultActions.getByRole("button", { name: "删除", exact: true }).click();
   failDelete = true;
   await defaultDeleteDialog.getByRole("button", { name: "删除实例", exact: true }).click();
-  await defaultDeleteDialog.getByRole("alert").filter({ hasText: "无法清理客机内的 Desktop 实例数据" }).waitFor();
+  await defaultDeleteDialog.getByRole("alert").filter({ hasText: "无法清理环境内的 Desktop 实例数据" }).waitFor();
   assert.equal(deletedIDs.length, 0);
 
   failDelete = false;

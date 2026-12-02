@@ -139,7 +139,7 @@ try {
   assert.equal(state.saves.length, 0, "layout preferences must not save or restart the guest environment");
   assert.deepEqual(errors, []);
   checks.push("键盘切回横排并刷新保留；未写入环境设置或重启环境；无页面异常");
-  await fs.writeFile(new URL("result.json", output), JSON.stringify({ passed: true, checks, scope: `真实 React DOM 与存储；${engine === "webkit" ? "显示连接使用替身" : "WebSocket/RFB 使用隔离显示服务"}；客机网页与控制 API 使用隔离替身，未实测三平台原生应用。` }, null, 2));
+  await fs.writeFile(new URL("result.json", output), JSON.stringify({ passed: true, checks, scope: `真实 React DOM 与存储；${engine === "webkit" ? "显示连接使用替身" : "WebSocket/RFB 使用隔离显示服务"}；环境网页与控制 API 使用隔离替身，未实测三平台原生应用。` }, null, 2));
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 } catch (error) {
   await shot("failure");

@@ -612,7 +612,7 @@ func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 
 func effectiveTimezoneIssue(v guestObservation, cfg cage.Config) string {
 	if v.UTCOffsetExpected == nil || v.UTCOffsetActual == nil {
-		return "未读到客机的实际 UTC 偏移"
+		return "未读到环境的实际 UTC 偏移"
 	}
 	if *v.UTCOffsetExpected != *v.UTCOffsetActual {
 		return fmt.Sprintf("实际 UTC 偏移与时区不一致（期望 %+d 秒，实际 %+d 秒）", *v.UTCOffsetExpected, *v.UTCOffsetActual)
@@ -657,9 +657,9 @@ func guestProxyEndpoint(cfg cage.Config, managementHost string) (string, int) {
 func hostReachIssue(v guestObservation, proxyExpected bool) (issue string, confirmed bool) {
 	switch {
 	case v.LinkLocalConnected != nil && *v.LinkLocalConnected:
-		return "客机直接连通了链路本地元数据地址（169.254.169.254）", true
+		return "环境直接连通了链路本地元数据地址（169.254.169.254）", true
 	case v.ProxyEndpointConnected != nil && *v.ProxyEndpointConnected:
-		return "客机绕过环境外网络层直接连通了用户代理端口", true
+		return "环境绕过环境外网络层直接连通了用户代理端口", true
 	case v.LinkLocalConnected == nil:
 		return "未读到链路本地元数据地址的直连结果", false
 	case proxyExpected && v.ProxyEndpointConnected == nil:
@@ -673,19 +673,19 @@ func hostReachIssue(v guestObservation, proxyExpected bool) (issue string, confi
 func dnsBypassIssue(v guestObservation) (issue string, confirmed bool) {
 	switch {
 	case v.DNSTCPConnected != nil && *v.DNSTCPConnected:
-		return "客机直接连通了公共 DNS 的 TCP/53", true
+		return "环境直接连通了公共 DNS 的 TCP/53", true
 	case v.DoTConnected != nil && *v.DoTConnected:
-		return "客机直接连通了公共 DNS 的 DoT/853", true
+		return "环境直接连通了公共 DNS 的 DoT/853", true
 	case !v.DNSUDPAttempted:
-		return "客机的 UDP/53 直连探针没有发出", false
+		return "环境的 UDP/53 直连探针没有发出", false
 	case v.DNSTCPConnected == nil || v.DoTConnected == nil:
 		return "未读到公共 DNS 的 TCP/53 或 DoT/853 直连结果", false
 	case v.Resolvers.Count == nil || *v.Resolvers.Count < 0 || v.Resolvers.Confined == nil:
-		return "未能读取客机的解析器配置", false
+		return "未能读取环境的解析器配置", false
 	case *v.Resolvers.Count == 0:
-		return "客机没有配置任何解析器", false
+		return "环境没有配置任何解析器", false
 	case !*v.Resolvers.Confined:
-		return "客机解析器指向环境外的地址，查询可能绕过加密 DNS", true
+		return "环境解析器指向环境外的地址，查询可能绕过加密 DNS", true
 	}
 	return "", false
 }
@@ -1024,7 +1024,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	}
 	if boundaryErr == nil {
 		if guestSettingsMatch(boundary, cfg) {
-			set("guest_settings", cage.CheckPassed, "客机进程与系统的时区和语言读回结果符合已应用配置；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
+			set("guest_settings", cage.CheckPassed, "环境进程与系统的时区和语言读回结果符合已应用配置；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
 		} else {
 			evidence := "系统读回结果与已应用配置不一致"
 			if detail := linuxGuestSettingsMismatch(boundary, cfg); detail != "" {
@@ -1067,14 +1067,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 			set("management_boundary", result, evidence, "停止环境并重新启动；不要开放宿主控制端口")
 		}
 		if boundary.UDPAttempted && after.Counters.UDPDenied > state.Counters.UDPDenied && after.PolicyVerified {
-			set("udp_policy", cage.CheckPassed, "客机 UDP 探针已发起，环境外网络层记录了拒绝；无响应本身不作为通过依据", "")
+			set("udp_policy", cage.CheckPassed, "环境 UDP 探针已发起，环境外网络层记录了拒绝；无响应本身不作为通过依据", "")
 		}
 		ipv6Verified := s.ipv6PolicyVerified(boundary, state, after, networkLayout)
 		if ipv6Verified {
-			evidence := fmt.Sprintf("客机公网 IPv6 策略为拒绝；连接采样未建立，路由或拒绝记录与策略一致。当前版本验证 IPv4 出口；客机全局 IPv6 地址 %d 个、默认路由 %d 条", *boundary.IPv6GlobalAddresses, boundary.IPv6DefaultRoutes)
+			evidence := fmt.Sprintf("环境公网 IPv6 策略为拒绝；连接采样未建立，路由或拒绝记录与策略一致。当前版本验证 IPv4 出口；环境全局 IPv6 地址 %d 个、默认路由 %d 条", *boundary.IPv6GlobalAddresses, boundary.IPv6DefaultRoutes)
 			set("ipv6_policy", cage.CheckPassed, evidence, "")
 		} else {
-			set("ipv6_policy", cage.CheckUnknown, "未能确认客机全局 IPv6 地址为零，或 IPv6 路由与拒绝证据不完整", "保持外网关闭。确认客机 IPv6 配置后重新检测")
+			set("ipv6_policy", cage.CheckUnknown, "未能确认环境全局 IPv6 地址为零，或 IPv6 路由与拒绝证据不完整", "保持外网关闭。确认环境 IPv6 配置后重新检测")
 		}
 	} else {
 		message := usererror.Display("读取环境内的隔离检查结果", boundaryErr, "请确认环境仍在运行，再重新检测；持续失败时导出诊断包。").Error()
@@ -1105,7 +1105,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	dnsBypass, dnsBypassConfirmed := dnsBypassIssue(boundary)
 	dnsConstrained := boundaryErr == nil && !boundary.PublicDNSAnswered && after.Counters.DNSDenied > state.Counters.DNSDenied && dnsBypass == ""
 	if network.dnsObserved && dnsConstrained {
-		set("dns_transport", cage.CheckPassed, "检查期间公共解析被拒绝；固定 DNS 查询经指定 DoH 与代理完成；客机解析器仅指向环境内地址，到公共 DNS 的 UDP/53、TCP/53 与 DoT/853 直连均未绕过网关", "")
+		set("dns_transport", cage.CheckPassed, "检查期间公共解析被拒绝；固定 DNS 查询经指定 DoH 与代理完成；环境解析器仅指向环境内地址，到公共 DNS 的 UDP/53、TCP/53 与 DoT/853 直连均未绕过网关", "")
 	} else {
 		result, evidence := cage.CheckUnknown, network.dnsFailureEvidence()
 		if network.dnsErr == nil && network.DNS.Status != 0 && network.DNS.Status != 200 {
@@ -1126,7 +1126,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	_ = diagnostics.New(s.profile).Record("info", "safety-probe", fmt.Sprintf("stage=browser error=%v observation=%+v", browserErr, browser))
 	if browserErr == nil {
 		if browserSettingsMismatch(browser, cfg) == "" {
-			set("browser_settings", cage.CheckPassed, "浏览器诊断页面读到客机平台；实际时区与首选语言符合已应用配置", "")
+			set("browser_settings", cage.CheckPassed, "浏览器诊断页面读到环境平台；实际时区与首选语言符合已应用配置", "")
 		} else {
 			set("browser_settings", cage.CheckFailed, browserSettingsMismatch(browser, cfg), "更新环境组件以补齐浏览器语言包并应用已保存设置；仍失败时查看各字段的期望值与实际值")
 		}

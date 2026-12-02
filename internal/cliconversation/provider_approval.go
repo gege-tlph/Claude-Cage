@@ -42,7 +42,7 @@ func (p *approvalStream) expireInitialization() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.ready && p.ctx.Err() == nil {
-		p.writeErr = errors.New("客机 Claude Code 未在一分钟内确认逐次审批，请检查 CLI 版本")
+		p.writeErr = errors.New("环境里的 Claude Code 未在一分钟内确认逐次审批，请检查 CLI 版本")
 		p.cancel()
 	}
 }
@@ -58,7 +58,7 @@ func (p *approvalStream) begin() error {
 	defer p.mu.Unlock()
 	if p.supervised {
 		if err := json.NewEncoder(p.input).Encode(map[string]bool{"stream": true}); err != nil {
-			return errors.New("无法开始客机审批通道")
+			return errors.New("无法开始环境审批通道")
 		}
 	}
 	return p.sendLocked(map[string]any{"type": "control_request", "request_id": initRequestID,
@@ -102,7 +102,7 @@ func (p *approvalStream) control(kind string, line []byte) error {
 	}
 	if kind == "control_response" {
 		if p.ready || frame.Response.RequestID != initRequestID || frame.Response.Subtype != "success" {
-			return errors.New("客机 Claude Code 无法初始化逐次审批，请检查 CLI 版本")
+			return errors.New("环境里的 Claude Code 无法初始化逐次审批，请检查 CLI 版本")
 		}
 		p.ready = true
 		return p.sendLocked(map[string]any{"type": "user", "session_id": p.turn.SessionID, "parent_tool_use_id": nil,
@@ -171,14 +171,14 @@ func (p *approvalStream) finish() error {
 		cancel()
 	}
 	if !p.ready {
-		return errors.New("客机 Claude Code 未确认逐次审批协议")
+		return errors.New("环境里的 Claude Code 未确认逐次审批协议")
 	}
 	if p.writeErr != nil {
 		return p.writeErr
 	}
 	if p.supervised {
 		if err := json.NewEncoder(p.input).Encode(map[string]bool{"finish": true}); err != nil {
-			return errors.New("无法结束 Claude Code 客机输入")
+			return errors.New("无法结束环境里的 Claude Code 输入")
 		}
 		return nil
 	}

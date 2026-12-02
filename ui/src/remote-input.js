@@ -503,7 +503,7 @@ export function installRemoteInput(
       if (nativeAvailable()) {
         if (typeof expected !== "number") throw new Error("无法确认本机剪贴板版本，请重新复制。");
         const result = await native("clipboardSyncWrite", { ...content, revision: expected });
-        if (result?.superseded) { if (valid()) say("本机剪贴板已更新，请重新复制客机内容。"); return; }
+        if (result?.superseded) { if (valid()) say("本机剪贴板已更新，请重新复制环境里的内容。"); return; }
       } else if (typeof content.png === "string") {
         const bytes = Uint8Array.from(atob(content.png), character => character.charCodeAt(0));
         if (bytes.length > 20 * 1024 * 1024) return;

@@ -33,7 +33,7 @@ try {
       await page.reload();
       await icon.waitFor();
       assert.deepEqual(errors, []);
-      console.log(`PASS 客机 ${label}，客户端 ${host}`);
+      console.log(`PASS 环境 ${label}，客户端 ${host}`);
     } finally { await browser.close(); }
   }
 } finally { await vite.close(); }

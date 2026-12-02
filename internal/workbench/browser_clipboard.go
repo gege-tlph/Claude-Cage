@@ -25,5 +25,5 @@ func (s *Server) browserClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "环境尚未就绪", http.StatusConflict)
 		return
 	}
-	http.Error(w, "当前客机使用系统共享剪贴板", http.StatusNotImplemented)
+	http.Error(w, "当前环境使用系统共享剪贴板", http.StatusNotImplemented)
 }

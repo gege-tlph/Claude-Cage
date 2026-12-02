@@ -161,7 +161,7 @@ func (p *projectShare) close() {
 }
 
 // The local SFTP server owns the host authorization boundary for the mount. The remote shell receives only that directory's byte stream.
-// owner 是客机挂载呈现的属主，nil 时按未知处理，客机的 chown 照旧原样交给宿主。
+// owner 是环境挂载呈现的属主，nil 时按未知处理，环境的 chown 照旧原样交给宿主。
 func startProjectTransport(cmd *exec.Cmd, path string, owner *reversesshfs.Owner) (*projectShare, error) {
 	output, err := cmd.StdoutPipe()
 	if err != nil {
@@ -235,7 +235,7 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	if err != nil {
 		return errors.New("无法在 Cage lite 中准备项目目录")
 	}
-	// 挂载与 SFTP 服务使用同一组客机 UID/GID：客机工具把文件 chown 给自己时，宿主视为属主不变。
+	// 挂载与 SFTP 服务使用同一组环境 UID/GID：环境工具把文件 chown 给自己时，宿主视为属主不变。
 	owner := parseGuestOwner(prepared)
 	probe, err := os.CreateTemp(path, ".cage-mount-probe-*")
 	if err != nil {
@@ -300,7 +300,7 @@ func prepareProjectMountCommand(quoted string) string {
 		"fi && sudo mkdir -p -- " + quoted + " && sudo chown \"$(id -u):$(id -g)\" -- " + quoted + " && id -u && id -g"
 }
 
-// parseGuestOwner 从 prepareProjectMountCommand 的输出末尾读出客机用户的 UID 与 GID，读不出时返回 nil。
+// parseGuestOwner 从 prepareProjectMountCommand 的输出末尾读出环境用户的 UID 与 GID，读不出时返回 nil。
 func parseGuestOwner(output []byte) *reversesshfs.Owner {
 	fields := strings.Fields(string(output))
 	if len(fields) < 2 {

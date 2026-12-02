@@ -893,13 +893,13 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		}
 	}
 	if changed && wasReady {
-		s.setMessage("正在重新连接客机…")
+		s.setMessage("正在重新连接环境…")
 		if err = s.startEnvironment(false); err != nil {
 			var network networkCheckError
 			if errors.As(err, &network) {
 				return fmt.Errorf("设置已保存，环境已启动。外网仍关闭，修复以下问题后可重新检测：%w", err)
 			}
-			return fmt.Errorf("设置已保存，环境尚未恢复就绪。请核对客机状态后重试启动：%w", err)
+			return fmt.Errorf("设置已保存，环境尚未恢复就绪。请核对环境状态后重试启动：%w", err)
 		}
 	} else if changed && pendingStaticDraftErr == nil && v.Config.RequireManagedProxy(s.profile) == nil {
 		if p, loadErr := managedproxy.Load(s.profile); loadErr == nil && p.Selected != "" && p.Endpoint() == v.Config.ProxyURL && p.Revision == v.Config.ProxyRevision && proxyDNSOutdated(p, v.Config) && proxyCoreRunning(s.operationContext(), s.profile, p) {

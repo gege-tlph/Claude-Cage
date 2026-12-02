@@ -540,7 +540,7 @@ func (s *Server) deviceResetPreviewHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if options.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
-		requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机"))
+		requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 环境"))
 		return
 	}
 	p, err := guestprofile.New(options)
@@ -603,7 +603,7 @@ func (s *Server) deviceResetExecuteHandler(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if customOpts.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
-			requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机"))
+			requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 环境"))
 			return
 		}
 	}
@@ -668,7 +668,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 		nextIdentity.Hostname = nextProfile.Hostname
 	}
 
-	s.setMessage("正在客机内停止客户端、轮换系统标识并清理所选数据…")
+	s.setMessage("正在环境内停止客户端、轮换系统标识并清理所选数据…")
 	guestReq := map[string]any{
 		"action":       "reset",
 		"items":        items,
@@ -1031,7 +1031,7 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 		return rollback(fmt.Errorf("归档模板构建标记失败：%w", err))
 	}
 	if manifest.HasGuestProfile, err = moveIfExists(profileSrc, profileDst); err != nil {
-		return rollback(fmt.Errorf("归档旧客机配置失败：%w", err))
+		return rollback(fmt.Errorf("归档旧环境配置失败：%w", err))
 	}
 	if err := writePrivate(filepath.Join(archiveDir, "manifest.json"), manifest); err != nil {
 		return rollback(err)
@@ -1041,7 +1041,7 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 		return rollback(fmt.Errorf("写入新机配置失败：%w", err))
 	}
 
-	s.setMessage("正在从本地缓存镜像重建全新客机，可能需要数分钟…")
+	s.setMessage("正在从本地缓存镜像重建全新环境，可能需要数分钟…")
 	if startErr := s.hookStartEnv(false); startErr != nil {
 		return rollback(fmt.Errorf("重建新机失败：%w", startErr))
 	}

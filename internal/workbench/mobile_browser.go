@@ -432,12 +432,12 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			s.retirePhoneSurfaceState(state, surface, b)
 		}
 		if surface == phoneBrowser && status == http.StatusTooEarly {
-			http.Error(w, "正在启动客机浏览器", status)
+			http.Error(w, "正在启动环境里的浏览器", status)
 			return
 		}
 		if surface == phoneBrowser && (op == "open" || op == "frame") && status == http.StatusServiceUnavailable {
 			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "客机浏览器暂时无法启动，请稍后重新打开；若仍失败，请在电脑 Cage lite 中检查并更新客机组件。", status)
+			http.Error(w, "环境里的浏览器暂时无法启动，请稍后重新打开；若仍失败，请在电脑 Cage lite 中检查并更新环境组件。", status)
 			return
 		}
 		switch status {
@@ -459,11 +459,11 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		case 410:
 			http.Error(w, surface.label()+"会话已结束，请重新打开", 410)
 		case 404:
-			http.Error(w, "当前客机未提供"+surface.label()+"，请在电脑上更新环境", 409)
+			http.Error(w, "当前环境未提供"+surface.label()+"，请在电脑上更新环境", 409)
 		case 403:
-			http.Error(w, "客机拒绝此次访问", 403)
+			http.Error(w, "环境拒绝此次访问", 403)
 		case 426:
-			http.Error(w, "请在电脑的 Cage lite 中更新客机组件，再从手机打开 Claude Desktop。", http.StatusUpgradeRequired)
+			http.Error(w, "请在电脑的 Cage lite 中更新环境组件，再从手机打开 Claude Desktop。", http.StatusUpgradeRequired)
 		case 501:
 			if surface == phoneDesktop {
 				http.Error(w, "请先在电脑的 Cage lite 中安装 Claude Desktop，再从手机打开", 501)
@@ -491,7 +491,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	if surface == phoneBrowser && (op == "open" || op == "frame") {
 		out = bytes.TrimSpace(out)
 		if len(out) < 2 || out[0] != '{' {
-			http.Error(w, "客机返回的浏览器状态无效", 502)
+			http.Error(w, "环境返回的浏览器状态无效", 502)
 			return
 		}
 		out = out[:len(out)-1]
@@ -521,7 +521,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		}
 	}
 	if (op == "frame" || input.ReturnFrame) && len(out) > 3<<20 {
-		http.Error(w, "客机画面超过传输大小限制，请重新读取", http.StatusBadGateway)
+		http.Error(w, "环境画面超过传输大小限制，请重新读取", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -607,7 +607,7 @@ func (s *Server) servePhoneHistory(w http.ResponseWriter, r *http.Request) {
 	if response.StatusCode != http.StatusOK {
 		switch response.StatusCode {
 		case http.StatusNotFound:
-			http.Error(w, "当前客机暂不支持浏览历史，请在电脑上更新环境。", http.StatusNotFound)
+			http.Error(w, "当前环境暂不支持浏览历史，请在电脑上更新环境。", http.StatusNotFound)
 		case http.StatusBadRequest:
 			http.Error(w, "浏览历史请求无效，请检查参数后重试。", http.StatusBadRequest)
 		default:
@@ -618,7 +618,7 @@ func (s *Server) servePhoneHistory(w http.ResponseWriter, r *http.Request) {
 	const limit = 1 << 20
 	out, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || len(out) > limit || !json.Valid(out) {
-		http.Error(w, "客机返回的浏览历史无效", http.StatusBadGateway)
+		http.Error(w, "环境返回的浏览历史无效", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

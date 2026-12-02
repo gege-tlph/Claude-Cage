@@ -26,7 +26,7 @@ import (
 
 const clipboardWireLimit = 30 << 20
 
-// 保留当前后端配套的客机脚本，使已有 Linux 客机也能建立剪贴板连接。
+// 保留当前后端配套的环境脚本，使已有 Linux 环境也能建立剪贴板连接。
 // 将脚本压缩为单个参数，避免完整脚本经过两层转义后超出 Windows 进程命令行上限。
 var linuxClipboardCommand = sync.OnceValues(func() (string, error) { return compressedClipboardCommand(cage.SharedClipboardHelper) })
 
@@ -376,7 +376,7 @@ func (s *Server) sharedDesktopClipboard(w http.ResponseWriter, r *http.Request, 
 	// 以当前后端配套的辅助脚本启动连接，保留 stdin/stdout 传输剪贴板数据。
 	cmd, source, err := s.clipboardCommand(ctx, "stream", clipboardFileSelection{DesktopID: desktopID})
 	if err != nil {
-		http.Error(w, "剪贴板客机配置无效", 502)
+		http.Error(w, "剪贴板环境配置无效", 502)
 		return
 	}
 	in, err := cmd.StdinPipe()

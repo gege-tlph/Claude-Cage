@@ -67,11 +67,11 @@ func (s *Server) installTailnet() error {
 	if string(bytes.TrimSpace(arch)) == "aarch64" {
 		name = "arm64"
 	} else if string(bytes.TrimSpace(arch)) != "x86_64" {
-		return errors.New("当前客机架构尚不支持 Tailscale")
+		return errors.New("当前环境架构尚不支持 Tailscale")
 	}
 	payload, err := tailnetassets.Linux(name)
 	if err != nil {
-		return errors.New("此构建缺少 Tailscale 客机组件，请安装完整的 Cage lite 构建")
+		return errors.New("此构建缺少 Tailscale 环境组件，请安装完整的 Cage lite 构建")
 	}
 	defer payload.Close()
 	reader, err := gzip.NewReader(payload)
@@ -89,7 +89,7 @@ func (s *Server) installTailnet() error {
 	cmd.Stderr = io.Discard
 	s.setMessage("正在安装 Tailscale，已有终端和浏览器保持运行…")
 	if err := cmd.Run(); err != nil {
-		return errors.New("Tailscale 安装未完成，请检查客机连接后重试")
+		return errors.New("Tailscale 安装未完成，请检查环境连接后重试")
 	}
 	// A node started from the program that was there before makes way for
 	// the new one; its identity and settings are in its own folder. The

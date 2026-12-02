@@ -22,7 +22,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 | 用户目录含空格，启动提示内部传输目录无法共享 | Lima 无法共享含空格的路径。把整个配置目录移到不含空格的路径并设置 `CLAUDE_CAGE_CONFIG`，步骤见[用户目录含空格时环境无法启动](https://github.com/Lee-xeo/Claude-Cage/blob/main/docs/troubleshooting.md#用户目录含空格时环境无法启动)。 |
 | 启停环境或应用内更新提示 `LIMA_HOME` 目录重合（旧版 `0.2.0-rc` 可能仅显示退出码 1） | 检查宿主机环境变量 `LIMA_HOME` 是否指向了 Cage 的 `state/lima` 目录，取消设置或改到其他目录后完全退出并重开 Cage。若在旧版应用内更新时被停止环境失败阻断，完全退出 Cage 后直接运行新版官方安装包原地升级，原有数据和虚拟机磁盘会保留。 |
 | Linux 无法启动 | 确认 x86_64、支持发行版与 KVM 权限，使用 APT 补齐安装依赖。 |
-| 首页提示 macOS / Windows / Ubuntu 客机已不再支持 | 当前版本只使用 Debian 13 环境。旧系统的磁盘和文件原样留在电脑上，Cage 不会删除。旧 Ubuntu 环境会挡住新环境的创建，需在首页点击“保留旧 Ubuntu 环境并新建 Debian”；处理方式见[早期版本创建的其他系统](guest-systems.md#早期版本创建的其他系统)。 |
+| 首页提示 macOS / Windows / Ubuntu 环境已不再支持 | 当前版本只使用 Debian 13 环境。旧系统的磁盘和文件原样留在电脑上，Cage 不会删除。旧 Ubuntu 环境会挡住新环境的创建，需在首页点击“保留旧 Ubuntu 环境并新建 Debian”；处理方式见[早期版本创建的其他系统](guest-systems.md#早期版本创建的其他系统)。 |
 | 缺少代理核心 | 重装对应平台完整应用，不要只复制单个命令行文件。 |
 
 ## 准备环境卡住或反复下载
@@ -33,7 +33,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 | --- | --- |
 | `Download interrupted` / `partial data retained` | 未完成文件已保留，修复网络后重试续传。 |
 | `checksum mismatch` | 文件摘要不符，重新下载，不跳过校验。 |
-| `did not receive an event with the running status: no boot progress` | 首次启动基础系统时，Cage 跟随客机 cloud-init 输出等待：只要仍有新的输出就不会超时，连续 10 分钟没有任何进展才判定卡住（整体最长 2 小时）。先检查节点和 DNS，再点“继续安装”，已下载的内容会保留。 |
+| `did not receive an event with the running status: no boot progress` | 首次启动基础系统时，Cage 跟随环境 cloud-init 输出等待：只要仍有新的输出就不会超时，连续 10 分钟没有任何进展才判定卡住（整体最长 2 小时）。先检查节点和 DNS，再点“继续安装”，已下载的内容会保留。 |
 | `Guest DNS could not resolve` | 检查节点及 DNS 配置，应用后重试。 |
 | NodeSource / APT 失败 | 提示会列出失败的 APT 命令、涉及的软件包和已脱敏的错误输出末尾；域名解析失败先查 DNS，连接超时先查代理，找不到软件包说明软件源不可用。没有可识别原因时，保留这些信息并导出诊断包。 |
 | APT 重复 `Tried to start delayed item` | 更新到包含 APT 修正的构建，旧版依赖管理器升级失败时先修复网络，不能继续依赖安装。 |

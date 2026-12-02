@@ -165,13 +165,13 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     const title = isRebuild
       ? irreversible
         ? "彻底换新机并销毁旧环境？"
-        : "重建全新客机并归档旧环境？"
+        : "重建全新环境并归档旧环境？"
       : irreversible
         ? "快速换机并彻底删除所选数据？"
         : "执行原地快速换机？";
     const lines = [];
     if (isRebuild) {
-      lines.push(translate("将停止当前环境，从本地缓存的基础镜像重建全新客机（全新系统盘、Linux 账户、主机名、硬件标识与全新浏览器资料）。"));
+      lines.push(translate("将停止当前环境，从本地缓存的基础镜像重建全新环境（全新系统盘、Linux 账户、主机名、硬件标识与全新浏览器资料）。"));
     } else {
       lines.push(translate("将停止客户端与当前环境，轮换虚拟硬件与系统指纹，并清理已勾选的 {0} 项环境资料。", selectedItems.length));
     }

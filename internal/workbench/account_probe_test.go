@@ -330,19 +330,19 @@ func TestClassifyAccountProbeError(t *testing.T) {
 			name:   "guest helper missing",
 			err:    exit127,
 			stderr: "/bin/bash: line 1: /usr/local/libexec/claude-account: No such file or directory\n",
-			want:   "客机账号组件缺失或不可执行",
+			want:   "环境账号组件缺失或不可执行",
 		},
 		{
 			name:   "guest helper not executable",
 			err:    exit1,
 			stderr: "/bin/bash: line 1: /usr/local/libexec/claude-account: Permission denied\n",
-			want:   "客机账号组件缺失或不可执行",
+			want:   "环境账号组件缺失或不可执行",
 		},
 		{
 			name:   "ssh unreachable",
 			err:    exit255,
 			stderr: "ssh: connect to host 127.0.0.1 port 60022: Connection refused\n",
-			want:   "无法连接客机以读取账号状态",
+			want:   "无法连接环境以读取账号状态",
 		},
 	}
 
@@ -364,7 +364,7 @@ func TestAccountProbeErrorsPreserveClassifiedReason(t *testing.T) {
 	s.ready = true
 	cause := errors.New("exit status 1")
 	nsErr := &accountProbeError{
-		message:  "无法隔离读取账号状态：客机命名空间或 sudo 权限受限，请检查客机 unshare/user namespace 权限（退出码 1）",
+		message:  "无法隔离读取账号状态：环境命名空间或 sudo 权限受限，请检查环境 unshare/user namespace 权限（退出码 1）",
 		cause:    cause,
 		exitCode: 1,
 	}

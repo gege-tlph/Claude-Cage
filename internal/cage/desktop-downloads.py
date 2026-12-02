@@ -558,7 +558,7 @@ class Downloads:
             try:
                 self.persist()
             except OSError:
-                item['error'] = '无法保存下载记录，请检查客机可用空间'
+                item['error'] = '无法保存下载记录，请检查环境可用空间'
                 self.state_changed.notify_all()
 
     def save(self, item):

@@ -29,7 +29,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
 // Installations recorded by earlier versions: an Ubuntu one is explained and
 // can only be withdrawn; a Debian one can continue.
 for (const [system, name, available, reason] of [
-  ["ubuntu-22.04", "Ubuntu 22.04", false, "Cage 已不再支持 Ubuntu 客机，现在只提供 Debian 环境；原有客机数据仍保留在数据目录中，未被改动。"],
+  ["ubuntu-22.04", "Ubuntu 22.04", false, "Cage 已不再支持 Ubuntu 环境，现在只提供 Debian 环境；原有环境数据仍保留在数据目录中，未被改动。"],
   ["debian-12", "Debian 12", true, undefined],
 ]) {
   let pending = { id: "11111111-1111-4111-8111-111111111111", system }, withdrawn = 0;

@@ -21,7 +21,7 @@ func TestProjectShareOptionsCacheNamesAndAttributes(t *testing.T) {
 	}
 }
 
-// 挂载呈现的属主与 SFTP 服务视为不变的属主是同一组客机 ID。
+// 挂载呈现的属主与 SFTP 服务视为不变的属主是同一组环境 ID。
 func TestProjectShareOwnerFromPrepareOutput(t *testing.T) {
 	owner := parseGuestOwner([]byte("ignored\n501\n20\n"))
 	if owner == nil || *owner != (reversesshfs.Owner{UID: 501, GID: 20}) {

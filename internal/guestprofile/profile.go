@@ -234,10 +234,10 @@ func New(o Options) (*Profile, error) {
 
 func (p *Profile) Validate() error {
 	if p == nil || p.Version != 1 || !suffix.MatchString(p.ExtensionSuffix) {
-		return errors.New("客机创建配置版本或扩展标识无效")
+		return errors.New("环境创建配置版本或扩展标识无效")
 	}
 	if p.Hostname == "" || p.Username == "" || p.BrowserUsername == "" || p.AudioName == "" || p.AudioDescription == "" || p.ExtensionName == "" || p.DisplayWidth == 0 || p.BrowserWidth == 0 || p.WebGL == "" || p.Canvas == "" {
-		return errors.New("客机创建配置不完整")
+		return errors.New("环境创建配置不完整")
 	}
 	if p.WorkHomePath() == p.BrowserHomePath() {
 		return errors.New("两个账户不能共用主目录")
@@ -256,7 +256,7 @@ func Load(directory string) (*Profile, error) {
 		return nil, e
 	}
 	if info.Size() > 8192 {
-		return nil, errors.New("客机创建配置超过大小限制")
+		return nil, errors.New("环境创建配置超过大小限制")
 	}
 	if e := host.CheckPrivateFile(path); e != nil {
 		return nil, e
@@ -270,11 +270,11 @@ func Load(directory string) (*Profile, error) {
 	d.DisallowUnknownFields()
 	var p Profile
 	if e = d.Decode(&p); e != nil {
-		return nil, errors.New("客机创建配置格式无效")
+		return nil, errors.New("环境创建配置格式无效")
 	}
 	var extra any
 	if d.Decode(&extra) != io.EOF {
-		return nil, errors.New("客机创建配置须仅含一个 JSON 对象")
+		return nil, errors.New("环境创建配置须仅含一个 JSON 对象")
 	}
 	return &p, p.Validate()
 }

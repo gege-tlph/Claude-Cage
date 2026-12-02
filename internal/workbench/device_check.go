@@ -118,7 +118,7 @@ var virtualRenderer = regexp.MustCompile(`(?i)virgl|paravirtual|virtio`)
 
 func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceCheckItem, string) {
 	if !v.valid() {
-		return []deviceCheckItem{{"browser-evidence", "浏览器观测", "unknown", "客机尚未提供完整、有效的本地观测数据；请更新组件后重测。"}}, "unobserved"
+		return []deviceCheckItem{{"browser-evidence", "浏览器观测", "unknown", "环境尚未提供完整、有效的本地观测数据；请更新组件后重测。"}}, "unobserved"
 	}
 	items := []deviceCheckItem{}
 	add := func(id, title, state, evidence string) {
@@ -251,7 +251,7 @@ CAGE_DEVICE_SYSTEM`
 
 func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	if !s.hasTrustedView(r) {
-		http.Error(w, "请在已信任的工作台中检测客机", http.StatusForbidden)
+		http.Error(w, "请在已信任的工作台中检测环境", http.StatusForbidden)
 		return
 	}
 	var in struct {
@@ -265,7 +265,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.vmRunning() {
-		http.Error(w, "请先启动客机", 409)
+		http.Error(w, "请先启动环境", 409)
 		return
 	}
 	if !s.op.TryLock() {
@@ -288,7 +288,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if report.System != nil && p != nil {
-		for _, item := range []struct{ id, title, observed, expected string }{{"hostname", "客机主机名", report.System.Hostname, p.Hostname}, {"username", "工作账户", report.System.Username, p.Username}, {"home", "工作主目录", report.System.Home, p.WorkHomePath()}, {"audio-model", "系统音频设备", report.System.AudioDescription, p.AudioDescription}} {
+		for _, item := range []struct{ id, title, observed, expected string }{{"hostname", "环境主机名", report.System.Hostname, p.Hostname}, {"username", "工作账户", report.System.Username, p.Username}, {"home", "工作主目录", report.System.Home, p.WorkHomePath()}, {"audio-model", "系统音频设备", report.System.AudioDescription, p.AudioDescription}} {
 			state := "passed"
 			if item.observed == "" {
 				state = "unknown"
@@ -327,7 +327,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 			err = json.Unmarshal(data, &observation)
 		}
 		if err != nil {
-			report.Checks = append(report.Checks, deviceCheckItem{"browser-evidence", "浏览器观测", "unknown", "本地诊断文档未完成，请确认浏览器及客机组件可用后重测。"})
+			report.Checks = append(report.Checks, deviceCheckItem{"browser-evidence", "浏览器观测", "unknown", "本地诊断文档未完成，请确认浏览器及环境组件可用后重测。"})
 		} else {
 			items, class := evaluateDevice(p, observation.Device)
 			report.Checks = append(report.Checks, items...)

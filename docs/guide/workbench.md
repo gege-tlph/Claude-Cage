@@ -76,7 +76,7 @@ cage claude mcp --help                # 查看 Claude 的 MCP 子命令
 | `cage agent service.start` | 为外部 Agent 在后台启动或复用本机控制服务，虚拟机保持当前状态 |
 | `cage desktop` | 在系统浏览器中打开网页工作台 |
 
-已经配置好的本机环境可以离线启动。`cage start` 确认虚拟机和客机服务就绪后返回，外网仍须通过工作台的联网检查。终端提示「外网尚未放行」时，可以使用本地文件和终端，联网原因可在工作台查看。首次配置或解锁尚待完成时，交互式命令会打开工作台等待，脚本会收到错误和提示。
+已经配置好的本机环境可以离线启动。`cage start` 确认虚拟机和环境服务就绪后返回，外网仍须通过工作台的联网检查。终端提示「外网尚未放行」时，可以使用本地文件和终端，联网原因可在工作台查看。首次配置或解锁尚待完成时，交互式命令会打开工作台等待，脚本会收到错误和提示。
 
 `cage stop` 操作整个本机环境，`cage claude stop <后台会话ID>` 停止指定的 Claude 后台会话。`cage claude update` 把更新指令交给环境内的 Claude Code。`cage --help` 和 `cage --version` 查看 Cage 的命令和版本。`cage claude --help`、`cage claude --version` 查看 Claude Code 的帮助和版本。[从终端升级 Cage](maintenance.md#从终端升级-cage)
 

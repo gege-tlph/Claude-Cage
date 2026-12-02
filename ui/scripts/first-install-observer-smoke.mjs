@@ -25,7 +25,7 @@ const fixture = await createWorkbench({
 });
 try {
   const { page, state, errors } = fixture;
-  const install = page.getByRole("heading", { name: "安装并检查客机环境", exact: true });
+  const install = page.getByRole("heading", { name: "安装并检查环境", exact: true });
   await install.waitFor();
   assert.equal(begins, 1);
   releaseStatus();

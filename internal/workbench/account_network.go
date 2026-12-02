@@ -428,7 +428,7 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, exit, via string)
 	msg := "账号专属网络启动失败，已阻止回落到环境出口"
 	switch failStage {
 	case "timeout":
-		msg += "（等待客机专属通道就绪超时）"
+		msg += "（等待环境专属通道就绪超时）"
 	case "canceled":
 		msg += "（请求已取消）"
 	default:

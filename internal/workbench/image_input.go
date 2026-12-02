@@ -53,7 +53,7 @@ func (s *Server) pasteInputStart(w http.ResponseWriter, r *http.Request) {
 		result, err := s.guestFiles(ctx, "desktop", "POST", "/start", bytes.NewReader(body), "")
 		id, _ := result["id"].(string)
 		if err != nil || !browserFileID.MatchString(id) {
-			http.Error(w, "粘贴目标未能绑定，请重新点击输入框。旧客机需要先同步环境组件", http.StatusConflict)
+			http.Error(w, "粘贴目标未能绑定，请重新点击输入框。旧环境需要先同步环境组件", http.StatusConflict)
 			return
 		}
 		jsonReply(w, map[string]any{"available": true, "transfer": id})
@@ -115,7 +115,7 @@ func (s *Server) textInput(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	_, err = s.guestAPI(ctx, token, "POST", "/paste-text", body)
 	if err != nil {
-		http.Error(w, "文字未能交给原输入位置，请核对页面与客机组件后重试", http.StatusConflict)
+		http.Error(w, "文字未能交给原输入位置，请核对页面与环境组件后重试", http.StatusConflict)
 		return
 	}
 	jsonReply(w, map[string]bool{"ok": true})
@@ -216,7 +216,7 @@ func (s *Server) imageInput(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		http.Error(w, "图片未能交给原输入位置，请核对窗口和客机组件后重新粘贴", http.StatusConflict)
+		http.Error(w, "图片未能交给原输入位置，请核对窗口和环境组件后重新粘贴", http.StatusConflict)
 		return
 	}
 	result, err := s.guestImage(ctx, input.Target, data)

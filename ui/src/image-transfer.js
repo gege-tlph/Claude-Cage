@@ -94,7 +94,7 @@ export function prepareClipboardPaste(target, id, { windowTarget, valid = () => 
   };
   const prepared = api("/input/paste/start", destination).then(result => {
     if (result?.available !== true || typeof result.transfer !== "string" && typeof result.context !== "string")
-      throw new Error("客机尚未确认粘贴接收位置，请同步环境组件后重试");
+      throw new Error("环境尚未确认粘贴接收位置，请同步环境组件后重试");
     return { transfer: result.transfer, context: result.context };
   });
   // Source reading starts independently. A sender using this binding observes

@@ -581,7 +581,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	}
 	defer lock.Close()
 	if _, bindingErr := os.Stat(filepath.Join(profile, "windows-guest.json")); bindingErr == nil && runtime == nil {
-		return loc, errors.New("Windows 客机迁移需要同步更新系统管理助手的磁盘绑定")
+		return loc, errors.New("Windows 环境迁移需要同步更新系统管理助手的磁盘绑定")
 	} else if bindingErr != nil && !errors.Is(bindingErr, os.ErrNotExist) {
 		return loc, bindingErr
 	}
@@ -649,18 +649,18 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		move.Runtime = runtime.Name()
 		move.Transition = StorageTransition{ID: id, Source: src, Destination: filepath.Join(directory, "state"), Backup: backup, State: snapshot.State}
 		if move.Runtime == "" || !json.Valid(snapshot.State) {
-			return loc, errors.New("客机存储事务缺少有效的恢复信息")
+			return loc, errors.New("环境存储事务缺少有效的恢复信息")
 		}
 		for _, retained := range snapshot.Backups {
 			if !filepath.IsAbs(retained) || StoragePathsOverlap(retained, directory) {
-				return loc, errors.New("客机备份路径与迁移目标冲突")
+				return loc, errors.New("环境备份路径与迁移目标冲突")
 			}
 			move.Next.Backups = append(move.Next.Backups, retained)
 		}
 		next = move.Next
 		for _, path := range snapshot.Excluded {
 			if !filepath.IsAbs(path) || sameStoragePath(path, src) || !StorageContains(src, path) {
-				return loc, errors.New("客机管理文件超出当前存储目录")
+				return loc, errors.New("环境管理文件超出当前存储目录")
 			}
 		}
 		excluded = snapshot.Excluded
@@ -826,7 +826,7 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 		return ErrStorageRuntimeRecovery
 	}
 	if p.Runtime != "" && (p.Transition.ID != next.ID || !sameStoragePath(p.Transition.Destination, filepath.Join(next.Directory, "state")) || !filepath.IsAbs(p.Transition.Source) || !filepath.IsAbs(p.Transition.Backup) || !json.Valid(p.Transition.State)) {
-		return errors.New("客机存储恢复记录损坏")
+		return errors.New("环境存储恢复记录损坏")
 	}
 	r, err := readStorageRecord(profile)
 	if err != nil {

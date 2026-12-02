@@ -73,16 +73,16 @@ func (p *Profile) BrowserHomePath() string {
 // Platform refers to the guest OS, not the host. No renderer names are spoofed.
 func (o Options) ValidatePlatform(platform string) error {
 	if o.GraphicsBackend == "metal" && platform != "darwin" {
-		return errors.New("Metal 后端仅支持 macOS 客机")
+		return errors.New("Metal 后端仅支持 macOS 环境")
 	}
 	if o.GraphicsBackend == "d3d11" && platform != "windows" {
-		return errors.New("D3D11 后端仅支持 Windows 客机")
+		return errors.New("D3D11 后端仅支持 Windows 环境")
 	}
 	if o.GraphicsBackend == "vulkan" && platform != "linux" {
-		return errors.New("Vulkan 后端当前仅支持 Linux 客机")
+		return errors.New("Vulkan 后端当前仅支持 Linux 环境")
 	}
 	if o.GPUBackend == "virgl" && platform != "linux" {
-		return errors.New("VirGL 后端当前仅支持 Linux QEMU 客机")
+		return errors.New("VirGL 后端当前仅支持 Linux QEMU 环境")
 	}
 	return nil
 }

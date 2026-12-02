@@ -68,7 +68,7 @@ func (p Plan) Key() string {
 
 func (p Plan) Validate() error {
 	if p.Host.Arch != "arm64" && p.Host.Arch != "amd64" {
-		return errors.New("本机系统架构暂不支持创建客机")
+		return errors.New("本机系统架构暂不支持创建环境")
 	}
 	if abandonedSystem(p.Host.System) {
 		return nil

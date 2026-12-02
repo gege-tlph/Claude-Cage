@@ -7,7 +7,7 @@ keywords: 概览 功能 导航 入门 版本 环境 Debian 设计理念 插件 �
 ---
 Cage 的设计理念很简单：**Claude 本身是安全的，但它的运行外壳（harness）及相关程序不是**——包括 Claude Code、Claude Desktop，以及浏览器里接触到的邮件与网页。因此，Cage 为 Claude 及相关程序在电脑上打造一个轻量化的本地 Debian 13 隔离环境，把终端、浏览器、编辑器、官方 Claude Desktop 和开放插件市场放进同一个工作台，再通过标准 **MCP 插件** 让 Claude 安全、受控地使用本机能力（比直接暴露 SSH 更安全）。
 
-macOS、Windows 和 Linux 上统一运行同一个轻量化 Debian 13 环境，不再需要维护复杂的多系统客机。项目按需共享，网络独立管理，工具与登录资料随环境保留；通过开放的[插件市场](plugins.md)（**插件 = MCP + 扩展**），既能把危险部分关起来，也能把本机与社区能力优雅地接给 Claude。
+macOS、Windows 和 Linux 上统一运行同一个轻量化 Debian 13 环境，不再需要维护复杂的多系统环境。项目按需共享，网络独立管理，工具与登录资料随环境保留；通过开放的[插件市场](plugins.md)（**插件 = MCP + 扩展**），既能把危险部分关起来，也能把本机与社区能力优雅地接给 Claude。
 
 你可以在自己的电脑上工作，也可以通过 SSH 连接自己的 Linux 服务器。离开电脑后，用手机接续同一份 Claude Code 会话、处理工具审批，或操作电脑上的浏览器与 Claude Desktop。
 
