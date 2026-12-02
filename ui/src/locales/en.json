@@ -4647,7 +4647,6 @@
   "环境内重置返回了无效结果": "The reset inside the environment returned an invalid result",
   "停止环境失败：{0}": "Couldn't stop the environment: {0}",
   "写入新虚拟机硬件身份失败：{0}": "Couldn't write the new virtual machine hardware identity: {0}",
-  "保存新设备配置失败：{0}": "Couldn't save the new device profile: {0}",
   "新身份已写入，但重启环境未就绪：{0}": "The new identity was written, but the restarted environment isn't ready: {0}",
   "换机已完成，环境已启动但外网保持关闭（建议切换代理节点后重新检测）：{0}": "Switch done; the environment started but internet access stays closed (switching proxy nodes and checking again is recommended): {0}",
   "生成新机配置失败：{0}": "Couldn't generate the new machine profile: {0}",
@@ -6872,5 +6871,9 @@
   "停止环境后在「旧环境归档与恢复」中回滚到此旧机": "Stop the environment, then use Roll back to this old machine under Old environment archives and restore",
   "在「旧环境归档与恢复」中回滚到此旧机": "Use Roll back to this old machine under Old environment archives and restore",
   "原因是部分所选资料未清理，且浏览器、编辑器与共享文件未能重新启动": "some of the selected data wasn't cleaned, and the browser, editor and shared files couldn't start again",
-  "重启环境后检查未清理项目": "Restart the environment, then check the uncleaned items"
+  "重启环境后检查未清理项目": "Restart the environment, then check the uncleaned items",
+  "原因是保存新设备配置失败": "the new device profile couldn't be saved",
+  "原因是保存新设备配置失败，硬件身份也未能改回": "the new device profile couldn't be saved, and the hardware identity couldn't be set back",
+  "启动环境后重试快速换机": "Start the environment, then retry the quick switch",
+  "导出诊断包后重试快速换机": "Export a diagnostics bundle, then retry the quick switch"
 }

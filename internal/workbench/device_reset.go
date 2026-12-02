@@ -937,10 +937,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 		result.Stage = "保存设备配置"
 		s.saveLastDeviceResetResult(result)
 		if err := guestprofile.Replace(s.profile, nextProfile); err != nil {
-			if runtimeKind != "container" && oldIdentity != nil {
-				_, _, _ = s.hookRotateLima(ctx, cage.InstanceName(s.profile, s.environmentDir()), oldIdentity)
-			}
-			return fmt.Errorf("保存新设备配置失败：%w", err)
+			return s.quickProfileNotSaved(ctx, runtimeKind, oldIdentity, err)
 		}
 	}
 
@@ -987,6 +984,23 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=quick runtime=%s irreversible=%v", runtimeKind, irreversible))
 	return nil
+}
+
+// quickProfileNotSaved ends a quick switch whose new device profile could not
+// be saved: the hardware identity written before goes back to the old one,
+// which the profile still matches. A cancel does not stop that, and a
+// failed rollback is reported, not dropped (审查 A3).
+func (s *Server) quickProfileNotSaved(ctx context.Context, runtimeKind string, oldIdentity *guestidentity.Identity, err error) error {
+	if runtimeKind != "container" && oldIdentity != nil {
+		rollbackCtx, cancel := rollbackContext(ctx, time.Minute)
+		_, _, rollbackErr := s.hookRotateLima(rollbackCtx, cage.InstanceName(s.profile, s.environmentDir()), oldIdentity)
+		cancel()
+		if rollbackErr != nil {
+			diagnostics.Log("error", "device-reset", fmt.Sprintf("profile not saved: %v; hardware identity not rolled back: %v", err, rollbackErr))
+			return usererror.Fail("快速换机", "原因是保存新设备配置失败，硬件身份也未能改回", "导出诊断包后重试快速换机", errors.Join(err, rollbackErr), usererror.ToolDiagnostics, usererror.ToolLog)
+		}
+	}
+	return usererror.Fail("快速换机", "原因是保存新设备配置失败", "启动环境后重试快速换机", err, usererror.ToolStart, usererror.ToolLog)
 }
 
 // restartAfterPartialReset ends a quick switch that left selected data
