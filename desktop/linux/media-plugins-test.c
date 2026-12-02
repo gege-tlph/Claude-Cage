@@ -67,9 +67,12 @@ int main(void) {
     assert(!media_plugins_is_plugin("libgst.so"));
     assert(!media_plugins_is_plugin("README.txt"));
     assert(!media_plugins_is_plugin("libfoo.so"));
-    assert(media_plugins_excluded_name("libgstnvcodec.so"));
-    assert(media_plugins_excluded_name("libgstlibav.so"));
-    assert(!media_plugins_excluded_name("libgstcoreelements.so"));
+    assert(media_plugins_excluded_name("libgstnvcodec.so", 0));
+    assert(media_plugins_excluded_name("libgstlibav.so", 0));
+    assert(!media_plugins_excluded_name("libgstcoreelements.so", 1));
+    assert(!media_plugins_excluded_name("libgstva.so", 0));
+    assert(media_plugins_excluded_name("libgstva.so", 1));
+    assert(media_plugins_excluded_name("libgstvulkan.so", 1));
 
     char root_tpl[] = "/tmp/cage-media-plugins-test-XXXXXX";
     char *root = mkdtemp(root_tpl);
@@ -90,7 +93,7 @@ int main(void) {
     write_dummy(sys_clean, "libgstaudioconvert.so");
     clear_gst_env();
     const char *clean_candidates[] = {sys_clean, NULL};
-    assert(media_plugins_isolate(cache_clean, clean_candidates) == 0);
+    assert(media_plugins_isolate(cache_clean, clean_candidates, 0) == 0);
     assert(getenv("GST_PLUGIN_SYSTEM_PATH_1_0") == NULL);
     assert(getenv("GST_REGISTRY_1_0") == NULL);
     char gst_clean[PATH_MAX];
@@ -108,7 +111,7 @@ int main(void) {
 
     const char *nv_candidates[] = {sys_nv, NULL};
     clear_gst_env();
-    assert(media_plugins_isolate(cache_nv, nv_candidates) == 1);
+    assert(media_plugins_isolate(cache_nv, nv_candidates, 0) == 1);
     const char *plugin_env = getenv("GST_PLUGIN_SYSTEM_PATH_1_0");
     const char *registry_env = getenv("GST_REGISTRY_1_0");
     assert(plugin_env != NULL && strstr(plugin_env, cache_nv) == plugin_env);
@@ -129,7 +132,7 @@ int main(void) {
     /* 3. Explicit user GStreamer env -> never overridden. */
     clear_gst_env();
     assert(setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "/custom/plugins", 1) == 0);
-    assert(media_plugins_isolate(cache_nv, nv_candidates) == 0);
+    assert(media_plugins_isolate(cache_nv, nv_candidates, 0) == 0);
     assert(!strcmp(getenv("GST_PLUGIN_SYSTEM_PATH_1_0"), "/custom/plugins"));
     assert(getenv("GST_REGISTRY_1_0") == NULL);
 
@@ -139,7 +142,7 @@ int main(void) {
     assert(media_plugins_join(removed_src, sizeof removed_src, sys_nv, "libgstaudioconvert.so"));
     assert(unlink(removed_src) == 0);
     clear_gst_env();
-    assert(media_plugins_isolate(cache_nv, nv_candidates) == 1);
+    assert(media_plugins_isolate(cache_nv, nv_candidates, 0) == 1);
     plugin_env = getenv("GST_PLUGIN_SYSTEM_PATH_1_0");
     char link_pulse[PATH_MAX];
     assert(media_plugins_join(link_pulse, sizeof link_pulse, plugin_env, "libgstpulseaudio.so"));
@@ -148,7 +151,7 @@ int main(void) {
 
     write_dummy(plugin_env, "rogue-file");
     clear_gst_env();
-    assert(media_plugins_isolate(cache_nv, nv_candidates) == 0);
+    assert(media_plugins_isolate(cache_nv, nv_candidates, 0) == 0);
     assert(getenv("GST_PLUGIN_SYSTEM_PATH_1_0") == NULL);
 
     /* 5. Symlink root directory is rejected. */
@@ -158,7 +161,7 @@ int main(void) {
     assert(media_plugins_join(sym_root, sizeof sym_root, cache_sym, "gstreamer"));
     assert(symlink(cache_clean, sym_root) == 0);
     clear_gst_env();
-    assert(media_plugins_isolate(cache_sym, nv_candidates) == 0);
+    assert(media_plugins_isolate(cache_sym, nv_candidates, 0) == 0);
 
     /* 6. DMA-BUF stays enabled without NVIDIA's driver, is disabled with
      *    it, and an explicit caller setting always wins. */
@@ -204,7 +207,7 @@ int main(void) {
     write_dummy(sys_av, "libgstlibav.so");
     const char *av_candidates[] = {sys_av, NULL};
     clear_gst_env();
-    assert(media_plugins_isolate(cache_av, av_candidates) == 1);
+    assert(media_plugins_isolate(cache_av, av_candidates, 0) == 1);
     plugin_env = getenv("GST_PLUGIN_SYSTEM_PATH_1_0");
     assert(plugin_env != NULL && strstr(plugin_env, cache_av) == plugin_env);
     char av_core[PATH_MAX], av_link[PATH_MAX], av_source[PATH_MAX];
@@ -217,9 +220,35 @@ int main(void) {
     assert(symlink(av_source, av_link) == 0);
     assert(path_exists_lstat(av_link));
     clear_gst_env();
-    assert(media_plugins_isolate(cache_av, av_candidates) == 1);
+    assert(media_plugins_isolate(cache_av, av_candidates, 0) == 1);
     assert(!path_exists_lstat(av_link));
     assert(path_exists_lstat(av_core));
+    clear_gst_env();
+
+    /* 8. Hardware decoders (#954): left alone without NVIDIA's driver, never
+     *    linked with it, and enough on their own to isolate there. */
+    char sys_va[PATH_MAX], cache_va[PATH_MAX];
+    assert(media_plugins_join(sys_va, sizeof sys_va, root, "sys-va"));
+    assert(media_plugins_join(cache_va, sizeof cache_va, root, "cache-va"));
+    assert(mkdir(sys_va, 0700) == 0);
+    assert(mkdir(cache_va, 0700) == 0);
+    write_dummy(sys_va, "libgstcoreelements.so");
+    write_dummy(sys_va, "libgstva.so");
+    write_dummy(sys_va, "libgstvulkan.so");
+    const char *va_candidates[] = {sys_va, NULL};
+    clear_gst_env();
+    assert(media_plugins_isolate(cache_va, va_candidates, 0) == 0);
+    assert(getenv("GST_PLUGIN_SYSTEM_PATH_1_0") == NULL);
+    assert(media_plugins_isolate(cache_va, va_candidates, 1) == 1);
+    plugin_env = getenv("GST_PLUGIN_SYSTEM_PATH_1_0");
+    assert(plugin_env != NULL && strstr(plugin_env, cache_va) == plugin_env);
+    char va_core[PATH_MAX], va_link[PATH_MAX], vk_link[PATH_MAX];
+    assert(media_plugins_join(va_core, sizeof va_core, plugin_env, "libgstcoreelements.so"));
+    assert(media_plugins_join(va_link, sizeof va_link, plugin_env, "libgstva.so"));
+    assert(media_plugins_join(vk_link, sizeof vk_link, plugin_env, "libgstvulkan.so"));
+    assert(path_exists_lstat(va_core));
+    assert(!path_exists_lstat(va_link));
+    assert(!path_exists_lstat(vk_link));
     clear_gst_env();
 
     remove_tree(root);

@@ -1823,7 +1823,7 @@ int main(int argc, char **argv) {
         g_printerr("无法创建 Cage lite 私有界面数据目录，请检查配置目录的所有者、权限或符号链接。\n");
         return 1;
     }
-    app.media_plugins_isolated = media_plugins_isolate(app.web_cache, media_plugins_system_dirs);
+    app.media_plugins_isolated = media_plugins_isolate(app.web_cache, media_plugins_system_dirs, media_plugins_nvidia_loaded(""));
     app.dmabuf_default_set = media_plugins_disable_dmabuf_default("");
     char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, app.profile, -1);
     char *id = g_strdup_printf("app.cage.desktop.p%.24s", hash);

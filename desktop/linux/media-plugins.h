@@ -7,10 +7,16 @@
  *     node the sandbox does not provide;
  *   - libgstlibav.so (gst-libav) crashes the web process while the plugin is
  *     scanned and loaded.
- * When either plugin is installed, give WebKit a private plugin directory that
- * links every other system plugin, and a private registry so the system's own
- * registry cache is not rewritten. The cost is that WebKit loses NVIDIA and
- * FFmpeg (libav) decoding; the workbench needs neither, and the remaining
+ * With NVIDIA's proprietary driver loaded, the hardware video decoders
+ * (VA-API, Vulkan, V4L2, Intel MSDK/QSV, OpenH264) crash it as well: the
+ * DMA-BUF renderer is off there (see media_plugins_disable_dmabuf_default),
+ * WebKit has no shared GL display, and the first H.264 decoder that noVNC's
+ * WebCodecs check creates hits a release assertion, with or without the
+ * software fallback (#954).
+ * When any of these plugins is installed, give WebKit a private plugin
+ * directory that links every other system plugin, and a private registry so
+ * the system's own registry cache is not rewritten. The cost is that WebKit
+ * loses those decoders; the workbench needs none of them, and the remaining
  * system decoders still load. Hosts without these plugins, and hosts whose
  * GStreamer paths are configured explicitly, are left unchanged. The sandbox
  * stays enabled.
@@ -34,6 +40,12 @@
 
 static const char *const media_plugins_excluded[] = {"libgstnvcodec.so", "libgstlibav.so", NULL};
 
+/* Excluded only while NVIDIA's proprietary driver is loaded. */
+static const char *const media_plugins_excluded_nvidia[] = {
+    "libgstva.so", "libgstvaapi.so", "libgstvulkan.so", "libgstv4l2codecs.so",
+    "libgstmsdk.so", "libgstqsv.so", "libgstopenh264.so", NULL,
+};
+
 static const char *const media_plugins_system_dirs[] = {
 #if defined(__x86_64__)
     "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
@@ -45,9 +57,11 @@ static const char *const media_plugins_system_dirs[] = {
     NULL,
 };
 
-static int media_plugins_excluded_name(const char *name) {
+static int media_plugins_excluded_name(const char *name, int nvidia) {
     for (int i = 0; media_plugins_excluded[i]; i++)
         if (!strcmp(name, media_plugins_excluded[i])) return 1;
+    for (int i = 0; nvidia && media_plugins_excluded_nvidia[i]; i++)
+        if (!strcmp(name, media_plugins_excluded_nvidia[i])) return 1;
     return 0;
 }
 
@@ -82,7 +96,7 @@ static const char *media_plugins_system_dir(const char *const *candidates) {
 
 /* Brings private_dir in line with system: one symbolic link per plugin to keep.
  * Only links are created or removed; any other entry aborts the update. */
-static int media_plugins_sync(const char *system, const char *private_dir) {
+static int media_plugins_sync(const char *system, const char *private_dir, int nvidia) {
     if (!media_plugins_ensure_dir(private_dir)) return 0;
     DIR *existing = opendir(private_dir);
     if (!existing) return 0;
@@ -97,7 +111,7 @@ static int media_plugins_sync(const char *system, const char *private_dir) {
         ssize_t length = readlink(path, target, sizeof target - 1);
         if (length < 0) { ok = 0; break; }
         target[length] = 0;
-        int keep = media_plugins_is_plugin(entry->d_name) && !media_plugins_excluded_name(entry->d_name) &&
+        int keep = media_plugins_is_plugin(entry->d_name) && !media_plugins_excluded_name(entry->d_name, nvidia) &&
             media_plugins_exists(system, entry->d_name) && media_plugins_join(want, sizeof want, system, entry->d_name) &&
             !strcmp(target, want);
         if (!keep && unlink(path) != 0 && errno != ENOENT) ok = 0;
@@ -107,7 +121,7 @@ static int media_plugins_sync(const char *system, const char *private_dir) {
     DIR *plugins = opendir(system);
     if (!plugins) return 0;
     while (ok && (entry = readdir(plugins))) {
-        if (!media_plugins_is_plugin(entry->d_name) || media_plugins_excluded_name(entry->d_name) ||
+        if (!media_plugins_is_plugin(entry->d_name) || media_plugins_excluded_name(entry->d_name, nvidia) ||
             !media_plugins_exists(system, entry->d_name)) continue;
         char source[PATH_MAX], link_path[PATH_MAX];
         if (!media_plugins_join(source, sizeof source, system, entry->d_name) ||
@@ -118,8 +132,9 @@ static int media_plugins_sync(const char *system, const char *private_dir) {
     return ok;
 }
 
-/* Returns 1 when WebKit's processes will use the private plugin directory. */
-static int media_plugins_isolate(const char *cache_dir, const char *const *candidates) {
+/* Returns 1 when WebKit's processes will use the private plugin directory.
+ * nvidia: NVIDIA's proprietary driver is loaded (media_plugins_nvidia_loaded). */
+static int media_plugins_isolate(const char *cache_dir, const char *const *candidates, int nvidia) {
     const char *configured[] = {"GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_REGISTRY_1_0", "GST_REGISTRY", NULL};
     for (int i = 0; configured[i]; i++)
         if (getenv(configured[i])) return 0;
@@ -127,12 +142,14 @@ static int media_plugins_isolate(const char *cache_dir, const char *const *candi
     int needed = 0;
     for (int i = 0; system && media_plugins_excluded[i]; i++)
         needed |= media_plugins_exists(system, media_plugins_excluded[i]);
+    for (int i = 0; system && nvidia && media_plugins_excluded_nvidia[i]; i++)
+        needed |= media_plugins_exists(system, media_plugins_excluded_nvidia[i]);
     if (!needed) return 0;
     char root[PATH_MAX], private_dir[PATH_MAX], registry[PATH_MAX];
     if (!media_plugins_join(root, sizeof root, cache_dir, "gstreamer") ||
         !media_plugins_join(private_dir, sizeof private_dir, root, "plugins") ||
         !media_plugins_join(registry, sizeof registry, root, "registry.bin")) return 0;
-    if (!media_plugins_ensure_dir(root) || !media_plugins_sync(system, private_dir)) return 0;
+    if (!media_plugins_ensure_dir(root) || !media_plugins_sync(system, private_dir, nvidia)) return 0;
     if (setenv("GST_PLUGIN_SYSTEM_PATH_1_0", private_dir, 1) != 0) return 0;
     if (setenv("GST_REGISTRY_1_0", registry, 1) != 0) {
         unsetenv("GST_PLUGIN_SYSTEM_PATH_1_0");
