@@ -109,7 +109,18 @@ func (p Policy) Evaluate(ip string, location *Location) (State, string) {
 	if err := p.Validate(); err != nil {
 		return Unknown, err.Error()
 	}
-	if state, message := CheckExitCountry(ip, location); state != Passed {
+	state, message := CheckExitCountry(ip, location)
+	if state == Failed {
+		return state, message
+	}
+	// A different valid IPv4 already violates a bound static rule even if
+	// the country lookup is unavailable. A match still needs country evidence.
+	if p.Mode == "static" && p.IP != "" && p.IP != ip {
+		if address, err := netip.ParseAddr(ip); err == nil && address.Is4() && address.IsGlobalUnicast() && !address.IsPrivate() {
+			return Failed, "出口已偏离绑定的静态 IP"
+		}
+	}
+	if state != Passed {
 		return state, message
 	}
 	if p.NeedsBinding() {

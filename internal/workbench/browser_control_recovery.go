@@ -32,20 +32,38 @@ var (
 // and only then check: a check started while it is still starting fails
 // again. Automatic rechecks and the monitor never restart the browser.
 func (s *Server) runManualSafetyCheck() error {
-	if err := s.recoverBrowserControl(); err != nil {
-		return err
+	s.mu.Lock()
+	interruption := s.safety.interruption
+	s.mu.Unlock()
+	err := s.recoverBrowserControl()
+	if err == nil {
+		err = s.runSafetyCheck()
 	}
-	return s.runSafetyCheck()
+	if interruption != nil && err != nil && !errors.Is(err, context.Canceled) {
+		s.mu.Lock()
+		if s.safety.interruption == interruption && !s.networkPaused && !s.closing {
+			message := usererror.Display("检查联网条件", err, "请重新检测。").Error()
+			s.recordInterruptionCheckLocked(interruption, diagnostics.Redact(message), time.Time{})
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 func (s *Server) recoverBrowserControl() error {
 	return recoverBrowserControl(s.operationContext(), s.attach, s.restartGuestBrowser, s.setMessage)
 }
 
+// guestBrowserUnit is the isolated browser's unit (internal/cage/guest-services.sh).
+const guestBrowserUnit = "browser-session.service"
+
+// restartGuestBrowserCommand restarts that unit; a test holds it to the name.
+const restartGuestBrowserCommand = "sudo -n systemctl restart " + guestBrowserUnit
+
 func (s *Server) restartGuestBrowser(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err := s.guest(ctx, "sudo -n systemctl restart cage-browser.service")
+	_, err := s.guest(ctx, restartGuestBrowserCommand)
 	return err
 }
 

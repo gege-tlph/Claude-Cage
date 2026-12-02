@@ -363,6 +363,27 @@ func TestGateControlAuthenticationAndConfigInvalidation(t *testing.T) {
 		t.Fatal("unauthenticated control accepted")
 	}
 	fixtureGrant(t, g)
+	// Late control writes must not affect the newer checking session, even
+	// if the same configuration is still applied.
+	old := g.Status()
+	if err := g.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	check := g.Status()
+	if _, err = client.CloseObserved(t.Context(), old, "old sample"); !errors.Is(err, ErrObservationSuperseded) {
+		t.Fatal(err)
+	}
+	next, err := client.SetObservedFault(t.Context(), check, true)
+	if err != nil || !next.Fault {
+		t.Fatalf("failed to start current drill: %v", err)
+	}
+	if _, err = client.SetObservedFault(t.Context(), check, false); !errors.Is(err, ErrObservationSuperseded) || !g.Status().Fault {
+		t.Fatal("stale check changed current drill", err)
+	}
+	if _, err = client.CloseObserved(t.Context(), next, "done"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGrant(t, g)
 	longReason := strings.Repeat("故", 32<<10)
 	if state, err := client.Close(context.Background(), longReason); err != nil || state.Mode != GateClosed || state.Reason != strings.Repeat("故", 66) {
 		t.Fatalf("close with a long diagnostic: mode=%q reason=%q error=%v", state.Mode, state.Reason, err)

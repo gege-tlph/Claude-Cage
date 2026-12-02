@@ -104,7 +104,7 @@ for (const platform of platforms) {
     await settings.getByRole("button", { name: "返回工作台", exact: true }).first().click();
 
     await page.route("**/api/projects/open", route => route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: failure }));
-    await page.getByRole("button", { name: "打开项目", exact: true }).click();
+    await page.getByRole("button", { name: "添加项目", exact: true }).click();
     const projects = page.getByRole("dialog", { name: "打开项目", exact: true });
     await projects.getByRole("button", { name: "打开项目", exact: true }).click();
     await showChecklist(link(projects));

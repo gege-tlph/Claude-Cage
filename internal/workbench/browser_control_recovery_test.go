@@ -3,6 +3,8 @@ package workbench
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +75,20 @@ func TestBrowserProbeErrorKeepsTheControllerReason(t *testing.T) {
 	err := error(browserProbeError{errors.New("浏览器仍在启动。请等待启动完成后再操作。")})
 	if !strings.Contains(err.Error(), "浏览器检测未返回完整结果：浏览器仍在启动") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// The restart names the browser unit the guest scripts install
+// (cage-13 review F1: it named the upstream unit, which this fork has not).
+func TestRestartGuestBrowserNamesTheInstalledUnit(t *testing.T) {
+	services, err := os.ReadFile(filepath.Join("..", "cage", "guest-services.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(services), "/etc/systemd/system/"+guestBrowserUnit+" ") {
+		t.Fatalf("guest-services.sh installs no %s", guestBrowserUnit)
+	}
+	if restartGuestBrowserCommand != "sudo -n systemctl restart browser-session.service" {
+		t.Fatal(restartGuestBrowserCommand)
 	}
 }

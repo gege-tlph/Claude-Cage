@@ -121,6 +121,7 @@ var (
 	// ErrExitProbeTimeout reports that every exit probe timed out waiting for a
 	// live exit IP measurement.
 	ErrExitProbeTimeout = errors.New("exit probe timed out")
+	errNodeProbeTimeout = errors.New("node dial and all exit probes timed out")
 	// ErrExitProbeBlocked reports that every exit probe timed out while the
 	// same proxy reached the fixed reachability target, so the exit most
 	// likely blocks the echo services rather than the node being down.
@@ -148,7 +149,7 @@ var (
 // closes at once. Each return in probeExitIPServices that reports a timeout
 // must keep this true; nothing else may.
 func ExitProbeTransient(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, ErrExitProbeTimeout) || errors.Is(err, errNodeProbeTimeout)
 }
 
 type exitProbeStageTiming struct {
@@ -270,7 +271,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 			// Every request and every classified core failure timed out: the
 			// live monitor may retry within its existing lease (upstream
 			// 8db62ace). The message stays specific to the node.
-			f.AlsoCause(context.DeadlineExceeded)
+			f.AlsoCause(errors.Join(errNodeProbeTimeout, context.DeadlineExceeded))
 		}
 		return "", f
 	}
@@ -707,9 +708,10 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 	}
 	g.mu.Unlock()
 	if err != nil {
-		writeDiagnostic(conn, 503, map[string]string{
-			"error":  "proxy_unavailable",
-			"reason": diagnosticProbeReason(err),
+		writeDiagnostic(conn, 503, map[string]any{
+			"error":     "proxy_unavailable",
+			"reason":    diagnosticProbeReason(err),
+			"retryable": ExitProbeTransient(err),
 		})
 		return
 	}
