@@ -156,6 +156,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 	// This pass writes the runtime copy of every node, so nodes imported by
 	// earlier versions also get their SSH host key algorithms here.
 	var resolver *nodeInterfaceResolver
+	dnsConfig := extractNodeDNSConfigFromMap(config)
 	if nodes, ok := config["proxies"].([]any); ok {
 		directServers := make([]string, 0, len(nodes))
 		for _, item := range nodes {
@@ -168,7 +169,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 				}
 			}
 		}
-		prefetchNodeHosts(directServers, name, &resolver, true)
+		prefetchNodeHosts(directServers, name, dnsConfig, &resolver, true)
 		for _, item := range nodes {
 			if node, ok := item.(map[string]any); ok {
 				server, _ := node["server"].(string)
@@ -177,7 +178,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 				// which dials the loopback interface instead of the uplink.
 				if server == localRelayHost && dialerProxy == "" {
 					node["interface-name"] = loopbackInterface()
-				} else if routed, _ := resolveNodeInterface(server, dialerProxy, name, &resolver, true); routed != "" {
+				} else if routed, _ := resolveNodeInterface(server, dialerProxy, name, dnsConfig, &resolver, true); routed != "" {
 					node["interface-name"] = routed
 				} else if _, bound := node["interface-name"]; bound {
 					node["interface-name"] = name
@@ -224,8 +225,14 @@ func BindingMatches(path, physical string) bool {
 		return false
 	}
 	var config struct {
-		Interface string           `yaml:"interface-name"`
-		Proxies   []map[string]any `yaml:"proxies"`
+		Interface string `yaml:"interface-name"`
+		IPv6      bool   `yaml:"ipv6"`
+		DNS       struct {
+			DefaultNameserver           []string            `yaml:"default-nameserver"`
+			ProxyServerNameserver       []string            `yaml:"proxy-server-nameserver"`
+			ProxyServerNameserverPolicy map[string][]string `yaml:"proxy-server-nameserver-policy"`
+		} `yaml:"dns"`
+		Proxies []map[string]any `yaml:"proxies"`
 	}
 	if err := yaml.Unmarshal(data, &config); err != nil || config.Interface != physical {
 		return false
@@ -240,7 +247,13 @@ func BindingMatches(path, physical string) bool {
 		}
 	}
 	var resolver *nodeInterfaceResolver
-	prefetchNodeHosts(directServers, physical, &resolver, false)
+	dnsConfig := newNodeDNSConfig(
+		config.IPv6,
+		config.DNS.ProxyServerNameserver,
+		config.DNS.DefaultNameserver,
+		config.DNS.ProxyServerNameserverPolicy,
+	)
+	prefetchNodeHosts(directServers, physical, dnsConfig, &resolver, false)
 	for _, proxy := range config.Proxies {
 		server, _ := proxy["server"].(string)
 		dialerProxy, dialerOK := routeString(proxy, "dialer-proxy")
@@ -255,7 +268,7 @@ func BindingMatches(path, physical string) bool {
 			}
 			continue
 		}
-		want, inconclusive := resolveNodeInterface(server, dialerProxy, physical, &resolver, false)
+		want, inconclusive := resolveNodeInterface(server, dialerProxy, physical, dnsConfig, &resolver, false)
 		if have == physical {
 			have = ""
 		}
