@@ -1,6 +1,34 @@
 import { randomUUID } from "node:crypto";
 import { collectDeviceObservation } from "./device-observation.mjs";
 
+// Pages and contexts whose close failed stay excluded from the tab strip.
+// Each audit first tries to close them again, so a browser that runs for days
+// does not pile up hidden diagnostic pages (#956). Keyed by the caller's
+// exclusion set, which lives as long as its browser connection.
+const leftoversFor = new WeakMap();
+
+function leftovers(exclusions) {
+  let list = leftoversFor.get(exclusions);
+  if (!list) leftoversFor.set(exclusions, (list = new Map()));
+  return list;
+}
+
+// A target or context the browser no longer has needs no closing.
+const gone = (error) => /no target|not found|failed to find|no such/i.test(error?.message || "");
+
+async function closeLeftovers(cdp, exclusions) {
+  const list = leftovers(exclusions);
+  for (const [key, close] of [...list]) {
+    try {
+      await close(cdp);
+    } catch (error) {
+      if (!gone(error)) continue;
+    }
+    list.delete(key);
+    exclusions.delete(key);
+  }
+}
+
 async function openSettingsTarget(cdp, url) {
   try {
     return await cdp("Target.createTarget", {
@@ -44,7 +72,8 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
         await cdp("Target.closeTarget", { targetId });
         exclusions.delete(url);
       } catch {
-        // Keep a page whose close failed excluded until the browser exits.
+        // Keep a page whose close failed excluded; the next audit retries.
+        leftovers(exclusions).set(url, (cdp) => cdp("Target.closeTarget", { targetId }));
       }
     } else exclusions.delete(url);
   }
@@ -58,6 +87,7 @@ export async function auditBrowser(
   expectedTimezone,
   device = false,
 ) {
+  await closeLeftovers(cdp, exclusions);
   const settings = await readBrowserSettings(cdp, exclusions, expectedTimezone, device);
   if (!network) return settings;
   const { browserContextId } = await cdp("Target.createBrowserContext", {
@@ -139,7 +169,18 @@ export async function auditBrowser(
       exclusions.delete(browserContextId);
     } catch {
       // If closing the page fails, leave its context alive and excluded from
-      // user tabs. Disposing it anyway would recreate the browser crash.
+      // user tabs. Disposing it anyway would recreate the browser crash. The
+      // next audit retries, page first.
+      leftovers(exclusions).set(browserContextId, async (cdp) => {
+        if (targetId) {
+          try {
+            await cdp("Target.closeTarget", { targetId });
+          } catch (error) {
+            if (!gone(error)) throw error;
+          }
+        }
+        await cdp("Target.disposeBrowserContext", { browserContextId });
+      });
     }
   }
 }

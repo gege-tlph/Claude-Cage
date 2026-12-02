@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { auditBrowser } from "./browser-audit.mjs";
 
-function browser(failMethod, failStage = "network") {
-  const contexts = new Set(), excluded = new Set(), pages = new Map(), calls = [];
+function browser(failMethod, failStage = "network", excluded = new Set()) {
+  const contexts = new Set(), pages = new Map(), calls = [];
   let unsafeDisposal = false, stage = "settings";
   const observation = { timezone: "UTC", language: "ja-JP", platform: "Linux" };
   const cdp = async (method, params, sessionId) => {
@@ -190,4 +190,47 @@ test("settings audit does not open a new window on unrelated createTarget errors
   await assert.rejects(auditBrowser(cdp, excluded, false, "UTC"), /timed out/);
   assert.equal(calls, 1);
   assert.equal(excluded.size, 0);
+});
+
+// #956: a page or context whose close failed is closed by the next audit,
+// so a long-running browser does not collect hidden diagnostic pages.
+test("the next audit closes what an earlier audit could not", async () => {
+  const b = browser("Target.closeTarget", "settings");
+  await auditBrowser(b.cdp, b.excluded, false, "UTC");
+  assert.equal(b.pages.size, 1);
+  const healthy = browser(undefined, undefined, b.excluded);
+  const cdp = (method, params, sessionId) =>
+    method === "Target.closeTarget" && params.targetId === "settings-page" && b.pages.has("settings-page")
+      ? (b.pages.delete("settings-page"), Promise.resolve({ success: true }))
+      : healthy.cdp(method, params, sessionId);
+  await auditBrowser(cdp, b.excluded, false, "UTC");
+  assert.equal(b.pages.size, 0);
+  assert.equal(b.excluded.size, 0);
+
+  const n = browser("Target.closeTarget");
+  await auditBrowser(n.cdp, n.excluded, true, "UTC");
+  assert.equal(n.contexts.size, 1);
+  // The network page is closed, then its context disposed.
+  const retry = browser(undefined, undefined, n.excluded);
+  retry.pages.set("network-page", "audit-context");
+  retry.contexts.add("audit-context");
+  await auditBrowser(retry.cdp, n.excluded, true, "UTC");
+  assert.equal(retry.unsafe(), false);
+  assert.equal(n.excluded.size, 0);
+});
+
+test("a leftover the browser no longer has is dropped", async () => {
+  const b = browser("Target.closeTarget", "settings");
+  await auditBrowser(b.cdp, b.excluded, false, "UTC");
+  const fresh = browser(undefined, undefined, b.excluded);
+  let restarted = true; // the old page went with an earlier browser
+  const cdp = (method, params, sessionId) => {
+    if (method === "Target.closeTarget" && restarted) {
+      restarted = false;
+      return Promise.reject(new Error("No target with given id found"));
+    }
+    return fresh.cdp(method, params, sessionId);
+  };
+  await auditBrowser(cdp, b.excluded, false, "UTC");
+  assert.equal(b.excluded.size, 0);
 });
