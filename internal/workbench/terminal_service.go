@@ -567,38 +567,43 @@ func (s *Server) readClaudeGuestUsage(ctx context.Context, id, subject string) (
 	if _, err := hex.DecodeString(subject); err != nil || len(subject) != 64 {
 		return claudeGuestSnapshot{}, errors.New("Claude 账号身份无效")
 	}
-	return s.readClaudeReportForSubject(ctx, id, subject, claudeGuestReportCommand(id, subject))
+	return s.readClaudeReportForSubject(ctx, id, subject, claudeGuestReportCommand(id, subject), true)
 }
 func (s *Server) readClaudeGuestReport(ctx context.Context, id, command string) (claudeGuestSnapshot, error) {
-	return s.readClaudeReportForSubject(ctx, id, "", command)
+	return s.readClaudeReportForSubject(ctx, id, "", command, false)
 }
 
-// routeClaudeReport is command in the network it must use: none to find out
-// who the default folder belongs to, and else the account's own exit.
+// routeClaudeReport is command in the network it must use: none, unless it
+// reads usage (online), and then the account's own exit.
 //
-// `claude auth status` contacts Anthropic. The default folder's login can
-// change, and can still be the one of an account that has had its own folder
-// and exit since: then no account here says which exit to use. Containers
-// have no account exits and may not be able to make a network namespace.
-func (s *Server) routeClaudeReport(ctx context.Context, id, subject, command string) (string, error) {
+// `claude auth status` contacts Anthropic, but answers from the local login
+// without a network. Status, login recovery and archiving need nothing else,
+// so they never send traffic, whether or not the account has its own exit.
+// Only usage needs the internet. Containers have no account exits and may not
+// be able to make a network namespace.
+func (s *Server) routeClaudeReport(ctx context.Context, id, subject, command string, online bool) (string, error) {
+	if !online {
+		if !s.accountDesktopsSupported() {
+			return command, nil
+		}
+		return wrapOfflineAccountNamespace(command), nil
+	}
 	a, err := s.boundGuestAccount(id, subject)
 	switch {
 	case err != nil:
 		return "", err
-	case id == "default" && subject == "" && s.accountDesktopsSupported():
-		return wrapOfflineAccountNamespace(command), nil
 	case a != nil:
 		return s.routeSelected(ctx, *a, command)
 	}
 	return command, nil
 }
 
-func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, command string) (claudeGuestSnapshot, error) {
+func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, command string, online bool) (claudeGuestSnapshot, error) {
 	var snapshot claudeGuestSnapshot
 	if !validClaudeGuestID(id) {
 		return snapshot, errors.New("Claude 账号 ID 无效")
 	}
-	command, err := s.routeClaudeReport(ctx, id, subject, command)
+	command, err := s.routeClaudeReport(ctx, id, subject, command, online)
 	if err != nil {
 		return snapshot, err
 	}

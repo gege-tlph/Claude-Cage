@@ -390,30 +390,35 @@ func TestAccountProbeErrorsPreserveClassifiedReason(t *testing.T) {
 	}
 }
 
-// Who the default folder belongs to is found out offline, also when no
-// account is bound to it: its login can still be the one of an account that
-// has had its own folder and exit since (review R8).
-func TestDefaultAccountCheckIsOffline(t *testing.T) {
+// Status, login recovery and archiving never send traffic, also for an
+// account without its own exit, or with one: `claude auth status` answers
+// from the local login (review R8, and its follow-up). Only usage is online.
+func TestAccountReportsAreOfflineExceptUsage(t *testing.T) {
 	s := testServer(t)
 	ctx := context.Background()
 	command := claudeSnapshotCommand("default")
-	check := func(id, subject, want string) {
+	check := func(id, subject string, online bool, want string) {
 		t.Helper()
-		if got, err := s.routeClaudeReport(ctx, id, subject, command); err != nil || got != want {
-			t.Fatalf("%s %q: %v %q", id, subject, err, got)
+		if got, err := s.routeClaudeReport(ctx, id, subject, command, online); err != nil || got != want {
+			t.Fatalf("%s %q online=%v: %v %q", id, subject, online, err, got)
 		}
 	}
+	other := claudeIdentityHash("other@example.test", "")
 	archived := claudeAccount{ID: strings.Repeat("a", 24), Source: "managed", ProfileID: strings.Repeat("b", 24),
 		Email: "one@example.test", Enabled: true, ProxyNodeID: strings.Repeat("c", 24)}
 	for _, accounts := range [][]claudeAccount{{}, {archived}} {
 		if err := s.saveClaudeAccounts(claudeAccountList{Accounts: accounts}); err != nil {
 			t.Fatal(err)
 		}
-		check("default", "", wrapOfflineAccountNamespace(command))
+		offline := wrapOfflineAccountNamespace(command)
+		check("default", "", false, offline)
+		check("default", other, false, offline)
+		check(strings.Repeat("d", 24), "", false, offline)
+		check(archived.ID, "", false, offline)
 	}
-	// Reading the usage of a known identity needs the internet.
-	check("default", claudeIdentityHash("other@example.test", ""), command)
-	check(strings.Repeat("d", 24), "", command)
+	// Reading usage needs the internet; without an own exit, the environment's.
+	check("default", other, true, command)
+	check(strings.Repeat("d", 24), "", true, command)
 	// A container has no account exits, and may have no namespaces.
 	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{}}); err != nil {
 		t.Fatal(err)
@@ -421,5 +426,6 @@ func TestDefaultAccountCheckIsOffline(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.profile, "container.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check("default", "", command)
+	check("default", "", false, command)
+	check(strings.Repeat("d", 24), "", false, command)
 }
