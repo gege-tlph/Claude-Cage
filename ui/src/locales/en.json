@@ -6832,5 +6832,6 @@
   "无法记录已保留的恢复批次 {0}：{1}": "Couldn't record kept recovery batch {0}: {1}",
   "环境内重置未完成，请先核对恢复批次：{0}": "The reset inside the environment didn't finish; check the recovery batch first: {0}",
   "环境内重置返回了无效结果，请核对恢复批次": "The reset inside the environment returned an invalid result; check the recovery batch",
-  "环境重新启动后的验证未通过，请核对恢复批次：{0}": "Verification after the environment restart failed; check the recovery batch: {0}"
+  "环境重新启动后的验证未通过，请核对恢复批次：{0}": "Verification after the environment restart failed; check the recovery batch: {0}",
+  "下载源文件已变化，请从原应用重新保存": "The downloaded file changed at its source; save it again from the original app"
 }

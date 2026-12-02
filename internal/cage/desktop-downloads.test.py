@@ -418,6 +418,44 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
         self.assertEqual(resolved['download_id'], snap[0]['id'])
         self.assertEqual(resolved['path'], snap[0]['path'])
 
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify user Downloads watcher runs on Linux')
+    def test_user_downloads_watcher_asks_only_for_browser_downloads(self):
+        root = Path(tempfile.mkdtemp(prefix='cage-watch-quiet-'))
+        self.addCleanup(shutil.rmtree, root, True)
+        home = root / 'home'
+        home.mkdir()
+        outside = root / 'outside'
+        outside.mkdir()
+        workspace = root / 'workspace'
+        workspace.mkdir()
+        manager = downloads.Downloads(
+            root / 'private', str(workspace), copy.copy_to_workspace,
+            home_dir=home, watch_user_downloads=True,
+        )
+        self.addCleanup(manager.close)
+        user_downloads = home / 'Downloads'
+        # A file written in place (a tool saving a report) and a file moved in
+        # from elsewhere are listed without asking where to save.
+        (user_downloads / 'report.txt').write_bytes(b'written')
+        moved = outside / 'notes.txt'
+        moved.write_bytes(b'moved')
+        moved.rename(user_downloads / 'notes.txt')
+        # A finished browser download (temporary file renamed) still asks.
+        partial = user_downloads / 'deck.pptx.crdownload'
+        partial.write_bytes(b'browser')
+        partial.rename(user_downloads / 'deck.pptx')
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            snap = manager.snapshot()
+            if len(snap) == 3 and all(item['state'] == 'saved' for item in snap):
+                break
+            time.sleep(0.05)
+        by_name = {item['name']: item for item in manager.snapshot()}
+        self.assertEqual(set(by_name), {'report.txt', 'notes.txt', 'deck.pptx'})
+        self.assertIs(by_name['report.txt'].get('autoPrompt'), False)
+        self.assertIs(by_name['notes.txt'].get('autoPrompt'), False)
+        self.assertNotIn('autoPrompt', by_name['deck.pptx'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -337,6 +337,11 @@ class Downloads:
     def _watch_user_downloads(self, fd):
         wrote = set()
         moved = set()
+        # Only a browser download finishing asks where to save: Chromium (and
+        # so Claude Desktop) renames its temporary .crdownload file into place.
+        # Anything else written to ~/Downloads goes to the list without asking.
+        renames = {}  # rename cookie of a temporary file moved out -> time seen
+        prompted = set()
         try:
             while not self._watcher_stop.is_set():
                 if not select.select([fd], [], [], 1.0)[0]:
@@ -347,35 +352,54 @@ class Downloads:
                     continue
                 offset = 0
                 while offset + 16 <= len(data):
-                    _, mask, _, length = struct.unpack_from('iIII', data, offset)
+                    _, mask, cookie, length = struct.unpack_from('iIII', data, offset)
                     name = os.fsdecode(data[offset + 16:offset + 16 + length].split(b'\0')[0])
                     offset += 16 + length
                     if mask & 0x4000:
                         wrote.clear()
                         moved.clear()
+                        renames.clear()
+                        prompted.clear()
                         continue
-                    if not name or not valid_name(name) or _is_temp_download_name(name):
+                    if not name or not valid_name(name):
+                        continue
+                    if _is_temp_download_name(name):
+                        if mask & 0x40 and cookie:
+                            now = time.monotonic()
+                            for old in [c for c, seen in renames.items() if now - seen > 30]:
+                                del renames[old]
+                            if len(renames) >= 64:
+                                del renames[next(iter(renames))]
+                            renames[cookie] = now
                         continue
                     if mask & (0x40 | 0x200):
                         wrote.discard(name)
                         moved.discard(name)
+                        prompted.discard(name)
                         continue
                     if mask & 0x2:
                         wrote.add(name)
+                        prompted.discard(name)
                     if mask & 0x80:
                         moved.add(name)
+                        if renames.pop(cookie, None) is not None:
+                            prompted.add(name)
+                        else:
+                            prompted.discard(name)
                     if (mask & 0x80) or ((mask & 0x8) and (name in wrote or name in moved)):
                         target = self.user_downloads_dir / name
                         state = target_writer_state(target)
                         if state in ('open', 'missing'):
                             continue
+                        prompt = name in prompted
                         wrote.discard(name)
                         moved.discard(name)
+                        prompted.discard(name)
                         if state != 'closed':
                             continue
                         threading.Thread(
                             target=self._publish_user_file_quietly,
-                            args=(target,),
+                            args=(target, prompt),
                             daemon=True,
                         ).start()
         except OSError:
@@ -383,9 +407,9 @@ class Downloads:
         finally:
             os.close(fd)
 
-    def _publish_user_file_quietly(self, target):
+    def _publish_user_file_quietly(self, target, prompt=False):
         try:
-            self._publish_user_file(target, auto_prompt=True)
+            self._publish_user_file(target, auto_prompt=prompt)
         except Exception:
             pass
 
