@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
@@ -47,7 +46,7 @@ type remoteGateway struct {
 	clientOnly     bool
 	clientShares   map[string]*clientProjectGrant
 	pluginServices *remotePluginSessionServices
-	approvalAsk    func(context.Context, string, string) (desktop.Scope, bool)
+	approvalAsk    approvalAsk
 	store          *remotehost.Store
 	manager        *remotehost.Manager
 	desktop        *desktopGateway

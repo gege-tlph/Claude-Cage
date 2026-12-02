@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -199,6 +200,7 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 
 	var mu sync.Mutex
 	var prompts []string
+	var offered []bool
 	nextScope := desktop.Once
 	nextAnswered := true
 
@@ -206,9 +208,10 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runRemoteApprovalClient(clientCtx, session, "prod-vps", func(ctx context.Context, title, msg string) (desktop.Scope, bool) {
+		runRemoteApprovalClient(clientCtx, session, "prod-vps", func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool) {
 			mu.Lock()
 			prompts = append(prompts, title+"\n"+msg)
+			offered = append(offered, always)
 			scope, answered := nextScope, nextAnswered
 			mu.Unlock()
 			return scope, answered
@@ -228,7 +231,7 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	}
 
 	approvals := newHostApprovals()
-	approvals.ask = func(context.Context, string, string) (desktop.Scope, bool) {
+	approvals.ask = func(context.Context, string, string, bool) (desktop.Scope, bool) {
 		t.Error("local fallback dialog should not run while remote approval client is connected")
 		return desktop.Deny, false
 	}
@@ -247,7 +250,29 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	nextScope = desktop.Always
 	mu.Unlock()
 
-	// 2. Tool approval: Always persists grant so second call does not prompt again.
+	// 2. A command and a host-mode file operation offer no Always: an Always
+	// answer allows the one call and is not remembered.
+	for range 2 {
+		if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "git log", Dir: "/srv/app", Project: "/srv/app"}); err != nil {
+			t.Fatalf("command answered always: %v", err)
+		}
+		if err := approvals.approveFile(context.Background(), hostbridge.FileRequest{Tool: "read_local_file", Path: "/srv/app/a.txt", Summary: "/srv/app/a.txt"}); err != nil {
+			t.Fatalf("file read answered always: %v", err)
+		}
+	}
+	mu.Lock()
+	if len(prompts) != 5 || slices.Contains(offered, true) {
+		t.Fatalf("host mode dialogs %d, offering always %v", len(prompts), offered)
+	}
+	if strings.Contains(prompts[4], "始终允许") {
+		t.Fatalf("a host-mode file dialog names always allow: %s", prompts[4])
+	}
+	mu.Unlock()
+	if remote.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		t.Fatal("an always answer to a host-mode dialog was remembered")
+	}
+
+	// 3. Tool approval: Always persists grant so second call does not prompt again.
 	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "ops-cli", Tool: "deploy", Arguments: `{"env":"staging"}`}); err != nil {
 		t.Fatalf("expected tool always approval to succeed: %v", err)
 	}
@@ -255,18 +280,18 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 		t.Fatalf("expected second tool call to use persisted grant: %v", err)
 	}
 	mu.Lock()
-	if len(prompts) != 2 {
-		t.Fatalf("expected persisted grant to avoid third dialog, got %d dialogs", len(prompts))
+	if len(prompts) != 6 || !offered[5] {
+		t.Fatalf("expected persisted grant to avoid another dialog, got %d dialogs, offering always %v", len(prompts), offered)
 	}
 	nextScope = desktop.Deny
 	mu.Unlock()
 
-	// 3. Deny refuses execution.
+	// 4. Deny refuses execution.
 	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "rm -rf /tmp/x", Dir: "/srv/app", Project: "/srv/app"}); err == nil {
 		t.Fatal("expected denied command to fail")
 	}
 
-	// 4. Client-side validation rejects invisible/control characters even if forged.
+	// 5. Client-side validation rejects invisible/control characters even if forged.
 	if err := validateRemoteApprovalPrompt(remoteApprovalPrompt{Kind: "command", Command: "echo \u202eok", Dir: "/srv/app"}); err == nil {
 		t.Fatal("expected bidi control character to be rejected on client side")
 	}
@@ -392,7 +417,7 @@ for line in sys.stdin:
 	writeRemoteTestPlugin(t, localPlugins, "local-echo", "1.0.0", hostbridge.KindHost, []string{}, []string{runtime.GOOS}, echoServer)
 
 	var seenDialog string
-	mgr := newClientPluginBridgeManager(session, "dev-vps", localProfile, func(ctx context.Context, title, msg string) (desktop.Scope, bool) {
+	mgr := newClientPluginBridgeManager(session, "dev-vps", localProfile, func(ctx context.Context, title, msg string, _ bool) (desktop.Scope, bool) {
 		seenDialog = title + "\n" + msg
 		return desktop.Once, true
 	})

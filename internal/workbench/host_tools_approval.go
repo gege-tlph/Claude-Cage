@@ -20,16 +20,21 @@ const (
 
 var hostCommandsPermissions = []string{"commands", "files"}
 
+// approvalAsk shows a question and returns the answer. always says whether
+// "always allow" is offered; without it the answer is Deny or Once.
+type approvalAsk func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool)
+
 // hostApprovals asks the user before each command Claude runs on this
 // computer and each call to a plugin's tool. "Always" is remembered in
-// grants, for the built-in commands plugin, a legacy project grant, or one
-// external plugin, until the user takes it back.
+// grants for one external plugin, until the user takes it back. Host mode
+// (commands and local files) is allowed for good only on the plugin page,
+// which confirms it: its dialogs offer only once and deny.
 type hostApprovals struct {
 	checkProject func(string) error
-	ask          func(ctx context.Context, title, msg string) (desktop.Scope, bool)
+	ask          approvalAsk
 	remoteAsk    func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
-	// allowAnyDir enables computer-wide commands/files grants under
-	// plugin:commands instead of scoping grants per project.
+	// allowAnyDir lets commands run outside the open projects; checkProject
+	// is then not asked.
 	allowAnyDir bool
 	// grants is nil where nothing is remembered beyond this start.
 	grants *hostGrants
@@ -63,8 +68,8 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 			return err
 		}
 	}
-	// If already granted (whole commands plugin or legacy project grant), skip
-	// the dialog-displayability limit so long scripts or agent prompts run.
+	// Allowed for good on the plugin page (or a legacy project grant): long
+	// scripts and agent prompts run without a dialog to fit in.
 	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) ||
 		(request.Project != "" && a.alwaysAllowed(hostGrantProject+request.Project, []string{"commands"})) {
 		if strings.ContainsRune(request.Command, '\x00') || strings.ContainsRune(request.Stdin, '\x00') {
@@ -75,16 +80,13 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		}
 		return nil
 	}
-	grantKey := hostGrantPlugin + hostCommandsPlugin
-	grantPerms := hostCommandsPermissions
-	if !a.allowAnyDir && request.Project != "" {
-		grantKey = hostGrantProject + request.Project
-		grantPerms = []string{"commands"}
-	}
 	shown := request.Command + request.Dir + request.Shell + request.Stdin
 	length := len(request.Command) + len(request.Stdin)
-	err := a.decide(ctx, grantKey, grantPerms, shown, length,
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt)
+	if err := showable(shown, length); err != nil {
+		return err
+	}
+	err := a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt, true, false)
 	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -105,9 +107,12 @@ func (a *hostApprovals) approveFile(ctx context.Context, request hostbridge.File
 	if request.Write {
 		action = "允许 Claude 修改这台电脑上的文件？"
 	}
-	return a.decide(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions, request.Summary, len(request.Summary),
+	if err := showable(request.Summary, len(request.Summary)); err != nil {
+		return err
+	}
+	return a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
 		action,
-		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary, prompt)
+		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary, prompt, true, false)
 }
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
@@ -150,47 +155,71 @@ func (a *hostApprovals) decide(ctx context.Context, key string, permissions []st
 }
 
 func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, forceAsk bool) error {
-	// A request the dialog cannot show faithfully is one the user cannot
-	// judge: control and invisible format characters can hide part of it.
-	if strings.ContainsFunc(shown, func(r rune) bool {
+	if err := showable(shown, length); err != nil {
+		return err
+	}
+	return a.askUnlessAllowed(ctx, key, permissions, title, message, prompt, !forceAsk, !forceAsk)
+}
+
+// hiddenText reports whether s has characters a dialog cannot show as they
+// are: control characters other than line breaks and tabs, and invisible
+// format characters. Either can hide part of a request.
+func hiddenText(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
 		return (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r)
-	}) {
+	})
+}
+
+// showable refuses a request the dialog cannot show faithfully: the user
+// cannot judge it.
+func showable(shown string, length int) error {
+	if hiddenText(shown) {
 		return unshowableRequest("the request contains control or invisible characters and was not run")
 	}
 	if length > hostApprovalCommandMax {
 		return unshowableRequest("the request is too long to show for approval and was not run; put long content in a file")
 	}
-	if !forceAsk && a.alwaysAllowed(key, permissions) {
+	return nil
+}
+
+// askUnlessAllowed asks unless useGrant and key was already allowed. With
+// offerAlways the dialog offers "always allow", and that answer is
+// remembered; without it, an "always" answer, as from a remote client of an
+// older version, allows this one call.
+func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permissions []string, title, message string, prompt remoteApprovalPrompt, useGrant, offerAlways bool) error {
+	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
 	}
 	a.dialog.Lock()
 	defer a.dialog.Unlock()
 	// Another call may have been answered for good while this one waited.
-	if !forceAsk && a.alwaysAllowed(key, permissions) {
+	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, hostApprovalWait)
 	defer cancel()
+	prompt.OnceOnly = !offerAlways
 	var scope desktop.Scope
 	var answered bool
 	if a.remoteAsk != nil {
 		scope, answered = a.remoteAsk(ctx, prompt)
 	}
 	if !answered && a.ask != nil {
-		scope, answered = a.ask(ctx, title, message)
+		scope, answered = a.ask(ctx, title, message, offerAlways)
+	}
+	if scope == desktop.Always && !offerAlways {
+		scope = desktop.Once
 	}
 	switch {
 	case !answered:
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
-		if !forceAsk {
-			// Kept for this start even if it cannot be written down.
-			a.mu.Lock()
-			a.allowed[key] = true
-			a.mu.Unlock()
-			if a.grants != nil {
-				_ = a.grants.grant(key, permissions)
-			}
+		// Kept for this start even if it cannot be written down.
+		a.mu.Lock()
+		a.allowed[key] = true
+		a.mu.Unlock()
+		if a.grants != nil {
+			_ = a.grants.grant(key, permissions)
 		}
 	case scope != desktop.Once:
 		return errors.New("the user did not approve this request, so nothing was run")

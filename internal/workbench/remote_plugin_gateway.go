@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 )
@@ -25,7 +24,7 @@ type remotePluginSessionServices struct {
 	bridge         *clientPluginBridgeManager
 }
 
-func newRemotePluginSessionServices(session *remotehost.Session, hostName, profileDir string, ask func(context.Context, string, string) (desktop.Scope, bool)) *remotePluginSessionServices {
+func newRemotePluginSessionServices(session *remotehost.Session, hostName, profileDir string, ask approvalAsk) *remotePluginSessionServices {
 	svc := &remotePluginSessionServices{
 		session:  session,
 		hostName: hostName,

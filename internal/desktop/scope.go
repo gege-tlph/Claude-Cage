@@ -20,37 +20,54 @@ const (
 )
 
 // The button labels. Always, which the caller remembers until the user
-// takes it back, is not offered on Windows, whose message box
-// has fixed labels.
+// takes it back, is offered only when the caller asks for it, and never on
+// Windows, whose message box has fixed labels.
 const (
 	denyLabel   = "拒绝"
 	onceLabel   = "允许一次"
 	alwaysLabel = "始终允许"
 )
 
-// AskScope shows a dialog offering Deny (the default), Once and Always,
-// until ctx ends (a refusal). ok is false when no dialog could be shown: the
-// scope is then Deny and nobody answered. Text always goes as arguments or
-// environment, never as script.
-func AskScope(ctx context.Context, title, msg string) (scope Scope, ok bool) {
+// AskScope shows a dialog offering Deny (the default), Once and, when always
+// is set, Always, until ctx ends (a refusal). ok is false when no dialog could
+// be shown: the scope is then Deny and nobody answered. Text always goes as
+// arguments or environment, never as script.
+func AskScope(ctx context.Context, title, msg string, always bool) (scope Scope, ok bool) {
 	switch runtime.GOOS {
 	case "darwin":
+		buttons := `{"` + denyLabel + `", "` + onceLabel + `"}`
+		if always {
+			buttons = `{"` + denyLabel + `", "` + alwaysLabel + `", "` + onceLabel + `"}`
+		}
 		res := run(ctx, "osascript", "-e", "on run argv",
-			"-e", `display dialog (item 2 of argv) with title (item 1 of argv) buttons {"`+denyLabel+`", "`+alwaysLabel+`", "`+onceLabel+`"} default button "`+denyLabel+`" with icon caution`,
+			"-e", `display dialog (item 2 of argv) with title (item 1 of argv) buttons `+buttons+` default button "`+denyLabel+`" with icon caution`,
 			"-e", "end run", title, msg)
-		return macScope(res)
+		scope, ok := macScope(res)
+		return onlyOffered(scope, ok, always)
 	case "linux":
 		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 			return Deny, false
 		}
 		if _, err := exec.LookPath("zenity"); err == nil {
-			res := run(ctx, "zenity", "--question", "--title", title, "--text", msg,
-				"--ok-label="+onceLabel, "--cancel-label="+denyLabel, "--extra-button="+alwaysLabel, "--default-cancel", "--no-markup")
+			args := []string{"--question", "--title", title, "--text", msg,
+				"--ok-label=" + onceLabel, "--cancel-label=" + denyLabel, "--default-cancel", "--no-markup"}
+			if always {
+				args = append(args, "--extra-button="+alwaysLabel)
+			}
+			res := run(ctx, "zenity", args...)
 			if scope, ok := zenityScope(res); ok {
-				return scope, true
+				return onlyOffered(scope, ok, always)
 			}
 		}
 		if _, err := exec.LookPath("kdialog"); err == nil {
+			if !always {
+				res := run(ctx, "kdialog", "--title", title, "--warningyesno", msg,
+					"--yes-label", onceLabel, "--no-label", denyLabel)
+				if scope, ok := kdialogOnceScope(res); ok {
+					return scope, true
+				}
+				return Deny, false
+			}
 			res := run(ctx, "kdialog", "--title", title, "--warningyesnocancel", msg,
 				"--yes-label", onceLabel, "--no-label", alwaysLabel, "--cancel-label", denyLabel)
 			if scope, ok := kdialogScope(res); ok {
@@ -69,6 +86,14 @@ func AskScope(ctx context.Context, title, msg string) (scope Scope, ok bool) {
 
 // The second button is the default, so Enter refuses.
 const windowsAskScript = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:ASK_TEXT, $env:ASK_TITLE, 'YesNo', 'Warning', 'Button2', 'DefaultDesktopOnly')`
+
+// onlyOffered makes an answer the dialog did not offer a refusal.
+func onlyOffered(scope Scope, ok, always bool) (Scope, bool) {
+	if scope == Always && !always {
+		return Deny, ok
+	}
+	return scope, ok
+}
 
 func macScope(res result) (Scope, bool) {
 	switch {
@@ -130,6 +155,26 @@ func kdialogScope(res result) (Scope, bool) {
 	case 1:
 		return Always, true
 	case 2:
+		return Deny, true
+	}
+	return Deny, false
+}
+
+// kdialogOnceScope reads --warningyesno: exit 0 for Once, 1 for Deny.
+func kdialogOnceScope(res result) (Scope, bool) {
+	if res.err == nil {
+		return Once, true
+	}
+	if res.timedOut {
+		return Deny, true
+	}
+	stderr := strings.ToLower(res.stderr)
+	for _, s := range []string{"could not connect to display", "cannot connect to x server", "no qt platform plugin"} {
+		if strings.Contains(stderr, s) {
+			return Deny, false
+		}
+	}
+	if res.code == 1 {
 		return Deny, true
 	}
 	return Deny, false

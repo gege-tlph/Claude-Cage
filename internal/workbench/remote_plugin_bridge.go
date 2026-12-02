@@ -422,7 +422,7 @@ type clientPluginBridgeManager struct {
 	session    *remotehost.Session
 	hostName   string
 	profileDir string
-	ask        func(context.Context, string, string) (desktop.Scope, bool)
+	ask        approvalAsk
 	grants     *hostGrants
 
 	ctx    context.Context
@@ -441,7 +441,7 @@ type clientPluginBridgeManager struct {
 	streamErr   string
 }
 
-func newClientPluginBridgeManager(session *remotehost.Session, hostName, profileDir string, ask func(context.Context, string, string) (desktop.Scope, bool)) *clientPluginBridgeManager {
+func newClientPluginBridgeManager(session *remotehost.Session, hostName, profileDir string, ask approvalAsk) *clientPluginBridgeManager {
 	if ask == nil {
 		ask = desktop.AskScope
 	}
