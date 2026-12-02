@@ -309,7 +309,7 @@ class Downloads:
         if fcntl is None:
             return
         try:
-            lock_dir = self.home_dir / '.local/share/cage/desktop-downloads'
+            lock_dir = self.home_dir / '.local/share/workbench/desktop-downloads'
             lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             lock_path = lock_dir / '.downloads-watch.lock'
             lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
