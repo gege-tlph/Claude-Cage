@@ -277,7 +277,7 @@ func sshConfigProfile(alias, defaultUser string, keys []string, values map[strin
 			"serveralivecountmax", "tcpkeepalive", "loglevel", "compression", "sendenv", "setenv",
 			"stricthostkeychecking", "userknownhostsfile", "globalknownhostsfile", "hashknownhosts",
 			"connecttimeout", "controlmaster", "controlpath", "controlpersist", "updatehostkeys",
-			"checkhostip", "ignoreunknown":
+			"checkhostip", "ignoreunknown", "usekeychain":
 		case "proxycommand", "proxyjump":
 			if len(args) != 1 || !strings.EqualFold(args[0], "none") {
 				return HostProfile{}, "依赖代理、跳板机或主机名规范化，请手动配置"

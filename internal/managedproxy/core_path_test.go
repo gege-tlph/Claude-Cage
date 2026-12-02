@@ -1,9 +1,45 @@
 package managedproxy
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestCorePathFollowsSymlinkedExecutable(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "app")
+	bin := filepath.Join(dir, "bin")
+	for _, d := range []string{app, bin} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "mihomo"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	exe := filepath.Join(app, "cage")
+	for _, f := range []string{exe, filepath.Join(app, name)} {
+		if err := os.WriteFile(f, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(bin, "cage")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	got, err := corePathBeside(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(filepath.Join(app, name))
+	if got != want {
+		t.Fatalf("core = %q, want %q", got, want)
+	}
+}
 
 func TestMissingCoreErrorNamesLocationAndBuildStep(t *testing.T) {
 	for _, c := range []struct{ name, goos, build string }{

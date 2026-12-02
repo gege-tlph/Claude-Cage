@@ -44,6 +44,9 @@ function curl(url, file, resume) {
   return new Promise((done, reject) => {
     const child = spawn(curlCommand(), [
       "--disable", "--fail", "--location", "--max-redirs", "5",
+      // Windows curl.exe (Schannel) fails with exit 35 when the certificate
+      // revocation server cannot be reached, as behind many proxies (#1371).
+      ...(process.platform === "win32" ? ["--ssl-revoke-best-effort"] : []),
       "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20",
       "--speed-limit", "1", "--speed-time", "45",
       ...(resume ? ["--continue-at", "-"] : []), "--output", file,
