@@ -250,6 +250,10 @@ func TestReopenDuringFirstInstallWithPreparedDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Setup records the base version once the base is built (b31ad253, #846).
+	if err := os.WriteFile(filepath.Join(s.profile, "state", ".agent-vm-base-version"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	s.jobs.execution().setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
 	view := initializationViewAs(t, s, jobInitiatorSetup)
 	if !view.Required || !view.Started || !view.Prepared || s.jobs.snapshot().ID != job.ID {
