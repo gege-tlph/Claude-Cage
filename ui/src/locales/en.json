@@ -6844,5 +6844,12 @@
   "远程主机　{0}\n插件「{1}」\n工具　{2}{3}\n\n{4}\n\n插件将在远程主机上运行。": "Remote host  {0}\nPlugin \"{1}\"\nTool  {2}{3}\n\n{4}\n\nThe plugin runs on the remote host.",
   "设置始终允许": "Set always allow",
   "原因是主机模式不按项目授权": "host mode is not granted per project",
-  "在插件页把授权改为「始终允许」": "On the plugin page, set the permission to \"Always allow\""
+  "在插件页把授权改为「始终允许」": "On the plugin page, set the permission to \"Always allow\"",
+  "{0}\n\n环境变量\n{1}": "{0}\n\nEnvironment variables\n{1}",
+  "原因是环境变量含控制字符、换行或不可见字符，确认框无法逐行显示": "an environment variable contains control characters, line breaks or invisible characters, so the dialog cannot show one per line",
+  "去掉这些环境变量，需要时直接写进命令": "Remove these environment variables, or set them in the command itself",
+  "原因是确认内容含控制字符或不可见字符，确认框无法完整显示": "the request contains control or invisible characters, so the dialog cannot show it in full",
+  "去掉这些字符后再运行": "Remove these characters, then run it again",
+  "原因是确认内容共 {0} 字节，超过确认框能完整显示的 {1} 字节": "the request is {0} bytes, more than the {1} bytes the dialog can show in full",
+  "拆成几条较短的命令，或去掉不需要的环境变量": "Split it into shorter commands, or remove environment variables it does not need"
 }

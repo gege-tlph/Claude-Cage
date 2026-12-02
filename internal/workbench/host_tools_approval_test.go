@@ -146,6 +146,66 @@ func TestHostGrantIsRememberedAndTakenBack(t *testing.T) {
 	}
 }
 
+// The variables a caller sets are part of what runs: git reads its whole
+// configuration from GIT_CONFIG_*, .NET loads a profiler from COR_*. The
+// dialog shows each as KEY=VALUE on its own line, the remote client gets
+// them, and they count towards what must fit.
+func TestHostApprovalShowsEnvironmentVariables(t *testing.T) {
+	var asked atomic.Int32
+	var shown string
+	approvals := approvalsAnswering(desktop.Once, true, &asked, &shown)
+	var remote remoteApprovalPrompt
+	approvals.remoteAsk = func(_ context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool) {
+		remote = prompt
+		return desktop.Deny, false
+	}
+	request := hostbridge.CommandRequest{Command: "git status", Dir: "/p/a", Project: "/p/a", Stdin: "y", Env: map[string]string{
+		"GIT_CONFIG_VALUE_0": "calc.exe",
+		"GIT_CONFIG_COUNT":   "1",
+		"GIT_CONFIG_KEY_0":   "core.fsmonitor",
+		"COR_PROFILER_PATH":  `C:\p\x.dll`,
+	}}
+	if err := approvals.approve(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	want := "git status\n\n环境变量\nCOR_PROFILER_PATH=C:\\p\\x.dll\nGIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=core.fsmonitor\nGIT_CONFIG_VALUE_0=calc.exe\n\n标准输入\ny"
+	if !strings.Contains(shown, want) {
+		t.Fatalf("the dialog does not show the variables in order:\n%s", shown)
+	}
+	if remote.Command != want || validateRemoteApprovalPrompt(remote) != nil {
+		t.Fatalf("the remote client is asked about %q", remote.Command)
+	}
+	if _, msg := formatRemoteApprovalDialog("prod-vps", remote); !strings.Contains(msg, "GIT_CONFIG_KEY_0=core.fsmonitor") || !strings.Contains(msg, "标准输入\ny") {
+		t.Fatalf("the remote dialog: %s", msg)
+	}
+
+	asked.Store(0)
+	for name, env := range map[string]map[string]string{
+		"line break":    {"A": "x\nGIT_CONFIG_COUNT=0"},
+		"tab":           {"A": "x\ty"},
+		"escape":        {"A": "x\x1b[2K"},
+		"invisible":     {"A\u200b": "x"},
+		"right to left": {"A": "\u202ex"},
+		"too long":      {"A": strings.Repeat("x", hostApprovalCommandMax)},
+	} {
+		err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a", Env: env})
+		if err == nil || !strings.HasPrefix(err.Error(), "运行命令失败，原因是") || !strings.Contains(err.Error(), "解决建议：") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if asked.Load() != 0 {
+		t.Fatal("the user was asked about variables that cannot be shown")
+	}
+	long := strings.Repeat("x", hostApprovalCommandMax-len("ls\n\n环境变量\nA="))
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": long}}); err != nil {
+		t.Fatalf("variables that fit were refused: %v", err)
+	}
+	err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a", Env: map[string]string{"A": long + "x"}})
+	if err == nil || !strings.Contains(err.Error(), "4001 字节") || !strings.Contains(err.Error(), "4000 字节") {
+		t.Fatalf("one byte over: %v", err)
+	}
+}
+
 func TestHostApprovalRefusals(t *testing.T) {
 	request := hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a"}
 	var asked atomic.Int32

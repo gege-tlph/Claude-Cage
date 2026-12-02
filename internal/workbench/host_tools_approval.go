@@ -3,7 +3,9 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const (
@@ -56,13 +59,6 @@ func newHostApprovals() *hostApprovals {
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
-	prompt := remoteApprovalPrompt{
-		Kind:    "command",
-		Project: request.Project,
-		Dir:     request.Dir,
-		Shell:   request.Shell,
-		Command: request.Command,
-	}
 	if !a.allowAnyDir && a.checkProject != nil {
 		if err := a.checkProject(request.Project); err != nil {
 			return err
@@ -81,13 +77,22 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		}
 		return nil
 	}
-	shown := request.Command + request.Dir + request.Shell + request.Stdin
-	length := len(request.Command) + len(request.Stdin)
-	if err := showable(shown, length); err != nil {
+	body, err := hostCommandApprovalText(request)
+	if err != nil {
 		return err
 	}
-	err := a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt, true, false)
+	// The remote protocol's command field is the whole text the dialog
+	// shows, so a client of an older version shows the environment variables
+	// and standard input too.
+	prompt := remoteApprovalPrompt{
+		Kind:    "command",
+		Project: request.Project,
+		Dir:     request.Dir,
+		Shell:   request.Shell,
+		Command: body,
+	}
+	err = a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, body), prompt, true, false)
 	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -235,19 +240,62 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
 }
 
+// hostCommandApprovalText is what the user approves for a command: the
+// command, the environment variables the caller sets, one KEY=VALUE a line,
+// and its standard input. A request the dialog cannot show in full is
+// refused before anyone is asked, saying what to change.
+func hostCommandApprovalText(request hostbridge.CommandRequest) (string, error) {
+	for name, value := range request.Env {
+		// One variable a line: a line break would let a value pass for
+		// another variable.
+		if strings.ContainsFunc(name+value, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+			return "", usererror.Fail("运行命令", "原因是环境变量含控制字符、换行或不可见字符，确认框无法逐行显示", "去掉这些环境变量，需要时直接写进命令", nil)
+		}
+	}
+	body := request.Command
+	if len(request.Env) > 0 {
+		body = body + "\n\n环境变量\n" + hostApprovalEnvText(request.Env)
+	}
+	if request.Stdin != "" {
+		body = body + "\n\n标准输入\n" + request.Stdin
+	}
+	if hiddenText(body + request.Dir + request.Shell + request.Project) {
+		return "", usererror.Fail("运行命令", "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再运行", nil)
+	}
+	if len(body) > hostApprovalCommandMax {
+		return "", usererror.Fail("运行命令", hostApprovalTooLong(len(body)), "拆成几条较短的命令，或去掉不需要的环境变量", nil)
+	}
+	return body, nil
+}
+
+// hostApprovalEnvText is one KEY=VALUE a line, by name.
+func hostApprovalEnvText(env map[string]string) string {
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	lines := make([]string, len(names))
+	for i, name := range names {
+		lines[i] = name + "=" + env[name]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func hostApprovalTooLong(size int) string {
+	return fmt.Sprintf("原因是确认内容共 %d 字节，超过确认框能完整显示的 %d 字节", size, hostApprovalCommandMax)
+}
+
 // hostApprovalMessage names where the command runs, in which shell, and the
-// consequence of allowing it; names and states only. A host-mode request may
+// consequence of allowing it; names and states only. body is the command
+// with its environment variables and standard input. A host-mode request may
 // come without a project.
 //
 // Each form is one whole template, so the interface can translate it.
-func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) string {
-	command := request.Command
-	if request.Stdin != "" {
-		command = request.Command + "\n\n标准输入\n" + request.Stdin
-	}
+func hostApprovalMessage(request hostbridge.CommandRequest, body string) string {
 	shell := hostbridge.ShellName(request.Shell)
 	if request.Project == "" {
-		return "目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + command + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
+		return "目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + body + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
 	}
-	return "项目「" + filepath.Base(request.Project) + "」\n目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + command + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
+	return "项目「" + filepath.Base(request.Project) + "」\n目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + body + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
 }

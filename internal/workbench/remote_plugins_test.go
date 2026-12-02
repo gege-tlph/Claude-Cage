@@ -239,12 +239,14 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	approvals.grants = remote.hostGrantStore()
 	approvals.permissions = map[string][]string{"ops-cli": {"commands"}}
 
-	// 1. Command approval: Once allows once and includes remote host name in client dialog.
-	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "git status", Dir: "/srv/app", Project: "/srv/app"}); err != nil {
+	// 1. Command approval: Once allows once and includes remote host name,
+	// standard input and environment variables in client dialog.
+	if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "git status", Stdin: "sample input", Env: map[string]string{"GIT_CONFIG_COUNT": "1"}, Dir: "/srv/app", Project: "/srv/app"}); err != nil {
 		t.Fatalf("expected command once approval to succeed: %v", err)
 	}
 	mu.Lock()
-	if len(prompts) != 1 || !strings.Contains(prompts[0], "prod-vps") || !strings.Contains(prompts[0], "git status") {
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "prod-vps") || !strings.Contains(prompts[0], "git status") ||
+		!strings.Contains(prompts[0], "sample input") || !strings.Contains(prompts[0], "GIT_CONFIG_COUNT=1") {
 		t.Fatalf("unexpected client prompt: %v", prompts)
 	}
 	nextScope = desktop.Always
