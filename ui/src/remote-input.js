@@ -254,10 +254,6 @@ export function installRemoteInput(
   };
   const commit = (text) => {
     if (disposed || !isActive() || !text) return;
-    // AltGr arrives as a held Alt (AltRight) whose characters come through
-    // input, never a keydown. That Alt typed this text: it must not reach the
-    // guest as a lone press on release, which opens the menu bar (#1252).
-    pendingAlt = null;
     if (!webviewComposition()) {
       insertText(text).catch(() => {
         if (!disposed) onStatus("文字输入未完成，请重新连接画面后重试");
@@ -449,7 +445,16 @@ export function installRemoteInput(
       showPreedit();
       queueComposition({ mode: "update", text: value.text, selectionStart: value.selectionStart, selectionEnd: value.selectionEnd });
     } else if (value.kind === "compositionend") endComposition(value.text || "");
-    else if (value.kind === "input") { if (!answerSymbol(value.text || "")) commit(value.text); }
+    else if (value.kind === "input") {
+      if (answerSymbol(value.text || "")) return;
+      // AltGr arrives as a held Alt (AltRight) whose characters come through
+      // input, never a keydown. That Alt typed this text: it must not reach the
+      // guest as a lone press on release, which opens the menu bar (#1252).
+      // Only this text clears it: a punctuation key the host input method left
+      // unanswered is committed while a separate Alt+key may be on its way.
+      if (value.text) pendingAlt = null;
+      commit(value.text);
+    }
     else if (["keydown", "keyup"].includes(value.kind)) {
       const key = new KeyboardEvent(value.kind, { ...value, bubbles: true, cancelable: true });
       key.cageNativeTextKey = value.textKey;

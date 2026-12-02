@@ -1215,6 +1215,33 @@ test("AltGr text does not send a lone Alt on release", async () => {
   }
 });
 
+test("a punctuation key the IME leaves unanswered keeps a following Alt+F", async () => {
+  // Sogou-style: "?" gets no answer and is committed while still held, by
+  // its short wait or by its release, after Alt went down and before F.
+  for (const commitLiteral of ["wait", "release"]) {
+    const f = fixture();
+    const transport = [];
+    f.doc.addEventListener("keydown", (event) => transport.push(event.key));
+    try {
+      f.setMode("native");
+      f.rfb.focus();
+      f.key("keydown", "?", "Slash", { shiftKey: true });
+      f.key("keydown", "Alt", "AltLeft", { altKey: true });
+      if (commitLiteral === "wait") await new Promise(resolve => setTimeout(resolve, 200));
+      else f.key("keyup", "?", "Slash", { shiftKey: true, altKey: true });
+      assert.deepEqual(f.texts, ["?"], commitLiteral);
+      f.key("keydown", "f", "KeyF", { altKey: true });
+      assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true]], `${commitLiteral}: Alt must precede F`);
+      assert.deepEqual(transport, ["f"], commitLiteral);
+      f.key("keyup", "f", "KeyF", { altKey: true });
+      f.key("keyup", "Alt", "AltLeft");
+      assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true], [0xffe9, "AltLeft", false]], commitLiteral);
+    } finally {
+      f.controller.dispose();
+    }
+  }
+});
+
 test("Mac mode passes Option straight through", () => {
   const f = fixture();
   const transport = [];
