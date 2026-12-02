@@ -80,7 +80,7 @@ def claude_cli_installing(boot_id_path="/proc/sys/kernel/random/boot_id"):
     The marker holds the installer's process ID and the boot it ran in; a
     marker from an earlier boot is stale even if its ID is in use again."""
     try:
-        pid, boot = (Path.home() / ".cache/cage-claude-installing").read_text().split()
+        pid, boot = (Path.home() / ".cache/claude-installing").read_text().split()
         if boot != Path(boot_id_path).read_text().strip() or int(pid) <= 0:
             return False
         os.kill(int(pid), 0)

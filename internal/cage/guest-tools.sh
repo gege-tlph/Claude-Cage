@@ -198,7 +198,7 @@ cage_install_tool() (
     # Terminals opened meanwhile report "installing", not "not installed"
     # (#1363). claude-account checks the process and the boot: a marker left
     # by a stopped or powered-off guest must not outlive that boot.
-    local installing="$HOME/.cache/cage-claude-installing"
+    local installing="$HOME/.cache/claude-installing"
     mkdir -p "$HOME/.cache"
     printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" >"$installing"
     trap 'rm -f "$installing"' EXIT
