@@ -70,23 +70,30 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
-class ClaudeCLIInstalling(ClaudeCLINotInstalled):
+class ClaudeCLIInstalling(ValueError):
     pass
 
 
-def claude_cli_installing(boot_id_path="/proc/sys/kernel/random/boot_id"):
-    """guest-tools.sh is installing Claude Code right now (#1363).
+# cage_install_tool claude holds this lock while it installs or updates Claude
+# Code. The kernel drops it when that step exits, is killed or the guest restarts.
+# Paths inside the environment carry no product name (identity_markers_test.go).
+CLAUDE_INSTALL_LOCK = ".cache/tool-install/claude"
 
-    The marker holds the installer's process ID and the boot it ran in; a
-    marker from an earlier boot is stale even if its ID is in use again."""
+
+def claude_installing():
     try:
-        pid, boot = (Path.home() / ".cache/claude-installing").read_text().split()
-        if boot != Path(boot_id_path).read_text().strip() or int(pid) <= 0:
-            return False
-        os.kill(int(pid), 0)
-    except (OSError, ValueError):
+        lock = os.open(Path.home() / CLAUDE_INSTALL_LOCK, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
         return False
-    return True
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(lock)
 
 
 def profile(account_id):
@@ -2967,7 +2974,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
             raise ValueError("not the default subscription configuration")
     binary = os.environ.get("CAGE_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
     if not binary:
-        if os.name != "nt" and claude_cli_installing():
+        if os.name != "nt" and claude_installing():
             raise ClaudeCLIInstalling("Claude is being installed")
         raise ClaudeCLINotInstalled("Claude is not installed")
     if mode == "archive-login":
@@ -3098,7 +3105,7 @@ def entrypoint(args):
     except SubscriptionStatusError:
         print("无法读取 Claude 订阅状态，请确认官方 CLI 可正常运行后重试；现有登录信息已保留。", file=sys.stderr)
     except ClaudeCLIInstalling:
-        print("正在安装 Claude Code，请等安装完成后重试。", file=sys.stderr)
+        print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
         print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:

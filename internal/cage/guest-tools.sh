@@ -172,6 +172,11 @@ cage_install_tool() (
       artifact=mise.tar.gz
       ;;
     claude)
+      # Held for this whole step; claude-account reports "installing" only
+      # while it is held. The kernel releases it on exit, kill or reboot.
+      mkdir -p -m 700 "$HOME/.cache/tool-install/claude"
+      exec 8<"$HOME/.cache/tool-install/claude"
+      flock 8
       if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
         echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 环境未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
         exit 1
@@ -195,13 +200,6 @@ cage_install_tool() (
     exit 0
   fi
   if [ "$tool" = claude ]; then
-    # Terminals opened meanwhile report "installing", not "not installed"
-    # (#1363). claude-account checks the process and the boot: a marker left
-    # by a stopped or powered-off guest must not outlive that boot.
-    local installing="$HOME/.cache/claude-installing"
-    mkdir -p "$HOME/.cache"
-    printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" >"$installing"
-    trap 'rm -f "$installing"' EXIT
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi

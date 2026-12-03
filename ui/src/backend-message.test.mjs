@@ -58,6 +58,8 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "无法移走 E:\\CageData：环境正在运行或迁移中，请停止环境并等待当前操作完成",
     "环境存储待恢复，请在设置中恢复后继续。环境存储不可用，请重新连接原磁盘：E:\\CageData",
     "请先停止虚拟机 default，再迁移环境",
+    "Claude Code 正在安装或更新，请等待完成后重试",
+    "未找到官方 Claude Code CLI，请先在环境中安装后重试",
   ];
 
   for (const { id } of languages) {
