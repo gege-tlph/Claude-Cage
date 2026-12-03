@@ -5,11 +5,29 @@ import {
   mergeBrowserTabs,
   mergeTabs,
   orderedProjects,
+  projectAppearance,
   projectSaveOpens,
+  setProjectAppearance,
   sameState,
   shouldShowBrowserError,
   togglePinnedProject,
 } from "./workspace-state.mjs";
+
+test("project appearance keeps each project independent, rejects unknown values and resets to default", () => {
+  assert.deepEqual(projectAppearance(undefined, "/a"), { color: "", icon: "" });
+  assert.deepEqual(projectAppearance({ "/a": "red" }, "/a"), { color: "", icon: "" });
+  assert.deepEqual(projectAppearance({ "/a": { color: "url(x)", icon: "../../etc" } }, "/a"), { color: "", icon: "" });
+  assert.deepEqual(projectAppearance({}, "toString"), { color: "", icon: "" });
+  let saved = setProjectAppearance({}, "/a", { color: "red", icon: "code" });
+  saved = setProjectAppearance(saved, "/b", { color: "blue" });
+  assert.deepEqual(saved, { "/a": { color: "red", icon: "code" }, "/b": { color: "blue" } });
+  assert.deepEqual(projectAppearance(saved, "/b"), { color: "blue", icon: "" });
+  assert.deepEqual(setProjectAppearance(saved, "/c", { color: "#fff;display:none", icon: "<img>" }), saved);
+  const reset = setProjectAppearance(saved, "/a", {});
+  assert.deepEqual(reset, { "/b": { color: "blue" } });
+  assert.deepEqual(saved["/a"], { color: "red", icon: "code" }, "input is not mutated");
+  assert.deepEqual(setProjectAppearance(null, "__proto__", { color: "red" }), {});
+});
 
 test("sameState compares nested JSON values structurally without false negatives", () => {
   assert.equal(sameState(null, null), true);

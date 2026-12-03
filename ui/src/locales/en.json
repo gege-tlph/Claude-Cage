@@ -7069,5 +7069,13 @@
   "环境绕过环境外网络层直接连通了网卡绑定转发端口": "The environment reached the network adapter binding relay port directly, bypassing the network layer outside the environment",
   "；网卡绑定转发端口的直连探针未连通": "; the direct probe to the network adapter binding relay port did not connect",
   "网卡绑定转发没有在运行": "The network adapter binding relay is not running",
-  "正在下载并更新 Claude Desktop…": "Downloading and updating Claude Desktop…"
+  "正在下载并更新 Claude Desktop…": "Downloading and updating Claude Desktop…",
+  "项目外观": "Project appearance",
+  "颜色": "Color",
+  "图标": "Icon",
+  "紫色": "Purple",
+  "代码": "Code",
+  "文档": "Docs",
+  "实验": "Experiment",
+  "仅改变侧栏中的显示，不会修改文件夹名称或系统设置": "Changes only the sidebar display, not the folder name or system settings"
 }
