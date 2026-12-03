@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
@@ -18,6 +18,9 @@ import {
 // so it is clear where the terminal opens, and the choice can change here.
 export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, projects, onProject, onClose, onSelect }) {
   const tr = useTranslation();
+  // An account browser not yet signed in has no Code login to start with
+  // (upstream 3fef1ebc).
+  const codeAccounts = useMemo(() => profiles.accounts?.filter((profile) => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const popup = useRef(null);
   const menu = useRef(null);
   const [configuring, setConfiguring] = useState(false);
@@ -100,16 +103,16 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     if (!configuring) return;
     const next = reconcileTerminalAccount({
       account,
-      accounts: profiles.accounts,
+      accounts: codeAccounts,
       manual: manualAccount.current,
     });
     if (next !== account) applyAccount(next);
-  }, [configuring, account, profiles.accounts, profiles.scheduling?.switch_policy]);
+  }, [configuring, account, codeAccounts, profiles.scheduling?.switch_policy]);
   const configureCode = () => {
     if (!usesOfficialCLI) { onSelect("claude"); return; }
     manualAccount.current = false;
     manualHandoff.current = false;
-    applyAccount(defaultTerminalAccount(profiles.accounts));
+    applyAccount(defaultTerminalAccount(codeAccounts));
     setConfiguring(true);
     void profiles.load();
   };
@@ -120,9 +123,9 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     document.body,
   );
   if (configuring) {
-    const accounts = profiles.accounts || [];
-    const eligible = eligibleAutoAccounts(profiles.accounts);
-    const autoDisabled = autoSelectionUnavailable(profiles.accounts);
+    const accounts = codeAccounts || [];
+    const eligible = eligibleAutoAccounts(codeAccounts);
+    const autoDisabled = autoSelectionUnavailable(codeAccounts);
     const sources = account === "auto" ? eligible : accounts.filter(a => a.id === account);
     const hasBackup = sources.some(a => a.handoff_group && eligible.some(other =>
       other.id !== a.id && other.handoff_group === a.handoff_group));

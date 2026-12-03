@@ -30,7 +30,9 @@ type desktopEntry struct {
 	BrowserProfile bool   `json:"browser_profile,omitempty"`
 	AccountBound   bool   `json:"account_bound,omitempty"`
 	ProxyNodeID    string `json:"proxy_node_id,omitempty"`
-	BrowserOnly    bool   `json:"browser_only,omitempty"`
+	// ProxyViaID: the 前置 of ProxyNodeID; the pane shows the route.
+	ProxyViaID  string `json:"proxy_via_id,omitempty"`
+	BrowserOnly bool   `json:"browser_only,omitempty"`
 }
 
 func (s *Server) accountDesktopsSupported() bool {

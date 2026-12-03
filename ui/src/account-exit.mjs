@@ -31,20 +31,38 @@ export function viaForExit(sources, exit, via) {
 }
 
 // The backend changed nothing and asks for the user's consent first
-// (accountRouteConfirm in account_network.go).
-const asksToConfirm = (error) => error?.recovery === "account-route-confirm";
+// (accountRouteRecovery in account_network.go): to the restart of the core,
+// to the closing of the account's browser and Desktop (user, 2026-12-03), or
+// both. routeConsent is what the reply sends once the user agreed.
+export function routeConsent(recovery) {
+  switch (recovery) {
+    case "account-route-confirm": return { confirm_apply: true };
+    case "account-route-confirm-close": return { confirm_close: true };
+    case "account-route-confirm-restart-close": return { confirm_apply: true, confirm_close: true };
+    default: return null;
+  }
+}
+
+const asksToConfirm = (error) => Boolean(routeConsent(error?.recovery));
 
 // changeAccountRoute sends a change of an account's route, asks first when
-// the core must restart for it, and waits until the route is in. false: the
-// user said no, and nothing changed.
+// the core must restart for it or the account's windows close, and waits
+// until the route is in. confirm gets the recovery, for what to name. false:
+// the user said no, and nothing changed.
 export async function changeAccountRoute({ send, confirm, waitJob }, input = {}) {
   let reply;
-  try {
-    reply = await send(input);
-  } catch (error) {
-    if (!asksToConfirm(error)) throw error;
-    if (!(await confirm())) return false;
-    reply = await send({ ...input, confirm_apply: true });
+  let agreed = {};
+  for (;;) {
+    try {
+      reply = await send({ ...input, ...agreed });
+      break;
+    } catch (error) {
+      const consent = routeConsent(error?.recovery);
+      // Asked again for what the user already agreed to: not a question.
+      if (!consent || Object.keys(consent).every((key) => agreed[key])) throw error;
+      if (!(await confirm(error.recovery))) return false;
+      agreed = { ...agreed, ...consent };
+    }
   }
   const job = reply?.apply_job ? await waitJob(reply.apply_job) : null;
   if (job?.error) throw Object.assign(new Error(job.error), { failure: job.failure });
@@ -55,13 +73,15 @@ export async function changeAccountRoute({ send, confirm, waitJob }, input = {})
 // route must go in first, that is done before the sign-in, which holds the
 // lock the restart of the core needs. null: the user said no.
 export async function startLoginOnRoute({ start, send, confirm, waitJob }) {
+  let recovery;
   try {
     return await start();
   } catch (error) {
     if (!asksToConfirm(error)) throw error;
+    recovery = error.recovery;
   }
   // Already asked here, not again for the same route.
-  if (!(await confirm())) return null;
+  if (!(await confirm(recovery))) return null;
   await changeAccountRoute({ send, confirm: async () => true, waitJob });
   return start();
 }

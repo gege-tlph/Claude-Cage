@@ -13,7 +13,8 @@ export function desktopLabel(a, masked = false) {
 
 export const desktopTitle = (a, masked = false) => {
   const label = desktopLabel(a, masked);
-  return a.number ? `#${String(a.number).padStart(2, "0")} ${label}` : label;
+  // An account browser not yet signed in has its number only.
+  return a.number ? [`#${String(a.number).padStart(2, "0")}`, label].filter(Boolean).join(" ") : label;
 };
 
 export function addDesktopBeside(panes, account, defaultEntry) {

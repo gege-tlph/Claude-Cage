@@ -2,6 +2,8 @@ import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperat
 import {
   ChevronDown,
   ChevronRight,
+  ExternalLink,
+  Globe2,
   Monitor,
   Columns2,
   Pencil,
@@ -25,6 +27,8 @@ import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
 import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { PopupMenu } from "./popup-menu";
+import { ferryNode, nodeName, viaUsable } from "./account-exit.mjs";
 import {
   addDesktopBeside,
   canDeleteDesktop,
@@ -173,8 +177,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         action === "stop" &&
         !(await confirm({
           title: translate("关闭 {0}？", title(account)),
-          body: translate("请先保存这个 Desktop 中的工作。"),
-          confirm: translate("关闭实例"),
+          body: translate(account.browser_profile ? "请先保存该账号浏览器和 Desktop 中的工作。" : "请先保存这个 Desktop 中的工作。"),
+          confirm: translate(account.browser_profile ? "关闭" : "关闭实例"),
           anchor,
         }))
       )
@@ -188,7 +192,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         setPanes((old) => beside ? addDesktopBeside(old, account, account) : []);
         onShow(); focus(account.id); return true;
       }
-      if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running) {
+      // A unit with the account browser only starts its Desktop on 「Claude
+      // Desktop」 (upstream 3fef1ebc).
+      if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
         onShow(); focus(account.id); return true;
       }
       const showAccount = (old) => {
@@ -199,17 +205,22 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
           : null;
         return addDesktopBeside(old, account, defaultEntry);
       };
-      if (action === "start" && beside && account.running) {
+      if (action === "start" && beside && account.running && !account.browser_only) {
         setPanes(showAccount);
         onShow(); focus(account.id); return true;
       }
-      let job = await api(entry(account.id) + "/" + action, {});
-      while (job.running) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        job = await api("/agent/jobs/" + job.id);
+      // The account browser (upstream 3fef1ebc): browser, browser-ip and
+      // browser-claude open its pane as start does; focus only shows it.
+      const showing = action !== "stop";
+      if (action !== "focus") {
+        let job = await api(entry(account.id) + "/" + action, {});
+        while (job.running) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          job = await api("/agent/jobs/" + job.id);
+        }
+        if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
       }
-      if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
-      if (action === "start") {
+      if (showing) {
         setPanes(showAccount);
         onShow();
       } else {
@@ -218,7 +229,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         if (closingOnly) onHide();
       }
       await refresh();
-      if (action === "start") focus(account.id);
+      if (showing) focus(account.id);
       return true;
     } catch (e) {
       notify(e.message, "error");
@@ -263,7 +274,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     if (lock.current) return false;
     const confirmed = await confirm({
       title: translate("删除 {0}？", title(account)),
-      body: account.running
+      body: account.browser_profile
+        ? translate("删除会清除该账号浏览器和 Desktop 在环境内的资料与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。")
+        : account.running
         ? translate("删除会先关闭此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。")
         : translate("删除会移除此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。"),
       confirm: translate("删除实例"),
@@ -604,6 +617,9 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
 
 function DesktopPane({
   account,
+  heading,
+  headerActions,
+  closeLabel = "关闭实例",
   claudeDesktop = false,
   ready = true,
   visible,
@@ -864,12 +880,13 @@ function DesktopPane({
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <header>
+      <header className={headerActions ? "account-browser-header" : undefined}>
         <strong className="account-desktop-title" title={title(account)}>
-          <DesktopAccountLabel account={account} />
+          {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
+        {headerActions}
         <button disabled={busy} onClick={close}>
-          {tr("关闭实例")}
+          {tr(closeLabel)}
         </button>
       </header>
       <div className="account-desktop-screen" ref={box} />
@@ -907,11 +924,19 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     renderDefault,
     defaultControl,
     onActivePane,
+    proxySources = [],
+    ferryVia = "",
+    authorizeAccount,
+    enrollmentID,
+    enrollmentAccountID,
+    cancelLogin,
   },
   ref,
 ) {
   const tr = useTranslation();
   const [focusedID, setFocusedID] = useState("");
+  // The account browser's 「打开」 menu: { id, anchor }. One open at a time.
+  const [openMenu, setOpenMenu] = useState(null);
   const [closedChooser, setClosedChooser] = useState("");
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
@@ -937,6 +962,62 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     }),
     [activePaneID, defaultControl],
   );
+  // An account browser's pane (upstream 3fef1ebc, version B of the mock-up):
+  // the account's number and its route, 前置 → 出口, as a chip; 打开 ▾ floats
+  // a menu under its button; 授权 Code while the account has no sign-in.
+  const accountBrowserHeader = (a) => {
+    const exit = a.proxy_node_id ? nodeName(proxySources, a.proxy_node_id) : "";
+    const node = a.proxy_node_id && proxySources.flatMap((source) => source.nodes).find((item) => item.id === a.proxy_node_id);
+    const ferry = ferryNode(proxySources, a.proxy_node_id);
+    const viaID = ferry ? "" : a.proxy_via_id || "";
+    const viaOK = !viaID || viaUsable(proxySources, a.proxy_node_id, viaID);
+    const via = ferry ? ferryVia : viaID ? (viaOK ? nodeName(proxySources, viaID) : tr("前置节点不可用")) : "";
+    const route = !a.proxy_node_id ? tr("跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
+    // A route that cannot be used opens nothing on another one.
+    const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
+    const run = Boolean(model.pending) || !ready;
+    const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
+    const fail = (error) => onStatus?.(error.message, "error");
+    const items = [
+      ["browser", tr("浏览器窗口"), Globe2],
+      ["browser-ip", tr("查询出口 IP"), ExternalLink],
+      ["browser-claude", "claude.ai", ExternalLink],
+      ...(a.browser_only ? [["start", "Claude Desktop", Monitor]] : []),
+    ];
+    const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ");
+    // 「打开」 alone is a switch's 「Turn on」 in English; this one opens pages.
+    const openLabel = tr("打开 {0}", "").trim();
+    return {
+      closeLabel: "关闭",
+      heading: <span className="account-browser-heading">
+        <Globe2 size={18} strokeWidth={1.75} aria-hidden="true" />
+        <span className="account-desktop-label">{name}</span>
+        <span className={`account-browser-route${blocked ? " blocked" : ""}`} title={tr("账号出口")}>
+          <Globe2 size={12} aria-hidden="true" />{route}
+        </span>
+      </span>,
+      headerActions: <span className="account-browser-actions">
+        <button type="button" aria-haspopup="menu" aria-expanded={openMenu?.id === a.id} disabled={run}
+          onClick={(event) => {
+            const anchor = event.currentTarget;
+            setOpenMenu((current) => current?.id === a.id ? null : { id: a.id, anchor });
+          }}>
+          {openLabel}<ChevronDown size={13} aria-hidden="true" />
+        </button>
+        {openMenu?.id === a.id && <PopupMenu anchor={openMenu.anchor} label={openLabel} onClose={() => setOpenMenu(null)} className="account-browser-menu">
+          {items.map(([action, label, Icon]) => <button key={action} type="button" role="menuitem" className="popup-menu-item"
+            disabled={run || action !== "browser" && blocked || action === "start" && Boolean(enrollmentID)}
+            onClick={() => { setOpenMenu(null); void model.act(a, action); }}>
+            <Icon size={14} aria-hidden="true" /><span>{label}</span>
+          </button>)}
+        </PopupMenu>}
+        {!a.account_bound && (enrolling
+          ? <button type="button" disabled={run} onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
+          : <button type="button" disabled={run || blocked || Boolean(enrollmentID)}
+            onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch(fail)}>{tr("授权 Code")}</button>)}
+      </span>,
+    };
+  };
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -982,7 +1063,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         <DesktopPane
           key={a.id}
           account={a}
-          claudeDesktop
+          {...(a.browser_profile ? accountBrowserHeader(a) : {})}
+          claudeDesktop={!a.browser_only}
           ready={ready}
           visible={visible}
           windowVisible={windowVisible}

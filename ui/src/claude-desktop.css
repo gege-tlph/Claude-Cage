@@ -111,3 +111,15 @@
 
 /* A failure of opening or installing, in three lines (failure-card.jsx). */
 .desktop-failure { padding: 0 16px; }
+
+/* The account browser's pane (upstream 3fef1ebc, version B of the mock-up):
+   title, the route as a chip, then 打开 ▾, 授权 Code; 关闭 stays last. */
+.account-desktop-pane > .account-browser-header {gap:8px 10px;}
+.account-browser-heading {display:flex;align-items:center;gap:10px;min-width:0;}
+.account-browser-heading > svg {flex:none;}
+.account-browser-route {display:inline-flex;align-items:center;gap:5px;min-width:0;min-height:22px;padding:1px 9px;border:1px solid var(--line-subtle, var(--line));border-radius:999px;background:var(--chrome);color:var(--muted);font-size:0.7857rem;font-weight:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.account-browser-route > svg {flex:none;}
+.account-browser-route.blocked {color:var(--danger);border-color:color-mix(in srgb, var(--danger) 40%, var(--line));}
+.account-browser-actions {display:flex;align-items:center;gap:6px;margin-inline-start:auto;}
+.account-browser-actions > button {display:inline-flex;align-items:center;gap:4px;flex:none;}
+.account-desktop-pane > .account-browser-header > .account-desktop-title {flex:0 1 auto;}

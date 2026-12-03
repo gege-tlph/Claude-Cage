@@ -760,6 +760,10 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			switch a.Status {
 			case "ready":
 				a.CodeUnlinked = false
+				if a.Label == "" {
+					// Named like any other signed-in account.
+					a.Label = a.Email
+				}
 				list.undismissDefault(reading.subject())
 				if finished && draft {
 					// Like a sign-in from 开始授权, the login the user just

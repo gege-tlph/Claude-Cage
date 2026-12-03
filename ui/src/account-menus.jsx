@@ -40,7 +40,9 @@ export function SchedulingMenu({ anchor, onClose, scheduling, accounts, busy, on
 }
 
 // via is null while 「需要前置」 is off, "" while it is on with no node chosen.
-export function AddAccountMenu({ anchor, onClose, proxySources, ferryVia, node, onNode, via, onVia, disabled, onStart }) {
+// onBrowser: the new account opens its own browser first (upstream 3fef1ebc,
+// version A of the mock-up: a second button in the footer).
+export function AddAccountMenu({ anchor, onClose, proxySources, ferryVia, node, onNode, via, onVia, disabled, onStart, onBrowser }) {
   const tr = useTranslation();
   const available = !node || proxySources.some((source) => source.nodes.some((n) => n.id === node && !n.blocked_reason));
   const ferry = ferryNode(proxySources, node);
@@ -75,6 +77,7 @@ export function AddAccountMenu({ anchor, onClose, proxySources, ferryVia, node, 
       </div>}
     </>}
     <div className="popup-menu-footer">
+      {onBrowser && <button type="button" role="menuitem" disabled={disabled || !ready} onClick={onBrowser}>{tr("账号浏览器")}</button>}
       <button type="button" role="menuitem" className="primary" disabled={disabled || !ready} onClick={onStart}>{tr("开始授权")}</button>
     </div>
   </PopupMenu>;

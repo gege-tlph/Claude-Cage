@@ -93,6 +93,8 @@
   border-top: 1px solid var(--line-subtle, var(--line));
 }
 .popup-menu-footer button { flex: 1; min-height: 32px; padding-block: 5px; font-size: 0.8571rem; }
+/* Two buttons (添加账号: 账号浏览器, 开始授权). */
+.popup-menu-footer:has(> button + button) { gap: 6px; }
 /* A checkbox row inside a popup (新建终端 → Claude 终端). */
 .popup-menu-check {
   display: flex;

@@ -113,7 +113,7 @@ func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 	var entry desktopEntry
 	if a := list.desktopOwner(id); a != nil {
 		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "",
-			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID}
+			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID, ProxyViaID: a.ProxyViaID}
 	} else {
 		label := "待登录 Desktop"
 		if id == "default" {
@@ -464,6 +464,10 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		other := list.bySubject(subject)
 		if owner.Email == "" && other == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
+			if owner.Label == "" {
+				// Named like any other signed-in account.
+				owner.Label = owner.Email
+			}
 			owner.DesktopStatus, owner.DesktopConflict, owner.CodeUnlinked = "ready", "", true
 			list.undismissDefault(subject)
 			return true, id, false

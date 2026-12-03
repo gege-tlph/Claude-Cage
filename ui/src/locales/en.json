@@ -6968,5 +6968,18 @@
   "授权 Code 失败，原因是这个登录身份的账号使用账号浏览器。解决建议：在该账号卡片点「授权 Code」。": "Couldn't authorize Code: the account with this identity uses an account browser. Suggestion: click \"Authorize Code\" on that account's card.",
   "撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。": "Couldn't cancel adding the account: its browser or Desktop is still running. Suggestion: close the account browser and try again.",
   "账号浏览器已绑定 Claude 账号": "Account browser linked to a Claude account",
-  "账号浏览器配置无效，请从备份恢复": "Account browser settings are invalid. Restore from a backup"
+  "账号浏览器配置无效，请从备份恢复": "Account browser settings are invalid. Restore from a backup",
+  "该账号的浏览器和 Desktop 会关闭。": "This account's browser and Desktop close.",
+  "代理核心会重启，所有连接会断开。该账号的浏览器和 Desktop 会关闭。": "The proxy core restarts, and all connections drop. This account's browser and Desktop close.",
+  "绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中换回原账号后重新授权。": "Couldn't bind the Desktop sign-in: the signed-in identity already belongs to \"{0}\". Suggestion: switch back to the original account in the account browser, then authorize again.",
+  "绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中登录另一个账号后重新授权。": "Couldn't bind the Desktop sign-in: the signed-in identity already belongs to \"{0}\". Suggestion: sign in to another account in the account browser, then authorize again.",
+  "绑定 Desktop 登录失败，原因是登录身份不是此账号的。解决建议：在账号浏览器中换回原账号后重新授权。": "Couldn't bind the Desktop sign-in: the signed-in identity isn't this account's. Suggestion: switch back to the original account in the account browser, then authorize again.",
+  "绑定 Desktop 登录失败，原因是登录身份已属于另一张账号卡片。解决建议：在账号浏览器中登录另一个账号后重新授权。": "Couldn't bind the Desktop sign-in: the signed-in identity already belongs to another account card. Suggestion: sign in to another account in the account browser, then authorize again.",
+  "Desktop 登录身份不符": "Desktop signed in as another account",
+  "浏览器运行中": "Browser running",
+  "账号浏览器": "Account browser",
+  "请先保存该账号浏览器和 Desktop 中的工作。": "Save your work in this account's browser and Desktop first.",
+  "删除会清除该账号浏览器和 Desktop 在环境内的资料与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。": "Deleting clears this account browser's and Desktop's data and sign-ins in the environment. Claude accounts and Claude Code session history aren't deleted.",
+  "浏览器窗口": "Browser window",
+  "查询出口 IP": "Check exit IP"
 }

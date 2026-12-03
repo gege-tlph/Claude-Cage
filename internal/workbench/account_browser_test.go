@@ -197,6 +197,29 @@ func TestAccountRouteClosesTheAccountBrowserFirst(t *testing.T) {
 	}
 }
 
+// A browser added without a name takes its identity's, like any other
+// sign-in; a conflict names the card the identity belongs to.
+func TestAccountBrowserDraftIsNamedWhenItSignsIn(t *testing.T) {
+	id, otherID := strings.Repeat("a", 24), strings.Repeat("c", 24)
+	list := claudeAccountList{Accounts: []claudeAccount{
+		{ID: id, Source: "managed", BrowserProfile: true, DesktopInstanceID: id},
+		{ID: otherID, Source: "managed", Label: "工作", Email: "other@example.org", Organization: "example"},
+	}}
+	if changed, _, _ := list.bindDesktop(id, claudeGuestSnapshot{LoggedIn: true, Email: "Other@example.org", Organization: "example"}); !changed ||
+		list.Accounts[0].Label != "" || list.Accounts[0].DesktopConflict != otherID {
+		t.Fatalf("another card's identity: %+v", list.Accounts[0])
+	}
+	if changed, _, _ := list.bindDesktop(id, claudeGuestSnapshot{LoggedIn: true, Email: "new@example.org", Organization: "example"}); !changed ||
+		list.Accounts[0].Label != "new@example.org" || list.Accounts[0].DesktopConflict != "" || list.Accounts[0].DesktopStatus != "ready" {
+		t.Fatalf("not named by its identity: %+v", list.Accounts[0])
+	}
+	// A name the user gave stays.
+	list.Accounts[0] = claudeAccount{ID: id, Source: "managed", Label: "备用", BrowserProfile: true, DesktopInstanceID: id}
+	if list.bindDesktop(id, claudeGuestSnapshot{LoggedIn: true, Email: "new@example.org", Organization: "example"}); list.Accounts[0].Label != "备用" {
+		t.Fatalf("renamed: %+v", list.Accounts[0])
+	}
+}
+
 // An account without its own browser keeps the earlier rule: its Desktop is
 // closed by hand first.
 func TestAccountRouteRefusesAnOpenDesktop(t *testing.T) {

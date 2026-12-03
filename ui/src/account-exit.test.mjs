@@ -59,6 +59,47 @@ test("a route that restarts the core is sent again only after the user agreed, t
   await assert.rejects(changeAccountRoute({ send: async () => { throw new Error("请先关闭该账号的终端"); }, confirm: async () => assert.fail("asked") }, {}), /请先关闭/);
 });
 
+// An account whose browser runs (user, 2026-12-03): the one question names
+// the closing windows, and the reply agrees to what it named, nothing more.
+test("a route that closes the account's windows is agreed to as asked", async () => {
+  for (const [recovery, consent] of [
+    ["account-route-confirm-close", { confirm_close: true }],
+    ["account-route-confirm-restart-close", { confirm_apply: true, confirm_close: true }],
+  ]) {
+    const sent = [];
+    const asked = [];
+    const ok = await changeAccountRoute({
+      send: async (input) => { sent.push(input); if (!input.confirm_close) throw Object.assign(new Error("confirm"), { recovery }); return {}; },
+      confirm: async (what) => { asked.push(what); return true; },
+      waitJob: async () => assert.fail("waited"),
+    }, { id: "a" });
+    assert.equal(ok, true);
+    assert.deepEqual(asked, [recovery]);
+    assert.deepEqual(sent, [{ id: "a" }, { id: "a", ...consent }]);
+  }
+  // The windows opened after the user agreed to the restart only: asked again.
+  const asked = [];
+  const sent = [];
+  await changeAccountRoute({
+    send: async (input) => {
+      sent.push(input);
+      if (!input.confirm_apply) throw asks();
+      if (!input.confirm_close) throw Object.assign(new Error("confirm"), { recovery: "account-route-confirm-restart-close" });
+      return {};
+    },
+    confirm: async (what) => { asked.push(what); return true; },
+    waitJob: async () => ({}),
+  }, { id: "a" });
+  assert.deepEqual(asked, ["account-route-confirm", "account-route-confirm-restart-close"]);
+  assert.deepEqual(sent.at(-1), { id: "a", confirm_apply: true, confirm_close: true });
+  // The same question after the user agreed is a failure, not a loop.
+  await assert.rejects(changeAccountRoute({
+    send: async () => { throw asks(); },
+    confirm: async () => true,
+    waitJob: async () => ({}),
+  }, {}), /confirm/);
+});
+
 test("a sign-in waits for its route to be applied, and starts only once the user agreed", async () => {
   const steps = [];
   let applied = false;
