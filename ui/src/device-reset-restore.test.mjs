@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { batchRestoreNotice } from "./device-reset-restore.mjs";
+import { archiveContents, batchRestoreNotice } from "./device-reset-restore.mjs";
 import { setMessages } from "./message-catalog.mjs";
 
 test("a restore that swapped says where the newer data went", () => {
@@ -36,4 +36,14 @@ test("the restore notices have English", (t) => {
     "Some data was not restored: ~/.claude (shared history still in use), ~/.claude.json (new data was written there again). Next: Close Claude terminals and Desktop, then restore this batch again.");
   assert.equal(batchRestoreNotice({ status: "ok", replaced_batch_id: "b".repeat(32) }),
     "Restored. The data that was in those places is kept as a batch of pre-restore data.");
+});
+
+test("an archive's delete names what it holds", (t) => {
+  assert.equal(archiveContents({ has_instance: true, has_base_version: true, has_base_built_by: true, has_guest_profile: true }), "虚拟机磁盘、模板标记、设备配置");
+  assert.equal(archiveContents({ has_guest_profile: true, container_archive_id: "3a3a3a3a3a3a3a3a" }), "设备配置、容器");
+  assert.equal(archiveContents({ has_base_template: true }), "基础模板");
+  assert.equal(archiveContents({ state: "incomplete" }), "");
+  t.after(() => setMessages({}));
+  setMessages(JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8")));
+  assert.equal(archiveContents({ has_instance: true, has_guest_profile: true, container_archive_id: "3a3a3a3a3a3a3a3a" }), "VM disk, Device profile, Container");
 });

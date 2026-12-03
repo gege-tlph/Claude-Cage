@@ -77,6 +77,12 @@ exit 0
 	if _, err := r.ArchiveCurrent(t.Context(), "invalid!id"); err == nil {
 		t.Fatal("accepted invalid archive ID")
 	}
+	if found, err := r.HasArchive(t.Context(), "deadbeef1234"); err != nil || !found {
+		t.Fatalf("HasArchive = %v, %v; want the archived container", found, err)
+	}
+	if _, err := r.HasArchive(t.Context(), "invalid!id"); err == nil {
+		t.Fatal("HasArchive accepted invalid archive ID")
+	}
 	if runtime.GOOS != "linux" {
 		if _, err := r.archiveContainerName("deadbeef1234"); err != nil {
 			t.Fatalf("archiveContainerName: %v", err)

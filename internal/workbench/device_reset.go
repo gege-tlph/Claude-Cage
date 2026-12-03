@@ -205,6 +205,29 @@ type deviceResetHooks struct {
 	currentLima    func(context.Context, string) (vm.IdentityInfo, error)
 	rotateLima     func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error)
 	archiveDirSize func(string) int64
+	// archivedContainers stands in for the container engine in tests.
+	archivedContainers func() (archivedContainers, error)
+}
+
+// archivedContainers: what archive recovery and deletion ask the container
+// engine about the containers device-reset archives hold.
+type archivedContainers interface {
+	HasArchive(context.Context, string) (bool, error)
+	DeleteArchive(context.Context, string) error
+}
+
+func (s *Server) loadArchivedContainers() (archivedContainers, error) {
+	if s.deviceReset.archivedContainers != nil {
+		return s.deviceReset.archivedContainers()
+	}
+	return containerenv.Load(s.profile)
+}
+
+// mayHoldArchivedContainer: an archive whose old container, if a container
+// rebuild archived one, is under the archive's own ID. One without a manifest
+// does not say its runtime; this profile's runtime does.
+func (s *Server) mayHoldArchivedContainer(manifest *deviceResetArchive) bool {
+	return manifest.RuntimeKind == "container" || manifest.RuntimeKind == "" && containerenv.Configured(s.profile)
 }
 
 func defaultDeviceResetTargets() []deviceResetTarget {
@@ -562,11 +585,41 @@ func (s *Server) rebuildArchiveKept(dir string, manifest *deviceResetArchive, ha
 // becomes ready; other content becomes incomplete, listed and deletable but
 // never restored. A folder without a manifest but with content is recorded
 // as incomplete; an empty leftover is removed.
+//
+// A container rebuild names its archived container in the manifest only
+// after the rename, and a stop in between leaves the old container under the
+// archive's own ID without the name (审查 N3): the engine is asked, and a
+// container found there is the archive's.
 func (s *Server) recoverDeviceResetArchives() {
 	root := s.deviceResetArchivesRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
+	}
+	var engine archivedContainers
+	var engineErr error
+	engineLoaded := false
+	// findContainer: checked is false when the engine could not answer. One
+	// that timed out is not asked again: startup waits for these.
+	findContainer := func(id string) (found, checked bool) {
+		if !engineLoaded {
+			engine, engineErr = s.loadArchivedContainers()
+			engineLoaded = true
+		}
+		err := engineErr
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			found, err = engine.HasArchive(ctx, id)
+			if err != nil && ctx.Err() != nil {
+				engineErr = err
+			}
+			cancel()
+		}
+		if err != nil {
+			diagnostics.Log("warn", "device-reset", fmt.Sprintf("staging archive %s: archived container not checked: %v", id, err))
+			return false, false
+		}
+		return found, true
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
@@ -589,6 +642,18 @@ func (s *Server) recoverDeviceResetArchives() {
 		default:
 			continue
 		}
+		unchecked := false
+		if manifest.ContainerArchiveID == "" && s.mayHoldArchivedContainer(&manifest) {
+			found, checked := findContainer(manifest.ID)
+			unchecked = !checked
+			if found {
+				manifest.RuntimeKind = "container"
+				manifest.ContainerArchiveID = manifest.ID
+				// The rebuild moves the profile before the container: one
+				// here is the old environment's.
+				manifest.HasGuestProfile = pathExists(filepath.Join(dir, "guest-profile.json"))
+			}
+		}
 		claimed := manifest.ContainerArchiveID != ""
 		exact := true
 		holds := manifest.ContainerArchiveID != ""
@@ -599,18 +664,20 @@ func (s *Server) recoverDeviceResetArchives() {
 			holds = holds || present
 			*piece.has = present
 		}
-		if !holds {
+		// A folder the engine could not be asked about is kept even when
+		// empty: its old container may still be there, and a delete removes
+		// it too.
+		if !holds && !unchecked {
 			if others, _ := os.ReadDir(dir); len(others) <= 1 {
 				_ = os.Remove(manifestPath)
 				_ = os.Remove(dir)
 				continue
 			}
 		}
-		// A container rebuild names its container archive in the manifest
-		// right after archiving it: without the name, stopped around that
-		// step, the old container may be in an archive this one cannot
-		// restore.
-		if manifest.RuntimeKind == "container" && manifest.ContainerArchiveID == "" {
+		// A container archive without its container (none under its ID, or
+		// the engine did not answer) is not restored: where the old
+		// container is cannot be told from here (审查 A1).
+		if manifest.RuntimeKind == "container" && manifest.ContainerArchiveID == "" || unchecked {
 			exact = false
 		}
 		manifest.State = archiveIncomplete
@@ -1786,16 +1853,23 @@ func (s *Server) deviceResetDeleteArchiveHandler(w http.ResponseWriter, r *http.
 		http.Error(w, "旧环境归档状态无效", http.StatusConflict)
 		return
 	}
+	// An archive that is not ready and names no container may still have
+	// the old container under its own ID (审查 N3): it goes too, and an
+	// engine that cannot answer stops the delete.
+	containerID := manifest.ContainerArchiveID
+	if containerID == "" && manifest.State != archiveReady && s.mayHoldArchivedContainer(&manifest) {
+		containerID = manifest.ID
+	}
 	var removeContainer func() error
-	if manifest.RuntimeKind == "container" && manifest.ContainerArchiveID != "" {
+	if containerID != "" && (manifest.RuntimeKind == "container" || manifest.RuntimeKind == "") {
 		removeContainer = func() error {
-			env, err := containerenv.Load(s.profile)
+			env, err := s.loadArchivedContainers()
 			if err != nil {
 				return err
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()
-			return env.DeleteArchive(ctx, manifest.ContainerArchiveID)
+			return env.DeleteArchive(ctx, containerID)
 		}
 	}
 	if err := removeDeviceArchive(archiveDir, manifest, removeContainer); err != nil {

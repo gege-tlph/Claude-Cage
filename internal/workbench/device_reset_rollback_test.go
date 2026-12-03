@@ -360,3 +360,137 @@ func TestStartupRecoversStagingArchives(t *testing.T) {
 		t.Fatal("deleted incomplete archive still listed")
 	}
 }
+
+type fakeArchivedContainers struct {
+	present map[string]bool
+	err     error
+	deleted []string
+}
+
+func (f *fakeArchivedContainers) HasArchive(_ context.Context, id string) (bool, error) {
+	return f.present[id], f.err
+}
+
+func (f *fakeArchivedContainers) DeleteArchive(_ context.Context, id string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.deleted = append(f.deleted, id)
+	delete(f.present, id)
+	return nil
+}
+
+func containerProfileForTest(t *testing.T, s *Server, engine *fakeArchivedContainers) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(s.profile, "container.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.deviceReset.archivedContainers = func() (archivedContainers, error) { return engine, nil }
+}
+
+// A container rebuild stopped between archiving the old container and
+// writing its name leaves the container under the archive's ID: recovery
+// finds it there, and a delete removes it (审查 N3).
+func TestStartupRecoversArchivedContainerByID(t *testing.T) {
+	s := testServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{
+		"3a3a3a3a3a3a3a3a": true, "4b4b4b4b4b4b4b4b": true, "5c5c5c5c5c5c5c5c": true, "7e7e7e7e7e7e7e7e": true,
+	}}
+	containerProfileForTest(t, s, engine)
+	writeStagingArchive(t, s, deviceResetArchive{ID: "3a3a3a3a3a3a3a3a"}, "guest-profile.json")
+	containerOnly := writeStagingArchive(t, s, deviceResetArchive{ID: "4b4b4b4b4b4b4b4b"})
+	writeStagingArchive(t, s, deviceResetArchive{ID: "5c5c5c5c5c5c5c5c", State: archiveStaging, RuntimeKind: "container"}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "6d6d6d6d6d6d6d6d", State: archiveStaging, RuntimeKind: "container",
+		HasGuestProfile: true}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "7e7e7e7e7e7e7e7e"}, "lima-instance")
+	emptyFolder := writeStagingArchive(t, s, deviceResetArchive{ID: "8f8f8f8f8f8f8f8f"})
+
+	s.recoverDeviceResetArchives()
+
+	states := map[string]deviceResetArchive{}
+	for _, archive := range s.listDeviceResetArchives() {
+		states[archive.ID] = archive
+	}
+	for id, want := range map[string]string{
+		"3a3a3a3a3a3a3a3a": archiveReady,      // container and profile, no manifest yet
+		"4b4b4b4b4b4b4b4b": archiveReady,      // container alone
+		"5c5c5c5c5c5c5c5c": archiveReady,      // staging manifest without the name
+		"6d6d6d6d6d6d6d6d": archiveIncomplete, // no container under its ID: A1
+		"7e7e7e7e7e7e7e7e": archiveIncomplete, // a VM piece in a container archive
+	} {
+		got := states[id]
+		if got.State != want {
+			t.Errorf("archive %s: %+v, want %s", id, got, want)
+		}
+		if engine.present[id] && (got.ContainerArchiveID != id || got.RuntimeKind != "container") {
+			t.Errorf("archive %s does not name its container: %+v", id, got)
+		}
+	}
+	if a := states["3a3a3a3a3a3a3a3a"]; !a.HasGuestProfile {
+		t.Errorf("profile of a recovered container archive not recorded: %+v", a)
+	}
+	if a := states["4b4b4b4b4b4b4b4b"]; a.HasGuestProfile {
+		t.Errorf("container-only archive claims a profile: %+v", a)
+	}
+	if _, err := os.Stat(containerOnly); err != nil {
+		t.Errorf("container-only archive folder removed: %v", err)
+	}
+	if _, err := os.Stat(emptyFolder); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("empty leftover without a container not removed: %v", err)
+	}
+
+	for _, id := range []string{"7e7e7e7e7e7e7e7e", "6d6d6d6d6d6d6d6d"} {
+		w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", []byte(`{"kind":"archive","id":"`+id+`"}`))
+		if w.Code != 200 {
+			t.Fatalf("delete %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	if strings.Join(engine.deleted, ",") != "7e7e7e7e7e7e7e7e,6d6d6d6d6d6d6d6d" {
+		t.Errorf("containers deleted: %v", engine.deleted)
+	}
+	// A ready archive without a container name keeps its container alone.
+	engine.deleted = nil
+	writeStagingArchive(t, s, deviceResetArchive{ID: "9090909090909090", State: archiveReady, RuntimeKind: "container", HasGuestProfile: true}, "guest-profile.json")
+	if w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", []byte(`{"kind":"archive","id":"9090909090909090"}`)); w.Code != 200 || len(engine.deleted) != 0 {
+		t.Errorf("delete profile-only archive: %d %s, containers deleted %v", w.Code, w.Body.String(), engine.deleted)
+	}
+}
+
+// An engine that cannot answer leaves the archive incomplete and kept, and
+// stops its delete until it answers.
+func TestStartupKeepsArchiveWhenEngineDoesNotAnswer(t *testing.T) {
+	s := testServer(t)
+	engine := &fakeArchivedContainers{err: errors.New("engine down")}
+	containerProfileForTest(t, s, engine)
+	empty := writeStagingArchive(t, s, deviceResetArchive{ID: "a0a0a0a0a0a0a0a0"})
+	writeStagingArchive(t, s, deviceResetArchive{ID: "b1b1b1b1b1b1b1b1"}, "guest-profile.json")
+
+	s.recoverDeviceResetArchives()
+
+	states := map[string]deviceResetArchive{}
+	for _, archive := range s.listDeviceResetArchives() {
+		states[archive.ID] = archive
+	}
+	for _, id := range []string{"a0a0a0a0a0a0a0a0", "b1b1b1b1b1b1b1b1"} {
+		if states[id].State != archiveIncomplete {
+			t.Errorf("archive %s: %+v, want incomplete", id, states[id])
+		}
+	}
+	if _, err := os.Stat(empty); err != nil {
+		t.Errorf("unchecked empty archive removed: %v", err)
+	}
+	body := []byte(`{"kind":"archive","id":"a0a0a0a0a0a0a0a0"}`)
+	if w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", body); w.Code == 200 {
+		t.Fatal("deleted while the engine could not remove the container")
+	}
+	if _, err := os.Stat(empty); err != nil {
+		t.Errorf("archive folder gone after a failed container delete: %v", err)
+	}
+	engine.err = nil
+	if w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", body); w.Code != 200 {
+		t.Fatalf("delete after the engine answers: %d %s", w.Code, w.Body.String())
+	}
+	if len(engine.deleted) != 1 || engine.deleted[0] != "a0a0a0a0a0a0a0a0" {
+		t.Errorf("containers deleted: %v", engine.deleted)
+	}
+}
