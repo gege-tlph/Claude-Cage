@@ -535,11 +535,33 @@ func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
 			if calls == 1 {
 				return errors.New("恢复默认 Desktop 失败，原因是没能归档环境里的旧应用资料。解决建议：重启环境后重试。")
 			}
+			// The account list stays open while the guest script runs, and
+			// what changes meanwhile is kept (review S3).
+			if calls == 2 {
+				if !s.claudeAccounts.mu.TryLock() {
+					t.Error("the account list was locked during the guest script")
+					return nil
+				}
+				during, err := s.loadClaudeAccounts()
+				if err == nil {
+					during.Accounts[0].Label = "renamed"
+					err = s.saveClaudeAccounts(during)
+				}
+				s.claudeAccounts.mu.Unlock()
+				if err != nil {
+					t.Error(err)
+				}
+			}
 			return nil
 		}
 		call := func() int { return configImportRequest(s, "POST", endpoint, `{"confirm":true}`, true).Code }
 		if w := configImportRequest(s, "POST", endpoint, `{"confirm":true}`, false); w.Code != http.StatusForbidden || !strings.HasPrefix(w.Body.String(), "恢复默认 Desktop 失败，原因是") {
 			t.Fatalf("restore must require the host window: %d %s", w.Code, w.Body.String())
+		}
+		// cage agent carries the window's cookie; it does not restore (review
+		// S2).
+		if w := windowRequest(s, "POST", endpoint, `{"confirm":true}`, jobInitiatorAgent); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Cage lite 窗口") || calls != 0 {
+			t.Fatalf("cage agent restored the default: %d %s", w.Code, w.Body.String())
 		}
 		if configImportRequest(s, "POST", endpoint, `{}`, true).Code != http.StatusBadRequest || calls != 0 {
 			t.Fatal("restore must require explicit confirmation")
@@ -560,6 +582,9 @@ func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
 		if err != nil || restored.desktopOwner(id) == nil || restored.desktopOwner("default") != nil || restored.RestoredDefault == nil {
 			t.Fatal("restore changed independent account ownership", err)
 		}
+		if restored.Accounts[0].Label != "renamed" {
+			t.Fatal("a change made during the guest script was lost")
+		}
 		login := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.org", Organization: "work"}
 		changed, destination, restart := restored.bindDesktop("default", login)
 		if !changed || destination != "default" || !restart || restored.RestoredDefault.AccountID != id || restored.desktopOwner(id) == nil {
@@ -575,6 +600,30 @@ func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
 		scope, err := s.defaultDesktopScope(context.Background())
 		if err != nil || !strings.Contains(scope, id+" shared "+id) || !strings.Contains(scope, "desktop-session.service.d") {
 			t.Fatal("restored display did not retain the account Code profile", scope, err)
+		}
+		// Its 手动网络 is checked before the drop-in is written; missing, the
+		// script stops instead of falling back to the shared network (review
+		// S1).
+		manual, _ := s.loadClaudeAccounts()
+		manual.Accounts[0].DesktopDedicatedNetwork = true
+		if err := s.saveClaudeAccounts(manual); err != nil {
+			t.Fatal(err)
+		}
+		scope, err = s.defaultDesktopScope(context.Background())
+		check := "test -e /run/netns/desktop-" + id + " && test -s /etc/netns/desktop-" + id + "/resolv.conf || { echo '" + manualNetworkMissing + "'; exit 1; }\n"
+		if err != nil || !strings.HasPrefix(scope, check) || !strings.Contains(scope, id+" dedicated "+id) {
+			t.Fatal("the 手动网络 was not checked first", scope, err)
+		}
+		manual.Accounts[0].DesktopInstanceID = ""
+		if err := s.saveClaudeAccounts(manual); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.defaultDesktopScope(context.Background()); !errors.Is(err, errManualNetworkMissing) {
+			t.Fatal("a 手动网络 without its instance opened on the shared network", err)
+		}
+		manual.Accounts[0].DesktopDedicatedNetwork, manual.Accounts[0].DesktopInstanceID = false, id
+		if err := s.saveClaudeAccounts(manual); err != nil {
+			t.Fatal(err)
 		}
 		if call() != http.StatusOK || calls != 2 {
 			t.Fatal("retry repeated guest archive")

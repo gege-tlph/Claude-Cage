@@ -210,8 +210,10 @@ func (list *claudeAccountList) createDesktop(account string) (desktopEntry, erro
 // app data in the environment is archived, not deleted. An account's own
 // Desktop stays as it is.
 func (s *Server) restoreDefaultDesktop(w http.ResponseWriter, r *http.Request) {
-	if !s.hasTrustedView(r) {
-		http.Error(w, "恢复默认 Desktop 失败，原因是请求不是来自本机的 Cage 窗口。解决建议：在电脑上的 Cage 窗口里恢复。", http.StatusForbidden)
+	// Only the window on this computer: the cage agent channel carries the
+	// same trusted cookie (review S2, 2026-12-03).
+	if !s.approvalFromWindow(r) {
+		http.Error(w, "恢复默认 Desktop 失败，原因是请求不是来自本机的 Cage lite 窗口。解决建议：在电脑上的 Cage lite 窗口里恢复。", http.StatusForbidden)
 		return
 	}
 	var input struct {
@@ -239,27 +241,39 @@ func (s *Server) restoreDefaultDesktop(w http.ResponseWriter, r *http.Request) {
 	defer s.op.Unlock()
 	m := &s.claudeAccounts
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	list, err := s.loadClaudeAccounts()
+	m.mu.Unlock()
 	if err != nil {
 		requestError(w, err)
 		return
 	}
 	// Already back: a repeated request archives nothing again.
-	if !list.hasDefaultDesktop() {
-		if err := s.changeAccountDesktop(s.operationContext(), "default", claudeAccount{}, "restore-default"); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
+	if list.hasDefaultDesktop() {
+		jsonReply(w, list.desktopEntry("default"))
+		return
+	}
+	// The guest script may take up to 100 seconds. The account list stays
+	// readable meanwhile, as in deleteAccountDesktop (review S3); s.op keeps
+	// every other Desktop operation out.
+	if err := s.changeAccountDesktop(s.operationContext(), "default", claudeAccount{}, "restore-default"); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	// Read again: what changed while the script ran is kept.
+	m.mu.Lock()
+	list, err = s.loadClaudeAccounts()
+	if err == nil && !list.hasDefaultDesktop() {
 		list.DefaultDesktopRemoved = false
 		list.RestoredDefault = &restoredDefaultDesktop{}
 		delete(list.DesktopRedirects, "default")
-		if err := s.saveClaudeAccounts(list); err != nil {
-			requestError(w, err)
-			return
-		}
-		s.desktopStatus.invalidate()
+		err = s.saveClaudeAccounts(list)
 	}
+	m.mu.Unlock()
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	s.desktopStatus.invalidate()
 	jsonReply(w, list.desktopEntry("default"))
 }
 
@@ -715,6 +729,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		return "sudo rm -f -- " + override + " " + marker + "\n", nil
 	}
 	mode := "shared"
+	check := ""
 	config := "[Service]\nBindReadOnlyPaths=" + marker + ":/run/desktop-session/account-scope\n"
 	if account.ProxyNodeID != "" {
 		if err := s.ensureAccountNetwork(ctx, account.ID, account.ProxyNodeID, account.ProxyViaID); err != nil {
@@ -728,10 +743,14 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		// own Desktop (upstream 4f1aeefd); linux-account-desktop.sh names it.
 		mode = "dedicated"
 		ns := "desktop-" + account.DesktopInstanceID
+		// The administrator made this namespace, not Cage lite. Missing, the
+		// Desktop does not open; it never falls back to the shared network
+		// (review S1, as linux-account-desktop.sh checks it).
+		check = "test -e /run/netns/" + ns + " && test -s /etc/netns/" + ns + "/resolv.conf || { echo '" + manualNetworkMissing + "'; exit 1; }\n"
 		config += "NetworkNamespacePath=/run/netns/" + ns + "\nBindReadOnlyPaths=/etc/netns/" + ns + "/resolv.conf:/etc/resolv.conf\nInaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket\n"
 	} else if account.DesktopDedicatedNetwork && list.RestoredDefault != nil {
-		return "", errors.New("此账号的专属网络尚未就绪")
+		return "", errManualNetworkMissing
 	}
 	subject := claudeIdentityHash(account.Email, account.Organization)
-	return "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
+	return check + "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
 }

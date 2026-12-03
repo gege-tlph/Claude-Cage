@@ -19,6 +19,7 @@ func TestDesktopStartFailureReadsTheScript(t *testing.T) {
 	}{
 		{"Claude Desktop 未能启动或密钥环未能解锁；已有登录数据保持不变。", "", "原因是 Claude Desktop 启动后退出，登录状态没有解锁（登录数据未改动）", "error", []string{"open-desktop", "diagnostics"}},
 		{"图形会话未能启动。", "", "原因是环境的桌面会话没有启动", "error", []string{"restart", "diagnostics"}},
+		{"手动网络尚未就绪", "", "原因是此账号的手动网络不存在", "error", nil},
 		{"等待凭据解锁通道超时。", "", "原因是 15 秒内没有等到登录解锁", "error", []string{"open-desktop", "diagnostics"}},
 		{"Claude Desktop 启动超时。", "", "原因是 Claude Desktop 30 秒内没有完成启动", "error", []string{"open-desktop", "log"}},
 		{"请先保存并关闭现有 Claude Desktop，再使用 Cage 账户重新打开。", "Claude Desktop 需要重新打开", "原因是现在的窗口不是用 Cage 账户打开的", "info", []string{"reopen-desktop"}},

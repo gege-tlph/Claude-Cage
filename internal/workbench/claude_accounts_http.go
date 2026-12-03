@@ -75,10 +75,22 @@ func (s *Server) replyClaudeAccounts(w http.ResponseWriter, r *http.Request, app
 	s.pollClaudeAccounts(list)
 }
 
+// consentFromWindow tells whether a request may carry the user's answer to
+// 「应用账号线路？」 (confirm_apply, confirm_close): it comes from a window,
+// this computer's or a desktop client's over SSH, and not from cage agent,
+// whose requests carry the window's cookie too (review L2, 2026-12-03).
+// Another request's answer is dropped, so the window asks.
+func (s *Server) consentFromWindow(r *http.Request) bool {
+	return s.hasPluginControlView(r) && requestInitiator(r) != jobInitiatorAgent
+}
+
 func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	var input claudeAccountInput
 	if !readJSON(w, r, &input) {
 		return
+	}
+	if !s.consentFromWindow(r) {
+		input.ConfirmApply, input.ConfirmClose = false, false
 	}
 	var err error
 	applyJob := ""
@@ -123,7 +135,7 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 				var still *accountWindows
 				restart, still, err = s.updateClaudeAccounts(r.Context(), input)
 				if still != nil {
-					err = accountWindowsCloseError(still.account)
+					err = accountWindowsCloseError(still.account, still.open)
 				}
 			}
 		}
@@ -207,9 +219,10 @@ func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountIn
 		err = list.change(input)
 		if err == nil && input.ProxyNodeID != nil {
 			restart, err = s.setAccountNode(&list, input)
-			if errors.Is(err, errAccountWindowsOpen) {
+			var open accountWindowsOpenError
+			if errors.As(err, &open) {
 				a := *list.find(input.ID)
-				return false, &accountWindows{account: a, desktops: accountDesktopUnits(&list, a)}, nil
+				return false, &accountWindows{account: a, desktops: accountDesktopUnits(&list, a), open: open.open}, nil
 			}
 		}
 	}
@@ -262,17 +275,18 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 	if s.accountDesktopsSupported() && s.vmRunning() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		state, err := s.guest(ctx, "systemctl show --property=ActiveState --value desktop-"+id+".service")
+		// The units of its Desktops, as for 删除账号: the instance ID is not
+		// always the account's own (createDesktop on an ID conflict; review
+		// L1).
+		open, err := s.accountDesktopsRunning(ctx, &list, a)
 		if err != nil {
 			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再撤销账号")
 		}
-		switch strings.TrimSpace(string(state)) {
-		case "inactive", "failed":
-		default:
+		if len(open) > 0 {
 			if a.BrowserProfile {
 				return list, errors.New("撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
 			}
-			return list, errors.New("请先关闭该账号的 Desktop，再撤销添加")
+			return list, errors.New("撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
 		}
 	}
 	if a.DesktopInstanceID != "" {
@@ -376,15 +390,27 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 	if s.accountDesktopsSupported() && s.vmRunning() {
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		stopped, err := s.accountDesktopsStopped(checkCtx, &list, a)
+		open, err := s.accountDesktopsRunning(checkCtx, &list, a)
 		if err != nil {
 			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再删除账号")
 		}
-		if !stopped {
+		if len(open) > 0 {
+			// The restored default Desktop signed in as the account is named
+			// (review S4).
+			if runsRestoredDefault(open) {
+				switch {
+				case len(open) == 1:
+					return list, errors.New("删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。")
+				case a.BrowserProfile:
+					return list, errors.New("删除账号失败，原因是该账号的浏览器、Desktop 和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。")
+				default:
+					return list, errors.New("删除账号失败，原因是该账号的 Desktop 和默认 Desktop 仍在运行。解决建议：关闭这两个 Desktop 后重试。")
+				}
+			}
 			if a.BrowserProfile {
 				return list, errors.New("删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
 			}
-			return list, errors.New("请先关闭该账号的 Desktop，再删除账号")
+			return list, errors.New("删除账号失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
 		}
 		if a.ProxyNodeID != "" {
 			if err := s.checkAccountNetworkIdle(checkCtx, a.ID, "无法确认账号进程状态，暂未删除账号", "该账号仍有后台进程，请结束后再删除账号"); err != nil {

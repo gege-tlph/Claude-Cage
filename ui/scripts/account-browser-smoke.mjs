@@ -30,6 +30,8 @@ let running = false;
 let browserWindow = true;
 // The Desktop of 「#01 工作」, an account without a browser.
 let workRunning = false;
+// 「#01 工作」 is signed in to the restored default Desktop too (review S4).
+let workRestored = false;
 let workBrowser = false;
 let routeApplied = false;
 const created_with = [];
@@ -73,7 +75,7 @@ await page.route("**/api/claude-accounts*", (route) => {
     // The windows close first, once the user agreed (accountRouteRecovery);
     // "-desktop": an account without a browser, whose Desktop alone closes.
     if (body.id === workID) {
-      if (workRunning && !body.confirm_close) return asks(route, "account-route-confirm-close-desktop");
+      if (workRunning && !body.confirm_close) return asks(route, workRestored ? "account-route-confirm-close-desktop-default" : "account-route-confirm-close-desktop");
       workRunning = false;
       work.proxy_node_id = body.proxy_node_id;
     } else {
@@ -246,6 +248,24 @@ try {
     { who: workID, proxy_node_id: "vps2", confirm_close: undefined },
     { who: workID, proxy_node_id: "vps2", confirm_close: true },
   ]);
+
+  // Signed in to the restored default Desktop as well: the question names
+  // that one too (review S4).
+  workRunning = true;
+  workRestored = true;
+  refreshCatalog();
+  await chooseInline(workCard.getByRole("combobox", { name: /的代理节点$/ }), "hk");
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /该账号的 Desktop 和默认 Desktop 会关闭。/);
+  assert.doesNotMatch(await dialog.textContent(), /浏览器|代理核心会重启/);
+  await shot("exit-confirm-default");
+  await dialog.getByRole("button", { name: "应用", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(changes.slice(4).map(({ id: who, proxy_node_id, confirm_close }) => ({ who, proxy_node_id, confirm_close })), [
+    { who: workID, proxy_node_id: "hk", confirm_close: undefined },
+    { who: workID, proxy_node_id: "hk", confirm_close: true },
+  ]);
+  workRestored = false;
   await workCard.getByRole("button", { name: /设置|配置/ }).first().click();
 
   // A Desktop signed in as another card's identity: a red pill, and the

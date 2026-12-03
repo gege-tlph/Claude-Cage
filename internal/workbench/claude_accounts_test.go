@@ -439,3 +439,92 @@ func TestClaudeAccountDeletionGuardsCleanupAndNoResurrection(t *testing.T) {
 		t.Fatalf("explicit login must undismiss only its own subject: %+v", stored.DismissedDefaults)
 	}
 }
+
+// A draft's Desktop may run under an instance ID that is not its account ID
+// (createDesktop on an ID conflict): undoing it checks the unit it runs as,
+// and a running one keeps its record (review L1). The refusals have three
+// parts (L3).
+func TestClaudeDraftCancelChecksTheDesktopItRunsAs(t *testing.T) {
+	s := testServer(t)
+	draft, instance := strings.Repeat("a", 24), strings.Repeat("c", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: draft, Label: "新账号", Status: "pending", Enabled: true, BrowserProfile: true, DesktopInstanceID: instance}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	s.claudeAccounts.discardProfile = func(context.Context, string) error { return nil }
+	states := map[string]string{"desktop-" + instance + ".service": "active", "desktop-" + draft + ".service": "inactive"}
+	s.desktopUnitState = func(unit string) (string, error) {
+		state, ok := states[unit]
+		if !ok {
+			t.Errorf("unit %s", unit)
+		}
+		return state, nil
+	}
+	cancel := func(want string) {
+		t.Helper()
+		w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"cancel","id":"`+draft+`"}`, true)
+		if want == "" && w.Code != http.StatusOK || want != "" && (w.Code == http.StatusOK || !strings.Contains(w.Body.String(), want)) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	cancel("撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+	list, _ := s.loadClaudeAccounts()
+	if list.find(draft) == nil {
+		t.Fatal("the record of a running browser draft was deleted")
+	}
+	list.Accounts[0].BrowserProfile = false
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	cancel("撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
+	states["desktop-"+instance+".service"] = "inactive"
+	cancel("")
+	if list, _ := s.loadClaudeAccounts(); list.find(draft) != nil {
+		t.Fatal("the stopped draft stayed")
+	}
+}
+
+// Deleting an account names the Desktops that still run as it: its own, the
+// restored default Desktop it is signed in to, or both (review S4, L3).
+func TestDeleteAccountNamesTheDesktopsThatRun(t *testing.T) {
+	id := strings.Repeat("a", 24)
+	for _, tc := range []struct {
+		own, restored, browser bool
+		want                   string
+	}{
+		{true, false, false, "删除账号失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。"},
+		{true, false, true, "删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。"},
+		{false, true, false, "删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。"},
+		{false, true, true, "删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。"},
+		{true, true, false, "删除账号失败，原因是该账号的 Desktop 和默认 Desktop 仍在运行。解决建议：关闭这两个 Desktop 后重试。"},
+		{true, true, true, "删除账号失败，原因是该账号的浏览器、Desktop 和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。"},
+	} {
+		s := testServer(t)
+		if err := s.saveClaudeAccounts(claudeAccountList{
+			Accounts:        []claudeAccount{{ID: id, Number: 1, Label: "工作", Email: "work@example.org", Organization: "work", Status: "ready", Enabled: true, BrowserProfile: tc.browser, DesktopInstanceID: id}},
+			RestoredDefault: &restoredDefaultDesktop{AccountID: id},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+			t.Fatal(err)
+		}
+		state := func(running bool) string {
+			if running {
+				return "active"
+			}
+			return "inactive"
+		}
+		states := map[string]string{"desktop-" + id + ".service": state(tc.own), "desktop-session.service": state(tc.restored)}
+		s.desktopUnitState = func(unit string) (string, error) { return states[unit], nil }
+		w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"delete","id":"`+id+`"}`, true)
+		if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+		if list, _ := s.loadClaudeAccounts(); list.find(id) == nil {
+			t.Errorf("%+v: deleted while its Desktop runs", tc)
+		}
+	}
+}

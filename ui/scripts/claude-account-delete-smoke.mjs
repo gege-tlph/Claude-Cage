@@ -74,7 +74,7 @@ try {
         return route.fulfill({
           status: 409,
           contentType: "text/plain; charset=utf-8",
-          body: "请先关闭该账号的 Desktop，再删除账号",
+          body: "删除账号失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。",
         });
       }
       deletedIDs.push(body.id);
@@ -125,7 +125,7 @@ try {
   failDelete = true;
   await workCard.getByRole("button", { name: "删除账号", exact: true }).click();
   await deleteWorkDialog.getByRole("button", { name: "删除账号", exact: true }).click();
-  await deleteWorkDialog.getByRole("alert").filter({ hasText: "请先关闭该账号的 Desktop，再删除账号" }).waitFor();
+  await deleteWorkDialog.getByRole("alert").filter({ hasText: "该账号的 Desktop 仍在运行" }).waitFor();
   assert.deepEqual(deletedIDs, []);
 
   failDelete = false;

@@ -78,11 +78,18 @@ func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
 	}
 	// A 前置 that is a Ferry node is refused; nothing goes out another way.
 	bad := `{"proxy_node_id":"` + ids["qa"] + `","proxy_via_id":"` + ids["🇯🇵 JP"] + `","confirm_apply":true}`
-	if w := request(s, "POST", "/api/claude-account-browsers", s.origin, bad, true); w.Code == http.StatusOK {
+	if w := windowRequest(s, "POST", "/api/claude-account-browsers", bad, ""); w.Code == http.StatusOK {
 		t.Fatal("a Ferry 前置 was accepted")
 	}
 	body = `{"proxy_node_id":"` + ids["qa"] + `","proxy_via_id":"` + ids["hk"] + `","confirm_apply":true}`
-	w = request(s, "POST", "/api/claude-account-browsers", s.origin, body, true)
+	// cage agent's answer is not the user's (review L2).
+	if w := windowRequest(s, "POST", "/api/claude-account-browsers", body, jobInitiatorAgent); w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != accountRouteConfirm {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+	if list, _ := s.loadClaudeAccounts(); len(list.Accounts) != 1 || s.jobs.snapshot().ID != "" {
+		t.Fatalf("added on cage agent's answer: %+v", list.Accounts)
+	}
+	w = windowRequest(s, "POST", "/api/claude-account-browsers", body, "")
 	var reply struct {
 		desktopEntry
 		ApplyJob string `json:"apply_job"`
@@ -119,21 +126,25 @@ func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
 		name     string
 		core     bool
 		browser  bool
-		instance string // DesktopInstanceID
-		restored bool   // signed in to the restored default Desktop
-		units    []string
+		instance string   // DesktopInstanceID
+		restored bool     // signed in to the restored default Desktop
+		units    []string // running
 		stops    string
 		recovery string
-		failure  error
+		failure  error // its own Desktop did not close
+		all      error // none of the running ones closed
 	}{
-		{"browser restart", true, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartClose, errAccountBrowserClose},
-		{"browser no core", false, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmClose, errAccountBrowserClose},
-		{"desktop restart", true, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose},
-		{"desktop no core", false, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose},
-		{"earlier desktop", false, false, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose},
-		{"default desktop", true, false, "default", false, []string{"desktop-session.service"}, "stop:default", accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose},
-		{"restored default", false, false, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop, errAccountDesktopClose},
-		{"restored default browser", true, true, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose, errAccountBrowserClose},
+		{"browser restart", true, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartClose, errAccountBrowserClose, errAccountBrowserClose},
+		{"browser no core", false, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmClose, errAccountBrowserClose, errAccountBrowserClose},
+		{"desktop restart", true, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"desktop no core", false, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"earlier desktop", false, false, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"default desktop", true, false, "default", false, []string{"desktop-session.service"}, "stop:default", accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		// The restored default Desktop runs as the account too: the question
+		// and the failures name it (review S4).
+		{"restored default", false, false, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop + accountRouteConfirmDefault, errAccountDesktopClose, errAccountDesktopsClose},
+		{"restored default browser", true, true, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose + accountRouteConfirmDefault, errAccountBrowserClose, errAccountBrowserDesktopsClose},
+		{"restored default only", false, false, routeAccountA, true, []string{"desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop + accountRouteConfirmDefault, errRestoredDefaultClose, errRestoredDefaultClose},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			running := tc.core
@@ -148,7 +159,11 @@ func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			unitOf := map[string]string{routeAccountA: own, "default": "desktop-session.service"}
-			states := map[string]string{}
+			// The account's units, stopped unless the case runs them.
+			states := map[string]string{own: "inactive"}
+			if tc.restored || tc.instance == "default" {
+				states["desktop-session.service"] = "inactive"
+			}
 			for _, unit := range tc.units {
 				states[unit] = "active"
 			}
@@ -196,16 +211,22 @@ func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
 				change["confirm_close"] = true
 			}
 
+			// cage agent's answer is not the user's: nothing closes (review
+			// L2).
+			if w := agentChangeAccounts(s, change); w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != tc.recovery || len(calls) != 0 {
+				t.Fatal(w.Code, w.Header(), w.Body.String(), calls)
+			}
+
 			// Windows that do not close keep the route as it was.
 			stop = func(context.Context, string) error { return errors.New("ssh") }
-			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.all.Error()) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			if strings.Join(calls, ",") != tc.stops {
 				t.Fatalf("not every Desktop was asked to close: %v", calls)
 			}
 			stop = func(context.Context, string) error { return nil } // stays active
-			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.all.Error()) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			if len(tc.units) > 1 {
@@ -220,7 +241,12 @@ func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
 						}
 						return closes(ctx, unit)
 					}
-					if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
+					// The one that stayed open is named.
+					want := tc.failure
+					if last {
+						want = errRestoredDefaultClose
+					}
+					if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), want.Error()) {
 						t.Fatal(w.Code, w.Body.String())
 					}
 				}
