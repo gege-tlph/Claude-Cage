@@ -1221,12 +1221,15 @@ func quickResetFailure(err error, reason, next string, tools ...string) error {
 // which the profile still matches. A cancel does not stop that, and a
 // failed rollback is reported, not dropped (审查 A3).
 func (s *Server) quickProfileNotSaved(ctx context.Context, runtimeKind string, oldIdentity *guestidentity.Identity, err error) error {
+	// The failure names no step: the log keeps which one and Windows' own
+	// error, for the next time it happens (cage-13, 12-03).
+	diagnostics.Log("error", "device-reset", fmt.Sprintf("profile not saved: %v", err))
 	if runtimeKind != "container" && oldIdentity != nil {
 		rollbackCtx, cancel := rollbackContext(ctx, time.Minute)
 		_, _, rollbackErr := s.hookRotateLima(rollbackCtx, cage.InstanceName(s.profile, s.environmentDir()), oldIdentity)
 		cancel()
 		if rollbackErr != nil {
-			diagnostics.Log("error", "device-reset", fmt.Sprintf("profile not saved: %v; hardware identity not rolled back: %v", err, rollbackErr))
+			diagnostics.Log("error", "device-reset", fmt.Sprintf("hardware identity not rolled back after the profile was not saved: %v", rollbackErr))
 			return usererror.Fail("快速换机", "原因是保存新设备配置失败，硬件身份也未能改回", "导出诊断包后重试快速换机", errors.Join(err, rollbackErr), usererror.ToolDiagnostics, usererror.ToolLog)
 		}
 	}

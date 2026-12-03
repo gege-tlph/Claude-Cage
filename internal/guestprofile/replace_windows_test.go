@@ -28,7 +28,7 @@ func TestReplaceWaitsForAReaderOfTheOldProfile(t *testing.T) {
 	released := make(chan struct{})
 	go func() {
 		defer close(released)
-		time.Sleep(3 * replaceRetryDelay)
+		time.Sleep(200 * time.Millisecond)
 		_ = windows.CloseHandle(reader)
 	}()
 	t.Cleanup(func() { <-released })
@@ -74,8 +74,11 @@ func TestReplaceGivesUpWhenTheProfileStaysHeld(t *testing.T) {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_SHARING_VIOLATION}
 	}
 	t.Cleanup(func() { renameProfile = previous })
-	if err := Replace(dir, p); !replaceBusy(err) || calls != replaceRetries+1 {
-		t.Fatalf("Replace = %v after %d renames, want the sharing violation after %d", err, calls, replaceRetries+1)
+	delays := replaceDelays
+	replaceDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { replaceDelays = delays })
+	if err := Replace(dir, p); !replaceBusy(err) || calls != len(replaceDelays)+1 {
+		t.Fatalf("Replace = %v after %d renames, want the sharing violation after %d", err, calls, len(replaceDelays)+1)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".guest-profile-*")); len(left) != 0 {
 		t.Fatalf("temporary files left: %v", left)
