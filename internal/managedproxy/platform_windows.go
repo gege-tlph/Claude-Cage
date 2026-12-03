@@ -51,9 +51,15 @@ func identifyCore(handle windows.Handle) (string, int64, error) {
 	return windows.UTF16ToString(name[:size]), created.Nanoseconds(), nil
 }
 
+// stopWindowsCore stops the core, then its bind relay, the relay also when
+// stopping the core failed or no core is recorded (review A1).
+func stopWindowsCore(profile string) error {
+	return errors.Join(stopWindowsCoreProcess(profile), stopBindRelay(profile))
+}
+
 // Stop opens one process handle and validates both its image and creation time
 // before termination. A reused PID cannot terminate an unrelated application.
-func stopWindowsCore(profile string) error {
+func stopWindowsCoreProcess(profile string) error {
 	path := windowsCoreRecordPath(profile)
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return nil

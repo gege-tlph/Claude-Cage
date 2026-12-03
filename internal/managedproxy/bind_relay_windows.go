@@ -29,3 +29,6 @@ func bindControl(iface *net.Interface) func(network, address string, c syscall.R
 		return opErr
 	}
 }
+
+// bindRelaySupported: the relay mode exists on this platform (#777, #1163).
+const bindRelaySupported = true

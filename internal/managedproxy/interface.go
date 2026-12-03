@@ -227,13 +227,28 @@ func BoundInterface(path string) (string, error) {
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return "", err
 	}
+	// In relay mode (#777) the core binds no interface itself: the relay
+	// does, and its record names the interface.
+	bindRelay, err := runtimeBindRelay(path, config.Proxies)
+	if err != nil {
+		return "", err
+	}
 	local := newLocalServers()
 	relays := relaysBeside(path)
 	for _, proxy := range config.Proxies {
+		if name, _ := proxy["name"].(string); bindRelay != nil && name == BindRelayName {
+			continue
+		}
 		server, _ := proxy["server"].(string)
 		if local.contains(server) && !relays.relay(proxy, "interface-name") {
 			return "", ErrLocalProxyNode
 		}
+	}
+	if bindRelay != nil {
+		if config.Interface != "" {
+			return "", &coreError{stage: "readiness.bind-relay"}
+		}
+		return bindRelay.Interface, nil
 	}
 	return config.Interface, nil
 }

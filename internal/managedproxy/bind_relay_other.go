@@ -12,3 +12,6 @@ import (
 func bindControl(*net.Interface) func(network, address string, c syscall.RawConn) error {
 	return nil
 }
+
+// bindRelaySupported: the relay mode exists on this platform (#777, #1163).
+const bindRelaySupported = false

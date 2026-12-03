@@ -14,6 +14,10 @@ import (
 // process record only after stopping the identified process. launchd retains
 // its plist even after bootout, so an existing plist needs a service lookup.
 func ConfirmStopped(ctx context.Context, profile string) error {
+	// A relay left running keeps the install's cage.exe busy (review A1).
+	if record, err := readBindRelayRecord(profile); err == nil && bindRelayProcessRunning(record.Process) {
+		return errors.New("无法确认此配置的网卡绑定转发已经退出")
+	}
 	path := filepath.Join(Dir(profile), "managed-process.json")
 	if runtime.GOOS == "darwin" {
 		path = servicePath(profile)

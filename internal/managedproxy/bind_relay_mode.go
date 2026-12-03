@@ -1,0 +1,125 @@
+package managedproxy
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"go.yaml.in/yaml/v3"
+)
+
+// bindRelayVerdict is the program's finding that the core's binding fails on
+// an interface and a bound source address works there (design: 判定). The
+// workbench writes it when its A/B dials agree and removes it when the user
+// turns the compatibility mode off; the core starts in relay mode only while
+// it names the interface the core binds.
+type BindRelayVerdict struct {
+	Interface string    `json:"interface"`
+	Network   string    `json:"network,omitempty"`
+	Decided   time.Time `json:"decided"`
+}
+
+func bindRelayVerdictPath(profile string) string {
+	return filepath.Join(Dir(profile), "bind-relay-verdict.json")
+}
+
+// SaveBindRelayVerdict records that the relay is needed on v.Interface.
+func SaveBindRelayVerdict(profile string, v BindRelayVerdict) error {
+	if v.Interface == "" {
+		return errors.New("bind relay verdict without an interface")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return Write(bindRelayVerdictPath(profile), data)
+}
+
+// ClearBindRelayVerdict forgets the finding: the next core start binds the
+// interface directly again.
+func ClearBindRelayVerdict(profile string) error {
+	if err := os.Remove(bindRelayVerdictPath(profile)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// LoadBindRelayVerdict reads the finding; ok is false without one.
+func LoadBindRelayVerdict(profile string) (BindRelayVerdict, bool) {
+	var v BindRelayVerdict
+	path := bindRelayVerdictPath(profile)
+	if host.CheckPrivateFile(path) != nil {
+		return v, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) > 4096 || json.Unmarshal(data, &v) != nil || v.Interface == "" {
+		return BindRelayVerdict{}, false
+	}
+	return v, true
+}
+
+// bindRelayWanted: the core binding iface starts in relay mode.
+func bindRelayWanted(profile, iface string) bool {
+	v, ok := LoadBindRelayVerdict(profile)
+	return ok && v.Interface == iface && bindRelaySupported
+}
+
+// runtimeBindRelay finds the relay node in a runtime config's proxies. A
+// node of the reserved name counts as the relay only when its address, port
+// and user name are those of the relay recorded beside configPath (review
+// A3); any other node of that name is a local proxy node.
+func runtimeBindRelay(configPath string, proxies []map[string]any) (*bindRelayRecord, error) {
+	for _, proxy := range proxies {
+		if name, _ := proxy["name"].(string); name != BindRelayName {
+			continue
+		}
+		record, err := readBindRelayRecord(filepath.Dir(filepath.Dir(configPath)))
+		if err != nil || record.Protocol != bindRelayProtocol {
+			return nil, ErrLocalProxyNode
+		}
+		typ, _ := proxy["type"].(string)
+		server, _ := proxy["server"].(string)
+		user, _ := proxy["username"].(string)
+		if typ != "socks5" || server != localRelayHost || user != record.Username || strconv.Itoa(record.Port) != portString(proxy["port"]) {
+			return nil, ErrLocalProxyNode
+		}
+		return &record, nil
+	}
+	return nil, nil
+}
+
+// configBindRelay is the relay the runtime config at configPath dials
+// through, or nil in the default mode.
+func configBindRelay(configPath string) (*bindRelayRecord, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	var config struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, err
+	}
+	return runtimeBindRelay(configPath, config.Proxies)
+}
+
+func portString(v any) string {
+	switch p := v.(type) {
+	case int:
+		return strconv.Itoa(p)
+	case int64:
+		return strconv.FormatInt(p, 10)
+	case uint64:
+		return strconv.FormatUint(p, 10)
+	case float64:
+		return strconv.Itoa(int(p))
+	case string:
+		return p
+	}
+	return ""
+}

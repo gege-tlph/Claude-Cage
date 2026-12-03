@@ -153,7 +153,13 @@ func stopLinuxProcess(record linuxCoreRecord, core string) error {
 	return errors.New("代理进程未能及时停止")
 }
 
+// stopLinuxCore stops the core, then its bind relay, the relay also when
+// stopping the core failed or no core is recorded (review A1).
 func stopLinuxCore(profile string) error {
+	return errors.Join(stopLinuxCoreProcess(profile), stopBindRelay(profile))
+}
+
+func stopLinuxCoreProcess(profile string) error {
 	path := linuxCoreRecordPath(profile)
 	if err := host.CheckPrivateFile(path); os.IsNotExist(err) {
 		return nil

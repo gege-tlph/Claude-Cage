@@ -2,6 +2,8 @@ package managedproxy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -68,5 +70,50 @@ func TestBindRelayProcessStartsChecksAndStops(t *testing.T) {
 	}
 	if err := stopBindRelay(profile); err != nil {
 		t.Fatal("stopping twice", err)
+	}
+}
+
+// The reserved node counts as the relay only with the recorded address,
+// port and user (review A3); BoundInterface then names the relay's
+// interface, and the core must bind none itself.
+func TestBoundInterfaceRecognizesOnlyTheRecordedBindRelay(t *testing.T) {
+	profile := t.TempDir()
+	record := bindRelayRecord{Protocol: bindRelayProtocol, Port: 41234, Username: "u1", Interface: "WLAN", Process: []byte(`{}`)}
+	data, _ := json.Marshal(record)
+	if err := Write(bindRelayRecordPath(profile), data); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(Dir(profile), "config.yaml")
+	write := func(global, port, user string) {
+		t.Helper()
+		config := "proxies:\n  - {name: " + BindRelayName + ", type: socks5, server: 127.0.0.1, port: " + port + ", username: " + user + ", password: p, udp: true}\n  - {name: n1, type: ss, server: 192.0.2.1, port: 443, dialer-proxy: " + BindRelayName + "}\n"
+		if global != "" {
+			config = "interface-name: " + global + "\n" + config
+		}
+		if err := Write(path, []byte(config)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("", "41234", "u1")
+	if bound, err := BoundInterface(path); err != nil || bound != "WLAN" {
+		t.Fatalf("relay mode: %q %v", bound, err)
+	}
+	if record, err := configBindRelay(path); err != nil || record == nil || record.Port != 41234 {
+		t.Fatalf("configBindRelay: %+v %v", record, err)
+	}
+	write("WLAN", "41234", "u1")
+	if _, err := BoundInterface(path); err == nil {
+		t.Fatal("relay mode with a global interface-name passed")
+	}
+	for _, c := range [][2]string{{"41235", "u1"}, {"41234", "u2"}} {
+		write("", c[0], c[1])
+		if _, err := BoundInterface(path); !errors.Is(err, ErrLocalProxyNode) {
+			t.Fatalf("%v: %v, want a local proxy node", c, err)
+		}
+	}
+	write("", "41234", "u1")
+	_ = os.Remove(bindRelayRecordPath(profile))
+	if _, err := BoundInterface(path); !errors.Is(err, ErrLocalProxyNode) {
+		t.Fatalf("without a record: %v", err)
 	}
 }
