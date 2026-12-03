@@ -327,6 +327,21 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.NotFound(w, r)
 		return true
 	}
+	// Installing a draft and syncing a plugin only ever widen what runs on
+	// the remote host. The agent channel is refused here as well, so a remote
+	// host from before its own check does not install what the agent sent
+	// (cage-13 R3). /api/host-tools needs its body read and is left to the
+	// remote host.
+	if remote && r.Method == http.MethodPost && requestInitiator(r) == jobInitiatorAgent {
+		switch r.URL.Path {
+		case "/api/host-tools/drafts/install":
+			refuseAgent(w, usererror.Fail("安装插件草稿", "原因是 Agent 通道不能安装插件草稿", "在 Cage lite 窗口的「待审核草稿」里安装", nil))
+			return true
+		case "/api/host-tools/sync":
+			refuseAgent(w, usererror.Fail("同步插件", "原因是 Agent 通道不能安装插件", "从连着这台主机的 Cage lite 窗口同步", nil))
+			return true
+		}
+	}
 	if remote && r.Method == http.MethodPost && (r.URL.Path == "/api/host-tools" || r.URL.Path == "/api/host-tools/sync" || r.URL.Path == "/api/host-tools/drafts/install" || r.URL.Path == "/api/host-tools/drafts/discard") && !s.hasTrustedView(r) {
 		http.Error(w, "请在本机 Cage lite 窗口管理远程插件", http.StatusForbidden)
 		return true
