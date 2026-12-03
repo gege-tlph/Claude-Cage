@@ -642,15 +642,24 @@ func (s *Server) recoverDeviceResetArchives() {
 		default:
 			continue
 		}
+		// The engine's answer decides the container, named or not: a
+		// rollback renames the container back before it moves the profile,
+		// and a stop in between leaves a manifest that names a container
+		// no longer there (审查 N3a). The folder decides the profile: the
+		// rebuild moves it before the container and names both only after.
+		// Without the container the archive holds the profile alone, which
+		// a restore puts back.
+		named := manifest.ContainerArchiveID != ""
 		unchecked := false
-		if manifest.ContainerArchiveID == "" && s.mayHoldArchivedContainer(&manifest) {
+		if s.mayHoldArchivedContainer(&manifest) {
 			found, checked := findContainer(manifest.ID)
 			unchecked = !checked
-			if found {
+			if checked {
 				manifest.RuntimeKind = "container"
-				manifest.ContainerArchiveID = manifest.ID
-				// The rebuild moves the profile before the container: one
-				// here is the old environment's.
+				manifest.ContainerArchiveID = ""
+				if found {
+					manifest.ContainerArchiveID = manifest.ID
+				}
 				manifest.HasGuestProfile = pathExists(filepath.Join(dir, "guest-profile.json"))
 			}
 		}
@@ -674,10 +683,10 @@ func (s *Server) recoverDeviceResetArchives() {
 				continue
 			}
 		}
-		// A container archive without its container (none under its ID, or
-		// the engine did not answer) is not restored: where the old
-		// container is cannot be told from here (审查 A1).
-		if manifest.RuntimeKind == "container" && manifest.ContainerArchiveID == "" || unchecked {
+		// Without the container's name and without the engine's answer,
+		// where the old container is cannot be told: not restored (审查 A1).
+		// A named one the engine did not answer about keeps its manifest.
+		if unchecked && !named {
 			exact = false
 		}
 		manifest.State = archiveIncomplete
