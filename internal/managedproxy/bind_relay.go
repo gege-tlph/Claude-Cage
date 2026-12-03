@@ -252,20 +252,29 @@ func (r *bindRelay) lookupDoH(ctx context.Context, host string) ([]netip.Addr, e
 		servers = policy
 	}
 	var firstErr error
+	answered := false
 	for _, endpoint := range servers {
 		addrs, err := r.queryDoH(ctx, endpoint, wire)
 		if err == nil && len(addrs) > 0 {
 			return addrs, nil
 		}
+		answered = answered || err == nil
 		if firstErr == nil {
 			firstErr = err
 		}
 	}
+	if answered {
+		// A server answered, with no IPv4 address for the name.
+		return nil, errRelayNoSuchHost
+	}
 	if firstErr == nil {
-		firstErr = errors.New("bind relay: no address for " + host)
+		firstErr = errors.New("bind relay: no DoH endpoint for " + host)
 	}
 	return nil, firstErr
 }
+
+// errRelayNoSuchHost: the node's name has no IPv4 address.
+var errRelayNoSuchHost = errors.New("bind relay: no such host")
 
 func (r *bindRelay) queryDoH(ctx context.Context, endpoint string, wire []byte) ([]netip.Addr, error) {
 	u, err := url.Parse(endpoint)
@@ -366,14 +375,16 @@ func (r *bindRelay) Serve(ctx context.Context, l net.Listener) error {
 }
 
 const (
-	socksVersion       = 5
-	socksAuthPassword  = 2
-	socksNoAcceptable  = 0xff
-	socksCmdConnect    = 1
-	socksCmdAssociate  = 3
-	socksAtypIPv4      = 1
-	socksAtypDomain    = 3
-	socksAtypIPv6      = 4
+	socksVersion      = 5
+	socksAuthPassword = 2
+	socksNoAcceptable = 0xff
+	socksCmdConnect   = 1
+	socksCmdAssociate = 3
+	socksAtypIPv4     = 1
+	socksAtypDomain   = 3
+	socksAtypIPv6     = 4
+	// socksAddrInvalid is no address type: see connect.
+	socksAddrInvalid   = 0
 	socksReplyOK       = 0
 	socksReplyFailure  = 1
 	socksReplyNotAllow = 2
@@ -523,8 +534,10 @@ func (r *bindRelay) target(ctx context.Context, host string) ([]netip.Addr, erro
 	return r.resolve(ctx, strings.ToLower(strings.TrimSuffix(host, ".")))
 }
 
-// dialFailed reports a target the relay could not reach.
-func (r *bindRelay) dialFailed(host string, port uint16, cause string) {
+// dialFailed reports a target the relay could not reach, and ends the
+// request as connect describes.
+func (r *bindRelay) dialFailed(conn net.Conn, code byte, host string, port uint16, cause string) {
+	_, _ = conn.Write([]byte{socksVersion, code, 0, socksAddrInvalid})
 	if r.failure == nil {
 		return
 	}
@@ -532,21 +545,25 @@ func (r *bindRelay) dialFailed(host string, port uint16, cause string) {
 	r.failure("[TCP] dial " + BindRelayName + " --> " + target + " error: " + target + " connect error: " + cause)
 }
 
-// connect serves a CONNECT. When it cannot reach the target it closes the
-// connection without a reply (M777-1b): the bundled core reads a reply's
-// three header bytes and ignores its code, so a refusal would look to it like
-// a connection that went through and then closed at the node. Closed early,
-// the core logs the failure at the relay's own endpoint, and the relay logs
-// the cause itself, as the core words a failed dial (dialFailed).
+// connect serves a CONNECT. When it cannot reach the target it answers with
+// a reply header and an address type that does not exist, then closes
+// (M777-1b, M777-1c). The bundled core reads the header without looking at
+// its code, then fails on the address type with "SOCKS error: 8", which no
+// dial failure rule matches: the relay's own record of the cause
+// (dialFailed) is the only one counted, at the route's first hop.
 func (r *bindRelay) connect(ctx context.Context, conn net.Conn, reader *bufio.Reader, host string, port uint16) {
 	if !r.allowed(ctx, host, port) {
 		r.logf("refused target")
-		r.dialFailed(host, port, "bind relay refused the target")
+		r.dialFailed(conn, socksReplyNotAllow, host, port, "bind relay refused the target")
 		return
 	}
 	addrs, err := r.target(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		r.dialFailed(host, port, "dns resolve failed")
+	if err != nil && !errors.Is(err, errRelayNoSuchHost) {
+		r.dialFailed(conn, socksReplyFailure, host, port, "dns resolve failed")
+		return
+	}
+	if len(addrs) == 0 {
+		r.dialFailed(conn, socksReplyFailure, host, port, "no such host")
 		return
 	}
 	var upstream net.Conn
@@ -567,7 +584,7 @@ func (r *bindRelay) connect(ctx context.Context, conn net.Conn, reader *bufio.Re
 		case err != nil:
 			cause = err.Error()
 		}
-		r.dialFailed(host, port, cause)
+		r.dialFailed(conn, socksReplyRefused, host, port, cause)
 		return
 	}
 	defer upstream.Close()
