@@ -21,9 +21,13 @@ import (
 // stopped with the core (review of design item 3): the core outlives the
 // workbench, and so must its first hop.
 
-func bindRelayConfigPath(profile string) string { return filepath.Join(Dir(profile), "bind-relay.conf") }
-func bindRelayRecordPath(profile string) string { return filepath.Join(Dir(profile), "bind-relay.json") }
-func bindRelayPortPath(profile string) string   { return filepath.Join(Dir(profile), "bind-relay.port") }
+func bindRelayConfigPath(profile string) string {
+	return filepath.Join(Dir(profile), "bind-relay.conf")
+}
+func bindRelayRecordPath(profile string) string {
+	return filepath.Join(Dir(profile), "bind-relay.json")
+}
+func bindRelayPortPath(profile string) string { return filepath.Join(Dir(profile), "bind-relay.port") }
 
 // bindRelayRecord names a running relay. Process is the platform's process
 // record, checked as strictly as the core's before the relay is stopped.

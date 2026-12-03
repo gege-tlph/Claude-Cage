@@ -56,4 +56,3 @@ func bindRelayProcessRunning(raw json.RawMessage) bool {
 	var record windowsCoreRecord
 	return json.Unmarshal(raw, &record) == nil && record.PID != 0 && recordedCoreRunning(record)
 }
-
