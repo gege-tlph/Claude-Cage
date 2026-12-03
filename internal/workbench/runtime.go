@@ -529,7 +529,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		// DNS settings saved since the core started reach it here: the save
 		// already restarts the environment, so reloading the core now adds no
 		// further outage and its resolvers match guest DNS and the check.
-		if !managedproxy.BindingMatches(configPath, name) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
+		if !s.bindingMatches(s.operationContext(), configPath, name) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
 			// Every core start changes the report generation, including recovery.
 			if e = s.activateProxy(p, cfg); e != nil {
 				return e

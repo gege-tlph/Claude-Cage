@@ -19,6 +19,11 @@ import (
 	"github.com/miekg/dns"
 )
 
+// serverDNSRoundBudget bounds all node lookups of one binding pass (a network
+// monitor round, or a core start): a node not resolved by then keeps its last
+// result for this round (review 1203b B1, user 2026-12-03). Tests shorten it.
+var serverDNSRoundBudget = 3 * time.Second
+
 const (
 	serverDNSLookupTimeout     = 2 * time.Second
 	serverDNSCacheTTL          = 60 * time.Second
@@ -226,7 +231,20 @@ func (c *serverDNSCache) needsLookup(key string, retryFailed bool) bool {
 	return retryFailed && !entry.hasResult
 }
 
-func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, retryFailed bool) dnsLookupResult {
+// lastResultLocked is what a node keeps when its lookup gave no usable answer
+// this time: its last addresses up to serverDNSStaleMaxAge after they were
+// resolved, else no result (inconclusive), never "no address".
+func (c *serverDNSCache) lastResultLocked(key string, now time.Time) dnsLookupResult {
+	if prev, ok := c.entries[key]; ok && prev.hasResult && len(prev.addrs) > 0 && now.Sub(prev.resolvedAt) < serverDNSStaleMaxAge {
+		return dnsLookupResult{addrs: prev.addrs, ok: true}
+	}
+	return dnsLookupResult{}
+}
+
+// lookup resolves host once per cache period. ctx is the binding pass's: once
+// it ends (the round's budget is spent, or the monitor stopped), no lookup
+// starts or is waited for, and the host keeps its last result.
+func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, bootstrap []string, ipv6, retryFailed bool) dnsLookupResult {
 	if len(servers) == 0 {
 		return dnsLookupResult{addrs: nil, ok: true}
 	}
@@ -239,17 +257,28 @@ func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, 
 			return dnsLookupResult{addrs: entry.addrs, ok: entry.hasResult}
 		}
 	}
+	if ctx.Err() != nil {
+		res := c.lastResultLocked(key, now)
+		c.mu.Unlock()
+		return res
+	}
 	if call, pending := c.inflight[key]; pending {
 		c.mu.Unlock()
-		<-call.done
-		return call.res
+		select {
+		case <-call.done:
+			return call.res
+		case <-ctx.Done():
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.lastResultLocked(key, nowFunc())
+		}
 	}
 	gen := c.generation
 	call := &dnsLookupCall{done: make(chan struct{})}
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	rawAddrs, err := lookupServerIPs(host, servers, bootstrap, ipv6)
+	rawAddrs, err := lookupServerIPs(ctx, host, servers, bootstrap, ipv6)
 	sanitized := sanitizeResolvedIPs(rawAddrs)
 
 	c.mu.Lock()
@@ -260,6 +289,18 @@ func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, 
 		} else if errors.Is(err, errDNSNotFound) {
 			call.res = dnsLookupResult{addrs: nil, ok: true}
 		}
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		close(call.done)
+		c.mu.Unlock()
+		return call.res
+	}
+	if err != nil && ctx.Err() != nil {
+		// Cut short by the round's budget or a stop, not a DNS failure: keep
+		// the last result and leave the cache as it was, so the next round
+		// asks again.
+		call.res = c.lastResultLocked(key, now)
 		if c.inflight[key] == call {
 			delete(c.inflight, key)
 		}
@@ -414,12 +455,12 @@ func (r *nodeInterfaceResolver) hasActiveCandidateInterface(name, physical strin
 	return false
 }
 
-func (r *nodeInterfaceResolver) lookupHost(host string, retryFailed bool) dnsLookupResult {
+func (r *nodeInterfaceResolver) lookupHost(ctx context.Context, host string, retryFailed bool) dnsLookupResult {
 	if res, ok := r.callResults[host]; ok {
 		return res
 	}
 	servers := r.dnsConfig.resolversFor(host)
-	res := serverDNS.lookup(host, servers, r.dnsConfig.bootstrapResolvers, r.dnsConfig.ipv6, retryFailed)
+	res := serverDNS.lookup(ctx, host, servers, r.dnsConfig.bootstrapResolvers, r.dnsConfig.ipv6, retryFailed)
 	r.callResults[host] = res
 	return res
 }
@@ -427,8 +468,9 @@ func (r *nodeInterfaceResolver) lookupHost(host string, retryFailed bool) dnsLoo
 // prefetchNodeHosts resolves any uncached direct domain servers with bounded
 // concurrency and stores results in resolver.callResults so subsequent per-node
 // resolution in the same BindInterface / BindingMatches call never re-queries
-// a host (including failed hosts).
-func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) {
+// a host (including failed hosts). Once ctx ends, the hosts left keep their
+// last results.
+func prefetchNodeHosts(ctx context.Context, servers []string, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) {
 	var unique []string
 	seen := map[string]bool{}
 	for _, server := range servers {
@@ -476,7 +518,7 @@ func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfi
 			defer wg.Done()
 			for idx := range jobs {
 				host := uncached[idx]
-				results[idx] = serverDNS.lookup(host, dnsConfig.resolversFor(host), dnsConfig.bootstrapResolvers, dnsConfig.ipv6, retryFailed)
+				results[idx] = serverDNS.lookup(ctx, host, dnsConfig.resolversFor(host), dnsConfig.bootstrapResolvers, dnsConfig.ipv6, retryFailed)
 			}
 		}()
 	}
@@ -486,7 +528,7 @@ func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfi
 	}
 }
 
-func resolveNodeInterface(server, dialerProxy, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) (string, bool) {
+func resolveNodeInterface(ctx context.Context, server, dialerProxy, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) (string, bool) {
 	// A chained hop dials through its upstream proxy rather than directly from
 	// the host network stack, so host interface routing only applies to direct hops.
 	if strings.TrimSpace(dialerProxy) != "" {
@@ -510,7 +552,7 @@ func resolveNodeInterface(server, dialerProxy, physical string, dnsConfig nodeDN
 	if !r.hasCandidateNIC {
 		return "", false
 	}
-	res := r.lookupHost(host, retryFailed)
+	res := r.lookupHost(ctx, host, retryFailed)
 	if !res.ok {
 		return "", true
 	}
@@ -655,12 +697,12 @@ func selectHostRouteInterface(addrs []netip.Addr, physical string, ifaces []host
 // dohLookupServerIPs resolves host using the proxy core's audited HTTPS DoH
 // endpoints (never falling back to the host system resolver). When ipv6 is
 // false (matching Mihomo's default ipv6: false), only A records are queried;
-// when ipv6 is true, both A and AAAA are queried.
-func dohLookupServerIPs(host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
+// when ipv6 is true, both A and AAAA are queried. ctx ends it early.
+func dohLookupServerIPs(ctx context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
 	if len(servers) == 0 {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), serverDNSLookupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, serverDNSLookupTimeout)
 	defer cancel()
 	qtypes := []uint16{dns.TypeA}
 	if ipv6 {

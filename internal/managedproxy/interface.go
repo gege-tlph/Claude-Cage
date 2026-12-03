@@ -137,13 +137,21 @@ func selectPhysicalInterface(route, hardware, nwi string, usable map[string]bool
 	return "", usererror.Because("原因是找不到可用的物理 IPv4 网卡", "连接网络后重试", nil)
 }
 
-// BindInterface changes only the core's host transport. MATCH routing and
+// BindInterface is BindInterfaceFor without a caller's context.
+func BindInterface(data []byte, name string) ([]byte, error) {
+	return BindInterfaceFor(context.Background(), data, name)
+}
+
+// BindInterfaceFor changes only the core's host transport. MATCH routing and
 // proxy credentials remain intact; this does not create a guest direct route.
 // Direct proxy nodes whose server (literal IP or resolved hostname) is routed
 // via Tailscale or a directly attached private subnet on another host interface
 // get a per-node interface-name so they follow the host's route to that node
 // while DNS and public proxy nodes remain pinned to the physical uplink.
-func BindInterface(data []byte, name string) ([]byte, error) {
+// Hostnames are resolved within serverDNSRoundBudget and until ctx ends; a
+// node left unresolved keeps its last result, or the physical uplink without
+// one.
+func BindInterfaceFor(ctx context.Context, data []byte, name string) ([]byte, error) {
 	if name == "" {
 		return nil, errors.New("缺少物理网卡，不能启动代理")
 	}
@@ -152,6 +160,8 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 		return nil, errors.New("代理运行配置无效")
 	}
 	config["interface-name"] = name
+	ctx, cancel := context.WithTimeout(ctx, serverDNSRoundBudget)
+	defer cancel()
 	// Older imports may carry a node-level binding, which overrides the global.
 	// This pass writes the runtime copy of every node, so nodes imported by
 	// earlier versions also get their SSH host key algorithms here.
@@ -169,7 +179,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 				}
 			}
 		}
-		prefetchNodeHosts(directServers, name, dnsConfig, &resolver, true)
+		prefetchNodeHosts(ctx, directServers, name, dnsConfig, &resolver, true)
 		for _, item := range nodes {
 			if node, ok := item.(map[string]any); ok {
 				server, _ := node["server"].(string)
@@ -178,7 +188,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 				// which dials the loopback interface instead of the uplink.
 				if server == localRelayHost && dialerProxy == "" {
 					node["interface-name"] = loopbackInterface()
-				} else if routed, _ := resolveNodeInterface(server, dialerProxy, name, dnsConfig, &resolver, true); routed != "" {
+				} else if routed, _ := resolveNodeInterface(ctx, server, dialerProxy, name, dnsConfig, &resolver, true); routed != "" {
 					node["interface-name"] = routed
 				} else if _, bound := node["interface-name"]; bound {
 					node["interface-name"] = name
@@ -213,10 +223,17 @@ func BoundInterface(path string) (string, error) {
 	return config.Interface, nil
 }
 
-// BindingMatches reports whether the runtime config at path matches both the
-// expected physical uplink and any per-node host route interfaces (such as
-// Tailscale or directly attached private subnets) for direct proxy nodes.
+// BindingMatches is BindingMatchesFor without a caller's context.
 func BindingMatches(path, physical string) bool {
+	return BindingMatchesFor(context.Background(), path, physical)
+}
+
+// BindingMatchesFor reports whether the runtime config at path matches both
+// the expected physical uplink and any per-node host route interfaces (such
+// as Tailscale or directly attached private subnets) for direct proxy nodes.
+// Like BindInterfaceFor, it resolves hostnames within serverDNSRoundBudget
+// and until ctx ends.
+func BindingMatchesFor(ctx context.Context, path, physical string) bool {
 	if physical == "" {
 		return false
 	}
@@ -237,6 +254,8 @@ func BindingMatches(path, physical string) bool {
 	if err := yaml.Unmarshal(data, &config); err != nil || config.Interface != physical {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(ctx, serverDNSRoundBudget)
+	defer cancel()
 	local := newLocalServers()
 	relays := relaysBeside(path)
 	directServers := make([]string, 0, len(config.Proxies))
@@ -253,7 +272,7 @@ func BindingMatches(path, physical string) bool {
 		config.DNS.DefaultNameserver,
 		config.DNS.ProxyServerNameserverPolicy,
 	)
-	prefetchNodeHosts(directServers, physical, dnsConfig, &resolver, false)
+	prefetchNodeHosts(ctx, directServers, physical, dnsConfig, &resolver, false)
 	for _, proxy := range config.Proxies {
 		server, _ := proxy["server"].(string)
 		dialerProxy, dialerOK := routeString(proxy, "dialer-proxy")
@@ -268,7 +287,7 @@ func BindingMatches(path, physical string) bool {
 			}
 			continue
 		}
-		want, inconclusive := resolveNodeInterface(server, dialerProxy, physical, dnsConfig, &resolver, false)
+		want, inconclusive := resolveNodeInterface(ctx, server, dialerProxy, physical, dnsConfig, &resolver, false)
 		if have == physical {
 			have = ""
 		}

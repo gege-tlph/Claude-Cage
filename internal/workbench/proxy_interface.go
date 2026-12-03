@@ -16,9 +16,16 @@ import (
 )
 
 var physicalProxyInterface = managedproxy.PhysicalInterface
-var proxyBindingMatches = managedproxy.BindingMatches
+var proxyBindingMatches = managedproxy.BindingMatchesFor
 var proxyInterfaceAvailable = managedproxy.InterfaceAvailable
 var proxyInterfaceCoreRunning = managedproxy.Running
+
+// bindingMatches checks the core's binding against the uplink and the node
+// routes. Node domains are resolved within one round's budget; ctx (the
+// network monitor's, or the operation's) ends the resolution at once.
+func (s *Server) bindingMatches(ctx context.Context, configPath, physical string) bool {
+	return proxyBindingMatches(ctx, configPath, physical)
+}
 
 type proxyInterfaceObservation struct {
 	name, configuration, jobID string
@@ -107,7 +114,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 		}
 		observed.name, observed.err = physicalProxyInterface(ctx)
 		if observed.err == nil && observed.bound == observed.name {
-			observed.bindingMatches = proxyBindingMatches(configPath, observed.name)
+			observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name)
 		}
 		return observed
 	}
@@ -134,7 +141,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 	}
 	observed.name, observed.err = physicalProxyInterface(ctx)
 	if observed.err == nil && observed.bindingErr == nil && observed.bound == observed.name {
-		observed.bindingMatches = proxyBindingMatches(configPath, observed.name)
+		observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name)
 	}
 	return observed
 }
@@ -243,7 +250,7 @@ func (s *Server) checkProxyInterfaceBindingName(ctx context.Context) (string, er
 	if err != nil {
 		return "", err
 	}
-	if !proxyBindingMatches(configPath, current) {
+	if !s.bindingMatches(ctx, configPath, current) {
 		return "", &managedproxy.StaleInterfaceError{Bound: bound, Current: current}
 	}
 	return bound, nil

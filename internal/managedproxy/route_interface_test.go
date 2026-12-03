@@ -43,6 +43,20 @@ func mockHostNetworkWithDNS(
 	lookup func(host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error),
 ) {
 	t.Helper()
+	mockHostNetworkWithDNSContext(t, ifaces, route, func(_ context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
+		return lookup(host, servers, bootstrap, ipv6)
+	})
+}
+
+// mockHostNetworkWithDNSContext also hands the lookup the binding pass's
+// context, for the budget and cancellation tests.
+func mockHostNetworkWithDNSContext(
+	t *testing.T,
+	ifaces []hostInterface,
+	route func(netip.Addr) (netip.Addr, bool),
+	lookup func(ctx context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error),
+) {
+	t.Helper()
 	oldIfaces, oldProbe, oldLookup, oldNow := listHostInterfaces, probeRouteSourceIP, lookupServerIPs, nowFunc
 	serverDNS.reset()
 	t.Cleanup(func() {
@@ -716,7 +730,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	})
 
 	// ipv6=false -> queries TypeA only (matches Mihomo default).
-	addrs, err := dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false)
+	addrs, err := dohLookupServerIPs(context.Background(), "ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false)
 	if err != nil {
 		t.Fatalf("ipv6=false DoH lookup failed: %v", err)
 	}
@@ -731,7 +745,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	mu.Unlock()
 
 	// ipv6=true -> queries TypeA and TypeAAAA.
-	addrs, err = dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, true)
+	addrs, err = dohLookupServerIPs(context.Background(), "ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, true)
 	if err != nil {
 		t.Fatalf("ipv6=true DoH lookup failed: %v", err)
 	}
@@ -740,7 +754,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	}
 
 	// NXDOMAIN returns errDNSNotFound.
-	if _, err := dohLookupServerIPs("missing.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false); err != errDNSNotFound {
+	if _, err := dohLookupServerIPs(context.Background(), "missing.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false); err != errDNSNotFound {
 		t.Fatalf("NXDOMAIN err = %v, want errDNSNotFound", err)
 	}
 }
