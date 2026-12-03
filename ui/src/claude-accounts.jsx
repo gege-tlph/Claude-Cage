@@ -9,6 +9,7 @@ import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { accountName, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { localizeBackendMessage } from "./backend-message.mjs";
 
 // Ordinary reads never start an upstream usage query.
 export function useClaudeAccounts() {
@@ -759,7 +760,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span><button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
     {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
-    {detectionError && <p className="account-error" role="alert">{detectionError}</p>}
+    {detectionError && <p className="account-error" role="alert">{localizeBackendMessage(detectionError, tr)}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
     {!running ? <p className="claude-profile-note">{tr("环境未运行")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("环境尚未就绪")}</p> :

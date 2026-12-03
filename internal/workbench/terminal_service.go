@@ -367,10 +367,11 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		}
 		// The guest can be unreadable or not yet started while its host PTY
 		// already owns this conversation. A stale snapshot cannot start a copy.
-		if existing := s.terminals.get(record.TerminalID); existing != nil && existing.ownsConversation() {
+		// A PTY that now serves another CLI session is neither reused nor removed.
+		if existing := s.recordTerminal(record); existing != nil && existing.ownsConversation() {
 			return existing, nil
 		}
-		if existing := s.terminals.get(record.TerminalID); existing != nil && existing.ended() {
+		if existing := s.recordTerminal(record); existing != nil && existing.ended() {
 			s.terminals.remove(record.TerminalID)
 		}
 	}
@@ -635,6 +636,8 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 	return snapshot, nil
 }
 
+const claudeInstallPendingMessage = "Claude Code 正在安装或更新，请等待完成后重试"
+
 func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	exitCode := -1
 	var exitErr *exec.ExitError
@@ -659,9 +662,9 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 			cause:    err,
 			exitCode: exitCode,
 		}
-	case strings.Contains(stderr, "正在安装 Claude Code"):
+	case strings.Contains(stderr, "Claude Code 正在安装或更新"):
 		return &accountProbeError{
-			message:  "正在安装 Claude Code，请等安装完成后重试",
+			message:  claudeInstallPendingMessage,
 			cause:    err,
 			exitCode: exitCode,
 		}

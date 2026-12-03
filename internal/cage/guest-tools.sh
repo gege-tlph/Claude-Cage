@@ -145,6 +145,19 @@ cage_configure_claude_npm_prefix() {
 
 cage_install_tool() (
   set -euo pipefail
+  if [ "$1" = claude ]; then
+    mkdir -p -m 700 "$HOME/.cache/tool-install/claude"
+    exec 8<"$HOME/.cache/tool-install/claude"
+    flock 8
+    # Keep the lock in this supervisor. Neither npm nor its descendants may
+    # retain it after the synchronous install step finishes.
+    (exec 8<&-; cage_install_tool_package "$@")
+  else
+    cage_install_tool_package "$@"
+  fi
+)
+
+cage_install_tool_package() {
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
   case "$arch" in arm64|amd64) ;; *) echo 'Cage tool packages support arm64 and amd64.' >&2; exit 1 ;; esac
@@ -195,13 +208,6 @@ cage_install_tool() (
     exit 0
   fi
   if [ "$tool" = claude ]; then
-    # Terminals opened meanwhile report "installing", not "not installed"
-    # (#1363). claude-account checks the process and the boot: a marker left
-    # by a stopped or powered-off guest must not outlive that boot.
-    local installing="$HOME/.cache/claude-installing"
-    mkdir -p "$HOME/.cache"
-    printf '%s %s\n' "$BASHPID" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" >"$installing"
-    trap 'rm -f "$installing"' EXIT
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
@@ -226,4 +232,4 @@ cage_install_tool() (
   cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
   if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then printf 'Installing %s...\n' "$tool"; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
-)
+}

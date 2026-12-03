@@ -643,6 +643,34 @@ class ChannelTests(unittest.TestCase):
                 channel.running_sessions("", 1)
             self.assertLess(time.monotonic() - started, 5)
 
+    @unittest.skipIf(os.name == "nt", "the installer lock is POSIX flock")
+    def test_an_install_ends_a_session_check_but_not_the_list(self):
+        import fcntl
+        config = self.home / ".claude"
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        channel.save(config / "sessions" / (str(child.pid) + ".json"), {"sessionId": self.session, "pid": child.pid})
+        lock = self.home / channel.client_runtime()["CLAUDE_INSTALL_LOCK"]
+        lock.mkdir(parents=True)
+        held = os.open(lock, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, held)
+        missing = subprocess.CompletedProcess([], 127, "", "timeout: failed to run command 'claude'")
+        with patch.dict(channel.os.environ, {"PATH": str(self.home / "no-tools")}), \
+                patch.object(channel.subprocess, "run", return_value=missing):
+            with self.assertRaises(ValueError):
+                channel.running_sessions(str(config))
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with self.assertRaises(channel.ClaudeInstallPending):
+                channel.running_sessions(str(config))
+            # The list shows what is registered, as for any account it
+            # cannot check, and does not end the helper.
+            rows, known = channel.observe_sessions(str(config), fresh=True)
+            self.assertFalse(known)
+            self.assertEqual([row["sessionId"] for row in rows], [self.session])
+            fcntl.flock(held, fcntl.LOCK_UN)
+            with self.assertRaises(ValueError):
+                channel.running_sessions(str(config))
+
     def test_polls_start_the_cli_only_for_a_registration_that_may_run(self):
         config = self.home / ".claude"
         sessions = config / "sessions"
@@ -1181,7 +1209,8 @@ class ChannelTests(unittest.TestCase):
                 channel.save(self.root / old / "state.json", {"cli_id": self.session, "turn_done": 4, "updated_at": now - 600,
                                                              "approvals": [{"id": "a-old"}]})
                 watcher = self.watcher({"connections": [active, old, late], "heartbeat": 30, "inotify": inotify})
-                first = self.read_event(watcher)
+                # The first event also waits for the guest Python interpreter to start.
+                first = self.read_event(watcher, timeout=15)
                 self.assertEqual(first["id"], f"{active}:turn:1")
                 self.assertEqual(first["event"], "turn_completed")
                 channel.save(self.root / active / "state.json", {"cli_id": self.session, "turn_done": 2, "updated_at": time.time()})
