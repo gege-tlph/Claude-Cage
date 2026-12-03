@@ -164,7 +164,11 @@ class TerminalJobTest(unittest.TestCase):
         self.child = json.loads((self.folder / "state.json").read_text())["pid"]
         self.wait_for(str(self.child).encode())
         command = subprocess.check_output(["ps", "-ww", "-o", "command=", "-p", str(self.pid)], text=True)
-        for private in (str(installed), "CAGE_", account, subject, self.session, connection):
+        # Paths inside the environment carry no product name, so the helper's
+        # own folder may show; the product name and this session's
+        # identifiers may not.
+        self.assertNotIn("cage", command.lower())
+        for private in ("CAGE_", account, subject, self.session, connection):
             self.assertNotIn(private, command)
 
     def close(self):

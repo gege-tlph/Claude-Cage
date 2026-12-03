@@ -223,7 +223,7 @@ func TestObservedLoginBindsSessionWithoutRecordedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	terminal := newTerminalSession(nil)
-	terminal.id, terminal.connectionID = old.TerminalID, old.Connection
+	terminal.id, terminal.sharedID, terminal.connectionID = old.TerminalID, old.ID, old.Connection
 	terminal.closed = true
 	close(terminal.done)
 	s.terminals.sessions[old.TerminalID] = terminal

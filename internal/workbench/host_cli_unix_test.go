@@ -143,7 +143,8 @@ func TestHostCLIFirstLoginWaitsForVerifiedManagedAccount(t *testing.T) {
 			}
 			pin, err := s.cliPinnedAccount()
 			list, listErr := s.cliAccountRoster()
-			if err != nil || listErr != nil || len(list.Accounts) != 1 || list.Accounts[0].ID != pin || list.Accounts[0].Enabled || list.PendingLogin != "" {
+			// A login the user ran takes part in allocation at once (3289a4db).
+			if err != nil || listErr != nil || len(list.Accounts) != 1 || list.Accounts[0].ID != pin || !list.Accounts[0].Enabled || list.PendingLogin != "" {
 				t.Fatalf("new enrollment did not become usable by the CLI: %s %+v %v %v", pin, list, err, listErr)
 			}
 		})
