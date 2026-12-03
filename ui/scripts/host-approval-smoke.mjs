@@ -3,7 +3,9 @@
 // answers that allow wait until it has been read to its end, and each card
 // says how many lines it has; deny, × and Esc never wait. A host's notice
 // that an "always allow" could not be kept shows above the status bar, and
-// the status bar says when host mode is allowed for good.
+// the status bar says when host mode is allowed for good: at once after
+// "always allow" in the dialog or a grant taken back on the authorization
+// page, not at the next poll.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -13,6 +15,7 @@ const view = {
   plugins: [{ name: "commands", built_in: true, kind: "host", supported: true, enabled: true, loaded: true, permissions: ["commands", "files"], tools: [] }],
   grants: [],
 };
+const hostModeGrant = { key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] };
 const answers = [];
 const { page, browser, errors } = await createWorkbench({
   viewport: { width: 1280, height: 760 },
@@ -29,9 +32,17 @@ const { page, browser, errors } = await createWorkbench({
         emit(name, data) { for (const handler of this.handlers[name] || []) handler({ data: JSON.stringify(data) }); }
       };
     });
-    await page.route("**/api/host-tools**", route => route.fulfill({ json: view }));
+    await page.route("**/api/host-tools**", route => {
+      // The host takes the grant back and answers with its plugins.
+      const request = route.request();
+      if (request.method() === "POST" && request.postDataJSON()?.revoke_grant === hostModeGrant.key) view.grants = [];
+      return route.fulfill({ json: view });
+    });
     await page.route("**/api/client/approvals/**", route => {
-      answers.push({ id: route.request().url().split("/").at(-1), ...route.request().postDataJSON() });
+      const answer = { id: route.request().url().split("/").at(-1), ...route.request().postDataJSON() };
+      answers.push(answer);
+      // The host keeps an "always" for host mode; the plugins say so when read again.
+      if (answer.id === "forever" && answer.scope === "always") view.grants = [hostModeGrant];
       return route.fulfill({ json: { ok: true } });
     });
   },
@@ -121,14 +132,25 @@ try {
   assert.match(await notice.innerText(), /解决建议：下次询问时再选始终允许/);
   assert.equal(await notice.getAttribute("data-state"), "fail");
 
-  // The status bar: host mode, and whether it is allowed for good.
+  // The status bar: host mode, and whether it is allowed for good. With no
+  // plugin page open the plugins are read every 30 seconds; an "always"
+  // answered in the dialog shows at once.
   const status = page.locator(".status-bar .status-host-mode");
   await status.waitFor();
   assert.equal((await status.innerText()).trim(), "主机模式");
-  view.grants = [{ key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] }];
-  // Opening its page reads the plugins again.
+  await send("request", await command("forever", "npm test"));
+  await dialog().waitFor();
+  await page.waitForTimeout(650);
+  await dialog().getByRole("button", { name: "始终允许" }).click();
+  await dialog().waitFor({ state: "hidden" });
+  assert.deepEqual(answers.at(-1), { id: "forever", scope: "always" });
+  await page.locator(".status-bar").getByRole("button", { name: "主机模式 · 始终允许" }).waitFor({ timeout: 3_000 });
+  // Taken back on the authorization page (read every 5 seconds while open):
+  // at once as well.
   await status.click();
-  await page.locator(".status-bar").getByRole("button", { name: "主机模式 · 始终允许" }).waitFor({ timeout: 15_000 });
+  await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "授权" }).click();
+  await page.locator(".plugin-grants-page").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
+  await page.locator(".status-bar").getByRole("button", { name: "主机模式", exact: true }).waitFor({ timeout: 2_000 });
   assert.deepEqual(errors, []);
   console.log("host approval smoke passed");
 } finally {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 type remotePluginSessionServices struct {
@@ -151,6 +152,12 @@ func (s *Server) clientPluginsRequest(w http.ResponseWriter, r *http.Request, pa
 			Shared bool   `json:"shared"`
 		}
 		if !readJSON(w, r, &in, 8<<10) {
+			return
+		}
+		// Sharing starts the plugin's program on this computer, even one
+		// turned off here; the agent channel may only stop sharing.
+		if in.Shared && requestInitiator(r) == jobInitiatorAgent {
+			refuseAgent(w, usererror.Fail("共享本机插件", "原因是 Agent 通道不能共享本机插件", "在 Cage lite 窗口共享", nil))
 			return
 		}
 		status, err := svc.bridge.setShared(r.Context(), in.Plugin, in.Shared)

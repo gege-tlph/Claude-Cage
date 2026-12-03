@@ -171,6 +171,13 @@ export function useHostPlugins(active) {
     } catch (e) { if (mounted.current && current === revision.current) setLoadError(e.message); }
     await refreshRemoteExtras();
   }, [refreshRemoteExtras]);
+  // An "always" answered in the approval dialog is written by the asking
+  // call just after the answer is taken: read now, and once more a moment
+  // later, so the status bar follows without waiting for the next poll.
+  const refreshAfterGrant = useCallback(() => {
+    void refresh();
+    setTimeout(() => { if (mounted.current) void refresh(); }, 1000);
+  }, [refresh]);
   const loadMarket = useCallback(async (fresh = false) => {
     const current = ++marketRevision.current;
     setMarket(previous => ({ ...previous, loading: true }));
@@ -290,7 +297,7 @@ export function useHostPlugins(active) {
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
   return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
-    clientGrants, revokeClientGrant };
+    clientGrants, revokeClientGrant, refreshAfterGrant };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the

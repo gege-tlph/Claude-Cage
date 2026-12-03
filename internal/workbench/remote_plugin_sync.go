@@ -22,6 +22,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -96,6 +97,13 @@ func (s *Server) getHostPluginSync(w http.ResponseWriter, r *http.Request) {
 func (s *Server) syncHostPlugin(w http.ResponseWriter, r *http.Request) {
 	if !s.hasPluginControlView(r) {
 		http.Error(w, "请通过受信任的 Cage lite 桌面窗口同步插件", http.StatusForbidden)
+		return
+	}
+	// The desktop client sends its plugins here itself. The agent channel,
+	// which carries the window's cookie, would install any archive it
+	// liked, and the plugin starts its program before anything is asked.
+	if requestInitiator(r) == jobInitiatorAgent {
+		refuseAgent(w, usererror.Fail("同步插件", "原因是 Agent 通道不能安装插件", "从连着这台主机的 Cage lite 窗口同步", nil))
 		return
 	}
 	name := strings.TrimSpace(r.URL.Query().Get("name"))

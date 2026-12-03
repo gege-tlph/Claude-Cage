@@ -2946,6 +2946,7 @@ function App() {
       <HostApprovalOverlay
         connectionKey={`${getClientContext().mode}:${getClientContext().connection_id}:${getClientContext().connection?.state || ""}`}
         onNotice={(text) => setToast(text, "error")}
+        onAnswered={(scope) => { if (scope === "always" && pluginsAvailable) hostPlugins.refreshAfterGrant(); }}
       />
     </div>
     </SafetyChecklistContext.Provider>

@@ -177,13 +177,16 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
 // window on this computer's environment, from its controller. The window is
 // brought to the front for each new one. A host also says there when an
 // answer could not be kept as given ("notice"): onNotice shows it.
-export function HostApprovalOverlay({ connectionKey, onNotice }) {
+// onAnswered hears each answer the host took, with its scope.
+export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
   const [queue, setQueue] = useState([]);
   const [submitting, setSubmitting] = useState("");
   const [error, setError] = useState("");
   const focused = useRef(new Set());
   const notice = useRef(onNotice);
   notice.current = onNotice;
+  const answered = useRef(onAnswered);
+  answered.current = onAnswered;
   useEffect(() => {
     if (!nativeAvailable()) return undefined;
     const channels = approvalChannelsForContext(getClientContext(), runtimeURL);
@@ -227,6 +230,7 @@ export function HostApprovalOverlay({ connectionKey, onNotice }) {
     try {
       await api(active.respondPath, { scope });
       setQueue((old) => removeApprovalFromQueue(old, active.id));
+      answered.current?.(scope);
     } catch (e) {
       if (e?.status === 404) setQueue((old) => removeApprovalFromQueue(old, active.id));
       else setError(e?.message || "");

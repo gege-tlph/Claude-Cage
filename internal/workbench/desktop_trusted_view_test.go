@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -78,11 +79,13 @@ func TestTrustedViewTicketIsOnlyIssuedToDesktopEntryWindows(t *testing.T) {
 
 func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 	var forwarded atomic.Int32
-	var initiator atomic.Value
+	var initiator sync.Map // path -> X-Cage-Initiator as the remote host saw it
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/host-tools" {
 			forwarded.Add(1)
-			initiator.Store(r.Header.Get(jobInitiatorHeader))
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/host-tools") {
+			initiator.Store(r.URL.Path, r.Header.Get(jobInitiatorHeader))
 		}
 		jsonReply(w, map[string]bool{"enabled": true})
 	}))
@@ -107,8 +110,8 @@ func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 	d.generation = "conn-remote-1"
 	d.mu.Unlock()
 
-	enable := func(cookies []*http.Cookie, headers ...string) int {
-		r := httptest.NewRequest(http.MethodPost, s.origin+"/api/host-tools", strings.NewReader(`{"enabled":true}`))
+	post := func(path string, cookies []*http.Cookie, headers ...string) int {
+		r := httptest.NewRequest(http.MethodPost, s.origin+path, strings.NewReader(`{"enabled":true}`))
 		r.Header.Set("Origin", s.origin)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(connectionHeader, "conn-remote-1")
@@ -122,6 +125,9 @@ func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 		s.handler().ServeHTTP(w, r)
 		return w.Code
 	}
+	enable := func(cookies []*http.Cookie, headers ...string) int {
+		return post("/api/host-tools", cookies, headers...)
+	}
 	if code := enable(launchWindowSession(t, s, `{"token":"`+s.token+`"}`)); code != http.StatusForbidden || forwarded.Load() != 0 {
 		t.Fatalf("untrusted browser session enabled remote plugins: %d, forwarded=%d", code, forwarded.Load())
 	}
@@ -129,9 +135,15 @@ func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 		t.Fatalf("desktop window could not enable remote plugins: %d, forwarded=%d", code, forwarded.Load())
 	}
 	// The agent channel says who it is on the way to the remote host, which
-	// lets it only narrow (TestHostToolsAgentMayOnlyNarrow).
-	if code := enable(launchWindowSession(t, s, `{"token":"`+s.token+`","trusted_view":true}`), jobInitiatorHeader, jobInitiatorAgent); code != http.StatusOK || initiator.Load() != jobInitiatorAgent {
-		t.Fatalf("the agent's request reached the remote host as %q (%d)", initiator.Load(), code)
+	// lets it only narrow (TestHostToolsAgentMayOnlyNarrow,
+	// TestPluginWideningIsRefusedToTheAgent and the draft, sync and sharing
+	// tests next to it).
+	window := launchWindowSession(t, s, `{"token":"`+s.token+`","trusted_view":true}`)
+	for _, path := range []string{"/api/host-tools", "/api/host-tools/drafts/install", "/api/host-tools/sync"} {
+		code := post(path, window, jobInitiatorHeader, jobInitiatorAgent)
+		if seen, _ := initiator.Load(path); code != http.StatusOK || seen != jobInitiatorAgent {
+			t.Fatalf("the agent's request to %s reached the remote host as %q (%d)", path, seen, code)
+		}
 	}
 }
 

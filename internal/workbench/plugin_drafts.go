@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // guestSubmissionRoot is the neutral folder inside the workspace environment
@@ -602,6 +603,13 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 	}
 	if !s.hasPluginControlView(r) {
 		http.Error(w, "请在受信任的 Cage lite 窗口安装插件草稿", http.StatusForbidden)
+		return
+	}
+	// Claude writes drafts; the person at the window installs them. An
+	// installed plugin starts its own program before anything is asked, so
+	// the agent channel, which carries the window's cookie, may not.
+	if requestInitiator(r) == jobInitiatorAgent {
+		refuseAgent(w, usererror.Fail("安装插件草稿", "原因是 Agent 通道不能安装插件草稿", "在 Cage lite 窗口的「待审核草稿」里安装", nil))
 		return
 	}
 	if s.clientOnly {
