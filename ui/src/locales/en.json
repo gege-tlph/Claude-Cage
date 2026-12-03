@@ -7079,5 +7079,7 @@
   "原因是 Windows 系统提交余量不足": "Windows is low on commit headroom",
   "原因是 Windows 系统提交余量不足（需要 {0} GiB，剩余 {1} GiB）": "Windows is low on commit headroom ({0} GiB needed, {1} GiB left)",
   "原因是电脑可用内存或 Windows 系统提交余量不足": "the computer is low on available memory or Windows commit headroom",
-  "关闭其他程序，或把 Windows 分页文件设为系统管理的大小": "Close other apps, or set the Windows paging file to system managed size"
+  "关闭其他程序，或把 Windows 分页文件设为系统管理的大小": "Close other apps, or set the Windows paging file to system managed size",
+  "连接代理节点超时": "Connecting to the proxy node timed out",
+  "与代理节点握手超时": "The handshake with the proxy node timed out"
 }

@@ -142,6 +142,14 @@ var (
 	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
 
+// nodeDialCode is the step and cause the core logged for a node,
+// "node.<stage>.<cause>", as upstream's failure codes name them: the guest
+// diagnostic passes the timeouts on (upstream 26dd7787). It is a cause only,
+// never shown.
+type nodeDialCode string
+
+func (c nodeDialCode) Error() string { return string(c) }
+
 // InterfaceDialSuspected is told, without waiting, when an exit probe saw
 // the core's dials through its bound interface fail the way #777, #1106 and
 // #1163 report. That only starts a check: the workbench's A/B dial decides.
@@ -279,6 +287,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 			failure.Hop = ""
 		}
 		f := probeDialFailure(failure)
+		f.AlsoCause(nodeDialCode("node." + failure.Stage + "." + failure.Cause))
 		if failure.Stage == managedproxy.DialStageBind && failure.Cause == "address-unavailable" ||
 			runtime.GOOS == "linux" && failure.Stage == managedproxy.DialStageConnect && failure.Cause == "timeout" && onlyCoreTimeouts {
 			suspectInterfaceDial()
@@ -739,6 +748,12 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 // token for the internal diagnostic channel. It never includes raw errors, URLs,
 // addresses, or credentials.
 func diagnosticProbeReason(err error) string {
+	// A node that timed out is named apart from other proxy failures
+	// (upstream 26dd7787).
+	var code nodeDialCode
+	if errors.As(err, &code) && (code == "node.connect.timeout" || code == "node.handshake.timeout") {
+		return string(code)
+	}
 	switch {
 	case errors.Is(err, ErrRealityAuthFailed):
 		return "reality_auth"

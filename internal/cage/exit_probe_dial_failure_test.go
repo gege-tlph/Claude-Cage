@@ -66,6 +66,14 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 			if !ok || f.Route != tc.route {
 				t.Fatalf("failure %+v (route %v)", f, tc.route)
 			}
+			// The guest diagnostic names a node's timeout apart (upstream 26dd7787).
+			want := "proxy_"
+			if strings.HasSuffix(strings.Fields(tc.record)[0], "/timeout") {
+				want = "node." + strings.ReplaceAll(strings.Fields(tc.record)[0], "/", ".")
+			}
+			if reason := diagnosticProbeReason(err); !strings.HasPrefix(reason, want) && !(want == "proxy_" && (reason == "reality_auth" || reason == "interface_dial")) {
+				t.Fatalf("diagnostic reason = %q, want %s…", reason, want)
+			}
 			for _, want := range tc.want {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("missing %q: %s", want, err)

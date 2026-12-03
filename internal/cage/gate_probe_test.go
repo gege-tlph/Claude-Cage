@@ -713,6 +713,10 @@ func TestDiagnosticProbeReasonAnd503Contract(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, "timeout"},
 		{"proxy connect", ErrProxyConnectFailed, "proxy_connect"},
 		{"interface dial", ErrInterfaceDialRefused, "interface_dial"},
+		// A node that timed out is named apart (upstream 26dd7787).
+		{"node connect timeout", errors.Join(ErrProxyConnectFailed, nodeDialCode("node.connect.timeout")), "node.connect.timeout"},
+		{"node handshake timeout", errors.Join(ErrProxyHandshakeFailed, nodeDialCode("node.handshake.timeout")), "node.handshake.timeout"},
+		{"node connect refused", errors.Join(ErrProxyConnectFailed, nodeDialCode("node.connect.refused")), "proxy_connect"},
 		{"other", errors.New("https://user:pass@private.example/secret"), "probe_failed"},
 	} {
 		if got := diagnosticProbeReason(tc.err); got != tc.want {
