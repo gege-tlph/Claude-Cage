@@ -3,6 +3,7 @@ package managedproxy
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -11,12 +12,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // Review 1203b B1/B2 (user 2026-12-03): node domains are resolved within one
-// round's budget, can be cancelled, and only for the nodes in use. Everything
-// here runs on fake interfaces and fake resolvers; nothing touches this
-// computer's network.
+// round's budget, can be cancelled, only for the nodes in use, and a private
+// answer counts only when two resolvers agree. Everything here runs on fake
+// interfaces and fake resolvers; nothing touches this computer's network.
 
 var (
 	roundTestIfaces = []hostInterface{
@@ -25,6 +28,8 @@ var (
 		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
 	}
 	tailnetNode = netip.MustParseAddr("100.78.102.7")
+	lanNode     = netip.MustParseAddr("10.8.0.5")
+	publicNode  = netip.MustParseAddr("203.0.113.9")
 )
 
 func roundTestRoute(dst netip.Addr) (netip.Addr, bool) {
@@ -356,5 +361,154 @@ func TestOnlyNodesInUseAreResolved(t *testing.T) {
 	// Without a route group or rules nothing is in use.
 	if used := nodesInUse(nil, nil, nil, []string{"x"}); len(used) != 0 {
 		t.Fatalf("empty config in use: %v", used)
+	}
+}
+
+// fakeResolvers answers each DoH endpoint with its own function.
+func fakeResolvers(t *testing.T, answers map[string]func(ctx context.Context) ([]netip.Addr, error)) {
+	t.Helper()
+	old := queryDoHServer
+	queryDoHServer = func(ctx context.Context, server string, _ []string, _ *dns.Msg, _ []byte) ([]netip.Addr, error) {
+		answer, ok := answers[server]
+		if !ok {
+			return nil, errors.New("unexpected resolver " + server)
+		}
+		return answer(ctx)
+	}
+	t.Cleanup(func() { queryDoHServer = old })
+}
+
+func answer(addrs ...netip.Addr) func(context.Context) ([]netip.Addr, error) {
+	return func(context.Context) ([]netip.Addr, error) { return addrs, nil }
+}
+
+func failing(context.Context) ([]netip.Addr, error) { return nil, errors.New("connection refused") }
+
+func hanging(ctx context.Context) ([]netip.Addr, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestPrivateNodeAnswerNeedsTwoResolvers(t *testing.T) {
+	const a, b, c = "https://a.test/dns-query", "https://b.test/dns-query", "https://c.test/dns-query"
+	link := netip.MustParseAddr("169.254.10.1")
+	fake := netip.MustParseAddr("198.18.0.5")
+	ula := netip.MustParseAddr("fd12:3456::7")
+	for _, tc := range []struct {
+		name    string
+		answers map[string]func(context.Context) ([]netip.Addr, error)
+		want    []netip.Addr
+		wantErr error
+	}{
+		{"two give the same private address", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: answer(tailnetNode)}, []netip.Addr{tailnetNode}, nil},
+		{"two give different private addresses", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: answer(lanNode)}, nil, errUnconfirmedPrivate},
+		{"only one answers, the other fails", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: failing}, nil, errUnconfirmedPrivate},
+		{"only one answers, the other times out", map[string]func(context.Context) ([]netip.Addr, error){a: answer(lanNode), b: hanging}, nil, errUnconfirmedPrivate},
+		{"only one answers, the other says no such name", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: func(context.Context) ([]netip.Addr, error) { return nil, errDNSNotFound }}, nil, errUnconfirmedPrivate},
+		{"a ULA address alone is not used", map[string]func(context.Context) ([]netip.Addr, error){a: answer(ula), b: failing}, nil, errUnconfirmedPrivate},
+		{"a ULA address two resolvers agree on is used", map[string]func(context.Context) ([]netip.Addr, error){a: answer(ula), b: answer(ula)}, []netip.Addr{ula}, nil},
+		{"a public answer wins over a lone private one", map[string]func(context.Context) ([]netip.Addr, error){a: answer(lanNode), b: answer(publicNode)}, []netip.Addr{publicNode}, nil},
+		{"link-local and fake-IP count as private", map[string]func(context.Context) ([]netip.Addr, error){a: answer(link, fake), b: answer(publicNode)}, []netip.Addr{publicNode}, nil},
+		{"a public answer keeps the node public even against two private ones", map[string]func(context.Context) ([]netip.Addr, error){a: answer(lanNode), b: answer(lanNode), c: answer(publicNode)}, []netip.Addr{publicNode}, nil},
+		{"two of three agree; the third's private address is dropped", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: answer(lanNode), c: answer(tailnetNode)}, []netip.Addr{tailnetNode}, nil},
+		{"one resolver configured: its answer stands", map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode)}, []netip.Addr{tailnetNode}, nil},
+		{"both say no such name", map[string]func(context.Context) ([]netip.Addr, error){a: func(context.Context) ([]netip.Addr, error) { return nil, errDNSNotFound }, b: func(context.Context) ([]netip.Addr, error) { return nil, errDNSNotFound }}, nil, errDNSNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeResolvers(t, tc.answers)
+			var servers []string
+			for _, server := range []string{a, b, c} {
+				if _, ok := tc.answers[server]; ok {
+					servers = append(servers, server)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			got, err := dohLookupServerIPs(ctx, "node.example.test", servers, nil, false)
+			if !errors.Is(err, tc.wantErr) || !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, %v; want %v, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+
+	// A public answer does not wait for a resolver that hangs.
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){a: answer(publicNode), b: hanging})
+	begin := time.Now()
+	got, err := dohLookupServerIPs(context.Background(), "node.example.test", []string{a, b}, nil, false)
+	if err != nil || !slices.Equal(got, []netip.Addr{publicNode}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if elapsed := time.Since(begin); elapsed > time.Second {
+		t.Fatalf("public answer waited %v for the hanging resolver", elapsed)
+	}
+}
+
+// Which resolver answers first no longer moves a node between interfaces,
+// and an unconfirmed private answer keeps the node's last result.
+func TestPrivateNodeAnswerDoesNotFlapBetweenInterfaces(t *testing.T) {
+	const cloudflare, mainland = "https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	mockHostNetworkWithDNSContext(t, roundTestIfaces, roundTestRoute, dohLookupServerIPs)
+	nowFunc = func() time.Time { return now }
+	input := routeAll(t, []byte(testDoHConfig+"proxies:\n  - {name: n, type: http, server: node.example.test, port: 443}\n"))
+	bindTo := func() any {
+		t.Helper()
+		bound, err := BindInterface(input, "en0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, nodes := proxyMapByName(t, bound)
+		return nodes["n"]["interface-name"]
+	}
+	jitter := func(addrs ...netip.Addr) func(context.Context) ([]netip.Addr, error) {
+		return func(context.Context) ([]netip.Addr, error) {
+			time.Sleep(time.Duration(rand.IntN(3)) * time.Millisecond)
+			return addrs, nil
+		}
+	}
+
+	// 1.1.1.1 says the node is on the second NIC's subnet, the mainland
+	// resolver gives its public address: whoever answers first, it stays on
+	// the physical uplink.
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){cloudflare: jitter(lanNode), mainland: jitter(publicNode)})
+	for range 20 {
+		serverDNS.reset()
+		if got := bindTo(); got != nil {
+			t.Fatalf("node bound to %v on a race between resolvers", got)
+		}
+	}
+
+	// Both agree on the private address: it is used.
+	serverDNS.reset()
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){cloudflare: jitter(lanNode), mainland: jitter(lanNode)})
+	if got := bindTo(); got != "eth1" {
+		t.Fatalf("confirmed private node = %v, want eth1", got)
+	}
+	bound, err := BindInterface(input, "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeRuntime(t, bound)
+
+	// Later they disagree, or only one answers: the node keeps eth1.
+	for _, answers := range []map[string]func(context.Context) ([]netip.Addr, error){
+		{cloudflare: answer(tailnetNode), mainland: answer(lanNode)},
+		{cloudflare: answer(lanNode), mainland: failing},
+	} {
+		now = now.Add(serverDNSCacheTTL + time.Second)
+		fakeResolvers(t, answers)
+		if !BindingMatches(path, "en0") {
+			t.Fatal("an unconfirmed private answer moved the node")
+		}
+		if got := bindTo(); got != "eth1" {
+			t.Fatalf("rebinding on an unconfirmed answer = %v, want the last result eth1", got)
+		}
+	}
+
+	// A public answer moves it back to the physical uplink.
+	now = now.Add(serverDNSCacheTTL + time.Second)
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){cloudflare: answer(lanNode), mainland: answer(publicNode)})
+	if BindingMatches(path, "en0") {
+		t.Fatal("a public answer did not move the node back to the physical uplink")
 	}
 }

@@ -42,6 +42,11 @@ var (
 	fakeIPPrefix        = netip.MustParsePrefix("198.18.0.0/15")
 
 	errDNSNotFound = errors.New("dns name not found")
+	// errUnconfirmedPrivate: a resolver answered with a private address that
+	// no second resolver confirmed, and none answered with a public one. The
+	// cache treats it like a timeout, so the node keeps its last result.
+	// Internal like errDNSNotFound: it never reaches the interface.
+	errUnconfirmedPrivate = errors.New("private node address not confirmed by a second resolver")
 
 	// Non-macOS local container/VM bridges, hypervisor host-only networks, and
 	// Windows virtual switches / mobile hotspot adapters (English & Chinese).
@@ -161,6 +166,7 @@ var (
 	listHostInterfaces = systemHostInterfaces
 	probeRouteSourceIP = systemRouteSourceIP
 	lookupServerIPs    = dohLookupServerIPs
+	queryDoHServer     = querySingleDoHServer
 	nowFunc            = time.Now
 	dohTransport       = &http.Transport{
 		Proxy:               nil,
@@ -858,6 +864,73 @@ func dohLookupServerIPs(ctx context.Context, host string, servers, bootstrap []s
 	return nil, errors.New("节点 DoH 解析失败")
 }
 
+// publicNodeAddr: addr is a public unicast address. Everything else counts as
+// private for a node's answer: RFC 1918, CGNAT 100.64/10 (Tailscale),
+// link-local, ULA, loopback, unspecified, multicast and the fake-IP range.
+func publicNodeAddr(addr netip.Addr) bool {
+	addr = addr.WithZone("").Unmap()
+	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!tailscaleIPv4Prefix.Contains(addr) && !tailscaleIPv6Prefix.Contains(addr) && !fakeIPPrefix.Contains(addr)
+}
+
+// familyAnswers gathers one record type's answers from a node domain's
+// resolvers. Which resolver answers first must not decide the node's route
+// (review 1203b B2, user 2026-12-03):
+//   - a public answer from any resolver is used at once: a public address
+//     keeps the node on the physical uplink whatever the others say;
+//   - a private address is used only when two resolvers gave that same
+//     address, and no resolver gave a public one;
+//   - a private answer alone, or two that differ, is errUnconfirmedPrivate:
+//     the node keeps its last result.
+//
+// With a single resolver configured, its answer stands: there is no second
+// one to ask, and the core uses that same answer.
+type familyAnswers struct {
+	need   int // resolvers that must give the same private address
+	public []netip.Addr
+	votes  map[netip.Addr]int
+	order  []netip.Addr // private addresses in the order first given
+}
+
+func newFamilyAnswers(resolvers int) *familyAnswers {
+	return &familyAnswers{need: min(2, max(resolvers, 1)), votes: map[netip.Addr]int{}}
+}
+
+// add counts one resolver's answer and says whether it was public.
+func (a *familyAnswers) add(addrs []netip.Addr) bool {
+	seen := map[netip.Addr]bool{}
+	for _, addr := range addrs {
+		addr = addr.WithZone("").Unmap()
+		if !addr.IsValid() || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		if publicNodeAddr(addr) {
+			a.public = append(a.public, addr)
+			continue
+		}
+		if a.votes[addr] == 0 {
+			a.order = append(a.order, addr)
+		}
+		a.votes[addr]++
+	}
+	return len(a.public) > 0
+}
+
+// result decides on the answers given so far.
+func (a *familyAnswers) result() ([]netip.Addr, bool) {
+	if len(a.public) > 0 {
+		return a.public, true
+	}
+	var confirmed []netip.Addr
+	for _, addr := range a.order {
+		if a.votes[addr] >= a.need {
+			confirmed = append(confirmed, addr)
+		}
+	}
+	return confirmed, len(confirmed) > 0
+}
+
 func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, bootstrap []string) ([]netip.Addr, error) {
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(host), qtype)
@@ -872,25 +945,33 @@ func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, boo
 		err   error
 	}
 	ch := make(chan serverResult, len(servers))
+	// Read once: the queries left running after a public answer end with
+	// reqCtx, after this returns.
+	query := queryDoHServer
 	for _, server := range servers {
 		go func(endpoint string) {
-			addrs, err := querySingleDoHServer(reqCtx, endpoint, bootstrap, q, wire)
+			addrs, err := query(reqCtx, endpoint, bootstrap, q, wire)
 			ch <- serverResult{addrs: addrs, err: err}
 		}(server)
 	}
+	answers := newFamilyAnswers(len(servers))
 	var firstErr error
 	sawNotFound := false
-	for range servers {
+	// Every resolver is waited for unless one answers with a public address:
+	// a later public answer would change a private result.
+	waiting := len(servers)
+collect:
+	for waiting > 0 {
 		select {
 		case <-ctx.Done():
-			if sawNotFound {
-				return nil, errDNSNotFound
-			}
-			return nil, ctx.Err()
+			break collect
 		case res := <-ch:
+			waiting--
 			if res.err == nil && len(res.addrs) > 0 {
-				cancel()
-				return res.addrs, nil
+				if answers.add(res.addrs) {
+					break collect
+				}
+				continue
 			}
 			if errors.Is(res.err, errDNSNotFound) {
 				sawNotFound = true
@@ -899,11 +980,21 @@ func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, boo
 			}
 		}
 	}
+	cancel()
+	if addrs, ok := answers.result(); ok {
+		return addrs, nil
+	}
+	if len(answers.order) > 0 {
+		return nil, errUnconfirmedPrivate
+	}
 	if sawNotFound {
 		return nil, errDNSNotFound
 	}
 	if firstErr != nil {
 		return nil, firstErr
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return nil, errors.New("节点 DoH 解析失败")
 }
