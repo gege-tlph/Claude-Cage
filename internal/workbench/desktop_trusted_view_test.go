@@ -139,10 +139,38 @@ func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 	// TestPluginWideningIsRefusedToTheAgent and the draft, sync and sharing
 	// tests next to it).
 	window := launchWindowSession(t, s, `{"token":"`+s.token+`","trusted_view":true}`)
-	for _, path := range []string{"/api/host-tools", "/api/host-tools/drafts/install", "/api/host-tools/sync"} {
-		code := post(path, window, jobInitiatorHeader, jobInitiatorAgent)
-		if seen, _ := initiator.Load(path); code != http.StatusOK || seen != jobInitiatorAgent {
-			t.Fatalf("the agent's request to %s reached the remote host as %q (%d)", path, seen, code)
+	if code := post("/api/host-tools", window, jobInitiatorHeader, jobInitiatorAgent); code != http.StatusOK {
+		t.Fatalf("the agent's host tools request did not reach the remote host: %d", code)
+	}
+	if seen, _ := initiator.Load("/api/host-tools"); seen != jobInitiatorAgent {
+		t.Fatalf("the agent's host tools request reached the remote host as %q", seen)
+	}
+	// Installing a draft and syncing a plugin only widen: the gateway refuses
+	// the agent itself, so a remote host from before its own check is safe
+	// too (cage-13 R3). The window's requests still go through.
+	for path, next := range map[string]string{
+		"/api/host-tools/drafts/install": "在 Cage lite 窗口的「待审核草稿」里安装",
+		"/api/host-tools/sync":           "从连着这台主机的 Cage lite 窗口同步",
+	} {
+		r := httptest.NewRequest(http.MethodPost, s.origin+path, strings.NewReader(`{}`))
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(connectionHeader, "conn-remote-1")
+		r.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
+		for _, c := range window {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		refusedToAgent(t, w, "reach "+path+" on the remote host", next)
+		if seen, ok := initiator.Load(path); ok {
+			t.Fatalf("the agent's request to %s was forwarded as %q", path, seen)
+		}
+		if code := post(path, window); code != http.StatusOK {
+			t.Fatalf("the window's request to %s did not reach the remote host: %d", path, code)
+		}
+		if seen, _ := initiator.Load(path); seen == jobInitiatorAgent {
+			t.Fatalf("the window's request to %s reached the remote host as the agent", path)
 		}
 	}
 }
