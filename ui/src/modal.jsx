@@ -23,8 +23,11 @@ function focusModal(node) {
   target?.focus();
 }
 
-// icon, when given, goes before the title (a status icon).
-export function Modal({ title, icon, children, onClose, wide = false, footer, anchor }) {
+// icon, when given, goes before the title (a status icon); aside goes after
+// it, before the close button. scrimCloses false keeps the dialog open when
+// the page around it is clicked: one that pops up on its own must not take a
+// click meant for the page as an answer.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true }) {
   const tr = useTranslation();
   const panel = useRef(),
     closeRef = useRef(onClose);
@@ -126,7 +129,7 @@ export function Modal({ title, icon, children, onClose, wide = false, footer, an
     <div
       className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
+        if (scrimCloses && e.target === e.currentTarget) onClose?.();
       }}
     >
       <section
@@ -138,6 +141,7 @@ export function Modal({ title, icon, children, onClose, wide = false, footer, an
       >
         <header className="modal-head">
           <h2>{icon}{tr(title)}</h2>
+          {aside}
           {onClose && (
             <button
               className="icon-button close-modal"

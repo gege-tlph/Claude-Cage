@@ -6903,5 +6903,22 @@
   "授权请求标识无效": "Invalid approval request ID",
   "授权选项无效": "Invalid approval choice",
   "此请求不支持始终允许": "This request can't be always allowed",
-  "请在本机 Cage lite 窗口处理授权请求": "Handle approval requests in the Cage lite window on this computer"
+  "请在本机 Cage lite 窗口处理授权请求": "Handle approval requests in the Cage lite window on this computer",
+  "无": "None",
+  "拒绝 · {0} 秒": "Deny · {0} s",
+  "目录": "Folder",
+  "操作": "Operation",
+  "命令行": "Shell",
+  "运行于": "Runs on",
+  "远程主机 · 系统账户": "Remote host · system account",
+  "这台电脑 · 当前用户": "This computer · current user",
+  "运行方式": "Runs",
+  "排队中的请求": "Queued requests",
+  "每次确认": "Ask every time",
+  "参数": "Arguments",
+  "标准输入": "Standard input",
+  "运行选项": "Run options",
+  "内容": "Content",
+  "原文": "Old text",
+  "新文": "New text"
 }

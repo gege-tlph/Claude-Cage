@@ -1,0 +1,29 @@
+/* The approval question in our modal frame (modal-scrim, modal-head,
+   modal-body, modal-footer), above any other dialog. Upstream 0a89cd51,
+   without its progress bar: the deny button counts down instead. */
+.host-approval-layer > .modal-scrim { z-index: 60; }
+.host-approval-layer .modal { width: min(560px, 100%); }
+.host-approval-layer .modal-head { gap: 10px; }
+.host-approval-layer .modal-head h2 { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 1.0714rem; line-height: 1.3; }
+.host-approval-badge { width: 32px; height: 32px; flex: none; display: inline-grid; place-items: center; border-radius: 9px; background: color-mix(in srgb, var(--warning) 13%, var(--chrome)); color: var(--warning); }
+.host-approval-badge.remote { background: color-mix(in srgb, var(--accent) 12%, var(--chrome)); color: var(--strong); }
+.host-approval-badge.inbound { background: color-mix(in srgb, var(--danger) 12%, var(--chrome)); color: var(--danger); }
+.host-approval-queue { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 0.7143rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.host-approval-body { display: grid; gap: 12px; padding-block: 16px 18px; }
+.host-approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 0.8571rem; }
+.host-approval-facts dt { color: var(--muted); }
+.host-approval-facts dd { margin: 0; color: var(--ink); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.host-approval-facts code { font-size: 0.8214rem; user-select: text; }
+.host-approval-chips { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.host-approval-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line-subtle, var(--line)); border-radius: 999px; background: var(--chrome); color: var(--ink); font-size: 0.7857rem; white-space: nowrap; }
+.host-approval-chip.strong { flex: none; color: var(--warning); border-color: color-mix(in srgb, var(--warning) 35%, var(--line)); background: color-mix(in srgb, var(--warning) 9%, var(--paper)); }
+.host-approval-code-card { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--chrome); overflow: hidden; }
+.host-approval-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 2px 6px 2px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.7857rem; }
+.host-approval-copy { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border: 0; background: transparent; color: var(--muted); font-size: 0.7857rem; }
+.host-approval-copy:hover { background: var(--hover); color: var(--strong); }
+.host-approval-code { margin: 0; max-height: 180px; overflow: auto; padding: 10px 12px; font-size: 0.8214rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--ink); }
+.host-approval-empty { padding: 10px 12px; color: var(--muted); font-size: 0.8214rem; }
+/* Both texts share one cell: the hidden one is the widest the count gets. */
+.host-approval-deny { display: inline-grid; font-variant-numeric: tabular-nums; }
+.host-approval-deny-text { grid-area: 1 / 1; white-space: nowrap; }
+.host-approval-deny-text[aria-hidden="true"] { visibility: hidden; }
