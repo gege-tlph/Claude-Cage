@@ -109,6 +109,18 @@ func (r *Runtime) RestoreArchive(ctx context.Context, archiveID string) error {
 	return r.recordStorage(ctx, archived.ID)
 }
 
+// HasArchive reports whether the archived container of archiveID exists.
+// It only reads: the startup recovery of device-reset archives asks before
+// any job runs.
+func (r *Runtime) HasArchive(ctx context.Context, archiveID string) (bool, error) {
+	name, err := r.archiveContainerName(archiveID)
+	if err != nil {
+		return false, err
+	}
+	archived, err := r.inspectNamed(ctx, name)
+	return archived != nil, err
+}
+
 // DeleteArchive permanently removes a stopped archived container.
 func (r *Runtime) DeleteArchive(ctx context.Context, archiveID string) error {
 	target, err := r.archiveContainerName(archiveID)
