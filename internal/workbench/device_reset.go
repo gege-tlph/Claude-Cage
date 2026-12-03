@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,6 +98,10 @@ type deviceResetArchive struct {
 	// in the archive because they are back in their places: a rollback put
 	// them back before another piece failed. A restore leaves them there.
 	InPlace []string `json:"in_place,omitempty"`
+	// RestoreSwap, while a restore moves this archive's pieces back, names
+	// the folder holding the environment it replaces (审查 N3c). Startup
+	// recovery reads it if the restore stopped part way.
+	RestoreSwap string `json:"restore_swap,omitempty"`
 }
 
 // Archive states. A rebuild or restore writes staging while it moves files;
@@ -207,6 +212,9 @@ type deviceResetHooks struct {
 	archiveDirSize func(string) int64
 	// archivedContainers stands in for the container engine in tests.
 	archivedContainers func() (archivedContainers, error)
+	// afterRestoreMove runs after each piece a Lima restore moves, named
+	// "current:<piece>" or "archive:<piece>"; tests stop the restore there.
+	afterRestoreMove func(string)
 }
 
 // archivedContainers: what archive recovery, restore and deletion ask the
@@ -599,6 +607,13 @@ func (s *Server) recoverDeviceResetArchives() {
 	if err != nil {
 		return
 	}
+	// A restore that stopped part way is sorted out first: it may move the
+	// replaced environment back out of its swap folder (审查 N3c).
+	for _, entry := range entries {
+		if entry.IsDir() && deviceResetIDPattern.MatchString(entry.Name()) {
+			s.recoverInterruptedRestore(filepath.Join(root, entry.Name()))
+		}
+	}
 	probe := &archiveProbe{s: s}
 	for _, entry := range entries {
 		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
@@ -606,6 +621,90 @@ func (s *Server) recoverDeviceResetArchives() {
 		}
 		s.recoverStagingArchive(filepath.Join(root, entry.Name()), probe)
 	}
+}
+
+// archiveInstanceName is the Lima instance an archive's environment runs as.
+func (s *Server) archiveInstanceName(manifest *deviceResetArchive) string {
+	if manifest.InstanceName != "" {
+		return manifest.InstanceName
+	}
+	return cage.InstanceName(s.profile, s.environmentDir())
+}
+
+// limaPiecePlaces maps each archive piece (archivePieces) to where it lives
+// while its environment is the current one.
+func (s *Server) limaPiecePlaces(instName string) map[string]string {
+	limaHome := s.deviceResetLimaHome()
+	stateDir := filepath.Join(s.profile, "state")
+	return map[string]string{
+		"lima-instance":      filepath.Join(limaHome, instName),
+		"lima-base":          filepath.Join(limaHome, vmname.Template),
+		"base-version":       filepath.Join(stateDir, ".agent-vm-base-version"),
+		"base-built-by":      filepath.Join(stateDir, ".agent-vm-base-built-by"),
+		"guest-profile.json": filepath.Join(s.profile, guestprofile.Filename),
+	}
+}
+
+// recoverInterruptedRestore sorts out a Lima restore that stopped part way:
+// Cage lite closed or killed between two moves (审查 N3c). The archive being
+// restored is staging and names the swap folder that holds the environment
+// it replaces (RestoreSwap).
+//   - None of the archive's pieces went back yet: the replaced environment's
+//     pieces return from the swap folder to their places, as the restore's
+//     own undo does. The archive is whole again.
+//   - Some went back: those are recorded in InPlace, so restoring the archive
+//     again moves the rest. The swap folder keeps the replaced environment.
+//
+// Either way the archive stays staging, without RestoreSwap, and
+// recoverStagingArchive then makes both folders ready or incomplete by what
+// they hold. Nothing is deleted here, and a place already taken is left alone.
+func (s *Server) recoverInterruptedRestore(dir string) {
+	manifestPath := filepath.Join(dir, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return
+	}
+	var manifest deviceResetArchive
+	if json.Unmarshal(data, &manifest) != nil || manifest.ID != filepath.Base(dir) || manifest.State != archiveStaging ||
+		manifest.RestoreSwap == "" || !deviceResetIDPattern.MatchString(manifest.RestoreSwap) || manifest.RestoreSwap == manifest.ID {
+		return
+	}
+	swapDir := filepath.Join(s.deviceResetArchivesRoot(), manifest.RestoreSwap)
+	places := s.limaPiecePlaces(s.archiveInstanceName(&manifest))
+	var back []string
+	for _, piece := range manifest.archivePieces() {
+		if *piece.has && !pathExists(filepath.Join(dir, piece.name)) {
+			back = append(back, piece.name)
+		}
+	}
+	if len(back) == 0 {
+		for _, piece := range (&deviceResetArchive{}).archivePieces() {
+			src, place := filepath.Join(swapDir, piece.name), places[piece.name]
+			if !pathExists(src) || pathExists(place) {
+				continue
+			}
+			if err := movePath(src, place); err != nil {
+				diagnostics.Log("warn", "device-reset", fmt.Sprintf("interrupted restore of %s: %s not put back: %v", manifest.ID, piece.name, err))
+			}
+		}
+	} else {
+		inPlace := manifest.inPlace()
+		for _, piece := range manifest.archivePieces() {
+			if !slices.Contains(back, piece.name) || !pathExists(places[piece.name]) {
+				continue
+			}
+			*piece.has = false
+			if !inPlace[piece.name] {
+				manifest.InPlace = append(manifest.InPlace, piece.name)
+			}
+		}
+	}
+	manifest.RestoreSwap = ""
+	if err := writePrivate(manifestPath, manifest); err != nil {
+		diagnostics.Log("warn", "device-reset", fmt.Sprintf("interrupted restore of %s not recovered: %v", manifest.ID, err))
+		return
+	}
+	diagnostics.Log("info", "device-reset", fmt.Sprintf("interrupted restore of %s recovered: %d pieces had gone back", manifest.ID, len(back)))
 }
 
 // archiveProbe asks the container engine about archived containers, loading
@@ -1629,6 +1728,15 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	if json.Unmarshal(data, &manifest) != nil || manifest.State != archiveReady || manifest.ID != archiveID {
 		return errors.New("旧环境归档元数据无效，已停止恢复以保护现有数据")
 	}
+	// Every piece the archive names must be there: a stopped restore is
+	// recovered by which of them left the folder (recoverInterruptedRestore).
+	if manifest.RuntimeKind != "container" {
+		for _, piece := range manifest.archivePieces() {
+			if *piece.has && !pathExists(filepath.Join(archiveDir, piece.name)) {
+				return errors.New("旧环境归档缺少文件，已停止恢复以保护现有数据")
+			}
+		}
+	}
 
 	s.setMessage("正在停止当前环境以回滚旧环境归档…")
 	if err := s.hookStopEnv(ctx); err != nil {
@@ -1732,21 +1840,16 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 		return s.hookStartEnv(false)
 	}
 
-	limaHome := s.deviceResetLimaHome()
-	instName := manifest.InstanceName
-	if instName == "" {
-		instName = cage.InstanceName(s.profile, s.environmentDir())
-	}
-	stateDir := filepath.Join(s.profile, "state")
-
+	instName := s.archiveInstanceName(&manifest)
 	if err := host.EnsurePrivateDir(swapDir); err != nil {
 		return err
 	}
-	instSrc := filepath.Join(limaHome, instName)
-	baseSrc := filepath.Join(limaHome, vmname.Template)
-	baseVerSrc := filepath.Join(stateDir, ".agent-vm-base-version")
-	baseBuiltSrc := filepath.Join(stateDir, ".agent-vm-base-built-by")
-	profileSrc := filepath.Join(s.profile, guestprofile.Filename)
+	places := s.limaPiecePlaces(instName)
+	instSrc := places["lima-instance"]
+	baseSrc := places["lima-base"]
+	baseVerSrc := places["base-version"]
+	baseBuiltSrc := places["base-built-by"]
+	profileSrc := places["guest-profile.json"]
 
 	swap := deviceResetArchive{ID: swapID, State: archiveStaging, CreatedAt: time.Now().Unix(), RuntimeKind: manifest.RuntimeKind, InstanceName: instName, InPlace: manifest.InPlace}
 	if cur, _ := guestprofile.Load(s.profile); cur != nil {
@@ -1775,9 +1878,29 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	// Persist the intent first so an interrupted swap leaves a self-describing
 	// staging directory instead of unexplained files.
 	_ = writePrivate(filepath.Join(swapDir, "manifest.json"), swap)
+	// The archive is staging while its pieces move and names the swap folder:
+	// a restore stopped part way (Cage lite closed or killed) would otherwise
+	// leave a ready archive missing pieces and a swap folder that only reads
+	// as incomplete (审查 N3c). The next startup, or a failure here, sorts
+	// both out (recoverInterruptedRestore).
+	staged := manifest
+	staged.State = archiveStaging
+	staged.RestoreSwap = swapID
+	if err := writePrivate(filepath.Join(archiveDir, "manifest.json"), staged); err != nil {
+		_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
+		_ = os.Remove(swapDir)
+		return err
+	}
+	moved := func(name string) {
+		if hook := s.deviceReset.afterRestoreMove; hook != nil {
+			hook(name)
+		}
+	}
 
 	// undo puts every moved piece back. Nothing is deleted: the only removals
-	// are of the (empty) swap directory after all pieces returned.
+	// are of the (empty) swap directory after all pieces returned. Both
+	// folders are then recovered by what they hold, which makes the archive
+	// ready again.
 	var restoredFromArchive []pair
 	undo := func() {
 		for i := len(restoredFromArchive) - 1; i >= 0; i-- {
@@ -1794,18 +1917,32 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
 			_ = os.Remove(swapDir)
 		}
+		s.recoverInterruptedRestore(archiveDir)
+		probe := &archiveProbe{s: s}
+		s.recoverStagingArchive(archiveDir, probe)
+		s.recoverStagingArchive(swapDir, probe)
 	}
 
 	for _, p := range curPairs {
 		if inPlace[filepath.Base(p.dst)] {
 			continue
 		}
-		moved, err := moveIfExists(p.src, p.dst)
+		wasMoved, err := moveIfExists(p.src, p.dst)
 		if err != nil {
 			undo()
 			return fmt.Errorf("暂存当前环境失败，未做任何改动：%w", err)
 		}
-		*p.moved = moved
+		*p.moved = wasMoved
+		if wasMoved {
+			moved("current:" + filepath.Base(p.dst))
+		}
+	}
+	// The swap folder now holds the replaced environment: its manifest says
+	// so before any of the archive's pieces move, so a stop from here on
+	// leaves it ready (审查 N3c).
+	if err := writePrivate(filepath.Join(swapDir, "manifest.json"), swap); err != nil {
+		undo()
+		return fmt.Errorf("暂存当前环境失败，未做任何改动：%w", err)
 	}
 	for _, p := range archPairs {
 		if !*p.moved {
@@ -1816,6 +1953,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			return fmt.Errorf("恢复旧环境失败，已还原当前环境：%w", err)
 		}
 		restoredFromArchive = append(restoredFromArchive, p)
+		moved("archive:" + filepath.Base(p.src))
 	}
 
 	// Keep the replaced environment as a normal rollback target.

@@ -695,3 +695,224 @@ type failingRestoreContainers struct {
 func (f *failingRestoreContainers) RestoreArchive(context.Context, string) error {
 	return errors.New("engine refused the rename")
 }
+
+// limaRestoreForTest sets up a current Lima environment ("new" in every
+// piece) and a ready archive of an old one ("old"): the places and the
+// archive's ID.
+func limaRestoreForTest(t *testing.T, s *Server) (map[string]string, string) {
+	t.Helper()
+	s.deviceReset.stopEnv = func(context.Context) error { return nil }
+	s.deviceReset.startEnv = func(bool) error { return nil }
+	instName := s.archiveInstanceName(&deviceResetArchive{})
+	places := s.limaPiecePlaces(instName)
+	for name, place := range places {
+		path := place
+		if name == "lima-instance" || name == "lima-base" {
+			path = filepath.Join(place, "marker.txt")
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("new"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := "ab12ab12ab12ab12"
+	writeStagingArchive(t, s, deviceResetArchive{ID: id, State: archiveReady, CreatedAt: 1, RuntimeKind: "qemu", InstanceName: instName,
+		HasInstance: true, HasBaseTemplate: true, HasBaseVersion: true, HasBaseBuiltBy: true, HasGuestProfile: true},
+		"lima-instance", "lima-base", "base-version", "base-built-by", "guest-profile.json")
+	return places, id
+}
+
+// limaPieceContent reads a piece at path: "" when it is not there.
+func limaPieceContent(name, path string) string {
+	if name == "lima-instance" || name == "lima-base" {
+		path = filepath.Join(path, "marker.txt")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// stopRestoreAfter runs a restore of id and stops it, as a closed or killed
+// Cage lite would, right after the move named at.
+func stopRestoreAfter(t *testing.T, s *Server, id, at string) {
+	t.Helper()
+	reached := false
+	s.deviceReset.afterRestoreMove = func(name string) {
+		if name == at {
+			reached = true
+			runtime.Goexit()
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.restoreDeviceArchive(id)
+	}()
+	<-done
+	s.deviceReset.afterRestoreMove = nil
+	if !reached {
+		t.Fatalf("the restore never moved %s", at)
+	}
+}
+
+func archivesByID(s *Server) map[string]deviceResetArchive {
+	out := map[string]deviceResetArchive{}
+	for _, archive := range s.listDeviceResetArchives() {
+		out[archive.ID] = archive
+	}
+	return out
+}
+
+// A Lima restore stopped while it was still moving the current environment
+// aside (审查 N3c): startup puts that environment back and the archive is
+// whole and ready again, so nothing is split across two archives.
+func TestLimaRestoreStoppedBeforeTheArchiveMovedPutsTheEnvironmentBack(t *testing.T) {
+	s := testServer(t)
+	places, id := limaRestoreForTest(t, s)
+	stopRestoreAfter(t, s, id, "current:lima-base")
+	if len(s.listDeviceResetArchives()) != 0 {
+		t.Fatalf("archives listed while the restore was half done: %+v", s.listDeviceResetArchives())
+	}
+
+	s.recoverDeviceResetArchives()
+
+	for name, place := range places {
+		if got := limaPieceContent(name, place); got != "new" {
+			t.Fatalf("%s after startup: %q", name, got)
+		}
+	}
+	archives := archivesByID(s)
+	original := archives[id]
+	if len(archives) != 1 || original.State != archiveReady || len(original.InPlace) != 0 || original.RestoreSwap != "" ||
+		!original.HasInstance || !original.HasBaseTemplate || !original.HasBaseVersion || !original.HasBaseBuiltBy || !original.HasGuestProfile {
+		t.Fatalf("archives after startup: %+v", archives)
+	}
+	if err := s.restoreDeviceArchive(id); err != nil {
+		t.Fatalf("restore after startup: %v", err)
+	}
+	for name, place := range places {
+		if got := limaPieceContent(name, place); got != "old" {
+			t.Fatalf("%s after the restore: %q", name, got)
+		}
+	}
+}
+
+// Stopped after some of the archive's pieces went back: the archive names
+// them in InPlace and stays ready, the swap folder is a ready archive of the
+// replaced environment, and restoring the archive again finishes the job.
+func TestLimaRestoreStoppedHalfwayFinishesOnTheNextRestore(t *testing.T) {
+	s := testServer(t)
+	places, id := limaRestoreForTest(t, s)
+	stopRestoreAfter(t, s, id, "archive:lima-base")
+
+	s.recoverDeviceResetArchives()
+
+	archives := archivesByID(s)
+	original := archives[id]
+	if original.State != archiveReady || !slices.Equal(original.InPlace, []string{"lima-instance", "lima-base"}) ||
+		original.HasInstance || original.HasBaseTemplate || !original.HasBaseVersion || !original.HasBaseBuiltBy || !original.HasGuestProfile {
+		t.Fatalf("original archive after startup: %+v", original)
+	}
+	delete(archives, id)
+	if len(archives) != 1 {
+		t.Fatalf("swap archive not recovered: %+v", archives)
+	}
+	var swapID string
+	for sid, swap := range archives {
+		swapID = sid
+		if swap.State != archiveReady || !swap.HasInstance || !swap.HasBaseTemplate || !swap.HasBaseVersion || !swap.HasBaseBuiltBy || !swap.HasGuestProfile {
+			t.Fatalf("swap archive after startup: %+v", swap)
+		}
+	}
+
+	if err := s.restoreDeviceArchive(id); err != nil {
+		t.Fatalf("restore after startup: %v", err)
+	}
+	for name, place := range places {
+		if got := limaPieceContent(name, place); got != "old" {
+			t.Fatalf("%s after the second restore: %q", name, got)
+		}
+	}
+	archives = archivesByID(s)
+	if _, ok := archives[swapID]; len(archives) != 1 || !ok {
+		t.Fatalf("archives after the second restore: %+v", archives)
+	}
+	swapDir := filepath.Join(s.deviceResetArchivesRoot(), swapID)
+	for _, piece := range (&deviceResetArchive{}).archivePieces() {
+		if got := limaPieceContent(piece.name, filepath.Join(swapDir, piece.name)); got != "new" {
+			t.Fatalf("replaced environment's %s: %q", piece.name, got)
+		}
+	}
+}
+
+// Stopped after the last piece went back: the restore was done but for its
+// bookkeeping. The emptied archive goes away and the swap folder is ready.
+func TestLimaRestoreStoppedAfterTheLastPieceKeepsTheSwap(t *testing.T) {
+	s := testServer(t)
+	places, id := limaRestoreForTest(t, s)
+	stopRestoreAfter(t, s, id, "archive:guest-profile.json")
+
+	s.recoverDeviceResetArchives()
+
+	for name, place := range places {
+		if got := limaPieceContent(name, place); got != "old" {
+			t.Fatalf("%s after startup: %q", name, got)
+		}
+	}
+	archives := archivesByID(s)
+	if _, ok := archives[id]; ok || len(archives) != 1 {
+		t.Fatalf("archives after startup: %+v", archives)
+	}
+	for _, swap := range archives {
+		if swap.State != archiveReady || !swap.HasInstance || !swap.HasGuestProfile {
+			t.Fatalf("swap archive after startup: %+v", swap)
+		}
+	}
+}
+
+// A restore that fails part way puts everything back at once and leaves the
+// archive ready, not staging; an archive missing a piece it names is refused
+// before anything moves.
+func TestLimaRestoreFailureLeavesArchiveReady(t *testing.T) {
+	s := testServer(t)
+	places, id := limaRestoreForTest(t, s)
+	archiveDir := filepath.Join(s.deviceResetArchivesRoot(), id)
+	// Moving the base template back is refused, after the instance went back.
+	previous := renameForDeviceReset
+	renameForDeviceReset = func(src, dst string) error {
+		if src == filepath.Join(archiveDir, "lima-base") {
+			return errors.New("rename refused")
+		}
+		return previous(src, dst)
+	}
+	err := s.restoreDeviceArchive(id)
+	renameForDeviceReset = previous
+	if err == nil {
+		t.Fatal("restore with a refused move succeeded")
+	}
+	archives := archivesByID(s)
+	original := archives[id]
+	if len(archives) != 1 || original.State != archiveReady || original.RestoreSwap != "" || len(original.InPlace) != 0 ||
+		!original.HasInstance || !original.HasBaseTemplate {
+		t.Fatalf("archives after the failed restore: %+v", archives)
+	}
+	for name, place := range places {
+		if got := limaPieceContent(name, place); got != "new" {
+			t.Fatalf("%s after the failed restore: %q", name, got)
+		}
+	}
+
+	// An archive missing a piece it names is refused before anything moves.
+	if err := os.Remove(filepath.Join(archiveDir, "base-version")); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	s.deviceReset.stopEnv = func(context.Context) error { stopped = true; return nil }
+	if err := s.restoreDeviceArchive(id); err == nil || !strings.Contains(err.Error(), "旧环境归档缺少文件") || stopped {
+		t.Fatalf("restore of an archive missing a piece: %v, stopped=%v", err, stopped)
+	}
+}
