@@ -21,12 +21,26 @@ import (
 var cliEventsWatchHelper string
 
 // The watcher reads the same guest state directory as cli_channel.py. Reuse
-// that file's ROOT definition instead of keeping a second copy of the path.
+// that file's ROOT definition, and the data_root function it calls, instead
+// of keeping a second copy of the path. Without data_root the Linux branch of
+// ROOT raised NameError and the watcher exited before its first event.
 var cliEventsWatchSource = sync.OnceValue(func() string {
-	for _, line := range strings.Split(cliChannelHelper, "\n") {
-		if strings.HasPrefix(line, "ROOT = ") {
-			return "import os\nfrom pathlib import Path\n_controller_context = dict(os.environ)\n" + line + "\n" + cliEventsWatchHelper
+	lines := strings.Split(cliChannelHelper, "\n")
+	var helper, root string
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "def data_root("):
+			end := i + 1
+			for end < len(lines) && strings.HasPrefix(lines[end], " ") {
+				end++
+			}
+			helper = strings.Join(lines[i:end], "\n") + "\n"
+		case strings.HasPrefix(line, "ROOT = "):
+			root = line
 		}
+	}
+	if root != "" && (helper != "" || !strings.Contains(root, "data_root(")) {
+		return "import os\nfrom pathlib import Path\n_controller_context = dict(os.environ)\n" + helper + root + "\n" + cliEventsWatchHelper
 	}
 	panic("cli_channel.py has no ROOT definition")
 })

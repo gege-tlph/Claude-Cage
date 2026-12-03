@@ -1081,7 +1081,7 @@ class ChannelTests(unittest.TestCase):
         utf8_path = self.root / "utf8.json"
         channel.save(utf8_path, {"title": "中文会话🚀"})
         self.assertEqual(channel.read_json(utf8_path)["title"], "中文会话🚀")
-        fake_account = self.home / "cage-claude-account"
+        fake_account = self.home / "claude-account"
         fake_account.write_text(
             "def profile(name): return name\n"
             "def has_status_line(base): return False\n"
@@ -1181,11 +1181,15 @@ class ChannelTests(unittest.TestCase):
 
     def watcher(self, request):
         source = Path(__file__).with_name("cli_events_watch.py")
-        helper = Path(__file__).with_name("cli_channel.py").read_text(encoding="utf-8")
-        # Mirror the host: the watcher reuses cli_channel.py's ROOT line.
-        root = next(line for line in helper.split("\n") if line.startswith("ROOT = "))
+        helper = Path(__file__).with_name("cli_channel.py").read_text(encoding="utf-8").split("\n")
+        # Mirror the host (cliEventsWatchSource): the watcher reuses
+        # cli_channel.py's ROOT line and the data_root function it calls.
+        start = next(i for i, line in enumerate(helper) if line.startswith("def data_root("))
+        end = next(i for i in range(start + 1, len(helper)) if not helper[i].startswith(" "))
+        root = next(line for line in helper if line.startswith("ROOT = "))
         script = self.home / "watch.py"
-        script.write_text("import os\nfrom pathlib import Path\n_controller_context = dict(os.environ)\n" + root + "\n" + source.read_text(encoding="utf-8"))
+        script.write_text("import os\nfrom pathlib import Path\n_controller_context = dict(os.environ)\n"
+                          + "\n".join(helper[start:end]) + "\n" + root + "\n" + source.read_text(encoding="utf-8"))
         watcher = subprocess.Popen(
             [sys.executable, "-I", str(script), json.dumps(request)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env,
