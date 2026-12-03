@@ -22,6 +22,7 @@ import {
   Globe2,
   LoaderCircle,
   MapPin,
+  PanelLeftOpen,
   Power,
   RefreshCw,
   Shield,
@@ -2291,14 +2292,11 @@ function App() {
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}
               onFallback={(text, message) => setTransfer({ text, message })}
-              sidebarCollapsed={sidebarCollapsed}
-              onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
               renderDefault={(focused, split) => <ClaudeDesktop
                 uploads={desktopFiles.uploads}
                 onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
                 status={status} visible={!settingsOpen && !managementPage} remoteRef={remote} focused={focused} split={split}
                 onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
-                // DesktopPanes draws the one sidebar reveal for every pane.
                 refreshSignal={defaultDesktopSignal}
                 autoStart={!defaultDesktopStopped}
                 onRunningChange={handleDefaultDesktopRunning}
@@ -2571,6 +2569,13 @@ function App() {
           </main>
           <StatusBarHost overlay={settingsOpen}>
           <footer className="status-bar">
+            {/* Over a remote desktop the sidebar's reveal sits here, at the
+                status bar's start, not on the desktop's picture, whose upper
+                left is the guest's own menu (upstream 8bf7dae9, #1263). */}
+            {sidebarCollapsed && desktopOpen && !storageRecovery && !managementPage && !settingsOpen && (
+              <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
+                onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
+            )}
             {sidebarCollapsed && <AppUpdateButton updates={appUpdates} />}
             <button onClick={() => setSafetyOpen(true)} title={tr("网络与隔离检查")}>
               <EnvironmentShield

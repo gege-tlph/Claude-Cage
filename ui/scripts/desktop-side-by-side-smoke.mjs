@@ -81,9 +81,11 @@ try {
   assert.equal(await instanceRow.getByRole("button", { name: t.beside, exact: true }).count(), 0);
   assert.equal(await defaultRow.getByRole("button", { name: t.beside, exact: true }).count(), 0);
 
-  // A collapsed sidebar leaves one reveal button, not one per pane.
+  // A collapsed sidebar leaves one reveal button, not one per pane: in the
+  // status bar, off the pictures (upstream 8bf7dae9).
   await page.getByRole("button", { name: t.collapse, exact: true }).click();
   assert.equal(await page.getByRole("button", { name: t.expand, exact: true }).count(), 1);
+  assert.equal(await page.locator(".status-bar").getByRole("button", { name: t.expand, exact: true }).count(), 1);
   await page.getByRole("button", { name: t.expand, exact: true }).click();
 
   // Exit split view folds the default pane only; the instance keeps running.

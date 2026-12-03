@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Download,
   Monitor,
-  PanelLeftOpen,
   RefreshCw,
 } from "lucide-react";
 import { BrowserUploads } from "./browser-uploads";
@@ -29,8 +28,6 @@ export function ClaudeDesktop({
   split = false,
   onStatus,
   onFallback,
-  onExpand,
-  sidebarCollapsed,
   refreshSignal = 0,
   autoStart = true,
   onRunningChange,
@@ -143,18 +140,6 @@ export function ClaudeDesktop({
   }, [status.job]);
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
-      {sidebarCollapsed && (
-        <div className="desktop-sidebar-reveal">
-          <button
-            className="icon-button"
-            aria-label={tr("展开侧栏")}
-            title={tr("展开侧栏")}
-            onClick={onExpand}
-          >
-            <PanelLeftOpen size={15} />
-          </button>
-        </div>
-      )}
       {!nativeAvailable() && <BrowserUploads requests={defaultUploads} onStatus={onStatus} />}
       {directoryRequest && <ProjectDialog
         key={directoryRequest.id}

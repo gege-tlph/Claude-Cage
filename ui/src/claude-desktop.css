@@ -6,24 +6,6 @@
   height: 100%;
   min-height: 0;
 }
-.desktop-sidebar-reveal {
-  position: absolute;
-  top: 8px;
-  inset-inline-start: 8px;
-  z-index: 5;
-  display: flex;
-  background: var(--toolbar);
-  color: var(--toolbar-ink);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: var(--shadow-xs);
-  opacity: 0.78;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.desktop-sidebar-reveal:hover,
-.desktop-sidebar-reveal:focus-within {
-  opacity: 1;
-}
 .desktop-note {
   color: var(--muted);
   font-size: 12px;

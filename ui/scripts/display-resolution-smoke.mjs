@@ -103,6 +103,21 @@ try {
   display.pauseFrames(false);
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await matched();
+  // #1263 (upstream 8bf7dae9): with the sidebar collapsed, the guest's
+  // upper-left menu gets the pointer; 展开侧栏 is in the status bar, not on
+  // the picture.
+  const menuPoint = { x: 20, y: 20 };
+  assert.ok(await canvas.evaluate((el, point) => {
+    const box = el.getBoundingClientRect();
+    return document.elementFromPoint(box.x + point.x, box.y + point.y) === el;
+  }, menuPoint), "Cage chrome intercepts the guest menu");
+  assert.equal(await page.locator(".status-bar").getByRole("button", { name: "展开侧栏", exact: true }).count(), 1);
+  await canvas.click({ position: menuPoint });
+  const deadline = Date.now() + 3000;
+  while (!display.stats.lastLeftPress && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  const press = display.stats.lastLeftPress;
+  assert.ok(press && Math.abs(press.x - 40) <= 2 && Math.abs(press.y - 40) <= 2,
+    "upper-left click must reach the remote display at its Retina coordinates");
   const connections = display.stats.connections;
   failResize = true;
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
