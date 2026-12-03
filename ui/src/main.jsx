@@ -48,7 +48,7 @@ import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
 import { HostApprovalOverlay } from "./host-approval-modal";
-import { hostModeActive } from "./host-grants.mjs";
+import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
@@ -428,6 +428,8 @@ function App() {
   // Host mode lets Claude act on the computer: while it is in effect, the
   // status bar says so and opens its page.
   const hostModeOn = hostModeActive(hostPlugins.view);
+  // Allowed for good, nobody is asked: the status bar says that too.
+  const hostModeUnasked = hostModeOn && hostModeAlways(hostPlugins.view);
   const openHostMode = () => {
     setSettingsOpen(false);
     setSafetyOpen(false);
@@ -2680,7 +2682,7 @@ function App() {
               <button className="status-host-mode" aria-current={managementPage === "plugins" && pluginPage?.kind === "plugin" && pluginPage.name === "commands" ? "page" : undefined}
                 onClick={openHostMode}>
                 <TerminalSquare size={12} />
-                <span>{tr("主机模式")}</span>
+                <span>{hostModeUnasked ? tr("主机模式 · 始终允许") : tr("主机模式")}</span>
               </button>
             )}
             {running && restartPending.length > 0 && (
