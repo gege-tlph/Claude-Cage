@@ -409,6 +409,14 @@ func (s *Server) getHostTools(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, s.hostToolsView())
 }
 
+// refuseAgent answers the agent channel's request to widen what runs on the
+// computer: 403, with the failure in three parts as the other refusals.
+func refuseAgent(w http.ResponseWriter, failure *usererror.Failure) {
+	diagnostics.Log("warn", "host-tools", "agent widening refused: "+failure.Error())
+	failureHeader(w, failure)
+	http.Error(w, failure.Error(), http.StatusForbidden)
+}
+
 // setHostTools turns the tools on or off, installs or removes a plugin, or
 // loads the plugin folders again.
 // Only this computer's own window may: the tools act on this computer.
@@ -464,16 +472,34 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
 		return
 	}
-	// Widening what Claude may do on the computer takes the person at the
-	// window, or the desktop client of a remote host: not the agent
-	// channel, which carries the window's cookie. Turning things off and
-	// taking grants back stay open to every caller allowed here.
-	widens := body.Enabled != nil && *body.Enabled && !previous.HostTools ||
-		body.Plugin == hostCommandsPlugin && body.On != nil && *body.On && !previous.HostModeOn ||
-		body.Plugin != "" && body.Always != nil && *body.Always
-	if widens && requestInitiator(r) == jobInitiatorAgent {
-		http.Error(w, "请在 Cage lite 窗口打开主机工具或主机模式、设置始终允许", http.StatusForbidden)
-		return
+	// Widening what runs on the computer takes the person at the window, or
+	// the desktop client of a remote host: not the agent channel, which
+	// carries the window's cookie. A plugin turned on or installed starts
+	// its own program before anything is asked. Turning things off,
+	// removing and taking grants back stay open to every caller allowed
+	// here; what is already on is not widened by saying so again.
+	if requestInitiator(r) == jobInitiatorAgent {
+		var refused *usererror.Failure
+		switch {
+		case body.Enabled != nil && *body.Enabled && !previous.HostTools:
+			refused = usererror.Fail("打开主机工具", "原因是 Agent 通道不能打开主机工具", "在 Cage lite 窗口的插件页打开", nil)
+		case body.Plugin == hostCommandsPlugin && body.On != nil && *body.On && !previous.HostModeOn:
+			refused = usererror.Fail("打开主机模式", "原因是 Agent 通道不能打开主机模式", "在 Cage lite 窗口打开", nil)
+		case body.Plugin != "" && body.Plugin != hostCommandsPlugin && body.On != nil && *body.On && slices.Contains(hostPluginsOff(previous), body.Plugin):
+			refused = usererror.Fail("打开插件", "原因是 Agent 通道不能打开插件", "在 Cage lite 窗口打开", nil)
+		case body.Plugin != "" && body.Always != nil && *body.Always:
+			refused = usererror.Fail("设置始终允许", "原因是 Agent 通道不能设置始终允许", "在 Cage lite 窗口设置", nil)
+		case body.Plugin != "" && body.Settings != nil:
+			refused = usererror.Fail("保存插件设置", "原因是 Agent 通道不能更改插件设置", "在 Cage lite 窗口的插件设置里保存", nil)
+		case body.Install != "":
+			refused = usererror.Fail("安装插件", "原因是 Agent 通道不能安装插件", "在 Cage lite 窗口的插件市场里安装", nil)
+		case body.RestoreDefault != "":
+			refused = usererror.Fail("恢复默认插件", "原因是 Agent 通道不能安装插件", "在 Cage lite 窗口恢复", nil)
+		}
+		if refused != nil {
+			refuseAgent(w, refused)
+			return
+		}
 	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
 		next := previous
