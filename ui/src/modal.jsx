@@ -26,8 +26,9 @@ function focusModal(node) {
 // icon, when given, goes before the title (a status icon); aside goes after
 // it, before the close button. scrimCloses false keeps the dialog open when
 // the page around it is clicked: one that pops up on its own must not take a
-// click meant for the page as an answer.
-export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true }) {
+// click meant for the page as an answer. closeLabel names what the close
+// button does, when that is more than closing.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板" }) {
   const tr = useTranslation();
   const panel = useRef(),
     closeRef = useRef(onClose);
@@ -145,7 +146,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
           {onClose && (
             <button
               className="icon-button close-modal"
-              aria-label={tr("关闭面板")}
+              aria-label={tr(closeLabel)}
               onClick={onClose}
             >
               <X size={17} />

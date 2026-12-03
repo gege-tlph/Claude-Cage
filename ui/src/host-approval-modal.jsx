@@ -123,6 +123,7 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
       aside={aside}
       onClose={submitting ? undefined : () => respond.current?.("deny")}
       scrimCloses={false}
+      closeLabel="拒绝"
       footer={<>
         <DenyButton item={item} now={now} disabled={submitting} onDeny={() => onRespond("deny")} />
         {!item.force_ask && <button type="button" disabled={submitting || !allowReady} onClick={() => onRespond("always")}>{tr("始终允许")}</button>}
