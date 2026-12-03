@@ -30,8 +30,10 @@ var cliEventsWatchSource = sync.OnceValue(func() string {
 	for i, line := range lines {
 		switch {
 		case strings.HasPrefix(line, "def data_root("):
+			// The body is every indented line up to the next top-level
+			// statement; a blank line inside it does not end it.
 			end := i + 1
-			for end < len(lines) && strings.HasPrefix(lines[end], " ") {
+			for end < len(lines) && (strings.TrimSpace(lines[end]) == "" || strings.HasPrefix(lines[end], " ")) {
 				end++
 			}
 			helper = strings.Join(lines[i:end], "\n") + "\n"

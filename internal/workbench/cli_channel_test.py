@@ -1185,7 +1185,7 @@ class ChannelTests(unittest.TestCase):
         # Mirror the host (cliEventsWatchSource): the watcher reuses
         # cli_channel.py's ROOT line and the data_root function it calls.
         start = next(i for i, line in enumerate(helper) if line.startswith("def data_root("))
-        end = next(i for i in range(start + 1, len(helper)) if not helper[i].startswith(" "))
+        end = next(i for i in range(start + 1, len(helper)) if helper[i].strip() and not helper[i].startswith(" "))
         root = next(line for line in helper if line.startswith("ROOT = "))
         script = self.home / "watch.py"
         script.write_text("import os\nfrom pathlib import Path\n_controller_context = dict(os.environ)\n"
