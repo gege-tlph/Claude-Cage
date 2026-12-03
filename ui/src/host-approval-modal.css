@@ -9,7 +9,10 @@
 .host-approval-badge.remote { background: color-mix(in srgb, var(--accent) 12%, var(--chrome)); color: var(--strong); }
 .host-approval-badge.inbound { background: color-mix(in srgb, var(--danger) 12%, var(--chrome)); color: var(--danger); }
 .host-approval-queue { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 0.7143rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.host-approval-body { display: grid; gap: 12px; padding-block: 16px 18px; }
+/* The body scrolls as one; the cards grow with their text, and no row
+   shrinks to fit the dialog: a card clips what does not fit. */
+.host-approval-body { display: grid; grid-auto-rows: max-content; gap: 12px; padding-block: 16px 18px; overscroll-behavior: contain; }
+.host-approval-body:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .host-approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 0.8571rem; }
 .host-approval-facts dt { color: var(--muted); }
 .host-approval-facts dd { margin: 0; color: var(--ink); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -21,7 +24,8 @@
 .host-approval-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 2px 6px 2px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.7857rem; }
 .host-approval-copy { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border: 0; background: transparent; color: var(--muted); font-size: 0.7857rem; }
 .host-approval-copy:hover { background: var(--hover); color: var(--strong); }
-.host-approval-code { margin: 0; max-height: 180px; overflow: auto; padding: 10px 12px; font-size: 0.8214rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--ink); }
+.host-approval-code { margin: 0; padding: 10px 12px; font-size: 0.8214rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--ink); }
+.host-approval-lines { font-variant-numeric: tabular-nums; }
 .host-approval-empty { padding: 10px 12px; color: var(--muted); font-size: 0.8214rem; }
 /* Both texts share one cell: the hidden one is the widest the count gets. */
 .host-approval-deny { display: inline-grid; font-variant-numeric: tabular-nums; }

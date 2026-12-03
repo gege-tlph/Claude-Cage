@@ -124,24 +124,24 @@ func TestHostApprovalDenyIsNotRemembered(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("a refusal was written down: %v", err)
 	}
-	if len(approvals.allowed) != 0 {
-		t.Fatalf("a refusal was kept: %v", approvals.allowed)
-	}
 }
 
-// Written down, a grant is the one the authorization page takes back: only
-// a grant that cannot be written is kept for this start instead.
-func TestHostApprovalKeepsAlwaysOnlyWhenItCannotBeWritten(t *testing.T) {
+// Written down, a grant is the one the authorization page takes back. One
+// that cannot be written is not given: the call runs once, the next one is
+// asked about again, and the window is told why.
+func TestHostApprovalAlwaysThatCannotBeWrittenAllowsOnce(t *testing.T) {
 	var asked atomic.Int32
 	approvals := approvalsAnswering(desktop.Always, true, &asked, nil)
 	approvals.permissions = map[string][]string{"clock": {"network"}}
 	call := hostbridge.ToolRequest{Plugin: "clock", Tool: "now", Arguments: "{}"}
 	approvals.grants = &hostGrants{path: filepath.Join(t.TempDir(), "host-grants.json")}
+	var notices []string
+	approvals.uiNotice = func(text string) bool { notices = append(notices, text); return true }
 	if err := approvals.approveTool(context.Background(), call); err != nil {
 		t.Fatal(err)
 	}
-	if len(approvals.allowed) != 0 || !approvals.grants.allowed(hostGrantPlugin+"clock", []string{"network"}) {
-		t.Fatalf("written down: kept %v", approvals.allowed)
+	if !approvals.grants.allowed(hostGrantPlugin+"clock", []string{"network"}) || len(notices) != 0 {
+		t.Fatalf("written down: notices %q", notices)
 	}
 	if err := approvals.grants.revoke(hostGrantPlugin + "clock"); err != nil {
 		t.Fatal(err)
@@ -158,14 +158,59 @@ func TestHostApprovalKeepsAlwaysOnlyWhenItCannotBeWritten(t *testing.T) {
 	approvals = approvalsAnswering(desktop.Always, true, &asked, nil)
 	approvals.permissions = map[string][]string{"clock": {"network"}}
 	approvals.grants = &hostGrants{path: filepath.Join(blocked, "host-grants.json")}
+	notices = nil
+	approvals.uiNotice = func(text string) bool { notices = append(notices, text); return true }
+	asked.Store(0)
+	for range 2 {
+		if err := approvals.approveTool(context.Background(), call); err != nil {
+			t.Fatalf("the call did not run once: %v", err)
+		}
+	}
+	if asked.Load() != 2 || approvals.alwaysAllowed(hostGrantPlugin+"clock", []string{"network"}) {
+		t.Fatalf("a grant that could not be written allowed more than one call (asked %d)", asked.Load())
+	}
+	if len(notices) != 2 {
+		t.Fatalf("the window was told %d times: %q", len(notices), notices)
+	}
+	head, next, found := strings.Cut(notices[0], "\n")
+	if !found || !strings.HasPrefix(head, "保存始终允许失败，原因是授权记录写入出错，这次按允许一次运行（最后一条错误：") || !strings.HasSuffix(head, "）。") ||
+		next != "解决建议：下次询问时再选始终允许；仍失败时导出诊断包。" || strings.Contains(head, blocked) {
+		t.Fatalf("notice %q", notices[0])
+	}
+
+	// With no store at all, "always" allows the one call.
+	approvals = approvalsAnswering(desktop.Always, true, &asked, nil)
+	approvals.permissions = map[string][]string{"clock": {"network"}}
 	asked.Store(0)
 	for range 2 {
 		if err := approvals.approveTool(context.Background(), call); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if asked.Load() != 1 || !approvals.allowed[hostGrantPlugin+"clock"] {
-		t.Fatalf("a grant that could not be written was not kept for this start (asked %d)", asked.Load())
+	if asked.Load() != 2 {
+		t.Fatalf("with no store, asked %d", asked.Load())
+	}
+}
+
+// The window hears of an answer that could not be kept, over the same
+// stream as the questions; with no window there is nobody to tell.
+func TestUIApprovalBrokerTellsTheWindowANotice(t *testing.T) {
+	broker := &uiApprovalBroker{}
+	if broker.notice("x") {
+		t.Fatal("a notice with no window reported told")
+	}
+	events, unsubscribe := broker.subscribe()
+	defer unsubscribe()
+	if !broker.notice("保存始终允许失败") {
+		t.Fatal("a window was not told")
+	}
+	ev := <-events
+	if ev.kind != "notice" || ev.notice == nil || ev.notice.Text != "保存始终允许失败" {
+		t.Fatalf("event %+v", ev)
+	}
+	broker.close()
+	if broker.notice("x") {
+		t.Fatal("a closed broker reported told")
 	}
 }
 
@@ -558,6 +603,7 @@ func TestHostApprovalRefusals(t *testing.T) {
 func TestHostApprovalShowsOneDialogAtATime(t *testing.T) {
 	approvals := newHostApprovals()
 	approvals.permissions = map[string][]string{"clock": {"network"}}
+	approvals.grants = &hostGrants{path: filepath.Join(t.TempDir(), "host-grants.json")}
 	var open, most, asked atomic.Int32
 	release := make(chan struct{})
 	approvals.ask = func(context.Context, string, string, bool) (desktop.Scope, bool) {
@@ -588,6 +634,7 @@ func TestHostApprovalForAPluginIsSeparateFromProjects(t *testing.T) {
 	var asked atomic.Int32
 	var shown string
 	approvals := approvalsAnswering(desktop.Always, true, &asked, &shown)
+	approvals.grants = &hostGrants{path: filepath.Join(t.TempDir(), "host-grants.json")}
 	call := hostbridge.ToolRequest{Plugin: "screen-reader", Tool: "read_window", Arguments: `{"app":"Notes"}`}
 	for range 2 {
 		if err := approvals.approveTool(context.Background(), call); err != nil {

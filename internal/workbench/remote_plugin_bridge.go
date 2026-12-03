@@ -425,6 +425,7 @@ type clientPluginBridgeManager struct {
 	ask        approvalAsk
 	uiAsk      uiApprovalAsk
 	uiWait     func() func()
+	uiNotice   func(text string) bool
 	grants     *hostGrants
 
 	ctx    context.Context
@@ -548,7 +549,7 @@ func (m *clientPluginBridgeManager) pluginEnv(manifest hostbridge.Manifest) ([]s
 func (m *clientPluginBridgeManager) localApprove(manifest hostbridge.Manifest) func(context.Context, hostbridge.ToolRequest) error {
 	approvals := newHostApprovals()
 	approvals.ask = m.ask
-	approvals.uiAsk, approvals.uiWait = m.uiAsk, m.uiWait
+	approvals.uiAsk, approvals.uiWait, approvals.uiNotice = m.uiAsk, m.uiWait, m.uiNotice
 	approvals.grants = m.grants
 	approvals.permissions = map[string][]string{manifest.Name: manifest.Permissions}
 	label := remoteHostLabel(m.hostName)

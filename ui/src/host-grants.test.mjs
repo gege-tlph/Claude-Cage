@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { grantList, grantRevoke, grantScope, hostModeActive, pluginGrants } from "./host-grants.mjs";
+import { grantList, grantRevoke, grantScope, hostModeActive, hostModeAlways, pluginGrants } from "./host-grants.mjs";
 
 const grants = [
   { key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] },
@@ -18,6 +18,17 @@ test("host mode is in effect only while the host tools and host mode are both on
   assert.equal(hostModeActive({ enabled: true, plugins: [{ name: "commands", enabled: true }] }), false);
   assert.equal(hostModeActive({ enabled: true, plugins: [] }), false);
   assert.equal(hostModeActive(null), false);
+});
+
+test("host mode is allowed for good only by a grant in force", () => {
+  const commands = { name: "commands", built_in: true, enabled: true };
+  assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "plugin:commands", kind: "host-mode", name: "commands" }] }), true);
+  assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "plugin:clock", kind: "plugin", name: "clock" }] }), false);
+  assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "project:/p", kind: "project", name: "/p", state: "legacy" }] }), false);
+  assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [] }), false);
+  // A host from before the authorization page: its plugin says so.
+  assert.equal(hostModeAlways({ enabled: true, plugins: [{ ...commands, always: true }] }), true);
+  assert.equal(hostModeAlways({ enabled: true, plugins: [commands] }), false);
 });
 
 test("the grants come from the host, or from an older host's plugin list", () => {

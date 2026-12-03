@@ -459,6 +459,8 @@ type remoteApprovalAsks struct {
 	native approvalAsk
 	ui     uiApprovalAsk
 	wait   func() func()
+	// notice tells the window about an answer already given.
+	notice func(text string) bool
 }
 
 // runRemoteApprovalClient attaches to a remote server's approval channel and

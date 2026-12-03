@@ -11,6 +11,12 @@ export function hostModeActive(view) {
   return Boolean(view?.enabled && view.plugins?.some(plugin => plugin.built_in && plugin.name === "commands" && plugin.enabled !== false));
 }
 
+// hostModeAlways says whether host mode is allowed for good: its commands
+// and file tools run without asking.
+export function hostModeAlways(view) {
+  return grantList(view).some(grant => grant.kind === "host-mode" && !grant.state);
+}
+
 // grantList reads the grants from the plugin list. A host from before the
 // authorization page has none of its own: its plugins say which are allowed.
 export function grantList(view) {

@@ -70,9 +70,16 @@ type uiApprovalRequest struct {
 }
 
 type uiApprovalEvent struct {
-	kind     string // "request" or "resolved"
+	kind     string // "request", "resolved" or "notice"
 	request  *uiApprovalRequest
 	resolved *uiApprovalResolved
+	notice   *uiApprovalNotice
+}
+
+// uiApprovalNotice is something the window is told about an answer already
+// given, such as an "always allow" that could not be kept.
+type uiApprovalNotice struct {
+	Text string `json:"text"`
 }
 
 type uiApprovalResolved struct {
@@ -341,6 +348,18 @@ func (b *uiApprovalBroker) ask(ctx context.Context, req uiApprovalRequest) (desk
 	}
 }
 
+// notice tells the windows text about an answer already given. It reports
+// whether a window was there to tell.
+func (b *uiApprovalBroker) notice(text string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || len(b.subscribers) == 0 {
+		return false
+	}
+	b.broadcastLocked(uiApprovalEvent{kind: "notice", notice: &uiApprovalNotice{Text: text}})
+	return true
+}
+
 func (b *uiApprovalBroker) respond(id string, scope desktop.Scope) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -422,6 +441,8 @@ func (s *Server) hostApprovalEvents(w http.ResponseWriter, r *http.Request) {
 				payload, err = json.Marshal(ev.request)
 			case "resolved":
 				payload, err = json.Marshal(ev.resolved)
+			case "notice":
+				payload, err = json.Marshal(ev.notice)
 			default:
 				continue
 			}

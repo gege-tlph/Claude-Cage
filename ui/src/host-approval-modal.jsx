@@ -1,12 +1,12 @@
-import React, { Fragment, useEffect, useRef, useState } from "react";
+import React, { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, FolderOpen, Globe2, Keyboard, Monitor, Puzzle, Server, SquareTerminal } from "lucide-react";
 import { api, native, nativeAvailable, writeClipboard } from "./api.js";
 import { getClientContext, runtimeURL } from "./client-context.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { Modal } from "./modal";
 import {
-  approvalAllowDelayMs, approvalChannelsForContext, approvalRemainingSeconds, approvalTimed, approvalWaiting,
-  durationParts, fileTexts, isFileRequest, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
+  approvalAllowDelayMs, approvalChannelsForContext, approvalRemainingSeconds, approvalScroll, approvalTimed, approvalWaiting,
+  durationParts, fileTexts, isFileRequest, lineCount, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
 } from "./host-approval-state.mjs";
 import "./host-approval-modal.css";
 
@@ -37,8 +37,12 @@ function heading(item, tr) {
   return [item.from_view ? tr("允许插件页面使用它的工具？") : tr("允许 Claude 使用这台电脑上的插件？"), Puzzle, ""];
 }
 
-function CodeCard({ label, text }) {
+// CodeCard shows one text in full: the card grows with it and the dialog's
+// body scrolls. counted says how many lines it has, for a question taller
+// than the dialog.
+function CodeCard({ label, text, counted = false }) {
   const tr = useTranslation();
+  const lines = counted ? lineCount(text) : 0;
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return undefined;
@@ -47,7 +51,7 @@ function CodeCard({ label, text }) {
   }, [copied]);
   return <div className="host-approval-code-card">
     <div className="host-approval-code-bar">
-      <span>{label}</span>
+      <span>{label}{lines > 0 && <span className="host-approval-lines"> · {lines === 1 ? tr("1 行") : tr("{0} 行", lines)}</span>}</span>
       {text && <button type="button" className="host-approval-copy" onClick={async () => {
         try { await writeClipboard(text); setCopied(true); } catch { /* copying never stands in the way of an answer */ }
       }}>{copied ? <Check size={12} /> : <Copy size={12} />}<span>{copied ? tr("已复制") : tr("复制")}</span></button>}
@@ -81,6 +85,31 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
   const permissions = (item.permissions || []).filter((name) => permissionNames[name]);
   const file = isFileRequest(item);
   const text = payloadText(item);
+  // Every text is shown in full and the body scrolls as one. When the
+  // question is taller than the dialog, the answers that allow wait until it
+  // has been read to its end; deny, × and Esc never wait.
+  const body = useRef(null);
+  const [overflows, setOverflows] = useState(false);
+  const [readToEnd, setReadToEnd] = useState(false);
+  const measure = useCallback(() => {
+    const node = body.current;
+    if (!node) return;
+    const scroll = approvalScroll(node);
+    setOverflows(scroll.overflows);
+    if (scroll.atEnd) setReadToEnd(true);
+  }, []);
+  const shown = JSON.stringify([text, item.stdin, item.options, item.path, item.summary, fileTexts(item)]);
+  useLayoutEffect(() => {
+    setReadToEnd(false);
+    const node = body.current;
+    if (!node) return undefined;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    for (const child of node.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [item.id, shown, measure]);
+  const allowOpen = allowReady && readToEnd;
   useEffect(() => {
     setAllowReady(false);
     expired.current = false;
@@ -126,18 +155,18 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
       closeLabel="拒绝"
       footer={<>
         <DenyButton item={item} now={now} disabled={submitting} onDeny={() => onRespond("deny")} />
-        {!item.force_ask && <button type="button" disabled={submitting || !allowReady} onClick={() => onRespond("always")}>{tr("始终允许")}</button>}
-        <button type="button" className="primary" disabled={submitting || !allowReady} onClick={() => onRespond("once")}>{tr("允许一次")}</button>
+        {!item.force_ask && <button type="button" disabled={submitting || !allowOpen} onClick={() => onRespond("always")}>{tr("始终允许")}</button>}
+        <button type="button" className="primary" disabled={submitting || !allowOpen} onClick={() => onRespond("once")}>{tr("允许一次")}</button>
       </>}
     >
-      <div className="modal-body host-approval-body">
+      <div ref={body} className="modal-body host-approval-body" onScroll={measure} tabIndex={overflows ? 0 : undefined}>
         <dl className="host-approval-facts">
           {facts.map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd>{value}</dd></Fragment>)}
         </dl>
-        {!file && <CodeCard label={item.kind === "command" ? tr("命令") : tr("参数")} text={text} />}
-        {item.stdin && <CodeCard label={tr("标准输入")} text={item.stdin} />}
-        {item.options && <CodeCard label={tr("运行选项")} text={item.options} />}
-        {fileTexts(item).map(([label, value]) => <CodeCard key={label} label={tr(label)} text={value} />)}
+        {!file && <CodeCard label={item.kind === "command" ? tr("命令") : tr("参数")} text={text} counted={overflows} />}
+        {item.stdin && <CodeCard label={tr("标准输入")} text={item.stdin} counted={overflows} />}
+        {item.options && <CodeCard label={tr("运行选项")} text={item.options} counted={overflows} />}
+        {fileTexts(item).map(([label, value]) => <CodeCard key={label} label={tr(label)} text={value} counted={overflows} />)}
         {error && <p className="error-message" role="alert">{tr(error)}</p>}
       </div>
     </Modal>
@@ -146,12 +175,15 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
 
 // The questions come over event streams from this computer and, for a desktop
 // window on this computer's environment, from its controller. The window is
-// brought to the front for each new one.
-export function HostApprovalOverlay({ connectionKey }) {
+// brought to the front for each new one. A host also says there when an
+// answer could not be kept as given ("notice"): onNotice shows it.
+export function HostApprovalOverlay({ connectionKey, onNotice }) {
   const [queue, setQueue] = useState([]);
   const [submitting, setSubmitting] = useState("");
   const [error, setError] = useState("");
   const focused = useRef(new Set());
+  const notice = useRef(onNotice);
+  notice.current = onNotice;
   useEffect(() => {
     if (!nativeAvailable()) return undefined;
     const channels = approvalChannelsForContext(getClientContext(), runtimeURL);
@@ -174,6 +206,11 @@ export function HostApprovalOverlay({ connectionKey }) {
         if (!payload?.id) return;
         setQueue((old) => removeApprovalFromQueue(old, payload.id));
         setSubmitting((current) => current === payload.id ? "" : current);
+      });
+      stream.addEventListener("notice", (event) => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (typeof payload?.text === "string" && payload.text) notice.current?.(payload.text);
       });
       // The host sends its open request again when the stream reconnects.
       stream.addEventListener("error", () => setQueue((old) => old.filter((entry) => entry.channel !== channel.key)));
