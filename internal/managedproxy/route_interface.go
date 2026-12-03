@@ -192,6 +192,9 @@ type dnsCacheEntry struct {
 type dnsLookupCall struct {
 	done chan struct{}
 	res  dnsLookupResult
+	// cut: the round that started the lookup ended before it had a final
+	// answer, so res is that round's last result, not this lookup's.
+	cut bool
 }
 
 type serverDNSCache struct {
@@ -252,7 +255,9 @@ func (c *serverDNSCache) lastResultLocked(key string, now time.Time) dnsLookupRe
 
 // lookup resolves host once per cache period. ctx is the binding pass's: once
 // it ends (the round's budget is spent, or the monitor stopped), no lookup
-// starts or is waited for, and the host keeps its last result.
+// starts or is waited for, and the host keeps its last result. A lookup cut
+// short so is not cached; nor is a private answer it had by then, which a
+// resolver yet to answer could still have overruled with a public one.
 func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, bootstrap []string, ipv6, retryFailed bool) dnsLookupResult {
 	if len(servers) == 0 {
 		return dnsLookupResult{addrs: nil, ok: true}
@@ -275,6 +280,11 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 		c.mu.Unlock()
 		select {
 		case <-call.done:
+			if call.cut && !call.res.ok && ctx.Err() == nil {
+				// The round that started it ran out with nothing to keep;
+				// this one still has time, so it asks itself.
+				return c.lookup(ctx, host, servers, bootstrap, ipv6, retryFailed)
+			}
 			return call.res
 		case <-ctx.Done():
 			c.mu.Lock()
@@ -289,11 +299,16 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 
 	rawAddrs, err := lookupServerIPs(ctx, host, servers, bootstrap, ipv6)
 	sanitized := sanitizeResolvedIPs(rawAddrs)
+	// Cut short by the round's budget or a stop, not a DNS failure. A private
+	// answer by then is not final either: a public answer still to come wins.
+	cut := ctx.Err() != nil && (err != nil || !slices.ContainsFunc(sanitized, publicNodeAddr))
 
 	c.mu.Lock()
 	now = nowFunc()
 	if c.generation != gen {
-		if err == nil {
+		if cut {
+			call.cut = true
+		} else if err == nil {
 			call.res = dnsLookupResult{addrs: sanitized, ok: true}
 		} else if errors.Is(err, errDNSNotFound) {
 			call.res = dnsLookupResult{addrs: nil, ok: true}
@@ -305,11 +320,10 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 		c.mu.Unlock()
 		return call.res
 	}
-	if err != nil && ctx.Err() != nil {
-		// Cut short by the round's budget or a stop, not a DNS failure: keep
-		// the last result and leave the cache as it was, so the next round
-		// asks again.
-		call.res = c.lastResultLocked(key, now)
+	if cut {
+		// Keep the last result and leave the cache as it was, so the next
+		// round asks again.
+		call.res, call.cut = c.lastResultLocked(key, now), true
 		if c.inflight[key] == call {
 			delete(c.inflight, key)
 		}
