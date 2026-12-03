@@ -253,10 +253,7 @@ function App() {
     tabs, scope: layoutScope, tabsScope: terminalTabsScope, ready: status?.ready,
   });
   useEffect(() => {
-    if (layoutStorageError) {
-      setToast(tr("保存失败"));
-      setToastTone("error");
-    }
+    if (layoutStorageError) setToast(tr("保存分屏布局失败，原因是界面的本地存储无法写入。解决建议：重新打开 Cage lite。"), "error");
   }, [layoutStorageError, tr]);
 
   const workspaceBox = useRef(null);
