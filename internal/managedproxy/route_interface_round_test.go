@@ -657,3 +657,61 @@ func TestCutPrivateAnswerIsNotCached(t *testing.T) {
 		t.Fatal("agreed private answer was not cached")
 	}
 }
+
+// Review D2 (cage-13, 2026-12-03): a check that joins another round's lookup
+// is not bound by that round's budget. When the other round runs out with
+// nothing to keep, the joiner, with time left, asks itself; a lookup that
+// really failed is not asked again.
+func TestJoinedLookupOutlivesTheStartersBudget(t *testing.T) {
+	var calls atomic.Int32
+	started := make(chan struct{}, 1)
+	release := make(chan error, 1)
+	mockHostNetworkWithDNSContext(t, roundTestIfaces, roundTestRoute, func(ctx context.Context, host string, _, _ []string, _ bool) ([]netip.Addr, error) {
+		if calls.Add(1) > 1 {
+			return []netip.Addr{tailnetNode}, nil
+		}
+		started <- struct{}{}
+		select {
+		case err := <-release:
+			return nil, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	servers := []string{"https://1.1.1.1/dns-query"}
+	join := func(ctx context.Context) <-chan dnsLookupResult {
+		out := make(chan dnsLookupResult, 1)
+		go func() { out <- serverDNS.lookup(ctx, "join.example.test", servers, nil, false, true) }()
+		return out
+	}
+
+	// The starter's round ends while the joiner, with 2 seconds, waits on it.
+	starterCtx, cutStarter := context.WithCancel(context.Background())
+	starter := join(starterCtx)
+	<-started
+	joinerCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	joiner := join(joinerCtx)
+	time.Sleep(50 * time.Millisecond)
+	cutStarter()
+	if res := <-starter; res.ok {
+		t.Fatalf("cut starter gave %+v, want no result", res)
+	}
+	res := <-joiner
+	if !res.ok || !slices.Equal(res.addrs, []netip.Addr{tailnetNode}) || calls.Load() != 2 {
+		t.Fatalf("joiner gave %+v after %d lookups, want its own answer", res, calls.Load())
+	}
+
+	// A lookup that failed, not cut short, is shared as it is.
+	serverDNS.reset()
+	calls.Store(0)
+	starter = join(context.Background())
+	<-started
+	joiner = join(joinerCtx)
+	time.Sleep(50 * time.Millisecond)
+	release <- errors.New("connection refused")
+	<-starter
+	if res := <-joiner; res.ok || calls.Load() != 1 {
+		t.Fatalf("joiner of a failed lookup gave %+v after %d lookups, want the failure and 1", res, calls.Load())
+	}
+}

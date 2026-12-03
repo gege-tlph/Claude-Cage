@@ -192,6 +192,9 @@ type dnsCacheEntry struct {
 type dnsLookupCall struct {
 	done chan struct{}
 	res  dnsLookupResult
+	// cut: the round that started the lookup ended before it had a final
+	// answer, so res is that round's last result, not this lookup's.
+	cut bool
 }
 
 type serverDNSCache struct {
@@ -277,6 +280,11 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 		c.mu.Unlock()
 		select {
 		case <-call.done:
+			if call.cut && !call.res.ok && ctx.Err() == nil {
+				// The round that started it ran out with nothing to keep;
+				// this one still has time, so it asks itself.
+				return c.lookup(ctx, host, servers, bootstrap, ipv6, retryFailed)
+			}
 			return call.res
 		case <-ctx.Done():
 			c.mu.Lock()
@@ -298,9 +306,11 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 	c.mu.Lock()
 	now = nowFunc()
 	if c.generation != gen {
-		if !cut && err == nil {
+		if cut {
+			call.cut = true
+		} else if err == nil {
 			call.res = dnsLookupResult{addrs: sanitized, ok: true}
-		} else if !cut && errors.Is(err, errDNSNotFound) {
+		} else if errors.Is(err, errDNSNotFound) {
 			call.res = dnsLookupResult{addrs: nil, ok: true}
 		}
 		if c.inflight[key] == call {
@@ -313,7 +323,7 @@ func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, boots
 	if cut {
 		// Keep the last result and leave the cache as it was, so the next
 		// round asks again.
-		call.res = c.lastResultLocked(key, now)
+		call.res, call.cut = c.lastResultLocked(key, now), true
 		if c.inflight[key] == call {
 			delete(c.inflight, key)
 		}
