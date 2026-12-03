@@ -58,13 +58,18 @@ func (s *Server) recoverBrowserControl() error {
 const guestBrowserUnit = "browser-session.service"
 
 // guestBrowserStack is that unit with the units it requires and the viewer.
-const guestBrowserStack = "browser-display.service browser-window-manager.service " + guestBrowserUnit + " browser-web-viewer.service"
+const guestBrowserStack = "browser-display.service browser-window-manager.service " + guestBrowserUnit + " " + guestBrowserViewer
 
 // restartGuestBrowserCommand restarts that unit; a test holds it to the names.
 // A unit of its stack that failed too often in a row is refused a start until
 // its failure is cleared (systemd StartLimit), as guest-start.sh does at every
-// start (issue 1362).
-const restartGuestBrowserCommand = "sudo -n systemctl reset-failed " + guestBrowserStack + " 2>/dev/null || true; sudo -n systemctl restart " + guestBrowserUnit
+// start (issue 1362). Restarting the browser starts the display and window
+// units it requires, not the viewer, so the viewer is started on its own: a
+// running one is left as it is.
+const restartGuestBrowserCommand = "sudo -n systemctl reset-failed " + guestBrowserStack + " 2>/dev/null || true; sudo -n systemctl restart " + guestBrowserUnit + " && sudo -n systemctl start " + guestBrowserViewer
+
+// guestBrowserViewer serves the browser's display to the workbench.
+const guestBrowserViewer = "browser-web-viewer.service"
 
 func (s *Server) restartGuestBrowser(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

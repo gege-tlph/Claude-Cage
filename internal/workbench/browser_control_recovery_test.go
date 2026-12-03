@@ -3,8 +3,10 @@ package workbench
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,35 +95,48 @@ func TestRestartGuestBrowserNamesTheInstalledUnit(t *testing.T) {
 			t.Fatalf("guest-services.sh installs no %s", unit)
 		}
 	}
-	if restartGuestBrowserCommand != "sudo -n systemctl reset-failed browser-display.service browser-window-manager.service browser-session.service browser-web-viewer.service 2>/dev/null || true; sudo -n systemctl restart browser-session.service" {
+	if restartGuestBrowserCommand != "sudo -n systemctl reset-failed browser-display.service browser-window-manager.service browser-session.service browser-web-viewer.service 2>/dev/null || true; sudo -n systemctl restart browser-session.service && sudo -n systemctl start browser-web-viewer.service" {
 		t.Fatal(restartGuestBrowserCommand)
 	}
 }
 
-// Every browser unit restarts on failure for longer than systemd's default
-// start limit, and the display waits between restarts (issue 1362).
-func TestBrowserUnitsOutlastTheDefaultStartLimit(t *testing.T) {
+// No browser unit ever reaches its start limit: systemd counts starts in a
+// fixed window from the first one, its end included, and starts come more
+// than RestartSec apart, so at most interval / RestartSec + 1 fall in it. That
+// stays within the burst however the unit fails (issue 1362, cage-13 review).
+func TestBrowserUnitsNeverReachTheirStartLimit(t *testing.T) {
 	services, err := os.ReadFile(filepath.Join("..", "cage", "guest-services.sh"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	setting := func(part, key string) float64 {
+		_, rest, ok := strings.Cut(part, "\n"+key+"=")
+		if !ok {
+			t.Fatalf("no %s in %q", key, part)
+		}
+		value, _, _ := strings.Cut(rest, "\n")
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			t.Fatalf("%s=%s", key, value)
+		}
+		return n
 	}
 	for _, unit := range strings.Fields(guestBrowserStack) {
 		_, rest, ok := strings.Cut(string(services), "/etc/systemd/system/"+unit+" ")
 		if !ok {
 			t.Fatalf("no %s", unit)
 		}
-		body, _, _ := strings.Cut(rest, "\nUNIT\n")
+		body, _, _ := strings.Cut(rest, "\n"+"UNIT"+"\n")
 		unitPart, servicePart, ok := strings.Cut(body, "[Service]")
 		if !ok {
 			t.Fatalf("%s has no [Service]", unit)
 		}
-		for _, want := range []string{"StartLimitIntervalSec=60\n", "StartLimitBurst=10\n"} {
-			if !strings.Contains(unitPart, want) {
-				t.Errorf("%s [Unit] lacks %q", unit, want)
-			}
+		if !strings.Contains(servicePart, "\n"+"Restart=on-failure"+"\n") {
+			t.Errorf("%s does not restart on failure", unit)
 		}
-		if !strings.Contains(servicePart, "Restart=on-failure\n") || !strings.Contains(servicePart, "RestartSec=") {
-			t.Errorf("%s does not wait between restarts", unit)
+		interval, burst, wait := setting(unitPart, "StartLimitIntervalSec"), setting(unitPart, "StartLimitBurst"), setting(servicePart, "RestartSec")
+		if interval <= 0 || wait <= 0 || math.Floor(interval/wait)+1 > burst {
+			t.Errorf("%s: %gs with RestartSec=%gs lets more than %g starts in: a quick crash loop reaches the limit", unit, interval, wait, burst)
 		}
 	}
 }
