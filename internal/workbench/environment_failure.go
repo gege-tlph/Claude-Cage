@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -62,6 +63,7 @@ var (
 	hostFreeMemory      = memory.FreeMemory
 	hostHypervisorReady = host.HypervisorReady
 	hostVolume          = host.UnsupportedVolume
+	hostGOOS            = runtime.GOOS
 )
 
 func environmentFailure(op, action string, cause error, output string, facts failureFacts) *usererror.Failure {
@@ -109,7 +111,16 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// Only `cage stop` says it (internal/cli/vms.go).
 	case op != "up" && strings.Contains(lower, "is still running, or lima cannot say"):
 		return fail("原因是无法确认虚拟机已停止", "重试停止，不要手动删除环境目录", usererror.ToolStop, usererror.ToolDiagnostics)
-	case containsAny(lower, `qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, "lima needs 'qemu-"):
+	// Linux prerequisites, printed by host.LinuxPrereqs before a start or a
+	// setup (#891); the log holds the command for this distribution.
+	case op == "up" && hostGOOS == "linux" && strings.Contains(lower, strings.ToLower(host.KVMMissing)):
+		return fail("原因是 /dev/kvm 不存在（KVM 不可用）", "在固件中开启 CPU 虚拟化（WSL2 或虚拟机中开启嵌套虚拟化）后重试启动", usererror.ToolLog, usererror.ToolStart)
+	case op == "up" && hostGOOS == "linux" && strings.Contains(lower, strings.ToLower(host.KVMAccessDenied)):
+		return fail("原因是当前用户没有 /dev/kvm 的读写权限", "按操作日志中的办法取得 /dev/kvm 的权限后重试启动", usererror.ToolLog, usererror.ToolStart)
+	case op == "up" && hostGOOS == "linux" && strings.Contains(lower, strings.ToLower(host.QEMUMissing)+"'qemu-"):
+		return fail("原因是找不到 QEMU", "按操作日志中的命令安装 QEMU 后重试启动", usererror.ToolLog, usererror.ToolStart)
+	// The QEMU bundled with the Windows installer.
+	case hostGOOS == "windows" && containsAny(lower, `qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, "lima needs 'qemu-"):
 		return fail("原因是找不到随附的 QEMU", "重新安装 Cage lite", usererror.ToolDiagnostics)
 	case containsAny(lower, "base vm not found", "base vm setup did not complete"):
 		return fail("原因是环境安装未完成（基础模板缺失）", "继续安装", usererror.ToolContinueInstall)

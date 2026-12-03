@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"io"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -67,7 +66,7 @@ var failureRules = []failureRule{
 // Only recognize known diagnostics. Unrecognized process output stays in the
 // existing operation log and never becomes an arbitrary user-facing message.
 func executionFailure(action string, err error, output string) error {
-	return executionFailureOn(runtime.GOOS, action, err, output)
+	return executionFailureOn(hostGOOS, action, err, output)
 }
 
 func executionFailureOn(goos, action string, err error, output string) error {

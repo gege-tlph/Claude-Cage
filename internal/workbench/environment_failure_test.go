@@ -105,3 +105,37 @@ func TestJobKeepsTheFailureAndItsStage(t *testing.T) {
 		t.Fatalf("log entry: %+v", last)
 	}
 }
+
+// A start or setup on Linux names what host.LinuxPrereqs found, never the
+// Windows installer's QEMU; on Windows the same QEMU line means the bundled
+// one is gone (#891, review M3/M4).
+func TestEnvironmentFailureNamesHostPrerequisites(t *testing.T) {
+	healthyHost(t)
+	goos := hostGOOS
+	t.Cleanup(func() { hostGOOS = goos })
+	cause := errors.New("exit status 1")
+	linuxQEMU := "Error: " + host.QEMUMissing + "'qemu-system-x86_64' on PATH (not found).\n  Install with: sudo apt install qemu-system-x86\n"
+	for _, tc := range []struct {
+		goos, output, reason string
+		tools                []string
+	}{
+		{"linux", linuxQEMU, "原因是找不到 QEMU", []string{"log", "start"}},
+		{"linux", "Error: " + host.KVMMissing + " (KVM unavailable).\n  This looks like WSL2 without nested virtualization", "原因是 /dev/kvm 不存在（KVM 不可用）", []string{"log", "start"}},
+		{"linux", "Error: " + host.KVMAccessDenied + ".\n  Fix: sudo usermod -aG kvm \"$USER\"", "原因是当前用户没有 /dev/kvm 的读写权限", []string{"log", "start"}},
+		{"windows", "Error: Lima needs 'qemu-system-x86_64' on PATH (not found).\n  Install QEMU with: winget install -e --id SoftwareFreedomConservancy.QEMU", "原因是找不到随附的 QEMU", []string{"diagnostics"}},
+		{"windows", `level=fatal msg="exec: \"qemu-img\": executable file not found in %PATH%"`, "原因是找不到随附的 QEMU", []string{"diagnostics"}},
+	} {
+		hostGOOS = tc.goos
+		f := environmentFailure("up", "启动环境", cause, tc.output, failureFacts{})
+		if f == nil || f.Reason != tc.reason || !reflect.DeepEqual(f.Tools, tc.tools) {
+			t.Errorf("%s %q: %+v, want %q %v", tc.goos, tc.output, f, tc.reason, tc.tools)
+		}
+		if setup := installFailure("准备环境", cause, tc.output, failureFacts{}); setup == nil || setup.Reason != tc.reason {
+			t.Errorf("%s setup %q: %+v, want %q", tc.goos, tc.output, setup, tc.reason)
+		}
+	}
+	hostGOOS = "windows"
+	if f := environmentFailure("up", "启动环境", cause, linuxQEMU, failureFacts{}); f == nil || f.Reason != "原因是找不到随附的 QEMU" {
+		t.Errorf("windows keeps the installer's QEMU: %+v", f)
+	}
+}
