@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { followSaved, pendingSummary } from "./settings-pending.mjs";
+import { followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
 
 test("the submit bar names what is pending", () => {
   const current = { dns_url: "https://1.1.1.1/dns-query", timezone: "Asia/Tokyo", auto_timezone: false, keyboard: "mac" };
@@ -32,4 +32,27 @@ test("settings the backend changed reach the draft unless the user changed them"
   assert.equal(followSaved(draft, saved, saved), draft);
   // A setting the backend added appears in the draft.
   assert.equal(followSaved(draft, saved, { ...saved, auto_timezone: true }).auto_timezone, true);
+});
+
+test("an emptied line in a list is not a change", () => {
+  const current = { dns_url: "https://1.1.1.1/dns-query", dns_fallback_urls: [], dns_bootstrap_urls: ["https://223.5.5.5/dns-query"] };
+  // Clearing the field leaves [""]; the backend saves [] (cage.cleanList).
+  for (const draft of [
+    { ...current, dns_fallback_urls: [""] },
+    { ...current, dns_fallback_urls: ["", "  "] },
+    { ...current, dns_bootstrap_urls: ["https://223.5.5.5/dns-query", ""] },
+    { ...current, dns_bootstrap_urls: [" https://223.5.5.5/dns-query "] },
+  ]) {
+    assert.equal(pendingSummary(draft, current, null), "");
+    assert.equal(settingsChanged(draft, current), false);
+  }
+  // A list the backend left out is the empty list.
+  assert.equal(settingChanged("dns_fallback_urls", { dns_fallback_urls: [""] }, {}), false);
+  // A real entry still is a change.
+  const added = { ...current, dns_fallback_urls: ["https://9.9.9.9/dns-query", ""] };
+  assert.equal(pendingSummary(added, current, null), "备用加密 DNS");
+  assert.equal(settingsChanged(added, current), true);
+  assert.equal(settingsChanged({ ...current, dns_bootstrap_urls: [] }, current), true);
+  // 网页主页 is saved from the browser's settings, not this bar.
+  assert.equal(settingsChanged({ ...current, browser_home_url: "https://example.com/" }, current), false);
 });

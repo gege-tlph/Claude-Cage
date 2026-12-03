@@ -5,8 +5,7 @@ import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { DNSCheckResults, DNSField, DNSPreset, quad9Tool, useDNSCheck } from "./dns-preset";
 import { hostOf } from "./dns-preset-state.mjs";
-
-const sameList = (a = [], b = []) => JSON.stringify(a.filter(Boolean)) === JSON.stringify(b.filter(Boolean));
+import { settingChanged } from "./settings-pending.mjs";
 
 // Encrypted DNS on the first-run proxy step. APT in the first installation
 // resolves through these endpoints, so when it cannot, they can be tested
@@ -36,7 +35,7 @@ export function InitializationDNS({ status, disabled, open }) {
   if (!draft) return error ? <p role="alert" className="error-message"><SafetyMessage message={error} /></p>
     : <details className="initialization-dns" aria-busy="true"><summary>{tr("加密 DNS")}</summary></details>;
   const busy = disabled || dns.checking || Boolean(jobId) || Boolean(status.job?.running);
-  const dirty = draft.dns_url !== saved.dns_url || !sameList(draft.dns_fallback_urls, saved.dns_fallback_urls);
+  const dirty = ["dns_url", "dns_fallback_urls"].some((key) => settingChanged(key, draft, saved));
   const update = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setError("");

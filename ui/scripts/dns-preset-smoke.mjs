@@ -90,6 +90,10 @@ async function exercise(page, scope, { saved, checks, shot }) {
   assert.equal(saved().dns_url, "https://1.1.1.1/dns-query", "a preset is not saved before 保存");
   await chooseInline(primaryPreset, "https://1.1.1.1/dns-query");
   await fallback.fill("");
+  // Back to what is saved: an emptied line is not a change, nothing to apply.
+  if (await page.locator(".settings-submit").count()) {
+    assert.equal(await page.locator(".settings-submit.open").count(), 0, "an emptied fallback line is not pending");
+  }
 
   // Every handshake cut off: a failure in three parts, its tool 改用 Quad9.
   await scope.getByRole("button", { name: "检查加密 DNS", exact: true }).click();

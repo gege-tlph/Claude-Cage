@@ -39,7 +39,7 @@ import { reapplyNode, recheckNetwork, restoreFerry, settleJob } from "./failure-
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
-import { followSaved, pendingSummary } from "./settings-pending.mjs";
+import { followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
@@ -141,17 +141,7 @@ export function SettingsPanel({
     window.addEventListener("cage-settings-section", show);
     return () => window.removeEventListener("cage-settings-section", show);
   }, []);
-  const changed =
-    JSON.stringify({
-      ...draft,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(draft.exit_policy),
-    }) !==
-    JSON.stringify({
-      ...current,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(current.exit_policy),
-    });
+  const changed = settingsChanged(draft, current);
   const environmentChanged = [
     "dns_url",
     "dns_fallback_urls",
@@ -164,14 +154,7 @@ export function SettingsPanel({
     "auto_language",
     "exit_policy",
     "direct_lan",
-  ].some((k) =>
-    k === "exit_policy"
-      ? JSON.stringify(canonicalExitPolicy(draft[k])) !==
-        JSON.stringify(canonicalExitPolicy(current[k]))
-      : Array.isArray(draft[k]) || Array.isArray(current[k])
-        ? JSON.stringify(draft[k] ?? []) !== JSON.stringify(current[k] ?? [])
-        : draft[k] !== current[k],
-  );
+  ].some((k) => settingChanged(k, draft, current));
   const busy =
     Boolean(status.job?.running) || Boolean(status.storage_recovery?.required) || probing || submitting || Boolean(jobId);
   // Project folders of the other guest systems are always read directly.
