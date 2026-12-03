@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -20,20 +21,33 @@ type failureRule struct {
 	reason, next string
 }
 
-// failureRules name known diagnostics in process output. Every reason and
-// next step needs an English entry in ui/src/locales/en.json
+// earlyFailureRules, hostFailureRules[GOOS], then failureRules name known
+// diagnostics in process output, first match wins. Every reason and next
+// step needs an English entry in ui/src/locales/en.json
 // (TestFailureMessagesHaveEnglish).
-var failureRules = []failureRule{
+var earlyFailureRules = []failureRule{
 	{[]string{strings.ToLower(host.HypervisorLaunchOff)}, "Windows 虚拟机监控程序没有随系统启动（hypervisorlaunchtype 为 Off）", "请由管理员在终端运行 bcdedit /set hypervisorlaunchtype auto，重启电脑后再继续。修改后在重启前仍不会生效；Cage lite 不会修改启动设置。"},
 	{[]string{strings.ToLower(host.HypervisorLaunchUnchecked)}, "Windows 虚拟机监控程序没有运行，未能确认本次启动的 hypervisorlaunchtype", "请在管理员终端运行只读命令 bcdedit /enum 查看当前启动项的 hypervisorlaunchtype；为 Off 时改为 Auto 并重启电脑。同时确认固件已开启 CPU 虚拟化、已启用 Windows Hypervisor Platform。"},
 	{[]string{strings.ToLower(host.HypervisorPlatformMissing), strings.ToLower(host.HypervisorNotReady)}, "Windows 虚拟化尚未就绪", "请在“启用或关闭 Windows 功能”中启用 Windows Hypervisor Platform（Windows 虚拟机监控程序平台），确认固件已开启 CPU 虚拟化，重启电脑后再继续。"},
 	{[]string{"is still running, or lima cannot say"}, "无法确认环境已停止：环境进程状态异常（例如虚拟机管理进程已退出而虚拟机仍在运行）", "Cage lite 已保留环境。请重试停止；仍失败时在设置中导出诊断包，不要删除环境目录。"},
-	// Linux prerequisites (internal/host): before the Windows QEMU rule, whose
-	// next step only fits the Windows installer (#891).
-	{[]string{strings.ToLower(host.KVMMissing)}, "这台电脑无法使用 KVM 硬件虚拟化（/dev/kvm 不存在）", "请在 BIOS/UEFI 中开启 CPU 虚拟化；在 WSL 中运行时需要 WSL2 并开启嵌套虚拟化，在虚拟机中运行时需要开启嵌套虚拟化。"},
-	{[]string{strings.ToLower(host.KVMAccessDenied)}, "当前用户没有 /dev/kvm 的读写权限", "请按操作日志中给出的办法处理 /dev/kvm 的权限后重试。"},
-	{[]string{strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU", "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。"},
-	{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
+}
+
+// hostFailureRules hold the rules whose next step fits one host only. Both
+// prerequisite checks in internal/host print "Lima needs 'qemu-…' on PATH":
+// on Windows the bundled QEMU is gone and the installer restores it; on
+// Linux the system package manager installs it (#891).
+var hostFailureRules = map[string][]failureRule{
+	"linux": {
+		{[]string{strings.ToLower(host.KVMMissing)}, "这台电脑无法使用 KVM 硬件虚拟化（/dev/kvm 不存在）", "请在 BIOS/UEFI 中开启 CPU 虚拟化；在 WSL 中运行时需要 WSL2 并开启嵌套虚拟化，在虚拟机中运行时需要开启嵌套虚拟化。"},
+		{[]string{strings.ToLower(host.KVMAccessDenied)}, "当前用户没有 /dev/kvm 的读写权限", "请按操作日志中给出的办法处理 /dev/kvm 的权限后重试。"},
+		{[]string{strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU", "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。"},
+	},
+	"windows": {
+		{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
+	},
+}
+
+var failureRules = []failureRule{
 	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请重新安装 Cage lite。"},
 	{[]string{"base vm not found"}, "基础模板缺失，无法创建或重置环境", "请先完成环境安装；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"base vm setup did not complete"}, "基础模板尚未安装完成", "请继续环境安装后重试；已有环境的磁盘应保留，不要删除或重置个人数据。"},
@@ -58,14 +72,20 @@ var failureRules = []failureRule{
 // Only recognize known diagnostics. Unrecognized process output stays in the
 // existing operation log and never becomes an arbitrary user-facing message.
 func executionFailure(action string, err error, output string) error {
+	return executionFailureOn(runtime.GOOS, action, err, output)
+}
+
+func executionFailureOn(goos, action string, err error, output string) error {
 	if reason, next, ok := imageDownloadFailure(output); ok {
 		return usererror.New(action, reason, next, err)
 	}
 	lower := strings.ToLower(output)
-	for _, rule := range failureRules {
-		for _, pattern := range rule.patterns {
-			if strings.Contains(lower, pattern) {
-				return usererror.New(action, rule.reason, rule.next, err)
+	for _, rules := range [][]failureRule{earlyFailureRules, hostFailureRules[goos], failureRules} {
+		for _, rule := range rules {
+			for _, pattern := range rule.patterns {
+				if strings.Contains(lower, pattern) {
+					return usererror.New(action, rule.reason, rule.next, err)
+				}
 			}
 		}
 	}
