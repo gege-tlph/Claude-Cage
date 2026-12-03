@@ -2,6 +2,7 @@ package managedproxy
 
 import (
 	"encoding/binary"
+	"errors"
 	"net"
 	"syscall"
 
@@ -32,3 +33,9 @@ func bindControl(iface *net.Interface) func(network, address string, c syscall.R
 
 // bindRelaySupported: the relay mode exists on this platform (#777, #1163).
 const bindRelaySupported = true
+
+// bindRelayFailureQualifies: the interface-only dial failed as #777/#1106
+// report, with WSAEADDRNOTAVAIL (10049).
+func bindRelayFailureQualifies(err error) bool {
+	return errors.Is(err, windows.WSAEADDRNOTAVAIL)
+}

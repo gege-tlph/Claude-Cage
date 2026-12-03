@@ -24,3 +24,9 @@ func bindControl(iface *net.Interface) func(network, address string, c syscall.R
 
 // bindRelaySupported: the relay mode exists on this platform (#777, #1163).
 const bindRelaySupported = true
+
+// bindRelayFailureQualifies: the device-bound dial timed out, as #1163
+// reports on single-interface hosts.
+func bindRelayFailureQualifies(err error) bool {
+	return dialTimedOut(err)
+}
