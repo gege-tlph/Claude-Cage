@@ -171,6 +171,20 @@ func run() int {
 	if args[0] == "user-path" {
 		return userPathCommand(args[1:])
 	}
+	// The core's bind relay (#777), started by managedproxy beside the core;
+	// not a command for people.
+	if args[0] == "proxy-bind-relay" {
+		if len(args) != 2 || !filepath.IsAbs(args[1]) {
+			return 2
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := managedproxy.RunBindRelay(ctx, args[1]); err != nil {
+			diagnostics.Log("error", "proxy", "bind relay: "+err.Error())
+			return 1
+		}
+		return 0
+	}
 	if args[0] == "verify-web-assets" {
 		if len(args) != 1 {
 			return 2
