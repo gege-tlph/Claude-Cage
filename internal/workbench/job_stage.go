@@ -66,6 +66,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在恢复环境组件"), "恢复组件"},
 	{messagePrefix("正在更新 Chromium、编辑器和开发工具"), "更新组件"},
 	{messagePrefix("正在下载并安装 Claude Desktop"), "安装 Claude Desktop"},
+	{messagePrefix("正在下载并更新 Claude Desktop"), "更新 Claude Desktop"},
 	{messagePrefix("正在关闭 Claude Desktop"), "关闭 Claude Desktop"},
 	{messagePrefix("正在打开 Claude Desktop"), "打开 Claude Desktop"},
 	{messagePrefix("正在安装 Tailscale"), "安装 Tailscale"},

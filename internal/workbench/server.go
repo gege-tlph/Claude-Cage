@@ -61,6 +61,7 @@ type Server struct {
 	desktopAction                                    func(context.Context, string, claudeAccount, string) error
 	accountBrowserSend                               func(context.Context, claudeAccount, string) error
 	desktopUnitState                                 func(string) (string, error)
+	claudeDesktopHooks                               *claudeDesktopTestHooks
 	desktopViews                                     displayViewDemand
 	desktopDisplayUpdate                             func(bool) error
 	browserViews                                     displayViewDemand

@@ -60,7 +60,14 @@ import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
-import { desktopLabel, desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled } from "./account-desktop-state.mjs";
+import {
+  CLAUDE_DESKTOP_UPDATE_CONFIRM,
+  claudeDesktopUpdateEventAction,
+  desktopLabel,
+  desktopTitle,
+  fallbackDesktopInstance,
+  workbenchAudioEnabled,
+} from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./claude-accounts";
 import { startLoginOnRoute } from "./account-exit.mjs";
@@ -81,6 +88,8 @@ import {
   projectGroups,
   orderedProjects,
   togglePinnedProject,
+  readProjectAppearances,
+  persistProjectAppearance,
   tabName,
   sameState,
   mergeTabs,
@@ -111,6 +120,11 @@ import "./appearance.css";
 import { stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+
+function readStoredProjectAppearances(key) {
+  try { return readProjectAppearances(key); }
+  catch { return {}; }
+}
 
 function App() {
   const tr = useTranslation();
@@ -199,6 +213,8 @@ function App() {
       readLocal(clientStorageKey("cage-sidebar-project-order"), {})),
     [savedProjectPins, setSavedProjectPins] = useState(() =>
       readLocal(clientStorageKey("cage-sidebar-project-pins"), {})),
+    [savedProjectAppearance, setSavedProjectAppearance] = useState(() =>
+      readStoredProjectAppearances(clientStorageKey("cage-sidebar-project-appearance"))),
     [savedTabs, setSavedTabs] = useState(readLocal(clientStorageKey("cage-tab-layout"), {})),
     [privateTabMetadata, setPrivateTabMetadata] = useState({}),
     [projectDialog, setProjectDialog] = useState(null),
@@ -233,6 +249,15 @@ function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const appearanceStorageKey = clientStorageKey("cage-sidebar-project-appearance");
+  useEffect(() => {
+    const sync = (event) => {
+      if (event && event.key !== null && event.key !== appearanceStorageKey && !event.key.startsWith(appearanceStorageKey + "/")) return;
+      setSavedProjectAppearance(readStoredProjectAppearances(appearanceStorageKey));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [appearanceStorageKey]);
   const shownSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth);
   // Keep feedback continuous until polling observes the accepted start job.
   const clientStatus = serverStatus && { ...serverStatus, keyboard: clientKeyboard(serverStatus.keyboard) };
@@ -1324,6 +1349,7 @@ function App() {
   const notificationPrefsRef = useRef(defaultNotificationPreferences);
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
+  const desktopUpdatePromptingRef = useRef(false);
   const notificationViewRef = useRef({});
   notificationViewRef.current = {
     settingsOpen,
@@ -1333,6 +1359,7 @@ function App() {
     showHome,
     safetyOpen,
     dialog: dialog || quitDialog,
+    job: status?.job,
     layout,
     tabs,
     select,
@@ -1422,6 +1449,30 @@ function App() {
     const stream = new EventSource(runtimeURL("/browser/events"));
     stream.addEventListener("clipboard", (event) => {
       remote.current?.receiveCopy?.(JSON.parse(event.data));
+    });
+    stream.addEventListener("desktop-update", () => {
+      const state = notificationViewRef.current;
+      const decision = claudeDesktopUpdateEventAction({
+        job: state.job,
+        dialogOpen: Boolean(state.dialog),
+        prompting: desktopUpdatePromptingRef.current,
+      });
+      if (decision === "ignore") return;
+      if (decision === "busy") {
+        notify(state.tr("另一个操作仍在进行，请稍候"));
+        return;
+      }
+      desktopUpdatePromptingRef.current = true;
+      void confirm({
+        ...CLAUDE_DESKTOP_UPDATE_CONFIRM,
+        pendingLabel: "正在更新…",
+        submit: async () => {
+          await api("/claude-desktop/update", {});
+          await refreshStatus.current?.();
+        },
+      }).finally(() => {
+        desktopUpdatePromptingRef.current = false;
+      });
     });
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
@@ -1843,6 +1894,16 @@ function App() {
       notify("未能保存界面偏好，请检查本地存储空间。");
     }
   };
+  const updateProjectAppearance = (paths, value) => {
+    try {
+      for (const path of paths) persistProjectAppearance(appearanceStorageKey, tabLayoutKey, path, value);
+      setSavedProjectAppearance(readProjectAppearances(appearanceStorageKey));
+      return true;
+    } catch {
+      notify("未能保存界面偏好，请检查本地存储空间。");
+      return false;
+    }
+  };
   const changeTabMetadata = (next) => {
     const currentPrivateIDs = new Set(tabs.filter(tab => tab.incognito).map(tab => tab.id));
     const privateIDs = new Set([...currentPrivateIDs, ...Object.keys(privateTabMetadata[tabLayoutKey] || {}).filter(id => id !== "order" && id !== "sessionOrder")]);
@@ -2165,6 +2226,7 @@ function App() {
             projectGroups={groups}
             projectOrder={savedProjectOrder[tabLayoutKey]}
             pinnedProjects={savedProjectPins[tabLayoutKey] || []}
+            projectAppearances={savedProjectAppearance[tabLayoutKey] || {}}
             tabs={displayTabs}
             sessions={cliSessions.sessions.map(session => ({ ...session,
               claudeAccountNumber: claudeNumbers.get(session.account_id) }))}
@@ -2200,6 +2262,8 @@ function App() {
             onProjectPin={path => persist("cage-sidebar-project-pins",
               { ...savedProjectPins, [tabLayoutKey]: togglePinnedProject(savedProjectPins[tabLayoutKey], path) }, setSavedProjectPins)}
             onProjectRename={path => setRename({ id: path, title: projectName(path, groups), project: true, error: "" })}
+            onProjectAppearance={(path, value) =>
+              updateProjectAppearance([path], value)}
             onProjectEdit={path => setProjectDialog({ path, mode: "edit" })}
             onProjectRemove={path => setProjectDialog({ path, mode: "remove" })}
             onSessionReorder={(path, order) => changeTabMetadata({ ...metadata,
@@ -2760,6 +2824,7 @@ function App() {
                 { ...savedProjectOrder, [tabLayoutKey]: currentOrder.filter(path => !members.includes(path)) },
                 setSavedProjectOrder);
             }
+            updateProjectAppearance(members);
             await refreshSettings();
             await refreshStatus.current?.();
             if (members.includes(selectedProject)) setSelectedProject(workspace);
