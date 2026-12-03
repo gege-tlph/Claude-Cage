@@ -364,8 +364,11 @@ func Replace(directory string, p *Profile) error {
 	err = renameProfile(tempPath, target)
 	// A reader that holds the old file for a moment (replaceBusy) only
 	// delays the replacement; the device reset must not fail on it.
-	for attempt := 0; err != nil && replaceBusy(err) && attempt < replaceRetries; attempt++ {
-		time.Sleep(replaceRetryDelay)
+	for _, delay := range replaceDelays {
+		if err == nil || !replaceBusy(err) {
+			break
+		}
+		time.Sleep(delay)
 		err = renameProfile(tempPath, target)
 	}
 	if err != nil {
@@ -378,10 +381,16 @@ func Replace(directory string, p *Profile) error {
 // renameProfile is replaced in tests.
 var renameProfile = os.Rename
 
-const (
-	replaceRetries    = 10
-	replaceRetryDelay = 75 * time.Millisecond
-)
+// replaceDelays are the waits between attempts to replace guest-profile.json
+// while another process holds it (replaceBusy). A reader usually lets go
+// within moments, but on a busy machine a virus scanner has held the file
+// for longer than the 0.75 s these waits used to add up to (cage-13, 12-03:
+// 「保存新设备配置失败」 under a full test run). Now about 6 s in all, then
+// the device reset reports it. Replaced in tests.
+var replaceDelays = []time.Duration{
+	75 * time.Millisecond, 150 * time.Millisecond, 300 * time.Millisecond, 600 * time.Millisecond,
+	time.Second, time.Second, time.Second, time.Second, time.Second,
+}
 
 // RotateInPlace generates fresh mutable device attributes (hostname, audio
 // model/name, virtual display/browser dimensions, control extension path/ID)
