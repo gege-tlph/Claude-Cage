@@ -390,11 +390,12 @@ func containerProfileForTest(t *testing.T, s *Server, engine *fakeArchivedContai
 
 // A container rebuild stopped between archiving the old container and
 // writing its name leaves the container under the archive's ID: recovery
-// finds it there, and a delete removes it (审查 N3).
+// finds it there, and a delete removes it (审查 N3). A manifest that names a
+// container the engine does not have holds the profile alone (审查 N3a).
 func TestStartupRecoversArchivedContainerByID(t *testing.T) {
 	s := testServer(t)
 	engine := &fakeArchivedContainers{present: map[string]bool{
-		"3a3a3a3a3a3a3a3a": true, "4b4b4b4b4b4b4b4b": true, "5c5c5c5c5c5c5c5c": true, "7e7e7e7e7e7e7e7e": true,
+		"3a3a3a3a3a3a3a3a": true, "4b4b4b4b4b4b4b4b": true, "5c5c5c5c5c5c5c5c": true, "7e7e7e7e7e7e7e7e": true, "1a1a1a1a1a1a1a1a": true,
 	}}
 	containerProfileForTest(t, s, engine)
 	writeStagingArchive(t, s, deviceResetArchive{ID: "3a3a3a3a3a3a3a3a"}, "guest-profile.json")
@@ -402,6 +403,13 @@ func TestStartupRecoversArchivedContainerByID(t *testing.T) {
 	writeStagingArchive(t, s, deviceResetArchive{ID: "5c5c5c5c5c5c5c5c", State: archiveStaging, RuntimeKind: "container"}, "guest-profile.json")
 	writeStagingArchive(t, s, deviceResetArchive{ID: "6d6d6d6d6d6d6d6d", State: archiveStaging, RuntimeKind: "container",
 		HasGuestProfile: true}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "1a1a1a1a1a1a1a1a", State: archiveStaging, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "1a1a1a1a1a1a1a1a"}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "2b2b2b2b2b2b2b2b", State: archiveStaging, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "2b2b2b2b2b2b2b2b"}, "guest-profile.json")
+	namedEmpty := writeStagingArchive(t, s, deviceResetArchive{ID: "c0c0c0c0c0c0c0c0", State: archiveStaging, RuntimeKind: "container",
+		ContainerArchiveID: "c0c0c0c0c0c0c0c0"})
+	writeStagingArchive(t, s, deviceResetArchive{ID: "d1d1d1d1d1d1d1d1"}, "guest-profile.json")
 	writeStagingArchive(t, s, deviceResetArchive{ID: "7e7e7e7e7e7e7e7e"}, "lima-instance")
 	emptyFolder := writeStagingArchive(t, s, deviceResetArchive{ID: "8f8f8f8f8f8f8f8f"})
 
@@ -415,55 +423,59 @@ func TestStartupRecoversArchivedContainerByID(t *testing.T) {
 		"3a3a3a3a3a3a3a3a": archiveReady,      // container and profile, no manifest yet
 		"4b4b4b4b4b4b4b4b": archiveReady,      // container alone
 		"5c5c5c5c5c5c5c5c": archiveReady,      // staging manifest without the name
-		"6d6d6d6d6d6d6d6d": archiveIncomplete, // no container under its ID: A1
+		"1a1a1a1a1a1a1a1a": archiveReady,      // named and there
+		"6d6d6d6d6d6d6d6d": archiveReady,      // no container under its ID: the profile alone
+		"2b2b2b2b2b2b2b2b": archiveReady,      // named, renamed back by a rollback: the profile alone (N3a)
+		"d1d1d1d1d1d1d1d1": archiveReady,      // the profile alone, no manifest yet
 		"7e7e7e7e7e7e7e7e": archiveIncomplete, // a VM piece in a container archive
 	} {
 		got := states[id]
-		if got.State != want {
+		if got.State != want || got.RuntimeKind != "container" {
 			t.Errorf("archive %s: %+v, want %s", id, got, want)
 		}
-		if engine.present[id] && (got.ContainerArchiveID != id || got.RuntimeKind != "container") {
-			t.Errorf("archive %s does not name its container: %+v", id, got)
+		if wantName := map[bool]string{true: id}[engine.present[id]]; got.ContainerArchiveID != wantName {
+			t.Errorf("archive %s names container %q, want %q", id, got.ContainerArchiveID, wantName)
+		}
+		if wantProfile := id != "4b4b4b4b4b4b4b4b" && id != "7e7e7e7e7e7e7e7e"; got.HasGuestProfile != wantProfile {
+			t.Errorf("archive %s profile = %v, want %v", id, got.HasGuestProfile, wantProfile)
 		}
 	}
-	if a := states["3a3a3a3a3a3a3a3a"]; !a.HasGuestProfile {
-		t.Errorf("profile of a recovered container archive not recorded: %+v", a)
-	}
-	if a := states["4b4b4b4b4b4b4b4b"]; a.HasGuestProfile {
-		t.Errorf("container-only archive claims a profile: %+v", a)
+	if len(states) != 8 {
+		t.Errorf("listed archives: %+v", states)
 	}
 	if _, err := os.Stat(containerOnly); err != nil {
 		t.Errorf("container-only archive folder removed: %v", err)
 	}
-	if _, err := os.Stat(emptyFolder); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("empty leftover without a container not removed: %v", err)
+	for _, dir := range []string{emptyFolder, namedEmpty} {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("leftover holding nothing not removed: %s %v", dir, err)
+		}
 	}
 
-	for _, id := range []string{"7e7e7e7e7e7e7e7e", "6d6d6d6d6d6d6d6d"} {
+	// An incomplete archive takes its container along; one holding the
+	// profile alone leaves containers alone.
+	for _, id := range []string{"7e7e7e7e7e7e7e7e", "2b2b2b2b2b2b2b2b"} {
 		w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", []byte(`{"kind":"archive","id":"`+id+`"}`))
 		if w.Code != 200 {
 			t.Fatalf("delete %s: %d %s", id, w.Code, w.Body.String())
 		}
 	}
-	if strings.Join(engine.deleted, ",") != "7e7e7e7e7e7e7e7e,6d6d6d6d6d6d6d6d" {
+	if strings.Join(engine.deleted, ",") != "7e7e7e7e7e7e7e7e" {
 		t.Errorf("containers deleted: %v", engine.deleted)
-	}
-	// A ready archive without a container name keeps its container alone.
-	engine.deleted = nil
-	writeStagingArchive(t, s, deviceResetArchive{ID: "9090909090909090", State: archiveReady, RuntimeKind: "container", HasGuestProfile: true}, "guest-profile.json")
-	if w := desktopRequestForTest(s, "POST", "/api/environment/device-reset/delete-archive", []byte(`{"kind":"archive","id":"9090909090909090"}`)); w.Code != 200 || len(engine.deleted) != 0 {
-		t.Errorf("delete profile-only archive: %d %s, containers deleted %v", w.Code, w.Body.String(), engine.deleted)
 	}
 }
 
-// An engine that cannot answer leaves the archive incomplete and kept, and
-// stops its delete until it answers.
+// An engine that cannot answer leaves an archive without a container name
+// incomplete and kept, stops its delete until it answers, and leaves a named
+// one as its manifest says.
 func TestStartupKeepsArchiveWhenEngineDoesNotAnswer(t *testing.T) {
 	s := testServer(t)
 	engine := &fakeArchivedContainers{err: errors.New("engine down")}
 	containerProfileForTest(t, s, engine)
 	empty := writeStagingArchive(t, s, deviceResetArchive{ID: "a0a0a0a0a0a0a0a0"})
 	writeStagingArchive(t, s, deviceResetArchive{ID: "b1b1b1b1b1b1b1b1"}, "guest-profile.json")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "e2e2e2e2e2e2e2e2", State: archiveStaging, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "e2e2e2e2e2e2e2e2"}, "guest-profile.json")
 
 	s.recoverDeviceResetArchives()
 
@@ -471,10 +483,17 @@ func TestStartupKeepsArchiveWhenEngineDoesNotAnswer(t *testing.T) {
 	for _, archive := range s.listDeviceResetArchives() {
 		states[archive.ID] = archive
 	}
-	for _, id := range []string{"a0a0a0a0a0a0a0a0", "b1b1b1b1b1b1b1b1"} {
-		if states[id].State != archiveIncomplete {
-			t.Errorf("archive %s: %+v, want incomplete", id, states[id])
+	for id, want := range map[string]string{
+		"a0a0a0a0a0a0a0a0": archiveIncomplete,
+		"b1b1b1b1b1b1b1b1": archiveIncomplete,
+		"e2e2e2e2e2e2e2e2": archiveReady,
+	} {
+		if states[id].State != want {
+			t.Errorf("archive %s: %+v, want %s", id, states[id], want)
 		}
+	}
+	if e := states["e2e2e2e2e2e2e2e2"]; e.ContainerArchiveID != "e2e2e2e2e2e2e2e2" {
+		t.Errorf("named archive lost its container name: %+v", e)
 	}
 	if _, err := os.Stat(empty); err != nil {
 		t.Errorf("unchecked empty archive removed: %v", err)
