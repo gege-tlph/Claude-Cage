@@ -375,6 +375,15 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 		if hop := failedHop(line("203.0.113.9:443", "198.51.100.2:443"), path); hop != RouteHopRelay {
 			t.Fatalf("relay group candidate (%s): %q", second, hop)
 		}
+		// The bind relay's own line (bind_relay.go) names the candidate it
+		// could not reach.
+		relayLine := "[TCP] dial " + BindRelayName + " --> 198.51.100.1:443 error: 198.51.100.1:443 connect error: dial tcp4 198.51.100.1:443: i/o timeout"
+		if failure, ok := ClassifyDialFailure(relayLine); !ok || failure.Stage != DialStageConnect || failure.Cause != "timeout" {
+			t.Fatalf("bind relay line (%s): %+v %v", second, failure, ok)
+		}
+		if hop := failedHop(relayLine, path); hop != RouteHopRelay {
+			t.Fatalf("bind relay line for a candidate (%s): %q", second, hop)
+		}
 		if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
 			t.Fatalf("exit behind relay group (%s): %q", second, hop)
 		}
