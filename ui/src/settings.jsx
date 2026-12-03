@@ -622,6 +622,18 @@ export function SettingsPanel({
                               onChange={(e) => update("tls_client_hello_split", e.target.checked)}
                             />
                           </label>
+                          <label className="settings-row settings-switch-row" title={tr("默认开启。仅当代理核心经本机网卡连接被拒（如 Windows 错误 10049），而同时绑定该网卡地址能连通时才启用；换网络后重新判定。关闭后始终按原方式绑定网卡。")}>
+                            <span className="settings-row-copy">
+                              <strong>{tr("网卡绑定兼容模式")}</strong>
+                              {!draft.bind_relay_off && draft.bind_relay_active ? <small>{tr("已启用")}</small> : null}
+                            </span>
+                            <input
+                              role="switch"
+                              type="checkbox"
+                              checked={!draft.bind_relay_off}
+                              onChange={(e) => update("bind_relay_off", !e.target.checked)}
+                            />
+                          </label>
                           <label className="settings-row settings-switch-row" title={tr("默认关闭。开启后，仅当默认的五家位置服务都失败时，经所选节点把已测得的出口 IP 发给 ipinfo.io 查询国家或地区；其结果只用于国家级判断，不用于绑定或核对州、省和城市。")}>
                             <span className="settings-row-copy">
                               <strong>{tr("出口位置查询备用服务 ipinfo.io")}</strong>

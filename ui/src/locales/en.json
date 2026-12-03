@@ -7005,5 +7005,10 @@
   "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。": "The proxy core restarts, and all connections drop. This account's Desktop closes.",
   "改成浏览器账号？": "Switch to a browser account?",
   "以后 Code 授权用该账号的浏览器。": "Code authorization uses this account's browser from now on.",
-  "改成浏览器账号": "Switch to browser account"
+  "改成浏览器账号": "Switch to browser account",
+  "默认开启。仅当代理核心经本机网卡连接被拒（如 Windows 错误 10049），而同时绑定该网卡地址能连通时才启用；换网络后重新判定。关闭后始终按原方式绑定网卡。": "On by default. Turns on only when the proxy core's connections through this computer's network adapter are refused (such as Windows error 10049) and binding the adapter's address as well connects; decided again on another network. Off: the adapter is always bound the original way.",
+  "网卡绑定兼容模式": "Network adapter binding compatibility mode",
+  "无法确认此配置的网卡绑定转发已经退出": "Could not confirm that this configuration's network adapter binding relay has exited",
+  "网卡绑定转发只在 Windows 和 Linux 上使用": "The network adapter binding relay is used only on Windows and Linux",
+  "网卡绑定转发的进程记录无效": "The network adapter binding relay's process record is invalid"
 }
