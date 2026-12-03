@@ -282,7 +282,16 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			msg = errAccountBrowserStart.Error()
 		}
 		if bytes.Contains(output, []byte("专属网络尚未就绪")) {
-			msg = "此账号的专属网络尚未就绪"
+			// The script says so for the 手动网络 (dedicated) and for the
+			// account's route network alike (review S1).
+			switch {
+			case scope == "dedicated":
+				return errManualNetworkMissing
+			case action == "browser":
+				msg = "打开账号浏览器失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。"
+			default:
+				msg = "打开 Claude Desktop 失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。"
+			}
 		}
 		return errors.New(msg)
 	}

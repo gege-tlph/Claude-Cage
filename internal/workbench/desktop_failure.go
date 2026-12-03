@@ -15,6 +15,19 @@ import (
 // 安装 Claude Desktop…) or the request (传递文件, 打开网页…); the interface
 // never shows 文件服务 or 密钥环.
 
+// manualNetworkMissing is what the guest prints when the account's 手动网络,
+// a namespace an administrator made (desktop-<instance>), is not there.
+const manualNetworkMissing = "手动网络尚未就绪"
+
+const (
+	manualNetworkReason = "原因是此账号的手动网络不存在"
+	manualNetworkNext   = "在账号出口里选择代理节点或「跟随环境出口」"
+)
+
+// errManualNetworkMissing: the account's 手动网络 is not there; its Desktop
+// does not open on the shared network instead (review S1, 2026-12-03).
+var errManualNetworkMissing = errors.New("打开 Claude Desktop 失败，原因是此账号的手动网络不存在。解决建议：在账号出口里选择代理节点或「跟随环境出口」。")
+
 // desktopStartFailure reads what the guest's start script printed
 // (internal/cage claude-desktop-start.sh) before it failed (F1).
 func desktopStartFailure(cause error, output string) *usererror.Failure {
@@ -24,6 +37,8 @@ func desktopStartFailure(cause error, output string) *usererror.Failure {
 		return usererror.Notice("打开 Claude Desktop 前需要先安装", "", "安装 Claude Desktop", cause, usererror.ToolInstallDesktop)
 	case strings.Contains(output, "请先保存并关闭现有 Claude Desktop"):
 		return usererror.Notice("Claude Desktop 需要重新打开", "原因是现在的窗口不是用 Cage 账户打开的", "保存工作后重新打开", cause, usererror.ToolReopenDesktop)
+	case strings.Contains(output, manualNetworkMissing):
+		return usererror.Because(manualNetworkReason, manualNetworkNext, cause)
 	case strings.Contains(output, "图形会话未能启动"):
 		return usererror.Because("原因是环境的桌面会话没有启动", "重启环境", cause, usererror.ToolRestart, usererror.ToolDiagnostics)
 	case strings.Contains(output, "等待凭据解锁通道超时"):

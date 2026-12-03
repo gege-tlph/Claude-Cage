@@ -33,15 +33,20 @@ export function viaForExit(sources, exit, via) {
 // The backend changed nothing and asks for the user's consent first
 // (accountRouteRecovery in account_network.go): to the restart of the core,
 // to the closing of the account's Desktop, and its browser when it has one
-// (user and cage-7d, 2026-12-03; "-desktop": no browser), or both.
-// routeConsent is what the reply sends once the user agreed.
+// (user and cage-7d, 2026-12-03; "-desktop": no browser), or both;
+// "-default": the restored default Desktop signed in as the account closes
+// too (review S4). routeConsent is what the reply sends once the user agreed.
 export function routeConsent(recovery) {
   switch (recovery) {
     case "account-route-confirm": return { confirm_apply: true };
     case "account-route-confirm-close":
-    case "account-route-confirm-close-desktop": return { confirm_close: true };
+    case "account-route-confirm-close-default":
+    case "account-route-confirm-close-desktop":
+    case "account-route-confirm-close-desktop-default": return { confirm_close: true };
     case "account-route-confirm-restart-close":
-    case "account-route-confirm-restart-close-desktop": return { confirm_apply: true, confirm_close: true };
+    case "account-route-confirm-restart-close-default":
+    case "account-route-confirm-restart-close-desktop":
+    case "account-route-confirm-restart-close-desktop-default": return { confirm_apply: true, confirm_close: true };
     default: return null;
   }
 }
@@ -85,6 +90,9 @@ export async function startLoginOnRoute({ start, send, confirm, waitJob }) {
   }
   // Already asked here, not again for the same route.
   if (!(await confirm(recovery))) return null;
+  // Agreed already: it sends login_exit, whose only question is
+  // account-route-confirm (the core restart for the sign-in route); no window
+  // of an account closes on this path, so never route a close question here.
   await changeAccountRoute({ send, confirm: async () => true, waitJob });
   return start();
 }

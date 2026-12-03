@@ -41,9 +41,67 @@ func routeApplyServer(t *testing.T, running *bool) (*Server, map[string]string) 
 	return s, ids
 }
 
+// changeAccounts sends a change as this computer's window does.
 func changeAccounts(s *Server, input map[string]any) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(input)
-	return request(s, "POST", "/api/claude-accounts", s.origin, string(body), true)
+	return windowRequest(s, "POST", "/api/claude-accounts", string(body), "")
+}
+
+// windowRequest is a request of this computer's window, with its trusted
+// cookie; initiator jobInitiatorAgent makes it cage agent's, which carries
+// the same cookie.
+func windowRequest(s *Server, method, path, body, initiator string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, s.origin+path, strings.NewReader(body))
+	r.Header.Set("Origin", s.origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+	if initiator != "" {
+		r.Header.Set(jobInitiatorHeader, initiator)
+	}
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, r)
+	return w
+}
+
+// agentChangeAccounts sends a change as cage agent does.
+func agentChangeAccounts(s *Server, input map[string]any) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(input)
+	return windowRequest(s, "POST", "/api/claude-accounts", string(body), jobInitiatorAgent)
+}
+
+// The answer to 「应用账号线路？」 is the user's, given in a window: this
+// computer's, or a desktop client's over SSH. cage agent's is dropped, and
+// the window asks (review L2, 2026-12-03).
+func TestAccountRouteConsentComesFromAWindow(t *testing.T) {
+	s := testServer(t)
+	for _, tc := range []struct {
+		name            string
+		trusted, remote bool
+		initiator       string
+		want            bool
+	}{
+		{"window", true, false, "", true},
+		{"desktop client", false, true, "", true},
+		{"agent", true, false, jobInitiatorAgent, false},
+		{"agent of a desktop client", false, true, jobInitiatorAgent, false},
+		{"plain session", false, false, "", false},
+	} {
+		r := httptest.NewRequest("POST", s.origin+"/api/claude-accounts", nil)
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		if tc.trusted {
+			r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		}
+		if tc.remote {
+			r.AddCookie(&http.Cookie{Name: s.cookieName() + "-remote-desktop", Value: remoteDesktopProof(s.token)})
+		}
+		if tc.initiator != "" {
+			r.Header.Set(jobInitiatorHeader, tc.initiator)
+		}
+		if got := s.consentFromWindow(r); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
 }
 
 func accountExit(t *testing.T, s *Server) [2]string {
@@ -90,6 +148,13 @@ func TestAccountRouteIsConfirmedSavedAndApplied(t *testing.T) {
 	}
 
 	change["confirm_apply"] = true
+	// cage agent's answer is not the user's (review L2).
+	if w := agentChangeAccounts(s, change); w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != accountRouteConfirm {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+	if got := accountExit(t, s); got != [2]string{} || s.jobs.snapshot().ID != "" {
+		t.Fatalf("changed on cage agent's answer: %v", got)
+	}
 	job := applyJobOf(t, changeAccounts(s, change))
 	if got := accountExit(t, s); got != [2]string{ids["qa"], ids["hk"]} {
 		t.Fatalf("not saved: %v", got)

@@ -56,6 +56,9 @@ func (s *Server) newAccountBrowser(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
+	if !s.consentFromWindow(r) {
+		input.ConfirmApply = false
+	}
 	if !s.accountDesktopsSupported() {
 		http.Error(w, "当前环境不支持账号浏览器", http.StatusNotImplemented)
 		return

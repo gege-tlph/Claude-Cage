@@ -288,6 +288,11 @@ export const accountRouteDialog = (recovery = "account-route-confirm") => ({
     "account-route-confirm-restart-close": "代理核心会重启，所有连接会断开。该账号的浏览器和 Desktop 会关闭。",
     "account-route-confirm-close-desktop": "该账号的 Desktop 会关闭。",
     "account-route-confirm-restart-close-desktop": "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。",
+    // The restored default Desktop runs as the account (review S4).
+    "account-route-confirm-close-default": "该账号的浏览器、Desktop 和默认 Desktop 会关闭。",
+    "account-route-confirm-restart-close-default": "代理核心会重启，所有连接会断开。该账号的浏览器、Desktop 和默认 Desktop 会关闭。",
+    "account-route-confirm-close-desktop-default": "该账号的 Desktop 和默认 Desktop 会关闭。",
+    "account-route-confirm-restart-close-desktop-default": "代理核心会重启，所有连接会断开。该账号的 Desktop 和默认 Desktop 会关闭。",
   }[recovery] || "代理核心会重启，所有连接会断开。"),
   confirm: translate("应用"),
 });
