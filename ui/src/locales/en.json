@@ -4625,7 +4625,6 @@
   "恢复旧环境失败": "Couldn't restore the old environment",
   "原因是归档里缺少{0}": "the archive is missing: {0}",
   "原因是归档里缺少{0}等 {1} 项": "the archive is missing {1} items, including: {0}",
-  "删除这份归档": "Delete this archive",
   "停止当前环境失败：{0}": "Couldn't stop the current environment: {0}",
   "暂存当前环境失败，未做任何改动：{0}": "Couldn't set the current environment aside; nothing was changed: {0}",
   "恢复旧环境失败，已还原当前环境：{0}": "Couldn't restore the old environment; the current environment was put back: {0}",

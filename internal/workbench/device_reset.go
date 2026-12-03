@@ -1756,7 +1756,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			if len(missing) > 1 {
 				reason = fmt.Sprintf("原因是归档里缺少%s等 %d 项", missing[0], len(missing))
 			}
-			return usererror.Fail("恢复旧环境", reason, "删除这份归档", nil)
+			return usererror.Fail("恢复旧环境", reason, "删除归档", nil)
 		}
 	}
 
