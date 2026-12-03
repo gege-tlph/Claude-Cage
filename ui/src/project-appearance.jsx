@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BookOpen, Check, FileCode2, Folder, FolderOpen, Sparkles, Star } from "lucide-react";
+import { BookOpen, FileCode2, Folder, FolderOpen, Sparkles, Star } from "lucide-react";
 import { Modal } from "./modal";
 import { useTranslation } from "./interface-language.mjs";
 import { PROJECT_COLORS, PROJECT_ICONS, projectAppearance } from "./workspace-state.mjs";
@@ -96,7 +96,8 @@ export function ProjectAppearanceDialog({ project, saved, path, onSave, onClose 
           onChange={color => setValue(current => ({ ...current, color }))}
           render={(option, selected) => (
             <span className="project-appearance-swatch" aria-hidden="true">
-              {selected && option && <Check size={13} strokeWidth={2.75} />}
+              {/* A dot, not a check: in Cage lite a check means 完成. */}
+              {selected && option && <span className="project-appearance-dot" />}
             </span>
           )}
         />
