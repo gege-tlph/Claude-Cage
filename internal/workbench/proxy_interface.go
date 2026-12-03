@@ -21,10 +21,17 @@ var proxyInterfaceAvailable = managedproxy.InterfaceAvailable
 var proxyInterfaceCoreRunning = managedproxy.Running
 
 // bindingMatches checks the core's binding against the uplink and the node
-// routes. Node domains are resolved within one round's budget; ctx (the
-// network monitor's, or the operation's) ends the resolution at once.
+// routes. Node domains are resolved only for the environment's route and the
+// account routes in use now, within one round's budget; ctx (the network
+// monitor's, or the operation's) ends the resolution at once.
 func (s *Server) bindingMatches(ctx context.Context, configPath, physical string) bool {
-	return proxyBindingMatches(ctx, configPath, physical)
+	routes, ok := s.accountRoutesInUse()
+	if !ok {
+		if p, err := s.proxyStore.Load(s.profile); err == nil {
+			routes = p.AccountRoutes
+		}
+	}
+	return proxyBindingMatches(ctx, configPath, physical, routes)
 }
 
 type proxyInterfaceObservation struct {
@@ -376,6 +383,11 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 	p, loadErr := s.proxyStore.Load(s.profile)
 	if loadErr != nil {
 		return "", err
+	}
+	// Bind for the account routes the check above found in use, which an
+	// account's new exit may have changed since the last apply.
+	if routes, ok := s.accountRoutesInUse(); ok {
+		p.AccountRoutes = routes
 	}
 	diagnostics.Log("warn", "proxy", "检测到代理核心出口网卡已变化，正在自动重新绑定")
 	s.invalidateProxyBindingCheck()

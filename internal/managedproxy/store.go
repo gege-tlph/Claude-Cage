@@ -71,6 +71,11 @@ type Store struct {
 	// AccountVias are the exits accounts use through a 前置 they chose, each
 	// with its own credential (account_route.go). Also set at each apply.
 	AccountVias []AccountVia `json:"account_vias,omitempty"`
+	// AccountRoutes are the account routes (AccountRouteID) accounts used at
+	// the last apply. Every node keeps its account route in the core; only
+	// these and the environment's route get their domains resolved on the
+	// host (BindInterfaceFor). The workbench sets them at each apply.
+	AccountRoutes []string `json:"account_routes,omitempty"`
 }
 
 // NodeResolvers resolve proxy server names on the host network.

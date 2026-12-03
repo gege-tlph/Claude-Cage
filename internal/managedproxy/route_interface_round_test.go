@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-// Review 1203b B1 (user 2026-12-03): node domains are resolved within one
-// round's budget and can be cancelled. Everything here runs on fake
-// interfaces and fake resolvers; nothing touches this computer's network.
+// Review 1203b B1/B2 (user 2026-12-03): node domains are resolved within one
+// round's budget, can be cancelled, and only for the nodes in use. Everything
+// here runs on fake interfaces and fake resolvers; nothing touches this
+// computer's network.
 
 var (
 	roundTestIfaces = []hostInterface{
@@ -81,14 +82,14 @@ func TestBindingRoundBudgetStopsAndKeepsLastResults(t *testing.T) {
 	nowFunc = func() time.Time { return now }
 	shortRoundBudget(t, 300*time.Millisecond)
 
-	input := []byte(testDoHConfig + `proxies:
+	input := routeAll(t, []byte(testDoHConfig+`proxies:
   - {name: n1, type: http, server: h1.internal.example.cn, port: 8080}
   - {name: n2, type: http, server: h2.internal.example.cn, port: 8080}
   - {name: n3, type: http, server: h3.internal.example.cn, port: 8080}
   - {name: n4, type: http, server: h4.internal.example.cn, port: 8080}
   - {name: n5, type: http, server: h5.internal.example.cn, port: 8080}
   - {name: n6, type: http, server: h6.internal.example.cn, port: 8080}
-`)
+`))
 	bound, err := BindInterface(input, "en0")
 	if err != nil {
 		t.Fatal(err)
@@ -175,16 +176,16 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 		}
 		return nil, ctx.Err()
 	})
-	input := []byte("interface-name: en0\n" + testDoHConfig + `proxies:
+	input := routeAll(t, []byte("interface-name: en0\n"+testDoHConfig+`proxies:
   - {name: n1, type: http, server: h1.internal.example.cn, port: 8080}
   - {name: n2, type: http, server: h2.internal.example.cn, port: 8080}
   - {name: n3, type: http, server: h3.internal.example.cn, port: 8080}
-`)
+`))
 	path := writeRuntime(t, input)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan bool, 1)
-	go func() { done <- BindingMatchesFor(ctx, path, "en0") }()
+	go func() { done <- BindingMatchesFor(ctx, path, "en0", nil) }()
 	<-started
 	begin := time.Now()
 	cancel()
@@ -213,7 +214,7 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 	ctx, cancel = context.WithCancel(context.Background())
 	bindDone := make(chan error, 1)
 	go func() {
-		_, err := BindInterfaceFor(ctx, input, "en0")
+		_, err := BindInterfaceFor(ctx, input, "en0", nil)
 		bindDone <- err
 	}()
 	<-started
@@ -225,5 +226,135 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("binding went on after it was cancelled")
+	}
+}
+
+// Only the route (its hops and 前置 group), the account routes in use and
+// their 前置 get their domains resolved; the rest of the subscription does not.
+func TestOnlyNodesInUseAreResolved(t *testing.T) {
+	var mu sync.Mutex
+	looked := map[string]int{}
+	addrs := map[string]netip.Addr{}
+	mockHostNetworkWithDNS(t, roundTestIfaces, roundTestRoute, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		looked[host]++
+		return []netip.Addr{addrs[host]}, nil
+	})
+	hosts := []string{"r1", "r2", "exit", "acct", "accx", "via", "unused1", "unused2"}
+	for i, name := range hosts {
+		addrs[name+".example.test"] = netip.AddrFrom4([4]byte{100, 78, 102, byte(10 + i)})
+	}
+
+	profile := t.TempDir()
+	s, err := Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Import("relay", "", []byte(`proxies:
+  - {name: r1, type: socks5, server: r1.example.test, port: 1080}
+  - {name: r2, type: socks5, server: r2.example.test, port: 1080}
+`), "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Import("exits", "", []byte(`proxies:
+  - {name: exit, type: socks5, server: exit.example.test, port: 1080}
+  - {name: acct, type: socks5, server: acct.example.test, port: 1080}
+  - {name: accx, type: socks5, server: accx.example.test, port: 1080}
+  - {name: via, type: socks5, server: via.example.test, port: 1080}
+  - {name: unused1, type: socks5, server: unused1.example.test, port: 1080}
+  - {name: unused2, type: socks5, server: unused2.example.test, port: 1080}
+  - {name: tail-ip, type: socks5, server: 100.88.2.4, port: 1080}
+`), "exits", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	id := map[string]string{}
+	for _, src := range s.Sources {
+		for _, n := range src.Nodes {
+			id[n.Name] = n.ID
+		}
+	}
+	if err := s.SetRouteHops([]RouteHop{
+		{Relay: &RelayGroup{Strategy: RelayStrategyFallback, SourceID: "relay"}},
+		{NodeID: id["exit"]},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.AccountVias = []AccountVia{{Exit: id["accx"], Via: id["via"]}}
+	s.AccountRoutes = []string{id["acct"], AccountRouteID(id["accx"], id["via"])}
+	raw, err := s.Runtime(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := BindInterfaceFor(context.Background(), raw, "en0", s.AccountRoutes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	got := map[string]int{}
+	for host, n := range looked {
+		got[host] = n
+	}
+	mu.Unlock()
+	// exit is dialed through the 前置 group, but its own credential (a
+	// direct copy, route-<id>) is part of the route too. accx goes out
+	// through its 前置 via, so only via is dialed directly.
+	for _, host := range []string{"r1", "r2", "exit", "acct", "via"} {
+		if got[host+".example.test"] != 1 {
+			t.Fatalf("lookups %v: want %s resolved once", got, host)
+		}
+	}
+	for _, host := range []string{"accx", "unused1", "unused2"} {
+		if got[host+".example.test"] != 0 {
+			t.Fatalf("lookups %v: %s is not in use and must not be resolved", got, host)
+		}
+	}
+	_, nodes := proxyMapByName(t, bound)
+	for _, name := range []string{"r1", "r2", "acct", "via"} {
+		if nodes[id[name]]["interface-name"] != "utun4" {
+			t.Fatalf("%s = %v, want utun4", name, nodes[id[name]]["interface-name"])
+		}
+	}
+	if nodes["route-"+id["exit"]]["interface-name"] != "utun4" {
+		t.Fatalf("direct copy of the exit = %v, want utun4", nodes["route-"+id["exit"]]["interface-name"])
+	}
+	for _, name := range []string{"unused1", "unused2"} {
+		if got, has := nodes[id[name]]["interface-name"]; has {
+			t.Fatalf("unused %s bound to %v", name, got)
+		}
+	}
+	// A literal address needs no DNS and is still routed.
+	if nodes[id["tail-ip"]]["interface-name"] != "utun4" {
+		t.Fatalf("literal Tailscale node = %v, want utun4", nodes[id["tail-ip"]]["interface-name"])
+	}
+
+	// The monitor checks with the same routes: nothing new is resolved, and
+	// the unused nodes do not count against the binding.
+	path := writeRuntime(t, bound)
+	if !BindingMatchesFor(context.Background(), path, "en0", s.AccountRoutes) {
+		t.Fatal("fresh binding did not match")
+	}
+	mu.Lock()
+	unusedLooked := looked["unused1.example.test"] + looked["unused2.example.test"] + looked["accx.example.test"]
+	mu.Unlock()
+	if unusedLooked != 0 {
+		t.Fatalf("binding check resolved %d unused domains", unusedLooked)
+	}
+	// An account picks unused1 as its exit without an apply: the next check
+	// resolves it and finds it needs rebinding.
+	if BindingMatchesFor(context.Background(), path, "en0", append(slices.Clone(s.AccountRoutes), id["unused1"])) {
+		t.Fatal("a new account exit routed by Tailscale was not detected")
+	}
+	mu.Lock()
+	newLooked, stillUnused := looked["unused1.example.test"], looked["unused2.example.test"]
+	mu.Unlock()
+	if newLooked != 1 || stillUnused != 0 {
+		t.Fatalf("unused1 looked up %d times, unused2 %d; want 1 and 0", newLooked, stillUnused)
+	}
+
+	// Without a route group or rules nothing is in use.
+	if used := nodesInUse(nil, nil, nil, []string{"x"}); len(used) != 0 {
+		t.Fatalf("empty config in use: %v", used)
 	}
 }

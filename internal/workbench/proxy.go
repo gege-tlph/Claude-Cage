@@ -1144,6 +1144,10 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
 	// Every account's route as the accounts and Ferry's source stand now.
 	p.ViaRelaySources, p.AccountVias = s.accountRoutes(p)
+	// With the list unreadable, the routes in use at the last apply stay.
+	if routes, ok := s.accountRoutesInUse(); ok {
+		p.AccountRoutes = routes
+	}
 	if err := validateProxyCore(ctx, s.profile, p); err != nil {
 		return err
 	}

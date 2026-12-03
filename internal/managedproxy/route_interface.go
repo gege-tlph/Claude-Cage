@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -557,6 +560,107 @@ func resolveNodeInterface(ctx context.Context, server, dialerProxy, physical str
 		return "", true
 	}
 	return selectHostRouteInterface(res.addrs, physical, r.ifaces, r.routeSource), false
+}
+
+// domainServer: the node's server is a name the host would have to resolve,
+// not an address.
+func domainServer(server string) bool {
+	if _, literal := parseLiteralServerIP(server); literal {
+		return false
+	}
+	return normalizeLookupHostname(server) != ""
+}
+
+// nodesInUse names the proxies of a runtime config that something dials, the
+// only ones whose domains the host resolves (review 1203b B2, user
+// 2026-12-03):
+//   - the environment's route, from the CAGE group through every hop and
+//     前置 group (all of its candidates);
+//   - each account route in use (AccountRouteID), from its rule;
+//   - every node reached so, also through its own credential: RelayEndpoint
+//     (Ferry's relay fetch, updates) and the exit checks dial a route node
+//     that way, which can be a direct copy of it (route-<id>).
+//
+// Other nodes of the subscriptions are not resolved.
+func nodesInUse(proxies, groups []map[string]any, rules []string, accountRoutes []string) map[string]bool {
+	dialers := map[string]string{}
+	for _, proxy := range proxies {
+		if name, _ := proxy["name"].(string); name != "" {
+			dialer, _ := proxy["dialer-proxy"].(string)
+			dialers[name] = strings.TrimSpace(dialer)
+		}
+	}
+	members := map[string][]string{}
+	for _, group := range groups {
+		if name, _ := group["name"].(string); name != "" {
+			members[name] = anyToStringSlice(group["proxies"])
+		}
+	}
+	targets := map[string]string{}
+	for _, rule := range rules {
+		fields := strings.Split(rule, ",")
+		if len(fields) == 3 && strings.TrimSpace(fields[0]) == "IN-USER" {
+			targets[strings.TrimSpace(fields[1])] = strings.TrimSpace(fields[2])
+		}
+	}
+	used := map[string]bool{}
+	visited := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if name == "" || visited[name] {
+			return
+		}
+		visited[name] = true
+		if list, group := members[name]; group {
+			for _, member := range list {
+				visit(member)
+			}
+			return
+		}
+		dialer, proxy := dialers[name]
+		if !proxy {
+			return
+		}
+		used[name] = true
+		visit(dialer)
+		visit(targets[nodeUser(name)])
+	}
+	visit(Group)
+	for _, route := range accountRoutes {
+		visit(targets[nodeUser(route)])
+	}
+	return used
+}
+
+// runtimeNodesInUse is nodesInUse for a runtime config read as a generic map.
+func runtimeNodesInUse(config map[string]any, accountRoutes []string) map[string]bool {
+	asMaps := func(raw any) []map[string]any {
+		list, _ := raw.([]any)
+		out := make([]map[string]any, 0, len(list))
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nodesInUse(asMaps(config["proxies"]), asMaps(config["proxy-groups"]), anyToStringSlice(config["rules"]), accountRoutes)
+}
+
+// accountRoutesBeside are the account routes in use that the last apply saved
+// with the store beside a runtime config (Store.AccountRoutes).
+func accountRoutesBeside(configPath string) []string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "sources.json"))
+	if err != nil {
+		return nil
+	}
+	var saved struct {
+		AccountRoutes []string `json:"account_routes"`
+	}
+	if json.Unmarshal(b, &saved) != nil {
+		return nil
+	}
+	return saved.AccountRoutes
 }
 
 func normalizeLookupHostname(server string) string {

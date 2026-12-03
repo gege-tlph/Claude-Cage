@@ -71,6 +71,27 @@ func mockHostNetworkWithDNSContext(
 	lookupServerIPs = lookup
 }
 
+// routeAll puts every node of a test config in the environment's route (a
+// CAGE group listing them all), so their domains are resolved: only nodes in
+// use are (nodesInUse).
+func routeAll(t *testing.T, config []byte) []byte {
+	t.Helper()
+	var cfg map[string]any
+	if err := yaml.Unmarshal(config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, item := range cfg["proxies"].([]any) {
+		names = append(names, item.(map[string]any)["name"].(string))
+	}
+	cfg["proxy-groups"] = []any{map[string]any{"name": Group, "type": "select", "proxies": names}}
+	out, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func proxyMapByName(t *testing.T, data []byte) (map[string]any, map[string]map[string]any) {
 	t.Helper()
 	var cfg map[string]any
@@ -443,7 +464,7 @@ proxies:
   - {name: conflict-domain, type: http, server: conflict.example.com, port: 443}
   - {name: lan-ts-domain, type: http, server: lan-ts.example.com, port: 443}
 `)
-	bound, err := BindInterface(input, "en0")
+	bound, err := BindInterface(routeAll(t, input), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +572,7 @@ func TestBindInterfaceFailedDomainsQueriedOncePerHost(t *testing.T) {
   - {name: f3a, type: http, server: fail3.example.cn, port: 8080}
   - {name: f3b, type: socks5, server: fail3.example.cn, port: 1080}
 `)
-	if _, err := BindInterface(input, "en0"); err != nil {
+	if _, err := BindInterface(routeAll(t, input), "en0"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -597,7 +618,7 @@ func TestBindingMatchesPreservesTransientFailureUpToMaxAgeAndDropsNXDOMAIN(t *te
 	nowFunc = func() time.Time { return now }
 
 	raw := []byte(testDoHConfig + "proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n")
-	bound, err := BindInterface(raw, "en0")
+	bound, err := BindInterface(routeAll(t, raw), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +820,7 @@ func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
   - {name: n1, type: http, server: node1.example.com, port: 443}
   - {name: n2, type: http, server: node2.example.com, port: 443}
 `)
-	bound, err := BindInterface(input, "en0")
+	bound, err := BindInterface(routeAll(t, input), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -849,6 +870,7 @@ func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
   - {name: n5, type: http, server: h5.internal.example.cn, port: 8080}
   - {name: n6, type: http, server: h6.internal.example.cn, port: 8080}
 `)
+	input = routeAll(t, input)
 	done := make(chan error, 1)
 	go func() {
 		_, err := BindInterface(input, "en0")

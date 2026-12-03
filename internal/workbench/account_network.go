@@ -714,6 +714,31 @@ func (s *Server) accountRoutes(p managedproxy.Store) ([]string, []managedproxy.A
 	return s.ferryRelaySources(p), vias
 }
 
+// accountRoutesInUse are the account routes (managedproxy.AccountRouteID) the
+// accounts and a pending sign-in use now; ok is false when the account list
+// cannot be read. Only their nodes and the environment's route get their
+// domains resolved for the host route (review 1203b B2, user 2026-12-03).
+// An account changing its exit does not apply the store, so the network
+// monitor asks this each round: a new exit routed by another interface is
+// rebound then.
+func (s *Server) accountRoutesInUse() ([]string, bool) {
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return nil, false
+	}
+	var routes []string
+	add := func(exit, via string) {
+		if route := managedproxy.AccountRouteID(exit, via); exit != "" && !slices.Contains(routes, route) {
+			routes = append(routes, route)
+		}
+	}
+	for _, a := range list.Accounts {
+		add(a.ProxyNodeID, a.ProxyViaID)
+	}
+	add(list.PendingProxyNode, list.PendingProxyVia)
+	return routes, true
+}
+
 // ferryRelaySources is Ferry's source, when the store has it. With its state
 // unreadable now, it is the one of the last apply: without it, Ferry's exits
 // would be dialed directly.
