@@ -68,7 +68,12 @@ runs:
           _output/windows-deps
           _output/linux-deps/mihomo-*.gz
         key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'scripts/build-qemu-windows.*') }}
+        # A changed build input starts from the newest earlier v3 cache: every
+        # file in it is checked against its pinned digest before use, and only
+        # what is missing is downloaded, so one download host being down (an
+        # expired certificate on 12-03) does not stop a release.
         restore-keys: |
+          windows-deps-v3-
           windows-deps-v2-
           cage-windows-deps-
     - name: Build and verify QEMU runtime and package identity
