@@ -36,6 +36,12 @@ type DNSEndpointCheck struct {
 	// while the core logged Windows refusing its own connection to the node
 	// (#1106): the endpoint was never reached, so it is not at fault.
 	Interface bool `json:"interface,omitempty"`
+	// TLS names a "connection" result whose TLS handshake started and never
+	// completed: "interrupted" when the connection was cut off (EOF or a
+	// reset), as an exit that blocks the endpoint does, or "failed" for any
+	// other handshake error. When every endpoint was interrupted and the node
+	// itself answered, the workbench offers Quad9 (upstream 9920f8b8).
+	TLS string `json:"tls,omitempty"`
 }
 
 // CheckDNSEndpoints queries each configured encrypted DNS endpoint once for
@@ -87,7 +93,13 @@ func (e *Egress) checkDNSEndpoint(ctx context.Context, endpoint, host string) DN
 			err = urlErr.Err
 		}
 		check.Result, check.Detail = "connection", err.Error()
-		check.Interface = tlsStarted.Load() && !tlsDone.Load() && connectionInterrupted(err) && coreInterfaceDialRefused(started)
+		if tlsStarted.Load() && !tlsDone.Load() {
+			check.TLS = "failed"
+			if connectionInterrupted(err) {
+				check.TLS = "interrupted"
+			}
+		}
+		check.Interface = check.TLS == "interrupted" && coreInterfaceDialRefused(started)
 		return check
 	}
 	defer resp.Body.Close()

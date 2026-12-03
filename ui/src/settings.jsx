@@ -33,6 +33,7 @@ import { ActionButton, useAction, usePhase } from "./action-button";
 import "./settings.css";
 import { SafetyMessage } from "./safety-message";
 import { FailureCard } from "./failure-card";
+import { DNSField, DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { failureOf } from "./failure-text.mjs";
 import { reapplyNode, recheckNetwork, restoreFerry, settleJob } from "./failure-flows.mjs";
 import { SettingsSubmitBar } from "./settings-submit-bar";
@@ -573,24 +574,27 @@ export function SettingsPanel({
                         <ChevronDown size={15} className="settings-disclosure-chevron" />
                       </summary>
                       <div className="settings-disclosure-body">
-                        <label>
-                          {tr("加密 DNS")}
+                        {/* 预设 beside each name and 检查加密 DNS, as on the
+                            first run (upstream 9920f8b8). */}
+                        <DNSField name={tr("加密 DNS")} preset={<DNSPreset draft={draft} update={update} disabled={busy} />}>
                           <input
+                            aria-label={tr("加密 DNS")}
                             value={draft.dns_url}
                             onChange={(e) => update("dns_url", e.target.value)}
                             spellCheck="false"
                           />
-                        </label>
-                        <label>
-                          {tr("备用加密 DNS")}
+                        </DNSField>
+                        <DNSField name={tr("备用加密 DNS")} preset={<DNSPreset fallback draft={draft} update={update} disabled={busy} />}>
                           <textarea
+                            aria-label={tr("备用加密 DNS")}
                             rows={2}
                             value={(draft.dns_fallback_urls ?? []).join("\n")}
                             onChange={(e) => update("dns_fallback_urls", e.target.value.split(/\r?\n/))}
                             spellCheck="false"
                             placeholder="https://…/dns-query"
                           />
-                        </label>
+                        </DNSField>
+                        <SettingsDNSCheck draft={draft} update={update} disabled={busy} />
                         <label>
                           {tr("节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）")}
                           <textarea

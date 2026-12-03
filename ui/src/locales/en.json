@@ -6928,5 +6928,13 @@
   "已失效": "No longer in effect",
   "权限有变": "Permissions changed",
   "远程主机调用": "Used by remote hosts",
-  "全部工具": "All tools"
+  "全部工具": "All tools",
+  "预设": "Preset",
+  "添加预设": "Add preset",
+  "加密 DNS 预设": "Encrypted DNS preset",
+  "备用加密 DNS 预设": "Fallback encrypted DNS preset",
+  "改用 Quad9": "Switch to Quad9",
+  "改用 Quad9 后重新检查": "Switch to Quad9 and check again",
+  "原因是 {0} 的 TLS 握手都被中断（{1}/{2}）": "the TLS handshakes with {0} were all cut off ({1}/{2})",
+  "原因是 {0} 的 TLS 握手被中断": "the TLS handshake with {0} was cut off"
 }
