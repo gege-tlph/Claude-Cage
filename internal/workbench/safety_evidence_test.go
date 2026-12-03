@@ -48,7 +48,7 @@ func TestLinuxBoundaryRequiresEveryObservation(t *testing.T) {
 				}
 				switch field {
 				case "link_local_connected", "proxy_endpoint_connected":
-					if issue, confirmed := hostReachIssue(v, true); issue == "" || confirmed {
+					if issue, confirmed := hostReachIssue(v, true, false); issue == "" || confirmed {
 						t.Fatalf("missing host evidence accepted: %q %t", issue, confirmed)
 					}
 				case "ipv6_global_addresses":
@@ -73,7 +73,7 @@ func TestLinuxBoundaryRequiresEveryObservation(t *testing.T) {
 			t.Fatalf("partial resolver evidence accepted: %s", data)
 		}
 	}
-	if issue, _ := hostReachIssue(guestObservation{LinkLocalConnected: boolp(false)}, false); issue != "" {
+	if issue, _ := hostReachIssue(guestObservation{LinkLocalConnected: boolp(false)}, false, false); issue != "" {
 		t.Fatalf("unconfigured proxy demanded: %s", issue)
 	}
 }

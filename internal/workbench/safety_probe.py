@@ -151,6 +151,8 @@ if args["stage"] == "boundary":
     if args.get("proxy_host") and args.get("proxy_port"):
         family = socket.AF_INET6 if ":" in args["proxy_host"] else socket.AF_INET
         result["proxy_endpoint_connected"] = connected((args["proxy_host"], int(args["proxy_port"])), family)
+    if args.get("relay_port"):
+        result["relay_endpoint_connected"] = connected((args["management_host"], int(args["relay_port"])))
     result["ipv6_connected"] = connected(("2606:4700:4700::1111", 443), socket.AF_INET6)
     try:
         result["ipv6_default_routes"] = len(ip_json("-6", "route", "show", "default"))

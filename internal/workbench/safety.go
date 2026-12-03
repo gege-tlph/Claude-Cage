@@ -23,6 +23,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
@@ -72,8 +73,11 @@ type guestObservation struct {
 
 	// Direct DNS transports, host-side endpoints and resolver configuration,
 	// which the host network layer cannot observe from denied connections alone.
-	LinkLocalConnected     *bool               `json:"link_local_connected,omitempty"`
-	ProxyEndpointConnected *bool               `json:"proxy_endpoint_connected,omitempty"`
+	LinkLocalConnected     *bool `json:"link_local_connected,omitempty"`
+	ProxyEndpointConnected *bool `json:"proxy_endpoint_connected,omitempty"`
+	// RelayEndpointConnected: the environment reached the interface-binding
+	// relay's loopback port (#777).
+	RelayEndpointConnected *bool               `json:"relay_endpoint_connected,omitempty"`
 	DNSUDPAttempted        bool                `json:"dns_udp_attempted,omitempty"`
 	DNSTCPConnected        *bool               `json:"dns_tcp_connected,omitempty"`
 	DoTConnected           *bool               `json:"dot_connected,omitempty"`
@@ -654,8 +658,10 @@ func guestProxyEndpoint(cfg cage.Config, managementHost string) (string, int) {
 }
 
 // Missing observations stay unknown; confirmed means a connection succeeded.
-func hostReachIssue(v guestObservation, proxyExpected bool) (issue string, confirmed bool) {
+func hostReachIssue(v guestObservation, proxyExpected, relayExpected bool) (issue string, confirmed bool) {
 	switch {
+	case v.RelayEndpointConnected != nil && *v.RelayEndpointConnected:
+		return "环境绕过环境外网络层直接连通了网卡绑定转发端口", true
 	case v.LinkLocalConnected != nil && *v.LinkLocalConnected:
 		return "环境直接连通了链路本地元数据地址（169.254.169.254）", true
 	case v.ProxyEndpointConnected != nil && *v.ProxyEndpointConnected:
@@ -664,6 +670,8 @@ func hostReachIssue(v guestObservation, proxyExpected bool) (issue string, confi
 		return "未读到链路本地元数据地址的直连结果", false
 	case proxyExpected && v.ProxyEndpointConnected == nil:
 		return "未读到用户代理端口的直连结果", false
+	case relayExpected && v.RelayEndpointConnected == nil:
+		return "未读到网卡绑定转发端口的直连结果", false
 	}
 	return "", false
 }
@@ -1013,6 +1021,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if host, port := guestProxyEndpoint(cfg, boundaryInput["management_host"].(string)); port != 0 {
 		boundaryInput["proxy_host"], boundaryInput["proxy_port"] = host, port
 	}
+	if relayPort, ok := managedproxy.BindRelayPort(s.profile); ok {
+		boundaryInput["relay_port"] = relayPort
+	}
 	boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
 	after, err = client.Status(ctx)
 	_ = diagnostics.New(s.profile).Record("info", "safety-probe", fmt.Sprintf("stage=boundary error=%v status_error=%v observation=%+v counters_before=%+v counters_after=%+v shares=%t network_layout=%t", boundaryErr, err, boundary, state.Counters, after.Counters, shares, networkLayout))
@@ -1046,11 +1057,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 			}
 			set("egress_policy", cage.CheckPassed, evidence, "")
 		}
-		hostReach, hostReachConfirmed := hostReachIssue(boundary, boundaryInput["proxy_port"] != nil)
+		hostReach, hostReachConfirmed := hostReachIssue(boundary, boundaryInput["proxy_port"] != nil, boundaryInput["relay_port"] != nil)
 		if hostReach == "" && !boundary.ManagementConnected && after.Counters.PrivateDenied > state.Counters.PrivateDenied && s.managementRequiresSession(ctx) {
 			evidence := "环境到宿主管理端口的连接被拒绝；本机接口无会话访问被拒绝；链路本地元数据地址的直连探针未连通"
 			if boundaryInput["proxy_port"] != nil {
 				evidence += "；用户代理端口的直连探针未连通"
+			}
+			if boundaryInput["relay_port"] != nil {
+				evidence += "；网卡绑定转发端口的直连探针未连通"
 			}
 			set("management_boundary", cage.CheckPassed, evidence, "")
 		} else {

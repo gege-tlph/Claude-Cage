@@ -150,3 +150,13 @@ func portString(v any) string {
 	}
 	return ""
 }
+
+// BindRelayPort is the loopback port of the running bind relay, for the
+// boundary check that the environment cannot reach it (design D1).
+func BindRelayPort(profile string) (int, bool) {
+	record, err := readBindRelayRecord(profile)
+	if err != nil || record.Port <= 0 || !bindRelayProcessRunning(record.Process) {
+		return 0, false
+	}
+	return record.Port, true
+}
