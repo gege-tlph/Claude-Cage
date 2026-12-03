@@ -67,19 +67,21 @@ func TestCheckDNSEndpointsClassifiesEachEndpoint(t *testing.T) {
 	e.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
 
 	checks := e.CheckDNSEndpoints(t.Context(), DNSCheckHost)
-	want := []struct{ endpoint, result, address, detail string }{
-		{broken, "connection", "", "HTTPS"},
-		{good.URL, "ok", "151.101.2.132", ""},
-		{refused.URL, "response", "", "REFUSED"},
-		{empty.URL, "no_address", "", ""},
-		{unavailable.URL, "response", "", "HTTP 503"},
+	// A handshake answered with something else than TLS failed; it was not
+	// cut off, so it is no reason to offer another provider.
+	want := []struct{ endpoint, result, address, detail, tls string }{
+		{broken, "connection", "", "HTTPS", "failed"},
+		{good.URL, "ok", "151.101.2.132", "", ""},
+		{refused.URL, "response", "", "REFUSED", ""},
+		{empty.URL, "no_address", "", "", ""},
+		{unavailable.URL, "response", "", "HTTP 503", ""},
 	}
 	if len(checks) != len(want) {
 		t.Fatalf("checks = %+v", checks)
 	}
 	for i, w := range want {
 		got := checks[i]
-		if got.Endpoint != w.endpoint || got.Result != w.result || got.Address != w.address || !strings.Contains(got.Detail, w.detail) {
+		if got.Endpoint != w.endpoint || got.Result != w.result || got.Address != w.address || !strings.Contains(got.Detail, w.detail) || got.TLS != w.tls {
 			t.Errorf("check %d = %+v, want %+v", i, got, w)
 		}
 		if strings.Contains(got.Detail, w.endpoint) {

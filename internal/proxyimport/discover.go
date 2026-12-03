@@ -36,8 +36,11 @@ type Config struct {
 	Warning     string `json:"warning,omitempty"`
 	Error       string `json:"error,omitempty"`
 	Refreshable bool   `json:"refreshable"`
-	Data        []byte `json:"-"`
-	URL         string `json:"-"`
+	// MigrationGuide marks a client whose nodes cannot be read at all; the
+	// workbench links the network guide and 添加订阅 (upstream eff55824).
+	MigrationGuide bool   `json:"migration_guide,omitempty"`
+	Data           []byte `json:"-"`
+	URL            string `json:"-"`
 }
 
 // Layout selects how a client directory is read. Plain scans top-level
@@ -70,7 +73,13 @@ const (
 	// ClashMi is Clash Mi. profiles.json lists each profile by its file name
 	// under profiles/ and records the one in use as current_id.
 	ClashMi
+	// VortexCache is the cache that Vortex-based clients on macOS (蓝天云,
+	// SakuraCat) share under one bundle ID (upstream eff55824). It holds no
+	// readable nodes; only its presence is reported.
+	VortexCache
 )
+
+const vortexCacheError = "私有缓存不含可读的节点；用服务商的明文 YAML 或订阅链接添加订阅"
 
 const privateConfigError = "私有格式，无法导入；请改用服务商提供的 Clash/Mihomo 订阅"
 
@@ -137,6 +146,7 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 			out = append(out, Location{"ClashX Meta", custom, Plain, ""})
 		}
 		out = append(out, Location{"ShadowsocksX-NG", filepath.Join(home, ".ShadowsocksX-NG"), Plain, ""})
+		out = append(out, Location{"Vortex (蓝天云 / SakuraCat)", filepath.Join(home, ".config", "com.vortex.helper"), VortexCache, ""})
 		out = append(out, surgeProfileDirectories(home)...)
 	}
 	if platform == "windows" {
@@ -238,6 +248,17 @@ func Scan(locations []Location, key []byte) []Config {
 			}
 		}
 		switch loc.Layout {
+		case VortexCache:
+			// Only the directory entry is checked: a .yaml name says nothing
+			// of the brand, the encoding or a node list, and the file is
+			// never read.
+			info, err := os.Lstat(filepath.Join(root, "config.yaml"))
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			notice := Config{Client: loc.Client, Name: "本机配置", Error: vortexCacheError, MigrationGuide: true}
+			signConfig(&notice, filepath.Join(root, "config.yaml"), key)
+			out = append(out, notice)
 		case SakuraCat:
 			// A plain Clash/Mihomo config would still import. The client's own
 			// files are private; only their presence is reported, never content.

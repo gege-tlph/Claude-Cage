@@ -49,6 +49,8 @@ const TOOLS = {
   "update-desktop": { label: "更新 Claude Desktop", icon: <Download size={15} />, busy: "更新中", waits: true },
   "retry-update": { label: "重试更新", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   releases: { label: "查看新版本", icon: <ExternalLink size={15} /> },
+  // Fills in both Quad9 addresses and checks again (dns-preset.jsx).
+  "dns-quad9": { label: "改用 Quad9", icon: <RefreshCw size={15} />, busy: "检查中", waits: true },
 };
 
 // The tools that carry the user's flow on, for ordering after a detour.

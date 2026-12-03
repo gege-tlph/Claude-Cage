@@ -82,18 +82,28 @@ type claudeGuestSnapshot struct {
 	Stage  string `json:"stage,omitempty"`
 }
 
+// restoredDefaultDesktop marks a default Desktop the host brought back after
+// it was deleted or merged (upstream 5f976a4e): paired phones attach to it.
+// AccountID is the account last signed in to it; its own numbered Desktop
+// stays, and this display takes the account's Code profile and route
+// (upstream 4f1aeefd).
+type restoredDefaultDesktop struct {
+	AccountID string `json:"account_id,omitempty"`
+}
+
 type claudeAccountList struct {
-	DefaultDesktopRemoved bool              `json:"default_desktop_removed,omitempty"`
-	PendingDesktop        string            `json:"pending_desktop,omitempty"`
-	DesktopRedirects      map[string]string `json:"desktop_redirects,omitempty"`
-	DesktopLabels         map[string]string `json:"desktop_labels,omitempty"`
-	DismissedDefaults     []string          `json:"dismissed_defaults,omitempty"`
-	PendingProxyNode      string            `json:"pending_proxy_node,omitempty"`
-	PendingProxyVia       string            `json:"pending_proxy_via,omitempty"`
-	LastNumber            uint32            `json:"last_number,omitempty"`
-	Accounts              []claudeAccount   `json:"accounts"`
-	PendingLogin          string            `json:"pending_login,omitempty"`
-	Scheduling            claudeScheduling  `json:"scheduling"`
+	RestoredDefault       *restoredDefaultDesktop `json:"restored_default,omitempty"`
+	DefaultDesktopRemoved bool                    `json:"default_desktop_removed,omitempty"`
+	PendingDesktop        string                  `json:"pending_desktop,omitempty"`
+	DesktopRedirects      map[string]string       `json:"desktop_redirects,omitempty"`
+	DesktopLabels         map[string]string       `json:"desktop_labels,omitempty"`
+	DismissedDefaults     []string                `json:"dismissed_defaults,omitempty"`
+	PendingProxyNode      string                  `json:"pending_proxy_node,omitempty"`
+	PendingProxyVia       string                  `json:"pending_proxy_via,omitempty"`
+	LastNumber            uint32                  `json:"last_number,omitempty"`
+	Accounts              []claudeAccount         `json:"accounts"`
+	PendingLogin          string                  `json:"pending_login,omitempty"`
+	Scheduling            claudeScheduling        `json:"scheduling"`
 }
 
 type claudeScheduling struct {

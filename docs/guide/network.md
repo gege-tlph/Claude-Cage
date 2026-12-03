@@ -18,7 +18,7 @@ Cage 会复制节点及认证参数，由内置核心独立连接；原软件的
 
 Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录下的本地 `#!include`，`underlying-proxy` 会转成代理链。VLESS（含 REALITY 与 `flow`）会转换为对应节点。远程 `#!include` 不会下载，相关节点需在 Surge 中导出完整配置后再导入；WireGuard、Snell v4 及以上、使用钥匙串私钥的 SSH、非 Shadowsocks 的 ShadowTLS、`encryption` 不是 `none` 的 VLESS，以及链到多成员分组的节点，会在预览中列为未导入。
 
-自动查找限于软件常用的数据目录。如果检测到 `FlClash for oixCloud` 等使用 `age` 加密保存的配置文件，Cage 不会解密私有配置，会在列表中标出客户端名称及不可直接导入的原因；请先从原软件或服务商导出含节点的明文 Clash/Mihomo 配置，再通过“添加来源”导入或手动添加节点。Windows 上的 FlClash for oixCloud 也可能装在 `%APPDATA%\com.follow\FlClash for oixCloud`，配置以 `FLEN` 开头的私有加密格式保存，Cage 同样只标出不可直接导入的原因，请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML。Windows 上的 SakuraCat（`%APPDATA%\SakuraCat\SakuraCat`）以私有格式保存配置，Cage 只会在列表中标出它并说明迁移方法：通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入；它的本机代理端口不能直接作为节点。便携版、自定义目录或其他格式同样可通过“添加来源”导入。远程连接不读取服务器上的代理软件配置；请手动上传要使用的配置。
+自动查找限于软件常用的数据目录。如果检测到 `FlClash for oixCloud` 等使用 `age` 加密保存的配置文件，Cage 不会解密私有配置，会在列表中标出客户端名称及不可直接导入的原因；请先从原软件或服务商导出含节点的明文 Clash/Mihomo 配置，再通过“添加来源”导入或手动添加节点。Windows 上的 FlClash for oixCloud 也可能装在 `%APPDATA%\com.follow\FlClash for oixCloud`，配置以 `FLEN` 开头的私有加密格式保存，Cage 同样只标出不可直接导入的原因，请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML。macOS 上，蓝天云和 SakuraCat 等基于 Vortex 的客户端共用 `~/.config/com.vortex.helper/config.yaml`；Cage 只检查该文件是否存在、不读取内容，在列表中显示为“私有缓存 · 不能导入”，旁边有本节的“使用文档”和“添加订阅”（打开“订阅”页的订阅链接表单）。请从服务商取得明文 Clash/Mihomo YAML 或订阅链接后添加。Windows 上的 SakuraCat（`%APPDATA%\SakuraCat\SakuraCat`）以私有格式保存配置，Cage 只会在列表中标出它并说明迁移方法：通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入；它的本机代理端口不能直接作为节点。便携版、自定义目录或其他格式同样可通过“添加来源”导入。远程连接不读取服务器上的代理软件配置；请手动上传要使用的配置。
 
 ## 导入自己的代理
 
@@ -224,6 +224,8 @@ Windows 主机可使用带可用 IPv4 和默认路由的硬件网卡或系统自
 | 节点域名解析 | `https://1.1.1.1/dns-query`、`https://223.5.5.5/dns-query`、`https://223.6.6.6/dns-query`、`https://1.12.12.12/dns-query` | 经主机网络解析节点服务器域名（Ferry 的“前置订阅”除外）。主机网络下载订阅不使用这项设置，固定使用其中后三个地址；经节点下载时，由所选节点一侧的加密 DNS 解析。只接受数字 IP 的 DoH 地址，因为这一步没有其他解析器。加密 DNS 或备用端点填写域名时，该域名也由这里的服务经主机网络解析（不经所选节点），因此这些服务商会看到该 DoH 域名。 |
 
 联网检查、环境 DNS 与内置核心读取同一组端点，不会出现检查用一个端点、实际解析用另一个端点的情况。所有端点都不可用时，错误提示会列出端点主机名并指向上述设置；不显示端点路径，因为部分服务把个人解析器 ID 放在路径里。
+
+加密 DNS 和备用加密 DNS 的名称右侧有“预设”（首次设置的“网络代理”一步和“设置 → 网络与代理 → 加密 DNS”都有），可填入 Cloudflare、Quad9（两个地址）、AdGuard DNS 或 OpenDNS；备用列表中为“添加预设”，追加一项。预设只修改草稿，保存后生效，不改“节点域名解析”。“检查加密 DNS”经所选节点用每个端点解析 `deb.debian.org`，结果逐行列出。所有端点的 TLS 握手都被中断而节点本身可用时（常见于出口阻断这些服务商），结果上方显示失败和“改用 Quad9”：填入 Quad9 的两个地址并重新检查，仍需保存。
 
 保存以上任一 DNS 设置时，运行中的环境会重启；内置代理核心在环境启动时一并改用新的加密 DNS、备用端点和节点域名解析，与环境业务 DNS 和联网检查保持一致，不需要另外重新应用节点。
 

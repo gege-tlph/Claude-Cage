@@ -9,7 +9,19 @@ await mkdir(output, { recursive: true });
 const { browser, page, state, errors } = await createWorkbench();
 page.setDefaultTimeout(10000);
 const checks = [];
-const close = page.getByRole('button', { name: '关闭浏览器', exact: true });
+// 12-03 mock-up, item 9 A: no close button at the panel's right; 关闭浏览器
+// is the last item of each pane's 「⋯」 menu, after 设置.
+const menus = page.getByRole('button', { name: '浏览器菜单', exact: true });
+const menuOf = trigger => trigger.getAttribute('aria-controls').then(id => page.locator(`[id="${id}"]`));
+const close = {
+  // The browser is shown while a pane's menu trigger is.
+  count: () => menus.count(),
+  waitFor: options => menus.first().waitFor(options),
+  click: async (trigger = menus.first()) => {
+    await trigger.click();
+    await (await menuOf(trigger)).getByRole('menuitem', { name: '关闭浏览器', exact: true }).click();
+  },
+};
 const open = page.getByRole('button', { name: '打开浏览器', exact: true });
 const home = page.getByRole('heading', { name: '环境已就绪', exact: true });
 const shot = name => page.screenshot({ path: fileURLToPath(new URL(name + '.png', output)) });
@@ -38,24 +50,42 @@ try {
   const send = async extra => page.evaluate(snapshot => {
     window.closeBrowserEvents.onmessage({ data: JSON.stringify(snapshot) });
   }, { tabs: state.tabs, active: state.active, ...extra });
+  // Once the stream is open, the status poll reuses its last snapshot. Tell it
+  // about tabs the fixture creates, as the core would; otherwise a poll that
+  // lands after 设置 or claude.ai drops the new tab.
+  page.on('response', response => {
+    if (/\/api\/browser\/(new|settings)$/.test(new URL(response.url()).pathname)) send().catch(() => {});
+  });
   await open.click();
   await close.waitFor();
   assert.equal(await close.count(), 1);
-  const address = await page.locator('.navigation-row').boundingBox();
-  const x = await close.boundingBox();
-  assert.ok(x.y < address.y && x.x > address.x + address.width * 0.85, 'X sits at the top right');
+  assert.equal(await page.getByRole('button', { name: '关闭浏览器', exact: true }).count(), 0, 'no close button at the panel\'s right');
+  assert.equal(await page.locator('.browser-close').count(), 0);
   await page.getByRole('button', { name: '搜索标签页', exact: true }).click();
-  const withList = await close.boundingBox();
-  assert.ok(withList.y < (await page.locator('.navigation-row').boundingBox()).y, 'X stays in top row while tab search is expanded');
+  assert.equal(await page.getByRole('button', { name: '关闭浏览器', exact: true }).count(), 0, 'no close button while tab search is expanded');
+  await page.keyboard.press('Escape');
+  // The menu's last item, after 设置, by keyboard: ArrowDown opens, End, Enter.
+  const trigger = menus.first();
+  await trigger.focus();
+  await page.keyboard.press('ArrowDown');
+  const menu = await menuOf(trigger);
+  await menu.waitFor();
+  const items = await menu.getByRole('menuitem').allInnerTexts();
+  assert.deepEqual(items.slice(-2).map(text => text.trim()), ['设置', '关闭浏览器'], 'close is the last item, after 设置');
+  const item = menu.getByRole('menuitem', { name: '关闭浏览器', exact: true });
+  assert.equal(await item.getAttribute('title'), '关闭浏览器并返回之前的页面');
   await shot('horizontal-close');
-  await close.focus(); await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  assert.equal(await item.evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press('Enter');
   await home.waitFor();
   assert.equal(await page.locator('.browser-lane').count(), 0);
   assert.equal(state.tabs.length, 2);
   await send({ focus: true });
   await home.waitFor();
   assert.equal(await page.locator('.browser-lane').count(), 0);
-  checks.push('top-right X works by keyboard and with tab search expanded; returns to home; tabs retained; late focus does not reopen browser');
+  checks.push('no close button at the panel\'s right; 关闭浏览器 is the menu\'s last item after 设置 and works by keyboard; returns to home; tabs retained; late focus does not reopen browser');
 
   await page.getByRole('tab', { name: '工作终端一', exact: true }).click();
   await page.locator('.terminal-lane:not([hidden])').waitFor();
@@ -74,10 +104,16 @@ try {
   await page.mouse.move(body.x + body.width * 0.8, body.y + body.height / 2, { steps: 12 });
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll('.browser-header-cell').length === 2);
-  assert.equal(await close.count(), 1, 'dual-browser layout has one workspace close button');
-  await close.click();
+  // Side by side, each pane's menu closes the browser (both panes).
+  assert.equal(await close.count(), 2, 'dual-browser layout has a menu in each pane');
+  for (const trigger of [menus.first(), menus.last()]) {
+    await trigger.click();
+    await (await menuOf(trigger)).getByRole('menuitem', { name: '关闭浏览器', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+  }
+  await close.click(menus.first());
   await page.locator('.terminal-lane:not([hidden])').waitFor();
-  checks.push('returns to the original terminal after switching browser tabs or closing both browser panes; reopening resumes the selected browser tab');
+  checks.push('returns to the original terminal after switching browser tabs or closing both browser panes from either pane\'s menu; reopening resumes the selected browser tab');
 
   await page.getByRole('button', { name: 'Claude Desktop', exact: true }).click();
   const desktop = page.getByRole('region', { name: 'Claude Desktop', exact: true });
@@ -109,13 +145,15 @@ try {
   await page.setViewportSize({ width: 820, height: 558 });
   await page.getByRole('complementary', { name: '竖排标签栏' }).waitFor();
   await close.waitFor();
-  const navigation = await page.locator('.navigation-row').boundingBox();
-  const verticalX = await close.boundingBox();
-  assert.ok(verticalX.x + verticalX.width <= 820 && verticalX.y >= navigation.y && verticalX.y < navigation.y + navigation.height);
+  assert.equal(await page.getByRole('button', { name: '关闭浏览器', exact: true }).count(), 0);
+  await menus.first().click();
+  const narrowItem = (await menuOf(menus.first())).getByRole('menuitem', { name: '关闭浏览器', exact: true });
+  const narrowBox = await narrowItem.boundingBox();
+  assert.ok(narrowBox.x >= 0 && narrowBox.x + narrowBox.width <= 820 && narrowBox.y + narrowBox.height <= 558, 'the menu item fits the 820×558 window');
   await shot('vertical-close-minimum');
-  await close.click();
+  await narrowItem.click();
   await desktop.waitFor();
-  checks.push('vertical tabs show X at the right of the address row at 820×558; settings do not replace the return destination');
+  checks.push('vertical tabs at 820×558: 关闭浏览器 in the menu fits the window; settings do not replace the return destination');
 
   // If the previous terminal ends while browsing, return to home safely.
   await page.getByRole('tab', { name: '工作终端二', exact: true }).click();
@@ -150,7 +188,7 @@ try {
 
   await page.getByRole('tab', { name: '工作终端一', exact: true }).click();
   await singlePage();
-  await page.keyboard.press('Meta+w');
+  await page.keyboard.press('ControlOrMeta+w');
   await page.locator('.terminal-lane:not([hidden])').waitFor();
   assert.equal(await page.getByRole('tab', { name: '工作终端一', exact: true }).getAttribute('aria-selected'), 'true');
   assert.equal(state.tabs.length, 0);
@@ -176,7 +214,7 @@ try {
   checks.push('last-tab keyboard close restores the terminal; a destruction event before the close response restores Claude Desktop');
 
   await singlePage();
-  await page.route('**/api/browser/close', route => route.fulfill({ status: 400, body: '标签尚未关闭，请重试' }));
+  await page.route('**/api/browser/close', route => route.fulfill({ status: 400, contentType: 'text/plain; charset=utf-8', body: '标签尚未关闭，请重试' }));
   await page.getByRole('button', { name: '关闭 最后一页', exact: true }).click();
   await page.getByText('标签尚未关闭，请重试', { exact: true }).waitFor();
   assert.equal(await close.count(), 1, 'failed close preserves the browser');

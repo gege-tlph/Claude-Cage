@@ -394,7 +394,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		// start job could never succeed, so say so instead of queueing it.
 		if !s.hasDefaultDesktop() {
 			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "电脑上的默认 Claude Desktop 已删除或已并入其他实例，手机暂时只能打开默认 Desktop", http.StatusConflict)
+			http.Error(w, "打开 Claude Desktop 失败，原因是电脑上的默认 Desktop 已删除或已并入其他实例。解决建议：在电脑的「新建 Desktop」里点「恢复默认 Desktop」，再从手机重试。", http.StatusConflict)
 			return
 		}
 		job := s.jobs.snapshot()

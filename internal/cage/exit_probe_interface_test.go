@@ -119,9 +119,10 @@ func TestCheckDNSEndpointsNamesCoreInterfaceDialRefusal(t *testing.T) {
 			if len(checks) != 2 {
 				t.Fatalf("expected two endpoints, got %+v", checks)
 			}
+			// Either way the handshake was cut off (upstream 9920f8b8).
 			for i, check := range checks {
-				if check.Result != "connection" || check.Interface != tc.want {
-					t.Fatalf("endpoint[%d]: result=%q interface=%v, want connection/%v", i, check.Result, check.Interface, tc.want)
+				if check.Result != "connection" || check.Interface != tc.want || check.TLS != "interrupted" {
+					t.Fatalf("endpoint[%d]: result=%q interface=%v tls=%q, want connection/%v/interrupted", i, check.Result, check.Interface, check.TLS, tc.want)
 				}
 			}
 		})

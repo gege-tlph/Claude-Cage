@@ -1,0 +1,22 @@
+/* Encrypted DNS on the first run's 网络代理 step and in 设置 · 网络与代理
+   (dns-preset.jsx): the field's name with 预设 on its right, the field, and
+   the check's results. */
+.dns-field { display: grid; gap: 8px; min-width: 0; }
+.dns-field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.dns-field-name { min-width: 0; font-weight: 550; color: var(--strong); }
+.dns-field-head > .inline-select { flex: none; }
+.dns-field > input, .dns-field > textarea { width: 100%; box-sizing: border-box; }
+.dns-check { display: grid; justify-items: start; }
+.dns-check > button { display: inline-flex; align-items: center; gap: 6px; }
+.dns-check > .failure-card, .dns-check > .dns-check-results, .dns-check > .error-message { justify-self: stretch; }
+.dns-check-results { display: grid; gap: 6px; list-style: none; padding: 0; margin: 14px 0 0; font-size: 14px; }
+.dns-check-results li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.dns-check-results li > span { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.dns-check-results li > strong { flex: none; font-weight: 500; color: var(--danger); }
+.dns-check-results li[data-result="ok"] > strong { color: var(--success); }
+
+/* In settings the fields take the page's label sizes. */
+.settings-page .settings-content .dns-field { margin-bottom: 20px; font-size: var(--s-sm); }
+.settings-page .settings-content .dns-field-name { font-weight: 560; }
+.settings-page .settings-content .dns-check { margin-bottom: 20px; }
+.settings-page .settings-content .dns-check-results { font-size: var(--s-sm); }

@@ -13,9 +13,29 @@ const NAMES = {
   keyboard: "键盘习惯", mobile_relay: "远程连接",
 };
 
-function differs(key, draft, current) {
-  if (key === "exit_policy") return JSON.stringify(canonicalExitPolicy(draft[key])) !== JSON.stringify(canonicalExitPolicy(current[key]));
-  return JSON.stringify(draft[key] ?? null) !== JSON.stringify(current[key] ?? null);
+// Lists the backend keeps trimmed and without empty entries (cage.cleanList):
+// an emptied line, or none at all, is not a change (「待应用：备用加密 DNS」
+// after clearing the field, [""] against []).
+const LISTS = new Set(["dns_fallback_urls", "dns_bootstrap_urls"]);
+
+function comparable(key, value) {
+  if (key === "exit_policy") return canonicalExitPolicy(value);
+  if (LISTS.has(key) && (value == null || Array.isArray(value))) {
+    return (value || []).map((item) => String(item ?? "").trim()).filter(Boolean);
+  }
+  return value ?? null;
+}
+
+// settingChanged tells whether one setting in the draft differs from the saved one.
+export function settingChanged(key, draft, current) {
+  return JSON.stringify(comparable(key, draft?.[key])) !== JSON.stringify(comparable(key, current?.[key]));
+}
+const differs = settingChanged;
+
+// settingsChanged tells whether the draft has anything to apply.
+// browser_home_url is saved on its own, from the browser's settings.
+export function settingsChanged(draft, current) {
+  return Object.keys({ ...current, ...draft }).some((key) => key !== "browser_home_url" && differs(key, draft, current));
 }
 
 // followSaved carries what the backend changed on its own into the draft,

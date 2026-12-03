@@ -6,24 +6,6 @@
   height: 100%;
   min-height: 0;
 }
-.desktop-sidebar-reveal {
-  position: absolute;
-  top: 8px;
-  inset-inline-start: 8px;
-  z-index: 5;
-  display: flex;
-  background: var(--toolbar);
-  color: var(--toolbar-ink);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: var(--shadow-xs);
-  opacity: 0.78;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.desktop-sidebar-reveal:hover,
-.desktop-sidebar-reveal:focus-within {
-  opacity: 1;
-}
 .desktop-note {
   color: var(--muted);
   font-size: 12px;
@@ -123,6 +105,9 @@
 .desktop-create-actions {display:flex;gap:6px;align-items:stretch;}
 .desktop-create-actions > button {min-height:32px;padding:6px 10px;font-size:.85rem;}
 .desktop-create-actions > .primary {flex:1;}
+/* 恢复默认 Desktop: a row of its own under 打开 Desktop (account-desktops.jsx). */
+.desktop-create-actions:has(> .desktop-create-restore) {flex-wrap:wrap;}
+.desktop-create-actions > .desktop-create-restore {order:1;flex-basis:100%;}
 
 /* A failure of opening or installing, in three lines (failure-card.jsx). */
 .desktop-failure { padding: 0 16px; }

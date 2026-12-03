@@ -507,3 +507,146 @@ func TestAccountRegionOverridesFollowNodeLocationAndPreferences(t *testing.T) {
 		t.Fatalf("Local timezone must be rejected: (%q, %q)", tz, lang)
 	}
 }
+
+// Upstream 5f976a4e and 4f1aeefd: the host brings back a deleted or merged
+// default Desktop for paired phones; the account's own Desktop stays, and a
+// login on the restored display gives it that account's Code profile.
+func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
+	const endpoint = "/api/desktop-instances/restore-default"
+	for _, merged := range []bool{false, true} {
+		s := testServer(t)
+		id := strings.Repeat("a", 24)
+		list := claudeAccountList{DefaultDesktopRemoved: !merged, Accounts: []claudeAccount{{ID: id, Number: 2, Label: "work", Email: "work@example.org", Organization: "work", DesktopInstanceID: id}}}
+		if merged {
+			list.DesktopRedirects = map[string]string{"default": id}
+		}
+		if err := s.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		if s.hasDefaultDesktop() {
+			t.Fatal("retired default should not be reachable on phone")
+		}
+		calls := 0
+		s.desktopAction = func(_ context.Context, instance string, _ claudeAccount, action string) error {
+			calls++
+			if instance != "default" || action != "restore-default" {
+				t.Fatalf("unexpected operation %s %s", instance, action)
+			}
+			if calls == 1 {
+				return errors.New("恢复默认 Desktop 失败，原因是没能归档环境里的旧应用资料。解决建议：重启环境后重试。")
+			}
+			return nil
+		}
+		call := func() int { return configImportRequest(s, "POST", endpoint, `{"confirm":true}`, true).Code }
+		if w := configImportRequest(s, "POST", endpoint, `{"confirm":true}`, false); w.Code != http.StatusForbidden || !strings.HasPrefix(w.Body.String(), "恢复默认 Desktop 失败，原因是") {
+			t.Fatalf("restore must require the host window: %d %s", w.Code, w.Body.String())
+		}
+		if configImportRequest(s, "POST", endpoint, `{}`, true).Code != http.StatusBadRequest || calls != 0 {
+			t.Fatal("restore must require explicit confirmation")
+		}
+		if call() != http.StatusConflict || calls != 0 {
+			t.Fatal("restore must wait for the environment")
+		}
+		if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+			t.Fatal(err)
+		}
+		if call() != http.StatusBadGateway || s.hasDefaultDesktop() {
+			t.Fatal("failed archive must keep default retired")
+		}
+		if code := call(); code != http.StatusOK || !s.hasDefaultDesktop() {
+			t.Fatalf("default not restored: HTTP %d", code)
+		}
+		restored, err := s.loadClaudeAccounts()
+		if err != nil || restored.desktopOwner(id) == nil || restored.desktopOwner("default") != nil || restored.RestoredDefault == nil {
+			t.Fatal("restore changed independent account ownership", err)
+		}
+		login := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.org", Organization: "work"}
+		changed, destination, restart := restored.bindDesktop("default", login)
+		if !changed || destination != "default" || !restart || restored.RestoredDefault.AccountID != id || restored.desktopOwner(id) == nil {
+			t.Fatal("original login must keep both displays and apply its account scope to the default")
+		}
+		if err := s.saveClaudeAccounts(restored); err != nil {
+			t.Fatal(err)
+		}
+		observed := map[string]desktopObservation{"default": {Running: true, Identity: &login}}
+		if err := s.reconcileDesktops(context.Background(), observed); err != nil || !s.hasDefaultDesktop() || !observed["default"].Running {
+			t.Fatal("repeated login observation retired the restored phone display", err)
+		}
+		scope, err := s.defaultDesktopScope(context.Background())
+		if err != nil || !strings.Contains(scope, id+" shared "+id) || !strings.Contains(scope, "desktop-session.service.d") {
+			t.Fatal("restored display did not retain the account Code profile", scope, err)
+		}
+		if call() != http.StatusOK || calls != 2 {
+			t.Fatal("retry repeated guest archive")
+		}
+		// Deleting the default again forgets the restore.
+		again, _ := s.loadClaudeAccounts()
+		if !again.deleteDesktop("default") || again.RestoredDefault != nil || again.validateDesktopBindings() != nil {
+			t.Fatal("deleting the restored default must clear its record")
+		}
+	}
+}
+
+func TestRestoredDefaultRecordIsValidated(t *testing.T) {
+	id := strings.Repeat("a", 24)
+	base := claudeAccountList{Accounts: []claudeAccount{{ID: id, Number: 1, DesktopInstanceID: id}}, RestoredDefault: &restoredDefaultDesktop{AccountID: id}}
+	if err := base.validateDesktopBindings(); err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range map[string]claudeAccountList{
+		"default removed": {Accounts: base.Accounts, RestoredDefault: base.RestoredDefault, DefaultDesktopRemoved: true},
+		"default merged":  {Accounts: base.Accounts, RestoredDefault: base.RestoredDefault, DesktopRedirects: map[string]string{"default": id}},
+		"unknown account": {Accounts: base.Accounts, RestoredDefault: &restoredDefaultDesktop{AccountID: strings.Repeat("b", 24)}},
+		"default owned":   {Accounts: []claudeAccount{{ID: id, Number: 1, DesktopInstanceID: "default"}}, RestoredDefault: &restoredDefaultDesktop{}},
+	} {
+		if list.validateDesktopBindings() == nil {
+			t.Errorf("%s: invalid restored default accepted", name)
+		}
+	}
+}
+
+func TestRestoreDefaultArchivesOnlyLegacyGUIData(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("guest script runs on Linux")
+	}
+	home := t.TempDir()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n[ \"$*\" = 'systemctl stop desktop-session.service' ]\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	moved := []string{".config/Claude/file", ".cache/Claude/file", ".local/share/Claude/file"}
+	kept := []string{".claude/history", ".local/share/keyrings/key", ".local/share/desktop-profiles/account/data/file"}
+	for _, name := range append(append([]string{}, moved...), kept...) {
+		f := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(f), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "-c", linuxAccountDesktop, "--", "default", "default", "restore-default")
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	archives, err := filepath.Glob(filepath.Join(home, ".local/share/desktop-archives/default-*"))
+	if err != nil || len(archives) != 1 || strings.Contains(archives[0][len(home):], "cage") {
+		t.Fatalf("archives %v, %v", archives, err)
+	}
+	for _, name := range moved {
+		if _, err := os.Lstat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Fatalf("old path still present: %s", name)
+		}
+		data, err := os.ReadFile(filepath.Join(archives[0], name))
+		if err != nil || string(data) != name {
+			t.Fatalf("archive lost %s: %v", name, err)
+		}
+	}
+	for _, name := range kept {
+		data, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil || string(data) != name {
+			t.Fatalf("protected path changed: %s: %v", name, err)
+		}
+	}
+}

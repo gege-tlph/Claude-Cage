@@ -811,7 +811,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
-          {getClientContext().mode === "local" && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })} />}
+          {getClientContext().mode === "local" && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
+            onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
           <FerryImport proxy={proxy} busy={busy} resume={ferryResume} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
       )}

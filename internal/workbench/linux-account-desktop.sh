@@ -5,6 +5,40 @@ umask 077
 id=$1
 code=$2
 scope=$3
+if [[ $id == default && $scope == restore-default ]]; then
+  # Bring back a deleted or merged default Desktop (upstream 5f976a4e): its
+  # old Electron profile, if any, moves to an archive. Account Desktops'
+  # homes, Claude Code data and the keyrings stay where they are.
+  sudo systemctl stop desktop-session.service
+  /usr/bin/python3 -I - <<'PYRESTORE'
+import os
+import tempfile
+from pathlib import Path
+home = Path.home()
+profiles = [home / path for path in (".config/Claude", ".cache/Claude", ".local/share/Claude")]
+present = [path for path in profiles if os.path.lexists(path)]
+if present:
+    if any(source.parent.resolve() != source.parent for source in present):
+        raise OSError("Refusing to archive through a linked profile parent")
+    archives = home / ".local/share/desktop-archives"
+    archives.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if archives.resolve() != archives:
+        raise OSError("Refusing to archive through a linked destination")
+    archive = Path(tempfile.mkdtemp(prefix="default-", dir=archives))
+    moved = []
+    try:
+        for source in present:
+            dest = archive / source.relative_to(home)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(dest)
+            moved.append((source, dest))
+    except OSError:
+        for source, dest in reversed(moved):
+            dest.rename(source)
+        raise
+PYRESTORE
+  exit 0
+fi
 if [[ $id == default && $scope == delete ]]; then
   state=$(systemctl show --property=ActiveState --value desktop-session.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then

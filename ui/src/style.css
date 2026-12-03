@@ -2373,6 +2373,38 @@ svg {
   font-weight: 560;
   color: var(--strong);
 }
+/* The current terminal's title is a tab block with its own close or archive
+   (12-03 mock-up, item 9 A); the panel has no close at its right. */
+.content-breadcrumb .current-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+  overflow: visible;
+  padding: 2px 2px 2px 9px;
+  border-radius: 7px;
+  background: var(--selected);
+}
+.current-tab > .current-title {
+  min-width: 0;
+}
+.current-tab-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.current-tab-close:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--strong);
+}
+/* The ring stays inside the block instead of covering the title. */
+.current-tab-close:focus-visible {
+  outline-offset: -2px;
+}
 .terminal-detail {
   padding: 1px 7px;
   border-radius: 5px;
