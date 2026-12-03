@@ -1,12 +1,15 @@
 package managedproxy
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"go.yaml.in/yaml/v3"
@@ -161,9 +164,10 @@ func ClassifyDialFailure(line string) (DialFailure, bool) {
 // hop without the address.
 func CoreLogStream(store *diagnostics.Store, profile, level string) *diagnostics.Stream {
 	runtimePath := filepath.Join(Dir(profile), "config.yaml")
+	groupNow := recentGroupNow(profile)
 	return diagnostics.NewStreamWithConsumer(store, "proxy", level, nil, func(line string) bool {
 		if failure, ok := ClassifyDialFailure(line); ok {
-			failure.Hop = failedHop(line, runtimePath)
+			failure.Hop = failedHop(line, runtimePath, groupNow)
 			failure.DomainServer = failedServerIsDomain(line)
 			_ = store.Record("warn", "proxy", failure.marker())
 		}
@@ -184,20 +188,39 @@ func failedServerIsDomain(line string) bool {
 
 // failedHop returns "" unless the failed endpoint belongs to exactly one hop
 // of the selected route.
-func failedHop(line, runtimePath string) string {
+//
+// A candidate of an auto relay group counts only when a connection of the
+// route used it. The line shows that when the hop after it wraps the failure
+// ("<exit> connect error: <candidate> connect error: …"). Otherwise it may be
+// the group's health check of a candidate the route does not use: in #777
+// relay mode every candidate is dialed through the bind relay, which logs a
+// failed health check like any other dial. It may also be another account's
+// own exit. Such a candidate counts only while groupNow names it as the one
+// the group uses now (cage-13 M-S1); with no answer it names no hop, as
+// before upstream d9a84111.
+func failedHop(line, runtimePath string, groupNow func(group string) string) string {
 	endpoints := dialFailureEndpoint.FindAllStringSubmatch(line, -1)
 	if endpoints == nil {
 		return ""
 	}
 	endpoint := endpoints[len(endpoints)-1][1]
-	hops := runtimeRouteHops(runtimePath)
-	failed, found := -1, 0
-	for i, candidates := range hops {
-		for _, hop := range candidates {
-			if strings.EqualFold(hop, endpoint) {
+	hops := appliedRouteHops(runtimePath)
+	failed, found, member := -1, 0, ""
+	for i, hop := range hops {
+		for j, candidate := range hop.endpoints {
+			if strings.EqualFold(candidate, endpoint) {
 				failed, found = i, found+1
+				if hop.group != "" {
+					member = hop.members[j]
+				}
 				break
 			}
+		}
+	}
+	if found == 1 && hops[failed].group != "" && len(hops[failed].endpoints) > 1 {
+		wrapped := len(endpoints) > 1 && failed+1 < len(hops) && hops[failed+1].has(endpoints[len(endpoints)-2][1])
+		if !wrapped && (groupNow == nil || groupNow(hops[failed].group) != member) {
+			return ""
 		}
 	}
 	switch {
@@ -212,14 +235,71 @@ func failedHop(line, runtimePath string) string {
 	}
 }
 
-// runtimeRouteHops lists, from entry to exit, the server endpoints each hop
-// of the group's selected node may dial, following dialer-proxy as the core
-// does (upstream d9a84111). An auto relay group (CAGE-RELAY-*) is one hop
-// whose candidates are its members: the core picks one per connection, and
-// only connections write a "[TCP] dial … error" line (mihomo tunnel.go), not
-// the group's health checks, so a candidate in such a line is the one that
-// connection used. The route goes on through the dialer the candidates share.
+// recentGroupNow asks the running core which member a relay group uses now,
+// for failedHop. The answer is kept for a moment, and a core that does not
+// answer in time counts as no answer: the log stream must not wait on it.
+func recentGroupNow(profile string) func(group string) string {
+	type answer struct {
+		member string
+		at     time.Time
+	}
+	var mu sync.Mutex
+	answers := map[string]answer{}
+	return func(group string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if a, ok := answers[group]; ok && time.Since(a.at) < groupNowReuse {
+			return a.member
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), groupNowTimeout)
+		member := relayGroupNow(ctx, profile, group)
+		cancel()
+		answers[group] = answer{member, time.Now()}
+		return member
+	}
+}
+
+// relayGroupNow is ActiveMember, replaced in tests.
+var relayGroupNow = ActiveMember
+
+const (
+	groupNowTimeout = 300 * time.Millisecond
+	groupNowReuse   = 2 * time.Second
+)
+
+// routeHop is one hop of the applied route: the server endpoints it may
+// dial and, for an auto relay group, the group and the member behind each.
+type routeHop struct {
+	endpoints []string
+	members   []string
+	group     string
+}
+
+func (h routeHop) has(endpoint string) bool {
+	for _, candidate := range h.endpoints {
+		if strings.EqualFold(candidate, endpoint) {
+			return true
+		}
+	}
+	return false
+}
+
+// runtimeRouteHops lists the endpoints of each hop of appliedRouteHops.
 func runtimeRouteHops(path string) [][]string {
+	hops := appliedRouteHops(path)
+	endpoints := make([][]string, len(hops))
+	for i, hop := range hops {
+		endpoints[i] = hop.endpoints
+	}
+	return endpoints
+}
+
+// appliedRouteHops lists, from entry to exit, the hops of the group's
+// selected node, following dialer-proxy as the core does (upstream
+// d9a84111). An auto relay group (CAGE-RELAY-*) is one hop whose candidates
+// are its members: the core picks one per connection. The route goes on
+// through the dialer the candidates share.
+func appliedRouteHops(path string) []routeHop {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -258,7 +338,7 @@ func runtimeRouteHops(path string) [][]string {
 			selected = group.Proxies[0]
 		}
 	}
-	var reversed [][]string
+	var reversed []routeHop
 	seen := map[string]bool{}
 	// The bind relay (#777) is no hop of the route: the core dials the first
 	// hop through it, and the relay logs its failed dials as that hop's
@@ -266,7 +346,7 @@ func runtimeRouteHops(path string) [][]string {
 	for name := selected; name != "" && name != BindRelayName && !seen[name]; {
 		seen[name] = true
 		if p, ok := proxies[name]; ok {
-			reversed = append(reversed, []string{p.endpoint})
+			reversed = append(reversed, routeHop{endpoints: []string{p.endpoint}})
 			name = p.dialer
 			continue
 		}
@@ -274,7 +354,7 @@ func runtimeRouteHops(path string) [][]string {
 		if !ok {
 			break
 		}
-		var hopEndpoints []string
+		hop := routeHop{group: name}
 		next := ""
 		haveNext, sameNext := false, true
 		for _, member := range members {
@@ -282,26 +362,27 @@ func runtimeRouteHops(path string) [][]string {
 			if !ok {
 				continue
 			}
-			hopEndpoints = append(hopEndpoints, p.endpoint)
+			hop.endpoints = append(hop.endpoints, p.endpoint)
+			hop.members = append(hop.members, member)
 			if !haveNext {
 				next, haveNext = p.dialer, true
 			} else if p.dialer != next {
 				sameNext = false
 			}
 		}
-		if len(hopEndpoints) == 0 {
+		if len(hop.endpoints) == 0 {
 			break
 		}
-		reversed = append(reversed, hopEndpoints)
+		reversed = append(reversed, hop)
 		if sameNext {
 			name = next
 		} else {
 			name = ""
 		}
 	}
-	hops := make([][]string, len(reversed))
-	for i, candidates := range reversed {
-		hops[len(reversed)-1-i] = candidates
+	hops := make([]routeHop, len(reversed))
+	for i, hop := range reversed {
+		hops[len(reversed)-1-i] = hop
 	}
 	return hops
 }

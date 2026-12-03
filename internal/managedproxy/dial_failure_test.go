@@ -1,6 +1,7 @@
 package managedproxy
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,5 +169,58 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 				t.Fatalf("records = %+v, want %+v", failures, tc.want)
 			}
 		})
+	}
+}
+
+// In #777 relay mode the bind relay dials every candidate of an auto relay
+// group for the core's health checks, and logs a failed one like any dial. A
+// broken candidate the group does not use is no hop of this probe's route
+// (cage-13 M-S1): the one in use is, and the core is asked once for both.
+func TestRelayGroupHealthCheckOfAnUnusedCandidateNamesNoHop(t *testing.T) {
+	const config = "proxies:\n" +
+		"  - {name: " + BindRelayName + ", type: socks5, server: 127.0.0.1, port: 41234}\n" +
+		"  - {name: a, type: ss, server: 198.51.100.1, port: 443, dialer-proxy: " + BindRelayName + "}\n" +
+		"  - {name: b, type: ss, server: 198.51.100.2, port: 443, dialer-proxy: " + BindRelayName + "}\n" +
+		"  - {name: exit, type: ss, server: 203.0.113.9, port: 443, dialer-proxy: CAGE-RELAY-0}\n" +
+		"proxy-groups:\n  - {name: CAGE, type: select, proxies: [exit]}\n  - {name: CAGE-RELAY-0, type: fallback, proxies: [a, b]}\n"
+	profile := t.TempDir()
+	if err := os.MkdirAll(Dir(profile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(Dir(profile), "config.yaml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	previous := relayGroupNow
+	relayGroupNow = func(_ context.Context, gotProfile, group string) string {
+		asked++
+		if gotProfile != profile || group != "CAGE-RELAY-0" {
+			t.Fatalf("asked %q about %q", gotProfile, group)
+		}
+		return "b"
+	}
+	t.Cleanup(func() { relayGroupNow = previous })
+
+	store := diagnostics.New(profile)
+	stream := CoreLogStream(store, profile, "warn")
+	for _, candidate := range []string{"198.51.100.1:443", "198.51.100.2:443"} {
+		_, _ = stream.Write([]byte("[TCP] dial " + BindRelayName + " --> " + candidate + " error: " + candidate + " connect error: dial tcp4 " + candidate + ": i/o timeout\n"))
+	}
+	_ = stream.Close()
+	events, err := store.EventsSince(time.Now().Add(-time.Minute), "proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hops []string
+	for _, event := range events {
+		if failure, ok := ParseDialFailure(event.Message); ok {
+			hops = append(hops, failure.Hop)
+		}
+	}
+	if len(hops) != 2 || hops[0] != "" || hops[1] != RouteHopRelay {
+		t.Fatalf("hops = %q, want the unused candidate unnamed and the used one as the relay", hops)
+	}
+	if asked != 1 {
+		t.Fatalf("the core was asked %d times, want once for both lines", asked)
 	}
 }

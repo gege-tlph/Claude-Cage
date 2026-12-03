@@ -338,10 +338,10 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 	write("proxies:\n" + relayNode +
 		"  - {name: n1, type: ss, server: 203.0.113.5, port: 8388, dialer-proxy: " + BindRelayName + "}\n" +
 		"proxy-groups:\n  - {name: CAGE, type: select, proxies: [n1]}\n")
-	if hop := failedHop(line("203.0.113.5:8388"), path); hop != RouteHopSingle {
+	if hop := failedHop(line("203.0.113.5:8388"), path, nil); hop != RouteHopSingle {
 		t.Fatalf("single node in relay mode: %q", hop)
 	}
-	if hop := failedHop(line("127.0.0.1:41234"), path); hop != "" {
+	if hop := failedHop(line("127.0.0.1:41234"), path, nil); hop != "" {
 		t.Fatalf("relay endpoint: %q", hop)
 	}
 	// What the core writes when the relay refuses: the first hop wraps the
@@ -354,10 +354,10 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 		"  - {name: mid, type: ss, server: 198.51.100.1, port: 443, dialer-proxy: " + BindRelayName + "}\n" +
 		"  - {name: exit, type: ss, server: 203.0.113.9, port: 443, dialer-proxy: mid}\n" +
 		"proxy-groups:\n  - {name: CAGE, type: select, proxies: [exit]}\n")
-	if hop := failedHop(line("198.51.100.1:443"), path); hop != RouteHopRelay {
+	if hop := failedHop(line("198.51.100.1:443"), path, nil); hop != RouteHopRelay {
 		t.Fatalf("chain relay: %q", hop)
 	}
-	if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
+	if hop := failedHop(line("203.0.113.9:443"), path, nil); hop != RouteHopExit {
 		t.Fatalf("chain exit: %q", hop)
 	}
 	// An auto relay group's candidates (upstream d9a84111) dial through the
@@ -372,7 +372,7 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 		if hops := runtimeRouteHops(path); len(hops) != 2 || len(hops[0]) != 2 || hops[1][0] != "203.0.113.9:443" {
 			t.Fatalf("relay group route (%s): %q", second, hops)
 		}
-		if hop := failedHop(line("203.0.113.9:443", "198.51.100.2:443"), path); hop != RouteHopRelay {
+		if hop := failedHop(line("203.0.113.9:443", "198.51.100.2:443"), path, nil); hop != RouteHopRelay {
 			t.Fatalf("relay group candidate (%s): %q", second, hop)
 		}
 		// The bind relay's own line (bind_relay.go) names the candidate it
@@ -381,13 +381,32 @@ func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
 		if failure, ok := ClassifyDialFailure(relayLine); !ok || failure.Stage != DialStageConnect || failure.Cause != "timeout" {
 			t.Fatalf("bind relay line (%s): %+v %v", second, failure, ok)
 		}
-		if hop := failedHop(relayLine, path); hop != RouteHopRelay {
-			t.Fatalf("bind relay line for a candidate (%s): %q", second, hop)
+		// The relay also dials every candidate for the group's health checks
+		// and logs their failures the same way (cage-13 M-S1): its line counts
+		// only for the candidate the group uses now, and not without an answer.
+		for now, want := range map[string]string{"r1": RouteHopRelay, "r2": "", "": ""} {
+			groupNow := func(group string) string {
+				if group != "CAGE-RELAY-0" {
+					t.Fatalf("asked about group %q", group)
+				}
+				return now
+			}
+			if hop := failedHop(relayLine, path, groupNow); hop != want {
+				t.Fatalf("bind relay line for r1 while the group uses %q (%s): %q, want %q", now, second, hop, want)
+			}
 		}
-		if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
+		if hop := failedHop(relayLine, path, nil); hop != "" {
+			t.Fatalf("bind relay line for a candidate with no answer from the core (%s): %q", second, hop)
+		}
+		// A connection through the route shows the exit around the candidate:
+		// that candidate was used, whatever the group uses by now.
+		if hop := failedHop(line("203.0.113.9:443", "198.51.100.1:443"), path, func(string) string { return "r2" }); hop != RouteHopRelay {
+			t.Fatalf("connection through relay group candidate r1 (%s): %q", second, hop)
+		}
+		if hop := failedHop(line("203.0.113.9:443"), path, nil); hop != RouteHopExit {
 			t.Fatalf("exit behind relay group (%s): %q", second, hop)
 		}
-		if hop := failedHop(line("203.0.113.9:443", "198.51.100.1:443", "127.0.0.1:41234"), path); hop != "" {
+		if hop := failedHop(line("203.0.113.9:443", "198.51.100.1:443", "127.0.0.1:41234"), path, nil); hop != "" {
 			t.Fatalf("relay endpoint behind relay group (%s): %q", second, hop)
 		}
 	}
