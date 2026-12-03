@@ -623,6 +623,26 @@ func (s *Server) recoverDeviceResetArchives() {
 	}
 }
 
+// missingArchivePieces names, as the archive list does (archiveContents in
+// device-reset-restore.mjs), the pieces manifest says dir holds that are not
+// there.
+func missingArchivePieces(dir string, manifest *deviceResetArchive) []string {
+	names := map[string]string{
+		"lima-instance":      "虚拟机磁盘",
+		"lima-base":          "基础模板",
+		"base-version":       "模板标记",
+		"base-built-by":      "模板标记",
+		"guest-profile.json": "设备配置",
+	}
+	var missing []string
+	for _, piece := range manifest.archivePieces() {
+		if *piece.has && !pathExists(filepath.Join(dir, piece.name)) && !slices.Contains(missing, names[piece.name]) {
+			missing = append(missing, names[piece.name])
+		}
+	}
+	return missing
+}
+
 // archiveInstanceName is the Lima instance an archive's environment runs as.
 func (s *Server) archiveInstanceName(manifest *deviceResetArchive) string {
 	if manifest.InstanceName != "" {
@@ -1731,10 +1751,12 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	// Every piece the archive names must be there: a stopped restore is
 	// recovered by which of them left the folder (recoverInterruptedRestore).
 	if manifest.RuntimeKind != "container" {
-		for _, piece := range manifest.archivePieces() {
-			if *piece.has && !pathExists(filepath.Join(archiveDir, piece.name)) {
-				return errors.New("旧环境归档缺少文件，已停止恢复以保护现有数据")
+		if missing := missingArchivePieces(archiveDir, &manifest); len(missing) > 0 {
+			reason := "原因是归档里缺少" + missing[0]
+			if len(missing) > 1 {
+				reason = fmt.Sprintf("原因是归档里缺少%s等 %d 项", missing[0], len(missing))
 			}
+			return usererror.Fail("恢复旧环境", reason, "删除这份归档", nil)
 		}
 	}
 

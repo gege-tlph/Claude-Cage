@@ -912,7 +912,15 @@ func TestLimaRestoreFailureLeavesArchiveReady(t *testing.T) {
 	}
 	stopped := false
 	s.deviceReset.stopEnv = func(context.Context) error { stopped = true; return nil }
-	if err := s.restoreDeviceArchive(id); err == nil || !strings.Contains(err.Error(), "旧环境归档缺少文件") || stopped {
+	want := "恢复旧环境失败，原因是归档里缺少模板标记。解决建议：删除这份归档。"
+	if err := s.restoreDeviceArchive(id); err == nil || err.Error() != want || stopped {
 		t.Fatalf("restore of an archive missing a piece: %v, stopped=%v", err, stopped)
+	}
+	if err := os.Remove(filepath.Join(archiveDir, "guest-profile.json")); err != nil {
+		t.Fatal(err)
+	}
+	want = "恢复旧环境失败，原因是归档里缺少模板标记等 2 项。解决建议：删除这份归档。"
+	if err := s.restoreDeviceArchive(id); err == nil || err.Error() != want || stopped {
+		t.Fatalf("restore of an archive missing two pieces: %v, stopped=%v", err, stopped)
 	}
 }
