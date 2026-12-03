@@ -88,7 +88,40 @@ func TestRestartGuestBrowserNamesTheInstalledUnit(t *testing.T) {
 	if !strings.Contains(string(services), "/etc/systemd/system/"+guestBrowserUnit+" ") {
 		t.Fatalf("guest-services.sh installs no %s", guestBrowserUnit)
 	}
-	if restartGuestBrowserCommand != "sudo -n systemctl restart browser-session.service" {
+	for _, unit := range strings.Fields(guestBrowserStack) {
+		if !strings.Contains(string(services), "/etc/systemd/system/"+unit+" ") {
+			t.Fatalf("guest-services.sh installs no %s", unit)
+		}
+	}
+	if restartGuestBrowserCommand != "sudo -n systemctl reset-failed browser-display.service browser-window-manager.service browser-session.service browser-web-viewer.service 2>/dev/null || true; sudo -n systemctl restart browser-session.service" {
 		t.Fatal(restartGuestBrowserCommand)
+	}
+}
+
+// Every browser unit restarts on failure for longer than systemd's default
+// start limit, and the display waits between restarts (issue 1362).
+func TestBrowserUnitsOutlastTheDefaultStartLimit(t *testing.T) {
+	services, err := os.ReadFile(filepath.Join("..", "cage", "guest-services.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range strings.Fields(guestBrowserStack) {
+		_, rest, ok := strings.Cut(string(services), "/etc/systemd/system/"+unit+" ")
+		if !ok {
+			t.Fatalf("no %s", unit)
+		}
+		body, _, _ := strings.Cut(rest, "\nUNIT\n")
+		unitPart, servicePart, ok := strings.Cut(body, "[Service]")
+		if !ok {
+			t.Fatalf("%s has no [Service]", unit)
+		}
+		for _, want := range []string{"StartLimitIntervalSec=60\n", "StartLimitBurst=10\n"} {
+			if !strings.Contains(unitPart, want) {
+				t.Errorf("%s [Unit] lacks %q", unit, want)
+			}
+		}
+		if !strings.Contains(servicePart, "Restart=on-failure\n") || !strings.Contains(servicePart, "RestartSec=") {
+			t.Errorf("%s does not wait between restarts", unit)
+		}
 	}
 }

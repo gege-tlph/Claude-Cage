@@ -78,16 +78,23 @@ SCRIPT
 if ! grep -q '/etc/profile.d/workbench.sh' /etc/zsh/zshenv; then
   echo '. /etc/profile.d/workbench.sh' | sudo tee -a /etc/zsh/zshenv >/dev/null
 fi
+# The browser units restart on failure for longer than systemd's default
+# (5 starts in 10 s), so a crash loop does not end them for good; the
+# workbench clears a unit that still gave up before it restarts the browser
+# (issue 1362).
 sudo tee /etc/systemd/system/browser-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
 Wants=display-governor.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
 [Service]
 User=cage-browser
 ExecStartPre=/usr/bin/rm -f /home/cage-browser/.vnc/display.sock
 ExecStart=/usr/local/libexec/service-log /usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/cage-browser/.vnc/passwd -AlwaysShared
 LogNamespace=services
 Restart=on-failure
+RestartSec=1
 UNIT
 sudo tee /etc/workbench/openbox.xml >/dev/null <<'WINDOW_CONFIG'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -103,18 +110,23 @@ sudo tee /etc/systemd/system/browser-window-manager.service >/dev/null <<'UNIT'
 Description=Browser window geometry and focus (no desktop shell)
 Requires=browser-display.service
 After=browser-display.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
 ExecStart=/usr/local/libexec/service-log /usr/bin/openbox --config-file /etc/workbench/openbox.xml
 LogNamespace=services
 Restart=on-failure
+RestartSec=1
 UNIT
 sudo tee /etc/systemd/system/browser-session.service >/dev/null <<'UNIT'
 [Unit]
 Description=Persistent browser
 Requires=browser-display.service browser-window-manager.service
 After=browser-display.service browser-window-manager.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
@@ -150,11 +162,14 @@ sudo tee /etc/systemd/system/browser-web-viewer.service >/dev/null <<'UNIT'
 Description=Browser web access
 Requires=browser-display.service
 After=browser-display.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
 [Service]
 User=cage-browser
 ExecStart=/usr/local/libexec/service-log /usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:16080 127.0.0.1:15900
 LogNamespace=services
 Restart=on-failure
+RestartSec=1
 UNIT
 sudo systemctl daemon-reload
 
