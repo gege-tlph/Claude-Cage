@@ -41,6 +41,31 @@ class RuntimePathConflict(ValueError):
         self.alias, self.target = alias, target
 
 
+# cage_install_tool claude holds this lock while it installs or updates Claude
+# Code. The kernel drops it when that step exits, is killed or the guest restarts.
+# Paths inside the environment carry no product name (identity_markers_test.go).
+CLAUDE_INSTALL_LOCK = ".cache/tool-install/claude"
+
+
+def claude_installing():
+    if os.name == "nt":
+        return False
+    import fcntl
+    try:
+        lock = os.open(Path.home() / CLAUDE_INSTALL_LOCK, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(lock)
+
+
 def login_marker(config):
     name = hashlib.sha256(str(config.resolve()).encode()).hexdigest()
     return root() / ("auth-" + name)

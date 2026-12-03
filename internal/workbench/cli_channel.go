@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/google/uuid"
 )
@@ -44,7 +45,7 @@ func resumeChannelRequest(record *mobileRecord) map[string]any {
 // guest by digest. Command lines then stay small on every host: Windows limits
 // CreateProcessW to 32767 UTF-16 units, including the ssh.exe arguments.
 var cliChannelBundle = sync.OnceValue(func() []byte {
-	helper, _ := json.Marshal([]string{cliChannelHelper, terminalJobHelper})
+	helper, _ := json.Marshal([]string{cliChannelHelper, terminalJobHelper, cage.ClientRuntimeHelper})
 	var compressed bytes.Buffer
 	writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
 	_, _ = writer.Write(helper)
@@ -61,7 +62,7 @@ const cliChannelMissing = 75
 var cliChannelTimeout = 15 * time.Second
 
 func cliChannelDigest() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(cliChannelHelper+terminalJobHelper+cliResumePrompt+claudeAccountResumePrompt)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(cliChannelHelper+terminalJobHelper+cage.ClientRuntimeHelper+cliResumePrompt+claudeAccountResumePrompt)))
 }
 
 // Installs the compressed helper read from standard input. The file name is
@@ -77,8 +78,8 @@ d.mkdir(parents=True,exist_ok=True,mode=0o700)
 p=d/"%s.py"
 b=sys.stdin.buffer.read()
 if hashlib.sha256(b).hexdigest()!="%x":sys.exit(2)
-core,job=json.loads(gzip.decompress(b))
-for target,source in [(p.with_suffix(".terminal.py"),job),(p,core)]:
+core,job,runtime=json.loads(gzip.decompress(b))
+for target,source in [(p.with_suffix(".terminal.py"),job),(p.with_suffix(".runtime.py"),runtime),(p,core)]:
  if target.is_file():continue
  with tempfile.NamedTemporaryFile(dir=d,delete=False) as f:
   f.write(source.encode())
@@ -267,6 +268,9 @@ func (s *Server) runCLIChannel(parent context.Context, mode string, input any, o
 		if err = s.installCLIChannel(baseCtx); err != nil {
 			return err
 		}
+	}
+	if exit == 76 { // cli_channel.py could not find Claude while the installer held its lock.
+		return errors.New(claudeInstallPendingMessage)
 	}
 	if err != nil || json.Unmarshal(result.Bytes(), output) != nil {
 		failure := "guest_response"

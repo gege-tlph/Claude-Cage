@@ -37,7 +37,8 @@ def client_runtime():
     global _runtime
     if _runtime is None:
         helper = Path(shutil.which("claude-account", path=os.pathsep.join(("/usr/local/libexec", os.environ.get("PATH", "")))) or "/usr/local/libexec/claude-account").resolve()
-        paths = (Path(__file__).with_name("client_runtime.py"),
+        # A digest-installed channel can run before guest components are updated.
+        paths = (Path(__file__).with_suffix(".runtime.py"), Path(__file__).with_name("client_runtime.py"),
                  helper.with_name("client_runtime.py"), helper.parent.parent / "client_runtime.py",
                  Path("/usr/local/bin/client_runtime.py"),
                  Path(__file__).parent.parent / "cage/client_runtime.py")
@@ -177,7 +178,7 @@ def terminal_status(state):
             return "exited"
         try:
             rows = active_sessions(state["cli_id"], state["config"])
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError, ClaudeInstallPending):
             return status
         if not any(row.get("pid") == pid for row in rows):
             return "exited"
@@ -600,7 +601,7 @@ def observe_sessions(config, fresh=False, limit=POLL_LIMIT):
         known = True
         try:
             rows = running_sessions(config, limit)
-        except ValueError:
+        except (ValueError, ClaudeInstallPending):
             rows, known = registered_sessions(config), False
         if sig is not None:
             try:
@@ -919,10 +920,24 @@ def claude_agents(config="", limit=8):
         raise ValueError("无法检查原会话是否仍在运行") from error
 
 
+class ClaudeInstallPending(Exception):
+    """Claude is missing only because its installer runs right now (#1363).
+
+    Not a ValueError, which the operations turn into their own error: a check
+    on one session ends the helper with 76, and the controller tells this
+    apart from transport and CLI failures. The list and the pause check
+    catch it and treat the account as one they could not check."""
+
+
 def running_sessions(config="", limit=8):
-    listing = claude_agents(config, limit)
-    if listing.returncode != 0:
-        raise ValueError("无法检查原会话是否仍在运行")
+    try:
+        listing = claude_agents(config, limit)
+        if listing.returncode != 0:
+            raise ValueError("无法检查原会话是否仍在运行")
+    except ValueError:
+        if os.name != "nt" and not shutil.which("claude") and client_runtime()["claude_installing"]():
+            raise ClaudeInstallPending() from None
+        raise
     return [row for row in json.loads(listing.stdout) if live(row.get("pid"))]
 
 
@@ -1566,4 +1581,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main() or 0)
+    try:
+        sys.exit(main() or 0)
+    except ClaudeInstallPending:
+        sys.exit(76)
