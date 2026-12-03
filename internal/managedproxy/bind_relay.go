@@ -79,6 +79,9 @@ type bindRelay struct {
 	answers    map[netip.Addr]map[string]time.Time // address -> host -> seen
 	lastLookup map[string]time.Time
 	logf       func(format string, args ...any)
+	// failure receives a failed dial worded as the core's log words one;
+	// RunBindRelay writes it to the core's log stream.
+	failure func(line string)
 }
 
 func newBindRelay(cfg BindRelayConfig) (*bindRelay, error) {
@@ -520,15 +523,30 @@ func (r *bindRelay) target(ctx context.Context, host string) ([]netip.Addr, erro
 	return r.resolve(ctx, strings.ToLower(strings.TrimSuffix(host, ".")))
 }
 
+// dialFailed reports a target the relay could not reach.
+func (r *bindRelay) dialFailed(host string, port uint16, cause string) {
+	if r.failure == nil {
+		return
+	}
+	target := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	r.failure("[TCP] dial " + BindRelayName + " --> " + target + " error: " + target + " connect error: " + cause)
+}
+
+// connect serves a CONNECT. When it cannot reach the target it closes the
+// connection without a reply (M777-1b): the bundled core reads a reply's
+// three header bytes and ignores its code, so a refusal would look to it like
+// a connection that went through and then closed at the node. Closed early,
+// the core logs the failure at the relay's own endpoint, and the relay logs
+// the cause itself, as the core words a failed dial (dialFailed).
 func (r *bindRelay) connect(ctx context.Context, conn net.Conn, reader *bufio.Reader, host string, port uint16) {
 	if !r.allowed(ctx, host, port) {
 		r.logf("refused target")
-		writeSocksReply(conn, socksReplyNotAllow, netip.AddrPort{})
+		r.dialFailed(host, port, "bind relay refused the target")
 		return
 	}
 	addrs, err := r.target(ctx, host)
 	if err != nil || len(addrs) == 0 {
-		writeSocksReply(conn, socksReplyFailure, netip.AddrPort{})
+		r.dialFailed(host, port, "dns resolve failed")
 		return
 	}
 	var upstream net.Conn
@@ -542,11 +560,14 @@ func (r *bindRelay) connect(ctx context.Context, conn net.Conn, reader *bufio.Re
 		}
 	}
 	if upstream == nil {
-		code := byte(socksReplyRefused)
-		if errors.Is(err, errRelayNoAddress) {
-			code = socksReplyFailure
+		cause := "dial failed"
+		switch {
+		case errors.Is(err, errRelayNoAddress):
+			cause = "addr not found" // the interface has no IPv4 address
+		case err != nil:
+			cause = err.Error()
 		}
-		writeSocksReply(conn, code, netip.AddrPort{})
+		r.dialFailed(host, port, cause)
 		return
 	}
 	defer upstream.Close()

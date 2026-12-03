@@ -3,10 +3,15 @@ package managedproxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +30,9 @@ func testBindRelay(t *testing.T, allow []string, lookup func(string) []netip.Add
 	}
 	r.listenUDP = func(context.Context) (net.PacketConn, error) { return net.ListenPacket("udp4", "127.0.0.1:0") }
 	r.lookup = func(_ context.Context, host string) ([]netip.Addr, error) { return lookup(host), nil }
+	failures := make(chan string, 16)
+	r.failure = func(line string) { failures <- line }
+	relayFailures.Store(r, failures)
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +41,29 @@ func testBindRelay(t *testing.T, allow []string, lookup func(string) []netip.Add
 	t.Cleanup(cancel)
 	go func() { _ = r.Serve(ctx, l) }()
 	return l.Addr().String(), r
+}
+
+// relayFailures: each test relay's failed-dial lines.
+var relayFailures sync.Map
+
+func nextRelayFailure(t *testing.T, r *bindRelay) string {
+	t.Helper()
+	ch, _ := relayFailures.Load(r)
+	select {
+	case line := <-ch.(chan string):
+		return line
+	case <-time.After(5 * time.Second):
+		t.Fatal("no failed dial reported")
+		return ""
+	}
+}
+
+// closedWithoutReply: the relay closed the connection before any reply
+// (M777-1b).
+func closedWithoutReply(c net.Conn) bool {
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	n, err := c.Read(make([]byte, 1))
+	return n == 0 && err == io.EOF
 }
 
 func socksGreet(t *testing.T, relay, user, pass string) (net.Conn, bool) {
@@ -102,7 +133,7 @@ func echoServer(t *testing.T) (uint16, *atomic.Int32) {
 func TestBindRelayConnectsOnlyAllowedTargetsWithCredentials(t *testing.T) {
 	port, accepted := echoServer(t)
 	allowed := "127.0.0.1:" + strconv.Itoa(int(port))
-	relay, _ := testBindRelay(t, []string{allowed, "node.example:" + strconv.Itoa(int(port))}, func(host string) []netip.Addr {
+	relay, r := testBindRelay(t, []string{allowed, "node.example:" + strconv.Itoa(int(port))}, func(host string) []netip.Addr {
 		if host == "node.example" {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}
 		}
@@ -136,8 +167,11 @@ func TestBindRelayConnectsOnlyAllowedTargetsWithCredentials(t *testing.T) {
 	}{{"127.0.0.1", port + 1}, {"other.example", port}, {"127.0.0.2", port}} {
 		c, _ := socksGreet(t, relay, "u", "secret")
 		c.Write(socksRequest(socksCmdConnect, target.host, target.port))
-		if code, _ := readSocksReply(t, c); code != socksReplyNotAllow {
-			t.Fatalf("%v: reply %d, want refused", target, code)
+		if !closedWithoutReply(c) {
+			t.Fatalf("%v: not closed, want refused", target)
+		}
+		if line := nextRelayFailure(t, r); !strings.Contains(line, "refused the target") {
+			t.Fatalf("%v: %q", target, line)
 		}
 		c.Close()
 	}
@@ -227,5 +261,93 @@ func TestBindRelayRefusesWithoutInterfaceAddress(t *testing.T) {
 	}
 	if _, err := listenBoundUDP(context.Background(), "no-such-interface-777"); err != errRelayNoAddress {
 		t.Fatalf("UDP without the interface: %v", err)
+	}
+}
+
+// M777-1b: a target the relay cannot reach is closed without a reply, which
+// the core logs at the relay's endpoint, and the relay reports the cause as
+// the core words a failed dial at the target, the route's first hop.
+func TestBindRelayReportsWhyItCouldNotReachTheTarget(t *testing.T) {
+	relay, r := testBindRelay(t, []string{"203.0.113.5:8388", "node.example:443"}, func(host string) []netip.Addr { return nil })
+	refused := &net.OpError{Op: "dial", Net: "tcp4", Err: errors.New("connectex: No connection could be made because the target machine actively refused it.")}
+	r.dial = func(context.Context, string, string) (net.Conn, error) { return nil, refused }
+	for _, tc := range []struct {
+		host  string
+		port  uint16
+		stage string
+		cause string
+	}{
+		{"203.0.113.5", 8388, DialStageConnect, "refused"},
+		{"node.example", 443, DialStageResolve, "unavailable"},
+	} {
+		c, ok := socksGreet(t, relay, "u", "secret")
+		if !ok {
+			t.Fatal("credentials refused")
+		}
+		c.Write(socksRequest(socksCmdConnect, tc.host, tc.port))
+		if !closedWithoutReply(c) {
+			t.Fatalf("%s: replied", tc.host)
+		}
+		c.Close()
+		line := nextRelayFailure(t, r)
+		failure, ok := ClassifyDialFailure(line)
+		if !ok || failure.Stage != tc.stage || failure.Cause != tc.cause {
+			t.Fatalf("%s: %q classified %+v %v", tc.host, line, failure, ok)
+		}
+		if got := dialFailureEndpoint.FindAllStringSubmatch(line, -1); got[len(got)-1][1] != net.JoinHostPort(tc.host, strconv.Itoa(int(tc.port))) {
+			t.Fatalf("%s: endpoint %v", tc.host, got)
+		}
+	}
+	r.dial = func(context.Context, string, string) (net.Conn, error) { return nil, errRelayNoAddress }
+	c, _ := socksGreet(t, relay, "u", "secret")
+	c.Write(socksRequest(socksCmdConnect, "203.0.113.5", 8388))
+	closedWithoutReply(c)
+	c.Close()
+	if failure, _ := ClassifyDialFailure(nextRelayFailure(t, r)); failure.Stage != DialStageBind {
+		t.Fatalf("no interface address: %+v", failure)
+	}
+}
+
+// M777-1: in relay mode the relay is no hop. A single node stays single, a
+// chain keeps its relay and exit, a failure at the relay's own endpoint
+// names no hop, and the core's closing at the relay is not counted.
+func TestRelayModeRouteHopsSkipTheBindRelay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	relayNode := "  - {name: " + BindRelayName + ", type: socks5, server: 127.0.0.1, port: 41234, username: cage-0123456789ab, password: p}\n"
+	write := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(endpoints ...string) string {
+		l := "[TCP] dial CAGE (match Match/) 127.0.0.1:5000 --> example.com:443 error: "
+		for _, e := range endpoints {
+			l += e + " connect error: "
+		}
+		return l + "connectex: actively refused"
+	}
+	write("proxies:\n" + relayNode +
+		"  - {name: n1, type: ss, server: 203.0.113.5, port: 8388, dialer-proxy: " + BindRelayName + "}\n" +
+		"proxy-groups:\n  - {name: CAGE, type: select, proxies: [n1]}\n")
+	if hop := failedHop(line("203.0.113.5:8388"), path); hop != RouteHopSingle {
+		t.Fatalf("single node in relay mode: %q", hop)
+	}
+	if hop := failedHop(line("203.0.113.5:8388", "127.0.0.1:41234"), path); hop != "" {
+		t.Fatalf("relay endpoint: %q", hop)
+	}
+	if !failedAtBindRelay(line("203.0.113.5:8388", "127.0.0.1:41234"), path) || failedAtBindRelay(line("203.0.113.5:8388"), path) {
+		t.Fatal("relay endpoint not told apart")
+	}
+	write("proxies:\n" + relayNode +
+		"  - {name: mid, type: ss, server: 198.51.100.1, port: 443, dialer-proxy: " + BindRelayName + "}\n" +
+		"  - {name: exit, type: ss, server: 203.0.113.9, port: 443, dialer-proxy: mid}\n" +
+		"proxy-groups:\n  - {name: CAGE, type: select, proxies: [exit]}\n")
+	if hop := failedHop(line("198.51.100.1:443"), path); hop != RouteHopRelay {
+		t.Fatalf("chain relay: %q", hop)
+	}
+	if hop := failedHop(line("203.0.113.9:443"), path); hop != RouteHopExit {
+		t.Fatalf("chain exit: %q", hop)
 	}
 }

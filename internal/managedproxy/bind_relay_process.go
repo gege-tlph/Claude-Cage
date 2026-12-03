@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
@@ -66,6 +68,16 @@ func RunBindRelay(ctx context.Context, profile string) error {
 	relay, err := newBindRelay(cfg)
 	if err != nil {
 		return err
+	}
+	// The relay's failed dials go where the core's do, classified and
+	// redacted the same way (M777-1b, D2).
+	log := CoreLogStream(diagnostics.New(profile), profile, "warn")
+	defer log.Close()
+	var logMu sync.Mutex
+	relay.failure = func(line string) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		_, _ = log.Write([]byte(line + "\n"))
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
