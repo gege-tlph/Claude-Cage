@@ -46,10 +46,11 @@ type remoteGateway struct {
 	clientOnly     bool
 	clientShares   map[string]*clientProjectGrant
 	pluginServices *remotePluginSessionServices
-	approvalAsk    approvalAsk
-	store          *remotehost.Store
-	manager        *remotehost.Manager
-	desktop        *desktopGateway
+	// approvalAsks ask about a remote host's requests on this computer.
+	approvalAsks remoteApprovalAsks
+	store        *remotehost.Store
+	manager      *remotehost.Manager
+	desktop      *desktopGateway
 }
 
 func newRemoteGateway(profile string) *remoteGateway {
@@ -308,7 +309,16 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 	} else {
 		session, err = s.remote.manager.Acquire(requestConnection(r))
 	}
-	if remote && (r.URL.Path == "/api/projects/client-share" || r.URL.Path == "/api/host-tools/approvals/channel" || r.URL.Path == "/api/host-tools/client-bridge") {
+	// The local transport authenticates to its controller on behalf of the
+	// gateway: the requesting window is checked before that credential is
+	// forwarded (upstream dda5db38).
+	if !remote && strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") && r.URL.Path != "/api/host-tools/approvals/channel" && !s.approvalFromWindow(r) {
+		http.Error(w, "请在本机 Cage lite 窗口处理授权请求", http.StatusForbidden)
+		return true
+	}
+	// A remote host's questions reach this computer over its approval
+	// channel, never as a window's event stream.
+	if remote && (r.URL.Path == "/api/projects/client-share" || strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") || r.URL.Path == "/api/host-tools/client-bridge") {
 		http.NotFound(w, r)
 		return true
 	}

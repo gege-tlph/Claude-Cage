@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,16 +38,16 @@ type remoteApprovalPrompt struct {
 	Command   string `json:"command,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	FromView  bool   `json:"from_view,omitempty"`
-	// OnceOnly says the question offers no "always allow".
+	// OnceOnly says the question offers no "always allow"; ForceAsk is
+	// upstream's name for the same, sent and read too.
 	OnceOnly bool `json:"once_only,omitempty"`
+	ForceAsk bool `json:"force_ask,omitempty"`
 }
 
-// offersAlways says whether the dialog for p offers "always allow": only for
-// an external plugin's tool. Commands and the host-mode file tools are
-// allowed for good only on the plugin page, whatever a server of an older
-// version asks.
+// offersAlways says whether the question for p offers "always allow": for
+// every request but one asked about every time.
 func (p remoteApprovalPrompt) offersAlways() bool {
-	return p.Kind == "tool" && p.Plugin != hostCommandsPlugin && !p.OnceOnly
+	return !p.OnceOnly && !p.ForceAsk
 }
 
 type approvalFrame struct {
@@ -385,59 +384,95 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 	}
 }
 
-// formatRemoteApprovalDialog builds localized native dialog wording locally on
-// the client, explicitly naming the remote host so a compromised remote server
-// cannot spoof local-machine wording.
-func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title, msg string) {
-	label := strings.TrimSpace(hostName)
-	if label == "" {
-		label = "远程主机"
+// remoteHostLabel is the name this computer keeps for the remote host.
+func remoteHostLabel(hostName string) string {
+	if label := strings.TrimSpace(hostName); label != "" {
+		return label
 	}
+	return "远程主机"
+}
+
+// approvalRunsRemote names where a remote host's request runs, in a system
+// dialog.
+const approvalRunsRemote = "运行于　远程主机 · 系统账户"
+
+// formatRemoteApprovalDialog builds the system dialog's text locally on the
+// client, naming the remote host from this computer's own records so a
+// compromised remote server cannot pass for this computer. Names and values,
+// a line each, then the request as sent.
+func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title, msg string) {
+	label := remoteHostLabel(hostName)
 	if p.Kind == "command" {
-		// The remote host's default shell is its own: named only when chosen.
-		shellLine := ""
-		if p.Shell != "" {
-			shellLine = "\n命令行　" + p.Shell
-		}
-		title := fmt.Sprintf("允许在远程主机「%s」上运行命令？", label)
+		lines := []string{"远程主机　" + label}
 		// A host-mode command may come without a project.
-		if strings.TrimSpace(p.Project) == "" {
-			return title, "远程主机　" + label + "\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
-				"\n\n命令将以远程主机的系统账户权限在该服务器上运行。"
+		if strings.TrimSpace(p.Project) != "" {
+			lines = append(lines, "项目　"+approvalProjectName(p.Project))
 		}
-		project := filepath.Base(p.Project)
-		if project == "" || project == "." || project == string(filepath.Separator) {
-			project = p.Project
+		lines = append(lines, "目录　"+p.Dir)
+		// The remote host's default shell is its own: named only when chosen.
+		if p.Shell != "" {
+			lines = append(lines, "命令行　"+p.Shell)
 		}
-		return title, "远程主机　" + label + "\n项目「" + project + "」\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
-			"\n\n命令将以远程主机的系统账户权限在该服务器上运行。"
+		lines = append(lines, approvalRunsRemote)
+		if !p.offersAlways() {
+			lines = append(lines, "授权　每次确认")
+		}
+		return fmt.Sprintf("允许在远程主机「%s」上运行命令？", label), strings.Join(lines, "\n") + "\n\n命令\n" + p.Command
 	}
 	title = fmt.Sprintf("允许远程主机「%s」上的 Claude 使用插件？", label)
-	source := ""
 	if p.FromView {
 		title = fmt.Sprintf("允许远程主机「%s」上的插件页面使用工具？", label)
-		source = "\n来源　插件自己的页面"
 	}
-	if !p.offersAlways() {
-		return title, "远程主机　" + label + "\n插件「" + p.Plugin + "」\n工具　" + p.Tool + source + "\n\n" + p.Arguments +
-			"\n\n插件将在远程主机上运行。"
+	return title, hostToolApprovalMessage(label, p.Plugin, p.Tool, p.Arguments, p.FromView, !p.offersAlways(), approvalRunsRemote, nil)
+}
+
+// remoteApprovalUIRequest is what the window shows for a remote host's
+// request, the host named from this computer's records.
+func remoteApprovalUIRequest(hostName string, p remoteApprovalPrompt) uiApprovalRequest {
+	req := uiApprovalRequest{
+		Kind:      p.Kind,
+		Target:    "remote",
+		HostName:  remoteHostLabel(hostName),
+		Plugin:    p.Plugin,
+		Tool:      p.Tool,
+		Project:   p.Project,
+		Dir:       p.Dir,
+		Shell:     p.Shell,
+		Command:   p.Command,
+		Arguments: p.Arguments,
+		FromView:  p.FromView,
+		ForceAsk:  !p.offersAlways(),
 	}
-	return title, "远程主机　" + label + "\n插件「" + p.Plugin + "」\n工具　" + p.Tool + source + "\n\n" + p.Arguments +
-		"\n\n插件将在远程主机上运行。「始终允许」会记住远程主机上对该插件的授权，以后不再询问；可在插件页随时撤销。"
+	if p.Kind == "command" {
+		req.ProjectName = approvalProjectName(p.Project)
+	}
+	if p.Kind == "command" || p.Plugin == hostCommandsPlugin {
+		req.Permissions = hostCommandsPermissions
+	}
+	return req
+}
+
+// remoteApprovalAsks are the ways this desktop computer asks about a remote
+// host's request: in the Cage lite window when one is there (ui, with wait
+// marking a request waiting for its turn), else in a system dialog (native).
+type remoteApprovalAsks struct {
+	native approvalAsk
+	ui     uiApprovalAsk
+	wait   func() func()
 }
 
 // runRemoteApprovalClient attaches to a remote server's approval channel and
-// displays native confirmation dialogs on this desktop computer until ctx ends.
-func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, hostName string, ask approvalAsk) {
-	if ask == nil {
-		ask = desktop.AskScope
+// asks on this desktop computer until ctx ends.
+func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, hostName string, asks remoteApprovalAsks) {
+	if asks.native == nil {
+		asks.native = desktop.AskScope
 	}
 	backoff := 500 * time.Millisecond
 	for {
 		if ctx.Err() != nil || session.Context.Err() != nil {
 			return
 		}
-		err := serveRemoteApprovalOnce(ctx, session, hostName, ask)
+		err := serveRemoteApprovalOnce(ctx, session, hostName, asks)
 		if ctx.Err() != nil || session.Context.Err() != nil {
 			return
 		}
@@ -457,7 +492,7 @@ func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, h
 	}
 }
 
-func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, ask approvalAsk) error {
+func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, asks remoteApprovalAsks) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopSession := context.AfterFunc(session.Context, cancel)
@@ -555,15 +590,28 @@ func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, h
 					delete(cancels, id)
 					cancelsMu.Unlock()
 				}()
+				if asks.wait != nil {
+					defer asks.wait()()
+				}
 				dialogMu.Lock()
 				defer dialogMu.Unlock()
 				if askCtx.Err() != nil {
 					_ = send(approvalFrame{Type: "answer", ID: id, Scope: "deny", Answered: false})
 					return
 				}
-				title, msg := formatRemoteApprovalDialog(hostName, prompt)
 				always := prompt.offersAlways()
-				scope, answered := ask(askCtx, title, msg, always)
+				var scope desktop.Scope
+				var answered bool
+				if asks.ui != nil {
+					scope, answered = asks.ui(askCtx, remoteApprovalUIRequest(hostName, prompt))
+				}
+				if !answered {
+					title, msg := formatRemoteApprovalDialog(hostName, prompt)
+					scope, answered = asks.native(askCtx, title, msg, always)
+				}
+				if askCtx.Err() != nil {
+					scope = desktop.Deny
+				}
 				if scope == desktop.Always && !always {
 					scope = desktop.Once
 				}

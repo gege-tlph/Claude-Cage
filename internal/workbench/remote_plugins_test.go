@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -208,14 +207,14 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runRemoteApprovalClient(clientCtx, session, "prod-vps", func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool) {
+		runRemoteApprovalClient(clientCtx, session, "prod-vps", remoteApprovalAsks{native: func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool) {
 			mu.Lock()
 			prompts = append(prompts, title+"\n"+msg)
 			offered = append(offered, always)
 			scope, answered := nextScope, nextAnswered
 			mu.Unlock()
 			return scope, answered
-		})
+		}})
 	}()
 	defer func() {
 		stopClient()
@@ -246,32 +245,33 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	}
 	mu.Lock()
 	if len(prompts) != 1 || !strings.Contains(prompts[0], "prod-vps") || !strings.Contains(prompts[0], "git status") ||
-		!strings.Contains(prompts[0], "sample input") || !strings.Contains(prompts[0], "GIT_CONFIG_COUNT=1") {
+		!strings.Contains(prompts[0], "sample input") || !strings.Contains(prompts[0], `"GIT_CONFIG_COUNT": "1"`) {
 		t.Fatalf("unexpected client prompt: %v", prompts)
 	}
 	nextScope = desktop.Always
 	mu.Unlock()
 
-	// 2. A command and a host-mode file operation offer no Always: an Always
-	// answer allows the one call and is not remembered.
+	// 2. A command offers Always (user decision 12-03): the answer is
+	// host mode's grant on the remote host, so its file operations and
+	// further commands are not asked about.
 	for range 2 {
 		if err := approvals.approve(context.Background(), hostbridge.CommandRequest{Command: "git log", Dir: "/srv/app", Project: "/srv/app"}); err != nil {
 			t.Fatalf("command answered always: %v", err)
 		}
 		if err := approvals.approveFile(context.Background(), hostbridge.FileRequest{Tool: "read_local_file", Path: "/srv/app/a.txt", Summary: "/srv/app/a.txt"}); err != nil {
-			t.Fatalf("file read answered always: %v", err)
+			t.Fatalf("file read after always: %v", err)
 		}
 	}
 	mu.Lock()
-	if len(prompts) != 5 || slices.Contains(offered, true) {
+	if len(prompts) != 2 || !offered[0] || !offered[1] {
 		t.Fatalf("host mode dialogs %d, offering always %v", len(prompts), offered)
 	}
-	if strings.Contains(prompts[4], "始终允许") {
-		t.Fatalf("a host-mode file dialog names always allow: %s", prompts[4])
-	}
 	mu.Unlock()
-	if remote.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
-		t.Fatal("an always answer to a host-mode dialog was remembered")
+	if !remote.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		t.Fatal("an always answer to a host-mode dialog was not remembered")
+	}
+	if err := remote.hostGrantStore().revoke(hostGrantPlugin + hostCommandsPlugin); err != nil {
+		t.Fatal(err)
 	}
 
 	// 3. Tool approval: Always persists grant so second call does not prompt again.
@@ -282,7 +282,7 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 		t.Fatalf("expected second tool call to use persisted grant: %v", err)
 	}
 	mu.Lock()
-	if len(prompts) != 6 || !offered[5] {
+	if len(prompts) != 3 || !offered[2] {
 		t.Fatalf("expected persisted grant to avoid another dialog, got %d dialogs, offering always %v", len(prompts), offered)
 	}
 	nextScope = desktop.Deny

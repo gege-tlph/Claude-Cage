@@ -59,15 +59,18 @@ type Command struct {
 // empty when running outside any open project), both with symlinks resolved.
 // Shell is empty when the platform's default shell is used. Background says
 // the call returns at once while the command goes on, for up to Timeout.
+// TimeoutSeconds is the limit the caller asked for, 0 when it set none;
+// Timeout is the one that applies (upstream 70de0628).
 type CommandRequest struct {
-	Command    string
-	Shell      string
-	Dir        string
-	Project    string
-	Stdin      string
-	Env        map[string]string
-	Background bool
-	Timeout    time.Duration
+	Command        string
+	Shell          string
+	Dir            string
+	Project        string
+	Stdin          string
+	Env            map[string]string
+	Background     bool
+	Timeout        time.Duration
+	TimeoutSeconds int
 }
 
 type commandInput struct {
@@ -252,14 +255,15 @@ func (c Command) run(ctx context.Context, in commandInput) (commandOutput, error
 	}
 	if c.Approve != nil {
 		if err := c.Approve(ctx, CommandRequest{
-			Command:    in.Command,
-			Shell:      shell,
-			Dir:        dir,
-			Project:    project,
-			Stdin:      in.Stdin,
-			Env:        in.Env,
-			Background: in.Background,
-			Timeout:    timeout,
+			Command:        in.Command,
+			Shell:          shell,
+			Dir:            dir,
+			Project:        project,
+			Stdin:          in.Stdin,
+			Env:            in.Env,
+			Background:     in.Background,
+			Timeout:        timeout,
+			TimeoutSeconds: max(0, in.TimeoutSeconds),
 		}); err != nil {
 			return commandOutput{}, err
 		}

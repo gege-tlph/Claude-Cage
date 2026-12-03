@@ -124,7 +124,7 @@ func TestRefusedCommandDoesNotRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		create = "Set-Content made.txt x"
 	}
-	_, result := call(t, bridge, commandInput{Command: create, Stdin: "input", Env: map[string]string{"GIT_CONFIG_COUNT": "1"}})
+	_, result := call(t, bridge, commandInput{Command: create, Stdin: "input", Env: map[string]string{"GIT_CONFIG_COUNT": "1"}, TimeoutSeconds: 15})
 	if !result.IsError {
 		t.Fatal("a refused command returned a result")
 	}
@@ -136,7 +136,8 @@ func TestRefusedCommandDoesNotRun(t *testing.T) {
 	}
 	real, _ := filepath.EvalSymlinks(dir)
 	// The approval sees what the command would run with, to show it.
-	if asked.Command != create || asked.Dir != real || asked.Project != real || asked.Stdin != "input" || asked.Env["GIT_CONFIG_COUNT"] != "1" {
+	if asked.Command != create || asked.Dir != real || asked.Project != real || asked.Stdin != "input" || asked.Env["GIT_CONFIG_COUNT"] != "1" ||
+		asked.Background || asked.TimeoutSeconds != 15 || asked.Timeout != 15*time.Second {
 		t.Fatalf("asked about %+v", asked)
 	}
 	refuse = false

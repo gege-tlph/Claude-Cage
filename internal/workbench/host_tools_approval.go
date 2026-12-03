@@ -1,11 +1,12 @@
 package workbench
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,30 +21,41 @@ import (
 const (
 	hostApprovalWait       = 2 * time.Minute
 	hostApprovalCommandMax = 4000
-	// A dialog does not scroll: text below the screen's edge is cut off
-	// unseen. On a 1280x720 screen a Windows message box shows about 36
+	// A system dialog does not scroll: text below the screen's edge is cut
+	// off unseen. On a 1280x720 screen a Windows message box shows about 36
 	// lines, the macOS and zenity dialogs a few less; with the dialog's own
 	// lines around it, 30 lines of request fit. A line wraps at about 100
-	// columns, a wide character taking two.
+	// columns, a wide character taking two. The window shows the same
+	// requests: one rule for every place a question is asked.
 	hostApprovalLineMax   = 30
 	hostApprovalLineWidth = 100
 )
 
 var hostCommandsPermissions = []string{"commands", "files"}
 
-// approvalAsk shows a question and returns the answer. always says whether
-// "always allow" is offered; without it the answer is Deny or Once.
+// approvalAsk shows a question in a system dialog and returns the answer.
+// always says whether "always allow" is offered; without it the answer is
+// Deny or Once.
 type approvalAsk func(ctx context.Context, title, msg string, always bool) (desktop.Scope, bool)
 
+// uiApprovalAsk asks in the Cage lite window; answered is false when no
+// window is there to ask.
+type uiApprovalAsk func(ctx context.Context, req uiApprovalRequest) (desktop.Scope, bool)
+
 // hostApprovals asks the user before each command Claude runs on this
-// computer and each call to a plugin's tool. "Always" is remembered in
-// grants for one external plugin, until the user takes it back. Host mode
-// (commands and local files) is allowed for good only on the plugin page,
-// which confirms it: its dialogs offer only once and deny.
+// computer and each call to a plugin's tool: in a remote desktop client
+// attached to this server, else in the Cage lite window, else in a system
+// dialog. "Always" is remembered in grants until the user takes it back on
+// the authorization page or the plugin page. "Deny" refuses that one call
+// and is never remembered.
 type hostApprovals struct {
 	checkProject func(string) error
 	ask          approvalAsk
-	remoteAsk    func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
+	uiAsk        uiApprovalAsk
+	// uiWait marks a request as waiting for its turn in the window, until
+	// the call it returns, so the window can show how many wait.
+	uiWait    func() func()
+	remoteAsk func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
 	// allowAnyDir lets commands run outside the open projects; checkProject
 	// is then not asked.
 	allowAnyDir bool
@@ -66,16 +78,21 @@ func newHostApprovals() *hostApprovals {
 	return &hostApprovals{ask: desktop.AskScope, allowed: map[string]bool{}, unasked: map[string]bool{}, neverAlways: map[string]bool{}}
 }
 
+// askInWindow has a asks in the Cage lite window first.
+func (s *Server) askInWindow(a *hostApprovals) {
+	a.uiAsk, a.uiWait = s.uiApprovals.ask, s.uiApprovals.wait
+}
+
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
 	if !a.allowAnyDir && a.checkProject != nil {
 		if err := a.checkProject(request.Project); err != nil {
 			return err
 		}
 	}
-	// Allowed for good on the plugin page: long scripts and agent prompts run
-	// without a dialog to fit in. A grant for one project, from before host
-	// mode, allows nothing: it was given for commands that could reach only
-	// the project, and a host-mode command reaches the whole computer.
+	// Allowed for good: long scripts and agent prompts run without a
+	// question to fit in. A grant for one project, from before host mode,
+	// allows nothing: it was given for commands that could reach only the
+	// project, and a host-mode command reaches the whole computer.
 	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
 		if strings.ContainsRune(request.Command, '\x00') || strings.ContainsRune(request.Stdin, '\x00') {
 			return unshowableRequest("the request contains NUL bytes and was not run")
@@ -85,22 +102,36 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		}
 		return nil
 	}
-	body, err := hostCommandApprovalText(request)
+	text, err := hostCommandApprovalText(request)
 	if err != nil {
 		return err
 	}
 	// The remote protocol's command field is the whole text the dialog
-	// shows, so a client of an older version shows the environment variables
-	// and standard input too.
+	// shows, so a client of an older version shows the standard input and
+	// run options too.
 	prompt := remoteApprovalPrompt{
 		Kind:    "command",
 		Project: request.Project,
 		Dir:     request.Dir,
 		Shell:   request.Shell,
-		Command: body,
+		Command: text.body,
+	}
+	ui := uiApprovalRequest{
+		Kind:        "command",
+		Target:      "local",
+		Project:     request.Project,
+		ProjectName: approvalProjectName(request.Project),
+		Dir:         request.Dir,
+		Shell:       hostbridge.ShellName(request.Shell),
+		Command:     request.Command,
+		Stdin:       request.Stdin,
+		Options:     text.options,
+		Background:  request.Background,
+		TimeLimit:   int(request.Timeout / time.Second),
+		Permissions: hostCommandsPermissions,
 	}
 	err = a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, body), prompt, true, false)
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, text.body), prompt, ui, true, true)
 	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -132,14 +163,37 @@ func (a *hostApprovals) approveFile(ctx context.Context, request hostbridge.File
 		Tool:      request.Tool,
 		Arguments: body,
 	}
+	newline := strings.NewReplacer("\r\n", "\n")
+	ui := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      hostCommandsPlugin,
+		Tool:        request.Tool,
+		Path:        request.Path,
+		Summary:     request.Summary,
+		Permissions: hostCommandsPermissions,
+	}
+	switch request.Tool {
+	case "write_local_file":
+		ui.Content = newline.Replace(request.Content)
+	case "edit_local_file":
+		ui.OldText, ui.NewText = newline.Replace(request.OldText), newline.Replace(request.NewText)
+	}
 	action := "允许 Claude 读取这台电脑上的文件？"
 	if request.Write {
 		action = "允许 Claude 修改这台电脑上的文件？"
 	}
+	message := strings.Join([]string{
+		"工具　" + request.Tool,
+		"路径　" + request.Path,
+		approvalRunsHere,
+	}, "\n") + "\n\n" + body
 	return a.askUnlessAllowed(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions,
-		action,
-		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+body, prompt, true, false)
+		action, message, prompt, ui, true, true)
 }
+
+// approvalRunsHere names where a request runs, in a system dialog.
+const approvalRunsHere = "运行于　这台电脑 · 当前用户"
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
 // plugin for as long as it declares no further permission.
@@ -147,10 +201,13 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 	if a.unasked[request.Plugin] {
 		return nil
 	}
+	if err := showable(request.Arguments, len(request.Arguments)); err != nil {
+		return err
+	}
 	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
-	title, source := "允许 Claude 使用这台电脑上的插件？", ""
+	title := "允许 Claude 使用这台电脑上的插件？"
 	if request.FromView {
-		title, source = "允许插件页面使用它的工具？", "\n来源　插件自己的页面"
+		title = "允许插件页面使用它的工具？"
 	}
 	prompt := remoteApprovalPrompt{
 		Kind:      "tool",
@@ -159,13 +216,61 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		Arguments: request.Arguments,
 		FromView:  request.FromView,
 	}
-	footer := "\n\n插件以你的用户权限运行。「始终允许」会记住对该插件的授权，以后不再询问；可以在插件页随时撤销。"
-	if forceAsk {
-		footer = "\n\n此敏感控制操作不支持始终允许，每次执行均需由你确认。"
+	ui := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      request.Plugin,
+		Tool:        request.Tool,
+		Arguments:   request.Arguments,
+		Permissions: a.permissions[request.Plugin],
+		FromView:    request.FromView,
 	}
-	return a.decideWithOptions(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
-		title,
-		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, forceAsk)
+	return a.askUnlessAllowed(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], title,
+		hostToolApprovalMessage("", request.Plugin, request.Tool, request.Arguments, request.FromView, forceAsk, approvalRunsHere, a.permissions[request.Plugin]),
+		prompt, ui, !forceAsk, !forceAsk)
+}
+
+// hostToolApprovalMessage is a system dialog's text for a call to a plugin's
+// tool: names and values, a line each, then the arguments as sent.
+func hostToolApprovalMessage(host, plugin, tool, arguments string, fromView, forceAsk bool, runsAt string, permissions []string) string {
+	lines := []string{}
+	if host != "" {
+		lines = append(lines, "远程主机　"+host)
+	}
+	lines = append(lines, "插件　"+plugin, "工具　"+tool)
+	if fromView {
+		lines = append(lines, "来源　插件页面")
+	}
+	lines = append(lines, runsAt)
+	if names := approvalPermissionNames(permissions); names != "" {
+		lines = append(lines, "权限　"+names)
+	}
+	if forceAsk {
+		lines = append(lines, "授权　每次确认")
+	}
+	return strings.Join(lines, "\n") + "\n\n参数\n" + arguments
+}
+
+// approvalPermissionNames names the permissions as the plugin page does.
+func approvalPermissionNames(permissions []string) string {
+	known := map[string]string{"files": "读写文件", "commands": "运行命令", "screen": "查看屏幕", "input": "控制键盘和鼠标", "network": "访问网络"}
+	names := make([]string, 0, len(permissions))
+	for _, permission := range permissions {
+		if name := known[permission]; name != "" {
+			names = append(names, name)
+		} else {
+			names = append(names, permission)
+		}
+	}
+	return strings.Join(names, "、")
+}
+
+func approvalProjectName(project string) string {
+	name := filepath.Base(project)
+	if project == "" || name == "." || name == string(filepath.Separator) {
+		return project
+	}
+	return name
 }
 
 // unshowableRequest is a request refused before anyone is asked, because the
@@ -176,15 +281,11 @@ func (e unshowableRequest) Error() string { return string(e) }
 
 // decide asks unless key was already allowed. shown is the text the user
 // must be able to read in full to judge the request.
-func (a *hostApprovals) decide(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt) error {
-	return a.decideWithOptions(ctx, key, permissions, shown, length, title, message, prompt, false)
-}
-
-func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, forceAsk bool) error {
+func (a *hostApprovals) decide(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, ui uiApprovalRequest) error {
 	if err := showable(shown, length); err != nil {
 		return err
 	}
-	return a.askUnlessAllowed(ctx, key, permissions, title, message, prompt, !forceAsk, !forceAsk)
+	return a.askUnlessAllowed(ctx, key, permissions, title, message, prompt, ui, true, true)
 }
 
 // hiddenText reports whether s has characters a dialog cannot show as they
@@ -209,12 +310,16 @@ func showable(shown string, length int) error {
 }
 
 // askUnlessAllowed asks unless useGrant and key was already allowed. With
-// offerAlways the dialog offers "always allow", and that answer is
+// offerAlways the question offers "always allow", and that answer is
 // remembered; without it, an "always" answer, as from a remote client of an
-// older version, allows this one call.
-func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permissions []string, title, message string, prompt remoteApprovalPrompt, useGrant, offerAlways bool) error {
+// older version, allows this one call. A refusal, and the wait running out,
+// refuse this one call.
+func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permissions []string, title, message string, prompt remoteApprovalPrompt, ui uiApprovalRequest, useGrant, offerAlways bool) error {
 	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
+	}
+	if a.uiWait != nil {
+		defer a.uiWait()()
 	}
 	a.dialog.Lock()
 	defer a.dialog.Unlock()
@@ -224,14 +329,24 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	}
 	ctx, cancel := context.WithTimeout(ctx, hostApprovalWait)
 	defer cancel()
-	prompt.OnceOnly = !offerAlways
+	// once_only is ours, force_ask upstream's: a client of either kind then
+	// offers no "always allow".
+	prompt.OnceOnly, prompt.ForceAsk, ui.ForceAsk = !offerAlways, !offerAlways, !offerAlways
 	var scope desktop.Scope
 	var answered bool
 	if a.remoteAsk != nil {
 		scope, answered = a.remoteAsk(ctx, prompt)
 	}
+	if !answered && a.uiAsk != nil && ui.Kind != "" {
+		scope, answered = a.uiAsk(ctx, ui)
+	}
 	if !answered && a.ask != nil {
 		scope, answered = a.ask(ctx, title, message, offerAlways)
+	}
+	// An answer that came after the wait ran out, or after the call was
+	// given up, allows nothing (upstream dda5db38).
+	if ctx.Err() != nil {
+		return errors.New("the approval request ended without an answer, so nothing was run")
 	}
 	if scope == desktop.Always && !offerAlways {
 		scope = desktop.Once
@@ -240,12 +355,13 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	case !answered:
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
-		// Kept for this start even if it cannot be written down.
-		a.mu.Lock()
-		a.allowed[key] = true
-		a.mu.Unlock()
-		if a.grants != nil {
-			_ = a.grants.grant(key, permissions)
+		// Written down, the grant is the one the authorization page lists
+		// and takes back; only one that cannot be written is kept for this
+		// start instead.
+		if a.grants == nil || a.grants.grant(key, permissions) != nil {
+			a.mu.Lock()
+			a.allowed[key] = true
+			a.mu.Unlock()
 		}
 	case scope != desktop.Once:
 		return errors.New("the user did not approve this request, so nothing was run")
@@ -260,59 +376,78 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
 }
 
-// hostCommandApprovalText is what the user approves for a command: whether
-// it runs in the background and for how long, the command, the environment
-// variables the caller sets, one KEY=VALUE a line, and its standard input. A request the dialog cannot show in full is
-// refused before anyone is asked, saying what to change.
-func hostCommandApprovalText(request hostbridge.CommandRequest) (string, error) {
+// hostCommandText is what the user approves for a command.
+type hostCommandText struct {
+	// body is the whole text a system dialog and a remote client show: the
+	// command, its standard input and its run options.
+	body string
+	// options are the environment variables, background and time limit
+	// the caller set, as JSON (upstream 70de0628).
+	options string
+}
+
+// hostCommandApprovalText is what the user approves for a command: the
+// command, its standard input and the run options the caller set. A request
+// the dialog cannot show in full is refused before anyone is asked, saying
+// what to change.
+func hostCommandApprovalText(request hostbridge.CommandRequest) (hostCommandText, error) {
 	for name, value := range request.Env {
-		// One variable a line: a line break would let a value pass for
-		// another variable.
+		// One variable a line in the options: a line break would let a
+		// value pass for another variable.
 		if strings.ContainsFunc(name+value, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
-			return "", usererror.Fail("运行命令", "原因是环境变量含控制字符、换行或不可见字符，确认框无法逐行显示", "去掉这些环境变量，需要时直接写进命令", nil)
+			return hostCommandText{}, usererror.Fail("运行命令", "原因是环境变量含控制字符、换行或不可见字符，确认框无法逐行显示", "去掉这些环境变量，需要时直接写进命令", nil)
 		}
 	}
-	body := request.Command
-	if len(request.Env) > 0 {
-		body = body + "\n\n环境变量\n" + hostApprovalEnvText(request.Env)
+	options, err := hostCommandOptions(request)
+	if err != nil {
+		return hostCommandText{}, err
 	}
+	body := request.Command
 	if request.Stdin != "" {
 		body = body + "\n\n标准输入\n" + request.Stdin
 	}
-	// A background command goes on after the call returns, for up to its
-	// time limit: said first, as a state.
-	if request.Background {
-		status := "后台运行"
-		if limit := usererror.Duration(request.Timeout); limit != "" {
-			status = "后台运行 · 最长 " + limit
-		}
-		body = status + "\n\n" + body
+	if options != "" {
+		body = body + "\n\n运行选项\n" + options
 	}
 	if hiddenText(body + request.Dir + request.Shell + request.Project) {
-		return "", usererror.Fail("运行命令", "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再运行", nil)
+		return hostCommandText{}, usererror.Fail("运行命令", "原因是确认内容含控制字符或不可见字符，确认框无法完整显示", "去掉这些字符后再运行", nil)
 	}
 	next := "拆成几条较短的命令，长输入先分几次写进文件，或去掉不需要的环境变量"
 	if len(body) > hostApprovalCommandMax {
-		return "", usererror.Fail("运行命令", hostApprovalTooLong(len(body)), next, nil)
+		return hostCommandText{}, usererror.Fail("运行命令", hostApprovalTooLong(len(body)), next, nil)
 	}
 	if lines := hostApprovalLines(body) + hostApprovalLines(request.Dir); lines > hostApprovalLineMax {
-		return "", usererror.Fail("运行命令", hostApprovalTooManyLines(lines), next, nil)
+		return hostCommandText{}, usererror.Fail("运行命令", hostApprovalTooManyLines(lines), next, nil)
 	}
-	return body, nil
+	return hostCommandText{body: body, options: options}, nil
 }
 
-// hostApprovalEnvText is one KEY=VALUE a line, by name.
-func hostApprovalEnvText(env map[string]string) string {
-	names := make([]string, 0, len(env))
-	for name := range env {
-		names = append(names, name)
+// hostCommandOptions are the run options as the caller gives them, JSON with
+// the names of the tool's input: the environment variables by name, whether
+// the command runs in the background and its time limit. The limit shown is
+// the one that applies, for a background command even when the caller set
+// none. Nothing is escaped that JSON does not require.
+func hostCommandOptions(request hostbridge.CommandRequest) (string, error) {
+	limit := 0
+	if request.Background || request.TimeoutSeconds > 0 {
+		limit = int(request.Timeout / time.Second)
 	}
-	sort.Strings(names)
-	lines := make([]string, len(names))
-	for i, name := range names {
-		lines[i] = name + "=" + env[name]
+	if len(request.Env) == 0 && !request.Background && limit == 0 {
+		return "", nil
 	}
-	return strings.Join(lines, "\n")
+	fields := struct {
+		Env            map[string]string `json:"env,omitempty"`
+		Background     bool              `json:"background,omitempty"`
+		TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	}{request.Env, request.Background, limit}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(fields); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(out.String(), "\n"), nil
 }
 
 // hostFileApprovalText is what the user approves for a local file
@@ -376,16 +511,26 @@ func hostApprovalLines(text string) int {
 	return lines
 }
 
-// hostApprovalMessage names where the command runs, in which shell, and the
-// consequence of allowing it; names and states only. body is the command
-// with its environment variables and standard input. A host-mode request may
-// come without a project.
-//
-// Each form is one whole template, so the interface can translate it.
+// hostApprovalMessage is a system dialog's text for a command: the facts, a
+// line each, as names and values, then the command with its standard input
+// and run options. A host-mode request may come without a project.
 func hostApprovalMessage(request hostbridge.CommandRequest, body string) string {
-	shell := hostbridge.ShellName(request.Shell)
-	if request.Project == "" {
-		return "目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + body + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
+	lines := []string{}
+	if request.Project != "" {
+		lines = append(lines, "项目　"+approvalProjectName(request.Project))
 	}
-	return "项目「" + filepath.Base(request.Project) + "」\n目录　" + request.Dir + "\n命令行　" + shell + "\n\n" + body + "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。"
+	lines = append(lines, "目录　"+request.Dir, "命令行　"+hostbridge.ShellName(request.Shell), approvalRunsHere)
+	if request.Background {
+		lines = append(lines, "运行方式　"+hostBackgroundState(request.Timeout))
+	}
+	return strings.Join(lines, "\n") + "\n\n命令\n" + body
+}
+
+// hostBackgroundState is the state of a command that goes on after the call
+// returns, with how long it may run.
+func hostBackgroundState(limit time.Duration) string {
+	if text := usererror.Duration(limit); text != "" {
+		return "后台运行 · 最长 " + text
+	}
+	return "后台运行"
 }

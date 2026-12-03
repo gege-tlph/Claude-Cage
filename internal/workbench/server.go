@@ -137,6 +137,7 @@ type Server struct {
 	hostMarket                                       hostMarketCache
 	hostGrants                                       *hostGrants
 	hostGrantsOnce                                   sync.Once
+	uiApprovals                                      uiApprovalBroker
 	remoteApprovals                                  remoteApprovalHub
 	clientBridge                                     serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
@@ -274,6 +275,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.remote = newRemoteGateway(profile)
 		s.remote.clientOnly = clientOnly
 	}
+	// A remote host's questions are asked in this computer's window first.
+	s.remote.approvalAsks = remoteApprovalAsks{ui: s.uiApprovals.ask, wait: s.uiApprovals.wait}
+	defer s.uiApprovals.close()
 	defer s.remote.close()
 	if workload {
 		if err = cage.RecoverStorage(context.Background(), profile, nil); err != nil {
@@ -493,8 +497,12 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/host-tools/sync", s.getHostPluginSync)
 	mux.HandleFunc("POST /api/host-tools/sync", s.syncHostPlugin)
 	mux.HandleFunc("POST /api/host-tools/approvals/channel", s.remoteApprovalChannel)
+	mux.HandleFunc("GET /api/host-tools/approvals/events", s.hostApprovalEvents)
+	mux.HandleFunc("POST /api/host-tools/approvals/{id}", s.hostApprovalRespond)
 	mux.HandleFunc("POST /api/host-tools/client-bridge", s.remoteClientPluginBridge)
 	mux.HandleFunc("GET "+hostPluginIconPath, s.hostPluginIcon)
+	mux.HandleFunc("GET /api/client/approvals/events", s.hostApprovalEvents)
+	mux.HandleFunc("POST /api/client/approvals/{id}", s.hostApprovalRespond)
 	mux.HandleFunc("GET /api/client/about", s.appAbout)
 	mux.HandleFunc("POST /api/client/about", s.appAbout)
 	mux.HandleFunc("GET /api/client/language", s.interfaceLanguage)
@@ -663,7 +671,9 @@ func (s *Server) handler() http.Handler {
 		}
 		// Shell preferences and metadata belong to this computer, even while an
 		// SSH workload is selected. They use local session authentication.
-		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" {
+		// Approval questions are this computer's too: asked in its own window.
+		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
+			strings.HasPrefix(r.URL.Path, "/api/client/approvals/") {
 			mux.ServeHTTP(w, r)
 			return
 		}

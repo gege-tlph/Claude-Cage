@@ -24,12 +24,14 @@ type remotePluginSessionServices struct {
 	bridge         *clientPluginBridgeManager
 }
 
-func newRemotePluginSessionServices(session *remotehost.Session, hostName, profileDir string, ask approvalAsk) *remotePluginSessionServices {
+func newRemotePluginSessionServices(session *remotehost.Session, hostName, profileDir string, asks remoteApprovalAsks) *remotePluginSessionServices {
+	bridge := newClientPluginBridgeManager(session, hostName, profileDir, asks.native)
+	bridge.uiAsk, bridge.uiWait = asks.ui, asks.wait
 	svc := &remotePluginSessionServices{
 		session:  session,
 		hostName: hostName,
 		syncer:   newClientPluginSyncRunner(session, filepath.Join(profileDir, "plugins")),
-		bridge:   newClientPluginBridgeManager(session, hostName, profileDir, ask),
+		bridge:   bridge,
 	}
 	if session.Manifest.Capabilities["remote_approvals"] {
 		ctx, cancel := context.WithCancel(session.Context)
@@ -38,7 +40,7 @@ func newRemotePluginSessionServices(session *remotehost.Session, hostName, profi
 		svc.approvalDone = done
 		go func() {
 			defer close(done)
-			runRemoteApprovalClient(ctx, session, hostName, ask)
+			runRemoteApprovalClient(ctx, session, hostName, asks)
 		}()
 	}
 	return svc
@@ -73,8 +75,7 @@ func (g *remoteGateway) ensureRemotePluginServices(session *remotehost.Session, 
 		return svc
 	}
 	old := g.pluginServices
-	ask := g.approvalAsk
-	svc := newRemotePluginSessionServices(session, hostName, profileDir, ask)
+	svc := newRemotePluginSessionServices(session, hostName, profileDir, g.approvalAsks)
 	g.pluginServices = svc
 	g.mu.Unlock()
 	if old != nil {
