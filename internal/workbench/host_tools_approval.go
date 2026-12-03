@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"golang.org/x/text/width"
@@ -46,20 +48,25 @@ type uiApprovalAsk func(ctx context.Context, req uiApprovalRequest) (desktop.Sco
 // computer and each call to a plugin's tool: in a remote desktop client
 // attached to this server, else in the Cage lite window, else in a system
 // dialog. "Always" is remembered in grants until the user takes it back on
-// the authorization page or the plugin page. "Deny" refuses that one call
-// and is never remembered.
+// the authorization page or the plugin page; one that cannot be written down
+// allows that one call. "Deny" refuses that one call and is never
+// remembered.
 type hostApprovals struct {
 	checkProject func(string) error
 	ask          approvalAsk
 	uiAsk        uiApprovalAsk
 	// uiWait marks a request as waiting for its turn in the window, until
 	// the call it returns, so the window can show how many wait.
-	uiWait    func() func()
+	uiWait func() func()
+	// uiNotice tells the window about an answer already given; it reports
+	// whether a window was there.
+	uiNotice  func(text string) bool
 	remoteAsk func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
 	// allowAnyDir lets commands run outside the open projects; checkProject
 	// is then not asked.
 	allowAnyDir bool
-	// grants is nil where nothing is remembered beyond this start.
+	// grants is nil where nothing is remembered: "always" then allows one
+	// call.
 	grants *hostGrants
 	// permissions are those each loaded plugin declares.
 	permissions map[string][]string
@@ -69,18 +76,16 @@ type hostApprovals struct {
 	// call even when the plugin itself has an "always allow" grant.
 	neverAlways map[string]bool
 	// dialog keeps one question on screen at a time.
-	dialog  sync.Mutex
-	mu      sync.Mutex
-	allowed map[string]bool
+	dialog sync.Mutex
 }
 
 func newHostApprovals() *hostApprovals {
-	return &hostApprovals{ask: desktop.AskScope, allowed: map[string]bool{}, unasked: map[string]bool{}, neverAlways: map[string]bool{}}
+	return &hostApprovals{ask: desktop.AskScope, unasked: map[string]bool{}, neverAlways: map[string]bool{}}
 }
 
 // askInWindow has a asks in the Cage lite window first.
 func (s *Server) askInWindow(a *hostApprovals) {
-	a.uiAsk, a.uiWait = s.uiApprovals.ask, s.uiApprovals.wait
+	a.uiAsk, a.uiWait, a.uiNotice = s.uiApprovals.ask, s.uiApprovals.wait, s.uiApprovals.notice
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
@@ -355,13 +360,12 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	case !answered:
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
-		// Written down, the grant is the one the authorization page lists
-		// and takes back; only one that cannot be written is kept for this
-		// start instead.
-		if a.grants == nil || a.grants.grant(key, permissions) != nil {
-			a.mu.Lock()
-			a.allowed[key] = true
-			a.mu.Unlock()
+		// Only a grant written down allows for good: it is the one the
+		// authorization page lists and takes back. One that cannot be
+		// written is not given; this call is allowed once, and the window
+		// says so.
+		if err := a.remember(key, permissions); err != nil {
+			a.alwaysNotSaved(err)
 		}
 	case scope != desktop.Once:
 		return errors.New("the user did not approve this request, so nothing was run")
@@ -370,10 +374,53 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 }
 
 func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
-	a.mu.Lock()
-	allowed := a.allowed[key]
-	a.mu.Unlock()
-	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
+	return a.grants != nil && a.grants.allowed(key, permissions)
+}
+
+// remember writes down an "always allow".
+func (a *hostApprovals) remember(key string, permissions []string) error {
+	if a.grants == nil {
+		return errors.New("no grant store")
+	}
+	return a.grants.grant(key, permissions)
+}
+
+// alwaysNotSaved tells the user that an "always allow" was not kept and the
+// call ran once: in the window, and in the log either way.
+func (a *hostApprovals) alwaysNotSaved(err error) {
+	diagnostics.Log("warn", "host-tools", "always allow not saved error="+err.Error())
+	if a.uiNotice != nil {
+		a.uiNotice(noticeText(alwaysNotSavedFailure(err)))
+	}
+}
+
+// alwaysNotSavedFailure is the failure an "always allow" that could not be
+// written shows: what failed, that this call ran once, the error, and the
+// next step.
+func alwaysNotSavedFailure(err error) *usererror.Failure {
+	failure := usererror.Fail("保存始终允许", "原因是授权记录写入出错，这次按允许一次运行", "下次询问时再选始终允许；仍失败时导出诊断包", err, usererror.ToolDiagnostics)
+	raw := err.Error()
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		// The path is the profile's; the error is what the user can act on.
+		raw = pathErr.Err.Error()
+	}
+	if runes := []rune(raw); len(runes) > 120 {
+		raw = string(runes[:120]) + "…"
+	}
+	failure.Raw = raw
+	return failure
+}
+
+// noticeText is a failure as a notice shows it: the first line, then the
+// next step under it.
+func noticeText(f *usererror.Failure) string {
+	head := *f
+	head.Next = ""
+	if f.Next == "" {
+		return head.Error()
+	}
+	return head.Error() + "\n" + f.NextLabel() + "：" + strings.TrimRight(f.Next, "。") + "。"
 }
 
 // hostCommandText is what the user approves for a command.

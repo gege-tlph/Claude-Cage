@@ -278,7 +278,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.remote.clientOnly = clientOnly
 	}
 	// A remote host's questions are asked in this computer's window first.
-	s.remote.approvalAsks = remoteApprovalAsks{ui: s.uiApprovals.ask, wait: s.uiApprovals.wait}
+	s.remote.approvalAsks = remoteApprovalAsks{ui: s.uiApprovals.ask, wait: s.uiApprovals.wait, notice: s.uiApprovals.notice}
 	defer s.uiApprovals.close()
 	defer s.remote.close()
 	if workload {

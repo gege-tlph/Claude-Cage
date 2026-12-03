@@ -175,12 +175,15 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
 
 // The questions come over event streams from this computer and, for a desktop
 // window on this computer's environment, from its controller. The window is
-// brought to the front for each new one.
-export function HostApprovalOverlay({ connectionKey }) {
+// brought to the front for each new one. A host also says there when an
+// answer could not be kept as given ("notice"): onNotice shows it.
+export function HostApprovalOverlay({ connectionKey, onNotice }) {
   const [queue, setQueue] = useState([]);
   const [submitting, setSubmitting] = useState("");
   const [error, setError] = useState("");
   const focused = useRef(new Set());
+  const notice = useRef(onNotice);
+  notice.current = onNotice;
   useEffect(() => {
     if (!nativeAvailable()) return undefined;
     const channels = approvalChannelsForContext(getClientContext(), runtimeURL);
@@ -203,6 +206,11 @@ export function HostApprovalOverlay({ connectionKey }) {
         if (!payload?.id) return;
         setQueue((old) => removeApprovalFromQueue(old, payload.id));
         setSubmitting((current) => current === payload.id ? "" : current);
+      });
+      stream.addEventListener("notice", (event) => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (typeof payload?.text === "string" && payload.text) notice.current?.(payload.text);
       });
       // The host sends its open request again when the stream reconnects.
       stream.addEventListener("error", () => setQueue((old) => old.filter((entry) => entry.channel !== channel.key)));

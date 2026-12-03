@@ -2945,6 +2945,7 @@ function App() {
       {dialogs}
       <HostApprovalOverlay
         connectionKey={`${getClientContext().mode}:${getClientContext().connection_id}:${getClientContext().connection?.state || ""}`}
+        onNotice={(text) => setToast(text, "error")}
       />
     </div>
     </SafetyChecklistContext.Provider>

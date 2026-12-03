@@ -26,7 +26,7 @@ type remotePluginSessionServices struct {
 
 func newRemotePluginSessionServices(session *remotehost.Session, hostName, profileDir string, asks remoteApprovalAsks) *remotePluginSessionServices {
 	bridge := newClientPluginBridgeManager(session, hostName, profileDir, asks.native)
-	bridge.uiAsk, bridge.uiWait = asks.ui, asks.wait
+	bridge.uiAsk, bridge.uiWait, bridge.uiNotice = asks.ui, asks.wait, asks.notice
 	svc := &remotePluginSessionServices{
 		session:  session,
 		hostName: hostName,
