@@ -95,3 +95,18 @@ export function fileTexts(request) {
 export function isFileRequest(request) {
   return request?.kind === "tool" && request.plugin === "commands" && typeof request.path === "string" && request.path !== "";
 }
+
+// approvalScroll reads where the body of the question is scrolled: whether
+// what it shows is taller than the dialog, and whether the user has reached
+// its end. Until then the answers that allow wait: nothing below the fold can
+// be agreed to unseen. A pixel or two of slack covers fractional sizes.
+export function approvalScroll({ scrollTop = 0, scrollHeight = 0, clientHeight = 0 } = {}) {
+  const overflows = scrollHeight - clientHeight > 1;
+  return { overflows, atEnd: !overflows || scrollTop + clientHeight >= scrollHeight - 2 };
+}
+
+// lineCount is how many lines a card's text has, a final line break aside.
+export function lineCount(text) {
+  if (typeof text !== "string" || text === "") return 0;
+  return text.replace(/\r?\n$/, "").split("\n").length;
+}

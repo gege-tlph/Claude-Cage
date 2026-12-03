@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  approvalChannelsForContext, approvalRemainingSeconds, approvalTimed, approvalWaiting, durationParts,
-  fileTexts, isFileRequest, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
+  approvalChannelsForContext, approvalRemainingSeconds, approvalScroll, approvalTimed, approvalWaiting, durationParts,
+  fileTexts, isFileRequest, lineCount, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
 } from "./host-approval-state.mjs";
 
 // Ported from upstream 0a89cd51 / 28fe7ad9, with our additions.
@@ -91,4 +91,23 @@ test("a host-mode file tool shows its path and the text it writes", () => {
   assert.deepEqual(fileTexts({ kind: "tool", plugin: "commands", tool: "read_local_file", path: "/p/a.txt" }), []);
   assert.equal(isFileRequest({ kind: "tool", plugin: "clock", tool: "now", arguments: "{}" }), false);
   assert.equal(isFileRequest({ kind: "command", command: "ls" }), false);
+});
+
+test("a question taller than the dialog allows nothing until it is read to its end", () => {
+  assert.deepEqual(approvalScroll({ scrollTop: 0, scrollHeight: 400, clientHeight: 400 }), { overflows: false, atEnd: true });
+  assert.deepEqual(approvalScroll({ scrollTop: 0, scrollHeight: 401, clientHeight: 400 }), { overflows: false, atEnd: true });
+  assert.deepEqual(approvalScroll({ scrollTop: 0, scrollHeight: 900, clientHeight: 400 }), { overflows: true, atEnd: false });
+  assert.deepEqual(approvalScroll({ scrollTop: 300, scrollHeight: 900, clientHeight: 400 }), { overflows: true, atEnd: false });
+  assert.deepEqual(approvalScroll({ scrollTop: 498.5, scrollHeight: 900, clientHeight: 400 }), { overflows: true, atEnd: true });
+  assert.deepEqual(approvalScroll({ scrollTop: 500, scrollHeight: 900, clientHeight: 400 }), { overflows: true, atEnd: true });
+  assert.deepEqual(approvalScroll(), { overflows: false, atEnd: true });
+});
+
+test("a card counts the lines of its text", () => {
+  assert.equal(lineCount(""), 0);
+  assert.equal(lineCount(undefined), 0);
+  assert.equal(lineCount("ls"), 1);
+  assert.equal(lineCount("y\n"), 1);
+  assert.equal(lineCount("a\nb\n\nc"), 4);
+  assert.equal(lineCount(Array.from({ length: 29 }, (_, i) => `step ${i}`).join("\n")), 29);
 });

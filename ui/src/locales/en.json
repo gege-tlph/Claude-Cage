@@ -6988,5 +6988,7 @@
   "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。": "The proxy core restarts, and all connections drop. This account's Desktop closes.",
   "改成浏览器账号？": "Switch to a browser account?",
   "以后 Code 授权用该账号的浏览器。": "Code authorization uses this account's browser from now on.",
-  "改成浏览器账号": "Switch to browser account"
+  "改成浏览器账号": "Switch to browser account",
+  "{0} 行": "{0} lines",
+  "1 行": "1 line"
 }
