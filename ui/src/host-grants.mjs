@@ -5,6 +5,12 @@
 // declare a permission the user did not agree to, "missing" when it is not
 // installed, "legacy" for a project's grant. Those allow nothing now.
 
+// hostModeActive says whether host mode is in effect: the host tools are on
+// and so is host mode itself.
+export function hostModeActive(view) {
+  return Boolean(view?.enabled && view.plugins?.some(plugin => plugin.built_in && plugin.name === "commands" && plugin.enabled !== false));
+}
+
 // grantList reads the grants from the plugin list. A host from before the
 // authorization page has none of its own: its plugins say which are allowed.
 export function grantList(view) {

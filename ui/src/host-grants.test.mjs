@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { grantList, grantRevoke, grantScope, hostModeActive, pluginGrants } from "./host-grants.mjs";
 
 const grants = [
   { key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] },
@@ -9,6 +9,16 @@ const grants = [
   { key: "remote-plugin:clock", kind: "remote-plugin", name: "clock", permissions: ["network"] },
   { key: "project:/p/app", kind: "project", name: "/p/app", permissions: ["commands"], state: "legacy" },
 ];
+
+test("host mode is in effect only while the host tools and host mode are both on", () => {
+  const commands = { name: "commands", built_in: true, enabled: true };
+  assert.equal(hostModeActive({ enabled: true, plugins: [commands] }), true);
+  assert.equal(hostModeActive({ enabled: false, plugins: [commands] }), false);
+  assert.equal(hostModeActive({ enabled: true, plugins: [{ ...commands, enabled: false }] }), false);
+  assert.equal(hostModeActive({ enabled: true, plugins: [{ name: "commands", enabled: true }] }), false);
+  assert.equal(hostModeActive({ enabled: true, plugins: [] }), false);
+  assert.equal(hostModeActive(null), false);
+});
 
 test("the grants come from the host, or from an older host's plugin list", () => {
   assert.strictEqual(grantList({ grants }), grants);

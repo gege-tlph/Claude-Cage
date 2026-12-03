@@ -47,6 +47,7 @@ import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
 import { HostApprovalOverlay } from "./host-approval-modal";
+import { hostModeActive } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
@@ -423,9 +424,9 @@ function App() {
     setPluginPage(page); setManagementPage("plugins");
     if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
   };
-  // Host mode lets Claude act on the computer: while it is on, the status bar
-  // says so and opens its page.
-  const hostModeOn = Boolean(hostPlugins.view?.plugins?.some(plugin => plugin.built_in && plugin.name === "commands" && plugin.enabled !== false));
+  // Host mode lets Claude act on the computer: while it is in effect, the
+  // status bar says so and opens its page.
+  const hostModeOn = hostModeActive(hostPlugins.view);
   const openHostMode = () => {
     setSettingsOpen(false);
     setSafetyOpen(false);
