@@ -1359,7 +1359,7 @@ function App() {
     showHome,
     safetyOpen,
     dialog: dialog || quitDialog,
-    job: status.job,
+    job: status?.job,
     layout,
     tabs,
     select,
