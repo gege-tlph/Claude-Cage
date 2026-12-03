@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 )
 
 func readMarker(t *testing.T, dir string) string {
@@ -361,10 +363,46 @@ func TestStartupRecoversStagingArchives(t *testing.T) {
 	}
 }
 
+// fakeArchivedContainers: archived containers by archive ID, and whether a
+// current container exists.
 type fakeArchivedContainers struct {
 	present map[string]bool
 	err     error
 	deleted []string
+	current bool
+	// afterRestore runs once a restore has renamed a container back.
+	afterRestore func()
+}
+
+func (f *fakeArchivedContainers) CurrentIdentity(context.Context) (*guestidentity.Identity, error) {
+	if !f.current {
+		return nil, f.err
+	}
+	return &guestidentity.Identity{Hostname: "current-host"}, f.err
+}
+
+func (f *fakeArchivedContainers) ArchiveCurrent(_ context.Context, id string) (string, error) {
+	if f.err != nil || !f.current {
+		return "", errors.Join(f.err, errors.New("no current container"))
+	}
+	f.current = false
+	f.present[id] = true
+	return id, nil
+}
+
+func (f *fakeArchivedContainers) RestoreArchive(_ context.Context, id string) error {
+	if f.err != nil {
+		return f.err
+	}
+	if !f.present[id] {
+		return errors.New("未找到对应的旧容器归档")
+	}
+	delete(f.present, id)
+	f.current = true
+	if f.afterRestore != nil {
+		f.afterRestore()
+	}
+	return nil
 }
 
 func (f *fakeArchivedContainers) HasArchive(_ context.Context, id string) (bool, error) {
@@ -512,4 +550,148 @@ func TestStartupKeepsArchiveWhenEngineDoesNotAnswer(t *testing.T) {
 	if len(engine.deleted) != 1 || engine.deleted[0] != "a0a0a0a0a0a0a0a0" {
 		t.Errorf("containers deleted: %v", engine.deleted)
 	}
+}
+
+func writeCurrentProfileForTest(t *testing.T, s *Server, content string) string {
+	t.Helper()
+	path := filepath.Join(s.profile, guestprofile.Filename)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readFileForTest(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// An archive holding a container's profile alone (a rollback renamed the
+// container back first) restores: the profile goes back, the current one is
+// kept as an archive, and no container moves.
+func TestRestoreProfileOnlyContainerArchive(t *testing.T) {
+	s := testServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{}, current: true}
+	containerProfileForTest(t, s, engine)
+	s.deviceReset.stopEnv = func(context.Context) error { return nil }
+	s.deviceReset.startEnv = func(bool) error { return nil }
+	profile := writeCurrentProfileForTest(t, s, "new")
+	archiveDir := writeStagingArchive(t, s, deviceResetArchive{ID: "ab12ab12ab12ab12", State: archiveReady, CreatedAt: 1, RuntimeKind: "container",
+		HasGuestProfile: true}, "guest-profile.json")
+
+	if err := s.restoreDeviceArchive("ab12ab12ab12ab12"); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := readFileForTest(t, profile); got != "old" {
+		t.Fatalf("profile after restore: %q", got)
+	}
+	if _, err := os.Stat(archiveDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restored archive still there: %v", err)
+	}
+	left := s.listDeviceResetArchives()
+	if len(left) != 1 || left[0].State != archiveReady || !left[0].HasGuestProfile || left[0].ContainerArchiveID != "" {
+		t.Fatalf("the replaced profile was not kept alone: %+v", left)
+	}
+	if got := readFileForTest(t, filepath.Join(s.deviceResetArchivesRoot(), left[0].ID, "guest-profile.json")); got != "new" {
+		t.Fatalf("kept profile: %q", got)
+	}
+	if !engine.current || len(engine.present) != 0 {
+		t.Fatalf("a container moved: %+v", engine)
+	}
+}
+
+// A restore stopped after the container went back but before its profile
+// did leaves the archive holding the profile alone, restorable; the swap
+// holds the replaced container and profile (审查 N3b).
+func TestRestoreStoppedAfterContainerKeepsProfile(t *testing.T) {
+	s := testServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{"cd34cd34cd34cd34": true}, current: true}
+	containerProfileForTest(t, s, engine)
+	s.deviceReset.stopEnv = func(context.Context) error { return nil }
+	s.deviceReset.startEnv = func(bool) error { return nil }
+	profile := writeCurrentProfileForTest(t, s, "new")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "cd34cd34cd34cd34", State: archiveReady, CreatedAt: 1, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "cd34cd34cd34cd34"}, "guest-profile.json")
+
+	// Cage lite stops right after the rename back.
+	engine.afterRestore = runtime.Goexit
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.restoreDeviceArchive("cd34cd34cd34cd34")
+	}()
+	<-done
+	engine.afterRestore = nil
+	if len(s.listDeviceResetArchives()) != 0 {
+		t.Fatalf("archives listed while the restore was half done: %+v", s.listDeviceResetArchives())
+	}
+
+	s.recoverDeviceResetArchives()
+
+	archives := map[string]deviceResetArchive{}
+	for _, archive := range s.listDeviceResetArchives() {
+		archives[archive.ID] = archive
+	}
+	original := archives["cd34cd34cd34cd34"]
+	if original.State != archiveReady || original.ContainerArchiveID != "" || !original.HasGuestProfile {
+		t.Fatalf("original archive after the stop: %+v", original)
+	}
+	delete(archives, "cd34cd34cd34cd34")
+	if len(archives) != 1 {
+		t.Fatalf("swap archive not recovered: %+v", archives)
+	}
+	for id, swap := range archives {
+		if swap.State != archiveReady || swap.ContainerArchiveID != id || !swap.HasGuestProfile {
+			t.Fatalf("swap archive: %+v", swap)
+		}
+	}
+
+	// Restoring it again finishes the job: the old profile goes back.
+	if err := s.restoreDeviceArchive("cd34cd34cd34cd34"); err != nil {
+		t.Fatalf("restore of the recovered archive: %v", err)
+	}
+	if got := readFileForTest(t, profile); got != "old" {
+		t.Fatalf("profile after the second restore: %q", got)
+	}
+}
+
+// A restore that fails before anything moved leaves the archive ready, not
+// staging.
+func TestRestoreFailureLeavesArchiveReady(t *testing.T) {
+	s := testServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{"ef56ef56ef56ef56": true}, current: true}
+	containerProfileForTest(t, s, engine)
+	s.deviceReset.stopEnv = func(context.Context) error { return nil }
+	s.deviceReset.startEnv = func(bool) error { return nil }
+	profile := writeCurrentProfileForTest(t, s, "new")
+	writeStagingArchive(t, s, deviceResetArchive{ID: "ef56ef56ef56ef56", State: archiveReady, CreatedAt: 1, RuntimeKind: "container",
+		HasGuestProfile: true, ContainerArchiveID: "ef56ef56ef56ef56"}, "guest-profile.json")
+	// No current container, and the archived one cannot be renamed back.
+	engine.current = false
+	failing := &failingRestoreContainers{fakeArchivedContainers: engine}
+	s.deviceReset.archivedContainers = func() (archivedContainers, error) { return failing, nil }
+
+	if err := s.restoreDeviceArchive("ef56ef56ef56ef56"); err == nil {
+		t.Fatal("restore succeeded with a failing engine")
+	}
+	left := s.listDeviceResetArchives()
+	if len(left) != 1 || left[0].ID != "ef56ef56ef56ef56" || left[0].State != archiveReady || left[0].ContainerArchiveID != "ef56ef56ef56ef56" || !left[0].HasGuestProfile {
+		t.Fatalf("archives after a failed restore: %+v", left)
+	}
+	if got := readFileForTest(t, profile); got != "new" {
+		t.Fatalf("current profile after a failed restore: %q", got)
+	}
+}
+
+// failingRestoreContainers fails every restore of an archived container.
+type failingRestoreContainers struct {
+	*fakeArchivedContainers
+}
+
+func (f *failingRestoreContainers) RestoreArchive(context.Context, string) error {
+	return errors.New("engine refused the rename")
 }

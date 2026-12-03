@@ -209,11 +209,14 @@ type deviceResetHooks struct {
 	archivedContainers func() (archivedContainers, error)
 }
 
-// archivedContainers: what archive recovery and deletion ask the container
-// engine about the containers device-reset archives hold.
+// archivedContainers: what archive recovery, restore and deletion ask the
+// container engine about the containers device-reset archives hold.
 type archivedContainers interface {
 	HasArchive(context.Context, string) (bool, error)
 	DeleteArchive(context.Context, string) error
+	CurrentIdentity(context.Context) (*guestidentity.Identity, error)
+	ArchiveCurrent(context.Context, string) (string, error)
+	RestoreArchive(context.Context, string) error
 }
 
 func (s *Server) loadArchivedContainers() (archivedContainers, error) {
@@ -596,110 +599,123 @@ func (s *Server) recoverDeviceResetArchives() {
 	if err != nil {
 		return
 	}
-	var engine archivedContainers
-	var engineErr error
-	engineLoaded := false
-	// findContainer: checked is false when the engine could not answer. One
-	// that timed out is not asked again: startup waits for these.
-	findContainer := func(id string) (found, checked bool) {
-		if !engineLoaded {
-			engine, engineErr = s.loadArchivedContainers()
-			engineLoaded = true
-		}
-		err := engineErr
-		if err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			found, err = engine.HasArchive(ctx, id)
-			if err != nil && ctx.Err() != nil {
-				engineErr = err
-			}
-			cancel()
-		}
-		if err != nil {
-			diagnostics.Log("warn", "device-reset", fmt.Sprintf("staging archive %s: archived container not checked: %v", id, err))
-			return false, false
-		}
-		return found, true
-	}
+	probe := &archiveProbe{s: s}
 	for _, entry := range entries {
 		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
 			continue
 		}
-		dir := filepath.Join(root, entry.Name())
-		manifestPath := filepath.Join(dir, "manifest.json")
-		var manifest deviceResetArchive
-		data, err := os.ReadFile(manifestPath)
-		switch {
-		case err == nil:
-			if json.Unmarshal(data, &manifest) != nil || manifest.ID != entry.Name() || manifest.State != archiveStaging {
-				continue
-			}
-		case errors.Is(err, os.ErrNotExist):
-			manifest = deviceResetArchive{ID: entry.Name()}
-			if info, statErr := entry.Info(); statErr == nil {
-				manifest.CreatedAt = info.ModTime().Unix()
-			}
-		default:
-			continue
-		}
-		// The engine's answer decides the container, named or not: a
-		// rollback renames the container back before it moves the profile,
-		// and a stop in between leaves a manifest that names a container
-		// no longer there (审查 N3a). The folder decides the profile: the
-		// rebuild moves it before the container and names both only after.
-		// Without the container the archive holds the profile alone, which
-		// a restore puts back.
-		named := manifest.ContainerArchiveID != ""
-		unchecked := false
-		if s.mayHoldArchivedContainer(&manifest) {
-			found, checked := findContainer(manifest.ID)
-			unchecked = !checked
-			if checked {
-				manifest.RuntimeKind = "container"
-				manifest.ContainerArchiveID = ""
-				if found {
-					manifest.ContainerArchiveID = manifest.ID
-				}
-				manifest.HasGuestProfile = pathExists(filepath.Join(dir, "guest-profile.json"))
-			}
-		}
-		claimed := manifest.ContainerArchiveID != ""
-		exact := true
-		holds := manifest.ContainerArchiveID != ""
-		for _, piece := range manifest.archivePieces() {
-			present := pathExists(filepath.Join(dir, piece.name))
-			claimed = claimed || *piece.has
-			exact = exact && present == *piece.has
-			holds = holds || present
-			*piece.has = present
-		}
-		// A folder the engine could not be asked about is kept even when
-		// empty: its old container may still be there, and a delete removes
-		// it too.
-		if !holds && !unchecked {
-			if others, _ := os.ReadDir(dir); len(others) <= 1 {
-				_ = os.Remove(manifestPath)
-				_ = os.Remove(dir)
-				continue
-			}
-		}
-		// Without the container's name and without the engine's answer,
-		// where the old container is cannot be told: not restored (审查 A1).
-		// A named one the engine did not answer about keeps its manifest.
-		if unchecked && !named {
-			exact = false
-		}
-		manifest.State = archiveIncomplete
-		if claimed && exact {
-			manifest.State = archiveReady
-		}
-		manifest.Bytes = s.measureDirBytes(dir)
-		if err := writePrivate(manifestPath, manifest); err != nil {
-			diagnostics.Log("warn", "device-reset", fmt.Sprintf("staging archive %s not recovered: %v", manifest.ID, err))
-			continue
-		}
-		diagnostics.Log("info", "device-reset", fmt.Sprintf("staging archive %s recovered as %s", manifest.ID, manifest.State))
+		s.recoverStagingArchive(filepath.Join(root, entry.Name()), probe)
 	}
+}
+
+// archiveProbe asks the container engine about archived containers, loading
+// it once. One that timed out is not asked again: startup waits for these.
+type archiveProbe struct {
+	s      *Server
+	engine archivedContainers
+	err    error
+	loaded bool
+}
+
+// find: checked is false when the engine could not answer.
+func (p *archiveProbe) find(id string) (found, checked bool) {
+	if !p.loaded {
+		p.engine, p.err = p.s.loadArchivedContainers()
+		p.loaded = true
+	}
+	err := p.err
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		found, err = p.engine.HasArchive(ctx, id)
+		if err != nil && ctx.Err() != nil {
+			p.err = err
+		}
+		cancel()
+	}
+	if err != nil {
+		diagnostics.Log("warn", "device-reset", fmt.Sprintf("staging archive %s: archived container not checked: %v", id, err))
+		return false, false
+	}
+	return found, true
+}
+
+// recoverStagingArchive makes one archive folder left in staging, or without
+// a manifest, ready or incomplete by what it holds (recoverDeviceResetArchives).
+// Other states are left alone.
+func (s *Server) recoverStagingArchive(dir string, probe *archiveProbe) {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	var manifest deviceResetArchive
+	data, err := os.ReadFile(manifestPath)
+	switch {
+	case err == nil:
+		if json.Unmarshal(data, &manifest) != nil || manifest.ID != filepath.Base(dir) || manifest.State != archiveStaging {
+			return
+		}
+	case errors.Is(err, os.ErrNotExist):
+		manifest = deviceResetArchive{ID: filepath.Base(dir), CreatedAt: info.ModTime().Unix()}
+	default:
+		return
+	}
+	// The engine's answer decides the container, named or not: a rollback
+	// or a restore renames the container back before it moves the profile,
+	// and a stop in between leaves a manifest that names a container no
+	// longer there (审查 N3a, N3b). The folder decides the profile: the
+	// rebuild moves it before the container and names both only after.
+	// Without the container the archive holds the profile alone, which a
+	// restore puts back.
+	named := manifest.ContainerArchiveID != ""
+	unchecked := false
+	if s.mayHoldArchivedContainer(&manifest) {
+		found, checked := probe.find(manifest.ID)
+		unchecked = !checked
+		if checked {
+			manifest.RuntimeKind = "container"
+			manifest.ContainerArchiveID = ""
+			if found {
+				manifest.ContainerArchiveID = manifest.ID
+			}
+			manifest.HasGuestProfile = pathExists(filepath.Join(dir, "guest-profile.json"))
+		}
+	}
+	claimed := manifest.ContainerArchiveID != ""
+	exact := true
+	holds := manifest.ContainerArchiveID != ""
+	for _, piece := range manifest.archivePieces() {
+		present := pathExists(filepath.Join(dir, piece.name))
+		claimed = claimed || *piece.has
+		exact = exact && present == *piece.has
+		holds = holds || present
+		*piece.has = present
+	}
+	// A folder the engine could not be asked about is kept even when empty:
+	// its old container may still be there, and a delete removes it too.
+	if !holds && !unchecked {
+		if others, _ := os.ReadDir(dir); len(others) <= 1 {
+			_ = os.Remove(manifestPath)
+			_ = os.Remove(dir)
+			return
+		}
+	}
+	// Without the container's name and without the engine's answer, where
+	// the old container is cannot be told: not restored (审查 A1). A named
+	// one the engine did not answer about keeps its manifest.
+	if unchecked && !named {
+		exact = false
+	}
+	manifest.State = archiveIncomplete
+	if claimed && exact {
+		manifest.State = archiveReady
+	}
+	manifest.Bytes = s.measureDirBytes(dir)
+	if err := writePrivate(manifestPath, manifest); err != nil {
+		diagnostics.Log("warn", "device-reset", fmt.Sprintf("staging archive %s not recovered: %v", manifest.ID, err))
+		return
+	}
+	diagnostics.Log("info", "device-reset", fmt.Sprintf("staging archive %s recovered as %s", manifest.ID, manifest.State))
 }
 
 func (s *Server) measureDirBytes(dir string) int64 {
@@ -1630,11 +1646,28 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	// Pieces a rollback already put back stay where they are (InPlace).
 	inPlace := manifest.inPlace()
 	if manifest.RuntimeKind == "container" {
-		env, err := containerenv.Load(s.profile)
+		env, err := s.loadArchivedContainers()
 		if err != nil {
 			return err
 		}
 		if err := host.EnsurePrivateDir(swapDir); err != nil {
+			return err
+		}
+		// The archive is staging while its pieces move: a restore stopped
+		// after the container went back but before the profile did would
+		// otherwise leave a ready archive naming a container no longer
+		// there (审查 N3b). A failure, or the next startup, recovers both
+		// folders by what they hold.
+		staged := manifest
+		staged.State = archiveStaging
+		if err := writePrivate(filepath.Join(archiveDir, "manifest.json"), staged); err != nil {
+			_ = os.Remove(swapDir)
+			return err
+		}
+		fail := func(err error) error {
+			probe := &archiveProbe{s: s}
+			s.recoverStagingArchive(archiveDir, probe)
+			s.recoverStagingArchive(swapDir, probe)
 			return err
 		}
 		// An archive without a container holds the profile alone: a rollback
@@ -1650,7 +1683,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			if movedProfile, err = moveIfExists(profileSrc, filepath.Join(swapDir, "guest-profile.json")); err != nil {
 				_ = os.Remove(swapDir + "/guest-profile.json")
 				_ = os.Remove(swapDir)
-				return err
+				return fail(err)
 			}
 		}
 		swap.HasGuestProfile = movedProfile
@@ -1670,18 +1703,18 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			if cur, _ := env.CurrentIdentity(ctx); cur != nil {
 				if _, err := env.ArchiveCurrent(ctx, swapID); err != nil {
 					undoSwap(false)
-					return err
+					return fail(err)
 				}
 				archivedCurrent = true
 			}
 			if err := env.RestoreArchive(ctx, manifest.ContainerArchiveID); err != nil {
 				undoSwap(archivedCurrent)
-				return err
+				return fail(err)
 			}
 		}
 		if manifest.HasGuestProfile {
 			if err := movePath(filepath.Join(archiveDir, "guest-profile.json"), profileSrc); err != nil {
-				return err
+				return fail(err)
 			}
 		}
 		if archivedCurrent || !withContainer && movedProfile {
