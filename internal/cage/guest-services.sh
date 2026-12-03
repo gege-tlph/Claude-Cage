@@ -81,15 +81,16 @@ fi
 # The browser units restart on failure without end: systemd stops a unit
 # that starts more than StartLimitBurst times within StartLimitIntervalSec of
 # its first start (the window's end included), and with starts more than
-# RestartSec apart, at most interval / RestartSec + 1 = 8 fit in 15 s, below
-# the burst of 10. A unit that still gave up is cleared before the workbench
-# restarts the browser (issue 1362).
+# RestartSec apart, at most interval / RestartSec + 1 = 8 fit in 15 s. The
+# burst of 20 leaves room for a unit started again with a display that
+# restarts under it. A unit that still gave up is cleared before the
+# workbench restarts the browser (issue 1362).
 sudo tee /etc/systemd/system/browser-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
 Wants=display-governor.service
 StartLimitIntervalSec=15
-StartLimitBurst=10
+StartLimitBurst=20
 [Service]
 User=cage-browser
 ExecStartPre=/usr/bin/rm -f /home/cage-browser/.vnc/display.sock
@@ -113,7 +114,7 @@ Description=Browser window geometry and focus (no desktop shell)
 Requires=browser-display.service
 After=browser-display.service
 StartLimitIntervalSec=15
-StartLimitBurst=10
+StartLimitBurst=20
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
@@ -128,7 +129,7 @@ Description=Persistent browser
 Requires=browser-display.service browser-window-manager.service
 After=browser-display.service browser-window-manager.service
 StartLimitIntervalSec=15
-StartLimitBurst=10
+StartLimitBurst=20
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
@@ -165,7 +166,7 @@ Description=Browser web access
 Requires=browser-display.service
 After=browser-display.service
 StartLimitIntervalSec=15
-StartLimitBurst=10
+StartLimitBurst=20
 [Service]
 User=cage-browser
 ExecStart=/usr/local/libexec/service-log /usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:16080 127.0.0.1:15900

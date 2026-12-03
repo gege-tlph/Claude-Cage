@@ -95,7 +95,7 @@ func TestRestartGuestBrowserNamesTheInstalledUnit(t *testing.T) {
 			t.Fatalf("guest-services.sh installs no %s", unit)
 		}
 	}
-	if restartGuestBrowserCommand != "sudo -n systemctl reset-failed browser-display.service browser-window-manager.service browser-session.service browser-web-viewer.service 2>/dev/null || true; sudo -n systemctl restart browser-session.service && sudo -n systemctl start browser-web-viewer.service" {
+	if restartGuestBrowserCommand != "sudo -n systemctl reset-failed browser-display.service browser-window-manager.service browser-session.service browser-web-viewer.service 2>/dev/null || true; sudo -n systemctl restart browser-session.service && { sudo -n systemctl start browser-web-viewer.service || true; }" {
 		t.Fatal(restartGuestBrowserCommand)
 	}
 }

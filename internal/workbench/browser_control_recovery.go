@@ -65,8 +65,9 @@ const guestBrowserStack = "browser-display.service browser-window-manager.servic
 // its failure is cleared (systemd StartLimit), as guest-start.sh does at every
 // start (issue 1362). Restarting the browser starts the display and window
 // units it requires, not the viewer, so the viewer is started on its own: a
-// running one is left as it is.
-const restartGuestBrowserCommand = "sudo -n systemctl reset-failed " + guestBrowserStack + " 2>/dev/null || true; sudo -n systemctl restart " + guestBrowserUnit + " && sudo -n systemctl start " + guestBrowserViewer
+// running one is left as it is. The restart succeeded with the browser; a
+// viewer that does not start does not make it a failed restart.
+const restartGuestBrowserCommand = "sudo -n systemctl reset-failed " + guestBrowserStack + " 2>/dev/null || true; sudo -n systemctl restart " + guestBrowserUnit + " && { sudo -n systemctl start " + guestBrowserViewer + " || true; }"
 
 // guestBrowserViewer serves the browser's display to the workbench.
 const guestBrowserViewer = "browser-web-viewer.service"
