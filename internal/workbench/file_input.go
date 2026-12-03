@@ -536,16 +536,32 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 			requestError(w, err)
 			return
 		}
-		path := guestPath(workspace)
-		// The environment folder is a local guest directory; client mounts
-		// keep their own liveness checks.
-		if workspace != s.environmentDir() && !isClientMountPath(workspace) {
-			if err := s.checkProjectReadable(ctx, path); err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		// The project's other folders follow the default one, as the CLI gets
+		// them with --add-dir. A multi-folder request takes them all, a
+		// single-folder one the default (#963).
+		folders := []string{workspace}
+		if !isClientMountPath(workspace) {
+			others, err := s.projectOtherFolders(workspace)
+			if err != nil {
+				requestError(w, err)
 				return
 			}
+			folders = append(folders, others...)
 		}
-		body, _ = json.Marshal(map[string]string{"id": input.ID, "path": path})
+		paths := make([]string, 0, len(folders))
+		for _, folder := range folders {
+			path := guestPath(folder)
+			// The environment folder is a local guest directory; client
+			// mounts keep their own liveness checks.
+			if folder != s.environmentDir() && !isClientMountPath(folder) {
+				if err := s.checkProjectReadable(ctx, path); err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+			}
+			paths = append(paths, path)
+		}
+		body, _ = json.Marshal(map[string]any{"id": input.ID, "path": paths[0], "paths": paths})
 	}
 	if input.Target == "terminal" {
 		jsonReply(w, map[string]any{"ok": true, "id": input.ID})

@@ -231,16 +231,22 @@ class Broker:
         shutil.rmtree(self.directory / key, ignore_errors=True)
         return {'ok': True}
 
-    def choose_directory(self, key, path):
+    def choose_directory(self, key, path, paths=None):
+        """A project's default folder; with a multi-folder request, its other
+        folders follow it (#963). A single-folder request gets the default."""
         with self.lock:
             request = self.get(key)
             if request['kind'] != 'chooser' or not request.get('directory'):
                 raise ValueError('当前窗口没有请求文件夹')
             if request['busy']:
                 raise ValueError('文件夹正在交给应用')
-            if not isinstance(path, str) or not Path(path).is_absolute() or not Path(path).is_dir():
-                raise ValueError('项目文件夹尚未连接，请重新打开项目')
-            request['files'] = [path]
+            chosen = [path]
+            if request['multiple'] and isinstance(paths, list):
+                chosen += [p for p in paths if p != path]
+            for folder in chosen:
+                if not isinstance(folder, str) or not Path(folder).is_absolute() or not Path(folder).is_dir():
+                    raise ValueError('项目文件夹尚未连接，请重新打开项目')
+            request['files'] = list(dict.fromkeys(chosen))
         return self.finish(key)
 
 
@@ -315,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('文件请求无效')
                     result = broker.cancel(key)
                 elif route.path == '/directory':
-                    result = broker.choose_directory(value.get('id', ''), value.get('path', ''))
+                    result = broker.choose_directory(value.get('id', ''), value.get('path', ''), value.get('paths'))
                 elif route.path == '/open':
                     result = broker.open_path(value.get('path', ''), value.get('action', 'open'))
                 elif route.path == '/open-claim':
@@ -583,7 +589,7 @@ class Portal:
                         finally:
                             os.close(fd)
                     else:
-                        key = self.broker.start('save' if saving else 'chooser', self.option(options, 'multiple', False) and not directory,
+                        key = self.broker.start('save' if saving else 'chooser', self.option(options, 'multiple', False),
                                           directory=directory,
                                           handle=handle, sender=sender.decode(), title=self.string(title, None).decode())['id']
                     if saving:

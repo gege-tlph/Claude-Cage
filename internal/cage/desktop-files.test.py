@@ -103,6 +103,23 @@ class FileBrokerTests(unittest.TestCase):
         key = self.broker.start('chooser')['id']
         with self.assertRaises(ValueError): self.broker.choose_directory(key, str(project))
 
+    def test_multi_folder_request_gets_every_project_folder(self):
+        main, extra = Path(self.temp.name) / 'main', Path(self.temp.name) / '附加 目录'
+        main.mkdir(); extra.mkdir()
+        paths = [str(main), str(extra), str(main)]
+        key = self.broker.start('chooser', multiple=True, directory=True)['id']
+        with self.assertRaises(ValueError): self.broker.choose_directory(key, str(main), [str(main), str(extra / 'missing')])
+        self.broker.choose_directory(key, str(main), paths)
+        self.assertEqual(self.delivered[-1][1], [str(main), str(extra)])
+        # A single-folder request gets the default folder only (#963).
+        key = self.broker.start('chooser', multiple=False, directory=True)['id']
+        self.broker.choose_directory(key, str(main), paths)
+        self.assertEqual(self.delivered[-1][1], [str(main)])
+        # An older host sends no paths.
+        key = self.broker.start('chooser', multiple=True, directory=True)['id']
+        self.broker.choose_directory(key, str(main))
+        self.assertEqual(self.delivered[-1][1], [str(main)])
+
     def test_local_file_uri_and_relative_folder_become_single_use_requests(self):
         document = Path(self.temp.name) / '报告 #+%.docx'
         document.write_bytes(b'document')

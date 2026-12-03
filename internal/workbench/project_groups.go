@@ -79,12 +79,14 @@ func (s *Server) projectFolders(workspace string) ([]string, error) {
 	return []string{workspace}, nil
 }
 
-func (s *Server) projectAdditionalDirectories(workspace string) ([]string, error) {
+// projectOtherFolders are the folders of workspace's project besides
+// workspace itself, each checked as a project workspace.
+func (s *Server) projectOtherFolders(workspace string) ([]string, error) {
 	folders, err := s.projectFolders(workspace)
 	if err != nil {
 		return nil, err
 	}
-	var directories []string
+	var others []string
 	for _, folder := range folders {
 		if folder == workspace {
 			continue
@@ -92,8 +94,19 @@ func (s *Server) projectAdditionalDirectories(workspace string) ([]string, error
 		if _, err := s.projectWorkspace(folder); err != nil {
 			return nil, err
 		}
-		directory := guestPath(folder)
-		directories = append(directories, directory)
+		others = append(others, folder)
+	}
+	return others, nil
+}
+
+func (s *Server) projectAdditionalDirectories(workspace string) ([]string, error) {
+	others, err := s.projectOtherFolders(workspace)
+	if err != nil {
+		return nil, err
+	}
+	var directories []string
+	for _, folder := range others {
+		directories = append(directories, guestPath(folder))
 	}
 	return directories, nil
 }

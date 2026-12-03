@@ -56,6 +56,13 @@ func TestProjectGroupSaveReloadLegacyAndLaunchDirectories(t *testing.T) {
 	if err != nil || !slices.Equal(actual, []string{guestPath(b)}) {
 		t.Fatalf("directories=%q err=%v", actual, err)
 	}
+	// Desktop's folder picker gets the same folders, as host paths (#963).
+	if others, err := s.projectOtherFolders(a); err != nil || !slices.Equal(others, []string{b}) {
+		t.Fatalf("other folders=%q err=%v", others, err)
+	}
+	if others, err := s.projectOtherFolders(other); err != nil || len(others) != 0 {
+		t.Fatalf("single-folder project: %q err=%v", others, err)
+	}
 }
 
 func TestProjectGroupRejectsProtectedMemberBeforeOpeningAnyShare(t *testing.T) {
