@@ -314,7 +314,16 @@ class GuestThemeTests(unittest.TestCase):
                 try:
                     conn, _ = srv.accept()
                     with conn:
-                        data = conn.recv(4096)
+                        # http.client may write the headers and the body
+                        # separately: read until the whole body is here.
+                        data = b""
+                        while chunk := conn.recv(4096):
+                            data += chunk
+                            head, sep, body = data.partition(b"\r\n\r\n")
+                            length = next((int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
+                                           if line.lower().startswith(b"content-length:")), 0)
+                            if sep and len(body) >= length:
+                                break
                         received.append(data)
                         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
                 finally:

@@ -1398,7 +1398,13 @@ def share_plugin_folders(base, lock_dir):
         _, data = json_snapshot(root / "known_marketplaces.json")
         if data is None:
             return False
-        neutral = plugin_paths(data, plugin_root_forms(root.parent), NEUTRAL_PLUGINS)
+        # The account side also reads paths recorded before the data directory
+        # moved, as sync_plugin_registries does; otherwise its marketplaces
+        # look private and its plugins never join the shared ones.
+        forms = plugin_root_forms(root.parent)
+        if root == local_root:
+            forms = [*forms, *legacy_plugin_root_forms(config)]
+        neutral = plugin_paths(data, forms, NEUTRAL_PLUGINS)
         known.append(neutral)
         for mkt_name, entry in neutral.items():
             if not shareable_marketplace_entry(mkt_name, entry):
