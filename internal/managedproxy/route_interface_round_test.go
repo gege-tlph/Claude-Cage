@@ -587,3 +587,73 @@ func TestPrivateNodeAnswerDoesNotFlapBetweenInterfaces(t *testing.T) {
 		t.Fatal("a public answer did not move the node back to the physical uplink")
 	}
 }
+
+// Review D1 (cage-13, 2026-12-03): when the round's budget cuts a lookup
+// short, two agreeing private answers are not final yet: a resolver still to
+// answer could give a public address, which wins. The host keeps its last
+// result and nothing is cached, so the next round asks again.
+func TestCutPrivateAnswerIsNotCached(t *testing.T) {
+	const a, b, c = "https://a.test/dns-query", "https://b.test/dns-query", "https://c.test/dns-query"
+	servers := []string{a, b, c}
+	oldNow := nowFunc
+	now := time.Now()
+	nowFunc = func() time.Time { return now }
+	serverDNS.reset()
+	t.Cleanup(func() { nowFunc = oldNow; serverDNS.reset() })
+	slowPublic := func(ctx context.Context) ([]netip.Addr, error) {
+		select {
+		case <-time.After(400 * time.Millisecond):
+			return []netip.Addr{publicNode}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: answer(tailnetNode), c: slowPublic})
+	key := dnsCacheKey("node.example.test", servers, false)
+	lookup := func(budget time.Duration) dnsLookupResult {
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		defer cancel()
+		return serverDNS.lookup(ctx, "node.example.test", servers, nil, false, true)
+	}
+
+	// Cold: cut short with two private answers, nothing to keep.
+	if res := lookup(100 * time.Millisecond); res.ok || len(res.addrs) != 0 {
+		t.Fatalf("cut lookup gave %+v, want no result", res)
+	}
+	if _, cached := serverDNS.entries[key]; cached {
+		t.Fatal("cut private answer was cached")
+	}
+	// With time for every resolver, the public answer wins and is cached.
+	if res := lookup(2 * time.Second); !res.ok || !slices.Equal(res.addrs, []netip.Addr{publicNode}) {
+		t.Fatalf("full lookup gave %+v, want the public address", res)
+	}
+	// After the cache period, a cut lookup keeps that public result and
+	// leaves the cache as it was; it does not flip to the private address.
+	now = now.Add(serverDNSCacheTTL + time.Second)
+	before := serverDNS.entries[key]
+	if res := lookup(100 * time.Millisecond); !res.ok || !slices.Equal(res.addrs, []netip.Addr{publicNode}) {
+		t.Fatalf("cut lookup gave %+v, want the last public address", res)
+	}
+	if after := serverDNS.entries[key]; !slices.Equal(after.addrs, before.addrs) || after.expiresAt != before.expiresAt {
+		t.Fatalf("cut lookup rewrote the cache: %+v, was %+v", after, before)
+	}
+
+	// A public answer by the time the round ends is final, and cached.
+	serverDNS.reset()
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){a: answer(publicNode), b: hanging, c: hanging})
+	if res := lookup(100 * time.Millisecond); !res.ok || !slices.Equal(res.addrs, []netip.Addr{publicNode}) {
+		t.Fatalf("public answer gave %+v", res)
+	}
+	if entry, cached := serverDNS.entries[key]; !cached || !entry.hasResult {
+		t.Fatal("public answer was not cached")
+	}
+	// Private answers every resolver gave within the round are cached too.
+	serverDNS.reset()
+	fakeResolvers(t, map[string]func(context.Context) ([]netip.Addr, error){a: answer(tailnetNode), b: answer(tailnetNode), c: answer(tailnetNode)})
+	if res := lookup(time.Second); !res.ok || !slices.Equal(res.addrs, []netip.Addr{tailnetNode}) {
+		t.Fatalf("agreed private answer gave %+v", res)
+	}
+	if entry, cached := serverDNS.entries[key]; !cached || !slices.Equal(entry.addrs, []netip.Addr{tailnetNode}) {
+		t.Fatal("agreed private answer was not cached")
+	}
+}
