@@ -21,10 +21,13 @@ try {
   await row("终端 A").click();
   assert.match(await row("终端 A").getAttribute("aria-keyshortcuts"), /(^| )F2( |$)/);
 
-  // Arrow keys move focus to another terminal; F2 targets the focused row.
+  // Arrow keys move to another terminal; F2 targets the focused row. Cage lite
+  // connects every listed terminal, so the terminal chosen with an arrow key
+  // takes the focus at once (upstream leaves it on the row): focus the row again.
   await row("终端 A").focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(row("终端 B")), true, "ArrowDown did not focus the next terminal");
+  await page.waitForFunction(() => document.querySelector('.workspace-sidebar [role="tab"][aria-selected="true"]')?.getAttribute("aria-label") === "终端 B");
+  await row("终端 B").focus();
   await page.keyboard.press("F2");
   await dialog.waitFor();
   assert.equal(await focused(input), true, "rename field is not focused");
@@ -49,9 +52,10 @@ try {
   assert.equal(await focused(row("构建终端")), true, "Enter did not return focus to the row");
 
   // F2 typed inside a terminal belongs to the terminal program.
-  const xterm = page.locator(".xterm-helper-textarea");
+  // Cage lite keeps every listed terminal mounted; use the one on screen.
+  const xterm = page.locator("[data-terminal-pane]:not([hidden]) .xterm-helper-textarea");
   assert.ok(await xterm.count() > 0, "no terminal input to test");
-  await xterm.last().focus();
+  await xterm.first().focus();
   await page.keyboard.press("F2");
   assert.equal(await dialog.count(), 0, "F2 inside a terminal opened rename");
 
