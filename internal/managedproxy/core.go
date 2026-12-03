@@ -255,13 +255,26 @@ func checkRunning(ctx context.Context, profile string, s Store) error {
 	if _, err := s.Route(); err != nil {
 		return err
 	}
-	bound, err := BoundInterface(filepath.Join(Dir(profile), "config.yaml"))
+	configPath := filepath.Join(Dir(profile), "config.yaml")
+	bound, err := BoundInterface(configPath)
 	if err != nil || bound == "" {
 		return &coreError{stage: "readiness.bound-interface", err: err}
+	}
+	// In relay mode the core itself binds nothing, and the relay must be up
+	// with the port and credentials of the config (review A1, A2).
+	if record, err := configBindRelay(configPath); err != nil {
+		return &coreError{stage: "readiness.bind-relay", err: err}
+	} else if record != nil {
+		if err := checkBindRelay(ctx, profile, record.Port); err != nil {
+			return err
+		}
+		bound = ""
 	}
 	return checkRunningSocket(ctx, Socket(profile), bound, s)
 }
 
+// checkRunningSocket checks the core at socketPath; bound is the
+// interface-name it must run with ("" in relay mode).
 func checkRunningSocket(ctx context.Context, socketPath, bound string, s Store) error {
 	var cfg struct {
 		Port         int    `json:"mixed-port"`

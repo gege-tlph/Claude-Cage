@@ -14,6 +14,8 @@ import (
 var (
 	checkProxyInterfaceBinding = managedproxy.CheckInterfaceBinding
 	probeProxyExitIP           = cage.ProbeExitIP
+	physicalProxyInterface     = managedproxy.PhysicalInterface
+	startManagedProxy          = managedproxy.Start
 )
 
 func checkProxyTransport(ctx context.Context, profile string, cfg cage.Config) error {
@@ -48,7 +50,7 @@ func proxyCommand(command, profile string, cfg cage.Config) error {
 	if err != nil {
 		return err
 	}
-	name, err := managedproxy.PhysicalInterface(context.Background())
+	name, err := physicalProxyInterface(context.Background())
 	if err != nil {
 		_ = closeManagedGates(profile)
 		return err
@@ -86,7 +88,7 @@ func proxyCommand(command, profile string, cfg cage.Config) error {
 			}
 		}
 	}
-	return managedproxy.Start(context.Background(), profile, p)
+	return startManagedProxy(context.Background(), profile, p)
 }
 
 func closeManagedGates(profile string) error {

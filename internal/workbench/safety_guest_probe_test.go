@@ -85,7 +85,7 @@ subprocess.run = linux_command
 	if err := json.Unmarshal(output, &v); err != nil {
 		t.Fatal(err)
 	}
-	if issue, _ := hostReachIssue(v, true); issue != "" {
+	if issue, _ := hostReachIssue(v, true, false); issue != "" {
 		t.Fatalf("host evidence: %s: %s", issue, output)
 	}
 	if issue, _ := dnsBypassIssue(v); issue != "" {
@@ -98,7 +98,7 @@ subprocess.run = linux_command
 
 func TestHostReachAndDNSBypassIssues(t *testing.T) {
 	var v guestObservation
-	if issue, confirmed := hostReachIssue(v, false); issue == "" || confirmed {
+	if issue, confirmed := hostReachIssue(v, false, false); issue == "" || confirmed {
 		t.Fatalf("missing host reach evidence must be unknown, not passed or failed: %q %t", issue, confirmed)
 	}
 	if issue, confirmed := dnsBypassIssue(v); issue == "" || confirmed {
@@ -128,10 +128,10 @@ func TestHostReachAndDNSBypassIssues(t *testing.T) {
 			t.Errorf("%s reached but not confirmed: %q", name, issue)
 		}
 	}
-	if issue, _ := hostReachIssue(guestObservation{LinkLocalConnected: boolp(true)}, false); !strings.Contains(issue, "169.254.169.254") {
+	if issue, _ := hostReachIssue(guestObservation{LinkLocalConnected: boolp(true)}, false, false); !strings.Contains(issue, "169.254.169.254") {
 		t.Fatalf("link-local reach not reported: %q", issue)
 	}
-	if issue, _ := hostReachIssue(guestObservation{ProxyEndpointConnected: boolp(true)}, true); !strings.Contains(issue, "代理端口") {
+	if issue, _ := hostReachIssue(guestObservation{ProxyEndpointConnected: boolp(true)}, true, false); !strings.Contains(issue, "代理端口") {
 		t.Fatalf("proxy endpoint reach not reported: %q", issue)
 	}
 }
@@ -147,8 +147,28 @@ func TestLinuxProbeObservationDecodes(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &v); err != nil {
 		t.Fatal(err)
 	}
-	hostIssue, _ := hostReachIssue(v, true)
+	hostIssue, _ := hostReachIssue(v, true, false)
 	if issue, _ := dnsBypassIssue(v); issue != "" || hostIssue != "" || v.Resolvers.Confined == nil || !*v.Resolvers.Confined || v.IPv6GlobalAddresses == nil || *v.IPv6GlobalAddresses != 0 {
 		t.Fatalf("probe output misread: %+v (%s)", v, issue)
+	}
+}
+
+// The bind relay's loopback port (#777) must stay out of the environment's
+// reach like the user's proxy port; a missing reading stays unknown.
+func TestHostReachIssueCoversTheBindRelayPort(t *testing.T) {
+	reached := guestObservation{LinkLocalConnected: boolp(false), ProxyEndpointConnected: boolp(false), RelayEndpointConnected: boolp(true)}
+	if issue, confirmed := hostReachIssue(reached, true, true); !strings.Contains(issue, "网卡绑定转发端口") || !confirmed {
+		t.Fatalf("reached relay: %q %v", issue, confirmed)
+	}
+	missing := guestObservation{LinkLocalConnected: boolp(false), ProxyEndpointConnected: boolp(false)}
+	if issue, confirmed := hostReachIssue(missing, true, true); issue == "" || confirmed {
+		t.Fatalf("missing relay reading: %q %v", issue, confirmed)
+	}
+	if issue, _ := hostReachIssue(missing, true, false); issue != "" {
+		t.Fatalf("no relay running: %q", issue)
+	}
+	blocked := guestObservation{LinkLocalConnected: boolp(false), ProxyEndpointConnected: boolp(false), RelayEndpointConnected: boolp(false)}
+	if issue, _ := hostReachIssue(blocked, true, true); issue != "" {
+		t.Fatalf("blocked relay: %q", issue)
 	}
 }

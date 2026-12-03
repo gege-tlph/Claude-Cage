@@ -51,9 +51,15 @@ func identifyCore(handle windows.Handle) (string, int64, error) {
 	return windows.UTF16ToString(name[:size]), created.Nanoseconds(), nil
 }
 
+// stopWindowsCore stops the core, then its bind relay, the relay also when
+// stopping the core failed or no core is recorded (review A1).
+func stopWindowsCore(profile string) error {
+	return errors.Join(stopWindowsCoreProcess(profile), stopBindRelay(profile))
+}
+
 // Stop opens one process handle and validates both its image and creation time
 // before termination. A reused PID cannot terminate an unrelated application.
-func stopWindowsCore(profile string) error {
+func stopWindowsCoreProcess(profile string) error {
 	path := windowsCoreRecordPath(profile)
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return nil
@@ -73,22 +79,31 @@ func stopWindowsCore(profile string) error {
 	if err != nil {
 		return err
 	}
+	if err := stopWindowsRecorded(record, filepath.Base(core)); err != nil {
+		return err
+	}
+	return removeStaleCore(profile, path)
+}
+
+// stopWindowsRecorded ends the process record names, when it still runs as
+// that image (exeBase) and creation time; a stale record is not an error.
+func stopWindowsRecorded(record windowsCoreRecord, exeBase string) error {
 	// A record left by another install directory (installed elsewhere, a
 	// swapped package) is still this profile's core: forget it when it no
 	// longer runs and stop it when it does, or its port blocks every start.
 	// Only the core's own file name is accepted, so a damaged record never
 	// names another application.
-	if !strings.EqualFold(filepath.Base(record.Executable), filepath.Base(core)) || !filepath.IsAbs(record.Executable) {
+	if !strings.EqualFold(filepath.Base(record.Executable), exeBase) || !filepath.IsAbs(record.Executable) {
 		return errors.New("代理进程记录无效")
 	}
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, record.PID)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return removeStaleCore(profile, path)
+		return nil
 	}
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) && !recordedCoreRunning(record) {
 		// The core runs as the current user, so a PID that cannot be
 		// terminated now belongs to another account's process.
-		return removeStaleCore(profile, path)
+		return nil
 	}
 	if err != nil {
 		return err
@@ -98,7 +113,7 @@ func stopWindowsCore(profile string) error {
 	// image name can no longer be queried (ERROR_GEN_FAILURE). Its PID cannot be
 	// reused meanwhile, so an exited object here never names a running process.
 	if exited, err := windows.WaitForSingleObject(handle, 0); err == nil && exited == windows.WAIT_OBJECT_0 {
-		return removeStaleCore(profile, path)
+		return nil
 	}
 	image, created, err := identifyCore(handle)
 	if err != nil {
@@ -107,7 +122,7 @@ func stopWindowsCore(profile string) error {
 	if !sameCore(record, image, created) {
 		// The recorded core exited and its PID was reused, typically after a
 		// reboot. Forget the stale record and leave the other process alone.
-		return removeStaleCore(profile, path)
+		return nil
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(handle, &code); err != nil {
@@ -125,7 +140,7 @@ func stopWindowsCore(profile string) error {
 			return errors.New("代理进程未能及时停止")
 		}
 	}
-	return removeStaleCore(profile, path)
+	return nil
 }
 
 func sameCore(record windowsCoreRecord, image string, created int64) bool {
@@ -172,7 +187,7 @@ func stopWindowsCoreAfterFailure(profile string, cause error) error {
 	return cause
 }
 
-func startWindowsCore(ctx context.Context, profile string, s Store) error {
+func startWindowsCore(ctx context.Context, profile string, s Store) (err error) {
 	name, err := PhysicalInterface(ctx)
 	if err != nil {
 		return err
@@ -206,6 +221,19 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 	b, err = BindInterfaceFor(ctx, b, name, s.NodeScope())
 	if err != nil {
 		return err
+	}
+	// Relay mode (#777): the program found that binding fails here and a
+	// bound source address works.
+	if bindRelayWanted(profile, name) {
+		if b, err = startCoreBindRelay(ctx, profile, b, name); err != nil {
+			return err
+		}
+		// A core that does not come up leaves no relay behind (L777-1).
+		defer func() {
+			if err != nil {
+				_ = stopBindRelay(profile)
+			}
+		}()
 	}
 	if err := Write(path, b); err != nil {
 		return err

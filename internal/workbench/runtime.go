@@ -896,6 +896,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	token, ready := s.credentials.Token, s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
+	s.bindRelaySwitched(oldPrefs, v.Preferences)
 	if !changed && ready && browserHomeURL(oldPrefs) != browserHomeURL(v.Preferences) {
 		ctx, cancel := s.controlContext()
 		defer cancel()

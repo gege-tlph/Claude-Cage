@@ -7056,5 +7056,14 @@
   "在 Cage lite 窗口恢复": "restore it in the Cage lite window",
   "在 Cage lite 窗口的「待审核草稿」里安装": "install it from Drafts to review in the Cage lite window",
   "从连着这台主机的 Cage lite 窗口同步": "sync from the Cage lite window connected to this host",
-  "在 Cage lite 窗口共享": "share it in the Cage lite window"
+  "在 Cage lite 窗口共享": "share it in the Cage lite window",
+  "默认开启。仅当代理核心经本机网卡连接被拒（如 Windows 错误 10049），而同时绑定该网卡地址能连通时才启用；换网络后重新判定。关闭后始终按原方式绑定网卡。": "On by default. Turns on only when the proxy core's connections through this computer's network adapter are refused (such as Windows error 10049) and binding the adapter's address as well connects; decided again on another network. Off: the adapter is always bound the original way.",
+  "网卡绑定兼容模式": "Network adapter binding compatibility mode",
+  "无法确认此配置的网卡绑定转发已经退出": "Could not confirm that this configuration's network adapter binding relay has exited",
+  "网卡绑定转发只在 Windows 和 Linux 上使用": "The network adapter binding relay is used only on Windows and Linux",
+  "网卡绑定转发的进程记录无效": "The network adapter binding relay's process record is invalid",
+  "未读到网卡绑定转发端口的直连结果": "No direct-connection result was read for the network adapter binding relay port",
+  "环境绕过环境外网络层直接连通了网卡绑定转发端口": "The environment reached the network adapter binding relay port directly, bypassing the network layer outside the environment",
+  "；网卡绑定转发端口的直连探针未连通": "; the direct probe to the network adapter binding relay port did not connect",
+  "网卡绑定转发没有在运行": "The network adapter binding relay is not running"
 }

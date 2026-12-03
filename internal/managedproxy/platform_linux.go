@@ -153,7 +153,13 @@ func stopLinuxProcess(record linuxCoreRecord, core string) error {
 	return errors.New("代理进程未能及时停止")
 }
 
+// stopLinuxCore stops the core, then its bind relay, the relay also when
+// stopping the core failed or no core is recorded (review A1).
 func stopLinuxCore(profile string) error {
+	return errors.Join(stopLinuxCoreProcess(profile), stopBindRelay(profile))
+}
+
+func stopLinuxCoreProcess(profile string) error {
 	path := linuxCoreRecordPath(profile)
 	if err := host.CheckPrivateFile(path); os.IsNotExist(err) {
 		return nil
@@ -179,7 +185,7 @@ func stopLinuxCore(profile string) error {
 	return os.Remove(path)
 }
 
-func startLinuxCore(ctx context.Context, profile string, s Store) error {
+func startLinuxCore(ctx context.Context, profile string, s Store) (err error) {
 	name, err := PhysicalInterface(ctx)
 	if err != nil {
 		return err
@@ -213,6 +219,19 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 	b, err = BindInterfaceFor(ctx, b, name, s.NodeScope())
 	if err != nil {
 		return err
+	}
+	// Relay mode (#777): the program found that binding fails here and a
+	// bound source address works.
+	if bindRelayWanted(profile, name) {
+		if b, err = startCoreBindRelay(ctx, profile, b, name); err != nil {
+			return err
+		}
+		// A core that does not come up leaves no relay behind (L777-1).
+		defer func() {
+			if err != nil {
+				_ = stopBindRelay(profile)
+			}
+		}()
 	}
 	if err := Write(path, b); err != nil {
 		return err
