@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -51,9 +52,11 @@ func ResourceAllocationPath(configPath string) string {
 const AutomaticMemoryCapGiB = 8
 
 // WindowsMinAutomaticGiB is the least memory an automatic allocation gives
-// on Windows (user, 2026-12-01), also over the host share: an 8 GiB PC
-// reports 7 GiB, whose half is 3. It is a ceiling filled as the environment
-// uses it, unless Preallocate takes it all at start.
+// on Windows (user, 2026-12-01), also over the host share and the available
+// physical memory: an 8 GiB PC reports 7 GiB, whose half is 3. It is a
+// ceiling filled as the environment uses it, unless Preallocate takes it all
+// at start. The commit headroom still bounds it: QEMU on Windows commits the
+// whole guest memory at start (#1395).
 const WindowsMinAutomaticGiB = 4
 
 func automaticFloorGiB(goos string) int {
@@ -63,56 +66,165 @@ func automaticFloorGiB(goos string) int {
 	return 0
 }
 
-// hostReserveGiB is the free memory a start leaves to the host and QEMU.
-const hostReserveGiB = 1
+const (
+	// MinGuestMemoryGiB is the smallest guest an automatic allocation starts.
+	MinGuestMemoryGiB = 2
+	// HostMemoryReserveBytes is left to the host and the QEMU process itself,
+	// out of both available physical memory and commit headroom.
+	HostMemoryReserveBytes = 1 << 30
+	// hostReserveGiB is the same reserve in GiB.
+	hostReserveGiB = HostMemoryReserveBytes >> 30
+	// startupMemoryFloor is the minimum guest plus that reserve.
+	startupMemoryFloor = MinGuestMemoryGiB<<30 + HostMemoryReserveBytes
+)
+
+// HostMemory is one instantaneous sample of what a new QEMU process on
+// Windows can take: available physical memory, and the system commit
+// headroom QEMU's up-front guest RAM commit is charged against. Either may
+// be plenty while the other is not, and both change from moment to moment.
+// The zero value means nothing was sampled: sizing falls back to the host
+// share, as it did before either sample existed.
+type HostMemory struct {
+	Physical    uint64 // available physical bytes; 0 when not known
+	Commit      uint64 // commit limit minus commit charge, when CommitKnown
+	CommitKnown bool
+}
+
+// SampleHostMemory reads both observations. Off Windows both are unknown.
+func SampleHostMemory() HostMemory {
+	commit, known := host.WindowsCommitAvailable()
+	return HostMemory{Physical: host.WindowsAvailableMemory(), Commit: commit, CommitKnown: known}
+}
+
+// budget is the smaller of the known observations; ok is false when neither
+// is known.
+func (m HostMemory) budget() (bytes uint64, ok bool) {
+	if m.CommitKnown {
+		bytes, ok = m.Commit, true
+	}
+	if m.Physical > 0 && (!ok || m.Physical < bytes) {
+		bytes, ok = m.Physical, true
+	}
+	return bytes, ok
+}
+
+// guestRoom is the largest guest, in whole GiB, that b leaves room for
+// after the host reserve.
+func guestRoom(b uint64) int { return int((b - min(b, HostMemoryReserveBytes)) >> 30) }
+
+// GuestGiB is the largest guest, in whole GiB, the sample leaves room for
+// after the host reserve; ok is false when nothing was sampled.
+func (m HostMemory) GuestGiB() (gib int, ok bool) {
+	b, ok := m.budget()
+	if !ok {
+		return 0, false
+	}
+	return guestRoom(b), true
+}
+
+// floorGiB rounds down to a tenth: memory just short of a need must not read
+// as it.
+func floorGiB(b uint64) float64 { return math.Floor(float64(b)/(1<<30)*10) / 10 }
+
+// Describe names both observations.
+func (m HostMemory) Describe() string {
+	physical, commit := "未知", "未知"
+	if m.Physical > 0 {
+		physical = fmt.Sprintf("%.1f GiB", floorGiB(m.Physical))
+	}
+	if m.CommitKnown {
+		commit = fmt.Sprintf("%.1f GiB", floorGiB(m.Commit))
+	}
+	return fmt.Sprintf("可用物理内存 %s，系统提交余量 %s", physical, commit)
+}
+
+// StartupShortfall names the observation that leaves no room for the
+// minimum guest plus the host reserve. An unknown observation never blocks.
+func (m HostMemory) StartupShortfall() error {
+	if m.Physical > 0 && m.Physical < startupMemoryFloor {
+		return fmt.Errorf("%s（%s）", WindowsStartupMemoryLow, m.Describe())
+	}
+	if m.CommitKnown && m.Commit < startupMemoryFloor {
+		return fmt.Errorf("%s（%s）", WindowsCommitLow, m.Describe())
+	}
+	return nil
+}
 
 // AutomaticMemoryGiB is the memory ceiling of an automatic allocation on a
-// host whose share is shareGiB.
-func AutomaticMemoryGiB(shareGiB int, availableBytes uint64) int {
+// host whose share is shareGiB: min(share, 8 GiB, available physical
+// memory less 1 GiB), at least the Windows minimum, and never over the
+// commit headroom less 1 GiB, which QEMU takes all at start.
+func AutomaticMemoryGiB(shareGiB int, m HostMemory) int {
 	ceiling := min(shareGiB, AutomaticMemoryCapGiB)
-	if availableBytes > 0 {
-		ceiling = min(ceiling, max(2, int(availableBytes>>30)-hostReserveGiB))
+	if m.Physical > 0 {
+		ceiling = min(ceiling, max(MinGuestMemoryGiB, guestRoom(m.Physical)))
 	}
-	return max(ceiling, automaticFloorGiB(runtime.GOOS))
+	ceiling = max(ceiling, automaticFloorGiB(runtime.GOOS))
+	if m.CommitKnown {
+		ceiling = min(ceiling, max(MinGuestMemoryGiB, guestRoom(m.Commit)))
+	}
+	return ceiling
 }
 
 // QEMUGuestMemoryFailure identifies the QEMU error when guest RAM cannot be allocated.
 const QEMUGuestMemoryFailure = "cannot set up guest memory"
 
-// WindowsStartupMemoryLow is returned before starting QEMU when the computer
-// has too little free memory for a start, even one that takes it as used.
-const WindowsStartupMemoryLow = "Windows 可用物理内存不足 3 GiB"
+// WindowsStartupMemoryLow and WindowsCommitLow are returned before starting
+// QEMU when even the minimum guest allocation would consume the host
+// reserve of available physical memory or of commit headroom.
+const (
+	WindowsStartupMemoryLow = "Windows 可用物理内存不足 3 GiB"
+	WindowsCommitLow        = "Windows 系统提交余量不足 3 GiB"
+)
 
 // StartupMemoryNotReserved is returned before starting QEMU when Preallocate
 // is on and the computer cannot give the whole memory and keep its reserve.
 // Windows would otherwise move other programs' memory to the page file.
 const StartupMemoryNotReserved = "无法为启动环境预留足够的内存"
 
-func (a ResourceAllocation) StartLimits() (int, int, error) {
-	available := host.WindowsAvailableMemory()
-	var sizing uint64
+// StartLimits sizes the VM about to start from a fresh sample. Only an
+// automatic allocation follows the sample, or is refused by it for too
+// little of either; a manual one starts as set, and warn gets a note when
+// the sample looks too small for it, since QEMU may then fail to allocate
+// guest memory. With Preallocate on, any start needs its whole memory and
+// the reserve, of both.
+func (a ResourceAllocation) StartLimits(warn io.Writer) (int, int, error) {
+	m := SampleHostMemory()
+	sizing := HostMemory{}
 	if a.Automatic {
-		if available > 0 && available < 3<<30 {
-			return 0, 0, errors.New(WindowsStartupMemoryLow)
+		if err := m.StartupShortfall(); err != nil {
+			return 0, 0, err
 		}
-		sizing = available
+		sizing = m
 	}
 	memory, cpus, err := a.Limits(sizing)
 	if err != nil {
 		return 0, 0, err
 	}
-	if need := memory + hostReserveGiB; a.Preallocate && available > 0 && available < uint64(need)<<30 {
-		// Rounded down: free memory just short of the need must not read as it.
-		free := math.Floor(float64(available)/(1<<30)*10) / 10
-		return 0, 0, fmt.Errorf("无法为启动环境预留足够的内存（需要 %d GiB，可用 %.1f GiB）", need, free)
+	need := uint64(memory+hostReserveGiB) << 30
+	switch {
+	case a.Preallocate && m.Physical > 0 && m.Physical < need:
+		return 0, 0, fmt.Errorf("无法为启动环境预留足够的内存（需要 %d GiB，可用 %.1f GiB）", memory+hostReserveGiB, floorGiB(m.Physical))
+	case a.Preallocate && m.CommitKnown && m.Commit < need:
+		return 0, 0, fmt.Errorf("无法为启动环境预留足够的内存（需要 %d GiB，系统提交余量 %.1f GiB）", memory+hostReserveGiB, floorGiB(m.Commit))
+	case !a.Automatic && !a.Preallocate && warn != nil:
+		if gib, ok := m.GuestGiB(); ok && gib < memory {
+			fmt.Fprintf(warn, "Note: 内存上限 %d GiB 高于当前可分配的约 %d GiB（%s）；仍按设置启动，失败时请释放内存或调低上限。\n", memory, gib, m.Describe())
+		}
 	}
 	return memory, cpus, nil
 }
 
-func (a ResourceAllocation) Limits(availableBytes uint64) (memory, cpus int, err error) {
+func (a ResourceAllocation) Limits(m HostMemory) (memory, cpus int, err error) {
 	memory, cpus = ResourceLimits()
 	if a.Automatic {
-		return AutomaticMemoryGiB(memory, availableBytes), cpus, nil
+		memory = AutomaticMemoryGiB(memory, m)
+		if a.Preallocate && PreallocationSupported() {
+			// Low commit headroom does not lower what Preallocate takes:
+			// StartLimits refuses the start instead.
+			memory = max(memory, PreallocatedMinGiB)
+		}
+		return memory, cpus, nil
 	}
 	if a.MemoryGiB < 2 || a.MemoryGiB > memory || a.CPUs < 1 {
 		return 0, 0, fmt.Errorf("内存上限须为 2–%d GiB，CPU 须为 1–%d 个逻辑核心", memory, cpus)
@@ -145,7 +257,7 @@ func ConfiguredResourceLimits(configPath string) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return a.Limits(host.WindowsAvailableMemory())
+	return a.Limits(SampleHostMemory())
 }
 
 // DiskBounds returns the safe [minGiB, maxGiB] range for manual disk sizing.

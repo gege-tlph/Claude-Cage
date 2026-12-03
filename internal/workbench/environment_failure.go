@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +62,7 @@ func (f failureFacts) vm() vmActivity {
 var (
 	hostFreeGiB         = host.FreeGiB
 	hostFreeMemory      = memory.FreeMemory
+	hostCommit          = host.WindowsCommitAvailable
 	hostHypervisorReady = host.HypervisorReady
 	hostVolume          = host.UnsupportedVolume
 	hostGOOS            = runtime.GOOS
@@ -97,6 +99,16 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// for any start (#1115).
 	case strings.Contains(output, cage.WindowsStartupMemoryLow) && facts.vm() != vmUp:
 		return memoryFailure(action, cause, startupMemoryFloorGiB, hostFreeMemory())
+	// The same check found too little commit headroom (#1395). Its figure is
+	// the one at the start: QEMU's own commit is gone by now.
+	case strings.Contains(output, cage.WindowsCommitLow) && facts.vm() != vmUp:
+		commit, known := uint64(0), false
+		if m := startCommitNumber.FindStringSubmatch(output); m != nil {
+			if gib, err := strconv.ParseFloat(m[1], 64); err == nil {
+				commit, known = uint64(gib*(1<<30)), true
+			}
+		}
+		return commitFailure(action, cause, startupMemoryFloorGiB, commit, known, usererror.ToolStart, usererror.ToolDiagnostics)
 	// Windows itself had no memory left, for a step of the start or for the
 	// start's own program (then only cause says it).
 	case op == "up" && windowsOutOfMemory.MatchString(fmt.Sprintf("%s\n%v", output, cause)) && facts.vm() != vmUp:
@@ -237,9 +249,23 @@ func memoryFailure(action string, cause error, needGiB int, free uint64) *userer
 	return usererror.Fail(action, reason, "关闭其他程序，或在计算资源中调小内存", cause, usererror.ToolResources, usererror.ToolStart)
 }
 
-// notReservedNumbers are what the start needed and found free, in GiB
-// (cage.ResourceAllocation.StartLimits).
-var notReservedNumbers = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryNotReserved) + `（需要 (\d+) GiB，可用 ([\d.]+) GiB）`)
+// commitFailure: Windows had too little commit headroom, which QEMU takes
+// for the whole memory at start, whatever is free (#1395).
+func commitFailure(action string, cause error, needGiB int, commit uint64, known bool, tools ...string) *usererror.Failure {
+	reason := "原因是 Windows 系统提交余量不足"
+	if known && needGiB > 0 && commit < uint64(needGiB)<<30 {
+		reason = fmt.Sprintf("原因是 Windows 系统提交余量不足（需要 %d GiB，剩余 %.1f GiB）", needGiB, math.Floor(float64(commit)/(1<<30)*10)/10)
+	}
+	return usererror.Fail(action, reason, "关闭其他程序，或把 Windows 分页文件设为系统管理的大小", cause, tools...)
+}
+
+// startCommitNumber is the commit headroom the start's check found, in GiB
+// (cage.HostMemory.Describe).
+var startCommitNumber = regexp.MustCompile(regexp.QuoteMeta(cage.WindowsCommitLow) + `（[^）]*系统提交余量 ([\d.]+) GiB）`)
+
+// notReservedNumbers are what the start needed and found free, or found of
+// the commit headroom, in GiB (cage.ResourceAllocation.StartLimits).
+var notReservedNumbers = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryNotReserved) + `（需要 (\d+) GiB，(可用|系统提交余量) ([\d.]+) GiB）`)
 
 // memoryNotReserved: 启动时分配全部内存 is on and the computer cannot give it
 // all (user, 2026-12-01). The numbers come from the start's own message: free
@@ -247,7 +273,11 @@ var notReservedNumbers = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryN
 func memoryNotReserved(action string, cause error, output string) *usererror.Failure {
 	reason := "原因是无法为启动环境预留足够的内存"
 	if m := notReservedNumbers.FindStringSubmatch(output); m != nil {
-		reason = fmt.Sprintf("原因是无法为启动环境预留足够的内存（需要 %s GiB，可用 %s GiB）", m[1], m[2])
+		if m[2] == "可用" {
+			reason = fmt.Sprintf("原因是无法为启动环境预留足够的内存（需要 %s GiB，可用 %s GiB）", m[1], m[3])
+		} else {
+			reason = fmt.Sprintf("原因是无法为启动环境预留足够的内存（需要 %s GiB，系统提交余量 %s GiB）", m[1], m[3])
+		}
 	}
 	return usererror.Fail(action, reason, "关闭「启动时分配全部内存」，或关闭其他程序减少内存占用", cause, usererror.ToolResources, usererror.ToolStart)
 }
@@ -278,12 +308,24 @@ func deniedFailure(action string, cause error, output, dir string) *usererror.Fa
 // codes STATUS_NO_MEMORY and STATUS_COMMITMENT_LIMIT.
 var windowsOutOfMemory = regexp.MustCompile(`(?i)the paging file is too small for this operation|not enough memory resources are available to|页面文件太小，无法完成操作|内存资源不足，无法|VirtualAlloc of \d+ bytes failed with errno=(?:8|1455)\b|exit status 0xc0000(?:017|12d)\b`)
 
-// reportedMemoryFailure: QEMU or Windows could not get the memory.
+// reportedMemoryFailure: QEMU or Windows could not get the memory. On
+// Windows, QEMU commits the whole memory at start: what ran out may be the
+// commit headroom, with memory free (#1395). QEMU's own commit is gone by
+// now, so a headroom that reads as enough does not clear it.
 func reportedMemoryFailure(action string, cause error, facts failureFacts) *usererror.Failure {
 	if facts.preallocate {
 		return memoryNotReserved(action, cause, "")
 	}
-	return memoryFailure(action, cause, facts.memoryGiB, hostFreeMemory())
+	free := hostFreeMemory()
+	if hostGOOS != "windows" || memoryShort(facts.memoryGiB, free) {
+		return memoryFailure(action, cause, facts.memoryGiB, free)
+	}
+	commit, known := hostCommit()
+	diagnostics.Log("warn", "vm-memory", fmt.Sprintf("after guest memory failure: memory_gib=%d physical_available=%d commit_available=%d commit_known=%t", facts.memoryGiB, free, commit, known))
+	if known && facts.memoryGiB > 0 && commit < uint64(facts.memoryGiB)<<30 {
+		return commitFailure(action, cause, facts.memoryGiB, commit, known, usererror.ToolResources, usererror.ToolStart)
+	}
+	return usererror.Fail(action, "原因是电脑可用内存或 Windows 系统提交余量不足", "关闭其他程序，或在计算资源中调小内存", cause, usererror.ToolResources, usererror.ToolStart)
 }
 
 var qemuProgram = regexp.MustCompile(`qemu-(?:system-[a-z0-9_]+|img)(?:\.exe)?`)
@@ -493,7 +535,7 @@ func (s *Server) failureFacts() failureFacts {
 	if a, err := cage.LoadResourceAllocation(s.configPath); err == nil {
 		// The budget the start asked for: automatic memory follows what the
 		// computer had free (#1115).
-		if memoryGiB, _, err := a.Limits(host.WindowsAvailableMemory()); err == nil {
+		if memoryGiB, _, err := a.Limits(cage.SampleHostMemory()); err == nil {
 			facts.memoryGiB = memoryGiB
 		}
 		facts.preallocate = a.Preallocate && cage.PreallocationSupported()

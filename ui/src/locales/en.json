@@ -7068,5 +7068,16 @@
   "未读到网卡绑定转发端口的直连结果": "No direct-connection result was read for the network adapter binding relay port",
   "环境绕过环境外网络层直接连通了网卡绑定转发端口": "The environment reached the network adapter binding relay port directly, bypassing the network layer outside the environment",
   "；网卡绑定转发端口的直连探针未连通": "; the direct probe to the network adapter binding relay port did not connect",
-  "网卡绑定转发没有在运行": "The network adapter binding relay is not running"
+  "网卡绑定转发没有在运行": "The network adapter binding relay is not running",
+  "Windows 系统提交余量不足 3 GiB": "Windows has less than 3 GiB of commit headroom",
+  "可用物理内存 {0}，系统提交余量 {1}": "available physical memory {0}, commit headroom {1}",
+  "Windows 可用物理内存不足 3 GiB（{0}）": "Windows has less than 3 GiB of free physical memory ({0})",
+  "Windows 系统提交余量不足 3 GiB（{0}）": "Windows has less than 3 GiB of commit headroom ({0})",
+  "Note: 内存上限 {0} GiB 高于当前可分配的约 {1} GiB（{2}）；仍按设置启动，失败时请释放内存或调低上限。\n": "Note: the memory limit of {0} GiB is above the about {1} GiB that can be allocated now ({2}); starting as set. If the start fails, free memory or lower the limit.\n",
+  "无法为启动环境预留足够的内存（需要 {0} GiB，系统提交余量 {1} GiB）": "Not enough memory could be reserved for the environment ({0} GiB needed, {1} GiB commit headroom)",
+  "原因是无法为启动环境预留足够的内存（需要 {0} GiB，系统提交余量 {1} GiB）": "not enough memory could be reserved for the environment ({0} GiB needed, {1} GiB commit headroom)",
+  "原因是 Windows 系统提交余量不足": "Windows is low on commit headroom",
+  "原因是 Windows 系统提交余量不足（需要 {0} GiB，剩余 {1} GiB）": "Windows is low on commit headroom ({0} GiB needed, {1} GiB left)",
+  "原因是电脑可用内存或 Windows 系统提交余量不足": "the computer is low on available memory or Windows commit headroom",
+  "关闭其他程序，或把 Windows 分页文件设为系统管理的大小": "Close other apps, or set the Windows paging file to system managed size"
 }

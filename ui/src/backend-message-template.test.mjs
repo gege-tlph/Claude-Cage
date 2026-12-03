@@ -135,3 +135,17 @@ test("a three-part failure joined into text is translated part by part", () => {
     setMessages({});
   }
 });
+
+// 21a6832a (#1395): the start's memory check, also shown on the resources page.
+test("a start's memory check names both Windows figures in English", () => {
+  setMessages(english);
+  try {
+    assert.equal(localizeBackendMessage("Windows 系统提交余量不足 3 GiB（可用物理内存 17.8 GiB，系统提交余量 2.0 GiB）", translate),
+      "Windows has less than 3 GiB of commit headroom (available physical memory 17.8 GiB, commit headroom 2.0 GiB)");
+    assert.equal(localizeBackendMessage("Windows 可用物理内存不足 3 GiB（可用物理内存 2.9 GiB，系统提交余量 20.0 GiB）", translate),
+      "Windows has less than 3 GiB of free physical memory (available physical memory 2.9 GiB, commit headroom 20.0 GiB)");
+    assert.equal(localizeBackendMessage("启动环境失败，原因是 Windows 系统提交余量不足（需要 3 GiB，剩余 2.0 GiB）。解决建议：关闭其他程序，或把 Windows 分页文件设为系统管理的大小。", translate).match(/\p{Script=Han}/u), null);
+  } finally {
+    setMessages({});
+  }
+});

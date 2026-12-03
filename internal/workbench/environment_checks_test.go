@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,10 +22,13 @@ import (
 // each test then breaks one thing.
 func healthyHost(t *testing.T) {
 	t.Helper()
-	free, mem, hv, vol := hostFreeGiB, hostFreeMemory, hostHypervisorReady, hostVolume
-	t.Cleanup(func() { hostFreeGiB, hostFreeMemory, hostHypervisorReady, hostVolume = free, mem, hv, vol })
+	free, mem, commit, hv, vol := hostFreeGiB, hostFreeMemory, hostCommit, hostHypervisorReady, hostVolume
+	t.Cleanup(func() {
+		hostFreeGiB, hostFreeMemory, hostCommit, hostHypervisorReady, hostVolume = free, mem, commit, hv, vol
+	})
 	hostFreeGiB = func(string) (int, bool) { return 100, true }
 	hostFreeMemory = func() uint64 { return 32 << 30 }
+	hostCommit = func() (uint64, bool) { return 64 << 30, true }
 	hostHypervisorReady = func() error { return nil }
 	hostVolume = func(string) string { return "" }
 }
@@ -159,14 +163,66 @@ func TestLowMemoryLeavesOutNumbersThatReadAsEnough(t *testing.T) {
 	}
 }
 
+// Automatic memory refused before QEMU for too little commit headroom
+// (#1395) names it with the figure the start saw, not one read now.
+func TestLowCommitBeforeQEMUSaysWhatIsNeeded(t *testing.T) {
+	healthyHost(t)
+	output := "Error: " + cage.WindowsCommitLow + "（" + cage.HostMemory{Physical: 18257 << 20, Commit: 2150 << 20, CommitKnown: true}.Describe() + "）\nexit status 1"
+	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{memoryGiB: 2})
+	if f == nil || f.Reason != "原因是 Windows 系统提交余量不足（需要 3 GiB，剩余 2.0 GiB）" || !reflect.DeepEqual(f.Tools, []string{"start", "diagnostics"}) {
+		t.Fatalf("%+v", f)
+	}
+	if f.Error() != "启动环境失败，原因是 Windows 系统提交余量不足（需要 3 GiB，剩余 2.0 GiB）。解决建议：关闭其他程序，或把 Windows 分页文件设为系统管理的大小。" {
+		t.Fatalf("%q", f.Error())
+	}
+	// Not while a virtual machine runs: that message is from an earlier try.
+	f = environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{memoryGiB: 2, activity: func() vmActivity { return vmUp }})
+	if f == nil || strings.Contains(f.Reason, "提交余量") {
+		t.Fatalf("with a virtual machine: %+v", f)
+	}
+}
+
+// QEMU on Windows commits the whole memory at start: when it could not, and
+// the commit headroom is still short, that is named; when neither reads as
+// short by now, both are (#1395). Off Windows only the memory is.
+func TestQEMUMemoryFailureNamesTheCommitHeadroom(t *testing.T) {
+	healthyHost(t)
+	goos := hostGOOS
+	t.Cleanup(func() { hostGOOS = goos })
+	output := "QEMU 启动失败：cannot set up guest memory 'pc.ram': Cannot allocate memory\nexit status 1"
+	for _, tc := range []struct {
+		goos         string
+		free, commit uint64
+		known        bool
+		reason       string
+	}{
+		{"windows", 32 << 30, 6 << 30, true, "原因是 Windows 系统提交余量不足（需要 8 GiB，剩余 6.0 GiB）"},
+		{"windows", 32 << 30, 12 << 30, true, "原因是电脑可用内存或 Windows 系统提交余量不足"},
+		{"windows", 32 << 30, 0, false, "原因是电脑可用内存或 Windows 系统提交余量不足"},
+		{"windows", 4 << 30, 2 << 30, true, "原因是电脑可用内存不足（需要 8 GiB，可用 4.0 GiB）"},
+		{"linux", 32 << 30, 6 << 30, true, "原因是电脑可用内存不足"},
+	} {
+		hostGOOS = tc.goos
+		hostFreeMemory = func() uint64 { return tc.free }
+		hostCommit = func() (uint64, bool) { return tc.commit, tc.known }
+		f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{memoryGiB: 8})
+		if f == nil || f.Reason != tc.reason || !reflect.DeepEqual(f.Tools, []string{"settings:resources", "start"}) {
+			t.Errorf("%s, %d free, %d/%v commit: %+v, want %q", tc.goos, tc.free>>30, tc.commit>>30, tc.known, f, tc.reason)
+		}
+	}
+}
+
 // A start, or an install step, blames memory exactly when its own check
 // refused it (cage.ResourceAllocation.StartLimits), by what that check says.
 // One it allowed and nothing explains does not, however little memory is free
 // after it: the check has passed, or there is none for memory set by hand and
 // filled as used.
 func TestMemoryIsBlamedOnlyWhenTheStartCheckRefused(t *testing.T) {
-	mem, cpus, available := host.MemGiB, host.CPUs, host.WindowsAvailableMemory
-	t.Cleanup(func() { host.MemGiB, host.CPUs, host.WindowsAvailableMemory = mem, cpus, available })
+	mem, cpus, available, commit := host.MemGiB, host.CPUs, host.WindowsAvailableMemory, host.WindowsCommitAvailable
+	t.Cleanup(func() {
+		host.MemGiB, host.CPUs, host.WindowsAvailableMemory, host.WindowsCommitAvailable = mem, cpus, available, commit
+	})
+	host.WindowsCommitAvailable = func() (uint64, bool) { return 0, false }
 	for _, tc := range []struct {
 		name       string
 		totalGiB   int
@@ -190,7 +246,7 @@ func TestMemoryIsBlamedOnlyWhenTheStartCheckRefused(t *testing.T) {
 			host.MemGiB, host.CPUs = func() int { return tc.totalGiB }, func() int { return 8 }
 			host.WindowsAvailableMemory = func() uint64 { return tc.before }
 			output := "guest service failed\nexit status 1"
-			_, _, err := tc.allocation.StartLimits()
+			_, _, err := tc.allocation.StartLimits(io.Discard)
 			if (err != nil) != (tc.refused != "") {
 				t.Fatalf("the start check says %v", err)
 			}
@@ -229,7 +285,11 @@ func TestMemoryIsBlamedOnlyWhenTheStartCheckRefused(t *testing.T) {
 func TestWindowsOutOfMemoryIsBlamed(t *testing.T) {
 	healthyHost(t)
 	cause := errors.New("exit status 1")
-	const low, reserve = "原因是电脑可用内存不足", "原因是无法为启动环境预留足够的内存"
+	low, reserve := "原因是电脑可用内存不足", "原因是无法为启动环境预留足够的内存"
+	if hostGOOS == "windows" {
+		// Neither reads as short by now (#1395).
+		low = "原因是电脑可用内存或 Windows 系统提交余量不足"
+	}
 	for _, report := range []string{
 		`fork/exec C:\Cage\resources\cage.exe: The paging file is too small for this operation to complete.`,
 		`fork/exec C:\Cage\resources\cage.exe: Not enough memory resources are available to process this command.`,
@@ -369,6 +429,7 @@ func TestMemoryNotReservedNamesTheSwitch(t *testing.T) {
 	tools := []string{"settings:resources", "start"}
 	for _, tc := range []struct{ name, output, reason string }{
 		{"before QEMU", "Error: " + cage.StartupMemoryNotReserved + "（需要 9 GiB，可用 8.9 GiB）", "原因是无法为启动环境预留足够的内存（需要 9 GiB，可用 8.9 GiB）"},
+		{"before QEMU, commit", "Error: " + cage.StartupMemoryNotReserved + "（需要 9 GiB，系统提交余量 8.5 GiB）", "原因是无法为启动环境预留足够的内存（需要 9 GiB，系统提交余量 8.5 GiB）"},
 		{"by QEMU", "QEMU 启动失败：cannot set up guest memory 'pc.ram': no space", "原因是无法为启动环境预留足够的内存"},
 	} {
 		f := environmentFailure("up", "启动环境", errors.New("exit status 1"), tc.output, failureFacts{memoryGiB: 8, preallocate: true})
