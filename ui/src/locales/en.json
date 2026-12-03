@@ -6903,7 +6903,9 @@
   "授权请求标识无效": "Invalid approval request ID",
   "授权选项无效": "Invalid approval choice",
   "此请求不支持始终允许": "This request can't be always allowed",
+  "没有找到这项授权": "Permission not found",
   "请在本机 Cage lite 窗口处理授权请求": "Handle approval requests in the Cage lite window on this computer",
+  "请在本机 Cage lite 窗口撤销授权": "Revoke permissions in the Cage lite window on this computer",
   "无": "None",
   "拒绝 · {0} 秒": "Deny · {0} s",
   "目录": "Folder",
@@ -6920,5 +6922,11 @@
   "运行选项": "Run options",
   "内容": "Content",
   "原文": "Old text",
-  "新文": "New text"
+  "新文": "New text",
+  "{0} 项始终允许": "{0} always allowed",
+  "没有始终允许的授权": "Nothing is always allowed",
+  "已失效": "No longer in effect",
+  "权限有变": "Permissions changed",
+  "远程主机调用": "Used by remote hosts",
+  "全部工具": "All tools"
 }

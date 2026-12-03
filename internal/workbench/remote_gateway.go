@@ -145,6 +145,11 @@ func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request) {
 		s.clientProjectShareRequest(w, r, path)
 		return
 	}
+	// Remote hosts' use of this computer's plugins is this computer's to list.
+	if path == "plugins/grants" {
+		s.clientPluginGrants(w, r)
+		return
+	}
 	if path == "plugins/sync" || path == "plugins/bridge" {
 		s.clientPluginsRequest(w, r, path)
 		return

@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+
+const grants = [
+  { key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] },
+  { key: "plugin:clock", kind: "plugin", name: "clock", permissions: ["network"] },
+  { key: "plugin:screen", kind: "plugin", name: "screen", permissions: ["screen"], state: "stale" },
+  { key: "remote-plugin:clock", kind: "remote-plugin", name: "clock", permissions: ["network"] },
+  { key: "project:/p/app", kind: "project", name: "/p/app", permissions: ["commands"], state: "legacy" },
+];
+
+test("the grants come from the host, or from an older host's plugin list", () => {
+  assert.strictEqual(grantList({ grants }), grants);
+  assert.deepEqual(grantList({ grants: [] }), []);
+  assert.deepEqual(grantList({ plugins: [
+    { name: "commands", built_in: true, always: true, always_projects: ["/p/old"], permissions: ["commands", "files"] },
+    { name: "clock", always: false, permissions: ["network"] },
+    { name: "notes", always: true },
+  ] }), [
+    { kind: "host-mode", name: "commands", permissions: ["commands", "files"] },
+    { kind: "project", name: "/p/old", permissions: [], state: "legacy" },
+    { kind: "plugin", name: "notes", permissions: [] },
+  ]);
+  assert.deepEqual(grantList(null), []);
+});
+
+test("a grant is taken back by its key, or the way an older host knows", () => {
+  assert.deepEqual(grantRevoke(grants[3]), { revoke_grant: "remote-plugin:clock" });
+  assert.deepEqual(grantRevoke({ kind: "project", name: "/p/old" }), { plugin: "commands", always: false, project: "/p/old" });
+  assert.deepEqual(grantRevoke({ kind: "plugin", name: "notes" }), { plugin: "notes", always: false });
+});
+
+test("a plugin page shows the same grants as the authorization page", () => {
+  const hostMode = pluginGrants(grants, { name: "commands", built_in: true });
+  assert.deepEqual(hostMode.own.map(grant => grant.key), ["plugin:commands", "project:/p/app"]);
+  assert.equal(hostMode.inForce, true);
+  const clock = pluginGrants(grants, { name: "clock" });
+  assert.deepEqual(clock.own.map(grant => grant.key), ["plugin:clock", "remote-plugin:clock"]);
+  assert.equal(clock.inForce, true);
+  assert.equal(pluginGrants(grants, { name: "screen" }).inForce, false);
+  assert.equal(pluginGrants(grants.slice(3), { name: "clock" }).inForce, false);
+  assert.equal(pluginGrants([], { name: "commands", built_in: true }).inForce, false);
+});
+
+test("a grant's scope is what the backend allows", () => {
+  assert.deepEqual(grantScope(grants[0]), { parts: ["这台电脑"], permissions: true });
+  assert.deepEqual(grantScope(grants[0], "远程主机"), { parts: ["远程主机"], permissions: true });
+  assert.deepEqual(grantScope(grants[1]), { parts: ["全部工具"], permissions: true });
+  assert.deepEqual(grantScope(grants[2]), { parts: ["已失效", "权限有变"], permissions: false });
+  assert.deepEqual(grantScope(grants[3]), { parts: ["远程主机调用", "全部工具"], permissions: true });
+  assert.deepEqual(grantScope(grants[4]), { parts: ["已失效"], permissions: false });
+  assert.deepEqual(grantScope({ kind: "plugin", name: "gone", state: "missing" }), { parts: ["已失效", "未安装"], permissions: false });
+});

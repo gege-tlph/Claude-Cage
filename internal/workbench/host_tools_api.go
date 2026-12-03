@@ -150,6 +150,9 @@ type hostToolsView struct {
 	// DismissedDefaults lists bundled default plugins the user uninstalled and
 	// can restore with one click.
 	DismissedDefaults []hostDefaultPluginView `json:"dismissed_defaults,omitempty"`
+	// Grants are every "always allow", for the authorization page and the
+	// plugin pages alike.
+	Grants []hostGrantView `json:"grants"`
 }
 
 type hostCatalogView struct {
@@ -218,6 +221,7 @@ func (s *Server) hostToolsView() hostToolsView {
 	entries, _ := os.ReadDir(view.Directory)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var installedNames []string
+	declared := map[string][]string{}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -240,6 +244,7 @@ func (s *Server) hostToolsView() hostToolsView {
 			Supported: manifest.Supported() && unavailable == "", Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name())}
 		if manifest.Name == entry.Name() {
 			installedNames = append(installedNames, manifest.Name)
+			declared[manifest.Name] = manifest.Permissions
 			plugin.Settings = pluginSettingsView(manifest, settings[manifest.Name])
 			plugin.NeedsSettings = len(pluginMissingSettings(manifest, settings[manifest.Name])) > 0
 		}
@@ -272,6 +277,7 @@ func (s *Server) hostToolsView() hostToolsView {
 	// the application would fall behind it and be installed in its place.
 	view.Catalog = []hostCatalogView{}
 	view.DismissedDefaults = s.bundledPlugins().dismissedViews(installedNames)
+	view.Grants = grants.views(declared, nil)
 	return view
 }
 
@@ -426,6 +432,9 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		// project from before host mode, which can only be taken back.
 		Always  *bool  `json:"always"`
 		Project string `json:"project"`
+		// RevokeGrant takes back one "always allow" by its key, from the
+		// authorization page.
+		RevokeGrant string `json:"revoke_grant"`
 		// Settings, with Plugin, are values to keep for the plugin, by
 		// setting id; null clears one. ConfirmGuestSecrets is the user's
 		// agreement that a plugin inside the environment gets its secrets.
@@ -465,6 +474,12 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.preferences.HostTools = next.HostTools
 		s.mu.Unlock()
+	}
+	if body.RevokeGrant != "" {
+		if err := s.revokeHostGrant(body.RevokeGrant); err != nil {
+			requestError(w, err)
+			return
+		}
 	}
 	if body.Plugin != "" && body.Always != nil {
 		if err := s.setHostPluginAlways(body.Plugin, body.Project, *body.Always); err != nil {
