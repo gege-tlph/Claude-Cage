@@ -4,7 +4,10 @@ import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
 // The account browser (upstream 3fef1ebc, 67548fdf) in our UI: 添加账号 →
 // 账号浏览器 (version A), its pane with 打开 ▾ floating under its button
 // (version B), its card, and a route change while it runs, which names the
-// closing windows (version B; user, 2026-12-03). A stand-in for the backend;
+// closing windows (version B; user, 2026-12-03). Also (cage-7d, 2026-12-03):
+// an ordinary account whose Desktop runs is asked the same way; 浏览器运行中
+// only while a window of the browser is open; an account in the list asks
+// before it becomes a browser account, a draft does not. A stand-in for the backend;
 // nothing here reaches a running Cage. With CAGE_SHOTS set to a folder, each
 // state is saved there as an image.
 const shots = process.env.CAGE_SHOTS || "";
@@ -22,14 +25,31 @@ const draft = {
 };
 let created = false;
 let running = false;
+// A window of the account browser is open (browser_running), apart from
+// Desktop in the same unit.
+let browserWindow = true;
+// The Desktop of 「#01 工作」, an account without a browser.
+let workRunning = false;
+let workBrowser = false;
 let routeApplied = false;
 const created_with = [];
 const actions = [];
 const changes = [];
 const instance = () => ({
   id, account_id: id, number: draft.number, label: "", proxy_node_id: draft.proxy_node_id, proxy_via_id: draft.proxy_via_id,
-  browser_profile: true, browser_only: true, running, generation: 1, dedicated: true,
+  browser_profile: true, browser_only: true, running, browser_running: running && browserWindow, generation: 1, dedicated: true,
 });
+const workInstance = () => ({
+  id: workID, account_id: workID, number: 1, label: "工作", proxy_node_id: work.proxy_node_id || "", proxy_via_id: "",
+  browser_profile: workBrowser, browser_only: workBrowser, running: workRunning, browser_running: workBrowser && workRunning, generation: 1, dedicated: true,
+});
+const until = async (ready) => {
+  for (let i = 0; i < 100 && !ready(); i++) await new Promise((done) => setTimeout(done, 50));
+  assert.ok(ready(), "timed out");
+};
+const refreshCatalog = () => {
+  state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
+};
 const asks = (route, recovery) => route.fulfill({
   status: 409, contentType: "text/plain; charset=utf-8", headers: { "X-Cage-Recovery": recovery }, body: "需要确认",
 });
@@ -50,10 +70,17 @@ await page.route("**/api/claude-accounts*", (route) => {
   const body = route.request().postDataJSON();
   if (body?.action === "update") {
     changes.push(body);
-    // The windows close first, once the user agreed (accountRouteRecovery).
-    if (running && !body.confirm_close) return asks(route, "account-route-confirm-close");
-    running = false;
-    draft.proxy_node_id = body.proxy_node_id;
+    // The windows close first, once the user agreed (accountRouteRecovery);
+    // "-desktop": an account without a browser, whose Desktop alone closes.
+    if (body.id === workID) {
+      if (workRunning && !body.confirm_close) return asks(route, "account-route-confirm-close-desktop");
+      workRunning = false;
+      work.proxy_node_id = body.proxy_node_id;
+    } else {
+      if (running && !body.confirm_close) return asks(route, "account-route-confirm-close");
+      running = false;
+      draft.proxy_node_id = body.proxy_node_id;
+    }
   }
   return route.fulfill({ json: {
     accounts: created ? [work, draft] : [work],
@@ -63,6 +90,11 @@ await page.route("**/api/claude-accounts*", (route) => {
 await page.route("**/api/claude-account-browsers", (route) => {
   const body = route.request().postDataJSON();
   created_with.push(body);
+  if (body.account_id === workID) {
+    workBrowser = work.browser_profile = true;
+    Object.assign(work, { desktop_instance_id: workID });
+    return route.fulfill({ json: workInstance() });
+  }
   if (!routeApplied && !body.confirm_apply) return asks(route, "account-route-confirm");
   routeApplied = true;
   created = true;
@@ -71,12 +103,17 @@ await page.route("**/api/claude-account-browsers", (route) => {
   return route.fulfill({ json: { ...instance(), apply_job: "route-job" } });
 });
 await page.route("**/api/desktop-instances", (route) => route.fulfill({ json: {
-  supported: true, instances: created ? [instance()] : [], accounts: [], redirects: {},
+  supported: true, instances: [...(created ? [instance()] : []), ...(workBrowser || workRunning ? [workInstance()] : [])], accounts: [], redirects: {},
 } }));
-await page.route("**/api/desktop-instances/" + id + "/*", (route) => {
-  const action = new URL(route.request().url()).pathname.split("/").at(-1);
+await page.route("**/api/desktop-instances/*/*", (route) => {
+  const [target, action] = new URL(route.request().url()).pathname.split("/").slice(-2);
   if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
   if (route.request().method() !== "POST") return route.fallback();
+  if (target === workID) {
+    actions.push("work:" + action);
+    workRunning = action !== "stop";
+    return route.fulfill({ json: { id: action, running: false } });
+  }
   actions.push(action);
   running = action !== "stop";
   return route.fulfill({ json: { id: action, running: false } });
@@ -167,6 +204,15 @@ try {
   await card.getByRole("button", { name: "账号浏览器", exact: true }).waitFor();
   await shot("card");
 
+  // Desktop alone in the unit, no window of the browser: no 浏览器运行中.
+  browserWindow = false;
+  refreshCatalog();
+  await card.getByText("浏览器运行中", { exact: true }).waitFor({ state: "detached" });
+  await shot("card-desktop-only");
+  browserWindow = true;
+  refreshCatalog();
+  await card.getByText("浏览器运行中", { exact: true }).waitFor();
+
   // Another exit while it runs: one question names the closing windows; the
   // reply agrees to that only.
   await card.getByRole("button", { name: /设置|配置/ }).first().click();
@@ -182,6 +228,26 @@ try {
     { proxy_node_id: "vps2", confirm_apply: undefined, confirm_close: true },
   ]);
 
+  // An ordinary account whose Desktop runs: the same question names its
+  // Desktop only; once agreed, it closes and the route changes.
+  workRunning = true;
+  refreshCatalog();
+  const workCard = page.getByRole("article", { name: "#01 工作", exact: true });
+  assert.equal(await workCard.getByText("浏览器运行中", { exact: true }).count(), 0);
+  await workCard.getByRole("button", { name: /设置|配置/ }).first().click();
+  await chooseInline(workCard.getByRole("combobox", { name: /的代理节点$/ }), "vps2");
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /该账号的 Desktop 会关闭。/);
+  assert.doesNotMatch(await dialog.textContent(), /浏览器|代理核心会重启|请先关闭/);
+  await shot("exit-confirm-desktop");
+  await dialog.getByRole("button", { name: "应用", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(changes.slice(2).map(({ id: who, proxy_node_id, confirm_close }) => ({ who, proxy_node_id, confirm_close })), [
+    { who: workID, proxy_node_id: "vps2", confirm_close: undefined },
+    { who: workID, proxy_node_id: "vps2", confirm_close: true },
+  ]);
+  await workCard.getByRole("button", { name: /设置|配置/ }).first().click();
+
   // A Desktop signed in as another card's identity: a red pill, and the
   // failure on its own line.
   Object.assign(draft, { desktop_status: "identity_conflict", desktop_conflict: workID });
@@ -192,6 +258,31 @@ try {
   assert.equal(await card.getByRole("alert").textContent(),
     "绑定 Desktop 登录失败，原因是登录身份已属于「#01 工作」。解决建议：在账号浏览器中登录另一个账号后重新授权。");
   await shot("card-conflict");
+
+  // 账号浏览器 on a draft opens it at once.
+  const opened = actions.length;
+  await card.getByRole("button", { name: "账号浏览器", exact: true }).click();
+  await until(() => actions.length > opened);
+  await pane.waitFor();
+  assert.equal(await page.getByRole("dialog").filter({ hasText: "改成浏览器账号？" }).count(), 0);
+  assert.deepEqual(actions.slice(opened), ["browser"]);
+
+  // On an account in the list it asks first; 取消 leaves it as it was.
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
+  const browserDialog = page.getByRole("dialog").filter({ hasText: "改成浏览器账号？" });
+  const asked = created_with.length;
+  await workCard.getByRole("button", { name: "账号浏览器", exact: true }).click();
+  await browserDialog.waitFor();
+  assert.match(await browserDialog.textContent(), /以后 Code 授权用该账号的浏览器。/);
+  await shot("to-browser-account");
+  await browserDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await browserDialog.waitFor({ state: "hidden" });
+  assert.equal(created_with.length, asked);
+  await workCard.getByRole("button", { name: "账号浏览器", exact: true }).click();
+  await browserDialog.getByRole("button", { name: "改成浏览器账号", exact: true }).click();
+  await page.locator("#desktop-pane-" + workID).waitFor();
+  await until(() => actions.at(-1) === "work:browser");
+  assert.deepEqual(created_with.slice(asked), [{ account_id: workID }]);
   assert.deepEqual(errors, []);
   console.log("account browser smoke passed");
 } finally {

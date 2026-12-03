@@ -22,6 +22,8 @@ type desktopObservation struct {
 	Running     bool                 `json:"running"`
 	Identity    *claudeGuestSnapshot `json:"identity"`
 	BrowserOnly bool                 `json:"browser_only,omitempty"`
+	// BrowserRunning: a window of the account's own browser is open.
+	BrowserRunning bool `json:"browser_running,omitempty"`
 }
 
 func validDesktopInstance(id string) bool { return id == "default" || validClaudeID(id) }
@@ -667,6 +669,7 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		e.Running = observed[id].Running
 		e.Generation = observed[id].Generation
 		e.BrowserOnly = observed[id].BrowserOnly
+		e.BrowserRunning = observed[id].BrowserRunning
 		instances = append(instances, e)
 	}
 	if list.hasDefaultDesktop() {

@@ -28,8 +28,9 @@ def refresh():
     folders = [p for p in root.iterdir() if name.fullmatch(p.name) and p.is_dir()]
     for folder in folders:
         if folder not in watched.values():
-            # Identity file creation and modification; runtime directory removal.
-            watch(folder, 0x100 | 0x80 | 0x400)
+            # Identity file creation and modification, the account browser's
+            # window marker coming and going; runtime directory removal.
+            watch(folder, 0x100 | 0x200 | 0x80 | 0x400)
     return bool(folders)
 
 
@@ -48,7 +49,7 @@ while refresh():
                 watched.pop(wd, None)
             changed |= (wd < 0 or
                         (watched.get(wd) == root and bool(name.fullmatch(item))) or
-                        (watched.get(wd) != root and (not item or item == "account.json")))
+                        (watched.get(wd) != root and (not item or item in ("account.json", "browser-window"))))
         if changed:
             break
 

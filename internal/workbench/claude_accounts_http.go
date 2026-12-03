@@ -114,15 +114,16 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 			defer s.op.Unlock()
 		}
 		var restart bool
-		var closing *claudeAccount
+		var closing *accountWindows
 		restart, closing, err = s.updateClaudeAccounts(r.Context(), input)
 		if closing != nil {
-			// The user agreed: the account's browser and Desktop close
-			// first, then its route changes (user, 2026-12-03).
+			// The user agreed: the account's Desktops, and its browser,
+			// close first, then its route changes (user, 2026-12-03).
 			if err = s.closeAccountWindows(s.operationContext(), *closing); err == nil {
-				restart, closing, err = s.updateClaudeAccounts(r.Context(), input)
-				if closing != nil {
-					err = errAccountWindowsClose
+				var still *accountWindows
+				restart, still, err = s.updateClaudeAccounts(r.Context(), input)
+				if still != nil {
+					err = accountWindowsCloseError(still.account)
 				}
 			}
 		}
@@ -149,9 +150,10 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 
 // updateClaudeAccounts changes an account or the scheduling and saves them.
 // restart: the core must restart for the account's new route. closing: the
-// account whose browser and Desktop must close first, with the user's consent;
-// nothing changed then. The caller holds the operation lock for a route.
-func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountInput) (restart bool, closing *claudeAccount, err error) {
+// account's Desktops, and its browser, that must close first, with the user's
+// consent; nothing changed then. The caller holds the operation lock for a
+// route.
+func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountInput) (restart bool, closing *accountWindows, err error) {
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
@@ -207,7 +209,7 @@ func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountIn
 			restart, err = s.setAccountNode(&list, input)
 			if errors.Is(err, errAccountWindowsOpen) {
 				a := *list.find(input.ID)
-				return false, &a, nil
+				return false, &accountWindows{account: a, desktops: accountDesktopUnits(&list, a)}, nil
 			}
 		}
 	}

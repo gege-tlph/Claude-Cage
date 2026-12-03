@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 // 添加账号 → 账号浏览器 (upstream 3fef1ebc): an account without a sign-in,
@@ -104,48 +106,79 @@ func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
 	}
 }
 
-// Changing the route of an account whose browser runs (user, 2026-12-03,
-// version B): one 「应用账号线路？」 names the closing windows, and the restart
-// when there is one; after the user agrees they close, then the route changes.
-func TestAccountRouteClosesTheAccountBrowserFirst(t *testing.T) {
+// One 「应用账号线路？」 names the closing windows, and the restart when there
+// is one. An account whose Desktop runs, with or without its own browser,
+// changes its route only after the user agreed to close it (user, 2026-12-03,
+// version B; cage-7d, 2026-12-03: also for an account without a browser, and
+// for the restored default Desktop signed in as the account). Every Desktop
+// that runs as the account closes; one that does not keeps the route as it
+// was.
+func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
+	own := "desktop-" + routeAccountA + ".service"
 	for _, tc := range []struct {
 		name     string
 		core     bool
+		browser  bool
+		instance string // DesktopInstanceID
+		restored bool   // signed in to the restored default Desktop
+		units    []string
+		stops    string
 		recovery string
+		failure  error
 	}{
-		{"restart", true, accountRouteConfirmRestartClose},
-		{"no core", false, accountRouteConfirmClose},
+		{"browser restart", true, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartClose, errAccountBrowserClose},
+		{"browser no core", false, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmClose, errAccountBrowserClose},
+		{"desktop restart", true, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose},
+		{"desktop no core", false, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose},
+		{"earlier desktop", false, false, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose},
+		{"default desktop", true, false, "default", false, []string{"desktop-session.service"}, "stop:default", accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose},
+		{"restored default", false, false, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop, errAccountDesktopClose},
+		{"restored default browser", true, true, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose, errAccountBrowserClose},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			running := tc.core
 			s, ids := routeApplyServer(t, &running)
-			if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
-				{ID: routeAccountA, Source: "managed", Email: "a@example.test", Status: "ready", Enabled: true, BrowserProfile: true, DesktopInstanceID: routeAccountA},
-			}}); err != nil {
+			list := claudeAccountList{Accounts: []claudeAccount{
+				{ID: routeAccountA, Source: "managed", Email: "a@example.test", Status: "ready", Enabled: true, BrowserProfile: tc.browser, DesktopInstanceID: tc.instance},
+			}}
+			if tc.restored {
+				list.RestoredDefault = &restoredDefaultDesktop{AccountID: routeAccountA}
+			}
+			if err := s.saveClaudeAccounts(list); err != nil {
 				t.Fatal(err)
 			}
-			state := "active"
+			unitOf := map[string]string{routeAccountA: own, "default": "desktop-session.service"}
+			states := map[string]string{}
+			for _, unit := range tc.units {
+				states[unit] = "active"
+			}
 			s.desktopUnitState = func(unit string) (string, error) {
-				if unit != "desktop-"+routeAccountA+".service" {
+				state, ok := states[unit]
+				if !ok {
 					t.Errorf("unit %s", unit)
+					return "inactive", nil
 				}
 				return state, nil
 			}
 			var calls []string
-			stop := func(context.Context) error { state = "inactive"; return nil }
+			stop := func(context.Context, string) error { return nil }
 			s.desktopAction = func(ctx context.Context, id string, _ claudeAccount, action string) error {
 				calls = append(calls, action+":"+id)
 				if exit := accountExit(t, s); exit != [2]string{} {
 					t.Errorf("route changed before the windows closed: %v", exit)
 				}
-				return stop(ctx)
+				return stop(ctx, unitOf[id])
 			}
+			closes := func(_ context.Context, unit string) error { states[unit] = "inactive"; return nil }
 			change := map[string]any{"action": "update", "id": routeAccountA, "proxy_node_id": ids["qa"], "proxy_via_id": ids["hk"]}
 			asks := func(want string) {
 				t.Helper()
 				w := changeAccounts(s, change)
 				if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != want {
 					t.Fatal(w.Code, w.Header(), w.Body.String())
+				}
+				if strings.Contains(w.Body.String(), "请先关闭该账号的 Desktop") {
+					t.Fatal("old refusal")
 				}
 				if got := accountExit(t, s); got != [2]string{} || len(calls) != 0 || s.jobs.snapshot().ID != "" {
 					t.Fatalf("changed before the user agreed: %v %v", got, calls)
@@ -164,23 +197,51 @@ func TestAccountRouteClosesTheAccountBrowserFirst(t *testing.T) {
 			}
 
 			// Windows that do not close keep the route as it was.
-			stop = func(context.Context) error { return errors.New("ssh") }
-			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountWindowsClose.Error()) {
+			stop = func(context.Context, string) error { return errors.New("ssh") }
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
 				t.Fatal(w.Code, w.Body.String())
 			}
-			stop = func(context.Context) error { return nil } // stays active
-			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountWindowsClose.Error()) {
+			if strings.Join(calls, ",") != tc.stops {
+				t.Fatalf("not every Desktop was asked to close: %v", calls)
+			}
+			stop = func(context.Context, string) error { return nil } // stays active
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
 				t.Fatal(w.Code, w.Body.String())
+			}
+			if len(tc.units) > 1 {
+				// One of the two closes, the other does not.
+				for _, last := range []bool{false, true} {
+					for unit := range states {
+						states[unit] = "active"
+					}
+					stop = func(ctx context.Context, unit string) error {
+						if (unit == tc.units[len(tc.units)-1]) == last {
+							return errors.New("ssh")
+						}
+						return closes(ctx, unit)
+					}
+					if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.failure.Error()) {
+						t.Fatal(w.Code, w.Body.String())
+					}
+				}
+				for unit := range states {
+					states[unit] = "active"
+				}
 			}
 			if got := accountExit(t, s); got != [2]string{} || s.jobs.snapshot().ID != "" {
 				t.Fatalf("changed with its windows open: %v", got)
 			}
 
 			calls = nil
-			stop = func(context.Context) error { state = "inactive"; return nil }
+			stop = closes
 			job := applyJobOf(t, changeAccounts(s, change))
-			if strings.Join(calls, ",") != "stop:"+routeAccountA {
+			if strings.Join(calls, ",") != tc.stops {
 				t.Fatalf("calls %v", calls)
+			}
+			for unit, state := range states {
+				if state != "inactive" {
+					t.Fatalf("%s still %s", unit, state)
+				}
 			}
 			if got := accountExit(t, s); got != [2]string{ids["qa"], ids["hk"]} {
 				t.Fatalf("not saved: %v", got)
@@ -222,20 +283,6 @@ func TestAccountBrowserDraftIsNamedWhenItSignsIn(t *testing.T) {
 
 // An account without its own browser keeps the earlier rule: its Desktop is
 // closed by hand first.
-func TestAccountRouteRefusesAnOpenDesktop(t *testing.T) {
-	running := false
-	s, ids := routeApplyServer(t, &running)
-	s.desktopUnitState = func(string) (string, error) { return "active", nil }
-	s.desktopAction = func(context.Context, string, claudeAccount, string) error {
-		t.Fatal("closed a Desktop without its own browser")
-		return nil
-	}
-	w := changeAccounts(s, map[string]any{"action": "update", "id": routeAccountA, "proxy_node_id": ids["qa"], "proxy_via_id": ids["hk"], "confirm_apply": true, "confirm_close": true})
-	if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != "" || !strings.Contains(w.Body.String(), "请先关闭该账号的 Desktop") {
-		t.Fatal(w.Code, w.Header(), w.Body.String())
-	}
-}
-
 func TestAccountBrowserBindingPreservesExitAndProfile(t *testing.T) {
 	s := testServer(t)
 	id, node, otherID := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24)
@@ -290,5 +337,26 @@ func TestAccountBrowserBindingPreservesExitAndProfile(t *testing.T) {
 	if got == nil || got.Email != snapshot.Email || got.CodeUnlinked || !got.BrowserProfile ||
 		got.ProxyNodeID != node || got.DesktopInstanceID != id || got.Label != browser.Label {
 		t.Fatal("binding changed the saved Chromium directory, name or exit")
+	}
+}
+
+// 浏览器运行中 on a card: only a window of the account's own browser, not its
+// Desktop alone (cage-7d, 2026-12-03). The inspection script reports the
+// marker desktop-auth-browser.py keeps while a window of it is open.
+func TestAccountBrowserWindowIsReportedApartFromDesktop(t *testing.T) {
+	for _, script := range []string{desktopInspection, cage.AccountBrowserSupportScript()} {
+		if !strings.Contains(script, `"browser-window"`) {
+			t.Fatal("the browser window marker is not shared by the browser and the inspection")
+		}
+	}
+	if !strings.Contains(desktopWatch, `"browser-window"`) {
+		t.Fatal("the watcher does not wake the catalog when the browser window opens or closes")
+	}
+	var seen map[string]desktopObservation
+	if err := json.Unmarshal([]byte(`{"a":{"running":true,"browser_running":true},"b":{"running":true}}`), &seen); err != nil {
+		t.Fatal(err)
+	}
+	if !seen["a"].BrowserRunning || seen["b"].BrowserRunning {
+		t.Fatalf("%+v", seen)
 	}
 }

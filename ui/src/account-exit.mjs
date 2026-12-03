@@ -32,13 +32,16 @@ export function viaForExit(sources, exit, via) {
 
 // The backend changed nothing and asks for the user's consent first
 // (accountRouteRecovery in account_network.go): to the restart of the core,
-// to the closing of the account's browser and Desktop (user, 2026-12-03), or
-// both. routeConsent is what the reply sends once the user agreed.
+// to the closing of the account's Desktop, and its browser when it has one
+// (user and cage-7d, 2026-12-03; "-desktop": no browser), or both.
+// routeConsent is what the reply sends once the user agreed.
 export function routeConsent(recovery) {
   switch (recovery) {
     case "account-route-confirm": return { confirm_apply: true };
-    case "account-route-confirm-close": return { confirm_close: true };
-    case "account-route-confirm-restart-close": return { confirm_apply: true, confirm_close: true };
+    case "account-route-confirm-close":
+    case "account-route-confirm-close-desktop": return { confirm_close: true };
+    case "account-route-confirm-restart-close":
+    case "account-route-confirm-restart-close-desktop": return { confirm_apply: true, confirm_close: true };
     default: return null;
   }
 }

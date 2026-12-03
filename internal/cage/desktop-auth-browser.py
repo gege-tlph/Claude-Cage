@@ -237,6 +237,22 @@ def serve_account_browser(browser_only):
     def stop(_signum, _frame):
         raise SystemExit(0)
 
+    # The marker says a window of this browser is open, apart from Desktop in
+    # the same unit. The controller reads it for the account card; the
+    # environment's watcher wakes it on each change.
+    window = runtime / "browser-window"
+    shown = False
+
+    def show_window_state():
+        nonlocal shown
+        alive = any(child.poll() is None for child in children)
+        if alive != shown:
+            if alive:
+                window.touch()
+            else:
+                window.unlink(missing_ok=True)
+            shown = alive
+
     path = runtime / "account-browser.sock"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind(str(path))
@@ -248,6 +264,7 @@ def serve_account_browser(browser_only):
             if browser_only:
                 open_address("")
             while not browser_only or any(child.poll() is None for child in children):
+                show_window_state()
                 try:
                     connection, _ = server.accept()
                 except TimeoutError:
@@ -264,6 +281,7 @@ def serve_account_browser(browser_only):
         finally:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             path.unlink(missing_ok=True)
+            window.unlink(missing_ok=True)
             running = [child for child in children if child.poll() is None]
             if running:
                 try:

@@ -278,15 +278,26 @@ function accountCaption(profile, masked) {
 }
 
 // Asked before the core restarts for an account's route, or before the
-// account's browser and Desktop close for it (user, 2026-12-03); recovery is
-// the backend's question (routeConsent in account-exit.mjs).
+// account's Desktop, and its browser, close for it (user and cage-7d,
+// 2026-12-03); recovery is the backend's question (routeConsent in
+// account-exit.mjs).
 export const accountRouteDialog = (recovery = "account-route-confirm") => ({
   title: translate("应用账号线路？"),
   body: translate({
     "account-route-confirm-close": "该账号的浏览器和 Desktop 会关闭。",
     "account-route-confirm-restart-close": "代理核心会重启，所有连接会断开。该账号的浏览器和 Desktop 会关闭。",
+    "account-route-confirm-close-desktop": "该账号的 Desktop 会关闭。",
+    "account-route-confirm-restart-close-desktop": "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。",
   }[recovery] || "代理核心会重启，所有连接会断开。"),
   confirm: translate("应用"),
+});
+
+// Asked before an account in the list gets its own browser; a draft and an
+// account that has one open it at once (cage-7d, 2026-12-03).
+export const browserAccountDialog = () => ({
+  title: translate("改成浏览器账号？"),
+  body: translate("以后 Code 授权用该账号的浏览器。"),
+  confirm: translate("改成浏览器账号"),
 });
 
 // A Desktop signed in as an identity that is not its account's (upstream
@@ -331,7 +342,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser, confirmBrowserAccount }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -543,7 +554,10 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts
           await login(profile.id, undefined, undefined, Boolean(profile.browser_profile));
         })}>
           <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
-      {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(() => openAccountBrowser(profile))}>
+      {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(async () => {
+        if (!isDraft && !profile.browser_profile && !(await confirmBrowserAccount())) return;
+        await openAccountBrowser(profile);
+      })}>
         <Globe2 size={14} />{tr("账号浏览器")}</button>}
       <button className="quiet-button" disabled={busy || !!usageEnvironment || profile.code_unlinked || usage.state === "checking"} onClick={usage.check}>
         <RefreshCw size={14} className={usage.state === "checking" ? "spin" : undefined} />{tr("检查状态")}</button>
@@ -570,7 +584,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningDesktops }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningBrowsers }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -755,7 +769,8 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.has(profile.desktop_instance_id))} openAccountBrowser={openAccountBrowser}
+          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningBrowsers?.has(profile.desktop_instance_id))} openAccountBrowser={openAccountBrowser}
+          confirmBrowserAccount={() => onConfirm(browserAccountDialog())}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>

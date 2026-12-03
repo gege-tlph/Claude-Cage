@@ -33,6 +33,9 @@ type desktopEntry struct {
 	// ProxyViaID: the 前置 of ProxyNodeID; the pane shows the route.
 	ProxyViaID  string `json:"proxy_via_id,omitempty"`
 	BrowserOnly bool   `json:"browser_only,omitempty"`
+	// BrowserRunning: a window of the account's own browser is open, apart
+	// from its Desktop; the card shows 浏览器运行中 only then.
+	BrowserRunning bool `json:"browser_running,omitempty"`
 }
 
 func (s *Server) accountDesktopsSupported() bool {

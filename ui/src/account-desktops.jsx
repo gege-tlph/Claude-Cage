@@ -985,7 +985,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
       ...(a.browser_only ? [["start", "Claude Desktop", Monitor]] : []),
     ];
     const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ");
-    // 「打开」 alone is a switch's 「Turn on」 in English; this one opens pages.
+    // Not tr("打开"): the Chinese key 「打开」 is already a switch's 「Turn on」
+    // in en.json, and one key has one translation. 「打开 {0}」 is 「Open {0}」;
+    // with an empty {0} and the space trimmed it reads 「打开」 / 「Open」.
     const openLabel = tr("打开 {0}", "").trim();
     return {
       closeLabel: "关闭",

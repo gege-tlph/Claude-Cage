@@ -59,12 +59,15 @@ test("a route that restarts the core is sent again only after the user agreed, t
   await assert.rejects(changeAccountRoute({ send: async () => { throw new Error("请先关闭该账号的终端"); }, confirm: async () => assert.fail("asked") }, {}), /请先关闭/);
 });
 
-// An account whose browser runs (user, 2026-12-03): the one question names
-// the closing windows, and the reply agrees to what it named, nothing more.
+// An account whose Desktop runs, with its browser or without (user and
+// cage-7d, 2026-12-03): the one question names the closing windows, and the
+// reply agrees to what it named, nothing more.
 test("a route that closes the account's windows is agreed to as asked", async () => {
   for (const [recovery, consent] of [
     ["account-route-confirm-close", { confirm_close: true }],
     ["account-route-confirm-restart-close", { confirm_apply: true, confirm_close: true }],
+    ["account-route-confirm-close-desktop", { confirm_close: true }],
+    ["account-route-confirm-restart-close-desktop", { confirm_apply: true, confirm_close: true }],
   ]) {
     const sent = [];
     const asked = [];

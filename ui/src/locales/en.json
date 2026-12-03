@@ -4104,7 +4104,6 @@
   "请先关闭该账号的终端，再切换出口": "Close this account's terminals before switching its exit",
   "请等待该账号的手机任务结束后再切换出口": "Wait for this account's phone tasks to finish before switching its exit",
   "无法确认账号 Desktop 状态，暂未更改出口": "Can't confirm the account's Desktop state; the exit wasn't changed",
-  "请先关闭该账号的 Desktop，再切换出口": "Close this account's Desktop before switching its exit",
   "无法确认账号进程状态，暂未更改出口": "Can't confirm the account's processes; the exit wasn't changed",
   "该账号仍有后台进程，请结束后再切换出口": "This account still has background processes. End them before switching its exit",
   "新密码未能保存，原密码与恢复密钥仍然有效": "The new password wasn't saved; the old password and recovery key still work",
@@ -6981,5 +6980,13 @@
   "请先保存该账号浏览器和 Desktop 中的工作。": "Save your work in this account's browser and Desktop first.",
   "删除会清除该账号浏览器和 Desktop 在环境内的资料与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。": "Deleting clears this account browser's and Desktop's data and sign-ins in the environment. Claude accounts and Claude Code session history aren't deleted.",
   "浏览器窗口": "Browser window",
-  "查询出口 IP": "Check exit IP"
+  "查询出口 IP": "Check exit IP",
+  "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。": "Couldn't apply the account route: it isn't confirmed yet (the proxy core restarts and all connections drop; the account's Desktop closes). Suggestion: try again and confirm in the prompt.",
+  "应用账号线路失败，原因是还没有确认（该账号的 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。": "Couldn't apply the account route: it isn't confirmed yet (the account's Desktop closes). Suggestion: try again and confirm in the prompt.",
+  "应用账号线路失败，原因是该账号的 Desktop 没能关闭。解决建议：关闭该账号的 Desktop 后重新应用。": "Couldn't apply the account route: the account's Desktop didn't close. Suggestion: close the account's Desktop and apply again.",
+  "该账号的 Desktop 会关闭。": "This account's Desktop closes.",
+  "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。": "The proxy core restarts, and all connections drop. This account's Desktop closes.",
+  "改成浏览器账号？": "Switch to a browser account?",
+  "以后 Code 授权用该账号的浏览器。": "Code authorization uses this account's browser from now on.",
+  "改成浏览器账号": "Switch to browser account"
 }

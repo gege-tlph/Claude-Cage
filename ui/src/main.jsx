@@ -2301,7 +2301,7 @@ function App() {
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
-                  runningDesktops={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => item.id))} />}
+                  runningBrowsers={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running && item.browser_running).map(item => item.id))} />}
               </div>
             </main>
           )}
