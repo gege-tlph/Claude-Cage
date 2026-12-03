@@ -4886,7 +4886,6 @@
   "正在打开电脑上的 Claude Desktop": "Opening Claude Desktop on the computer",
   "正在打开 Claude Desktop": "Opening Claude Desktop",
   "无法连接电脑上的 Claude Desktop，请重新打开": "Can't connect to Claude Desktop on the computer. Open it again",
-  "电脑上的默认 Claude Desktop 已删除或已并入其他实例，手机暂时只能打开默认 Desktop": "The default Claude Desktop on the computer was deleted or merged into another instance; phones can only open the default Desktop for now",
   "正在等待 Claude Desktop 窗口": "Waiting for the Claude Desktop window",
   "电脑上的 Cage lite 网络检查已暂停": "The Cage lite network check on the computer is paused",
   "正在启动环境里的浏览器": "Starting the environment browser",
