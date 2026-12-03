@@ -171,7 +171,7 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 		cleanupFiles()
 		return nil, err
 	}
-	raw, err = BindInterfaceFor(ctx, raw, iface, s.AccountRoutes)
+	raw, err = BindInterfaceFor(ctx, raw, iface, s.NodeScope())
 	if err != nil {
 		cleanupFiles()
 		return nil, err

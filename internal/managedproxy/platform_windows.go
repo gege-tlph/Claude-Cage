@@ -178,7 +178,7 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	path := filepath.Join(Dir(profile), "config.yaml")
-	if BindingMatchesFor(ctx, path, name, s.AccountRoutes) && Running(ctx, profile, s) {
+	if BindingMatchesFor(ctx, path, name, s.NodeScope()) && Running(ctx, profile, s) {
 		return nil
 	}
 	if err := Validate(ctx, profile, s); err != nil {
@@ -203,7 +203,7 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 	if err != nil {
 		return err
 	}
-	b, err = BindInterfaceFor(ctx, b, name, s.AccountRoutes)
+	b, err = BindInterfaceFor(ctx, b, name, s.NodeScope())
 	if err != nil {
 		return err
 	}

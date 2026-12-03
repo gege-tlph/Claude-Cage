@@ -21,17 +21,22 @@ var proxyInterfaceAvailable = managedproxy.InterfaceAvailable
 var proxyInterfaceCoreRunning = managedproxy.Running
 
 // bindingMatches checks the core's binding against the uplink and the node
-// routes. Node domains are resolved only for the environment's route and the
-// account routes in use now, within one round's budget; ctx (the network
-// monitor's, or the operation's) ends the resolution at once.
-func (s *Server) bindingMatches(ctx context.Context, configPath, physical string) bool {
+// routes. Node domains are resolved only for the environment's route, the
+// account routes in use now and the nodes a latency test is about to measure
+// (tested; none for the network monitor), within one round's budget; ctx
+// (the network monitor's, or the operation's) ends the resolution at once.
+func (s *Server) bindingMatches(ctx context.Context, configPath, physical string, tested []string) bool {
+	return proxyBindingMatches(ctx, configPath, physical, s.nodeScope(tested))
+}
+
+func (s *Server) nodeScope(tested []string) managedproxy.NodeScope {
 	routes, ok := s.accountRoutesInUse()
 	if !ok {
 		if p, err := s.proxyStore.Load(s.profile); err == nil {
 			routes = p.AccountRoutes
 		}
 	}
-	return proxyBindingMatches(ctx, configPath, physical, routes)
+	return managedproxy.NodeScope{AccountRoutes: routes, Tested: tested}
 }
 
 type proxyInterfaceObservation struct {
@@ -57,12 +62,24 @@ type proxyBindingCheck struct {
 	call       *proxyBindingCall
 	generation uint64
 	key, bound string
+	tested     map[string]bool // the tested nodes the pass covered
 	passed     time.Time
 }
 
 type proxyBindingCall struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	tested map[string]bool
+	err    error
+}
+
+// coversTested: a check for these tested nodes also answers for nodes.
+func coversTested(tested map[string]bool, nodes []string) bool {
+	for _, node := range nodes {
+		if !tested[node] {
+			return false
+		}
+	}
+	return true
 }
 
 // Reading the host route can block inside the operating system and does not
@@ -121,7 +138,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 		}
 		observed.name, observed.err = physicalProxyInterface(ctx)
 		if observed.err == nil && observed.bound == observed.name {
-			observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name)
+			observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name, nil)
 		}
 		return observed
 	}
@@ -148,7 +165,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 	}
 	observed.name, observed.err = physicalProxyInterface(ctx)
 	if observed.err == nil && observed.bindingErr == nil && observed.bound == observed.name {
-		observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name)
+		observed.bindingMatches = s.bindingMatches(ctx, configPath, observed.name, nil)
 	}
 	return observed
 }
@@ -243,11 +260,11 @@ func (s *Server) applyProxyInterfaceObservation(observed proxyInterfaceObservati
 }
 
 func (s *Server) checkProxyInterfaceBinding(ctx context.Context) error {
-	_, err := s.checkProxyInterfaceBindingName(ctx)
+	_, err := s.checkProxyInterfaceBindingName(ctx, nil)
 	return err
 }
 
-func (s *Server) checkProxyInterfaceBindingName(ctx context.Context) (string, error) {
+func (s *Server) checkProxyInterfaceBindingName(ctx context.Context, tested []string) (string, error) {
 	configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
 	bound, err := managedproxy.BoundInterface(configPath)
 	if err != nil {
@@ -257,7 +274,7 @@ func (s *Server) checkProxyInterfaceBindingName(ctx context.Context) (string, er
 	if err != nil {
 		return "", err
 	}
-	if !s.bindingMatches(ctx, configPath, current) {
+	if !s.bindingMatches(ctx, configPath, current, tested) {
 		return "", &managedproxy.StaleInterfaceError{Bound: bound, Current: current}
 	}
 	return bound, nil
@@ -267,7 +284,7 @@ func (s *Server) invalidateProxyBindingCheck() {
 	c := &s.proxyBindingCheck
 	c.mu.Lock()
 	c.generation++
-	c.key, c.bound, c.passed = "", "", time.Time{}
+	c.key, c.bound, c.tested, c.passed = "", "", nil, time.Time{}
 	c.mu.Unlock()
 }
 
@@ -285,55 +302,72 @@ func (s *Server) proxyBindingCheckKey() string {
 
 // ensureProxyInterfaceBeforeUse verifies that an active, running proxy core is
 // still bound to the host's current physical uplink before an explicit probe or
-// latency test. Concurrent callers share one check. It runs detached from the
+// latency test. tested are the nodes a latency test is about to measure: the
+// user asked for them, so their domains are resolved and bound too. Concurrent
+// callers share one check that covers their nodes. It runs detached from the
 // request, so a cancelled request cannot abort a rebind that stopped the core.
-func (s *Server) ensureProxyInterfaceBeforeUse(ctx context.Context) error {
+func (s *Server) ensureProxyInterfaceBeforeUse(ctx context.Context, tested ...string) error {
 	c := &s.proxyBindingCheck
-	key := s.proxyBindingCheckKey()
-	c.mu.Lock()
-	if key != "" && key == c.key && time.Since(c.passed) < proxyBindingCheckTTL && proxyInterfaceAvailable(c.bound) {
-		c.mu.Unlock()
-		return nil
-	}
-	call := c.call
-	if call == nil {
-		activity, done, err := s.beginActivity(context.Background())
-		if err != nil {
+	for {
+		key := s.proxyBindingCheckKey()
+		c.mu.Lock()
+		if key != "" && key == c.key && coversTested(c.tested, tested) && time.Since(c.passed) < proxyBindingCheckTTL && proxyInterfaceAvailable(c.bound) {
 			c.mu.Unlock()
-			return err
+			return nil
 		}
-		call = &proxyBindingCall{done: make(chan struct{})}
-		c.call = call
-		generation := c.generation
-		go func() {
-			defer done()
-			checkCtx, cancel := context.WithTimeout(activity, proxyBindingCheckTimeout)
-			bound, err := s.verifyProxyInterfaceBeforeUse(checkCtx)
-			cancel()
-			after := s.proxyBindingCheckKey()
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			call.err, c.call = err, nil
-			if err == nil && bound != "" && after == key && generation == c.generation {
-				c.key, c.bound, c.passed = key, bound, time.Now()
+		call := c.call
+		if call != nil && !coversTested(call.tested, tested) {
+			// The running check is for other nodes: check for these after it.
+			c.mu.Unlock()
+			select {
+			case <-call.done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-			close(call.done)
-		}()
-	}
-	c.mu.Unlock()
-	select {
-	case <-call.done:
-		return call.err
-	case <-ctx.Done():
-		return ctx.Err()
+		}
+		if call == nil {
+			activity, done, err := s.beginActivity(context.Background())
+			if err != nil {
+				c.mu.Unlock()
+				return err
+			}
+			call = &proxyBindingCall{done: make(chan struct{}), tested: map[string]bool{}}
+			for _, node := range tested {
+				call.tested[node] = true
+			}
+			c.call = call
+			generation := c.generation
+			go func() {
+				defer done()
+				checkCtx, cancel := context.WithTimeout(activity, proxyBindingCheckTimeout)
+				bound, err := s.verifyProxyInterfaceBeforeUse(checkCtx, tested)
+				cancel()
+				after := s.proxyBindingCheckKey()
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				call.err, c.call = err, nil
+				if err == nil && bound != "" && after == key && generation == c.generation {
+					c.key, c.bound, c.tested, c.passed = key, bound, call.tested, time.Now()
+				}
+				close(call.done)
+			}()
+		}
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
 // verifyProxyInterfaceBeforeUse returns the bound interface only when it
 // confirmed an unchanged binding of a running core. When no VM is running and
 // no lifecycle job holds s.op, a stale binding is automatically rebound so the
-// core recovers without manual restart.
-func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, error) {
+// core recovers without manual restart; the rebind also binds the tested nodes.
+func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context, tested []string) (string, error) {
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {
 		return "", nil
@@ -355,7 +389,7 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 	if !running {
 		return "", nil
 	}
-	bound, err := s.checkProxyInterfaceBindingName(ctx)
+	bound, err := s.checkProxyInterfaceBindingName(ctx, tested)
 	if err == nil {
 		return bound, nil
 	}
@@ -363,14 +397,25 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 	if !errors.As(err, &stale) {
 		return "", err
 	}
-	if s.vmRunning() || !s.op.TryLock() {
+	// Under a running environment or a lifecycle job the core is not
+	// restarted for a test. If only the tested nodes need another interface,
+	// they are measured as the core is bound now.
+	cannotRebind := func() (string, error) {
+		if len(tested) > 0 {
+			if _, routeErr := s.checkProxyInterfaceBindingName(ctx, nil); routeErr == nil {
+				return "", nil
+			}
+		}
 		return "", err
+	}
+	if s.vmRunning() || !s.op.TryLock() {
+		return cannotRebind()
 	}
 	defer s.op.Unlock()
 	if s.vmRunning() {
-		return "", err
+		return cannotRebind()
 	}
-	if _, recheckErr := s.checkProxyInterfaceBindingName(ctx); recheckErr == nil {
+	if _, recheckErr := s.checkProxyInterfaceBindingName(ctx, tested); recheckErr == nil {
 		return "", nil
 	}
 	cfg, cfgErr := loadConfig(s.configPath)
@@ -385,10 +430,12 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 		return "", err
 	}
 	// Bind for the account routes the check above found in use, which an
-	// account's new exit may have changed since the last apply.
+	// account's new exit may have changed since the last apply, and for the
+	// nodes about to be tested. Neither is saved here.
 	if routes, ok := s.accountRoutesInUse(); ok {
 		p.AccountRoutes = routes
 	}
+	p.TestedNodes = tested
 	diagnostics.Log("warn", "proxy", "检测到代理核心出口网卡已变化，正在自动重新绑定")
 	s.invalidateProxyBindingCheck()
 	if startErr := startProxyCore(ctx, s.profile, p); startErr != nil {

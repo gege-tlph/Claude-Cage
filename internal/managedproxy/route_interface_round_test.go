@@ -2,12 +2,14 @@ package managedproxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -190,7 +192,7 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan bool, 1)
-	go func() { done <- BindingMatchesFor(ctx, path, "en0", nil) }()
+	go func() { done <- BindingMatchesFor(ctx, path, "en0", NodeScope{}) }()
 	<-started
 	begin := time.Now()
 	cancel()
@@ -219,7 +221,7 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 	ctx, cancel = context.WithCancel(context.Background())
 	bindDone := make(chan error, 1)
 	go func() {
-		_, err := BindInterfaceFor(ctx, input, "en0", nil)
+		_, err := BindInterfaceFor(ctx, input, "en0", NodeScope{})
 		bindDone <- err
 	}()
 	<-started
@@ -234,22 +236,32 @@ func TestBindingResolutionEndsWhenCancelled(t *testing.T) {
 	}
 }
 
-// Only the route (its hops and 前置 group), the account routes in use and
-// their 前置 get their domains resolved; the rest of the subscription does not.
-func TestOnlyNodesInUseAreResolved(t *testing.T) {
-	var mu sync.Mutex
-	looked := map[string]int{}
+// scopeFixture is a store whose route has a 前置 group (r1, r2) and an exit,
+// beside exits accounts use (acct; accx through via) and unused ones. Every
+// domain is answered by a fake resolver that counts the lookups.
+type scopeFixture struct {
+	mu     sync.Mutex
+	looked map[string]int
+	s      Store
+	id     map[string]string
+	raw    []byte
+}
+
+func newScopeFixture(t *testing.T) *scopeFixture {
+	t.Helper()
+	f := &scopeFixture{looked: map[string]int{}, id: map[string]string{}}
 	addrs := map[string]netip.Addr{}
-	mockHostNetworkWithDNS(t, roundTestIfaces, roundTestRoute, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		looked[host]++
-		return []netip.Addr{addrs[host]}, nil
-	})
-	hosts := []string{"r1", "r2", "exit", "acct", "accx", "via", "unused1", "unused2"}
-	for i, name := range hosts {
+	for i, name := range []string{"r1", "r2", "exit", "acct", "accx", "via", "unused1"} {
 		addrs[name+".example.test"] = netip.AddrFrom4([4]byte{100, 78, 102, byte(10 + i)})
 	}
+	// unused2 is on the second interface's private subnet.
+	addrs["unused2.example.test"] = netip.MustParseAddr("10.8.0.7")
+	mockHostNetworkWithDNS(t, roundTestIfaces, roundTestRoute, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.looked[host]++
+		return []netip.Addr{addrs[host]}, nil
+	})
 
 	profile := t.TempDir()
 	s, err := Load(profile)
@@ -273,46 +285,53 @@ func TestOnlyNodesInUseAreResolved(t *testing.T) {
 `), "exits", 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	id := map[string]string{}
 	for _, src := range s.Sources {
 		for _, n := range src.Nodes {
-			id[n.Name] = n.ID
+			f.id[n.Name] = n.ID
 		}
 	}
 	if err := s.SetRouteHops([]RouteHop{
 		{Relay: &RelayGroup{Strategy: RelayStrategyFallback, SourceID: "relay"}},
-		{NodeID: id["exit"]},
+		{NodeID: f.id["exit"]},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.AccountVias = []AccountVia{{Exit: id["accx"], Via: id["via"]}}
-	s.AccountRoutes = []string{id["acct"], AccountRouteID(id["accx"], id["via"])}
-	raw, err := s.Runtime(profile)
-	if err != nil {
+	s.AccountVias = []AccountVia{{Exit: f.id["accx"], Via: f.id["via"]}}
+	s.AccountRoutes = []string{f.id["acct"], AccountRouteID(f.id["accx"], f.id["via"])}
+	if f.raw, err = s.Runtime(profile); err != nil {
 		t.Fatal(err)
 	}
-	bound, err := BindInterfaceFor(context.Background(), raw, "en0", s.AccountRoutes)
+	f.s = s
+	return f
+}
+
+func (f *scopeFixture) lookups(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.looked[name+".example.test"]
+}
+
+// Only the route (its hops and 前置 group), the account routes in use and
+// their 前置 get their domains resolved; the rest of the subscription does not.
+func TestOnlyNodesInUseAreResolved(t *testing.T) {
+	f := newScopeFixture(t)
+	id := f.id
+	bound, err := BindInterfaceFor(context.Background(), f.raw, "en0", f.s.NodeScope())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	mu.Lock()
-	got := map[string]int{}
-	for host, n := range looked {
-		got[host] = n
-	}
-	mu.Unlock()
 	// exit is dialed through the 前置 group, but its own credential (a
 	// direct copy, route-<id>) is part of the route too. accx goes out
 	// through its 前置 via, so only via is dialed directly.
 	for _, host := range []string{"r1", "r2", "exit", "acct", "via"} {
-		if got[host+".example.test"] != 1 {
-			t.Fatalf("lookups %v: want %s resolved once", got, host)
+		if n := f.lookups(host); n != 1 {
+			t.Fatalf("%s looked up %d times, want once", host, n)
 		}
 	}
 	for _, host := range []string{"accx", "unused1", "unused2"} {
-		if got[host+".example.test"] != 0 {
-			t.Fatalf("lookups %v: %s is not in use and must not be resolved", got, host)
+		if n := f.lookups(host); n != 0 {
+			t.Fatalf("%s is not in use and was looked up %d times", host, n)
 		}
 	}
 	_, nodes := proxyMapByName(t, bound)
@@ -337,30 +356,86 @@ func TestOnlyNodesInUseAreResolved(t *testing.T) {
 	// The monitor checks with the same routes: nothing new is resolved, and
 	// the unused nodes do not count against the binding.
 	path := writeRuntime(t, bound)
-	if !BindingMatchesFor(context.Background(), path, "en0", s.AccountRoutes) {
+	if !BindingMatchesFor(context.Background(), path, "en0", f.s.NodeScope()) {
 		t.Fatal("fresh binding did not match")
 	}
-	mu.Lock()
-	unusedLooked := looked["unused1.example.test"] + looked["unused2.example.test"] + looked["accx.example.test"]
-	mu.Unlock()
-	if unusedLooked != 0 {
-		t.Fatalf("binding check resolved %d unused domains", unusedLooked)
+	if n := f.lookups("unused1") + f.lookups("unused2") + f.lookups("accx"); n != 0 {
+		t.Fatalf("binding check resolved %d unused domains", n)
 	}
 	// An account picks unused1 as its exit without an apply: the next check
 	// resolves it and finds it needs rebinding.
-	if BindingMatchesFor(context.Background(), path, "en0", append(slices.Clone(s.AccountRoutes), id["unused1"])) {
+	moved := NodeScope{AccountRoutes: append(slices.Clone(f.s.AccountRoutes), id["unused1"])}
+	if BindingMatchesFor(context.Background(), path, "en0", moved) {
 		t.Fatal("a new account exit routed by Tailscale was not detected")
 	}
-	mu.Lock()
-	newLooked, stillUnused := looked["unused1.example.test"], looked["unused2.example.test"]
-	mu.Unlock()
-	if newLooked != 1 || stillUnused != 0 {
-		t.Fatalf("unused1 looked up %d times, unused2 %d; want 1 and 0", newLooked, stillUnused)
+	if f.lookups("unused1") != 1 || f.lookups("unused2") != 0 {
+		t.Fatalf("unused1 looked up %d times, unused2 %d; want 1 and 0", f.lookups("unused1"), f.lookups("unused2"))
 	}
 
 	// Without a route group or rules nothing is in use.
-	if used := nodesInUse(nil, nil, nil, []string{"x"}); len(used) != 0 {
+	if used := nodesInUse(nil, nil, nil, NodeScope{AccountRoutes: []string{"x"}, Tested: []string{"y"}}); len(used) != 0 {
 		t.Fatalf("empty config in use: %v", used)
+	}
+}
+
+// A latency test is the user's own request: the nodes it measures count for
+// the check and the binding before it, so a node whose domain resolves to a
+// private address is measured through the interface it is routed by.
+func TestTestedNodeIsResolvedAndBound(t *testing.T) {
+	f := newScopeFixture(t)
+	id := f.id
+	bound, err := BindInterfaceFor(context.Background(), f.raw, "en0", f.s.NodeScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeRuntime(t, bound)
+
+	// The test of unused2 checks it: its domain is resolved, and the binding
+	// is found not to route it yet.
+	tested := f.s
+	tested.TestedNodes = []string{id["unused2"]}
+	if BindingMatchesFor(context.Background(), path, "en0", tested.NodeScope()) {
+		t.Fatal("check before the test did not see the tested node needs eth1")
+	}
+	if n := f.lookups("unused2"); n != 1 {
+		t.Fatalf("tested node looked up %d times, want once", n)
+	}
+	// The rebind before the test routes it by the second interface.
+	rebound, err := BindInterfaceFor(context.Background(), f.raw, "en0", tested.NodeScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nodes := proxyMapByName(t, rebound)
+	if nodes[id["unused2"]]["interface-name"] != "eth1" {
+		t.Fatalf("tested node = %v, want eth1", nodes[id["unused2"]]["interface-name"])
+	}
+	for _, name := range []string{"r1", "acct", "via"} {
+		if nodes[id[name]]["interface-name"] != "utun4" {
+			t.Fatalf("%s = %v, want utun4 as before", name, nodes[id[name]]["interface-name"])
+		}
+	}
+	if got, has := nodes[id["unused1"]]["interface-name"]; has || f.lookups("unused1") != 0 {
+		t.Fatalf("untested unused1 bound to %v after %d lookups", got, f.lookups("unused1"))
+	}
+	path = writeRuntime(t, rebound)
+	if !BindingMatchesFor(context.Background(), path, "en0", tested.NodeScope()) {
+		t.Fatal("binding for the test did not match itself")
+	}
+	// The monitor's rounds keep to the nodes in use: the tested node's
+	// binding is left as it is, neither checked nor undone.
+	if !BindingMatchesFor(context.Background(), path, "en0", f.s.NodeScope()) {
+		t.Fatal("monitor round counted the tested node against the binding")
+	}
+	if n := f.lookups("unused2"); n != 1 {
+		t.Fatalf("tested node looked up %d times in all, want once (cached)", n)
+	}
+	// Tested nodes are never saved with the store.
+	b, err := json.Marshal(tested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(b)), "tested") {
+		t.Fatalf("tested nodes saved: %s", b)
 	}
 }
 

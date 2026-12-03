@@ -76,6 +76,15 @@ type Store struct {
 	// these and the environment's route get their domains resolved on the
 	// host (BindInterfaceFor). The workbench sets them at each apply.
 	AccountRoutes []string `json:"account_routes,omitempty"`
+	// TestedNodes are the nodes a latency test is about to measure, set only
+	// on the copy that rebinds the core before that test. Never saved.
+	TestedNodes []string `json:"-"`
+}
+
+// NodeScope is what the core's binding resolves node domains for besides the
+// environment's route.
+func (s Store) NodeScope() NodeScope {
+	return NodeScope{AccountRoutes: s.AccountRoutes, Tested: s.TestedNodes}
 }
 
 // NodeResolvers resolve proxy server names on the host network.

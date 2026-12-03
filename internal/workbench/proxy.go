@@ -1334,7 +1334,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 			requestError(w, errors.New(reason))
 			return
 		}
-		if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+		if err := s.ensureProxyInterfaceBeforeUse(r.Context(), in.NodeID); err != nil {
 			delayTestError(w, err)
 			return
 		}
@@ -1370,11 +1370,17 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
-	if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+	blocked := p.BlockedNodes()
+	tested := make([]string, 0, len(in.NodeIDs))
+	for _, id := range in.NodeIDs {
+		if blocked[id] == "" {
+			tested = append(tested, id)
+		}
+	}
+	if err := s.ensureProxyInterfaceBeforeUse(r.Context(), tested...); err != nil {
 		delayTestError(w, err)
 		return
 	}
-	blocked := p.BlockedNodes()
 	results := make([]proxyDelayResult, len(in.NodeIDs))
 	jobs := make(chan int)
 	var wg sync.WaitGroup

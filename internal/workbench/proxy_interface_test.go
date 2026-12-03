@@ -281,7 +281,7 @@ func TestNodeRouteInterfaceDriftRevokesGateAndRebinds(t *testing.T) {
 	// Physical interface stays en0, while the per-node route interface (e.g.
 	// Tailscale) has drifted out of sync with config.yaml.
 	physicalProxyInterface = func(context.Context) (string, error) { return "en0", nil }
-	proxyBindingMatches = func(context.Context, string, string, []string) bool { return false }
+	proxyBindingMatches = func(context.Context, string, string, managedproxy.NodeScope) bool { return false }
 
 	observed := s.observeProxyInterface(context.Background())
 	s.op.Lock()

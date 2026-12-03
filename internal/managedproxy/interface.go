@@ -139,7 +139,7 @@ func selectPhysicalInterface(route, hardware, nwi string, usable map[string]bool
 
 // BindInterface is BindInterfaceFor with no account route in use.
 func BindInterface(data []byte, name string) ([]byte, error) {
-	return BindInterfaceFor(context.Background(), data, name, nil)
+	return BindInterfaceFor(context.Background(), data, name, NodeScope{})
 }
 
 // BindInterfaceFor changes only the core's host transport. MATCH routing and
@@ -148,11 +148,11 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 // via Tailscale or a directly attached private subnet on another host interface
 // get a per-node interface-name so they follow the host's route to that node
 // while DNS and public proxy nodes remain pinned to the physical uplink.
-// Hostnames are resolved only for the nodes in use (nodesInUse: the route
-// and accountRoutes, the account routes in use, Store.AccountRoutes), within
-// serverDNSRoundBudget and until ctx ends; a node left unresolved keeps its
-// last result, or the physical uplink without one.
-func BindInterfaceFor(ctx context.Context, data []byte, name string, accountRoutes []string) ([]byte, error) {
+// Hostnames are resolved only for the nodes in use (nodesInUse: the route,
+// and scope, Store.NodeScope), within serverDNSRoundBudget and until ctx
+// ends; a node left unresolved keeps its last result, or the physical uplink
+// without one.
+func BindInterfaceFor(ctx context.Context, data []byte, name string, scope NodeScope) ([]byte, error) {
 	if name == "" {
 		return nil, errors.New("缺少物理网卡，不能启动代理")
 	}
@@ -168,7 +168,7 @@ func BindInterfaceFor(ctx context.Context, data []byte, name string, accountRout
 	// earlier versions also get their SSH host key algorithms here.
 	var resolver *nodeInterfaceResolver
 	dnsConfig := extractNodeDNSConfigFromMap(config)
-	inUse := runtimeNodesInUse(config, accountRoutes)
+	inUse := runtimeNodesInUse(config, scope)
 	// resolved: the node's route is looked up. A literal address needs no
 	// DNS; a hostname is resolved only for a node in use.
 	resolved := func(node map[string]any, server string) bool {
@@ -241,16 +241,16 @@ func BoundInterface(path string) (string, error) {
 // BindingMatches is BindingMatchesFor with the account routes the last apply
 // saved beside path (Store.AccountRoutes).
 func BindingMatches(path, physical string) bool {
-	return BindingMatchesFor(context.Background(), path, physical, accountRoutesBeside(path))
+	return BindingMatchesFor(context.Background(), path, physical, NodeScope{AccountRoutes: accountRoutesBeside(path)})
 }
 
 // BindingMatchesFor reports whether the runtime config at path matches both
 // the expected physical uplink and any per-node host route interfaces (such
 // as Tailscale or directly attached private subnets) for direct proxy nodes.
 // Like BindInterfaceFor, it resolves hostnames only for the nodes in use
-// (accountRoutes: the account routes in use now), within serverDNSRoundBudget
-// and until ctx ends; a node of a domain not in use keeps any binding.
-func BindingMatchesFor(ctx context.Context, path, physical string, accountRoutes []string) bool {
+// (the route, and scope), within serverDNSRoundBudget and until ctx ends; a
+// node of a domain not in use keeps any binding.
+func BindingMatchesFor(ctx context.Context, path, physical string, scope NodeScope) bool {
 	if physical == "" {
 		return false
 	}
@@ -275,7 +275,7 @@ func BindingMatchesFor(ctx context.Context, path, physical string, accountRoutes
 	}
 	ctx, cancel := context.WithTimeout(ctx, serverDNSRoundBudget)
 	defer cancel()
-	inUse := nodesInUse(config.Proxies, config.Groups, anyToStringSlice(config.Rules), accountRoutes)
+	inUse := nodesInUse(config.Proxies, config.Groups, anyToStringSlice(config.Rules), scope)
 	// unused: a node whose hostname is not resolved, as BindInterfaceFor
 	// leaves it.
 	unused := func(proxy map[string]any, server string) bool {

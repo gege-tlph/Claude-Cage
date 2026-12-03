@@ -577,18 +577,29 @@ func domainServer(server string) bool {
 	return normalizeLookupHostname(server) != ""
 }
 
+// NodeScope is what the host resolves direct node domains for, besides the
+// environment's route (the CAGE group).
+type NodeScope struct {
+	// AccountRoutes are the account routes in use (AccountRouteID).
+	AccountRoutes []string
+	// Tested are the nodes, by ID, a latency test is about to measure: the
+	// user asked for them, so they count for that one check and binding.
+	Tested []string
+}
+
 // nodesInUse names the proxies of a runtime config that something dials, the
 // only ones whose domains the host resolves (review 1203b B2, user
 // 2026-12-03):
 //   - the environment's route, from the CAGE group through every hop and
 //     前置 group (all of its candidates);
 //   - each account route in use (AccountRouteID), from its rule;
+//   - each node a latency test measures (scope.Tested), with its hops;
 //   - every node reached so, also through its own credential: RelayEndpoint
 //     (Ferry's relay fetch, updates) and the exit checks dial a route node
 //     that way, which can be a direct copy of it (route-<id>).
 //
 // Other nodes of the subscriptions are not resolved.
-func nodesInUse(proxies, groups []map[string]any, rules []string, accountRoutes []string) map[string]bool {
+func nodesInUse(proxies, groups []map[string]any, rules []string, scope NodeScope) map[string]bool {
 	dialers := map[string]string{}
 	for _, proxy := range proxies {
 		if name, _ := proxy["name"].(string); name != "" {
@@ -632,14 +643,17 @@ func nodesInUse(proxies, groups []map[string]any, rules []string, accountRoutes 
 		visit(targets[nodeUser(name)])
 	}
 	visit(Group)
-	for _, route := range accountRoutes {
+	for _, route := range scope.AccountRoutes {
 		visit(targets[nodeUser(route)])
+	}
+	for _, node := range scope.Tested {
+		visit(node)
 	}
 	return used
 }
 
 // runtimeNodesInUse is nodesInUse for a runtime config read as a generic map.
-func runtimeNodesInUse(config map[string]any, accountRoutes []string) map[string]bool {
+func runtimeNodesInUse(config map[string]any, scope NodeScope) map[string]bool {
 	asMaps := func(raw any) []map[string]any {
 		list, _ := raw.([]any)
 		out := make([]map[string]any, 0, len(list))
@@ -650,7 +664,7 @@ func runtimeNodesInUse(config map[string]any, accountRoutes []string) map[string
 		}
 		return out
 	}
-	return nodesInUse(asMaps(config["proxies"]), asMaps(config["proxy-groups"]), anyToStringSlice(config["rules"]), accountRoutes)
+	return nodesInUse(asMaps(config["proxies"]), asMaps(config["proxy-groups"]), anyToStringSlice(config["rules"]), scope)
 }
 
 // accountRoutesBeside are the account routes in use that the last apply saved
