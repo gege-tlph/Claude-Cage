@@ -1923,7 +1923,8 @@ function App() {
     onNewPrivate={() => openBrowserPage(undefined, true)} onNewRegular={() => openBrowserPage(undefined, false)}
     onSettings={openBrowserSettings}
     onReload={() => tab.kind === "browser-settings" ? setBrowserSettingsRevision(value => value + 1) : action("/browser/reload", { id: tab.id })}
-    onCloseBrowser={!dualBrowser || tab.id === rightId ? closeBrowser : undefined}
+    // Every pane's tools menu closes the browser, both panes side by side too.
+    onCloseBrowser={closeBrowser}
     downloads={downloads} onStatus={notify}
     onEditor={() => openEditor(tab.workspace || workspace)} recoveringEditor={recoveringEditor}
     onRecover={() => recoverEditor(tab)} />;

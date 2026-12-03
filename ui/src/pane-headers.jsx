@@ -29,6 +29,10 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
   const tr = useTranslation();
   // Matches closeTab: only a running conversation terminal is archived; an ended one is just closed.
   const archives = tab?.cli_session_id && !tab.closed;
+  const name = tab && tabName(tab, metadata, project, tr);
+  // The panel has no close button at its right (12-03 mock-up, item 9 A):
+  // the title is a tab block that carries its own close or archive.
+  const closeLabel = tr(archives ? "归档当前会话" : "关闭当前标签");
   return <header className="chrome terminal-chrome">
     <div className="content-heading">
       {sidebarButton}
@@ -45,8 +49,12 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
         {tab && (
           <>
             <ChevronRight size={13} />
-            <span className="current-title" title={tabName(tab, metadata, project, tr)}>
-              {tabName(tab, metadata, project, tr)}
+            <span className="current-tab">
+              <span className="current-title" title={name}>{name}</span>
+              <button type="button" className="icon-button current-tab-close" aria-label={closeLabel}
+                title={`${closeLabel} ${shortcut(isMac ? "⌘W" : "⌘⇧W")}`} onClick={onClose} disabled={busy}>
+                {archives ? <Archive size={13} /> : <X size={13} />}
+              </button>
             </span>
             {account || terminalDetail && <span className="terminal-detail" title={terminalDetailHint}>{terminalDetail}</span>}
           </>
@@ -61,17 +69,6 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
             aria-haspopup="menu" data-terminal-location={location + "-bottom"} disabled={busy}
             onClick={event => onSplit("bottom", event.currentTarget)}><Rows2 size={15} /></button>
         </>}
-        {tab && (
-          <button
-            className="icon-button"
-            aria-label={archives ? tr("归档当前会话") : tr("关闭当前标签")}
-            title={`${tr(archives ? "归档当前会话" : "关闭当前标签")} ${shortcut(isMac ? "⌘W" : "⌘⇧W")}`}
-            onClick={onClose}
-            disabled={busy}
-          >
-            {archives ? <Archive size={16} /> : <X size={16} />}
-          </button>
-        )}
         {exitButton}
       </div>
     </div>
@@ -136,8 +133,8 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
       event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
     if (next >= 0) { event.preventDefault(); items[next].focus(); }
   };
-  const closeButton = onCloseBrowser && <button className="icon-button browser-close" aria-label={tr("关闭浏览器")}
-    title={tr("关闭浏览器并返回之前的页面")} onClick={onCloseBrowser}><X size={16} /></button>;
+  // No close button at the panel's right (12-03 mock-up, item 9 A): 关闭浏览器
+  // is the tools menu's last item, after 设置, in every pane's menu.
   return <header className={`chrome browser-chrome ${compact ? "split-chrome" : ""}`} data-browser-tab={tab.id}>
     {!vertical && <div className="browser-tab-bar">
       {sidebarButton}
@@ -167,7 +164,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
       >
         <Plus size={17} />
       </button>
-      {(exitButton || closeButton) && <div className="browser-window-actions">{exitButton}{closeButton}</div>}
+      {exitButton && <div className="browser-window-actions">{exitButton}</div>}
     </div>}
     <div className="navigation-row">
       <div className="nav-actions">
@@ -214,12 +211,12 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         }}
         onClick={() => { setCookiesOpen(false); setToolsOpen(!toolsOpen); }}><MoreHorizontal size={17} /></button>
       {vertical && exitButton}
-      {vertical && closeButton}
     <div className="browser-more-menu" hidden={!toolsOpen} ref={toolsMenu}
       id={`browser-menu-${tab.id}`} role="menu" aria-label={tr("浏览器菜单")} onKeyDown={menuKey}
       onClick={event => {
         const item = event.target.closest('[role="menuitem"]');
-        if (item && !item.closest(".vault-browser")) { setToolsOpen(false); toolsTrigger.current?.focus(); }
+        // Closing the browser hides this header: focus goes with the view.
+        if (item && !item.closest(".vault-browser")) { setToolsOpen(false); if (!item.classList.contains("browser-close-item")) toolsTrigger.current?.focus(); }
       }}>
       <div className="browser-more-actions">
         <button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={onNewPrivate}><ScanEye size={16} />{tr("新建无痕标签")}</button>
@@ -234,7 +231,9 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         </button>}
       </div>
       {vault && !tab.login && !tab.incognito && tab.kind === "web" && <BrowserVaultBar menu tab={tab} vault={vault} ready={ready} onManage={onManageVault} />}
-      <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button></div>
+      <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button>
+        {onCloseBrowser && <button className="browser-menu-item browser-close-item" role="menuitem" title={tr("关闭浏览器并返回之前的页面")}
+          onClick={onCloseBrowser}><X size={16} />{tr("关闭浏览器")}</button>}</div>
     </div>
     </div>
     {cookiesOpen && <BrowserCookies key={`${tab.id}:${tab.url}`} tab={tab} onClose={() => { setCookiesOpen(false); toolsTrigger.current?.focus(); }} />}
