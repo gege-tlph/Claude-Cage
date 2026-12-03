@@ -220,6 +220,13 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 	if err != nil {
 		return err
 	}
+	// Relay mode (#777): the program found that binding fails here and a
+	// bound source address works.
+	if bindRelayWanted(profile, name) {
+		if b, err = startCoreBindRelay(ctx, profile, b, name); err != nil {
+			return err
+		}
+	}
 	if err := Write(path, b); err != nil {
 		return err
 	}

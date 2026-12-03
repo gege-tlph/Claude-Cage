@@ -56,6 +56,10 @@ type BindRelayConfig struct {
 	// numeric bootstrap endpoints for named ones.
 	DNS       []string `json:"dns"`
 	Bootstrap []string `json:"bootstrap"`
+	// DNSPolicy: names resolved by their own DoH endpoints, as the core's
+	// proxy-server-nameserver-policy has them (2cf8e05e: relay subscription
+	// nodes resolve only through mainland DNS).
+	DNSPolicy map[string][]string `json:"dns_policy,omitempty"`
 }
 
 var errRelayNoAddress = errors.New("bind relay: the interface has no IPv4 address")
@@ -240,8 +244,12 @@ func (r *bindRelay) lookupDoH(ctx context.Context, host string) ([]netip.Addr, e
 	if err != nil {
 		return nil, err
 	}
+	servers := r.cfg.DNS
+	if policy, ok := r.cfg.DNSPolicy[host]; ok {
+		servers = policy
+	}
 	var firstErr error
-	for _, endpoint := range r.cfg.DNS {
+	for _, endpoint := range servers {
 		addrs, err := r.queryDoH(ctx, endpoint, wire)
 		if err == nil && len(addrs) > 0 {
 			return addrs, nil

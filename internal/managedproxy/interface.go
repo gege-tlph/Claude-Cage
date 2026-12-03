@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -285,7 +286,22 @@ func BindingMatchesFor(ctx context.Context, path, physical string, scope NodeSco
 		Groups  []map[string]any `yaml:"proxy-groups"`
 		Rules   []any            `yaml:"rules"`
 	}
-	if err := yaml.Unmarshal(data, &config); err != nil || config.Interface != physical {
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return false
+	}
+	// Relay mode (#777): the relay binds physical for the core. The mode
+	// itself must be the one the verdict asks for, so a change restarts.
+	bindRelay, err := runtimeBindRelay(path, config.Proxies)
+	if err != nil || (bindRelay != nil) != bindRelayWanted(filepath.Dir(filepath.Dir(path)), physical) {
+		return false
+	}
+	if bindRelay != nil {
+		if config.Interface != "" || bindRelay.Interface != physical {
+			return false
+		}
+		config.Interface = physical
+	}
+	if config.Interface != physical {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, serverDNSRoundBudget)
@@ -300,6 +316,22 @@ func BindingMatchesFor(ctx context.Context, path, physical string, scope NodeSco
 	local := newLocalServers()
 	relays := relaysBeside(path)
 	directServers := make([]string, 0, len(config.Proxies))
+	if bindRelay != nil {
+		// Read relay-mode nodes as the default mode writes them: dialed
+		// directly on the physical uplink.
+		kept := config.Proxies[:0]
+		for _, proxy := range config.Proxies {
+			if name, _ := proxy["name"].(string); name == BindRelayName {
+				continue
+			}
+			if dialer, _ := proxy["dialer-proxy"].(string); dialer == BindRelayName {
+				delete(proxy, "dialer-proxy")
+				proxy["interface-name"] = physical
+			}
+			kept = append(kept, proxy)
+		}
+		config.Proxies = kept
+	}
 	for _, proxy := range config.Proxies {
 		server, _ := proxy["server"].(string)
 		if dialerProxy, ok := routeString(proxy, "dialer-proxy"); ok && strings.TrimSpace(dialerProxy) == "" && server != "" && !local.contains(server) && !unused(proxy, server) {
