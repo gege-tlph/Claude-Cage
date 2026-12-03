@@ -951,3 +951,34 @@ func TestPlainScanKeepsCurrentConfigsWithinLimit(t *testing.T) {
 		}
 	}
 }
+
+// Upstream eff55824: the cache Vortex clients share on macOS is listed as a
+// notice with the migration guide; its content is never read or echoed.
+func TestMacVortexSharedCacheNotice(t *testing.T) {
+	home := t.TempDir()
+	locs := Locations("darwin", home, "", "")
+	key := []byte("test")
+	if got := Scan(locs, key); len(got) != 0 {
+		t.Fatalf("unexpected initial entries: %d", len(got))
+	}
+	dir := filepath.Join(home, ".config", "com.vortex.helper")
+	if err := os.MkdirAll(filepath.Join(dir, "config.yaml"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := Scan(locs, key); len(got) != 0 {
+		t.Fatal("a directory named config.yaml is not the cache")
+	}
+	if err := os.Remove(filepath.Join(dir, "config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"fixture-private-token", testNode} {
+		writeConfig(t, dir, "config.yaml", content)
+		got := Scan(locs, key)
+		if len(got) != 1 || !got[0].MigrationGuide || got[0].Error != vortexCacheError || got[0].Name != "本机配置" || got[0].Nodes != 0 || len(got[0].Data) != 0 || got[0].Refreshable || strings.Contains(mustJSON(t, got), "fixture-private-token") {
+			t.Fatalf("unexpected notice: %s", mustJSON(t, got))
+		}
+	}
+	if got := Scan(Locations("windows", home, "", ""), key); len(got) != 0 {
+		t.Fatal("macOS cache reported on Windows")
+	}
+}

@@ -928,6 +928,7 @@ internal sealed class MainWindow : Form
                         "releases" => ReleasesPage,
                         "license" => "https://github.com/gege-tlph/Claude-Cage/blob/main/LICENSE",
                         "third-party" => "https://github.com/gege-tlph/Claude-Cage/blob/main/THIRD_PARTY_LICENSES",
+                        "proxy-migration" => "https://github.com/gege-tlph/Claude-Cage/blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5",
                         _ => throw new InvalidDataException("未知的项目页面")
                     };
                     OpenPage(appReference);

@@ -4,7 +4,9 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 for (const platform of ["darwin", "windows", "linux"]) {
   let imports = 0, applies = 0, scans = 0, stale = true;
   let proxy = { active: false, selected: "", route: [], sources: [], port: 17896, running: false, core_available: true };
+  let openedGuide = "";
   const f = await createWorkbench({
+    nativeRequest: async body => { if (body.action === "appReference") openedGuide = body.kind; return true; },
     viewport: { width: platform === "linux" ? 540 : 1280, height: 850 },
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform },
     initialization: { required: true, tracked: true, started: false },
@@ -15,7 +17,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
       await page.route("**/api/proxy", route => route.fulfill({ json: proxy }));
       await page.route("**/api/proxy/local-configs", route => {
         scans++;
-        return route.fulfill({ json: { configs: platform === "linux" && scans === 1 ? [] : [{ id: `config-${scans}`, client: "Clash Verge Rev", name: "当前生效配置", current: true, nodes: 1, skipped: 0, refreshable: false }] } });
+        const configs = platform === "linux" && scans === 1 ? [] : [{ id: `config-${scans}`, client: "Clash Verge Rev", name: "当前生效配置", current: true, nodes: 1, skipped: 0, refreshable: false }];
+        // Upstream eff55824: the cache Vortex clients share on macOS.
+        if (platform === "darwin") configs.push({ id: "shared-cache", client: "Vortex (蓝天云 / SakuraCat)", name: "本机配置", current: false, nodes: 0, skipped: 0, refreshable: false, error: "私有缓存不含可读的节点；用服务商的明文 YAML 或订阅链接添加订阅", migration_guide: true });
+        return route.fulfill({ json: { configs } });
       });
       await page.route("**/api/proxy/import-local", async route => {
         imports++;
@@ -69,7 +74,43 @@ for (const platform of ["darwin", "windows", "linux"]) {
     assert.equal(applies, 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (process.env.CAGE_LOCAL_CONFIG_EVIDENCE) await page.screenshot({ path: `${process.env.CAGE_LOCAL_CONFIG_EVIDENCE}/${platform}.png`, fullPage: true });
+    if (platform === "darwin") {
+      // The private cache names its state (the reason is the tooltip) and
+      // offers the guide and 添加订阅, not 导入此配置.
+      await page.getByRole("tab", { name: "外部导入", exact: true }).click();
+      const notice = local.getByRole("listitem").filter({ hasText: "Vortex" });
+      const state = notice.getByText("私有缓存 · 不能导入", { exact: true });
+      await state.waitFor();
+      assert.equal(await state.getAttribute("title"), "私有缓存不含可读的节点；用服务商的明文 YAML 或订阅链接添加订阅");
+      assert.equal(await notice.getByRole("button", { name: "导入此配置", exact: true }).count(), 0);
+      const guide = notice.getByRole("link", { name: "使用文档", exact: true });
+      assert.match(await guide.getAttribute("href"), /^https:\/\/github\.com\/gege-tlph\/Claude-Cage\/blob\/main\/docs\/guide\/network\.md#/);
+      await guide.click();
+      await page.waitForFunction(() => document.activeElement?.tagName === "A");
+      assert.equal(openedGuide, "proxy-migration");
+      if (process.env.CAGE_SHOTS) for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(250);
+        await local.screenshot({ path: `${process.env.CAGE_SHOTS}/7-import-${theme}.png` });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+      // 添加订阅 opens 订阅 with an empty subscription-link form.
+      await notice.getByRole("button", { name: "添加订阅", exact: true }).click();
+      assert.equal(await page.getByRole("tab", { name: "订阅", exact: true }).getAttribute("aria-selected"), "true");
+      const form = page.locator(".proxy-import");
+      await form.getByRole("heading", { name: "添加订阅", exact: true }).waitFor();
+      assert.equal(await form.locator(".proxy-tabs button.selected").innerText(), "订阅链接");
+      assert.equal(await form.getByLabel("订阅名称", { exact: true }).inputValue(), "");
+      assert.equal(await form.getByLabel("订阅链接", { exact: true }).inputValue(), "");
+      if (process.env.CAGE_SHOTS) for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForTimeout(250);
+        await form.screenshot({ path: `${process.env.CAGE_SHOTS}/7-add-subscription-${theme}.png` });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+    }
     assert.deepEqual(f.errors, []);
-    console.log(`PASS ${platform}: discovery, stale import recovery, duplicate-click protection, independent node import and explicit application`);
+    console.log(`PASS ${platform}: discovery, stale import recovery, duplicate-click protection, independent node import and explicit application${platform === "darwin" ? ", Vortex shared cache with guide and 添加订阅" : ""}`);
   } finally { await f.browser.close(); }
 }

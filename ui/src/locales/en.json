@@ -6946,5 +6946,9 @@
   "恢复默认 Desktop 失败，原因是另一个操作仍在进行。解决建议：等它结束后重试。": "Couldn't restore the default Desktop: another operation is still running. Suggestion: wait for it to finish, then try again.",
   "恢复默认 Desktop 失败，原因是没能归档环境里的旧应用资料。解决建议：重启环境后重试。": "Couldn't restore the default Desktop: the old app data in the environment couldn't be archived. Suggestion: restart the environment, then try again.",
   "已恢复的默认 Desktop 记录无效": "The record of the restored default Desktop is invalid",
-  "打开 Claude Desktop 失败，原因是电脑上的默认 Desktop 已删除或已并入其他实例。解决建议：在电脑的「新建 Desktop」里点「恢复默认 Desktop」，再从手机重试。": "Couldn't open Claude Desktop: the default Desktop on the computer was deleted or merged into another instance. Suggestion: on the computer, choose \"Restore default Desktop\" under \"New Desktop\", then try again from the phone."
+  "打开 Claude Desktop 失败，原因是电脑上的默认 Desktop 已删除或已并入其他实例。解决建议：在电脑的「新建 Desktop」里点「恢复默认 Desktop」，再从手机重试。": "Couldn't open Claude Desktop: the default Desktop on the computer was deleted or merged into another instance. Suggestion: on the computer, choose \"Restore default Desktop\" under \"New Desktop\", then try again from the phone.",
+  "使用文档": "Guide",
+  "私有缓存 · 不能导入": "Private cache · Can't import",
+  "私有缓存不含可读的节点；用服务商的明文 YAML 或订阅链接添加订阅": "The private cache holds no readable nodes; add a subscription with your provider's plain YAML or subscription link",
+  "Vortex (蓝天云 / SakuraCat)": "Vortex (Lantianyun / SakuraCat)"
 }
