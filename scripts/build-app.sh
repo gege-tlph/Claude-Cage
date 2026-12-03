@@ -55,6 +55,7 @@ export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=14.0"
 command -v uv >/dev/null || { echo 'Building the workbench requires uv: https://docs.astral.sh/uv/getting-started/installation/' >&2; exit 1; }
 mkdir -p _output
 source scripts/macos-build-env.sh
+macos_check_node
 macos_prepare_caches
 macos_check_toolchain
 bash scripts/fetch-proxy-core.sh
