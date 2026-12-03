@@ -12,6 +12,7 @@ import "./host-plugins.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
   files: { title: "读写文件", text: "读取或修改这台电脑上的文件。", icon: FolderOpen },
@@ -124,6 +125,9 @@ export function useHostPlugins(active) {
   const [drafts, setDrafts] = useState({ loading: false, loaded: false, ready: false, items: [], error: "" });
   const [syncStatus, setSyncStatus] = useState(null);
   const [bridgeStatus, setBridgeStatus] = useState(null);
+  // clientGrants are the remote hosts' use of this computer's plugins, which
+  // this computer keeps, while a remote host is selected: { grants, error }.
+  const [clientGrants, setClientGrants] = useState(null);
   const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
@@ -137,16 +141,23 @@ export function useHostPlugins(active) {
     if (!isRemoteClient()) {
       setSyncStatus(null);
       setBridgeStatus(null);
+      setClientGrants(null);
       return;
     }
     try {
-      const [sync, bridge] = await Promise.all([
+      const [sync, bridge, grants] = await Promise.all([
         api("/client/plugins/sync").catch(() => null),
         api("/client/plugins/bridge").catch(() => null),
+        api("/client/plugins/grants").then(value => ({ grants: value?.grants || [], error: "" }),
+          e => (e.status === 404 ? null : { grants: null, error: e.message })),
       ]);
       if (!mounted.current) return;
       if (sync) setSyncStatus(previous => (sameState(previous, sync) ? previous : sync));
       if (bridge) setBridgeStatus(previous => (sameState(previous, bridge) ? previous : bridge));
+      if (grants) setClientGrants(previous => {
+        const next = grants.grants ? grants : { grants: previous?.grants || [], error: grants.error };
+        return sameState(previous, next) ? previous : next;
+      });
     } catch { /* Remote client status is best-effort alongside /host-tools. */ }
   }, []);
   const refresh = useCallback(async () => {
@@ -268,8 +279,18 @@ export function useHostPlugins(active) {
     } catch (e) { if (mounted.current) setActionError(e.message); return false; }
     finally { endBusy(); }
   }, [beginBusy, endBusy, refresh]);
+  const revokeClientGrant = useCallback(async (key) => {
+    beginBusy(`revoke:${key}`); setActionError("");
+    try {
+      const value = await api("/client/plugins/grants", { revoke: key });
+      if (mounted.current) setClientGrants({ grants: value?.grants || [], error: "" });
+      return true;
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy]);
   const error = actionError || loadError;
-  return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge };
+  return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
+    clientGrants, revokeClientGrant };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the
@@ -318,6 +339,7 @@ function entryInfo(entry, view) {
 export function pluginPageTitle(model, page) {
   if (page.kind === "market") return translate("插件市场");
   if (page.kind === "drafts") return translate("待审核草稿");
+  if (page.kind === "grants") return translate("授权");
   if (page.kind !== "plugin") return translate("插件设置");
   const { installed, available } = pluginEntries(model);
   const entry = [...installed, ...available].find(item => item.name === page.name);
@@ -498,6 +520,10 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const draftCount = drafts?.items?.length || 0;
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
   const inDrafts = page?.kind === "drafts";
+  const inGrants = page?.kind === "grants";
+  // While a remote host is selected, its grants and this computer's record
+  // of remote hosts using its plugins are counted together.
+  const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");
@@ -544,6 +570,12 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           <span className="plugin-market-entry-icon"><Store size={18} /></span>
           <span><strong>{tr("插件市场")}</strong><small>{market.loading && !market.loaded ? tr("正在读取…") : market.error ? tr("暂时无法读取") : updates ? tr("{0} 个可更新 · {1} 个可安装", (updates), (installable)) : installable ? tr("{0} 个可安装", (installable)) : ""}</small></span>
           {updates > 0 && <em aria-hidden="true">{updates}</em>}
+          <ChevronRight size={15} className="trailing-icon" />
+        </button>
+        <button type="button" className={`plugin-market-entry ${inGrants ? "selected" : ""}`} aria-current={inGrants ? "page" : undefined}
+          onClick={() => onPage({ kind: "grants" })}>
+          <span className="plugin-market-entry-icon"><ShieldCheck size={18} /></span>
+          <span><strong>{tr("授权")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
           <ChevronRight size={15} className="trailing-icon" />
         </button>
         <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
@@ -681,50 +713,54 @@ function CopyField({ value, label }) {
   );
 }
 
+// The name a grant goes by: host mode, a plugin's title, or a project folder.
+function grantName(view, grant) {
+  if (grant.kind === "host-mode") return translate("主机模式");
+  if (grant.kind === "project") return grant.name;
+  const plugin = view?.plugins?.find(item => item.name === grant.name);
+  return plugin ? pluginTitle(plugin) : grant.name;
+}
+
+// GrantRow is one "always allow": its name, what it covers, and a button to
+// take it back. The authorization page and the plugin pages show the same.
+function GrantRow({ grant, name, where, busy, onRevoke }) {
+  const tr = useTranslation();
+  const scope = grantScope(grant, where);
+  const parts = scope.parts.map(part => tr(part));
+  if (scope.permissions && grant.permissions?.length) parts.push(permissionText(grant.permissions));
+  const dead = Boolean(grant.state) || grant.kind === "project";
+  return (
+    <li className={`plugin-grant-row ${dead ? "dead" : ""}`}>
+      {grant.kind === "project" ? <code title={name}>{name}</code> : <strong title={name}>{name}</strong>}
+      <span className="plugin-grant-scope">{parts.join(" · ")}</span>
+      <button type="button" disabled={busy} onClick={onRevoke} aria-label={tr("撤销 {0} 的授权", name)}>{tr("撤销")}</button>
+    </li>
+  );
+}
+
 // Grants shows whether the plugin's tools are asked about on each call or
-// allowed for good. The same grant covers calls from Claude and from the
-// plugin's own pages. The built-in commands plugin (Host Mode) grants
-// computer-wide commands and local file access, while keeping any legacy
-// per-project grants visible so they can still be revoked.
+// allowed for good, from the list the authorization page shows. The same
+// grant covers calls from Claude and from the plugin's own pages. Host mode
+// grants computer-wide commands and local file access; a project's grant from
+// before it and a remote host's use of a plugin stay listed to be taken back.
 function Grants({ model, plugin, onConfirm }) {
   const tr = useTranslation();
-  const { busy, change } = model;
+  const { view, busy, change } = model;
   const key = `always:${plugin.name}`;
-  if (plugin.built_in && plugin.name === "commands") {
-    const always = Boolean(plugin.always);
-    const projects = plugin.always_projects || [];
-    const setComputerAlways = async next => {
-      if (next && !await onConfirm({
-        title: "始终允许主机模式？",
-        confirm: "始终允许",
-        body: "在这台电脑上运行命令、读写文件不再询问",
-      })) return;
-      await change({ plugin: plugin.name, always: next }, key);
-    };
-    const revokeProject = async project => {
-      await change({ plugin: plugin.name, always: false, project }, key);
-    };
-    return (
-      <section className="plugin-grants" aria-label={tr("授权")}>
-        <div className="plugin-grants-head">
-          <div><strong>{tr("授权")}</strong></div>
-          <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
-            <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && setComputerAlways(false)}>{tr("每次询问")}</button>
-            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
-          </div>
-        </div>
-        {!always && projects.length > 0 && <ul className="plugin-grant-projects">
-          {projects.map(project => <li key={project}>
-            <Folder size={15} aria-hidden="true" /><code title={project}>{project}</code>
-            <button type="button" disabled={Boolean(busy)} onClick={() => revokeProject(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
-          </li>)}
-        </ul>}
-      </section>
-    );
-  }
+  const { own, inForce } = pluginGrants(grantList(view), plugin);
+  const hostMode = plugin.built_in && plugin.name === "commands";
+  const others = own.filter(grant => grant.state || grant.kind === "project" || grant.kind === "remote-plugin");
+  const setAlways = async next => {
+    if (next && hostMode && !await onConfirm({
+      title: "始终允许主机模式？",
+      confirm: "始终允许",
+      body: "在这台电脑上运行命令、读写文件不再询问",
+    })) return;
+    await change({ plugin: plugin.name, always: next }, key);
+  };
   // Inside the environment and declaring nothing: its tools are never asked
   // about, so there is nothing to choose.
-  if (plugin.kind === "guest" && !(plugin.permissions || []).length) {
+  if (!hostMode && plugin.kind === "guest" && !(plugin.permissions || []).length) {
     return (
       <section className="plugin-grants" aria-label={tr("授权")}>
         <div className="plugin-grants-head">
@@ -736,19 +772,61 @@ function Grants({ model, plugin, onConfirm }) {
       </section>
     );
   }
-  const always = Boolean(plugin.always);
   return (
     <section className="plugin-grants" aria-label={tr("授权")}>
       <div className="plugin-grants-head">
-        <div>
-          <strong>{tr("授权")}</strong>
-        </div>
+        <div><strong>{tr("授权")}</strong></div>
         <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
-          <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && change({ plugin: plugin.name, always: false }, key)}>{tr("每次询问")}</button>
-          <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && change({ plugin: plugin.name, always: true }, key)}>{tr("始终允许")}</button>
+          <button type="button" role="radio" aria-checked={!inForce} disabled={Boolean(busy)} onClick={() => inForce && setAlways(false)}>{tr("每次询问")}</button>
+          <button type="button" role="radio" aria-checked={inForce} disabled={Boolean(busy)} onClick={() => !inForce && setAlways(true)}>{tr("始终允许")}</button>
         </div>
       </div>
+      {others.length > 0 && <ul className="plugin-grant-list">
+        {others.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)}
+          where={isRemoteClient() ? "远程主机" : "这台电脑"} busy={Boolean(busy)}
+          onRevoke={() => change(grantRevoke(grant), key)} />)}
+      </ul>}
     </section>
+  );
+}
+
+// GrantsPage lists every "always allow". While a remote host is selected, the
+// list is the remote host's, and the remote hosts' use of this computer's
+// plugins comes from this computer.
+function GrantsPage({ model }) {
+  const tr = useTranslation();
+  const { view, busy, change, revokeClientGrant } = model;
+  const remote = isRemoteClient();
+  const local = (remote && model.clientGrants) || { grants: [], error: "" };
+  const grants = grantList(view);
+  const where = remote ? "远程主机" : "这台电脑";
+  const empty = !grants.length && !local.grants.length;
+  return (
+    <div className="plugin-market plugin-grants-page">
+      <header className="plugin-market-head">
+        <div><h2>{tr("授权")}</h2></div>
+      </header>
+      {local.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr(local.error)}</strong></div></div>}
+      {empty ? <div className="plugin-empty">
+        <ShieldCheck size={28} />
+        <strong>{tr("没有始终允许的授权")}</strong>
+      </div> : <>
+        {grants.length > 0 && <section className="plugin-grants" aria-label={remote ? tr("远程主机") : tr("这台电脑")}>
+          {remote && <div className="plugin-grants-head"><div><strong>{tr("远程主机")}</strong></div></div>}
+          <ul className="plugin-grant-list">
+            {grants.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)} where={where}
+              busy={Boolean(busy)} onRevoke={() => change(grantRevoke(grant), `revoke:${grant.key || grant.name}`)} />)}
+          </ul>
+        </section>}
+        {local.grants.length > 0 && <section className="plugin-grants" aria-label={tr("这台电脑")}>
+          <div className="plugin-grants-head"><div><strong>{tr("这台电脑")}</strong></div></div>
+          <ul className="plugin-grant-list">
+            {local.grants.map(grant => <GrantRow key={grant.key} grant={grant} name={grant.name} where="这台电脑"
+              busy={Boolean(busy)} onRevoke={() => revokeClientGrant(grant.key)} />)}
+          </ul>
+        </section>}
+      </>}
+    </div>
   );
 }
 
@@ -1382,6 +1460,7 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
       {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />
+        : page.kind === "grants" ? <GrantsPage model={model} />
         : <SettingsPage model={model} status={status} onConfirm={onConfirm} />}
     </div>
   );

@@ -1026,6 +1026,15 @@ internal sealed class MainWindow : Form
                     result = new { delivered = true, permission = "authorized" };
                     break;
                 }
+                // An approval question is waiting in the window (upstream 0a89cd51, dda5db38).
+                case "focusWindow":
+                    RestoreWindow();
+                    if (!TopMost) { TopMost = true; TopMost = false; }
+                    BringToFront();
+                    Activate();
+                    PublishVisibility();
+                    result = true;
+                    break;
                 case "openNotificationSettings":
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:notifications") { UseShellExecute = true });
                     result = true; break;

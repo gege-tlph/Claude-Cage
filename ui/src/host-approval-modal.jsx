@@ -1,0 +1,199 @@
+import React, { Fragment, useEffect, useRef, useState } from "react";
+import { Check, Copy, FolderOpen, Globe2, Keyboard, Monitor, Puzzle, Server, SquareTerminal } from "lucide-react";
+import { api, native, nativeAvailable, writeClipboard } from "./api.js";
+import { getClientContext, runtimeURL } from "./client-context.mjs";
+import { useTranslation } from "./interface-language.mjs";
+import { Modal } from "./modal";
+import {
+  approvalAllowDelayMs, approvalChannelsForContext, approvalRemainingSeconds, approvalTimed, approvalWaiting,
+  durationParts, fileTexts, isFileRequest, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
+} from "./host-approval-state.mjs";
+import "./host-approval-modal.css";
+
+// Host commands and plugin tools are approved in the Cage lite window
+// (upstream 0a89cd51, cbc89a1b, 28fe7ad9, dda5db38, 70de0628), in our modal
+// and our words: facts as name and value, no sentences. What the host
+// checked is shown in full and as it is: the directory, the command or the
+// arguments, standard input, the run options, the text a file tool writes.
+
+const permissionNames = {
+  files: ["读写文件", FolderOpen],
+  commands: ["运行命令", SquareTerminal],
+  screen: ["查看屏幕", Monitor],
+  input: ["控制键盘和鼠标", Keyboard],
+  network: ["访问网络", Globe2],
+};
+
+const writingTools = new Set(["write_local_file", "edit_local_file"]);
+
+function heading(item, tr) {
+  const host = item.host_name || tr("远程主机");
+  if (item.kind === "command") return item.target === "remote"
+    ? [tr("允许在远程主机「{0}」上运行命令？", host), Server, "remote"]
+    : [tr("允许 Claude 在这台电脑上运行命令？"), SquareTerminal, ""];
+  if (item.target === "remote_to_local") return [tr("允许远程主机「{0}」使用你这台电脑上的插件？", host), Puzzle, "inbound"];
+  if (item.target === "remote") return [item.from_view ? tr("允许远程主机「{0}」上的插件页面使用工具？", host) : tr("允许远程主机「{0}」上的 Claude 使用插件？", host), Server, "remote"];
+  if (isFileRequest(item)) return [writingTools.has(item.tool) ? tr("允许 Claude 修改这台电脑上的文件？") : tr("允许 Claude 读取这台电脑上的文件？"), FolderOpen, ""];
+  return [item.from_view ? tr("允许插件页面使用它的工具？") : tr("允许 Claude 使用这台电脑上的插件？"), Puzzle, ""];
+}
+
+function CodeCard({ label, text }) {
+  const tr = useTranslation();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <div className="host-approval-code-card">
+    <div className="host-approval-code-bar">
+      <span>{label}</span>
+      {text && <button type="button" className="host-approval-copy" onClick={async () => {
+        try { await writeClipboard(text); setCopied(true); } catch { /* copying never stands in the way of an answer */ }
+      }}>{copied ? <Check size={12} /> : <Copy size={12} />}<span>{copied ? tr("已复制") : tr("复制")}</span></button>}
+    </div>
+    {text ? <pre className="host-approval-code"><code>{text}</code></pre> : <div className="host-approval-empty">{tr("无")}</div>}
+  </div>;
+}
+
+// DenyButton counts down to the moment the request ends on its own. Its width
+// is the widest its text gets, so the buttons beside it stay where they are.
+function DenyButton({ item, now, disabled, onDeny }) {
+  const tr = useTranslation();
+  const timed = approvalTimed(item);
+  const remaining = approvalRemainingSeconds(item, now);
+  const label = timed ? tr("拒绝 · {0} 秒", remaining) : tr("拒绝");
+  const widest = timed ? tr("拒绝 · {0} 秒", String(Math.max(remaining, Math.ceil(item.timeout_sec || 0))).replace(/\d/g, "0")) : label;
+  return <button type="button" className="host-approval-deny" disabled={disabled} onClick={onDeny} autoFocus>
+    <span className="host-approval-deny-text" aria-hidden="true">{widest}</span>
+    <span className="host-approval-deny-text">{label}</span>
+  </button>;
+}
+
+export function HostApprovalModal({ item, waiting = 0, submitting = false, error = "", onRespond }) {
+  const tr = useTranslation();
+  const respond = useRef(onRespond);
+  respond.current = onRespond;
+  const [now, setNow] = useState(() => Date.now());
+  const [allowReady, setAllowReady] = useState(false);
+  const expired = useRef(false);
+  const [title, Icon, tone] = heading(item, tr);
+  const permissions = (item.permissions || []).filter((name) => permissionNames[name]);
+  const file = isFileRequest(item);
+  const text = payloadText(item);
+  useEffect(() => {
+    setAllowReady(false);
+    expired.current = false;
+    const tick = setInterval(() => setNow(Date.now()), 250);
+    const ready = setTimeout(() => setAllowReady(true), approvalAllowDelayMs);
+    return () => { clearInterval(tick); clearTimeout(ready); };
+  }, [item.id]);
+  // At zero the request is refused, once, as the deny button says.
+  useEffect(() => {
+    if (!approvalTimed(item) || expired.current || approvalRemainingSeconds(item, now) > 0) return;
+    expired.current = true;
+    respond.current?.("deny");
+  }, [item, now]);
+  const limit = durationParts(item.time_limit);
+  const facts = [
+    item.target !== "local" && [tr("远程主机"), item.host_name || tr("远程主机")],
+    item.kind === "tool" && [tr("插件"), item.plugin === "commands" ? tr("主机模式") : item.plugin],
+    item.kind === "tool" && [tr("工具"), <code key="t">{item.tool}</code>],
+    item.from_view && [tr("来源"), tr("插件页面")],
+    item.project_name && [tr("项目"), item.project_name],
+    item.dir && [tr("目录"), <code key="d">{item.dir}</code>],
+    file && [tr("路径"), <code key="p">{item.path}</code>],
+    file && item.summary && item.summary !== item.path && [tr("操作"), <code key="s">{item.summary}</code>],
+    item.kind === "command" && item.shell && [tr("命令行"), item.shell],
+    [tr("运行于"), item.target === "remote" ? tr("远程主机 · 系统账户") : tr("这台电脑 · 当前用户")],
+    item.background && [tr("运行方式"), limit ? tr("后台运行 · 最长 {0}", tr(...limit)) : tr("后台运行")],
+    permissions.length > 0 && [tr("权限"), <span key="p" className="host-approval-chips">{permissions.map((name) => {
+      const [label, PermIcon] = permissionNames[name];
+      return <span key={name} className="host-approval-chip"><PermIcon size={12} aria-hidden="true" />{tr(label)}</span>;
+    })}</span>],
+  ].filter(Boolean);
+  const aside = <>
+    {waiting > 0 && <span className="host-approval-queue" title={tr("排队中的请求")}>+{waiting}</span>}
+    {item.force_ask && <span className="host-approval-chip strong">{tr("每次确认")}</span>}
+  </>;
+  return <div className="host-approval-layer">
+    <Modal
+      title={title}
+      icon={<span className={`host-approval-badge${tone ? " " + tone : ""}`} aria-hidden="true"><Icon size={17} /></span>}
+      aside={aside}
+      onClose={submitting ? undefined : () => respond.current?.("deny")}
+      scrimCloses={false}
+      closeLabel="拒绝"
+      footer={<>
+        <DenyButton item={item} now={now} disabled={submitting} onDeny={() => onRespond("deny")} />
+        {!item.force_ask && <button type="button" disabled={submitting || !allowReady} onClick={() => onRespond("always")}>{tr("始终允许")}</button>}
+        <button type="button" className="primary" disabled={submitting || !allowReady} onClick={() => onRespond("once")}>{tr("允许一次")}</button>
+      </>}
+    >
+      <div className="modal-body host-approval-body">
+        <dl className="host-approval-facts">
+          {facts.map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd>{value}</dd></Fragment>)}
+        </dl>
+        {!file && <CodeCard label={item.kind === "command" ? tr("命令") : tr("参数")} text={text} />}
+        {item.stdin && <CodeCard label={tr("标准输入")} text={item.stdin} />}
+        {item.options && <CodeCard label={tr("运行选项")} text={item.options} />}
+        {fileTexts(item).map(([label, value]) => <CodeCard key={label} label={tr(label)} text={value} />)}
+        {error && <p className="error-message" role="alert">{tr(error)}</p>}
+      </div>
+    </Modal>
+  </div>;
+}
+
+// The questions come over event streams from this computer and, for a desktop
+// window on this computer's environment, from its controller. The window is
+// brought to the front for each new one.
+export function HostApprovalOverlay({ connectionKey }) {
+  const [queue, setQueue] = useState([]);
+  const [submitting, setSubmitting] = useState("");
+  const [error, setError] = useState("");
+  const focused = useRef(new Set());
+  useEffect(() => {
+    if (!nativeAvailable()) return undefined;
+    const channels = approvalChannelsForContext(getClientContext(), runtimeURL);
+    const streams = channels.map((channel) => {
+      const stream = new EventSource(channel.eventsUrl);
+      stream.addEventListener("request", (event) => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.id) return;
+        setQueue((old) => upsertApprovalQueue(old, { ...payload, channel: channel.key, respondPath: channel.respondPath(payload.id) }));
+        if (!focused.current.has(payload.id)) {
+          focused.current.add(payload.id);
+          if (focused.current.size > 64) focused.current.delete(focused.current.values().next().value);
+          void native("focusWindow").catch(() => {});
+        }
+      });
+      stream.addEventListener("resolved", (event) => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.id) return;
+        setQueue((old) => removeApprovalFromQueue(old, payload.id));
+        setSubmitting((current) => current === payload.id ? "" : current);
+      });
+      // The host sends its open request again when the stream reconnects.
+      stream.addEventListener("error", () => setQueue((old) => old.filter((entry) => entry.channel !== channel.key)));
+      return stream;
+    });
+    return () => { for (const stream of streams) stream.close(); setQueue([]); setSubmitting(""); setError(""); };
+  }, [connectionKey]);
+  const active = queue[0];
+  if (!active) return null;
+  const respond = async (scope) => {
+    if (submitting === active.id) return;
+    setSubmitting(active.id);
+    setError("");
+    try {
+      await api(active.respondPath, { scope });
+      setQueue((old) => removeApprovalFromQueue(old, active.id));
+    } catch (e) {
+      if (e?.status === 404) setQueue((old) => removeApprovalFromQueue(old, active.id));
+      else setError(e?.message || "");
+    } finally { setSubmitting(""); }
+  };
+  return <HostApprovalModal key={active.id} item={active} waiting={approvalWaiting(queue)} submitting={submitting === active.id} error={error} onRespond={respond} />;
+}

@@ -124,3 +124,89 @@ func TestDesktopEntryWindowCanManageRemotePlugins(t *testing.T) {
 		t.Fatalf("desktop window could not enable remote plugins: %d, forwarded=%d", code, forwarded.Load())
 	}
 }
+
+// The local transport authenticates to the controller for the gateway: an
+// approval request is forwarded only from the trusted window, never from a
+// browser or the agent channel (upstream dda5db38). A remote host's window
+// streams are not reached through the gateway at all.
+func TestLocalGatewayChecksApprovalWindowBeforeForwarding(t *testing.T) {
+	var forwarded atomic.Int32
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer stub.Close()
+
+	s := testServer(t)
+	s.desktopEntry = true
+	s.remote = newDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: stub})
+	t.Cleanup(s.remote.close)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	target := &desktopTarget{id: "local-test", mode: "local", ctx: ctx, cancel: cancel, session: &remotehost.Session{
+		Origin: stub.URL, Context: ctx, Transport: stub.Client().Transport,
+	}}
+	s.remote.desktop.active = target
+	s.remote.desktop.generation = target.id
+	browser := launchWindowSession(t, s, `{"token":"`+s.token+`"}`)
+	window := launchWindowSession(t, s, `{"token":"`+s.token+`","trusted_view":true}`)
+
+	send := func(method, path, connection, initiator string, cookies []*http.Cookie) int {
+		r := httptest.NewRequest(method, s.origin+path, nil)
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set(connectionHeader, connection)
+		r.Header.Set(jobInitiatorHeader, initiator)
+		for _, cookie := range cookies {
+			r.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		s.handler().ServeHTTP(rec, r)
+		return rec.Code
+	}
+	for _, path := range []string{"events", "example"} {
+		method := http.MethodGet
+		if path != "events" {
+			method = http.MethodPost
+		}
+		for _, tc := range []struct {
+			name      string
+			cookies   []*http.Cookie
+			initiator string
+			want      int
+		}{
+			{"browser", browser, "", http.StatusForbidden},
+			{"agent", window, jobInitiatorAgent, http.StatusForbidden},
+			{"window", window, "", http.StatusNoContent},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				if code := send(method, "/api/host-tools/approvals/"+path, target.id, tc.initiator, tc.cookies); code != tc.want {
+					t.Fatalf("status = %d, want %d", code, tc.want)
+				}
+			})
+		}
+	}
+	if got := forwarded.Load(); got != 2 {
+		t.Fatalf("forwarded %d requests, want only the two window requests", got)
+	}
+
+	remoteTarget := &desktopTarget{id: "conn-remote-1", mode: "remote", ctx: ctx, cancel: cancel, session: &remotehost.Session{
+		Origin: stub.URL, Context: ctx, Transport: stub.Client().Transport, Client: stub.Client(),
+		Manifest: remotehost.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("c", 64)},
+	}}
+	d := s.remote.desktop
+	d.mu.Lock()
+	d.active, d.generation = remoteTarget, remoteTarget.id
+	d.mu.Unlock()
+	for _, path := range []string{"events", "example"} {
+		method := http.MethodGet
+		if path != "events" {
+			method = http.MethodPost
+		}
+		if code := send(method, "/api/host-tools/approvals/"+path, remoteTarget.id, "", window); code != http.StatusNotFound {
+			t.Fatalf("remote %s: status = %d, want 404", path, code)
+		}
+	}
+	if got := forwarded.Load(); got != 2 {
+		t.Fatalf("a remote host's approval stream was forwarded (%d)", got)
+	}
+}

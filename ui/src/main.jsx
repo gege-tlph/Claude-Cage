@@ -46,6 +46,8 @@ import { environmentState } from "./tray-state.mjs";
 import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
+import { HostApprovalOverlay } from "./host-approval-modal";
+import { hostModeActive } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
@@ -421,6 +423,16 @@ function App() {
     }
     setPluginPage(page); setManagementPage("plugins");
     if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+  };
+  // Host mode lets Claude act on the computer: while it is in effect, the
+  // status bar says so and opens its page.
+  const hostModeOn = hostModeActive(hostPlugins.view);
+  const openHostMode = () => {
+    setSettingsOpen(false);
+    setSafetyOpen(false);
+    if (sidebarCollapsed) persist("cage-sidebar-collapsed", false, setSidebarCollapsed);
+    setPluginSidebar(true);
+    openPluginPage({ kind: "plugin", name: "commands" });
   };
   const leavePlugins = () => {
     openPluginPage(null);
@@ -2609,6 +2621,13 @@ function App() {
             <MicrophoneIndicator mic={mic} />
             <AudioControls audio={audio} />
             <EnvironmentClock timezone={settings.timezone} clock12Hour={settings.clock_12_hour} />
+            {pluginsAvailable && hostModeOn && (
+              <button className="status-host-mode" aria-current={managementPage === "plugins" && pluginPage?.kind === "plugin" && pluginPage.name === "commands" ? "page" : undefined}
+                onClick={openHostMode}>
+                <TerminalSquare size={12} />
+                <span>{tr("主机模式")}</span>
+              </button>
+            )}
             {running && restartPending.length > 0 && (
               <button className="status-restart-pending" disabled={busy} onClick={() => askRestart(restartPending)}>
                 <RefreshCw size={12} />
@@ -2867,6 +2886,9 @@ function App() {
         />
       )}
       {dialogs}
+      <HostApprovalOverlay
+        connectionKey={`${getClientContext().mode}:${getClientContext().connection_id}:${getClientContext().connection?.state || ""}`}
+      />
     </div>
     </SafetyChecklistContext.Provider>
   );

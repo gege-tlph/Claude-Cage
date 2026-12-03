@@ -403,10 +403,15 @@
 .plugin-segmented { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
 .plugin-segmented button { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 5px 12px; font-size: 0.8571rem; }
 .plugin-segmented button[aria-checked="true"] { background: var(--paper); color: var(--strong); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
-.plugin-grant-projects { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
-.plugin-grant-projects li { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); }
-.plugin-grant-projects code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
-.plugin-grant-projects button { flex: none; padding: 3px 10px; font-size: 0.8571rem; }
+/* One "always allow" per row: name, what it covers, and taking it back. */
+.plugin-grant-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.plugin-grants-page .plugin-grants { margin: 0; }
+.plugin-grants-page .plugin-grants > .plugin-grant-list:first-child { margin-top: 0; }
+.plugin-grant-row { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) auto; align-items: center; gap: 12px; min-width: 0; }
+.plugin-grant-row > strong, .plugin-grant-row > code { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 0.9286rem; font-weight: 500; }
+.plugin-grant-scope { min-width: 0; color: var(--muted); font-size: 0.8571rem; overflow-wrap: anywhere; }
+.plugin-grant-row.dead .plugin-grant-scope { color: var(--warning); }
+.plugin-grant-row > button { flex: none; padding: 3px 10px; font-size: 0.8571rem; }
 p.plugin-grants-empty { margin-top: 10px; }
 
 /* Market sections and categories */
