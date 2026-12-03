@@ -9,6 +9,11 @@ import (
 )
 
 func TestCorePathFollowsSymlinkedExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Review R4 of #1364 (54828425): Windows keeps the path it was
+		// started from. Runners that may create symbolic links reach this.
+		t.Skip("symbolic links are followed on macOS and Linux only")
+	}
 	dir := t.TempDir()
 	app := filepath.Join(dir, "app")
 	bin := filepath.Join(dir, "bin")
