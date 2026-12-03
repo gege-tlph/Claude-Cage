@@ -163,6 +163,11 @@ func CoreLogStream(store *diagnostics.Store, profile, level string) *diagnostics
 	runtimePath := filepath.Join(Dir(profile), "config.yaml")
 	return diagnostics.NewStreamWithConsumer(store, "proxy", level, nil, func(line string) bool {
 		if failure, ok := ClassifyDialFailure(line); ok {
+			if failure.Stage == DialStageHandshake && failedAtBindRelay(line, runtimePath) {
+				// The relay closed a dial it could not make, and logged why
+				// itself (M777-1b): this closing says nothing more.
+				return false
+			}
 			failure.Hop = failedHop(line, runtimePath)
 			failure.DomainServer = failedServerIsDomain(line)
 			_ = store.Record("warn", "proxy", failure.marker())
@@ -207,6 +212,31 @@ func failedHop(line, runtimePath string) string {
 	default:
 		return RouteHopRelay
 	}
+}
+
+// failedAtBindRelay: the endpoint the core failed at is its bind relay's.
+func failedAtBindRelay(line, runtimePath string) bool {
+	endpoints := dialFailureEndpoint.FindAllStringSubmatch(line, -1)
+	if endpoints == nil {
+		return false
+	}
+	data, err := os.ReadFile(runtimePath)
+	if err != nil {
+		return false
+	}
+	var config struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if yaml.Unmarshal(data, &config) != nil {
+		return false
+	}
+	for _, proxy := range config.Proxies {
+		if name, _ := proxy["name"].(string); name == BindRelayName {
+			server, _ := proxy["server"].(string)
+			return strings.EqualFold(endpoints[len(endpoints)-1][1], net.JoinHostPort(server, portString(proxy["port"])))
+		}
+	}
+	return false
 }
 
 // runtimeRouteEndpoints lists the server endpoints from entry to exit of the
@@ -255,7 +285,10 @@ func runtimeRouteEndpoints(path string) []string {
 	}
 	var reversed []string
 	seen := map[string]bool{}
-	for name := selected; name != "" && !seen[name]; {
+	// The bind relay (#777) is no hop of the route: the core dials the first
+	// hop through it, and the relay logs its failed dials as that hop's
+	// (M777-1).
+	for name := selected; name != "" && name != BindRelayName && !seen[name]; {
 		seen[name] = true
 		next := ""
 		if candidates, group := relayGroups[name]; group {
