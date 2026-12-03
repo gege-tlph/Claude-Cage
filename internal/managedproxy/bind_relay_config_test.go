@@ -96,12 +96,12 @@ func TestBindingMatchesFollowsTheBindRelayVerdict(t *testing.T) {
 	}
 	profile := t.TempDir()
 	path := filepath.Join(Dir(profile), "config.yaml")
-	plain := "interface-name: WLAN\nproxies:\n  - {name: direct, type: ss, server: 203.0.113.5, port: 8388}\n"
-	relayed, _, err := bindRelayRuntime([]byte(plain), "WLAN", 41234, "u1", "p1")
+	plain := "interface-name: test-nic0\nproxies:\n  - {name: direct, type: ss, server: 203.0.113.5, port: 8388}\n"
+	relayed, _, err := bindRelayRuntime([]byte(plain), "test-nic0", 41234, "u1", "p1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, _ := json.Marshal(bindRelayRecord{Protocol: bindRelayProtocol, Port: 41234, Username: "u1", Interface: "WLAN", Process: []byte(`{}`)})
+	record, _ := json.Marshal(bindRelayRecord{Protocol: bindRelayProtocol, Port: 41234, Username: "u1", Interface: "test-nic0", Process: []byte(`{}`)})
 	if err := Write(bindRelayRecordPath(profile), record); err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func TestBindingMatchesFollowsTheBindRelayVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 		if verdict {
-			_ = SaveBindRelayVerdict(profile, BindRelayVerdict{Interface: "WLAN"})
+			_ = SaveBindRelayVerdict(profile, BindRelayVerdict{Interface: "test-nic0"})
 		} else {
 			_ = ClearBindRelayVerdict(profile)
 		}
-		if got := BindingMatches(path, "WLAN"); got != want {
+		if got := BindingMatches(path, "test-nic0"); got != want {
 			t.Fatalf("verdict=%v relay=%v: matches=%v", verdict, strings.Contains(config, BindRelayName), got)
 		}
 	}

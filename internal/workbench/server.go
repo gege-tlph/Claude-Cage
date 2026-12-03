@@ -173,6 +173,7 @@ type Server struct {
 	proxyInterfaceError     string
 	proxyBindingCheck       proxyBindingCheck
 	coreRestart             proxyCoreRestart
+	bindRelay               bindRelayCheck
 	checkCancel             context.CancelFunc
 	lifeContext             context.Context
 	lifeCancel              context.CancelFunc
@@ -262,6 +263,10 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	defer listener.Close()
 	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, ProjectFileCache: true}}
 	s.jobs.decorate = s.ferryFailureTools
+	if !clientOnly && fullConfigPath == "" {
+		suspected := s.bindRelaySuspected
+		cage.InterfaceDialSuspected.Store(&suspected)
+	}
 	s.desktopEntry = fullConfigPath != ""
 	s.appUpdateConfigPath = configPath
 	if fullConfigPath != "" {
@@ -956,7 +961,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	p := s.preferences
 	s.mu.Unlock()
-	jsonReply(w, settingsView(c, p))
+	view := settingsView(c, p)
+	view.BindRelayActive = !p.BindRelayOff && s.bindRelayActive()
+	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {
 	v, _, ok := s.proposedWithOptions(w, r)
@@ -984,6 +991,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.TLSClientHelloSplit = s.preferences.TLSClientHelloSplit
 	input.DirectLAN = s.preferences.DirectLAN
 	input.LocationIPInfoFallback = s.preferences.LocationIPInfoFallback
+	input.BindRelayOff = s.preferences.BindRelayOff
 	s.mu.Unlock()
 	// Clients predating the DNS options keep the saved ones.
 	if current, err := loadConfig(s.configPath); err == nil {

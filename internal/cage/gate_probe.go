@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -140,6 +141,17 @@ var (
 	// exit probe ran, so no request left the host.
 	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
+
+// InterfaceDialSuspected is told, without waiting, when an exit probe saw
+// the core's dials through its bound interface fail the way #777, #1106 and
+// #1163 report. That only starts a check: the workbench's A/B dial decides.
+var InterfaceDialSuspected atomic.Pointer[func()]
+
+func suspectInterfaceDial() {
+	if f := InterfaceDialSuspected.Load(); f != nil {
+		go (*f)()
+	}
+}
 
 // ExitProbeTransient reports whether an exit probe failed only because every
 // request timed out, with nothing but timeouts in the core's dial log
@@ -267,6 +279,10 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 			failure.Hop = ""
 		}
 		f := probeDialFailure(failure)
+		if failure.Stage == managedproxy.DialStageBind && failure.Cause == "address-unavailable" ||
+			runtime.GOOS == "linux" && failure.Stage == managedproxy.DialStageConnect && failure.Cause == "timeout" && onlyCoreTimeouts {
+			suspectInterfaceDial()
+		}
 		if allTimedOut && onlyCoreTimeouts {
 			// Every request and every classified core failure timed out: the
 			// live monitor may retry within its existing lease (upstream
@@ -286,6 +302,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// The core log is shared with concurrent requests. Its refusal can
 		// explain an interrupted handshake, but never a response, timeout,
 		// certificate failure or another specific error from this probe.
+		suspectInterfaceDial()
 		return "", probeInterfaceRefused(ErrInterfaceDialRefused)
 	}
 	if allTLSHandshakeFailed && !allTimedOut {

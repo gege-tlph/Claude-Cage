@@ -3,6 +3,8 @@ package managedproxy
 import (
 	"encoding/json"
 	"errors"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -62,10 +64,35 @@ func LoadBindRelayVerdict(profile string) (BindRelayVerdict, bool) {
 	return v, true
 }
 
-// bindRelayWanted: the core binding iface starts in relay mode.
+// bindRelayWanted: the core binding iface starts in relay mode. A verdict
+// holds for the network it was made on: on another one the default binding
+// comes back, and a failure there is checked anew (design: 收回).
 func bindRelayWanted(profile, iface string) bool {
 	v, ok := LoadBindRelayVerdict(profile)
-	return ok && v.Interface == iface && bindRelaySupported
+	return ok && bindRelaySupported && v.Interface == iface && v.Network == BindRelayNetwork(iface)
+}
+
+// BindRelayNetwork names the IPv4 network iface is on ("192.168.1.0/24"),
+// or "" without one.
+func BindRelayNetwork(iface string) string {
+	i, err := net.InterfaceByName(iface)
+	if err != nil {
+		return ""
+	}
+	addrs, err := i.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		prefix, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		if addr := prefix.Addr().Unmap(); addr.Is4() && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() && !addr.IsUnspecified() {
+			return netip.PrefixFrom(addr, prefix.Bits()).Masked().String()
+		}
+	}
+	return ""
 }
 
 // runtimeBindRelay finds the relay node in a runtime config's proxies. A

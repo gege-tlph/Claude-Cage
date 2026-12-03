@@ -74,6 +74,10 @@ type Preferences struct {
 	// after the five default location providers all fail. Off by default; its
 	// answer counts at country level only.
 	LocationIPInfoFallback bool `json:"location_ipinfo_fallback,omitempty"`
+	// BindRelayOff turns the interface-binding compatibility mode off: the
+	// core always binds its interface itself, and no A/B dial runs (#777).
+	// On by default, when the mode starts only on the program's own finding.
+	BindRelayOff bool `json:"bind_relay_off,omitempty"`
 }
 
 func (p Preferences) locationOptions() exitpolicy.LookupOptions {
@@ -182,6 +186,9 @@ type Settings struct {
 	Locale            string          `json:"locale"`
 	BrowserLanguage   string          `json:"browser_language"`
 	ExitPolicy        cage.ExitPolicy `json:"exit_policy"`
+	// BindRelayActive: the core runs in the compatibility mode now. Shown
+	// only, never saved.
+	BindRelayActive bool `json:"bind_relay_active,omitempty"`
 }
 type Location struct {
 	IP                       string    `json:"ip"`
