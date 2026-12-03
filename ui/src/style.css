@@ -3610,6 +3610,7 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 /* A saved setting the running environment applies at its next start. */
 .restart-tag { display: inline-block; margin-inline-start: 8px; padding: 0 6px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.6; color: var(--accent); background: var(--accent-soft); vertical-align: middle; white-space: nowrap; }
 .status-bar .status-restart-pending { color: var(--accent); }
+.status-bar .status-host-mode { color: var(--accent); }
 
 .terminal-split-viewport { position: absolute; inset: 0; pointer-events: none; }
 .terminal-split-viewport[hidden] { display: none; }
