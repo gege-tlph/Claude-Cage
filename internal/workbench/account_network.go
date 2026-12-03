@@ -932,21 +932,11 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 	if s.vmRunning() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		id := a.DesktopInstanceID
-		if id == "" {
-			id = a.ID
-		} // Directories created by earlier workbenches.
-		unit := "desktop-" + id + ".service"
-		if id == "default" {
-			unit = "desktop-session.service"
-		}
-		state, err := s.guest(ctx, fmt.Sprintf("systemctl show --property=ActiveState --value %s", unit))
+		stopped, err := s.accountDesktopsStopped(ctx, list, a)
 		if err != nil {
 			return false, errors.New("无法确认账号 Desktop 状态，暂未更改出口")
 		}
-		switch strings.TrimSpace(string(state)) {
-		case "inactive", "failed":
-		default:
+		if !stopped {
 			return false, errors.New("请先关闭该账号的 Desktop，再切换出口")
 		}
 		if a.ProxyNodeID != "" {
@@ -961,6 +951,34 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 	a.ProxyNodeID, a.ProxyViaID = node, via
 	a.DesktopDedicatedNetwork = false
 	return restart, nil
+}
+
+// accountDesktopsStopped reports whether every Desktop running as the
+// account has stopped: its own and, when the account is signed in to a
+// restored default Desktop, that one too (upstream 4f1aeefd).
+func (s *Server) accountDesktopsStopped(ctx context.Context, list *claudeAccountList, a *claudeAccount) (bool, error) {
+	id := a.DesktopInstanceID
+	if id == "" {
+		id = a.ID // Directories created by earlier workbenches.
+	}
+	units := []string{"desktop-" + id + ".service"}
+	if id == "default" {
+		units[0] = "desktop-session.service"
+	} else if list.RestoredDefault != nil && list.RestoredDefault.AccountID == a.ID {
+		units = append(units, "desktop-session.service")
+	}
+	for _, unit := range units {
+		state, err := s.guest(ctx, "systemctl show --property=ActiveState --value "+unit)
+		if err != nil {
+			return false, err
+		}
+		switch strings.TrimSpace(string(state)) {
+		case "inactive", "failed":
+		default:
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (s *Server) checkAccountNetworkIdle(ctx context.Context, id, probeErrMsg, busyErrMsg string) error {

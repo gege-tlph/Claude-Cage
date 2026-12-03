@@ -22,7 +22,7 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { guestKeys } from "./guest-keys.mjs";
 import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
-import { runtimeSocketURL } from "./client-context.mjs";
+import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
@@ -72,7 +72,10 @@ function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick
   );
 }
 
-function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pending, onSubmit, onCancel, flat = false }) {
+// onRestore: 恢复默认 Desktop on a row of its own under the form (upstream
+// 5f976a4e, version A of the 12-03 mock-up), while the default is deleted or
+// merged and this is the local window.
+function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pending, onSubmit, onCancel, onRestore, flat = false }) {
   const tr = useTranslation();
   return (
     <div
@@ -100,6 +103,11 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
         {flat && (
           <button type="button" className="quiet-button" disabled={Boolean(pending)} onClick={onCancel}>
             {tr("取消")}
+          </button>
+        )}
+        {onRestore && (
+          <button type="button" className="desktop-create-restore" disabled={disabled || Boolean(pending)} onClick={(event) => onRestore(event.currentTarget)}>
+            {tr("恢复默认 Desktop")}
           </button>
         )}
       </div>
@@ -225,6 +233,32 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     await refresh();
     return updated;
   }
+  // The host brings back a deleted or merged default Desktop for paired
+  // phones (upstream 5f976a4e); the old app data in the environment is
+  // archived, and an account's own Desktop stays (4f1aeefd).
+  async function restoreDefault(anchor = null) {
+    if (lock.current) return false;
+    const confirmed = await confirm({
+      title: translate("恢复默认 Desktop？"),
+      body: translate("旧应用资料会归档。"),
+      confirm: translate("恢复"),
+      pendingLabel: translate("正在恢复…"),
+      anchor,
+      submit: async () => {
+        if (lock.current) throw new Error(translate("另一个操作仍在进行，请稍候"));
+        lock.current = true;
+        setPending("restore-default");
+        try {
+          await api("/desktop-instances/restore-default", { confirm: true });
+          await refresh();
+        } finally {
+          lock.current = false;
+          setPending("");
+        }
+      },
+    });
+    return Boolean(confirmed);
+  }
   async function remove(account, anchor = null) {
     if (lock.current) return false;
     const confirmed = await confirm({
@@ -267,6 +301,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     pending,
     act,
     rename,
+    restoreDefault,
     remove,
     refresh,
     hidePane: (id) => setPanes((old) => old.filter((pane) => pane.id !== id)),
@@ -313,6 +348,10 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
     setCreating(false);
     setAccountID("");
   };
+  // Phones open the default Desktop only; the local window can bring it back.
+  const restore = !showDefault && !isRemoteClient() ? async (anchor) => {
+    if (await model.restoreDefault(anchor)) cancelCreate();
+  } : undefined;
   const choose = async () => {
     if (await model.act({ id: accountID }, "start", false, true)) {
       setCreating(false);
@@ -395,6 +434,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
             pending={pending}
             onSubmit={choose}
             onCancel={cancelCreate}
+            onRestore={restore}
             flat
           />
         )}
@@ -551,6 +591,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                   pending={pending}
                   onSubmit={choose}
                   onCancel={cancelCreate}
+                  onRestore={restore}
                 />
               )}
             </div>

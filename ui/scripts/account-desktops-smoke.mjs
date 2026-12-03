@@ -21,6 +21,7 @@ let defaultStopped = 0;
 let defaultRemoved = false;
 let failDelete = false;
 const deletedIDs = [];
+let restores = 0;
 
 try {
   state.status.ready = state.status.vm_running = true;
@@ -37,6 +38,14 @@ try {
   await page.route("**/api/desktop-instances**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api", "");
+    // Upstream 5f976a4e: the host brings back the deleted default Desktop.
+    if (path === "/desktop-instances/restore-default" && req.method() === "POST") {
+      assert.deepEqual(req.postDataJSON(), { confirm: true });
+      restores++;
+      defaultRemoved = false;
+      instances = [{ id: "default", number: 0, label: "默认 Desktop", running: false, dedicated: false }, ...instances];
+      return route.fulfill({ json: instances[0] });
+    }
     if (path === "/desktop-instances" && req.method() === "GET") {
       return route.fulfill({ json: { supported: true, accounts, instances, redirects: {}, default_removed: defaultRemoved } });
     }
@@ -195,8 +204,63 @@ try {
   await page.getByRole("button", { name: "#01 工作账号 · 运行中", exact: true }).waitFor();
   await page.getByRole("button", { name: "待登录 Desktop · 运行中", exact: true }).waitFor();
 
+  // Version A of the 12-03 mock-up: 恢复默认 Desktop on a row of its own
+  // under the form, while the default is deleted; confirmed in our dialog.
+  assert.equal(defaultRemoved, true);
+  const create = page.locator(".desktop-create > button.sidebar-link");
+  await create.click();
+  const restoreButton = page.getByRole("button", { name: "恢复默认 Desktop", exact: true });
+  await restoreButton.waitFor();
+  const [openBox, restoreBox] = [await page.getByRole("button", { name: "打开 Desktop", exact: true }).boundingBox(), await restoreButton.boundingBox()];
+  assert.ok(restoreBox.y >= openBox.y + openBox.height, "恢复默认 Desktop sits on its own row under 打开 Desktop");
+  await restoreButton.click();
+  const restore = page.getByRole("dialog", { name: "恢复默认 Desktop？", exact: true });
+  await restore.getByText("旧应用资料会归档。", { exact: true }).waitFor();
+  await restore.getByRole("button", { name: "取消", exact: true }).click();
+  await restore.waitFor({ state: "hidden" });
+  assert.equal(defaultRemoved, true);
+  assert.equal(restores, 0);
+  await restoreButton.click();
+  await restore.getByRole("button", { name: "恢复", exact: true }).click();
+  await restore.waitFor({ state: "hidden" });
+  assert.equal(defaultRemoved, false);
+  assert.equal(restores, 1);
+  assert.equal(instances.filter((d) => d.id === "default").length, 1);
+  await page.getByRole("button", { name: "默认 Desktop", exact: true }).waitFor();
+  // The form closes, and with the default back there is nothing to restore.
+  await restoreButton.waitFor({ state: "detached" });
+  assert.equal(await create.getAttribute("aria-expanded"), "false");
+  await create.click();
+  await page.getByRole("button", { name: "打开 Desktop", exact: true }).waitFor();
+  assert.equal(await restoreButton.count(), 0);
+
   assert.deepEqual(errors, []);
-  console.log("PASS: desktop instance rename, default delete, flat single-instance mode, create-to-tree transition, and account preservation");
+  console.log("PASS: desktop instance rename, default delete, flat single-instance mode, create-to-tree transition, account preservation, and restoring the default Desktop");
 } finally {
   await browser.close();
+}
+
+// A remote window cannot restore the default Desktop: the row is not there.
+{
+  const remote = await createWorkbench({
+    url: base,
+    clientContext: { mode: "remote", connection_id: "remote", client_platform: "windows", server_platform: "linux", connection: { state: "connected" } },
+    beforeNavigate: async (page, fixture) => {
+      Object.assign(fixture.status, { ready: true, vm_running: true, account_desktops_supported: true, desktop_catalog_revision: 1 });
+      await page.route("**/api/desktop-instances**", (route) => route.fulfill({ json: {
+        supported: true, accounts, redirects: {}, default_removed: true,
+        instances: [{ id: instanceA, account_id: accountA, number: 1, label: "工作账号", running: false, dedicated: false }, { id: pendingB, number: 0, label: "待登录 Desktop", running: false, dedicated: false }],
+      } }));
+    },
+  });
+  try {
+    await remote.page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
+    await remote.page.locator(".desktop-create > button.sidebar-link").click();
+    await remote.page.getByRole("button", { name: "打开 Desktop", exact: true }).waitFor();
+    assert.equal(await remote.page.getByRole("button", { name: "恢复默认 Desktop", exact: true }).count(), 0);
+    assert.deepEqual(remote.errors, []);
+    console.log("PASS: a remote window offers no 恢复默认 Desktop");
+  } finally {
+    await remote.browser.close();
+  }
 }

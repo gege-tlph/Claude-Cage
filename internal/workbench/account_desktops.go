@@ -179,8 +179,8 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	}
 	var err error
 	scope := "stop"
-	if action == "delete" {
-		scope = "delete"
+	if action == "delete" || action == "restore-default" {
+		scope = action
 	}
 	var key []byte
 	if action == "start" {
@@ -235,6 +235,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	if err != nil {
 		if action == "delete" {
 			return errors.New("无法清理环境内的 Desktop 实例数据，暂未删除记录，请重试")
+		}
+		if action == "restore-default" {
+			return errors.New("恢复默认 Desktop 失败，原因是没能归档环境里的旧应用资料。解决建议：重启环境后重试。")
 		}
 		msg := "Desktop 操作失败，请确认已安装 Claude Desktop 并检查环境服务"
 		if bytes.Contains(output, []byte("专属网络尚未就绪")) {
