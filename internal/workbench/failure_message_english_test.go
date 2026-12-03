@@ -39,13 +39,18 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 			}
 		}
 	}
-	for _, rule := range failureRules {
-		output := rule.patterns[0]
-		message := executionFailure("启动环境", errors.New("exit status 1"), output).Error()
-		if !strings.Contains(message, strings.TrimRight(rule.reason, "。；;")) {
-			t.Errorf("pattern %q did not select its own rule: %q", output, message)
+	for goos, rules := range map[string][]failureRule{
+		"":      append(append([]failureRule{}, earlyFailureRules...), failureRules...),
+		"linux": hostFailureRules["linux"], "windows": hostFailureRules["windows"],
+	} {
+		for _, rule := range rules {
+			output := rule.patterns[0]
+			message := executionFailureOn(goos, "启动环境", errors.New("exit status 1"), output).Error()
+			if !strings.Contains(message, strings.TrimRight(rule.reason, "。；;")) {
+				t.Errorf("%s: pattern %q did not select its own rule: %q", goos, output, message)
+			}
+			check(message)
 		}
-		check(message)
 	}
 	check(executionFailure("启动环境", errors.New("exit status 1"), "unknown").Error())
 	// Failures in three parts (desktop_failure.go): each part needs English.

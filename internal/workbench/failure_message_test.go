@@ -81,16 +81,22 @@ func TestExecutionFailureNamesInterruptedPackageInstallation(t *testing.T) {
 	}
 }
 
+// On Windows a missing QEMU is the bundled one, which the installer restores,
+// also when the prerequisite check prints the line Linux shares (#891).
 func TestExecutionFailureNamesMissingQEMU(t *testing.T) {
-	line := `level=fatal msg="exec: \"qemu-img\": executable file not found in %PATH%"`
-	message := executionFailure("准备 Debian 13 镜像", errors.New("exit status 1"), line).Error()
-	if !strings.Contains(message, "QEMU 组件") || !strings.Contains(message, "PATHEXT") {
-		t.Fatalf("%q -> %q", line, message)
+	for _, line := range []string{
+		`level=fatal msg="exec: \"qemu-img\": executable file not found in %PATH%"`,
+		"Error: Lima needs 'qemu-system-x86_64' on PATH (not found).\n  Install QEMU with: winget install -e --id SoftwareFreedomConservancy.QEMU",
+	} {
+		message := executionFailureOn("windows", "准备 Debian 13 镜像", errors.New("exit status 1"), line).Error()
+		if !strings.Contains(message, "QEMU 组件") || !strings.Contains(message, "安装程序") || strings.Contains(message, "软件包管理器") {
+			t.Errorf("%q -> %q", line, message)
+		}
 	}
 }
 
 // Linux prerequisites get Linux next steps, never the Windows installer's
-// PATHEXT hint (#891). The lines are what host.CheckPrereqs prints.
+// PATHEXT hint (#891). The lines are what host.LinuxPrereqs prints.
 func TestExecutionFailureNamesLinuxPrerequisites(t *testing.T) {
 	for line, want := range map[string]string{
 		"Error: " + host.QEMUMissing + "'qemu-system-x86_64' on PATH (not found).\n  Install with: sudo apt install qemu-system-x86": "软件包管理器安装 QEMU",
@@ -98,7 +104,7 @@ func TestExecutionFailureNamesLinuxPrerequisites(t *testing.T) {
 		"Error: " + host.KVMMissing + " (KVM unavailable).":                                                                          "/dev/kvm 不存在",
 		"Error: " + host.KVMAccessDenied + ".":                                                                                       "/dev/kvm 的权限",
 	} {
-		message := executionFailure("准备 Debian 13 镜像", errors.New("exit status 1"), line).Error()
+		message := executionFailureOn("linux", "准备 Debian 13 镜像", errors.New("exit status 1"), line).Error()
 		if !strings.Contains(message, want) || strings.Contains(message, "PATHEXT") {
 			t.Errorf("%q -> %q", line, message)
 		}
