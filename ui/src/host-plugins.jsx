@@ -125,6 +125,9 @@ export function useHostPlugins(active) {
   const [drafts, setDrafts] = useState({ loading: false, loaded: false, ready: false, items: [], error: "" });
   const [syncStatus, setSyncStatus] = useState(null);
   const [bridgeStatus, setBridgeStatus] = useState(null);
+  // clientGrants are the remote hosts' use of this computer's plugins, which
+  // this computer keeps, while a remote host is selected: { grants, error }.
+  const [clientGrants, setClientGrants] = useState(null);
   const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
@@ -138,16 +141,23 @@ export function useHostPlugins(active) {
     if (!isRemoteClient()) {
       setSyncStatus(null);
       setBridgeStatus(null);
+      setClientGrants(null);
       return;
     }
     try {
-      const [sync, bridge] = await Promise.all([
+      const [sync, bridge, grants] = await Promise.all([
         api("/client/plugins/sync").catch(() => null),
         api("/client/plugins/bridge").catch(() => null),
+        api("/client/plugins/grants").then(value => ({ grants: value?.grants || [], error: "" }),
+          e => (e.status === 404 ? null : { grants: null, error: e.message })),
       ]);
       if (!mounted.current) return;
       if (sync) setSyncStatus(previous => (sameState(previous, sync) ? previous : sync));
       if (bridge) setBridgeStatus(previous => (sameState(previous, bridge) ? previous : bridge));
+      if (grants) setClientGrants(previous => {
+        const next = grants.grants ? grants : { grants: previous?.grants || [], error: grants.error };
+        return sameState(previous, next) ? previous : next;
+      });
     } catch { /* Remote client status is best-effort alongside /host-tools. */ }
   }, []);
   const refresh = useCallback(async () => {
@@ -269,8 +279,18 @@ export function useHostPlugins(active) {
     } catch (e) { if (mounted.current) setActionError(e.message); return false; }
     finally { endBusy(); }
   }, [beginBusy, endBusy, refresh]);
+  const revokeClientGrant = useCallback(async (key) => {
+    beginBusy(`revoke:${key}`); setActionError("");
+    try {
+      const value = await api("/client/plugins/grants", { revoke: key });
+      if (mounted.current) setClientGrants({ grants: value?.grants || [], error: "" });
+      return true;
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy]);
   const error = actionError || loadError;
-  return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge };
+  return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
+    clientGrants, revokeClientGrant };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the
@@ -501,7 +521,9 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
   const inDrafts = page?.kind === "drafts";
   const inGrants = page?.kind === "grants";
-  const grantCount = view ? grantList(view).length : 0;
+  // While a remote host is selected, its grants and this computer's record
+  // of remote hosts using its plugins are counted together.
+  const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");
@@ -773,30 +795,10 @@ function Grants({ model, plugin, onConfirm }) {
 // plugins comes from this computer.
 function GrantsPage({ model }) {
   const tr = useTranslation();
-  const { view, busy, change } = model;
+  const { view, busy, change, revokeClientGrant } = model;
   const remote = isRemoteClient();
-  const [local, setLocal] = useState({ grants: [], error: "" });
-  const [revoking, setRevoking] = useState("");
-  const loadLocal = useCallback(async () => {
-    if (!remote) return;
-    try {
-      const value = await api("/client/plugins/grants");
-      setLocal({ grants: value?.grants || [], error: "" });
-    } catch (e) {
-      setLocal(previous => ({ ...previous, error: e.status === 404 ? "" : e.message }));
-    }
-  }, [remote]);
-  useEffect(() => { void loadLocal(); }, [loadLocal]);
+  const local = (remote && model.clientGrants) || { grants: [], error: "" };
   const grants = grantList(view);
-  const revokeLocal = async grant => {
-    setRevoking(grant.key);
-    try {
-      const value = await api("/client/plugins/grants", { revoke: grant.key });
-      setLocal({ grants: value?.grants || [], error: "" });
-    } catch (e) {
-      setLocal(previous => ({ ...previous, error: e.message }));
-    } finally { setRevoking(""); }
-  };
   const where = remote ? "远程主机" : "这台电脑";
   const empty = !grants.length && !local.grants.length;
   return (
@@ -820,7 +822,7 @@ function GrantsPage({ model }) {
           <div className="plugin-grants-head"><div><strong>{tr("这台电脑")}</strong></div></div>
           <ul className="plugin-grant-list">
             {local.grants.map(grant => <GrantRow key={grant.key} grant={grant} name={grant.name} where="这台电脑"
-              busy={Boolean(revoking)} onRevoke={() => revokeLocal(grant)} />)}
+              busy={Boolean(busy)} onRevoke={() => revokeClientGrant(grant.key)} />)}
           </ul>
         </section>}
       </>}
