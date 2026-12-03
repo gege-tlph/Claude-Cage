@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,6 +21,11 @@ import (
 
 	"github.com/miekg/dns"
 )
+
+// serverDNSRoundBudget bounds all node lookups of one binding pass (a network
+// monitor round, or a core start): a node not resolved by then keeps its last
+// result for this round (review 1203b B1, user 2026-12-03). Tests shorten it.
+var serverDNSRoundBudget = 3 * time.Second
 
 const (
 	serverDNSLookupTimeout     = 2 * time.Second
@@ -34,6 +42,11 @@ var (
 	fakeIPPrefix        = netip.MustParsePrefix("198.18.0.0/15")
 
 	errDNSNotFound = errors.New("dns name not found")
+	// errUnconfirmedPrivate: a resolver answered with a private address that
+	// no second resolver confirmed, and none answered with a public one. The
+	// cache treats it like a timeout, so the node keeps its last result.
+	// Internal like errDNSNotFound: it never reaches the interface.
+	errUnconfirmedPrivate = errors.New("private node address not confirmed by a second resolver")
 
 	// Non-macOS local container/VM bridges, hypervisor host-only networks, and
 	// Windows virtual switches / mobile hotspot adapters (English & Chinese).
@@ -153,6 +166,7 @@ var (
 	listHostInterfaces = systemHostInterfaces
 	probeRouteSourceIP = systemRouteSourceIP
 	lookupServerIPs    = dohLookupServerIPs
+	queryDoHServer     = querySingleDoHServer
 	nowFunc            = time.Now
 	dohTransport       = &http.Transport{
 		Proxy:               nil,
@@ -226,7 +240,20 @@ func (c *serverDNSCache) needsLookup(key string, retryFailed bool) bool {
 	return retryFailed && !entry.hasResult
 }
 
-func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, retryFailed bool) dnsLookupResult {
+// lastResultLocked is what a node keeps when its lookup gave no usable answer
+// this time: its last addresses up to serverDNSStaleMaxAge after they were
+// resolved, else no result (inconclusive), never "no address".
+func (c *serverDNSCache) lastResultLocked(key string, now time.Time) dnsLookupResult {
+	if prev, ok := c.entries[key]; ok && prev.hasResult && len(prev.addrs) > 0 && now.Sub(prev.resolvedAt) < serverDNSStaleMaxAge {
+		return dnsLookupResult{addrs: prev.addrs, ok: true}
+	}
+	return dnsLookupResult{}
+}
+
+// lookup resolves host once per cache period. ctx is the binding pass's: once
+// it ends (the round's budget is spent, or the monitor stopped), no lookup
+// starts or is waited for, and the host keeps its last result.
+func (c *serverDNSCache) lookup(ctx context.Context, host string, servers, bootstrap []string, ipv6, retryFailed bool) dnsLookupResult {
 	if len(servers) == 0 {
 		return dnsLookupResult{addrs: nil, ok: true}
 	}
@@ -239,17 +266,28 @@ func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, 
 			return dnsLookupResult{addrs: entry.addrs, ok: entry.hasResult}
 		}
 	}
+	if ctx.Err() != nil {
+		res := c.lastResultLocked(key, now)
+		c.mu.Unlock()
+		return res
+	}
 	if call, pending := c.inflight[key]; pending {
 		c.mu.Unlock()
-		<-call.done
-		return call.res
+		select {
+		case <-call.done:
+			return call.res
+		case <-ctx.Done():
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.lastResultLocked(key, nowFunc())
+		}
 	}
 	gen := c.generation
 	call := &dnsLookupCall{done: make(chan struct{})}
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	rawAddrs, err := lookupServerIPs(host, servers, bootstrap, ipv6)
+	rawAddrs, err := lookupServerIPs(ctx, host, servers, bootstrap, ipv6)
 	sanitized := sanitizeResolvedIPs(rawAddrs)
 
 	c.mu.Lock()
@@ -260,6 +298,18 @@ func (c *serverDNSCache) lookup(host string, servers, bootstrap []string, ipv6, 
 		} else if errors.Is(err, errDNSNotFound) {
 			call.res = dnsLookupResult{addrs: nil, ok: true}
 		}
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		close(call.done)
+		c.mu.Unlock()
+		return call.res
+	}
+	if err != nil && ctx.Err() != nil {
+		// Cut short by the round's budget or a stop, not a DNS failure: keep
+		// the last result and leave the cache as it was, so the next round
+		// asks again.
+		call.res = c.lastResultLocked(key, now)
 		if c.inflight[key] == call {
 			delete(c.inflight, key)
 		}
@@ -414,12 +464,12 @@ func (r *nodeInterfaceResolver) hasActiveCandidateInterface(name, physical strin
 	return false
 }
 
-func (r *nodeInterfaceResolver) lookupHost(host string, retryFailed bool) dnsLookupResult {
+func (r *nodeInterfaceResolver) lookupHost(ctx context.Context, host string, retryFailed bool) dnsLookupResult {
 	if res, ok := r.callResults[host]; ok {
 		return res
 	}
 	servers := r.dnsConfig.resolversFor(host)
-	res := serverDNS.lookup(host, servers, r.dnsConfig.bootstrapResolvers, r.dnsConfig.ipv6, retryFailed)
+	res := serverDNS.lookup(ctx, host, servers, r.dnsConfig.bootstrapResolvers, r.dnsConfig.ipv6, retryFailed)
 	r.callResults[host] = res
 	return res
 }
@@ -427,8 +477,9 @@ func (r *nodeInterfaceResolver) lookupHost(host string, retryFailed bool) dnsLoo
 // prefetchNodeHosts resolves any uncached direct domain servers with bounded
 // concurrency and stores results in resolver.callResults so subsequent per-node
 // resolution in the same BindInterface / BindingMatches call never re-queries
-// a host (including failed hosts).
-func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) {
+// a host (including failed hosts). Once ctx ends, the hosts left keep their
+// last results.
+func prefetchNodeHosts(ctx context.Context, servers []string, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) {
 	var unique []string
 	seen := map[string]bool{}
 	for _, server := range servers {
@@ -476,7 +527,7 @@ func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfi
 			defer wg.Done()
 			for idx := range jobs {
 				host := uncached[idx]
-				results[idx] = serverDNS.lookup(host, dnsConfig.resolversFor(host), dnsConfig.bootstrapResolvers, dnsConfig.ipv6, retryFailed)
+				results[idx] = serverDNS.lookup(ctx, host, dnsConfig.resolversFor(host), dnsConfig.bootstrapResolvers, dnsConfig.ipv6, retryFailed)
 			}
 		}()
 	}
@@ -486,7 +537,7 @@ func prefetchNodeHosts(servers []string, physical string, dnsConfig nodeDNSConfi
 	}
 }
 
-func resolveNodeInterface(server, dialerProxy, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) (string, bool) {
+func resolveNodeInterface(ctx context.Context, server, dialerProxy, physical string, dnsConfig nodeDNSConfig, resolver **nodeInterfaceResolver, retryFailed bool) (string, bool) {
 	// A chained hop dials through its upstream proxy rather than directly from
 	// the host network stack, so host interface routing only applies to direct hops.
 	if strings.TrimSpace(dialerProxy) != "" {
@@ -510,11 +561,126 @@ func resolveNodeInterface(server, dialerProxy, physical string, dnsConfig nodeDN
 	if !r.hasCandidateNIC {
 		return "", false
 	}
-	res := r.lookupHost(host, retryFailed)
+	res := r.lookupHost(ctx, host, retryFailed)
 	if !res.ok {
 		return "", true
 	}
 	return selectHostRouteInterface(res.addrs, physical, r.ifaces, r.routeSource), false
+}
+
+// domainServer: the node's server is a name the host would have to resolve,
+// not an address.
+func domainServer(server string) bool {
+	if _, literal := parseLiteralServerIP(server); literal {
+		return false
+	}
+	return normalizeLookupHostname(server) != ""
+}
+
+// NodeScope is what the host resolves direct node domains for, besides the
+// environment's route (the CAGE group).
+type NodeScope struct {
+	// AccountRoutes are the account routes in use (AccountRouteID).
+	AccountRoutes []string
+	// Tested are the nodes, by ID, a latency test is about to measure: the
+	// user asked for them, so they count for that one check and binding.
+	Tested []string
+}
+
+// nodesInUse names the proxies of a runtime config that something dials, the
+// only ones whose domains the host resolves (review 1203b B2, user
+// 2026-12-03):
+//   - the environment's route, from the CAGE group through every hop and
+//     前置 group (all of its candidates);
+//   - each account route in use (AccountRouteID), from its rule;
+//   - each node a latency test measures (scope.Tested), with its hops;
+//   - every node reached so, also through its own credential: RelayEndpoint
+//     (Ferry's relay fetch, updates) and the exit checks dial a route node
+//     that way, which can be a direct copy of it (route-<id>).
+//
+// Other nodes of the subscriptions are not resolved.
+func nodesInUse(proxies, groups []map[string]any, rules []string, scope NodeScope) map[string]bool {
+	dialers := map[string]string{}
+	for _, proxy := range proxies {
+		if name, _ := proxy["name"].(string); name != "" {
+			dialer, _ := proxy["dialer-proxy"].(string)
+			dialers[name] = strings.TrimSpace(dialer)
+		}
+	}
+	members := map[string][]string{}
+	for _, group := range groups {
+		if name, _ := group["name"].(string); name != "" {
+			members[name] = anyToStringSlice(group["proxies"])
+		}
+	}
+	targets := map[string]string{}
+	for _, rule := range rules {
+		fields := strings.Split(rule, ",")
+		if len(fields) == 3 && strings.TrimSpace(fields[0]) == "IN-USER" {
+			targets[strings.TrimSpace(fields[1])] = strings.TrimSpace(fields[2])
+		}
+	}
+	used := map[string]bool{}
+	visited := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if name == "" || visited[name] {
+			return
+		}
+		visited[name] = true
+		if list, group := members[name]; group {
+			for _, member := range list {
+				visit(member)
+			}
+			return
+		}
+		dialer, proxy := dialers[name]
+		if !proxy {
+			return
+		}
+		used[name] = true
+		visit(dialer)
+		visit(targets[nodeUser(name)])
+	}
+	visit(Group)
+	for _, route := range scope.AccountRoutes {
+		visit(targets[nodeUser(route)])
+	}
+	for _, node := range scope.Tested {
+		visit(node)
+	}
+	return used
+}
+
+// runtimeNodesInUse is nodesInUse for a runtime config read as a generic map.
+func runtimeNodesInUse(config map[string]any, scope NodeScope) map[string]bool {
+	asMaps := func(raw any) []map[string]any {
+		list, _ := raw.([]any)
+		out := make([]map[string]any, 0, len(list))
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nodesInUse(asMaps(config["proxies"]), asMaps(config["proxy-groups"]), anyToStringSlice(config["rules"]), scope)
+}
+
+// accountRoutesBeside are the account routes in use that the last apply saved
+// with the store beside a runtime config (Store.AccountRoutes).
+func accountRoutesBeside(configPath string) []string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "sources.json"))
+	if err != nil {
+		return nil
+	}
+	var saved struct {
+		AccountRoutes []string `json:"account_routes"`
+	}
+	if json.Unmarshal(b, &saved) != nil {
+		return nil
+	}
+	return saved.AccountRoutes
 }
 
 func normalizeLookupHostname(server string) string {
@@ -655,12 +821,12 @@ func selectHostRouteInterface(addrs []netip.Addr, physical string, ifaces []host
 // dohLookupServerIPs resolves host using the proxy core's audited HTTPS DoH
 // endpoints (never falling back to the host system resolver). When ipv6 is
 // false (matching Mihomo's default ipv6: false), only A records are queried;
-// when ipv6 is true, both A and AAAA are queried.
-func dohLookupServerIPs(host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
+// when ipv6 is true, both A and AAAA are queried. ctx ends it early.
+func dohLookupServerIPs(ctx context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
 	if len(servers) == 0 {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), serverDNSLookupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, serverDNSLookupTimeout)
 	defer cancel()
 	qtypes := []uint16{dns.TypeA}
 	if ipv6 {
@@ -712,6 +878,73 @@ func dohLookupServerIPs(host string, servers, bootstrap []string, ipv6 bool) ([]
 	return nil, errors.New("节点 DoH 解析失败")
 }
 
+// publicNodeAddr: addr is a public unicast address. Everything else counts as
+// private for a node's answer: RFC 1918, CGNAT 100.64/10 (Tailscale),
+// link-local, ULA, loopback, unspecified, multicast and the fake-IP range.
+func publicNodeAddr(addr netip.Addr) bool {
+	addr = addr.WithZone("").Unmap()
+	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!tailscaleIPv4Prefix.Contains(addr) && !tailscaleIPv6Prefix.Contains(addr) && !fakeIPPrefix.Contains(addr)
+}
+
+// familyAnswers gathers one record type's answers from a node domain's
+// resolvers. Which resolver answers first must not decide the node's route
+// (review 1203b B2, user 2026-12-03):
+//   - a public answer from any resolver is used at once: a public address
+//     keeps the node on the physical uplink whatever the others say;
+//   - a private address is used only when two resolvers gave that same
+//     address, and no resolver gave a public one;
+//   - a private answer alone, or two that differ, is errUnconfirmedPrivate:
+//     the node keeps its last result.
+//
+// With a single resolver configured, its answer stands: there is no second
+// one to ask, and the core uses that same answer.
+type familyAnswers struct {
+	need   int // resolvers that must give the same private address
+	public []netip.Addr
+	votes  map[netip.Addr]int
+	order  []netip.Addr // private addresses in the order first given
+}
+
+func newFamilyAnswers(resolvers int) *familyAnswers {
+	return &familyAnswers{need: min(2, max(resolvers, 1)), votes: map[netip.Addr]int{}}
+}
+
+// add counts one resolver's answer and says whether it was public.
+func (a *familyAnswers) add(addrs []netip.Addr) bool {
+	seen := map[netip.Addr]bool{}
+	for _, addr := range addrs {
+		addr = addr.WithZone("").Unmap()
+		if !addr.IsValid() || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		if publicNodeAddr(addr) {
+			a.public = append(a.public, addr)
+			continue
+		}
+		if a.votes[addr] == 0 {
+			a.order = append(a.order, addr)
+		}
+		a.votes[addr]++
+	}
+	return len(a.public) > 0
+}
+
+// result decides on the answers given so far.
+func (a *familyAnswers) result() ([]netip.Addr, bool) {
+	if len(a.public) > 0 {
+		return a.public, true
+	}
+	var confirmed []netip.Addr
+	for _, addr := range a.order {
+		if a.votes[addr] >= a.need {
+			confirmed = append(confirmed, addr)
+		}
+	}
+	return confirmed, len(confirmed) > 0
+}
+
 func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, bootstrap []string) ([]netip.Addr, error) {
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(host), qtype)
@@ -726,25 +959,33 @@ func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, boo
 		err   error
 	}
 	ch := make(chan serverResult, len(servers))
+	// Read once: the queries left running after a public answer end with
+	// reqCtx, after this returns.
+	query := queryDoHServer
 	for _, server := range servers {
 		go func(endpoint string) {
-			addrs, err := querySingleDoHServer(reqCtx, endpoint, bootstrap, q, wire)
+			addrs, err := query(reqCtx, endpoint, bootstrap, q, wire)
 			ch <- serverResult{addrs: addrs, err: err}
 		}(server)
 	}
+	answers := newFamilyAnswers(len(servers))
 	var firstErr error
 	sawNotFound := false
-	for range servers {
+	// Every resolver is waited for unless one answers with a public address:
+	// a later public answer would change a private result.
+	waiting := len(servers)
+collect:
+	for waiting > 0 {
 		select {
 		case <-ctx.Done():
-			if sawNotFound {
-				return nil, errDNSNotFound
-			}
-			return nil, ctx.Err()
+			break collect
 		case res := <-ch:
+			waiting--
 			if res.err == nil && len(res.addrs) > 0 {
-				cancel()
-				return res.addrs, nil
+				if answers.add(res.addrs) {
+					break collect
+				}
+				continue
 			}
 			if errors.Is(res.err, errDNSNotFound) {
 				sawNotFound = true
@@ -753,11 +994,21 @@ func queryDoHFamily(ctx context.Context, host string, qtype uint16, servers, boo
 			}
 		}
 	}
+	cancel()
+	if addrs, ok := answers.result(); ok {
+		return addrs, nil
+	}
+	if len(answers.order) > 0 {
+		return nil, errUnconfirmedPrivate
+	}
 	if sawNotFound {
 		return nil, errDNSNotFound
 	}
 	if firstErr != nil {
 		return nil, firstErr
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return nil, errors.New("节点 DoH 解析失败")
 }

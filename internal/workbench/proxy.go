@@ -1144,6 +1144,10 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
 	// Every account's route as the accounts and Ferry's source stand now.
 	p.ViaRelaySources, p.AccountVias = s.accountRoutes(p)
+	// With the list unreadable, the routes in use at the last apply stay.
+	if routes, ok := s.accountRoutesInUse(); ok {
+		p.AccountRoutes = routes
+	}
 	if err := validateProxyCore(ctx, s.profile, p); err != nil {
 		return err
 	}
@@ -1330,7 +1334,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 			requestError(w, errors.New(reason))
 			return
 		}
-		if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+		if err := s.ensureProxyInterfaceBeforeUse(r.Context(), in.NodeID); err != nil {
 			delayTestError(w, err)
 			return
 		}
@@ -1366,11 +1370,17 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
-	if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+	blocked := p.BlockedNodes()
+	tested := make([]string, 0, len(in.NodeIDs))
+	for _, id := range in.NodeIDs {
+		if blocked[id] == "" {
+			tested = append(tested, id)
+		}
+	}
+	if err := s.ensureProxyInterfaceBeforeUse(r.Context(), tested...); err != nil {
 		delayTestError(w, err)
 		return
 	}
-	blocked := p.BlockedNodes()
 	results := make([]proxyDelayResult, len(in.NodeIDs))
 	jobs := make(chan int)
 	var wg sync.WaitGroup

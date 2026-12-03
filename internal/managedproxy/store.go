@@ -71,6 +71,20 @@ type Store struct {
 	// AccountVias are the exits accounts use through a 前置 they chose, each
 	// with its own credential (account_route.go). Also set at each apply.
 	AccountVias []AccountVia `json:"account_vias,omitempty"`
+	// AccountRoutes are the account routes (AccountRouteID) accounts used at
+	// the last apply. Every node keeps its account route in the core; only
+	// these and the environment's route get their domains resolved on the
+	// host (BindInterfaceFor). The workbench sets them at each apply.
+	AccountRoutes []string `json:"account_routes,omitempty"`
+	// TestedNodes are the nodes a latency test is about to measure, set only
+	// on the copy that rebinds the core before that test. Never saved.
+	TestedNodes []string `json:"-"`
+}
+
+// NodeScope is what the core's binding resolves node domains for besides the
+// environment's route.
+func (s Store) NodeScope() NodeScope {
+	return NodeScope{AccountRoutes: s.AccountRoutes, Tested: s.TestedNodes}
 }
 
 // NodeResolvers resolve proxy server names on the host network.

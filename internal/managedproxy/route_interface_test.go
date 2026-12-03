@@ -43,6 +43,20 @@ func mockHostNetworkWithDNS(
 	lookup func(host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error),
 ) {
 	t.Helper()
+	mockHostNetworkWithDNSContext(t, ifaces, route, func(_ context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error) {
+		return lookup(host, servers, bootstrap, ipv6)
+	})
+}
+
+// mockHostNetworkWithDNSContext also hands the lookup the binding pass's
+// context, for the budget and cancellation tests.
+func mockHostNetworkWithDNSContext(
+	t *testing.T,
+	ifaces []hostInterface,
+	route func(netip.Addr) (netip.Addr, bool),
+	lookup func(ctx context.Context, host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error),
+) {
+	t.Helper()
 	oldIfaces, oldProbe, oldLookup, oldNow := listHostInterfaces, probeRouteSourceIP, lookupServerIPs, nowFunc
 	serverDNS.reset()
 	t.Cleanup(func() {
@@ -55,6 +69,27 @@ func mockHostNetworkWithDNS(
 	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
 	probeRouteSourceIP = route
 	lookupServerIPs = lookup
+}
+
+// routeAll puts every node of a test config in the environment's route (a
+// CAGE group listing them all), so their domains are resolved: only nodes in
+// use are (nodesInUse).
+func routeAll(t *testing.T, config []byte) []byte {
+	t.Helper()
+	var cfg map[string]any
+	if err := yaml.Unmarshal(config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, item := range cfg["proxies"].([]any) {
+		names = append(names, item.(map[string]any)["name"].(string))
+	}
+	cfg["proxy-groups"] = []any{map[string]any{"name": Group, "type": "select", "proxies": names}}
+	out, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func proxyMapByName(t *testing.T, data []byte) (map[string]any, map[string]map[string]any) {
@@ -429,7 +464,7 @@ proxies:
   - {name: conflict-domain, type: http, server: conflict.example.com, port: 443}
   - {name: lan-ts-domain, type: http, server: lan-ts.example.com, port: 443}
 `)
-	bound, err := BindInterface(input, "en0")
+	bound, err := BindInterface(routeAll(t, input), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +572,7 @@ func TestBindInterfaceFailedDomainsQueriedOncePerHost(t *testing.T) {
   - {name: f3a, type: http, server: fail3.example.cn, port: 8080}
   - {name: f3b, type: socks5, server: fail3.example.cn, port: 1080}
 `)
-	if _, err := BindInterface(input, "en0"); err != nil {
+	if _, err := BindInterface(routeAll(t, input), "en0"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -583,7 +618,7 @@ func TestBindingMatchesPreservesTransientFailureUpToMaxAgeAndDropsNXDOMAIN(t *te
 	nowFunc = func() time.Time { return now }
 
 	raw := []byte(testDoHConfig + "proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n")
-	bound, err := BindInterface(raw, "en0")
+	bound, err := BindInterface(routeAll(t, raw), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -716,7 +751,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	})
 
 	// ipv6=false -> queries TypeA only (matches Mihomo default).
-	addrs, err := dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false)
+	addrs, err := dohLookupServerIPs(context.Background(), "ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false)
 	if err != nil {
 		t.Fatalf("ipv6=false DoH lookup failed: %v", err)
 	}
@@ -731,7 +766,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	mu.Unlock()
 
 	// ipv6=true -> queries TypeA and TypeAAAA.
-	addrs, err = dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, true)
+	addrs, err = dohLookupServerIPs(context.Background(), "ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, true)
 	if err != nil {
 		t.Fatalf("ipv6=true DoH lookup failed: %v", err)
 	}
@@ -740,7 +775,7 @@ func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
 	}
 
 	// NXDOMAIN returns errDNSNotFound.
-	if _, err := dohLookupServerIPs("missing.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false); err != errDNSNotFound {
+	if _, err := dohLookupServerIPs(context.Background(), "missing.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false); err != errDNSNotFound {
 		t.Fatalf("NXDOMAIN err = %v, want errDNSNotFound", err)
 	}
 }
@@ -785,7 +820,7 @@ func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
   - {name: n1, type: http, server: node1.example.com, port: 443}
   - {name: n2, type: http, server: node2.example.com, port: 443}
 `)
-	bound, err := BindInterface(input, "en0")
+	bound, err := BindInterface(routeAll(t, input), "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,6 +870,7 @@ func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
   - {name: n5, type: http, server: h5.internal.example.cn, port: 8080}
   - {name: n6, type: http, server: h6.internal.example.cn, port: 8080}
 `)
+	input = routeAll(t, input)
 	done := make(chan error, 1)
 	go func() {
 		_, err := BindInterface(input, "en0")
