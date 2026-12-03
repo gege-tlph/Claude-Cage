@@ -7076,6 +7076,5 @@
   "紫色": "Purple",
   "代码": "Code",
   "文档": "Docs",
-  "实验": "Experiment",
-  "仅改变侧栏中的显示，不会修改文件夹名称或系统设置": "Changes only the sidebar display, not the folder name or system settings"
+  "实验": "Experiment"
 }
