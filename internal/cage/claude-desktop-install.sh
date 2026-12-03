@@ -26,15 +26,23 @@ apt_partial_bytes() {
   [[ -n $archives ]] || return 0
   { sudo find "${archives%/}/partial" -maxdepth 1 -type f -name '*.deb' -printf '%s\n' 2>/dev/null || :; } | awk '{ s += $1 } END { if (s > 0) printf "%d\n", s }'
 }
+# Index refreshes keep APT's default timeouts. Package transfers retry a
+# stalled read and wait longer, and only they leave downloads to report
+# (upstream cage_desktop_apt, #962).
 apt_get() {
-  local status partial
-  if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o DPkg::Lock::Timeout=60 "$@" </dev/null; then
+  local status partial options=(-o DPkg::Lock::Timeout=60)
+  if [[ $1 == install ]]; then
+    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+  fi
+  if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "${options[@]}" "$@" </dev/null; then
     return 0
   else
     status=$?
   fi
-  partial=$(apt_partial_bytes)
-  [[ -z $partial ]] || printf 'APT_PARTIAL bytes=%s\n' "$partial" >&2
+  if [[ $1 == install ]]; then
+    partial=$(apt_partial_bytes)
+    [[ -z $partial ]] || printf 'APT_PARTIAL bytes=%s\n' "$partial" >&2
+  fi
   printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   return "$status"
 }
