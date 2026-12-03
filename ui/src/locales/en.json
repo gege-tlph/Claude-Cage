@@ -7013,5 +7013,6 @@
   "网卡绑定转发的进程记录无效": "The network adapter binding relay's process record is invalid",
   "未读到网卡绑定转发端口的直连结果": "No direct-connection result was read for the network adapter binding relay port",
   "环境绕过环境外网络层直接连通了网卡绑定转发端口": "The environment reached the network adapter binding relay port directly, bypassing the network layer outside the environment",
-  "；网卡绑定转发端口的直连探针未连通": "; the direct probe to the network adapter binding relay port did not connect"
+  "；网卡绑定转发端口的直连探针未连通": "; the direct probe to the network adapter binding relay port did not connect",
+  "网卡绑定转发没有在运行": "The network adapter binding relay is not running"
 }

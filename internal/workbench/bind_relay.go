@@ -29,6 +29,7 @@ var (
 	bindRelayProbeTargets = managedproxy.BindRelayProbeTargets
 	bindRelayNetwork      = managedproxy.BindRelayNetwork
 	reapplyForBindRelay   = (*Server).restartProxyCoreForBindRelay
+	bindRelayInUse        = managedproxy.BindRelayInUse
 )
 
 // bindRelaySuspected runs on an exit probe's report, off its goroutine.
@@ -88,14 +89,10 @@ func (s *Server) bindRelaySuspected() {
 	_, _ = s.submitJob("proxy-network", func() error { return reapplyForBindRelay(s) })
 }
 
-// bindRelayActive: the core runs with the relay now.
+// bindRelayActive: the core's runtime config dials through a recorded relay
+// now (L777-2: a verdict alone is not the mode).
 func (s *Server) bindRelayActive() bool {
-	v, ok := managedproxy.LoadBindRelayVerdict(s.profile)
-	if !ok {
-		return false
-	}
-	bound, err := managedproxy.BoundInterface(filepath.Join(managedproxy.Dir(s.profile), "config.yaml"))
-	return err == nil && bound == v.Interface && bindRelayNetwork(bound) == v.Network
+	return bindRelayInUse(filepath.Join(managedproxy.Dir(s.profile), "config.yaml"))
 }
 
 // bindRelaySwitched follows the switch: turning it off forgets the verdict,

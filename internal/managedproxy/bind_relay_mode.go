@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
@@ -98,25 +99,53 @@ func BindRelayNetwork(iface string) string {
 // runtimeBindRelay finds the relay node in a runtime config's proxies. A
 // node of the reserved name counts as the relay only when its address, port
 // and user name are those of the relay recorded beside configPath (review
-// A3); any other node of that name is a local proxy node.
+// A3); any other node of that name is a local proxy node. Runtime node names
+// are the program's own, so a node of the relay's exact shape is one this
+// program wrote: without a matching record its relay has stopped (the core
+// was stopped in relay mode, H777-1), which is not a local proxy node.
 func runtimeBindRelay(configPath string, proxies []map[string]any) (*bindRelayRecord, error) {
 	for _, proxy := range proxies {
 		if name, _ := proxy["name"].(string); name != BindRelayName {
 			continue
 		}
-		record, err := readBindRelayRecord(filepath.Dir(filepath.Dir(configPath)))
-		if err != nil || record.Protocol != bindRelayProtocol {
-			return nil, ErrLocalProxyNode
-		}
 		typ, _ := proxy["type"].(string)
 		server, _ := proxy["server"].(string)
 		user, _ := proxy["username"].(string)
-		if typ != "socks5" || server != localRelayHost || user != record.Username || strconv.Itoa(record.Port) != portString(proxy["port"]) {
+		if typ != "socks5" || server != localRelayHost || !bindRelayUserName(user) {
 			return nil, ErrLocalProxyNode
+		}
+		record, err := readBindRelayRecord(filepath.Dir(filepath.Dir(configPath)))
+		if err != nil || record.Protocol != bindRelayProtocol || user != record.Username || strconv.Itoa(record.Port) != portString(proxy["port"]) {
+			return nil, errBindRelayNotRunning
 		}
 		return &record, nil
 	}
 	return nil, nil
+}
+
+// errBindRelayNotRunning: the runtime config dials through a relay that is
+// no longer recorded; starting the core again starts a new one.
+var errBindRelayNotRunning = &coreError{stage: "readiness.bind-relay", err: errors.New("网卡绑定转发没有在运行")}
+
+// bindRelayUserName: the user names startCoreBindRelay gives a relay.
+func bindRelayUserName(user string) bool {
+	hexPart, ok := strings.CutPrefix(user, "cage-")
+	if !ok || len(hexPart) != 12 {
+		return false
+	}
+	for _, c := range hexPart {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// BindRelayInUse: the runtime config at configPath dials through its
+// recorded relay.
+func BindRelayInUse(configPath string) bool {
+	record, err := configBindRelay(configPath)
+	return err == nil && record != nil
 }
 
 // configBindRelay is the relay the runtime config at configPath dials

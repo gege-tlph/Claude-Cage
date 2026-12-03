@@ -67,6 +67,9 @@ func TestBindRelayStartsOnlyOnTheProbesFinding(t *testing.T) {
 		t.Fatalf("finding: probes=%d reapplies=%d verdict=%+v %v", probes, reapplies, v, ok)
 	}
 
+	oldInUse := bindRelayInUse
+	t.Cleanup(func() { bindRelayInUse = oldInUse })
+	bindRelayInUse = func(string) bool { return true }
 	old := s.preferences
 	next := old
 	next.BindRelayOff = true

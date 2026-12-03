@@ -97,11 +97,11 @@ func TestBindingMatchesFollowsTheBindRelayVerdict(t *testing.T) {
 	profile := t.TempDir()
 	path := filepath.Join(Dir(profile), "config.yaml")
 	plain := "interface-name: test-nic0\nproxies:\n  - {name: direct, type: ss, server: 203.0.113.5, port: 8388}\n"
-	relayed, _, err := bindRelayRuntime([]byte(plain), "test-nic0", 41234, "u1", "p1")
+	relayed, _, err := bindRelayRuntime([]byte(plain), "test-nic0", 41234, "cage-0123456789ab", "p1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, _ := json.Marshal(bindRelayRecord{Protocol: bindRelayProtocol, Port: 41234, Username: "u1", Interface: "test-nic0", Process: []byte(`{}`)})
+	record, _ := json.Marshal(bindRelayRecord{Protocol: bindRelayProtocol, Port: 41234, Username: "cage-0123456789ab", Interface: "test-nic0", Process: []byte(`{}`)})
 	if err := Write(bindRelayRecordPath(profile), record); err != nil {
 		t.Fatal(err)
 	}

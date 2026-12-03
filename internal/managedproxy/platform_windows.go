@@ -187,7 +187,7 @@ func stopWindowsCoreAfterFailure(profile string, cause error) error {
 	return cause
 }
 
-func startWindowsCore(ctx context.Context, profile string, s Store) error {
+func startWindowsCore(ctx context.Context, profile string, s Store) (err error) {
 	name, err := PhysicalInterface(ctx)
 	if err != nil {
 		return err
@@ -228,6 +228,12 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 		if b, err = startCoreBindRelay(ctx, profile, b, name); err != nil {
 			return err
 		}
+		// A core that does not come up leaves no relay behind (L777-1).
+		defer func() {
+			if err != nil {
+				_ = stopBindRelay(profile)
+			}
+		}()
 	}
 	if err := Write(path, b); err != nil {
 		return err
