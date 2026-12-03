@@ -935,6 +935,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               target: "desktop",
               id: directoryRequest.id,
               desktop: directoryRequest.desktop,
+              multiple: !!directoryRequest.multiple,
               workspace,
             });
             setClosedChooser(directoryRequest.id);

@@ -481,8 +481,10 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 		Y         float64 `json:"y"`
 		Surface   string  `json:"surface,omitempty"`
 		Workspace string  `json:"workspace"`
-		Window    uint32  `json:"window,omitempty"`
-		PID       int32   `json:"pid,omitempty"`
+		// Multiple: the folder request takes several folders (#963).
+		Multiple bool   `json:"multiple,omitempty"`
+		Window   uint32 `json:"window,omitempty"`
+		PID      int32  `json:"pid,omitempty"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -537,10 +539,10 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The project's other folders follow the default one, as the CLI gets
-		// them with --add-dir. A multi-folder request takes them all, a
-		// single-folder one the default (#963).
+		// them with --add-dir, when the request takes several folders (#963).
+		// A single-folder request neither needs nor waits on them.
 		folders := []string{workspace}
-		if !isClientMountPath(workspace) {
+		if input.Multiple && !isClientMountPath(workspace) {
 			others, err := s.projectOtherFolders(workspace)
 			if err != nil {
 				requestError(w, err)
