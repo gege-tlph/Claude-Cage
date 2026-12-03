@@ -464,6 +464,17 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
 		return
 	}
+	// Widening what Claude may do on the computer takes the person at the
+	// window, or the desktop client of a remote host: not the agent
+	// channel, which carries the window's cookie. Turning things off and
+	// taking grants back stay open to every caller allowed here.
+	widens := body.Enabled != nil && *body.Enabled && !previous.HostTools ||
+		body.Plugin == hostCommandsPlugin && body.On != nil && *body.On && !previous.HostModeOn ||
+		body.Plugin != "" && body.Always != nil && *body.Always
+	if widens && requestInitiator(r) == jobInitiatorAgent {
+		http.Error(w, "请在 Cage lite 窗口打开主机工具或主机模式、设置始终允许", http.StatusForbidden)
+		return
+	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
 		next := previous
 		next.HostTools = *body.Enabled

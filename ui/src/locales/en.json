@@ -6994,5 +6994,6 @@
   "主机模式 · 始终允许": "Host mode · Always allow",
   "保存始终允许": "Saving Always allow",
   "原因是授权记录写入出错，这次按允许一次运行": "the authorization record could not be written, so this call ran as Allow once",
-  "下次询问时再选始终允许；仍失败时导出诊断包": "choose Always allow again next time; if it fails again, export diagnostics"
+  "下次询问时再选始终允许；仍失败时导出诊断包": "choose Always allow again next time; if it fails again, export diagnostics",
+  "请在 Cage lite 窗口打开主机工具或主机模式、设置始终允许": "Turn on host tools or host mode, or set Always allow, in the Cage lite window"
 }
