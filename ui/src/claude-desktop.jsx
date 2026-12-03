@@ -50,6 +50,7 @@ export function ClaudeDesktop({
   const statusRevision = useRef(0);
   const lastRunning = useRef(null);
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
+  const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
   const refresh = async (valid = () => true) => {
     const revision = statusRevision.current;
@@ -135,7 +136,7 @@ export function ClaudeDesktop({
       setFailure(status.job.failure || null);
       return;
     }
-    if (["claude-desktop-install", "claude-desktop-update"].includes(status.job.kind)) run("start");
+    if (status.job.kind === "claude-desktop-install") run("start");
     else refresh();
   }, [status.job]);
   return (
@@ -178,7 +179,7 @@ export function ClaudeDesktop({
             desktop
             focused={focused}
             minWidth={split ? DESKTOP_MIN_WIDTH : 0}
-            visible={visible}
+            visible={visible && !updating}
             keyboard={status.keyboard}
             onStatus={onStatus}
             onFallback={onFallback}

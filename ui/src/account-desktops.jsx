@@ -9,6 +9,7 @@ import {
   Pencil,
   Power,
   Plus,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
@@ -938,6 +939,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   // The account browser's 「打开」 menu: { id, anchor }. One open at a time.
   const [openMenu, setOpenMenu] = useState(null);
   const [closedChooser, setClosedChooser] = useState("");
+  const desktopUpdating = Boolean(status?.job?.running && status.job.kind === "claude-desktop-update");
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
     if (control) controls.current.set(id, control);
@@ -975,7 +977,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const route = !a.proxy_node_id ? tr("跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
     // A route that cannot be used opens nothing on another one.
     const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
-    const run = Boolean(model.pending) || !ready;
+    const run = Boolean(model.pending) || !ready || desktopUpdating;
     const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
     const fail = (error) => onStatus?.(error.message, "error");
     const items = [
@@ -1024,65 +1026,74 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
   return (
-    <div className="account-desktop-panes">
-      {!nativeAvailable() && <BrowserUploads requests={paneUploads} onStatus={onStatus} />}
-      {directoryRequest && status && (
-        <ProjectDialog
-          key={directoryRequest.id}
-          status={status}
-          activate={false}
-          onClose={() => {
-            setClosedChooser(directoryRequest.id);
-            void api("/input/files/cancel", {
-              target: "desktop",
-              id: directoryRequest.id,
-              desktop: directoryRequest.desktop,
-            }).catch((e) => onStatus?.(e.message, "error"));
-          }}
-          onOpened={async (workspace) => {
-            await api("/input/files/directory", {
-              target: "desktop",
-              id: directoryRequest.id,
-              desktop: directoryRequest.desktop,
-              multiple: !!directoryRequest.multiple,
-              workspace,
-            });
-            setClosedChooser(directoryRequest.id);
-            await onProjectOpened?.(workspace);
-          }}
-        />
+    <div className="account-desktop-shell">
+      {/* The default pane shows its own progress (ClaudeDesktop). */}
+      {desktopUpdating && !panes.some((pane) => pane.id === "default") && (
+        <div className="desktop-progress" role="status">
+          <RefreshCw size={16} className="spin" />
+          {localizeBackendMessage(status.job.message, tr)}
+        </div>
       )}
-      {panes.map((a) => a.id === "default" ? (
-        <section key={a.id} id="desktop-pane-default" className="account-desktop-pane split-default-pane"
-          onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
-          {panes.length > 1 && <header className="split-default-header">
-            <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
-            {/* A text button like the instance pane's, so both title bars are one height. */}
-            <button onClick={() => model.hidePane(a.id)}>{tr("退出分屏")}</button>
-          </header>}
-          {renderDefault?.(activePaneID === a.id, panes.length > 1)}
-        </section>
-      ) : (
-        <DesktopPane
-          key={a.id}
-          account={a}
-          {...(a.browser_profile ? accountBrowserHeader(a) : {})}
-          claudeDesktop={!a.browser_only}
-          ready={ready}
-          visible={visible}
-          windowVisible={windowVisible}
-          focused={activePaneID === a.id}
-          split={panes.length > 1}
-          onFocus={() => setFocusedID(a.id)}
-          keyboard={keyboard}
-          systemClipboard={systemClipboard}
-          onStatus={onStatus}
-          onFallback={onFallback}
-          onControl={setControl}
-          busy={Boolean(model.pending)}
-          close={() => model.act(a, "stop")}
-        />
-      ))}
+      <div className="account-desktop-panes">
+        {!nativeAvailable() && <BrowserUploads requests={paneUploads} onStatus={onStatus} />}
+        {directoryRequest && status && (
+          <ProjectDialog
+            key={directoryRequest.id}
+            status={status}
+            activate={false}
+            onClose={() => {
+              setClosedChooser(directoryRequest.id);
+              void api("/input/files/cancel", {
+                target: "desktop",
+                id: directoryRequest.id,
+                desktop: directoryRequest.desktop,
+              }).catch((e) => onStatus?.(e.message, "error"));
+            }}
+            onOpened={async (workspace) => {
+              await api("/input/files/directory", {
+                target: "desktop",
+                id: directoryRequest.id,
+                desktop: directoryRequest.desktop,
+                multiple: !!directoryRequest.multiple,
+                workspace,
+              });
+              setClosedChooser(directoryRequest.id);
+              await onProjectOpened?.(workspace);
+            }}
+          />
+        )}
+        {panes.map((a) => a.id === "default" ? (
+          <section key={a.id} id="desktop-pane-default" className="account-desktop-pane split-default-pane"
+            onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
+            {panes.length > 1 && <header className="split-default-header">
+              <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
+              {/* A text button like the instance pane's, so both title bars are one height. */}
+              <button onClick={() => model.hidePane(a.id)}>{tr("退出分屏")}</button>
+            </header>}
+            {renderDefault?.(activePaneID === a.id, panes.length > 1)}
+          </section>
+        ) : (
+          <DesktopPane
+            key={a.id}
+            account={a}
+            {...(a.browser_profile ? accountBrowserHeader(a) : {})}
+            claudeDesktop={!a.browser_only}
+            ready={ready && !(desktopUpdating && !a.browser_only)}
+            visible={visible}
+            windowVisible={windowVisible}
+            focused={activePaneID === a.id}
+            split={panes.length > 1}
+            onFocus={() => setFocusedID(a.id)}
+            keyboard={keyboard}
+            systemClipboard={systemClipboard}
+            onStatus={onStatus}
+            onFallback={onFallback}
+            onControl={setControl}
+            busy={Boolean(model.pending) || desktopUpdating}
+            close={() => model.act(a, "stop")}
+          />
+        ))}
+      </div>
     </div>
   );
 });

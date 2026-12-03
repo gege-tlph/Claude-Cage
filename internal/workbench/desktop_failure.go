@@ -85,6 +85,28 @@ func desktopInstallFailure(update bool, cause error, output string) error {
 	return f
 }
 
+// desktopReopenFailure: Claude Desktop was updated, but a window the update
+// closed did not open again (upstream 3bdff550 wrote 「Claude Desktop 已更新，
+// 但重新打开失败：…」). A start failure keeps its reason and tools; a plain
+// text that already reads 「…失败，原因是…」 stays as it is.
+func desktopReopenFailure(cause error) error {
+	if errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	if f, ok := usererror.AsFailure(cause); ok {
+		reopen := *f
+		reopen.Tools = append([]string(nil), f.Tools...)
+		if reopen.Lead == "" {
+			reopen.Lead = usererror.LeadOf("重新打开 Claude Desktop")
+		}
+		return reopen.AlsoCause(cause)
+	}
+	if strings.Contains(cause.Error(), "失败，原因是") {
+		return cause
+	}
+	return usererror.Unrecognized("重新打开 Claude Desktop", lastErrorLine(cause.Error()), "重试打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
+}
+
 // desktopFilesStopped: Claude Desktop's file transfer has quit (F5).
 func desktopFilesStopped(output string) *usererror.Failure {
 	if !strings.Contains(output, "desktop file service state=failed") {
