@@ -1,0 +1,271 @@
+package workbench
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 添加账号 → 账号浏览器 (upstream 3fef1ebc): an account without a sign-in,
+// named by its number, that no launch picks until it is signed in.
+func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
+	s := testServer(t)
+	const endpoint = "/api/claude-account-browsers"
+	if response := request(s, "POST", endpoint, "https://example.org", `{}`, true); response.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin browser profile creation: %d", response.Code)
+	}
+	var profiles []desktopEntry
+	for range 2 {
+		response := request(s, "POST", endpoint, s.origin, `{}`, true)
+		var entry desktopEntry
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &entry) != nil {
+			t.Fatalf("cannot create browser profile: %d %s", response.Code, response.Body.String())
+		}
+		if !entry.BrowserProfile || entry.AccountBound || entry.Label != "" || entry.Number == 0 || entry.AccountID != entry.ID {
+			t.Fatalf("browser profile was not saved as a numbered, unbound account: %+v", entry)
+		}
+		profiles = append(profiles, entry)
+	}
+	if profiles[0].ID == profiles[1].ID || profiles[0].Number == profiles[1].Number {
+		t.Fatal("two account browsers share a profile ID or account number")
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 2 || list.PendingLogin != "" {
+		t.Fatal("persistent browser drafts must not rely on the active login slot")
+	}
+	selection, err := s.selectClaudeAccount("auto", false, "")
+	if err != nil || selection.ID != "" {
+		t.Fatal("unbound browser drafts changed the default Code launch")
+	}
+	account := list.find(profiles[0].ID)
+	if account == nil || account.Enabled || account.guestID() != profiles[0].ID {
+		t.Fatal("an unverified account became eligible for scheduling or lost its guest profile")
+	}
+	// The guest reads these names; installed names carry no product name.
+	command, err := s.routeAccountCommand(context.Background(), account.ID, "true")
+	if err != nil || !strings.Contains(command, "ACCOUNT_BROWSER="+accountBrowserOpener) ||
+		!strings.Contains(command, "LOGIN_OWNER="+profiles[0].ID) || strings.Contains(command, "CAGE_") {
+		t.Fatalf("unbound Code authentication did not select the permanent browser: %q %v", command, err)
+	}
+	// A default account has no browser of its own.
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: strings.Repeat("d", 24), Source: "default", Email: "d@example.org"}}}); err != nil {
+		t.Fatal(err)
+	}
+	response := request(s, "POST", endpoint, s.origin, `{"account_id":"`+strings.Repeat("d", 24)+`"}`, true)
+	if response.Code == http.StatusOK || !strings.Contains(response.Body.String(), errAccountBrowserAccount.Error()) {
+		t.Fatalf("the default account got a browser: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// A new account's route is the pair chosen in 添加账号; a route the running
+// core lacks waits for the user, as for 开始授权 (user, 2026-12-01).
+func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
+	running := true
+	s, ids := routeApplyServer(t, &running)
+	body := `{"proxy_node_id":"` + ids["qa"] + `","proxy_via_id":"` + ids["hk"] + `"}`
+	w := request(s, "POST", "/api/claude-account-browsers", s.origin, body, true)
+	if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != accountRouteConfirm {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+	if list, _ := s.loadClaudeAccounts(); len(list.Accounts) != 1 || s.jobs.snapshot().ID != "" {
+		t.Fatalf("added before the user agreed: %+v", list.Accounts)
+	}
+	// A 前置 that is a Ferry node is refused; nothing goes out another way.
+	bad := `{"proxy_node_id":"` + ids["qa"] + `","proxy_via_id":"` + ids["🇯🇵 JP"] + `","confirm_apply":true}`
+	if w := request(s, "POST", "/api/claude-account-browsers", s.origin, bad, true); w.Code == http.StatusOK {
+		t.Fatal("a Ferry 前置 was accepted")
+	}
+	body = `{"proxy_node_id":"` + ids["qa"] + `","proxy_via_id":"` + ids["hk"] + `","confirm_apply":true}`
+	w = request(s, "POST", "/api/claude-account-browsers", s.origin, body, true)
+	var reply struct {
+		desktopEntry
+		ApplyJob string `json:"apply_job"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.ApplyJob == "" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if done := awaitJobIdle(t, &s.jobs); done.ID != reply.ApplyJob || done.Error != "" {
+		t.Fatalf("%+v", done)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := list.find(reply.AccountID)
+	if a == nil || !a.BrowserProfile || a.ProxyNodeID != ids["qa"] || a.ProxyViaID != ids["hk"] || a.Enabled {
+		t.Fatalf("saved: %+v", a)
+	}
+	if err := s.accountRouteApplied(a.route()); err != nil {
+		t.Fatalf("the core lacks the new account's route: %v", err)
+	}
+}
+
+// Changing the route of an account whose browser runs (user, 2026-12-03,
+// version B): one 「应用账号线路？」 names the closing windows, and the restart
+// when there is one; after the user agrees they close, then the route changes.
+func TestAccountRouteClosesTheAccountBrowserFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		core     bool
+		recovery string
+	}{
+		{"restart", true, accountRouteConfirmRestartClose},
+		{"no core", false, accountRouteConfirmClose},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			running := tc.core
+			s, ids := routeApplyServer(t, &running)
+			if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
+				{ID: routeAccountA, Source: "managed", Email: "a@example.test", Status: "ready", Enabled: true, BrowserProfile: true, DesktopInstanceID: routeAccountA},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			state := "active"
+			s.desktopUnitState = func(unit string) (string, error) {
+				if unit != "desktop-"+routeAccountA+".service" {
+					t.Errorf("unit %s", unit)
+				}
+				return state, nil
+			}
+			var calls []string
+			stop := func(context.Context) error { state = "inactive"; return nil }
+			s.desktopAction = func(ctx context.Context, id string, _ claudeAccount, action string) error {
+				calls = append(calls, action+":"+id)
+				if exit := accountExit(t, s); exit != [2]string{} {
+					t.Errorf("route changed before the windows closed: %v", exit)
+				}
+				return stop(ctx)
+			}
+			change := map[string]any{"action": "update", "id": routeAccountA, "proxy_node_id": ids["qa"], "proxy_via_id": ids["hk"]}
+			asks := func(want string) {
+				t.Helper()
+				w := changeAccounts(s, change)
+				if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != want {
+					t.Fatal(w.Code, w.Header(), w.Body.String())
+				}
+				if got := accountExit(t, s); got != [2]string{} || len(calls) != 0 || s.jobs.snapshot().ID != "" {
+					t.Fatalf("changed before the user agreed: %v %v", got, calls)
+				}
+			}
+			asks(tc.recovery)
+			change["confirm_apply"] = true
+			asks(tc.recovery)
+			if tc.core {
+				delete(change, "confirm_apply")
+				change["confirm_close"] = true
+				asks(tc.recovery)
+				change["confirm_apply"] = true
+			} else {
+				change["confirm_close"] = true
+			}
+
+			// Windows that do not close keep the route as it was.
+			stop = func(context.Context) error { return errors.New("ssh") }
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountWindowsClose.Error()) {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			stop = func(context.Context) error { return nil } // stays active
+			if w := changeAccounts(s, change); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountWindowsClose.Error()) {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if got := accountExit(t, s); got != [2]string{} || s.jobs.snapshot().ID != "" {
+				t.Fatalf("changed with its windows open: %v", got)
+			}
+
+			calls = nil
+			stop = func(context.Context) error { state = "inactive"; return nil }
+			job := applyJobOf(t, changeAccounts(s, change))
+			if strings.Join(calls, ",") != "stop:"+routeAccountA {
+				t.Fatalf("calls %v", calls)
+			}
+			if got := accountExit(t, s); got != [2]string{ids["qa"], ids["hk"]} {
+				t.Fatalf("not saved: %v", got)
+			}
+			if tc.core != (job != "") {
+				t.Fatalf("job %q", job)
+			}
+			if job != "" {
+				if done := awaitJobIdle(t, &s.jobs); done.ID != job || done.Error != "" {
+					t.Fatalf("%+v", done)
+				}
+			}
+		})
+	}
+}
+
+// An account without its own browser keeps the earlier rule: its Desktop is
+// closed by hand first.
+func TestAccountRouteRefusesAnOpenDesktop(t *testing.T) {
+	running := false
+	s, ids := routeApplyServer(t, &running)
+	s.desktopUnitState = func(string) (string, error) { return "active", nil }
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error {
+		t.Fatal("closed a Desktop without its own browser")
+		return nil
+	}
+	w := changeAccounts(s, map[string]any{"action": "update", "id": routeAccountA, "proxy_node_id": ids["qa"], "proxy_via_id": ids["hk"], "confirm_apply": true, "confirm_close": true})
+	if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != "" || !strings.Contains(w.Body.String(), "请先关闭该账号的 Desktop") {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestAccountBrowserBindingPreservesExitAndProfile(t *testing.T) {
+	s := testServer(t)
+	id, node, otherID := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24)
+	browser := claudeAccount{ID: id, Source: "managed", BrowserProfile: true, DesktopInstanceID: id, ProxyNodeID: node, Label: "工作"}
+	other := claudeAccount{ID: otherID, Source: "managed", Email: "other@example.org", Organization: "example"}
+	list := claudeAccountList{Accounts: []claudeAccount{browser, other}}
+	duplicate := claudeGuestSnapshot{LoggedIn: true, Email: other.Email, Organization: other.Organization}
+	if _, err := s.archiveCodeReading(context.Background(), &list, id, duplicate); !errors.Is(err, errAccountBrowserTaken) {
+		t.Fatal("Code accepted another account's identity in this browser")
+	}
+	if changed, dest, restart := list.bindDesktop(id, duplicate); !changed || dest != id || restart ||
+		list.Accounts[0].DesktopStatus != "identity_conflict" || list.Accounts[0].DesktopConflict != otherID {
+		t.Fatal("Desktop login conflict moved or restarted the account browser, or did not name the other card")
+	}
+	snapshot := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.org", Organization: "example"}
+	if changed, dest, restart := list.bindDesktop(id, snapshot); !changed || dest != id || restart || list.Accounts[0].DesktopConflict != "" {
+		t.Fatal("Desktop login did not bind the existing profile in place")
+	}
+	// Once bound, another identity is a conflict with no card to name.
+	stranger := claudeGuestSnapshot{LoggedIn: true, Email: "stranger@example.org", Organization: "example"}
+	if changed, _, _ := list.bindDesktop(id, stranger); !changed || list.Accounts[0].DesktopStatus != "identity_conflict" || list.Accounts[0].DesktopConflict != "" {
+		t.Fatalf("conflict: %+v", list.Accounts[0])
+	}
+	if _, err := s.archiveCodeReading(context.Background(), &list, id, stranger); !errors.Is(err, errAccountBrowserIdentity) {
+		t.Fatal("Code accepted a stranger's identity in a bound browser")
+	}
+	if changed, _, _ := list.bindDesktop(id, snapshot); !changed || list.Accounts[0].DesktopStatus != "ready" {
+		t.Fatal("the own identity did not clear the conflict")
+	}
+	if err := s.archiveDefaultIfAvailable(t.Context(), &list, snapshot, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || list.find(id) == nil || !list.find(id).CodeUnlinked || list.find(id).guestID() != id {
+		t.Fatalf("default login discovery displaced the independent Code profile: %v", err)
+	}
+	if _, err := s.archiveCodeReading(t.Context(), &list, otherID, snapshot); err == nil {
+		t.Fatal("another guest's Code login took over the independent profile")
+	}
+	selected, err := s.archiveCodeReading(context.Background(), &list, id, snapshot)
+	if err != nil || selected.ID != id || selected.GuestID != id {
+		t.Fatal("Code login did not use the account already bound by Desktop")
+	}
+	saved, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := saved.find(id)
+	if got == nil || got.Email != snapshot.Email || got.CodeUnlinked || !got.BrowserProfile ||
+		got.ProxyNodeID != node || got.DesktopInstanceID != id || got.Label != browser.Label {
+		t.Fatal("binding changed the saved Chromium directory, name or exit")
+	}
+}

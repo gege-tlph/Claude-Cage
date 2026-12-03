@@ -486,7 +486,9 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 	if err != nil {
 		return "", err
 	}
-	if a.Source != "" {
+	if a.BrowserProfile {
+		command = "export LOGIN_OWNER=" + a.DesktopInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
+	} else if a.Source != "" {
 		command = "export LOGIN_OWNER=" + a.ID + "; " + command
 	}
 	if a.ProxyNodeID == "" {
@@ -761,6 +763,67 @@ var errAccountRouteConfirm = errors.New("应用账号线路失败，原因是还
 
 const accountRouteConfirm = "account-route-confirm"
 
+// accountRouteConfirmError is errAccountRouteConfirm for an account whose
+// browser and Desktop are open: they close with the change. restart: the
+// core restarts too. The page names both in one 「应用账号线路？」.
+type accountRouteConfirmError struct{ restart, close bool }
+
+const (
+	accountRouteConfirmClose        = "account-route-confirm-close"
+	accountRouteConfirmRestartClose = "account-route-confirm-restart-close"
+)
+
+func (e accountRouteConfirmError) Error() string {
+	if e.restart {
+		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+	}
+	return "应用账号线路失败，原因是还没有确认（该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+}
+
+func (e accountRouteConfirmError) Is(target error) bool { return target == errAccountRouteConfirm }
+
+// accountRouteRecovery is the X-Cage-Recovery of a change that waits for the
+// user: what the confirmation must name.
+func accountRouteRecovery(err error) string {
+	var e accountRouteConfirmError
+	switch {
+	case !errors.As(err, &e) || !e.close:
+		return accountRouteConfirm
+	case e.restart:
+		return accountRouteConfirmRestartClose
+	default:
+		return accountRouteConfirmClose
+	}
+}
+
+// accountUnitState is the systemd state of an account's Desktop unit in the
+// running environment. Tests replace it with desktopUnitState.
+func (s *Server) accountUnitState(ctx context.Context, unit string) (string, error) {
+	if s.desktopUnitState != nil {
+		return s.desktopUnitState(unit)
+	}
+	state, err := s.guest(ctx, "systemctl show --property=ActiveState --value "+unit)
+	return strings.TrimSpace(string(state)), err
+}
+
+// errAccountWindowsOpen: the user agreed to close the account's browser and
+// Desktop for its new route; the caller closes them, then changes it.
+var errAccountWindowsOpen = errors.New("account windows open")
+
+var errAccountWindowsClose = errors.New("应用账号线路失败，原因是该账号的浏览器和 Desktop 没能关闭。解决建议：关闭账号浏览器后重新应用。")
+
+// closeAccountWindows stops the unit of an account's browser and Desktop.
+func (s *Server) closeAccountWindows(parent context.Context, a claudeAccount) error {
+	if !validClaudeID(a.DesktopInstanceID) {
+		return errAccountWindowsClose
+	}
+	if err := s.changeAccountDesktop(parent, a.DesktopInstanceID, a, "stop"); err != nil {
+		diagnostics.Log("warn", "account-browser", fmt.Sprintf("close before route change failed err=%v", err))
+		return errAccountWindowsClose
+	}
+	return nil
+}
+
 // missingAccountRoute says the store applied to the core does not render this
 // account route as the store would now: a chosen 前置 registered, a Ferry exit
 // going through the environment's 前置. Other accounts' routes do not matter.
@@ -929,7 +992,7 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 	if s.mobileCLI.activeAccounts()[a.ID] > 0 {
 		return false, errors.New("请等待该账号的手机任务结束后再切换出口")
 	}
-	if s.vmRunning() {
+	if s.desktopUnitState != nil || s.vmRunning() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		stopped, err := s.accountDesktopsStopped(ctx, list, a)
@@ -937,7 +1000,17 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 			return false, errors.New("无法确认账号 Desktop 状态，暂未更改出口")
 		}
 		if !stopped {
-			return false, errors.New("请先关闭该账号的 Desktop，再切换出口")
+			if !a.BrowserProfile {
+				return false, errors.New("请先关闭该账号的 Desktop，再切换出口")
+			}
+			// An account browser and its Desktop close first, once the user
+			// agreed in 「应用账号线路？」; the background never agrees for
+			// the user (user, 2026-12-03, version B of the mock-up).
+			restart := s.accountRouteRestarts(node, via)
+			if !in.ConfirmClose || restart && !in.ConfirmApply {
+				return false, accountRouteConfirmError{restart: restart, close: true}
+			}
+			return false, errAccountWindowsOpen
 		}
 		if a.ProxyNodeID != "" {
 			if err := s.checkAccountNetworkIdle(ctx, a.ID, "无法确认账号进程状态，暂未更改出口", "该账号仍有后台进程，请结束后再切换出口"); err != nil {
@@ -968,11 +1041,11 @@ func (s *Server) accountDesktopsStopped(ctx context.Context, list *claudeAccount
 		units = append(units, "desktop-session.service")
 	}
 	for _, unit := range units {
-		state, err := s.guest(ctx, "systemctl show --property=ActiveState --value "+unit)
+		state, err := s.accountUnitState(ctx, unit)
 		if err != nil {
 			return false, err
 		}
-		switch strings.TrimSpace(string(state)) {
+		switch state {
 		case "inactive", "failed":
 		default:
 			return false, nil

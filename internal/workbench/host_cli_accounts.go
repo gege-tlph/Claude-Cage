@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -220,8 +221,11 @@ func (s *Server) cliDefaultAccount(ctx context.Context, project string) (claudeS
 		}
 		return selection, nil
 	}
-	if len(list.Accounts) == 1 {
-		a := list.Accounts[0]
+	// An account browser not yet signed in is not a CLI identity
+	// (upstream 210559e8).
+	registered := slices.DeleteFunc(slices.Clone(list.Accounts), claudeAccount.browserDraft)
+	if len(registered) == 1 {
+		a := registered[0]
 		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked && (err != nil || selection.ID == a.ID) {
 			if a.guestID() != "default" {
 				// An unreadable default directory leaves the account's own one.
