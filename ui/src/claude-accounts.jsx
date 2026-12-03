@@ -273,15 +273,47 @@ const accountNumber = number => "#" + String(number).padStart(2, "0");
 
 function accountCaption(profile, masked) {
   const label = accountName(profile, masked);
-  return profile.number ? `${accountNumber(profile.number)} ${label}` : label;
+  // An account browser not yet signed in has its number only.
+  return profile.number ? [accountNumber(profile.number), label].filter(Boolean).join(" ") : label;
 }
 
-// Asked before the core restarts for an account's route.
-export const accountRouteDialog = () => ({
+// Asked before the core restarts for an account's route, or before the
+// account's Desktop, and its browser, close for it (user and cage-7d,
+// 2026-12-03); recovery is the backend's question (routeConsent in
+// account-exit.mjs).
+export const accountRouteDialog = (recovery = "account-route-confirm") => ({
   title: translate("应用账号线路？"),
-  body: translate("代理核心会重启，所有连接会断开。"),
+  body: translate({
+    "account-route-confirm-close": "该账号的浏览器和 Desktop 会关闭。",
+    "account-route-confirm-restart-close": "代理核心会重启，所有连接会断开。该账号的浏览器和 Desktop 会关闭。",
+    "account-route-confirm-close-desktop": "该账号的 Desktop 会关闭。",
+    "account-route-confirm-restart-close-desktop": "代理核心会重启，所有连接会断开。该账号的 Desktop 会关闭。",
+  }[recovery] || "代理核心会重启，所有连接会断开。"),
   confirm: translate("应用"),
 });
+
+// Asked before an account in the list gets its own browser; a draft and an
+// account that has one open it at once (cage-7d, 2026-12-03).
+export const browserAccountDialog = () => ({
+  title: translate("改成浏览器账号？"),
+  body: translate("以后 Code 授权用该账号的浏览器。"),
+  confirm: translate("改成浏览器账号"),
+});
+
+// A Desktop signed in as an identity that is not its account's (upstream
+// 3fef1ebc): which card it belongs to, when one does, in three parts.
+function desktopConflictText(tr, profile, accounts, masked) {
+  const other = profile.desktop_conflict && accounts?.find((a) => a.id === profile.desktop_conflict);
+  if (other) {
+    const name = accountCaption(other, masked);
+    return profile.email
+      ? tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中换回原账号后重新授权。", name)
+      : tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中登录另一个账号后重新授权。", name);
+  }
+  return profile.email
+    ? tr("绑定 Desktop 登录失败，原因是登录身份不是此账号的。解决建议：在账号浏览器中换回原账号后重新授权。")
+    : tr("绑定 Desktop 登录失败，原因是登录身份已属于另一张账号卡片。解决建议：在账号浏览器中登录另一个账号后重新授权。");
+}
 
 function AccountNameForm({ profile, busy, perform, change }) {
   const tr = useTranslation();
@@ -310,7 +342,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser, confirmBrowserAccount }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -325,7 +357,14 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, environm
   const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const codeStatusTitle = profile.code_unlinked ? tr("Code 待授权") : "Code · " + (statusLabels[profile.status] ? tr(statusLabels[profile.status]) : tr("状态未知"));
-  const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权") : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
+  const conflict = profile.desktop_status === "identity_conflict";
+  const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权")
+    : conflict ? tr("Desktop 登录身份不符")
+    : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
+  // The account browser (upstream 3fef1ebc): not for the 普通终端 account,
+  // the default Desktop's or one with a manual network.
+  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork && !fromTerminal &&
+    profile.desktop_instance_id !== "default" && !profile.desktop_dedicated_network;
   const boundNode = nodeName(proxySources, profile.proxy_node_id) ? profile.proxy_node_id : "";
   const boundFerry = ferryNode(proxySources, boundNode);
   const savedVia = profile.proxy_via_id || "";
@@ -397,7 +436,8 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, environm
         </div>}
         <div className="claude-profile-meta">
           <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
-          <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} title={desktopStatusTitle}>Desktop</span>
+          <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} data-conflict={conflict || undefined} title={desktopStatusTitle}>{conflict ? desktopStatusTitle : "Desktop"}</span>
+          {browserRunning && <span className="claude-status-pill" data-ready="true">{tr("浏览器运行中")}</span>}
           {!masked && profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
             {[profile.email !== displayName && profile.email, profile.organization].filter(Boolean).join(" · ")}
           </span>}
@@ -504,11 +544,21 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, environm
     </p>}
     {!fromTerminal && !profile.code_unlinked && profile.status === "changed" && <p className="field-help">{tr("请用原账号重新登录。")}</p>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
+    {conflict && <p className="account-error" role="alert">{desktopConflictText(tr, profile, accounts, masked)}</p>}
     <ProfileNotices notices={profile.notices} />
     <div className="claude-profile-actions">
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
-        <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(() => login(profile.id))}>
+        <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(async () => {
+          // An account with its own browser signs in there (upstream 3fef1ebc).
+          if (profile.browser_profile && !(await openAccountBrowser?.(profile))) return;
+          await login(profile.id, undefined, undefined, Boolean(profile.browser_profile));
+        })}>
           <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
+      {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(async () => {
+        if (!isDraft && !profile.browser_profile && !(await confirmBrowserAccount())) return;
+        await openAccountBrowser(profile);
+      })}>
+        <Globe2 size={14} />{tr("账号浏览器")}</button>}
       <button className="quiet-button" disabled={busy || !!usageEnvironment || profile.code_unlinked || usage.state === "checking"} onClick={usage.check}>
         <RefreshCw size={14} className={usage.state === "checking" ? "spin" : undefined} />{tr("检查状态")}</button>
       <button type="button" className={`quiet-button claude-config-toggle ${configOpen ? "open" : ""}`} aria-expanded={configOpen} onClick={() => setConfigOpen(!configOpen)}>
@@ -534,7 +584,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, environm
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningBrowsers }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -605,7 +655,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     try {
       await changeAccountRoute({
         send: load,
-        confirm: () => onConfirm(accountRouteDialog()),
+        confirm: (recovery) => onConfirm(accountRouteDialog(recovery)),
         waitJob: (id) => waitForJob(api, id),
       }, input);
     } finally {
@@ -615,6 +665,27 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   const startLogin = () => {
     setMenu(null);
     perform(() => login(undefined, exitChoice ? node : "", exitChoice && node && !ferryNode(proxySources, node) ? via || "" : ""));
+  };
+  // 添加账号 → 账号浏览器 (upstream 3fef1ebc, version A of the mock-up): a new
+  // account on the chosen route, exit and 前置, that opens its own browser
+  // before it signs in. Named by its number until it signs in.
+  const startBrowser = () => {
+    setMenu(null);
+    const exit = exitChoice ? node : "";
+    perform(async () => {
+      let entry = null;
+      try {
+        const done = await changeAccountRoute({
+          send: async (input) => (entry = await api("/claude-account-browsers", input)),
+          confirm: (recovery) => onConfirm(accountRouteDialog(recovery)),
+          waitJob: (id) => waitForJob(api, id),
+        }, { proxy_node_id: exit, ...(exit && !ferryNode(proxySources, exit) ? { proxy_via_id: via || "" } : {}) });
+        if (!done) entry = null;
+      } finally {
+        await load();
+      }
+      if (entry) await openAccountBrowser(entry);
+    });
   };
   const cancelDraft = async (profile) => {
     const last = accounts.length === 1;
@@ -678,7 +749,8 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
       accounts={(accounts || []).map(profile => ({ id: profile.id, caption: accountCaption(profile, masked) }))}
       onChange={(scheduling, order) => perform(() => load({ action: "scheduling", scheduling, ...(order ? { order } : {}) }))} />}
     {menu?.kind === "add" && !addDisabled && <AddAccountMenu anchor={menu.anchor} onClose={closeMenu} proxySources={proxySources}
-      ferryVia={ferryVia} node={node} onNode={(id) => { setNode(id); setVia(viaForExit(proxySources, id, via)); }} via={via} onVia={setVia} disabled={busy} onStart={startLogin} />}
+      ferryVia={ferryVia} node={node} onNode={(id) => { setNode(id); setVia(viaForExit(proxySources, id, via)); }} via={via} onVia={setVia} disabled={busy} onStart={startLogin}
+      onBrowser={openAccountBrowser ? startBrowser : undefined} />}
     {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span><button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
     {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
@@ -697,7 +769,9 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          busy={busy || environmentBusy} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
+          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningBrowsers?.has(profile.desktop_instance_id))} openAccountBrowser={openAccountBrowser}
+          confirmBrowserAccount={() => onConfirm(browserAccountDialog())}
+          busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>
     </div>

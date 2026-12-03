@@ -35,7 +35,10 @@ type claudeAccountInput struct {
 	ProxyViaID *string `json:"proxy_via_id,omitempty"`
 	// ConfirmApply: the user agreed to the restart of the core that the new
 	// route needs (errAccountRouteConfirm).
-	ConfirmApply            bool              `json:"confirm_apply,omitempty"`
+	ConfirmApply bool `json:"confirm_apply,omitempty"`
+	// ConfirmClose: the user agreed that the account's browser and Desktop
+	// close for the new route (accountRouteConfirmError).
+	ConfirmClose            bool              `json:"confirm_close,omitempty"`
 	DesktopDedicatedNetwork *bool             `json:"desktop_dedicated_network,omitempty"`
 	Action                  string            `json:"action"`
 	Identity                string            `json:"identity"`
@@ -110,66 +113,23 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 			s.op.Lock()
 			defer s.op.Unlock()
 		}
-		restart := false
-		m := &s.claudeAccounts
-		m.mu.Lock()
-		list, loadErr := s.loadClaudeAccounts()
-		err = loadErr
-		// Wait for a usage lookup on the previous route, then reload its result.
-		for err == nil && input.ProxyNodeID != nil {
-			a := list.find(input.ID)
-			if a == nil {
-				break
-			}
-			active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]
-			if active == nil {
-				break
-			}
-			m.mu.Unlock()
-			select {
-			case <-active.done:
-			case <-r.Context().Done():
-				return
-			}
-			m.mu.Lock()
-			list, err = s.loadClaudeAccounts()
-		}
-		if err == nil && input.Action == "scheduling" {
-			if input.Scheduling == nil || !input.Scheduling.valid() {
-				err = errors.New("请选择有效的调度模式和切换授权")
-			} else {
-				list.Scheduling = *input.Scheduling
-			}
-			if err == nil && input.Order != nil {
-				if len(input.Order) != len(list.Accounts) {
-					err = errors.New("账号列表已变化，请刷新后排序")
-				} else {
-					ordered := make([]claudeAccount, 0, len(input.Order))
-					seen := map[string]bool{}
-					for _, id := range input.Order {
-						a := list.find(id)
-						if a == nil || seen[id] {
-							err = errors.New("账号顺序无效")
-							break
-						}
-						seen[id] = true
-						ordered = append(ordered, *a)
-					}
-					if err == nil {
-						list.Accounts = ordered
-					}
+		var restart bool
+		var closing *accountWindows
+		restart, closing, err = s.updateClaudeAccounts(r.Context(), input)
+		if closing != nil {
+			// The user agreed: the account's Desktops, and its browser,
+			// close first, then its route changes (user, 2026-12-03).
+			if err = s.closeAccountWindows(s.operationContext(), *closing); err == nil {
+				var still *accountWindows
+				restart, still, err = s.updateClaudeAccounts(r.Context(), input)
+				if still != nil {
+					err = accountWindowsCloseError(still.account)
 				}
 			}
-		} else if err == nil {
-			err = list.change(input)
-			if err == nil && input.ProxyNodeID != nil {
-				restart, err = s.setAccountNode(&list, input)
-			}
 		}
-		if err == nil {
-			err = s.saveClaudeAccounts(list)
+		if r.Context().Err() != nil {
+			return
 		}
-		m.mu.Unlock()
 		// Saved first: the job applies the saved accounts. It runs once this
 		// request lets go of the operation lock.
 		if err == nil && restart {
@@ -180,12 +140,83 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, errAccountRouteConfirm) {
-			w.Header().Set("X-Cage-Recovery", accountRouteConfirm)
+			w.Header().Set("X-Cage-Recovery", accountRouteRecovery(err))
 		}
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	s.replyClaudeAccounts(w, r, applyJob)
+}
+
+// updateClaudeAccounts changes an account or the scheduling and saves them.
+// restart: the core must restart for the account's new route. closing: the
+// account's Desktops, and its browser, that must close first, with the user's
+// consent; nothing changed then. The caller holds the operation lock for a
+// route.
+func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountInput) (restart bool, closing *accountWindows, err error) {
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	// Wait for a usage lookup on the previous route, then reload its result.
+	for err == nil && input.ProxyNodeID != nil {
+		a := list.find(input.ID)
+		if a == nil {
+			break
+		}
+		active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]
+		if active == nil {
+			break
+		}
+		m.mu.Unlock()
+		select {
+		case <-active.done:
+		case <-ctx.Done():
+			return false, nil, ctx.Err()
+		}
+		m.mu.Lock()
+		list, err = s.loadClaudeAccounts()
+	}
+	defer m.mu.Unlock()
+	if err == nil && input.Action == "scheduling" {
+		if input.Scheduling == nil || !input.Scheduling.valid() {
+			err = errors.New("请选择有效的调度模式和切换授权")
+		} else {
+			list.Scheduling = *input.Scheduling
+		}
+		if err == nil && input.Order != nil {
+			if len(input.Order) != len(list.Accounts) {
+				err = errors.New("账号列表已变化，请刷新后排序")
+			} else {
+				ordered := make([]claudeAccount, 0, len(input.Order))
+				seen := map[string]bool{}
+				for _, id := range input.Order {
+					a := list.find(id)
+					if a == nil || seen[id] {
+						err = errors.New("账号顺序无效")
+						break
+					}
+					seen[id] = true
+					ordered = append(ordered, *a)
+				}
+				if err == nil {
+					list.Accounts = ordered
+				}
+			}
+		}
+	} else if err == nil {
+		err = list.change(input)
+		if err == nil && input.ProxyNodeID != nil {
+			restart, err = s.setAccountNode(&list, input)
+			if errors.Is(err, errAccountWindowsOpen) {
+				a := *list.find(input.ID)
+				return false, &accountWindows{account: a, desktops: accountDesktopUnits(&list, a)}, nil
+			}
+		}
+	}
+	if err == nil {
+		err = s.saveClaudeAccounts(list)
+	}
+	return restart, nil, err
 }
 
 // Terminal admission holds op through publication. Cancellation must not
@@ -238,13 +269,16 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 		switch strings.TrimSpace(string(state)) {
 		case "inactive", "failed":
 		default:
+			if a.BrowserProfile {
+				return list, errors.New("撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+			}
 			return list, errors.New("请先关闭该账号的 Desktop，再撤销添加")
 		}
 	}
 	if a.DesktopInstanceID != "" {
 		delete(list.DesktopLabels, a.DesktopInstanceID)
 	}
-	guestID := a.guestID()
+	guestID, node := a.guestID(), a.ProxyNodeID
 	list.Accounts = slices.DeleteFunc(list.Accounts, func(a claudeAccount) bool { return a.ID == id })
 	if list.desktopCount() == 0 {
 		list.DefaultDesktopRemoved = false
@@ -253,6 +287,9 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 	if err == nil {
 		delete(m.attempted, id)
 		discard = guestID
+		if node != "" {
+			s.stopAccountNetworkLink(id)
+		}
 	}
 	return list, err
 }
@@ -344,6 +381,9 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再删除账号")
 		}
 		if !stopped {
+			if a.BrowserProfile {
+				return list, errors.New("删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+			}
 			return list, errors.New("请先关闭该账号的 Desktop，再删除账号")
 		}
 		if a.ProxyNodeID != "" {
@@ -713,6 +753,30 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					}
 					s.op.Unlock()
 				}
+			}
+		} else if a := list.find(id); a != nil && a.BrowserProfile {
+			// The Code login in an account's own browser binds in place: its
+			// directory, Chromium data and route stay (upstream 3fef1ebc).
+			draft := a.Email == "" || a.CodeUnlinked
+			err = list.observe(id, reading, time.Now())
+			switch a.Status {
+			case "ready":
+				a.CodeUnlinked = false
+				if a.Label == "" {
+					// Named like any other signed-in account.
+					a.Label = a.Email
+				}
+				list.undismissDefault(reading.subject())
+				if finished && draft {
+					// Like a sign-in from 开始授权, the login the user just
+					// completed takes part in allocation.
+					a.Enabled = true
+					notice = "账号浏览器已绑定 Claude 账号"
+				}
+			case "duplicate":
+				notice = errAccountBrowserTaken.Error()
+			case "changed":
+				notice = errAccountBrowserIdentity.Error()
 			}
 		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && claudeIdentityHash(a.Email, a.Organization) != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)

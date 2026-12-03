@@ -23,6 +23,9 @@ def inspect(instance, runtime, unit):
     active = unit in running
     result[instance] = {"running": active, "generation": running.get(unit, 0)}
     if active:
+        result[instance]["browser_only"] = Path("/run", runtime, "browser-only").is_file()
+        # A window of the account's own browser is open (desktop-auth-browser.py).
+        result[instance]["browser_running"] = Path("/run", runtime, "browser-window").is_file()
         try:
             with Path("/run", runtime, "account.json").open() as status:
                 observation = json.loads(status.read(4096))

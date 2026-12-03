@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,21 @@ func TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin(t *testing.T) {
 		t.Fatalf("upgraded archive did not return to the default configuration: %+v, %v", got, err)
 	}
 
+	// An account browser not yet signed in is not a CLI identity
+	// (upstream 210559e8).
+	response := request(s, "POST", "/api/claude-account-browsers", s.origin, `{}`, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("create account browser: %d %s", response.Code, response.Body.String())
+	}
+	got, err = s.hostCLIHistoryAccount(t.Context(), nil, "", "")
+	if err != nil || got != (claudeSelection{ID: archived.ID, GuestID: "default", Subject: archived.subject()}) {
+		t.Fatalf("adding an unbound browser interrupted the existing Code login: %+v, %v", got, err)
+	}
+	got, err = s.cliDefaultAccount(context.Background(), "")
+	if err != nil || got != (claudeSelection{ID: archived.ID, GuestID: "default", Subject: archived.subject()}) {
+		t.Fatalf("an unbound browser changed the CLI's only account: %+v, %v", got, err)
+	}
+
 	// Another subscription in the default directory is not this account's.
 	current = claudeGuestSnapshot{LoggedIn: true, Email: "other@example.org", Organization: "home"}
 	got, err = s.cliDefaultAccount(context.Background(), "")
@@ -37,4 +53,16 @@ func TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin(t *testing.T) {
 		t.Fatalf("the previous launch changed the available accounts: %+v, %v", got, err)
 	}
 
+	// An account with its own browser keeps its independent directory
+	// (upstream 88655200).
+	browser := archived
+	browser.BrowserProfile, browser.DesktopInstanceID, browser.ProfileID = true, archived.ID, ""
+	if err = s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{browser}}); err != nil {
+		t.Fatal(err)
+	}
+	current = claudeGuestSnapshot{LoggedIn: true, Email: archived.Email, Organization: archived.Organization}
+	got, err = s.cliDefaultAccount(context.Background(), "")
+	if err != nil || got.GuestID != browser.ID {
+		t.Fatalf("an account with its own browser left its directory: %+v, %v", got, err)
+	}
 }

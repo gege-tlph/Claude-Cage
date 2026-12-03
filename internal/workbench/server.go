@@ -59,6 +59,8 @@ type Server struct {
 	desktopCatalogRevision                           atomic.Uint64
 	desktopLoginWatch                                desktopWatchState
 	desktopAction                                    func(context.Context, string, claudeAccount, string) error
+	accountBrowserSend                               func(context.Context, claudeAccount, string) error
+	desktopUnitState                                 func(string) (string, error)
 	desktopViews                                     displayViewDemand
 	desktopDisplayUpdate                             func(bool) error
 	browserViews                                     displayViewDemand
@@ -478,6 +480,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
+	mux.HandleFunc("POST /api/claude-account-browsers", s.newAccountBrowser)
 	mux.HandleFunc("GET /api/token-usage", s.usage().get)
 	mux.HandleFunc("POST /api/token-usage", s.usage().mutate)
 	mux.HandleFunc("GET /api/vault", s.vaultList)

@@ -551,3 +551,11 @@
 .claude-config-pending { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: flex; align-items: center; gap: 8px; height: 1.25rem; color: var(--muted); font-size: 0.8571rem; }
 .claude-config-pending button { min-height: 0; height: 1.25rem; padding: 0 8px; font-size: 0.8571rem; }
 .claude-profile-config > .claude-account-setting-form { align-self: start; }
+
+/* A Desktop signed in as an identity that is not its account's (upstream
+   3fef1ebc): red, like a failure. */
+.claude-status-pill[data-conflict="true"] {
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+  color: var(--danger);
+}
+.claude-status-pill[data-conflict="true"]::before { background: var(--danger); }

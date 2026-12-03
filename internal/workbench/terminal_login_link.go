@@ -64,10 +64,37 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
+	if a.BrowserProfile {
+		// The account's browser starts under the operation lock that also
+		// guards a change of its route or its removal (upstream 67548fdf).
+		if !s.op.TryLock() {
+			requestError(w, errTerminalBusy)
+			return
+		}
+		defer s.op.Unlock()
+		if a, err = s.accountForRoute(terminal.accountID()); err != nil {
+			requestError(w, err)
+			return
+		}
+	}
 	login := terminal.id
 	if terminal.loginGuestID != "" {
 		// Match the official CLI helper's private browser and cleanup key.
 		login = terminal.loginGuestID
+	}
+	if a.BrowserProfile {
+		// It opens the page in the account's browser, which goes out through
+		// the account's route; there is no other browser to fall back to.
+		if err := s.openAccountBrowserPage(r.Context(), a, input.URL); err != nil {
+			requestError(w, err)
+			return
+		}
+		terminal.mu.Lock()
+		terminal.loginRequested = time.Now()
+		terminal.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, map[string]string{"desktop_instance_id": a.DesktopInstanceID, "account_id": a.ID})
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()

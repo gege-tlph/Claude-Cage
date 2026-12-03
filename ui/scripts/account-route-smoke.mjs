@@ -63,12 +63,16 @@ await page.route("**/api/claude-accounts*", async (route) => {
     detection_status: "signed_out", scheduling: { mode: "balanced", switch_policy: "ask" }, apply_job: applyJob || undefined,
   } });
 });
+// The sign-in, once started, stays in the list as the backend keeps it there;
+// a list without it would end the sign-in at the next poll.
+let signIn = null;
 await page.route("**/api/terminals", (route) => {
   const body = route.request().postDataJSON();
-  if (!body) return route.fulfill({ json: [] });
+  if (!body) return route.fulfill({ json: signIn ? [signIn] : [] });
   logins.push(body);
   if (missing(body.login_proxy_node, body.login_proxy_via)) return refuse(route);
-  return route.fulfill({ json: { id: "t".repeat(24), kind: "claude-login", claude_account_id: "", closed: false } });
+  signIn = { id: "t".repeat(24), kind: "claude-login", background_login: true, claude_account_id: "", closed: false };
+  return route.fulfill({ json: signIn });
 });
 
 let step = 0;

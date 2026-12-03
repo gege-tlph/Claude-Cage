@@ -77,6 +77,11 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 		return empty, errors.New("尚未确认 Claude 账号身份")
 	}
 	dest := list.bySubject(subject)
+	// An account with its own browser signs in to Code there, keeping its
+	// directory and route (upstream 67548fdf).
+	if dest != nil && dest.BrowserProfile && dest.CodeUnlinked && guest != dest.guestID() {
+		return empty, errAccountBrowserElsewhere
+	}
 	if guest == "default" {
 		if err := s.archiveDefaultIfAvailable(ctx, list, reading, now, true); err != nil {
 			return empty, err
@@ -93,8 +98,19 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 	} else {
 		for i := range list.Accounts {
 			owner := &list.Accounts[i]
-			if owner.Source != "managed" || owner.guestID() != guest || owner == dest {
+			if owner.Source != "managed" || owner.guestID() != guest {
 				continue
+			}
+			if owner == dest {
+				continue
+			}
+			// An account browser's directory belongs to one identity: its
+			// web data and route are not handed to another (upstream 3fef1ebc).
+			if owner.BrowserProfile && owner.Email != "" {
+				return empty, errAccountBrowserIdentity
+			}
+			if owner.BrowserProfile && dest != nil {
+				return empty, errAccountBrowserTaken
 			}
 			if owner.Email == "" && dest == nil {
 				dest = owner
@@ -157,7 +173,7 @@ func (list *claudeAccountList) observeDefault(reading claudeGuestSnapshot, now t
 		a := list.bySubject(subject)
 		if a == nil {
 			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default"})
-		} else if a.CodeUnlinked {
+		} else if a.CodeUnlinked && !a.BrowserProfile {
 			a.Source, a.ProfileID, a.CodeUnlinked = "default", "", false
 		}
 	}
@@ -188,9 +204,9 @@ func (a claudeAccount) signedInByDefault(defaultSubject string) bool {
 // record managed; the user's settings, plugins and local state remain in the
 // default directory for as long as it is signed in to the same subscription.
 // Records written before this rule carry nothing else, so the identity alone
-// decides. (Upstream also exempts browser-bound accounts; this fork has none.)
+// decides. Accounts with their own browser keep their independent directory.
 func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
-	return a.Source == "managed" && a.signedInByDefault(defaultSubject)
+	return a.Source == "managed" && !a.BrowserProfile && a.signedInByDefault(defaultSubject)
 }
 
 // Preserve a file-backed default login in its own directory when first seen.
@@ -200,7 +216,7 @@ func (s *Server) archiveDefaultIfAvailable(ctx context.Context, list *claudeAcco
 	subject := reading.subject()
 	dismissed := subject != "" && slices.Contains(list.DismissedDefaults, subject)
 	previous := list.bySubject(subject)
-	archive := subject != "" && !dismissed && (previous == nil || previous.CodeUnlinked || retry && previous.Source == "default")
+	archive := subject != "" && !dismissed && (previous == nil || previous.CodeUnlinked && !previous.BrowserProfile || retry && previous.Source == "default")
 	if err := list.observeDefault(reading, now); err != nil {
 		return err
 	}
