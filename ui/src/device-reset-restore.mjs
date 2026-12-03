@@ -17,6 +17,19 @@ function restoreAdvice(reasons) {
   return "稍后再点恢复此批资料；仍未恢复时导出诊断包";
 }
 
+// What an archive holds, by name. An incomplete one can only be deleted and
+// may hold the old environment's only VM disk, so its delete names them
+// (审查 N4). Empty when nothing it holds is known.
+export function archiveContents(archive) {
+  const names = [];
+  if (archive?.has_instance) names.push("虚拟机磁盘");
+  if (archive?.has_base_template) names.push("基础模板");
+  if (archive?.has_base_version || archive?.has_base_built_by) names.push("模板标记");
+  if (archive?.has_guest_profile) names.push("设备配置");
+  if (archive?.container_archive_id) names.push("容器");
+  return names.map((name) => translate(name)).join(translate("、"));
+}
+
 // A batch restore swaps: what the original places hold now becomes a batch
 // of its own. A partial one names each place it left, why, and what to do;
 // the batch keeps what was not restored.

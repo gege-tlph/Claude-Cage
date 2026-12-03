@@ -6,7 +6,7 @@ import { InlineSelect } from "./inline-select";
 import { SafetyMessage } from "./safety-message";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
-import { batchRestoreNotice } from "./device-reset-restore.mjs";
+import { archiveContents, batchRestoreNotice } from "./device-reset-restore.mjs";
 import { useMaintenanceJob } from "./use-maintenance-job";
 import "./environment-device-reset.css";
 
@@ -241,11 +241,13 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     }
   }
 
-  async function deleteRecord(kind, id) {
+  async function deleteRecord(kind, id, archive) {
+    const archiveBody = "删除后将立即释放磁盘空间，且无法再从该归档回滚。当前正在使用的环境和宿主机项目文件不受影响。";
+    const contents = archive?.state === "incomplete" ? archiveContents(archive) : "";
     const confirmed = await onConfirm({
       title: kind === "archive" ? "永久删除这份旧环境归档？" : "永久删除这批恢复副本？",
       body: kind === "archive"
-        ? "删除后将立即释放磁盘空间，且无法再从该归档回滚。当前正在使用的环境和宿主机项目文件不受影响。"
+        ? contents ? [translate("内含：{0}", contents), archiveBody] : archiveBody
         : "删除后将立即释放磁盘空间，这批资料无法再恢复。当前正在使用的环境和宿主机项目文件不受影响。",
       confirm: "确认永久删除",
     });
@@ -619,7 +621,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                     >
                       {tr("回滚到此旧机")}
                     </button>
-                    <button disabled={busy} onClick={() => deleteRecord("archive", archive.id)}>
+                    <button disabled={busy} onClick={() => deleteRecord("archive", archive.id, archive)}>
                       {tr("删除归档")}
                     </button>
                   </span>
