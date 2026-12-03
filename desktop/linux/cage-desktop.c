@@ -1100,10 +1100,10 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
         else reply_error(reply, "Linux 版本使用账户密码解锁。");
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
-        const char *uri = !strcmp(kind, "source") ? "https://github.com/Lee-xeo/Claude-Cage/commits/main"
-            : !strcmp(kind, "releases") ? "https://github.com/Lee-xeo/Claude-Cage/releases"
-            : !strcmp(kind, "license") ? "https://github.com/Lee-xeo/Claude-Cage/blob/main/LICENSE"
-            : !strcmp(kind, "third-party") ? "https://github.com/Lee-xeo/Claude-Cage/blob/main/THIRD_PARTY_LICENSES"
+        const char *uri = !strcmp(kind, "source") ? "https://github.com/gege-tlph/Claude-Cage/commits/main"
+            : !strcmp(kind, "releases") ? "https://github.com/gege-tlph/Claude-Cage/releases"
+            : !strcmp(kind, "license") ? "https://github.com/gege-tlph/Claude-Cage/blob/main/LICENSE"
+            : !strcmp(kind, "third-party") ? "https://github.com/gege-tlph/Claude-Cage/blob/main/THIRD_PARTY_LICENSES"
             : !strcmp(kind, "proxy-migration") ? "https://github.com/gege-tlph/Claude-Cage/blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5" : NULL;
         if (!uri) reply_error(reply, "未知的项目页面");
         else {
