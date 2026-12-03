@@ -40,6 +40,8 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在读取隔离浏览器的实际配置"), "检查网络"},
 	{messagePrefix("正在演练代理失败"), "检查网络"},
 	{messagePrefix("正在重新检查环境与出口"), "检查网络"},
+	// The route warm-up before a recheck (upstream 54560793).
+	{messagePrefix("正在检查代理出口和环境隔离"), "检查网络"},
 	// Storage.
 	{messagePrefix("正在恢复环境存储"), "恢复存储"},
 	{messagePrefix("环境存储已恢复"), "恢复存储"},
