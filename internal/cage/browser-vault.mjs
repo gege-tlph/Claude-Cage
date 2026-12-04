@@ -188,6 +188,8 @@ export class BrowserVault {
             Object.assign(result, value);
         } catch {} finally { clearTimeout(timer); }
       }));
+      // A lock while the pages answered ends this status: report nothing.
+      if (this.lease !== input.lease) return { available: true, origin: "", document: "", candidates: [], entries: [] };
       result.candidates = [...this.pending.values()].map(({ expires, ...value }) => value);
       return result;
     }

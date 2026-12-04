@@ -272,8 +272,10 @@ function App() {
   terminalTabsScopeRef.current = terminalTabsScope;
   const terminalListRevision = useRef(0);
   // Browser tabs whose close was sent: gone from the tab bar at once, and not
-  // brought back by the browser's state until the close answers.
-  const closingTabs = useRef(new Set());
+  // brought back by browser state until a state without them has arrived
+  // after the close answered (or 10 s after it): a state sent before the
+  // close took effect can arrive later than its answer.
+  const closingTabs = useRef(new Map());
   const layoutTabsRef = useRef(tabs);
   layoutTabsRef.current = tabs;
   const { layout, active, setLayout, setActive, layoutRef, activeRef, terminalGroups, setTerminalGroups,
@@ -1036,13 +1038,15 @@ function App() {
       // behind a slow one. The tab leaves the bar now; a second click on it
       // sends nothing more; a failed close brings it back.
       if (closingTabs.current.has(tab.id)) return;
-      closingTabs.current.add(tab.id);
+      closingTabs.current.set(tab.id, { answered: false });
       void action("/browser/close", { id: tab.id }).then(async (result) => {
-        closingTabs.current.delete(tab.id);
         if (result) {
+          closingTabs.current.set(tab.id, { answered: true });
+          setTimeout(() => closingTabs.current.delete(tab.id), 10000);
           if (tab.id === tailnetLogin?.tabId) setTailnetLogin(null);
           return;
         }
+        closingTabs.current.delete(tab.id);
         const current = await api("/browser/tabs").catch(() => null);
         if (current?.tabs) setTabs((previous) => mergeBrowserTabs(previous, current.tabs.filter(item => !closingTabs.current.has(item.id))));
       });
@@ -1549,6 +1553,8 @@ function App() {
         const merged = { ...previous, ...b };
         return sameState(previous, merged) ? previous : merged;
       });
+      for (const [id, closing] of closingTabs.current)
+        if (closing.answered && !b.tabs.some(tab => tab.id === id)) closingTabs.current.delete(id);
       setTabs((previous) => mergeBrowserTabs(previous, b.tabs.filter(tab => !closingTabs.current.has(tab.id))));
       const focusLogin = b.focus && b.tabs.some(tab => tab.id === b.active && tab.login);
       if (focusLogin) {
