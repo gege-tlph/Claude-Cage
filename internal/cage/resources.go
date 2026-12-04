@@ -68,6 +68,9 @@ printf 'page_size %s\n' "$page_size"
 if [ -r /proc/pressure/memory ]; then
   while IFS= read -r line; do printf '%s\n' "$line"; done < /proc/pressure/memory
 fi
+for zram in /sys/block/zram*/mm_stat; do
+  [ -r "$zram" ] && read -r original compressed used rest < "$zram" && printf 'zram %s %s %s\n' "$original" "$compressed" "$used"
+done
 IFS= read -r line < /proc/stat; printf '%s\n' "$line"
 IFS= read -r line < /proc/sys/kernel/random/boot_id; printf 'boot %s\n' "$line"
 if [ "$((probes % 30))" -eq 3 ]; then
@@ -90,6 +93,15 @@ END { for (name in count) print "program", total[name], name, count[name], swap[
 ' | sort -k 2,2nr | head -n 6)
 printf '%s\n' "$programs"`
 
+// used is the guest memory in use. A page swapped out to zram counts once, at
+// its compressed size, which is already in Total - Available; only swap
+// outside zram is added at its full size. Adding zram's pages again at their
+// original size made compression look like growth.
+func (s ResourceSample) used() uint64 {
+	swapped := s.SwapTotal - s.SwapFree
+	return s.Total - s.Available + swapped - min(swapped, s.ZramOriginal)
+}
+
 type ResourceSample struct {
 	Total             uint64  `json:"total_bytes"`
 	Available         uint64  `json:"available_bytes"`
@@ -98,6 +110,8 @@ type ResourceSample struct {
 	OOMKills          uint64  `json:"oom_kills"`
 	Balloon           uint64  `json:"balloon_bytes"`
 	Stall             float64 `json:"memory_stall_percent"`
+	ZramOriginal      uint64  `json:"zram_original_bytes,omitempty"`
+	ZramUsed          uint64  `json:"zram_used_bytes,omitempty"`
 	DiskTotal         uint64  `json:"disk_total_bytes,omitempty"`
 	DiskUsed          uint64  `json:"disk_used_bytes,omitempty"`
 	DiskAvail         uint64  `json:"disk_avail_bytes,omitempty"`
@@ -182,7 +196,7 @@ func (l *memoryUseLog) line(now time.Time, s ResourceSample) string {
 	if l.boot != s.Boot {
 		*l = memoryUseLog{boot: s.Boot, first: now}
 	}
-	used := s.Total - s.Available + s.SwapTotal - s.SwapFree
+	used := s.used()
 	if l.last.IsZero() {
 		if now.Sub(l.first) < memoryUseSettled {
 			return ""
@@ -196,6 +210,9 @@ func (l *memoryUseLog) line(now time.Time, s ResourceSample) string {
 	l.last, l.low = now, used
 	var b strings.Builder
 	fmt.Fprintf(&b, "memory use (MiB) used=%d swap=%d", used>>20, (s.SwapTotal-s.SwapFree)>>20)
+	if s.ZramOriginal > 0 {
+		fmt.Fprintf(&b, " compressed=%d->%d", s.ZramOriginal>>20, s.ZramUsed>>20)
+	}
 	for _, name := range []string{"AnonPages", "Shmem", "SUnreclaim", "KernelStack", "PageTables", "Percpu"} {
 		if value, ok := s.parts[name]; ok {
 			fmt.Fprintf(&b, " %s=%d", name, value>>20)
@@ -269,6 +286,16 @@ func parseResources(data []byte) (ResourceSample, error) {
 			for _, value := range f[1:] {
 				if strings.HasPrefix(value, "avg10=") {
 					s.Stall, _ = strconv.ParseFloat(strings.TrimPrefix(value, "avg10="), 64)
+				}
+			}
+		case "zram":
+			// mm_stat: orig_data_size compr_data_size mem_used_total, in bytes.
+			if len(f) >= 4 {
+				original, e1 := strconv.ParseUint(f[1], 10, 64)
+				used, e2 := strconv.ParseUint(f[3], 10, 64)
+				if e1 == nil && e2 == nil && original <= 1<<40 && used <= 1<<40 {
+					s.ZramOriginal += original
+					s.ZramUsed += used
 				}
 			}
 		case "boot":
@@ -359,7 +386,7 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 		return p.maximum
 	}
 	const mib = uint64(1 << 20)
-	used := s.Total - s.Available + s.SwapTotal - s.SwapFree
+	used := s.used()
 	reserve := max(uint64(1<<30), used/4)
 	// Kernel bookkeeping and balloon pages are absent from MemTotal.
 	desired := min(p.maximum, max(min(uint64(2<<30), p.maximum), ((used+reserve+256*mib+255*mib)/(256*mib))*(256*mib)))

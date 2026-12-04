@@ -169,6 +169,61 @@ func TestResourcesRejectIncompleteOrImpossibleObservation(t *testing.T) {
 	}
 }
 
+// Swapped out to zram, 3 GiB takes 1 GiB of RAM: used grows by that 1 GiB
+// (already in Total - Available), not by the 3 GiB swapped. Swap on a disk
+// still counts in full.
+func TestCompressedSwapCountsAtItsCompressedSize(t *testing.T) {
+	const gib = 1 << 30
+	base := "MemTotal: 8388608\nMemAvailable: 4194304\nSwapTotal: 4194304\nSwapFree: 1048576\noom_kill 0\ncpu 10 0 5 20 2 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\n"
+	s, err := parseResources([]byte(base + "zram 3221225472 1000000000 1073741824\n"))
+	if err != nil || s.ZramOriginal != 3*gib || s.ZramUsed != gib {
+		t.Fatal(s, err)
+	}
+	if got := s.used(); got != 4*gib {
+		t.Fatalf("used %d MiB, want 4096", got>>20)
+	}
+	disk, err := parseResources([]byte(base))
+	if err != nil || disk.used() != 7*gib {
+		t.Fatal("swap outside zram not counted", disk.used()>>20, err)
+	}
+	// Two devices add up; a stale reading larger than the swap uses no more.
+	two, _ := parseResources([]byte(base + "zram 2147483648 1 536870912\nzram 2147483648 1 536870912\n"))
+	if two.ZramOriginal != 4*gib || two.ZramUsed != gib || two.used() != 4*gib {
+		t.Fatal(two.ZramOriginal>>20, two.ZramUsed>>20, two.used()>>20)
+	}
+	for _, bad := range []string{"zram x 1 2\n", "zram 1 2\n"} {
+		if s, err := parseResources([]byte(base + bad)); err != nil || s.ZramOriginal != 0 || s.ZramUsed != 0 {
+			t.Fatal("bad zram line was used", bad, s, err)
+		}
+	}
+	var l memoryUseLog
+	start := time.Now()
+	l.line(start, s)
+	if line := l.line(start.Add(memoryUseSettled), s); !strings.Contains(line, "used=4096 swap=3072 compressed=3072->1024") {
+		t.Fatal(line)
+	}
+}
+
+// With the host short of memory, a guest whose idle pages sit compressed in
+// zram gives back what it no longer holds in RAM.
+func TestMemoryPolicyReclaimsWhatZramSaved(t *testing.T) {
+	const gib = uint64(1 << 30)
+	now := time.Now()
+	sample := ResourceSample{Total: 8 * gib, Available: 5 * gib, SwapTotal: 4 * gib, SwapFree: gib, ZramOriginal: 3 * gib, ZramUsed: gib, Balloon: 0}
+	p := memoryPolicy{maximum: 8 * gib, target: 8 * gib}
+	p.next(now, sample, true)
+	target := p.next(now.Add(hostPressureReclaimDelay), sample, true)
+	if target >= 8*gib {
+		t.Fatalf("nothing reclaimed: target %d MiB", target>>20)
+	}
+	sample.ZramOriginal = 0 // the same swap on a disk would hold everything
+	q := memoryPolicy{maximum: 8 * gib, target: 8 * gib}
+	q.next(now, sample, true)
+	if got := q.next(now.Add(hostPressureReclaimDelay), sample, true); got < 8*gib {
+		t.Fatalf("reclaimed %d MiB from a guest using 6 GiB of 8", (8*gib-got)>>20)
+	}
+}
+
 func TestResourcesNameTheProgramsUsingMemory(t *testing.T) {
 	valid := "MemTotal: 4000000\nMemAvailable: 2000000\nSwapTotal: 1000\nSwapFree: 500\noom_kill 3\nAnonPages: 1048576\nShmem: 2048\n" +
 		"some avg10=0.50 avg60=0.0 total=2\ncpu 10 0 5 20 2 0 0 0 0 0\n" +
