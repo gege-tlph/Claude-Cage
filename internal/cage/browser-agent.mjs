@@ -1004,6 +1004,15 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify(await auditBrowser(auditCDP, auditExclusions, input.network === true, input.timezone, input.device === true)));
       return;
     }
+    // The workbench asks for the vault status every 2 s. It changes no tab,
+    // so it does not wait in, or hold, the queue every tab click goes through.
+    if (req.url === "/vault" && input.action === "status") {
+      let status;
+      try { status = await vault.request(input); }
+      catch (error) { status = { vaultError: error.message }; }
+      res.end(JSON.stringify(status));
+      return;
+    }
     const result = await mutate(async () => {
       if (req.url === "/vault") {
         try { return await vault.request(input); }
