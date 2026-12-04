@@ -10,6 +10,11 @@ import "context"
 // before the VM starts.
 var PreallocateMemory bool
 
+// ReserveMemory, when set, keeps the memory of a VM started with
+// PreallocateMemory in the host's RAM: pid is QEMU, bytes its guest memory.
+// An error stops the VM.
+var ReserveMemory func(pid int, bytes uint64) error
+
 // MemoryBalloon adjusts guest memory within the configured boot capacity.
 // Acceptance is asynchronous; callers must observe the guest before reclaiming more.
 type MemoryBalloon interface {

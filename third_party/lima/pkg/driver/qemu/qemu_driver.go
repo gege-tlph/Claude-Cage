@@ -28,6 +28,7 @@ import (
 	"github.com/coreos/go-semver/semver"
 	"github.com/digitalocean/go-qemu/qmp"
 	"github.com/digitalocean/go-qemu/qmp/raw"
+	"github.com/docker/go-units"
 	"github.com/lima-vm/go-qcow2reader/image/qcow2"
 	rawImage "github.com/lima-vm/go-qcow2reader/image/raw"
 	"github.com/lima-vm/go-qcow2reader/image/vhdx"
@@ -555,6 +556,19 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	logrus.Debugf("qCmd.Args: %v", qCmd.Args)
 	if err := qCmd.Start(); err != nil {
 		return nil, qemuExecutionError(err)
+	}
+	if driver.PreallocateMemory && driver.ReserveMemory != nil {
+		memory, err := units.RAMInBytes(*qCfg.LimaYAML.Memory)
+		if err == nil {
+			err = driver.ReserveMemory(qCmd.Process.Pid, uint64(memory))
+		}
+		if err != nil {
+			// Its memory is free again before the error is shown; the
+			// deferred cancel ends the helper processes.
+			_ = qCmd.Process.Kill()
+			_ = qCmd.Wait()
+			return nil, err
+		}
 	}
 	l.qCmd = qCmd
 	l.vhostCmds = vhostCmds

@@ -54,6 +54,8 @@ func Run(args []string) bool {
 		if allocation, err := cage.LoadResourceAllocation(path); err == nil {
 			driver.PreallocateMemory = allocation.Preallocate && cage.PreallocationSupported()
 		}
+		// Memory taken at start also stays in RAM (user, 2026-12-04).
+		driver.ReserveMemory = cage.ReserveProcessMemory
 		hostagent.ManageResources = func(ctx context.Context, dir string, cfg *limatype.LimaYAML, balloon driver.MemoryBalloon, read func(context.Context, string) ([]byte, error)) func() {
 			maximum, err := units.RAMInBytes(*cfg.Memory)
 			if err != nil || *cfg.OS != limatype.LINUX {
