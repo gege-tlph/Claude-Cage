@@ -930,7 +930,7 @@ func (s *Server) closeAccountWindows(parent context.Context, w accountWindows) e
 		case d.id == "default" && s.desktopAction == nil:
 			// The default Desktop closes as from its own 关闭应用.
 			s.desktopStatus.invalidate()
-			err = s.runDesktopScript("sudo systemctl stop desktop-session.service", 30*time.Second)
+			err = s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
 			s.desktopStatus.invalidate()
 		case d.id == "default" || validClaudeID(d.id):
 			err = s.changeAccountDesktop(parent, d.id, w.account, "stop")

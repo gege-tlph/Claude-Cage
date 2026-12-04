@@ -10,8 +10,9 @@ action=${5:-start}
 if [[ $id == default && $scope == restore-default ]]; then
   # Bring back a deleted or merged default Desktop (upstream 5f976a4e): its
   # old Electron profile, if any, moves to an archive. Account Desktops'
-  # homes, Claude Code data and the keyrings stay where they are.
-  sudo systemctl stop desktop-session.service
+  # homes, Claude Code data and the keyrings stay where they are. The unit
+  # exists only once Desktop has opened (#1476).
+  if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi
   /usr/bin/python3 -I - <<'PYRESTORE'
 import os
 import tempfile
