@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
 import { StatusIcon } from "./status-icon";
+import { composingKey } from "./ime-key.mjs";
 import "./popup-menu.css";
 
 // A menu under the button that opened it, drawn like the project menu: right
@@ -30,7 +31,8 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
       if (!element.contains(event.target) && !anchor.contains(event.target)) dismiss(false);
     };
     const keydown = (event) => {
-      if (event.defaultPrevented) return;
+      // Escape or Enter may end a composition in a field of the popup.
+      if (event.defaultPrevented || composingKey(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();

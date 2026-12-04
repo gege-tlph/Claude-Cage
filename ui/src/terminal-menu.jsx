@@ -12,6 +12,7 @@ import {
   eligibleAutoAccounts,
   reconcileTerminalAccount,
 } from "./terminal-menu-state.mjs";
+import { composingKey } from "./ime-key.mjs";
 
 // projects/onProject: only where the button does not belong to a project
 // (the start card). The menu then lists the projects, the current one marked,
@@ -51,7 +52,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       if (!node.contains(event.target) && !anchor.contains(event.target)) dismiss();
     };
     const keydown = (event) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || composingKey(event)) return;
       if (event.key === "Escape" || !configuring && event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();

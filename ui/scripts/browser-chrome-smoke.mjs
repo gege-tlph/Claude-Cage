@@ -342,6 +342,22 @@ try {
   assert.equal(await page.getByLabel("搜索已打开的标签页", { exact: true })
     .evaluate(element => element === document.activeElement), true, "the search field takes focus");
   await shot("tab-search-open");
+  const searchField = page.getByLabel("搜索已打开的标签页", { exact: true });
+  const selectedTab = () => page.evaluate(() =>
+    document.querySelector('.browser-tabs [aria-selected="true"]').textContent);
+  // Enter with no match keeps the popup and the selected tab.
+  const selectedBefore = await selectedTab();
+  await searchField.fill("没有这个标签页");
+  await searchField.press("Enter");
+  assert.equal(await search.isVisible(), true, "Enter without a match keeps the popup open");
+  assert.equal(await selectedTab(), selectedBefore, "Enter without a match selects nothing");
+  // Enter opens the first match and closes the popup.
+  await searchField.fill("参考网页 27");
+  await searchField.press("Enter");
+  await search.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document.querySelector('.browser-tabs [aria-selected="true"]').textContent === "参考网页 27");
+  await page.getByRole("button", { name: "搜索标签页", exact: true }).click();
   await page
     .getByLabel("搜索已打开的标签页", { exact: true })
     .fill("参考网页 28");

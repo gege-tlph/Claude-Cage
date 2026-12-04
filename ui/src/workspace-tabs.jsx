@@ -20,6 +20,7 @@ import { dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
+import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
 export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
@@ -489,6 +490,16 @@ export function WorkspaceTabs({
                 placeholder={tr("搜索标签页")}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter opens the first match, as clicking it; while an
+                  // input method composes, Enter commits its letters instead.
+                  if (event.key !== "Enter" || composingKey(event.nativeEvent)) return;
+                  event.preventDefault();
+                  const first = matchingTabs[0];
+                  if (!first) return;
+                  setAllAnchor(null);
+                  onSelect(first.id);
+                }}
               />
               <div className="all-tabs-results">
                 {matchingTabs.length === 0 && (
