@@ -1099,6 +1099,9 @@ const server = http.createServer(async (req, res) => {
         return nativeInput(input);
       }
       const id = input.id || activeId;
+      // A close that waited behind a slow operation can find its tab gone,
+      // closed by an earlier click on it: what was asked is done.
+      if (req.url === "/close" && input.id && !targets.has(input.id)) return { ok: true };
       if (!targets.has(id)) throw new Error("Tab no longer exists");
       switch (req.url) {
         case "/cookies": return browserCookies(cdp, session, { ...targets.get(id), url: publicURL(targets.get(id)) }, input);
