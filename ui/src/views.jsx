@@ -35,6 +35,7 @@ import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
+import { createMotionQuality, watchMotion } from "./display-quality.mjs";
 
 export const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
 
@@ -90,6 +91,7 @@ export const RemoteView = forwardRef(function RemoteView(
       client,
       sizing,
       keys,
+      stopMotion,
       reconnectTimer;
     setConnection("connecting");
     setSizeError(false);
@@ -125,8 +127,10 @@ export const RemoteView = forwardRef(function RemoteView(
         client.scaleViewport = true;
         client.resizeSession = false;
         client.background = "var(--paper)";
-        client.qualityLevel = 8;
         client.compressionLevel = 2;
+        // Lower JPEG quality while the viewer scrolls or types; full when still.
+        stopMotion?.();
+        stopMotion = watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }));
         client.addEventListener("connect", () => {
           if (disposed) return;
           failures.current = 0;
@@ -251,6 +255,7 @@ export const RemoteView = forwardRef(function RemoteView(
       input.current?.dispose();
       input.current = null;
       keys?.stop();
+      stopMotion?.();
       client?.disconnect();
       rfb.current = null;
     };

@@ -44,6 +44,7 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { createMotionQuality, watchMotion } from "./display-quality.mjs";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
 // with usePrivacyMask so they redraw when it changes.
@@ -710,6 +711,7 @@ function DesktopPane({
     if (!container) return;
     let live = true,
       client,
+      stopMotion,
       keys,
       channel,
       sizing,
@@ -749,8 +751,10 @@ function DesktopPane({
         // noVNC's own request would use CSS pixels at 96 DPI.
         client.resizeSession = false;
         client.focusOnClick = true;
-        client.qualityLevel = 8;
         client.compressionLevel = 2;
+        // Lower JPEG quality while the viewer scrolls or types; full when still.
+        stopMotion?.();
+        stopMotion = watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }));
         client.addEventListener("connect", () => {
           if (!live) return;
           failures.current = 0;
@@ -868,6 +872,7 @@ function DesktopPane({
       input.current = null;
       channel?.dispose();
       keys?.stop();
+      stopMotion?.();
       rfb.current = null;
       client?.disconnect();
     };
