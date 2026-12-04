@@ -442,7 +442,12 @@ export function WorkspaceTabs({
                 className="tab-close icon-button"
                 aria-label={tr("关闭 {0}", (title))}
                 disabled={busy}
-                onClick={() => onClose(tab)}
+                onClick={(event) => {
+                  // The second click of a double click would close the tab
+                  // that moved under the pointer; separate clicks each close one.
+                  if (event.detail > 1) return;
+                  onClose(tab);
+                }}
               >
                 <X size={14} />
               </button>

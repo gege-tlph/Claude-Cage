@@ -370,6 +370,21 @@ try {
       document.querySelector('.browser-tabs [aria-selected="true"]')
         .textContent === "参考网页 28",
   );
+  // A double click on 关闭 closes one tab: its second click would land on the
+  // tab that moved under the pointer. Separate clicks each close one.
+  const tabCount = () => page.locator('.browser-tabs [role="tab"]').count();
+  const activeClose = page.locator(".browser-tab.active .tab-close");
+  const beforeDouble = await tabCount();
+  await activeClose.dblclick();
+  await page.waitForFunction((n) => document.querySelectorAll('.browser-tabs [role="tab"]').length === n, beforeDouble - 1);
+  await page.waitForTimeout(600);
+  assert.equal(await tabCount(), beforeDouble - 1, "a double click closes one tab");
+  await activeClose.click();
+  await page.waitForFunction((n) => document.querySelectorAll('.browser-tabs [role="tab"]').length === n, beforeDouble - 2);
+  await page.waitForTimeout(600);
+  await activeClose.click();
+  await page.waitForFunction((n) => document.querySelectorAll('.browser-tabs [role="tab"]').length === n, beforeDouble - 3);
+  checks.push("关闭: a double click closes one tab, separate clicks close one each");
   await page.evaluate(() =>
     document.documentElement.style.setProperty("--ui-font-size", "20px"),
   );
