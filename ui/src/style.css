@@ -3389,6 +3389,16 @@ svg {
   height: var(--workbench-header-height);
   background: var(--chrome);
 }
+/* The tabs, and 新建网页 right after the last one; 搜索标签页 sits at the bar's end. */
+.browser-tab-strip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  align-self: stretch;
+}
+.browser-tab-strip > .icon-button { flex-shrink: 0; }
 .browser-tabs {
   position: relative;
   display: flex;
@@ -3481,10 +3491,9 @@ svg {
 .browser-tab.sliver > [role="tab"] { padding-inline: 0; justify-content: center; }
 .browser-tab.sliver > [role="tab"] > svg { display: none; }
 .browser-tab.sliver > [role="tab"]::after { content: ""; height: 14px; width: 2px; background: var(--muted); border-radius: 2px; opacity: .5; }
-.browser-new-tab { order: 1; }
-.browser-all-tabs { position: relative; order: 2; }
-.browser-window-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; order: 2; }
-.browser-all-tabs > .icon-button { order: 2; }
+.browser-tab-strip > .browser-tabs { flex: 0 1 auto; }
+.browser-all-tabs { position: relative; flex: none; }
+.browser-window-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 /* 搜索标签页 floats under its button (popup-menu.jsx); the tab bar keeps its height. */
 .popup-menu.all-tabs-menu { width: min(360px, calc(100vw - 16px)); max-width: min(360px, calc(100vw - 16px)); }
 .all-tabs-menu input { width: 100%; margin-bottom: 5px; }

@@ -112,6 +112,22 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll('.browser-tabs [role="tab"]').length === 2,
   );
+  // 新建网页 follows the last tab; 搜索标签页 stays at the bar's end.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".browser-tabs .browser-tab")].every(tab =>
+      Math.abs(tab.getBoundingClientRect().width - parseFloat(tab.style.width)) < 1));
+  const ends = await page.evaluate(() => {
+    const tabs = [...document.querySelectorAll(".browser-tabs .browser-tab")];
+    const last = tabs[tabs.length - 1].getBoundingClientRect();
+    const add = document.querySelector(".browser-new-tab").getBoundingClientRect();
+    const search = document.querySelector('.browser-all-tabs .icon-button').getBoundingClientRect();
+    const bar = document.querySelector(".browser-tab-bar").getBoundingClientRect();
+    return { addGap: add.left - last.right, searchToEnd: bar.right - search.right, addToSearch: search.left - add.right };
+  });
+  assert.ok(ends.addGap >= 0 && ends.addGap <= 8, `新建网页 right after the last tab: ${JSON.stringify(ends)}`);
+  assert.ok(ends.searchToEnd <= 16, `搜索标签页 at the bar's end: ${JSON.stringify(ends)}`);
+  assert.ok(ends.addToSearch > 100, `room between 新建网页 and 搜索标签页 with two tabs: ${JSON.stringify(ends)}`);
+  await shot("few-tabs");
   for (let i = 3; i <= 8; i++)
     state.tabs.push({
       id: "qa-" + i,
@@ -131,6 +147,10 @@ try {
         20
     );
   });
+  // Tabs ease to their widths (160 ms); measure once they have arrived.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".browser-tabs .browser-tab")].every(tab =>
+      Math.abs(tab.getBoundingClientRect().width - parseFloat(tab.style.width)) < 1));
   let layout = await page.evaluate(() => {
     const list = document.querySelector(".browser-tabs");
     const active = list.querySelector(".active").getBoundingClientRect();
@@ -211,7 +231,7 @@ try {
   );
   assert.equal(saved.items[0].title, "Cage 设计资料");
   assert.equal(saved.folders[0].title, "工作资料");
-  await page.keyboard.press("Meta+d");
+  await page.keyboard.press("ControlOrMeta+d");
   await page.getByLabel("收藏名称", { exact: true }).fill("待重试的收藏");
   // Make the real persistence path unreadable as a file, then restore it.
   await fs.rename(
@@ -241,7 +261,7 @@ try {
   await start();
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  await page.keyboard.press("Meta+Shift+o");
+  await page.keyboard.press("ControlOrMeta+Shift+o");
   const panel = page.getByRole("dialog", { name: "收藏夹", exact: true });
   await panel
     .getByRole("button", { name: "编辑收藏 待重试的收藏", exact: true })

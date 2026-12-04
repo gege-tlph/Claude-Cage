@@ -6,7 +6,7 @@ import {
   Archive,
   LoaderCircle,
   Monitor,
-  ChevronDown,
+  Search,
   Globe2,
   Settings,
   Pencil,
@@ -64,6 +64,7 @@ export function WorkspaceTabs({
   openingSession,
   sessionOpenError,
   onSessionAccount,
+  afterTabs,
 }) {
   const tr = useTranslation();
   const [menu, setMenu] = useState(null);
@@ -76,12 +77,18 @@ export function WorkspaceTabs({
   const suppressClick = useRef(false);
   const trigger = useRef();
   const list = useRef();
+  const strip = useRef();
+  // Tabs share the strip with what follows them (新建网页), which stays
+  // right after the last tab: their room is the strip less those buttons.
   useEffect(() => {
-    if (!horizontal || !list.current) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(entry.contentRect.width),
-    );
-    observer.observe(list.current);
+    if (!horizontal || !strip.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const rest = [...entry.target.children]
+        .filter((child) => child !== list.current)
+        .reduce((sum, child) => sum + child.getBoundingClientRect().width + 4, 0);
+      setWidth(Math.max(0, entry.contentRect.width - rest));
+    });
+    observer.observe(strip.current);
     return () => observer.disconnect();
   }, [horizontal]);
   const gap = tabs.length > 20 ? 1 : 4;
@@ -287,175 +294,178 @@ export function WorkspaceTabs({
               </button>
     </div>
   );
-  return (
-    <>
-      <div
-        ref={list}
-        role="tablist"
-        aria-label={label}
-        aria-orientation={horizontal ? "horizontal" : "vertical"}
-        className={
-          horizontal || vertical
-            ? `browser-tabs ${vertical ? "browser-tabs-vertical" : ""} ${drag ? "is-dragging" : ""}`
-            : "sidebar-tabs"
-        }
-        style={
-          horizontal
-            ? {
-                gap,
-                width: tabs.length * 220 + gap * Math.max(0, tabs.length - 1),
-                flex: "0 1 auto",
+  const tabList = (
+    <div
+      ref={list}
+      role="tablist"
+      aria-label={label}
+      aria-orientation={horizontal ? "horizontal" : "vertical"}
+      className={
+        horizontal || vertical
+          ? `browser-tabs ${vertical ? "browser-tabs-vertical" : ""} ${drag ? "is-dragging" : ""}`
+          : "sidebar-tabs"
+      }
+      style={
+        horizontal
+          ? {
+              gap,
+              width: tabs.length * 220 + gap * Math.max(0, tabs.length - 1),
+              flex: "0 1 auto",
+            }
+          : undefined
+      }
+    >
+      {tabs.map((tab, index) => {
+        const title = tabName(tab, saved, undefined, tr);
+        const opening = Boolean(openingSession) && openingSession === tab.cli_session_id;
+        const runningElsewhere = tab.sessionRunningElsewhere;
+        const runningNotice = tr(tab.sessionClaudeDesktop
+          ? "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续"
+          : "其他窗口占用中，退出原会话后可接续");
+        const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
+        const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
+        const errorID = `session-open-error-${tab.cli_session_id}`;
+        return (
+          <React.Fragment key={tab.id}>
+          <div
+            data-tab-id={tab.id}
+            data-drop-position={drag?.drop?.to === tab.id ? drag.drop.after ? "after" : "before" : undefined}
+            className={`${horizontal || vertical ? "browser-tab" : "sidebar-tab"} ${runningElsewhere ? "session-occupied" : ""} ${tab.id === active ? "active" : ""} ${tab.closed ? "ended" : ""} ${drag?.id === tab.id ? "dragging" : ""} ${horizontal && tabWidth(tab.id) < 96 ? "compact" : ""} ${horizontal && tabWidth(tab.id) < 40 ? "tiny" : ""} ${horizontal && tabWidth(tab.id) < 24 ? "sliver" : ""}`}
+            style={
+              horizontal
+                ? {
+                    width: drag?.widths[tab.id] ?? tabWidth(tab.id),
+                    transform: drag
+                      ? `translateX(${drag.offsets[tab.id] || 0}px)`
+                      : undefined,
+                  }
+                : undefined
+            }
+            onPointerDown={(event) => startDrag(event, tab)}
+            onPointerMove={moveDrag}
+            onPointerUp={(event) => finishDrag(true, event)}
+            onPointerCancel={event => finishDrag(false, event)}
+            onLostPointerCapture={event => finishDrag(false, event)}
+            onClickCapture={(event) => {
+              if (event.detail && suppressClick.current) {
+                event.preventDefault();
+                event.stopPropagation();
+                suppressClick.current = false;
               }
-            : undefined
-        }
-      >
-        {tabs.map((tab, index) => {
-          const title = tabName(tab, saved, undefined, tr);
-          const opening = Boolean(openingSession) && openingSession === tab.cli_session_id;
-          const runningElsewhere = tab.sessionRunningElsewhere;
-          const runningNotice = tr(tab.sessionClaudeDesktop
-            ? "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续"
-            : "其他窗口占用中，退出原会话后可接续");
-          const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
-          const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
-          const errorID = `session-open-error-${tab.cli_session_id}`;
-          return (
-            <React.Fragment key={tab.id}>
-            <div
-              data-tab-id={tab.id}
-              data-drop-position={drag?.drop?.to === tab.id ? drag.drop.after ? "after" : "before" : undefined}
-              className={`${horizontal || vertical ? "browser-tab" : "sidebar-tab"} ${runningElsewhere ? "session-occupied" : ""} ${tab.id === active ? "active" : ""} ${tab.closed ? "ended" : ""} ${drag?.id === tab.id ? "dragging" : ""} ${horizontal && tabWidth(tab.id) < 96 ? "compact" : ""} ${horizontal && tabWidth(tab.id) < 40 ? "tiny" : ""} ${horizontal && tabWidth(tab.id) < 24 ? "sliver" : ""}`}
-              style={
-                horizontal
-                  ? {
-                      width: drag?.widths[tab.id] ?? tabWidth(tab.id),
-                      transform: drag
-                        ? `translateX(${drag.offsets[tab.id] || 0}px)`
-                        : undefined,
-                    }
-                  : undefined
+            }}
+          >
+            <button
+              role={tab.historySession ? undefined : "tab"}
+              className={tab.historySession ? "sidebar-session" : undefined}
+              aria-busy={opening || undefined}
+              aria-describedby={openError ? errorID : undefined}
+              aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : undefined}
+              aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
+              aria-selected={tab.historySession ? undefined : tab.id === active}
+              aria-keyshortcuts={[
+                !horizontal && !vertical && "F2",
+                onSidebarReorder && tabs.length > 1 && "Alt+ArrowUp Alt+ArrowDown",
+              ].filter(Boolean).join(" ") || undefined}
+              tabIndex={
+                tab.id === active ||
+                (!tabs.some((t) => t.id === active) && index === firstFocusable)
+                  ? 0
+                  : -1
               }
-              onPointerDown={(event) => startDrag(event, tab)}
-              onPointerMove={moveDrag}
-              onPointerUp={(event) => finishDrag(true, event)}
-              onPointerCancel={event => finishDrag(false, event)}
-              onLostPointerCapture={event => finishDrag(false, event)}
-              onClickCapture={(event) => {
-                if (event.detail && suppressClick.current) {
+              disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
+              title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
+              onClick={() => onSelect(tab.id)}
+              onContextMenu={(event) => showMenu(tab, event)}
+              onKeyDown={(event) => {
+                if (onSidebarReorder && event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
                   event.preventDefault();
-                  event.stopPropagation();
-                  suppressClick.current = false;
+                  const after = event.key === "ArrowDown";
+                  const target = tabs[index + (after ? 1 : -1)];
+                  if (target) {
+                    onSidebarReorder(tab.id, target.id, after);
+                    const button = event.currentTarget;
+                    requestAnimationFrame(() => button.focus());
+                  }
+                  return;
                 }
+                // F2 renames the focused sidebar row through the same handler
+                // as its pencil. Only this row button listens, so terminals,
+                // browser pages, editors and form fields keep their own F2.
+                if (event.key === "F2" && !horizontal && !vertical && !event.repeat &&
+                    !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                  event.preventDefault();
+                  if (!busy) onRename(tab);
+                  return;
+                }
+                if (event.key === "F10" && event.shiftKey) {
+                  showMenu(tab, event);
+                  return;
+                }
+                const prev = horizontal ? "ArrowLeft" : "ArrowUp";
+                const next = horizontal ? "ArrowRight" : "ArrowDown";
+                if (![prev, next, "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const buttons = [...list.current.querySelectorAll('[role="tab"], .sidebar-session')];
+                const enabled = buttons.map((button, at) => ({button, at})).filter(item => !item.button.disabled);
+                const from = enabled.findIndex(item => item.at === index);
+                const target = enabled[
+                  event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? enabled.length - 1
+                      : (from +
+                          (event.key === prev ? -1 : 1) +
+                          enabled.length) %
+                        enabled.length];
+                target?.button.focus();
+                if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
               }}
             >
+              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
+                agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
+                accountNumber={tab.claudeAccountNumber} />
+              <span>{title}</span>
+              {tab.claudeLabel && <small className="claude-tab-profile">{tab.claudeLabel}</small>}
+              {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
+              {tab.sessionPaused && <small className="session-paused-label">{tr("已暂停")}</small>}
+              {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
+              {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
+                <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}
+            </button>
+            {!horizontal && !vertical && runningElsewhere &&
+              <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
+                <OwnerIcon size={15} aria-hidden="true" />
+              </span>}
+            {horizontal || vertical ? (
               <button
-                role={tab.historySession ? undefined : "tab"}
-                className={tab.historySession ? "sidebar-session" : undefined}
-                aria-busy={opening || undefined}
-                aria-describedby={openError ? errorID : undefined}
-                aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : undefined}
-                aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
-                aria-selected={tab.historySession ? undefined : tab.id === active}
-                aria-keyshortcuts={[
-                  !horizontal && !vertical && "F2",
-                  onSidebarReorder && tabs.length > 1 && "Alt+ArrowUp Alt+ArrowDown",
-                ].filter(Boolean).join(" ") || undefined}
-                tabIndex={
-                  tab.id === active ||
-                  (!tabs.some((t) => t.id === active) && index === firstFocusable)
-                    ? 0
-                    : -1
-                }
-                disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
-                title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
-                onClick={() => onSelect(tab.id)}
-                onContextMenu={(event) => showMenu(tab, event)}
-                onKeyDown={(event) => {
-                  if (onSidebarReorder && event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-                    event.preventDefault();
-                    const after = event.key === "ArrowDown";
-                    const target = tabs[index + (after ? 1 : -1)];
-                    if (target) {
-                      onSidebarReorder(tab.id, target.id, after);
-                      const button = event.currentTarget;
-                      requestAnimationFrame(() => button.focus());
-                    }
-                    return;
-                  }
-                  // F2 renames the focused sidebar row through the same handler
-                  // as its pencil. Only this row button listens, so terminals,
-                  // browser pages, editors and form fields keep their own F2.
-                  if (event.key === "F2" && !horizontal && !vertical && !event.repeat &&
-                      !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                    event.preventDefault();
-                    if (!busy) onRename(tab);
-                    return;
-                  }
-                  if (event.key === "F10" && event.shiftKey) {
-                    showMenu(tab, event);
-                    return;
-                  }
-                  const prev = horizontal ? "ArrowLeft" : "ArrowUp";
-                  const next = horizontal ? "ArrowRight" : "ArrowDown";
-                  if (![prev, next, "Home", "End"].includes(event.key)) return;
-                  event.preventDefault();
-                  const buttons = [...list.current.querySelectorAll('[role="tab"], .sidebar-session')];
-                  const enabled = buttons.map((button, at) => ({button, at})).filter(item => !item.button.disabled);
-                  const from = enabled.findIndex(item => item.at === index);
-                  const target = enabled[
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? enabled.length - 1
-                        : (from +
-                            (event.key === prev ? -1 : 1) +
-                            enabled.length) %
-                          enabled.length];
-                  target?.button.focus();
-                  if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
-                }}
+                className="tab-close icon-button"
+                aria-label={tr("关闭 {0}", (title))}
+                disabled={busy}
+                onClick={() => onClose(tab)}
               >
-                <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
-                  agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
-                  accountNumber={tab.claudeAccountNumber} />
-                <span>{title}</span>
-                {tab.claudeLabel && <small className="claude-tab-profile">{tab.claudeLabel}</small>}
-                {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
-                {tab.sessionPaused && <small className="session-paused-label">{tr("已暂停")}</small>}
-                {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
-                {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
-                  <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}
+                <X size={14} />
               </button>
-              {!horizontal && !vertical && runningElsewhere &&
-                <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
-                  <OwnerIcon size={15} aria-hidden="true" />
-                </span>}
-              {horizontal || vertical ? (
-                <button
-                  className="tab-close icon-button"
-                  aria-label={tr("关闭 {0}", (title))}
-                  disabled={busy}
-                  onClick={() => onClose(tab)}
-                >
-                  <X size={14} />
-                </button>
-              ) : (
-                <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", (title))}>
-                  {tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id && (
-                    <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={() => onSessionAccount(tab.historySession)} />
-                  )}
-                  <TerminalAction label={saved[tab.id]?.pinned ? tr("取消置顶") : tr("置顶")}
-                    icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
-                  <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
-                  <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={busy} onClick={event => onClose(tab, event.currentTarget)} />
-                </div>
-              )}
-            </div>
-            {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
-            </React.Fragment>
-          );
-        })}
-      </div>
+            ) : (
+              <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", (title))}>
+                {tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id && (
+                  <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={() => onSessionAccount(tab.historySession)} />
+                )}
+                <TerminalAction label={saved[tab.id]?.pinned ? tr("取消置顶") : tr("置顶")}
+                  icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
+                <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
+                <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={busy} onClick={event => onClose(tab, event.currentTarget)} />
+              </div>
+            )}
+          </div>
+          {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+  return (
+    <>
+      {horizontal ? <div className="browser-tab-strip" ref={strip}>{tabList}{afterTabs}</div> : tabList}
       {horizontal && (
         <div className="browser-all-tabs">
           <button
@@ -468,7 +478,7 @@ export function WorkspaceTabs({
               setQuery("");
             }}
           >
-            <ChevronDown size={16} />
+            <Search size={16} />
           </button>
           {allAnchor && (
             <PopupMenu anchor={allAnchor} label={tr("搜索标签页")} role="dialog"

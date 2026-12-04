@@ -152,18 +152,20 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         onPin={onPin}
         splitDrag={splitDrag}
         onReorder={onReorder}
+        afterTabs={
+          <button
+            className="icon-button browser-new-tab"
+            ref={triggerRef}
+            data-terminal-location={location}
+            aria-label={tr("新建网页")}
+            title={`${tr("新建网页")} ${shortcut("⌘T")}`}
+            disabled={!ready || busy}
+            onClick={onNew}
+          >
+            <Plus size={17} />
+          </button>
+        }
       />
-      <button
-        className="icon-button browser-new-tab"
-        ref={triggerRef}
-        data-terminal-location={location}
-        aria-label={tr("新建网页")}
-        title={`${tr("新建网页")} ${shortcut("⌘T")}`}
-        disabled={!ready || busy}
-        onClick={onNew}
-      >
-        <Plus size={17} />
-      </button>
       {exitButton && <div className="browser-window-actions">{exitButton}</div>}
     </div>}
     <div className="navigation-row">
