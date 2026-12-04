@@ -311,7 +311,17 @@ try {
     await shot("many-tabs-" + width);
   }
   await page.setViewportSize({ width: 820, height: 558 });
+  const barHeight = () => page.locator(".browser-tab-bar").evaluate(bar => bar.getBoundingClientRect().height);
+  const closedHeight = await barHeight();
   await page.getByRole("button", { name: "搜索标签页", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "搜索标签页", exact: true });
+  await search.waitFor();
+  // The popup floats under its button; the tab bar and the page keep their size.
+  assert.equal(await barHeight(), closedHeight, "tab search does not grow the tab bar");
+  assert.equal(await search.evaluate(element => getComputedStyle(element).position), "fixed");
+  assert.equal(await page.getByLabel("搜索已打开的标签页", { exact: true })
+    .evaluate(element => element === document.activeElement), true, "the search field takes focus");
+  await shot("tab-search-open");
   await page
     .getByLabel("搜索已打开的标签页", { exact: true })
     .fill("参考网页 28");

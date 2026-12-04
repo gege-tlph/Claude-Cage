@@ -3483,24 +3483,15 @@ svg {
 .browser-tab.sliver > [role="tab"]::after { content: ""; height: 14px; width: 2px; background: var(--muted); border-radius: 2px; opacity: .5; }
 .browser-new-tab { order: 1; }
 .browser-all-tabs { position: relative; order: 2; }
-.browser-tab-bar:has(.all-tabs-menu) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-rows: calc(var(--workbench-header-height) - 8px) auto;
-  height: auto;
-}
-.browser-tab-bar:has(.sidebar-expand):has(.all-tabs-menu) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .browser-window-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; order: 2; }
-.browser-tab-bar:has(.all-tabs-menu):has(.browser-window-actions) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
-.browser-tab-bar:has(.sidebar-expand):has(.all-tabs-menu):has(.browser-window-actions) { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
-.browser-all-tabs:has(.all-tabs-menu) { display: contents; }
 .browser-all-tabs > .icon-button { order: 2; }
-.all-tabs-menu { position: static; order: 3; grid-column: 1 / -1; justify-self: end; width: min(360px, 100%); box-shadow: none; }
-.all-tabs-menu input { width: 100%; margin-bottom: 8px; }
-.all-tabs-results { max-height: min(440px, 65vh); overflow-y: auto; }
-.all-tabs-results button { width: 100%; }
-.all-tabs-results button > span:first-of-type { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+/* 搜索标签页 floats under its button (popup-menu.jsx); the tab bar keeps its height. */
+.popup-menu.all-tabs-menu { width: min(360px, calc(100vw - 16px)); max-width: min(360px, calc(100vw - 16px)); }
+.all-tabs-menu input { width: 100%; margin-bottom: 5px; }
+.all-tabs-results { display: grid; gap: 1px; max-height: min(440px, 65vh); overflow-y: auto; }
+.all-tabs-results .favorites-empty { padding: 6px 10px; }
 .current-tab-marker { font-size: 0.8571rem; color: var(--muted); }
+.popup-menu-item > .current-tab-marker { flex: none; }
 @media (prefers-reduced-motion: reduce) { .browser-tab, .browser-tabs.is-dragging .browser-tab { transition: none; } }
 [data-reduced-motion="true"] .browser-tab { transition: none; }
 .favorites-actions { display: flex; align-items: center; gap: 4px; flex: none; }
@@ -3656,7 +3647,6 @@ svg {
 }
 .audio-volume-panel input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 5px; }
 
-.browser-tab-bar:has(.all-tabs-menu) .browser-tabs { max-width: 100%; }
 
 .browser-tab, .sidebar-tab { touch-action: none; user-select: none; }
 .pane-lane { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }

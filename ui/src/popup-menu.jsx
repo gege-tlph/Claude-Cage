@@ -7,8 +7,9 @@ import "./popup-menu.css";
 // A menu under the button that opened it, drawn like the project menu: right
 // edge on the button's right edge, above it when there is no room below.
 // Closes on a click elsewhere, Escape, Tab, scrolling the page, resizing, and
-// when settings or a dialog opens.
-export function PopupMenu({ anchor, label, onClose, className = "", children }) {
+// when settings or a dialog opens. A popup with a search field takes role
+// "dialog" and marks the field data-autofocus.
+export function PopupMenu({ anchor, label, onClose, className = "", role = "menu", children }) {
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -72,7 +73,7 @@ export function PopupMenu({ anchor, label, onClose, className = "", children }) 
   }, [anchor]);
 
   return createPortal(
-    <div ref={node} role="menu" aria-label={label} className={`popup-menu ${className}`}>
+    <div ref={node} role={role} aria-label={label} className={`popup-menu ${className}`}>
       {children}
     </div>,
     document.body,
@@ -83,8 +84,10 @@ export function PopupMenu({ anchor, label, onClose, className = "", children }) 
 // buttons and its switches (Space toggles one).
 export function moveFocus(element, event) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  // Home and End move the caret in a text field.
+  if ((event.key === "Home" || event.key === "End") && document.activeElement?.matches?.('input:not([type="checkbox"]):not([role="switch"])')) return;
   event.preventDefault();
-  const items = [...element.querySelectorAll('button:not(:disabled), input[role="switch"]:not(:disabled)')];
+  const items = [...element.querySelectorAll('button:not(:disabled), input[role="switch"]:not(:disabled), [data-autofocus]:not(:disabled)')];
   if (!items.length) return;
   const index = items.indexOf(document.activeElement);
   const next = event.key === "Home" ? 0
@@ -93,9 +96,11 @@ export function moveFocus(element, event) {
   items[next]?.focus();
 }
 
-// Opening a popup focuses its checked item, or else its first button.
+// Opening a popup focuses its field marked data-autofocus, its checked item,
+// or else its first button.
 export function focusChecked(element) {
-  const target = element?.querySelector('[aria-checked="true"]:not(:disabled)') || element?.querySelector("button:not(:disabled)");
+  const target = element?.querySelector("[data-autofocus]:not(:disabled)") ||
+    element?.querySelector('[aria-checked="true"]:not(:disabled)') || element?.querySelector("button:not(:disabled)");
   target?.focus({ preventScroll: true });
   target?.scrollIntoView?.({ block: "nearest" });
 }

@@ -19,6 +19,7 @@ import {
 import { dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
+import { PopupMenu } from "./popup-menu";
 import { useTranslation } from "./interface-language.mjs";
 
 export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
@@ -67,7 +68,8 @@ export function WorkspaceTabs({
   const tr = useTranslation();
   const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null);
-  const [allOpen, setAllOpen] = useState(false);
+  // The 搜索标签页 button while its popup is open.
+  const [allAnchor, setAllAnchor] = useState(null);
   const [query, setQuery] = useState("");
   const [width, setWidth] = useState(0);
   const pointer = useRef(null);
@@ -235,28 +237,21 @@ export function WorkspaceTabs({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, horizontal, tabs.length]);
   useEffect(() => {
-    if (!menu && !allOpen) return;
+    if (!menu) return;
     const dismiss = (event) => {
       if (event.key === "Escape") {
         event.stopPropagation();
         setMenu(null);
-        setAllOpen(false);
         trigger.current?.focus();
       }
     };
-    const outside = (event) => {
-      if (event.target.closest(".all-tabs-menu") || trigger.current?.contains(event.target)) return;
-      setAllOpen(false);
-    };
     document.addEventListener("keydown", dismiss);
-    document.addEventListener("click", outside, true);
-    const stopListening = onCloseMenus(() => { setMenu(null); setAllOpen(false); });
+    const stopListening = onCloseMenus(() => setMenu(null));
     return () => {
       stopListening();
       document.removeEventListener("keydown", dismiss);
-      document.removeEventListener("click", outside, true);
     };
-  }, [menu, allOpen]);
+  }, [menu]);
   const actions = menu && (
     <div className="menu workspace-tab-menu"
       style={{ top: menu.top, left: menu.left }}
@@ -467,55 +462,50 @@ export function WorkspaceTabs({
             className="icon-button"
             aria-label={tr("搜索标签页")}
             title={tr("搜索标签页")}
-            aria-expanded={allOpen}
+            aria-expanded={Boolean(allAnchor)}
             onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setAllOpen(!allOpen);
+              setAllAnchor(allAnchor ? null : event.currentTarget);
               setQuery("");
             }}
           >
             <ChevronDown size={16} />
           </button>
-          {allOpen && (
-            <>
-
-              <div
-                className="menu all-tabs-menu"
-                role="dialog"
-                aria-label={tr("搜索标签页")}
-              >
-                <input
-                  autoFocus
-                  aria-label={tr("搜索已打开的标签页")}
-                  placeholder={tr("搜索标签页")}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-                <div className="all-tabs-results">
-                  {matchingTabs.length === 0 && (
-                    <p className="favorites-empty">{tr("没有匹配的标签页")}</p>
-                  )}
-                  {matchingTabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      title={tab.url}
-                      onClick={() => {
-                        setAllOpen(false);
-                        onSelect(tab.id);
-                      }}
-                    >
-                      <TabIcon kind={tab.kind} favicon={tab.favicon}
-                        agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
-                        accountNumber={tab.claudeAccountNumber} />
-                      <span>{tabName(tab, saved, undefined, tr)}</span>
-                      {tab.id === active && (
-                        <span className="current-tab-marker">{tr("当前")}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
+          {allAnchor && (
+            <PopupMenu anchor={allAnchor} label={tr("搜索标签页")} role="dialog"
+              className="all-tabs-menu" onClose={() => setAllAnchor(null)}>
+              <input
+                data-autofocus
+                aria-label={tr("搜索已打开的标签页")}
+                placeholder={tr("搜索标签页")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <div className="all-tabs-results">
+                {matchingTabs.length === 0 && (
+                  <p className="favorites-empty">{tr("没有匹配的标签页")}</p>
+                )}
+                {matchingTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className="popup-menu-item"
+                    title={tab.url}
+                    onClick={() => {
+                      setAllAnchor(null);
+                      onSelect(tab.id);
+                    }}
+                  >
+                    <TabIcon kind={tab.kind} favicon={tab.favicon}
+                      agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
+                      accountNumber={tab.claudeAccountNumber} />
+                    <span>{tabName(tab, saved, undefined, tr)}</span>
+                    {tab.id === active && (
+                      <span className="current-tab-marker">{tr("当前")}</span>
+                    )}
+                  </button>
+                ))}
               </div>
-            </>
+            </PopupMenu>
           )}
         </div>
       )}
