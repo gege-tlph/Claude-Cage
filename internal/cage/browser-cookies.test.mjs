@@ -246,3 +246,35 @@ test('set edits a listed cookie in place or moves it, and refuses stale, duplica
   stored = f.cookies().find(item => item.name === 'elsewhere');
   assert.equal(stored.domain, 'other.test');
 });
+
+test('vault status does not wait long for a page that never answers', async () => {
+  const vault = new BrowserVault({
+    cdp: (method) => method === 'Runtime.evaluate' ? new Promise(() => {}) : Promise.resolve({}),
+    active: () => 'slow', tab: () => ({}),
+  });
+  for (const [tab, sid] of [['slow', 's1'], ['other', 's2']]) {
+    vault.sessions.set(sid, { tab, sid, top: 'frame', document: 0, contexts: new Map([[1, 'frame']]) });
+  }
+  const started = Date.now();
+  const status = await vault.request({ action: 'status', lease: 'a'.repeat(64), tab: 'slow' });
+  const elapsed = Date.now() - started;
+  assert.equal(status.available, true);
+  assert.ok(elapsed < 1500, `status took ${elapsed} ms`);
+});
+
+test('vault status reports nothing when the vault locks while pages answer', async () => {
+  let answer;
+  const vault = new BrowserVault({
+    cdp: (method) => method === 'Runtime.evaluate' ? new Promise(r => { answer = r; }) : Promise.resolve({}),
+    active: () => 'tab', tab: () => ({}),
+  });
+  vault.sessions.set('s1', { tab: 'tab', sid: 's1', top: 'frame', document: 0, contexts: new Map([[1, 'frame']]) });
+  const lease = 'b'.repeat(64);
+  const status = vault.request({ action: 'status', lease, tab: 'tab' });
+  await new Promise(r => setTimeout(r, 10));
+  await vault.request({ action: 'lock', lease });
+  answer({ result: { value: { origin: 'https://example.com', document: 1 } } });
+  const value = await status;
+  assert.equal(value.origin, '');
+  assert.deepEqual(value.candidates, []);
+});

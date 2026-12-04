@@ -271,6 +271,11 @@ function App() {
   const terminalTabsScopeRef = useRef(terminalTabsScope);
   terminalTabsScopeRef.current = terminalTabsScope;
   const terminalListRevision = useRef(0);
+  // Browser tabs whose close was sent: gone from the tab bar at once, and not
+  // brought back by browser state until a state without them has arrived
+  // after the close answered (or 10 s after it): a state sent before the
+  // close took effect can arrive later than its answer.
+  const closingTabs = useRef(new Map());
   const layoutTabsRef = useRef(tabs);
   layoutTabsRef.current = tabs;
   const { layout, active, setLayout, setActive, layoutRef, activeRef, terminalGroups, setTerminalGroups,
@@ -1029,8 +1034,22 @@ function App() {
         }))
       )
         return;
-      if (!(await action("/browser/close", { id: tab.id }))) return;
-      if (tab.id === tailnetLogin?.tabId) setTailnetLogin(null);
+      // The guest runs browser operations one at a time: a close can wait
+      // behind a slow one. The tab leaves the bar now; a second click on it
+      // sends nothing more; a failed close brings it back.
+      if (closingTabs.current.has(tab.id)) return;
+      closingTabs.current.set(tab.id, { answered: false });
+      void action("/browser/close", { id: tab.id }).then(async (result) => {
+        if (result) {
+          closingTabs.current.set(tab.id, { answered: true });
+          setTimeout(() => closingTabs.current.delete(tab.id), 10000);
+          if (tab.id === tailnetLogin?.tabId) setTailnetLogin(null);
+          return;
+        }
+        closingTabs.current.delete(tab.id);
+        const current = await api("/browser/tabs").catch(() => null);
+        if (current?.tabs) setTabs((previous) => mergeBrowserTabs(previous, current.tabs.filter(item => !closingTabs.current.has(item.id))));
+      });
     }
     setTabs((list) => list.filter((t) => t.id !== tab.id));
     if (tab.incognito) setPrivateTabMetadata(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key,
@@ -1257,7 +1276,7 @@ function App() {
           const restoredTab = receivedScope && receivedScope !== terminalTabsScopeRef.current
             ? savedLayoutTab(receivedScope, all) : "";
           terminalTabsScopeRef.current = receivedScope;
-          setTabs((previous) => mergeTabs(previous, all));
+          setTabs((previous) => mergeTabs(previous, all.filter(tab => !closingTabs.current.has(tab.id))));
           setTerminalTabsScope(receivedScope);
           if (b.tabs.some(t => t.login && t.id === b.active) && !browserIds.current.has(b.active)) setManagementPage("");
           if (!browserDismissed.current && initialized.current && b.active && b.active !== activeRef.current && !browserIds.current.has(b.active)) {
@@ -1534,7 +1553,9 @@ function App() {
         const merged = { ...previous, ...b };
         return sameState(previous, merged) ? previous : merged;
       });
-      setTabs((previous) => mergeBrowserTabs(previous, b.tabs));
+      for (const [id, closing] of closingTabs.current)
+        if (closing.answered && !b.tabs.some(tab => tab.id === id)) closingTabs.current.delete(id);
+      setTabs((previous) => mergeBrowserTabs(previous, b.tabs.filter(tab => !closingTabs.current.has(tab.id))));
       const focusLogin = b.focus && b.tabs.some(tab => tab.id === b.active && tab.login);
       if (focusLogin) {
         if (accountLogin.current) tabsBeforeLogin.current = b.active;
@@ -1546,7 +1567,7 @@ function App() {
         setHome(false);
       }
       if (
-        b.active &&
+        b.active && !closingTabs.current.has(b.active) &&
         ((!browserDismissed.current && b.focus) ||
           !activeRef.current ||
           (!layoutRef.current.other && !activeRef.current.startsWith("terminal:")))

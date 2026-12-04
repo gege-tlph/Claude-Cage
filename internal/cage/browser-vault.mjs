@@ -173,19 +173,23 @@ export class BrowserVault {
       this.blocked = Array.isArray(input.blocked) ? input.blocked : [];
       for (const [id, value] of this.pending) if (this.blocked.includes(value.origin)) this.pending.delete(id);
       const result = { available: true, origin: "", document: "", candidates: [], entries: [] };
+      // A busy or loading page answers late: wait at most 500 ms for each.
       await Promise.all([...this.sessions.values()].map(async entry => {
+        let timer;
         try {
-          const value = await this.evaluate(entry, `(() => {
+          const value = await Promise.race([new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), 500); }), this.evaluate(entry, `(() => {
             const v = globalThis.credentialHelper;
             if (!v || location.protocol !== 'https:') return null;
             if (v.lease !== ${JSON.stringify(this.lease)}) { v.previousUsername = ""; v.previousAt = 0; }
             v.lease = ${JSON.stringify(this.lease)}; v.deadline = Date.now() + 6500;
             return {origin: location.origin, document: v.document};
-          })()`);
+          })()`)]);
           if (value && entry.tab === input.tab && entry.tab === this.active() && !(this.tab(entry.tab)?.login || this.tab(entry.tab)?.incognito))
             Object.assign(result, value);
-        } catch {}
+        } catch {} finally { clearTimeout(timer); }
       }));
+      // A lock while the pages answered ends this status: report nothing.
+      if (this.lease !== input.lease) return { available: true, origin: "", document: "", candidates: [], entries: [] };
       result.candidates = [...this.pending.values()].map(({ expires, ...value }) => value);
       return result;
     }

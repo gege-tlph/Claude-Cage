@@ -105,7 +105,15 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
+	started := time.Now()
 	response, err := c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
+	// A slow answer names what held it: the guest runs browser operations one
+	// at a time, so one slow operation delays every tab click after it.
+	defer func() {
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			diagnostics.Log("info", "browser", fmt.Sprintf("operation=%s slow_ms=%d", path, elapsed.Milliseconds()))
+		}
+	}()
 	if err != nil {
 		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s transport=%v", path, err))
 		return nil, usererror.Wrap(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")

@@ -1004,6 +1004,15 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify(await auditBrowser(auditCDP, auditExclusions, input.network === true, input.timezone, input.device === true)));
       return;
     }
+    // The workbench asks for the vault status every 2 s. It changes no tab,
+    // so it does not wait in, or hold, the queue every tab click goes through.
+    if (req.url === "/vault" && input.action === "status") {
+      let status;
+      try { status = await vault.request(input); }
+      catch (error) { status = { vaultError: error.message }; }
+      res.end(JSON.stringify(status));
+      return;
+    }
     const result = await mutate(async () => {
       if (req.url === "/vault") {
         try { return await vault.request(input); }
@@ -1099,6 +1108,9 @@ const server = http.createServer(async (req, res) => {
         return nativeInput(input);
       }
       const id = input.id || activeId;
+      // A close that waited behind a slow operation can find its tab gone,
+      // closed by an earlier click on it: what was asked is done.
+      if (req.url === "/close" && input.id && !targets.has(input.id)) return { ok: true };
       if (!targets.has(id)) throw new Error("Tab no longer exists");
       switch (req.url) {
         case "/cookies": return browserCookies(cdp, session, { ...targets.get(id), url: publicURL(targets.get(id)) }, input);
