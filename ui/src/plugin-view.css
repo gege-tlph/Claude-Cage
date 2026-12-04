@@ -1,5 +1,12 @@
-.plugin-view-frame { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--paper); }
-.plugin-view-frame-floating { background: transparent; color-scheme: normal; }
+/* A frame whose color scheme differs from its page's gets an opaque backdrop.
+   With the window's preferred scheme dark (WebView2), a frame left "normal" or
+   inheriting dark resolves to dark while a plugin page without its own
+   declaration stays light: a white backdrop under the plugin's dark-mode text.
+   "light" matches such a page, in pages and floating views alike. Plugin pages
+   then read prefers-color-scheme as light and color by the host's theme
+   (ui/initialize, ui/themeChanged), as docs/plugins.md says. */
+.plugin-view-frame { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--paper); color-scheme: light; }
+.plugin-view-frame-floating { background: transparent; }
 .management-content:has(> .plugin-view-frame) { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .management-content > .plugin-view-frame { flex: 1; }
 .plugin-view-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; min-height: 240px; padding: 24px; color: var(--muted); text-align: center; }

@@ -313,7 +313,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 
 `theme.tokens` 是工作台当前主题的颜色，名称为 `paper`、`ink`、`strong`、`muted`、`line`、`chrome`、`hover`、`selected`、`accent`、`link`、`focus`、`input`、`button`、`button-ink`、`success`、`danger`。值是 CSS 颜色，主题未定义的名称不会出现。
 
-工作台会向页面发两种通知：`ui/themeChanged`（`{"scheme","tokens"}`）和 `ui/visibilityChanged`（`{"visible"}`）。离开页面时页面会被关闭，所以 `ui/visibilityChanged` 只在整个窗口被隐藏或恢复时发出。
+工作台会向页面发两种通知：`ui/themeChanged`（`{"scheme","tokens"}`）和 `ui/visibilityChanged`（`{"visible"}`）。页面请按 `ui/initialize` 和 `ui/themeChanged` 给出的 `scheme` 配色：页面里的 `prefers-color-scheme` 总是 light，不随工作台的深色模式变化。离开页面时页面会被关闭，所以 `ui/visibilityChanged` 只在整个窗口被隐藏或恢复时发出。
 
 错误码：
 
