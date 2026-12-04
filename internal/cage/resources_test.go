@@ -942,3 +942,25 @@ func TestMemoryPolicyRestoresMaximumInOneStepAfterHostPressureClears(t *testing.
 		t.Fatalf("host pressure reclamation left %d after %d seconds", p.target, elapsed)
 	}
 }
+
+// The swap disk is half the memory, at most 8 GiB, and only with that and
+// 4 GiB more free on the environment's disk.
+func TestSpillDiskSize(t *testing.T) {
+	dir := t.TempDir()
+	free, ok := host.FreeGiB(dir)
+	if !ok {
+		t.Skip("free disk space unknown")
+	}
+	for _, tc := range []struct{ memory, want uint64 }{{8 << 30, 4 << 30}, {32 << 30, 8 << 30}, {3<<30 + 5, 1536 << 20}, {0, 0}} {
+		want := tc.want
+		if uint64(free)<<30 < want+4<<30 {
+			want = 0
+		}
+		if got := SpillDiskSize(dir, tc.memory); got != want {
+			t.Fatalf("%d MiB memory: %d MiB, want %d", tc.memory>>20, got>>20, want>>20)
+		}
+	}
+	if free > 8 && SpillDiskSize(dir, uint64(free)<<31) != 8<<30 {
+		t.Fatal("not capped at 8 GiB")
+	}
+}

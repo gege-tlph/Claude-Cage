@@ -182,6 +182,26 @@ const (
 // Windows would otherwise move other programs' memory to the page file.
 const StartupMemoryNotReserved = "无法为启动环境预留足够的内存"
 
+// StartupMemoryNotPinned is returned when Windows refuses to keep the
+// memory of a VM with Preallocate on resident at all (a missing privilege,
+// no access to QEMU), whatever memory is free (ReserveProcessMemory).
+const StartupMemoryNotPinned = "Windows 不允许固定环境内存"
+
+// MemoryReservePrefix starts the message of the ha.stderr.log record that
+// carries a failed reservation (MemoryReserveRecord) to the start's caller.
+const MemoryReservePrefix = "memory-reserve: "
+
+// MemoryReserveRecord is the ha.stderr.log line for a failed reservation:
+// a managed hostagent logs to the profile's diagnostics, and its caller reads
+// only ha.stderr.log (vm.vmStartError).
+func MemoryReserveRecord(err error) string {
+	b, _ := json.Marshal(struct {
+		Level   string `json:"level"`
+		Message string `json:"msg"`
+	}{"error", MemoryReservePrefix + err.Error()})
+	return string(b) + "\n"
+}
+
 // StartLimits sizes the VM about to start from a fresh sample. Only an
 // automatic allocation follows the sample, or is refused by it for too
 // little of either; a manual one starts as set, and warn gets a note when
@@ -322,4 +342,17 @@ func ConfiguredDiskLimit(configPath string) (int, error) {
 		return 0, err
 	}
 	return a.DiskLimit(filepath.Dir(configPath), 0, 0)
+}
+
+// SpillDiskSize is the swap disk a VM with guestMemory gets for one start
+// (driver.SpillDiskSize): half its memory, at most 8 GiB, while the disk of
+// instanceDir keeps that and 4 GiB more free; otherwise none (0). The guest
+// uses it only once zram is full; it is gone when the VM stops.
+func SpillDiskSize(instanceDir string, guestMemory uint64) uint64 {
+	size := min(guestMemory/2, 8<<30) &^ (1<<20 - 1)
+	free, ok := host.FreeGiB(instanceDir)
+	if !ok || size == 0 || uint64(free)<<30 < size+4<<30 {
+		return 0
+	}
+	return size
 }

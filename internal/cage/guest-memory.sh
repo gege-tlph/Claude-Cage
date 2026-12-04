@@ -8,6 +8,11 @@
 #   all memory taken at start (启动时分配全部内存): the memory is the VM's
 #     anyway. zram only keeps a burst from running out; lz4 brings pages back
 #     fastest, and nothing is moved out early.
+# Beyond zram, like the Windows page file, the host gives each start a swap
+# disk (serial memory-spill, driver.SpillDiskSize): a burst larger than both
+# slows down instead of a program being ended. The host makes it empty at
+# each start and removes it when the VM stops; pages read back are discarded
+# from it at once.
 # Takes effect at the next start of the VM.
 # Containers share the host kernel. Their memory and swap limits belong to
 # the container cgroup; never load host modules or create swap devices here.
@@ -15,7 +20,10 @@ if ! systemd-detect-virt --container --quiet; then
 sudo tee /usr/local/libexec/memory-mode >/dev/null <<'SCRIPT'
 #!/bin/sh
 # Prints "returned" when the host takes freed guest memory back (virtio
-# balloon feature 5, free-page reporting), else "kept".
+# balloon feature 5, free-page reporting), else "kept". udev may not have
+# loaded the balloon driver yet this early in the boot: loading it binds the
+# device before modprobe returns.
+modprobe -q virtio_balloon 2>/dev/null || true
 for features in /sys/bus/virtio/drivers/virtio_balloon/virtio*/features; do
   [ -r "$features" ] || continue
   read -r bits < "$features"
@@ -27,7 +35,9 @@ sudo chmod 0755 /usr/local/libexec/memory-mode
 sudo tee /usr/local/libexec/memory-reserve >/dev/null <<'SCRIPT'
 #!/bin/sh
 set -eu
+# Decided once per boot; memory-trim reads the same answer.
 mode=$(/usr/local/libexec/memory-mode)
+printf '%s\n' "$mode" > /run/memory-mode
 # Swapping to RAM costs far less than to disk. Where the host takes memory
 # back, prefer it to dropping file cache (kernels before 5.8 accept at most
 # 100); where the memory is kept anyway, weigh both alike. Read one page at
@@ -62,43 +72,33 @@ mkswap "$device" >/dev/null
 swapon -p 100 "$device"
 printf '%s\n' "$device" > /run/memory-reserve-device
 trap - EXIT
-# Like the Windows page file: a swap file on the disk, used only once zram is
-# full (lower priority), so a large burst slows down instead of a program
-# being ended for want of memory. Half the memory, at most 8 GiB (Windows
-# sizes its page file near the memory), and only while the disk keeps twice
-# that and 4 GiB more free.
-file=/var/swap/memory
-want=$(awk '/^MemTotal:/ { n=int($2*1024/2); if(n>8589934592)n=8589934592; printf "%.0f",n }' /proc/meminfo)
-have=0
-if [ -f "$file" ]; then have=$(stat -c %s "$file"); fi
-avail=$(df -B1 --output=avail / | tail -n 1)
-if [ "$have" -ne "$want" ] && [ "$avail" -gt $((have + want * 2 + 4294967296)) ]; then
-  rm -f "$file"
-  mkdir -p /var/swap
-  chmod 0700 /var/swap
-  if fallocate -l "$want" "$file" 2>/dev/null || dd if=/dev/zero of="$file" bs=1M count=$((want >> 20)) status=none; then
-    chmod 0600 "$file"
-    mkswap "$file" >/dev/null
-    have=$want
-  else
-    rm -f "$file"
-    have=0
+# The host's swap disk, after zram (lower priority). Pages read back are
+# discarded from it, which frees them in the host's file too.
+for serial in /sys/block/*/serial; do
+  [ -r "$serial" ] || continue
+  read -r name < "$serial" || continue
+  [ "$name" = memory-spill ] || continue
+  spill=/dev/${serial#/sys/block/}
+  spill=${spill%/serial}
+  if ! grep -q "^$spill " /proc/swaps; then
+    mkswap "$spill" >/dev/null && swapon -p 10 --discard "$spill" || true
   fi
-fi
-if [ "$have" -gt 0 ] && ! grep -q "^$file " /proc/swaps; then
-  swapon -p 10 "$file" || true
-fi
+done
 SCRIPT
 sudo chmod 0755 /usr/local/libexec/memory-reserve
 sudo tee /usr/local/libexec/memory-trim >/dev/null <<'SCRIPT'
 #!/bin/sh
 # Where the host takes freed memory back, move cold memory out a little at a
 # time (0.5% of the memory, at most 128 MiB, every 30 s): anonymous pages to
-# zram, file cache dropped. It stops for 2 minutes whenever anything waited
-# for memory in the last 10 s (PSI over 0.10%), as a returning page would
-# make it; it leaves the guest at least 1.5 GiB, and stops while zram is
-# three quarters full. Only shell builtins run in the loop.
-[ "$(/usr/local/libexec/memory-mode)" = returned ] || exit 0
+# zram, file cache dropped. It does not ask whether the host is short of
+# memory: idle memory goes back either way, at the cost of reading it back
+# later. It stops for 2 minutes whenever anything waited for memory in the
+# last 10 s (PSI over 0.10%), as a returning page would make it; it leaves
+# the guest at least 1.5 GiB, and stops while zram is three quarters full, so
+# it never pushes pages to the swap disk. Besides sleep, the loop runs only
+# shell builtins.
+read -r mode < /run/memory-mode || exit 0
+[ "$mode" = returned ] || exit 0
 [ -w /sys/fs/cgroup/memory.reclaim ] && [ -r /proc/pressure/memory ] || exit 0
 pause=0
 while sleep 30; do
@@ -117,7 +117,6 @@ while sleep 30; do
     esac
   done < /proc/meminfo
   [ $((total - free)) -gt 1572864 ] || continue
-  # Never toward the disk swap file: only while zram is under 3/4 full.
   read -r device < /run/memory-reserve-device || continue
   device=${device#/dev/}
   read -r size < "/sys/block/$device/disksize" || continue

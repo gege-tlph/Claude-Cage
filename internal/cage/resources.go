@@ -68,9 +68,11 @@ printf 'page_size %s\n' "$page_size"
 if [ -r /proc/pressure/memory ]; then
   while IFS= read -r line; do printf '%s\n' "$line"; done < /proc/pressure/memory
 fi
-for zram in /sys/block/zram*/mm_stat; do
+while read -r zram rest; do
+  case "$zram" in /dev/zram*) ;; *) continue ;; esac
+  zram=/sys/block/${zram#/dev/}/mm_stat
   [ -r "$zram" ] && read -r original compressed used rest < "$zram" && printf 'zram %s %s %s\n' "$original" "$compressed" "$used"
-done
+done < /proc/swaps
 IFS= read -r line < /proc/stat; printf '%s\n' "$line"
 IFS= read -r line < /proc/sys/kernel/random/boot_id; printf 'boot %s\n' "$line"
 if [ "$((probes % 30))" -eq 3 ]; then

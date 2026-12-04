@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
@@ -103,5 +104,30 @@ func TestVMStartErrorFindsGuestMemoryFailureAfterQEMUStartupMessages(t *testing.
 	err := vmStartError(errors.New("exit status 1"), dir, time.Time{})
 	if !strings.Contains(err.Error(), "QEMU 启动失败：cannot set up guest memory") {
 		t.Fatal(err)
+	}
+}
+
+// A reservation the hostagent could not make (启动时分配全部内存) reaches
+// the start whole, not as a QEMU failure: the line limaembed writes
+// (cage.MemoryReserveRecord) after QEMU's own startup messages.
+func TestVMStartErrorCarriesMemoryReservation(t *testing.T) {
+	previous := diagnostics.Default()
+	diagnostics.SetDefault(diagnostics.New(t.TempDir()))
+	t.Cleanup(func() { diagnostics.SetDefault(previous) })
+	for _, reason := range []string{
+		cage.StartupMemoryNotReserved + "（需要 9 GiB，可用 3.5 GiB）: Insufficient system resources exist to complete the requested service.",
+		cage.StartupMemoryNotReserved + "（需要 9 GiB，Windows 拒绝常驻）: Insufficient quota",
+		cage.StartupMemoryNotPinned + ": A required privilege is not held by the client.",
+	} {
+		dir := t.TempDir()
+		log := "{\"msg\":\"[qemu[stderr]] warning: host doesn't support requested feature\"}\n" + cage.MemoryReserveRecord(errors.New(reason))
+		if err := os.WriteFile(filepath.Join(dir, "ha.stderr.log"), []byte(log), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cause := errors.New("exiting, status={Exiting:true Errors:[]}")
+		err := vmStartError(cause, dir, time.Time{})
+		if !errors.Is(err, cause) || !strings.HasPrefix(err.Error(), reason+"；") || strings.Contains(err.Error(), "QEMU 启动失败") {
+			t.Fatalf("reservation lost: %v", err)
+		}
 	}
 }
