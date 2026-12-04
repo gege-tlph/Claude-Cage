@@ -35,7 +35,7 @@ import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
-import { createMotionQuality, watchMotion } from "./display-quality.mjs";
+import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
 export const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
 
@@ -128,9 +128,13 @@ export const RemoteView = forwardRef(function RemoteView(
         client.resizeSession = false;
         client.background = "var(--paper)";
         client.compressionLevel = 2;
-        // Lower JPEG quality while the viewer scrolls or types; full when still.
+        // 优先流畅 (configured density 1.5) also lowers JPEG quality while the
+        // viewer scrolls or types; the still picture keeps full quality.
         stopMotion?.();
-        stopMotion = watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }));
+        stopMotion = display_scale === 1.5
+          ? watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }))
+          : undefined;
+        if (!stopMotion) client.qualityLevel = STILL_QUALITY;
         client.addEventListener("connect", () => {
           if (disposed) return;
           failures.current = 0;

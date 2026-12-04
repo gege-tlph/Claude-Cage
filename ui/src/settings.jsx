@@ -852,7 +852,7 @@ export function SettingsPanel({
                     <input type="checkbox" role="switch" checked={!draft.reuse_claude_login}
                       onChange={(event) => update("reuse_claude_login", !event.target.checked)} />
                   </label>}
-                  {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，Linux 环境同时减少 Claude Desktop 的动效。")}>
+                  {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>{status.restart_pending?.includes("balanced_display") && <span className="restart-tag">{tr("待重启")}</span>}
                     </span>

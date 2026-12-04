@@ -1860,7 +1860,7 @@
   "键盘习惯": "Keyboard style",
   "阻止网页读取 Canvas 图像": "Block pages from reading Canvas images",
   "附件已保存到 Cage lite，路径已插入终端": "Attachment saved to Cage lite; its path was inserted into the terminal",
-  "降低浏览器和 Claude Desktop 的清晰度，Linux 环境同时减少 Claude Desktop 的动效。": "Lowers the sharpness of the browser and Claude Desktop; in Linux environments also reduces Claude Desktop animations.",
+  "降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。": "Lowers the sharpness of the browser and Claude Desktop, and the picture quality a little more while scrolling or typing; in Linux environments also reduces Claude Desktop animations.",
   "随应用附带": "Bundled with the app",
   "隐私 cookie 网站数据 权限 清除 浏览记录": "privacy cookies site data permissions clear history",
   "隐私与网站数据": "Privacy and site data",

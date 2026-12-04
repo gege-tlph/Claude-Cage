@@ -232,7 +232,7 @@ func TestGuestDisplayScale(t *testing.T) {
 	for _, tc := range []struct {
 		name, saved, want string
 	}{
-		{"fresh profile defaults to sharp", "", "2"},
+		{"fresh profile defaults to 优先流畅", "", "1.5"},
 		{"legacy missing field stays sharp", `{"keyboard":"native"}`, "2"},
 		{"explicit sharp", `{"balanced_display":false}`, "2"},
 		{"explicit balanced", `{"balanced_display":true}`, "1.5"},

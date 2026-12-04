@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// "Balanced display" renders the guest at 3/4 of a high-density screen's
-// pixels, so the remote display is upscaled and blurry. The first time the
-// window reports such a screen it is turned off once; a later choice to turn
-// it back on is kept.
+// "Balanced display" (优先流畅) renders the guest at most at 1.25x, so on a
+// screen at 150% or above the remote display is upscaled and softer. The first
+// time the window reports such a screen it is turned off once; a later choice
+// to turn it back on is kept. 125% and below keep it.
 func TestBalancedDisplayOffOnceOnHighDensityScreens(t *testing.T) {
 	s := testServer(t)
 	s.preferences.BalancedDisplay = true
@@ -36,8 +36,10 @@ func TestBalancedDisplayOffOnceOnHighDensityScreens(t *testing.T) {
 		return p
 	}
 
-	if reply := report("1"); reply["changed"] != false || reply["balanced_display"] != true || s.preferences.DisplayDensityChecked {
-		t.Fatalf("a standard screen changed the preference: %v", reply)
+	for _, ratio := range []string{"1", "1.25", "1.4999"} {
+		if reply := report(ratio); reply["changed"] != false || reply["balanced_display"] != true || s.preferences.DisplayDensityChecked {
+			t.Fatalf("a screen at %s changed the preference: %v", ratio, reply)
+		}
 	}
 	if reply := report("1.5"); reply["changed"] != true || reply["balanced_display"] != false {
 		t.Fatalf("high-density screen kept balanced display: %v", reply)

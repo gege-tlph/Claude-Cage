@@ -7,8 +7,12 @@ export const DESKTOP_MIN_WIDTH = 800;
 // while noVNC fits the resulting framebuffer into the available CSS area.
 // A guest that follows its viewer is given pixelRatio, the density of the
 // screen showing it: it renders one pixel per screen pixel, and zoom changes
-// the density instead of the pixel count. The reduced-clarity setting (1.5)
-// caps the density at 1.5x so screens at 150% or lower stay 1:1 sharp.
+// the density instead of the pixel count. The 优先流畅 setting (configured
+// density 1.5) caps a followed density at FLUENT_DENSITY: in software the guest
+// composes every frame pixel by pixel, and at 1.25x instead of 1.5x a scrolled
+// page with heavy effects (bing.com) runs at about 48 frames per second instead
+// of 25–30 (notes/vnc-scroll-measure-1204.md). Screens at 125% or lower stay 1:1.
+export const FLUENT_DENSITY = 1.25;
 export function displayGeometry({ width, height }, { desktop = false, zoom = 1, density = 2, pixelRatio, minWidth = 0, hostScale = 1 } = {}) {
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;
@@ -26,7 +30,7 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   let scale = !follow && desktop && Number.isFinite(density) && density >= 1 && density <= 8
     ? density : density === 1.5 ? 1.5 : 2;
   let ratio = scale / zoomFactor;
-  if (follow) ratio = Math.max(1, Math.min(scale, pixelRatio));
+  if (follow) ratio = Math.max(1, Math.min(density === 1.5 ? FLUENT_DENSITY : scale, pixelRatio));
   // Native Windows uses guest DPI; Linux follows the host screen density.
   // Only native automatic mode limits allocation to twelve million pixels.
   const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio),

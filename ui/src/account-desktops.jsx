@@ -44,7 +44,7 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
-import { createMotionQuality, watchMotion } from "./display-quality.mjs";
+import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
 // with usePrivacyMask so they redraw when it changes.
@@ -752,9 +752,13 @@ function DesktopPane({
         client.resizeSession = false;
         client.focusOnClick = true;
         client.compressionLevel = 2;
-        // Lower JPEG quality while the viewer scrolls or types; full when still.
+        // 优先流畅 (configured density 1.5) also lowers JPEG quality while the
+        // viewer scrolls or types; the still picture keeps full quality.
         stopMotion?.();
-        stopMotion = watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }));
+        stopMotion = display_scale === 1.5
+          ? watchMotion(container, createMotionQuality({ apply: (quality) => { client.qualityLevel = quality; } }))
+          : undefined;
+        if (!stopMotion) client.qualityLevel = STILL_QUALITY;
         client.addEventListener("connect", () => {
           if (!live) return;
           failures.current = 0;
