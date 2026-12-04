@@ -23,6 +23,11 @@ func copyStorageExcluding(ctx context.Context, source, target string, excluded [
 	var total, copied int64
 	var last time.Time
 	skip := func(path string) bool {
+		// A swap disk left by a VM that did not stop cleanly holds nothing
+		// to keep: the next start replaces it (SpillDiskSize).
+		if filepath.Base(path) == SpillDiskName {
+			return true
+		}
 		for _, managed := range excluded {
 			if StorageContains(managed, path) {
 				return true

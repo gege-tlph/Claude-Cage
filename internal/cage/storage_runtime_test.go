@@ -181,3 +181,21 @@ func TestStorageRuntimeCrashRecoveryUsesDurableCommit(t *testing.T) {
 		})
 	}
 }
+
+// A swap disk left by a VM that did not stop cleanly is not moved: the next
+// start replaces it (SpillDiskSize).
+func TestStorageCopyLeavesSwapDiskBehind(t *testing.T) {
+	source, target := t.TempDir(), filepath.Join(t.TempDir(), "moved")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeStorageFixture(t, filepath.Join(source, "lima", "vm", "disk"), []byte("disk"))
+	writeStorageFixture(t, filepath.Join(source, "lima", "vm", SpillDiskName), []byte("swap"))
+	if err := copyStorage(context.Background(), source, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertStorageFile(t, filepath.Join(target, "lima", "vm", "disk"), []byte("disk"))
+	if _, err := os.Stat(filepath.Join(target, "lima", "vm", SpillDiskName)); !os.IsNotExist(err) {
+		t.Fatalf("swap disk moved: %v", err)
+	}
+}

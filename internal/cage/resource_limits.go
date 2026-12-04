@@ -344,6 +344,10 @@ func ConfiguredDiskLimit(configPath string) (int, error) {
 	return a.DiskLimit(filepath.Dir(configPath), 0, 0)
 }
 
+// SpillDiskName is the file of an instance's swap disk (Lima's
+// spillDiskName): a storage move leaves it behind.
+const SpillDiskName = "memory-spill.qcow2"
+
 // SpillDiskSize is the swap disk a VM with guestMemory gets for one start
 // (driver.SpillDiskSize): half its memory, at most 8 GiB, while the disk of
 // instanceDir keeps that and 4 GiB more free; otherwise none (0). The guest

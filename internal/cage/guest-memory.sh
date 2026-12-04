@@ -11,8 +11,8 @@
 # Beyond zram, like the Windows page file, the host gives each start a swap
 # disk (serial memory-spill, driver.SpillDiskSize): a burst larger than both
 # slows down instead of a program being ended. The host makes it empty at
-# each start and removes it when the VM stops; pages read back are discarded
-# from it at once.
+# each start and removes it when the VM stops: what it grew to while running
+# stays taken on the host's disk until then, and its freed blocks are reused.
 # Takes effect at the next start of the VM.
 # Containers share the host kernel. Their memory and swap limits belong to
 # the container cgroup; never load host modules or create swap devices here.
@@ -73,10 +73,12 @@ swapon -p 100 "$device"
 printf '%s\n' "$device" > /run/memory-reserve-device
 trap - EXIT
 # The host's swap disk, after zram (lower priority). Pages read back are
-# discarded from it, which frees them in the host's file too.
+# discarded, so the disk reuses their blocks instead of growing.
 for serial in /sys/block/*/serial; do
   [ -r "$serial" ] || continue
-  read -r name < "$serial" || continue
+  # The file has no newline at its end: read then fails, having read it.
+  name=
+  read -r name < "$serial" || true
   [ "$name" = memory-spill ] || continue
   spill=/dev/${serial#/sys/block/}
   spill=${spill%/serial}

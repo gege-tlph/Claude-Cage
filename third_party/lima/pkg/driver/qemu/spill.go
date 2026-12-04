@@ -17,7 +17,8 @@ import (
 )
 
 // spillDiskName is the instance's swap disk (driver.SpillDiskSize): made
-// empty for each start, removed when QEMU exits.
+// empty for each start, removed when QEMU exits. Cage's storage move skips
+// it by this name (cage.SpillDiskName).
 const spillDiskName = "memory-spill.qcow2"
 
 // spillDiskSerial names the disk to the guest (/sys/block/vdX/serial).
@@ -62,8 +63,9 @@ func removeSpillDisk(path string) error {
 	return nil
 }
 
-// spillDiskArgs attach the swap disk. What the guest frees in it is freed in
-// the file too (discard), its contents need no flushing (cache=unsafe), and
+// spillDiskArgs attach the swap disk. What the guest frees in it is reused
+// in the file (discard; on Windows the file does not shrink until it is
+// removed), its contents need no flushing (cache=unsafe), and
 // a full host disk fails the guest's write instead of pausing the VM
 // (werror=report). One queue: on Windows every queue of every disk takes one
 // of QEMU's 64 wait handles (cage.WindowsMaxCPUs).

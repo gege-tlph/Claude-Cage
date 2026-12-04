@@ -715,6 +715,8 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 			args = append(args, "-device", fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk))
 		}
 	}
+	// After the boot disk, which must stay the guest's first disk (vda): the
+	// guest's disk shrink partitions the parent disk it found at its last boot.
 	if cfg.SpillDisk != "" {
 		args = append(args, spillDiskArgs(virtioBlk, cfg.SpillDisk)...)
 	}

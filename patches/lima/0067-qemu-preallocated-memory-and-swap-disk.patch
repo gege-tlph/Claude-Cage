@@ -9,7 +9,8 @@ for all its memory at start does not run with less than it in RAM.
 With SpillDiskSize set, a Linux VM gets an empty qcow2 swap disk
 (serial memory-spill) for each start, of the size it returns; a leftover
 one is replaced at start, and the disk is removed when QEMU exits, so it
-never keeps the host's disk space. One queue, discard, werror=report.
+never keeps the host's disk space after QEMU exits. One queue, discard,
+werror=report; it stays after the boot disk (vda).
 
 diff --git a/pkg/driver/memory.go b/pkg/driver/memory.go
 index dbaf099b..7e048322 100644
@@ -35,7 +36,7 @@ index dbaf099b..7e048322 100644
  // Acceptance is asynchronous; callers must observe the guest before reclaiming more.
  type MemoryBalloon interface {
 diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
-index 261e4bdf..144ea84c 100644
+index 261e4bdf..a27100ef 100644
 --- a/pkg/driver/qemu/qemu.go
 +++ b/pkg/driver/qemu/qemu.go
 @@ -56,6 +56,8 @@ type Config struct {
@@ -47,10 +48,12 @@ index 261e4bdf..144ea84c 100644
  }
  
  // minimumQemuVersion returns hardMin and softMin.
-@@ -713,6 +715,9 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+@@ -713,6 +715,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
  			args = append(args, "-device", fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk))
  		}
  	}
++	// After the boot disk, which must stay the guest's first disk (vda): the
++	// guest's disk shrink partitions the parent disk it found at its last boot.
 +	if cfg.SpillDisk != "" {
 +		args = append(args, spillDiskArgs(virtioBlk, cfg.SpillDisk)...)
 +	}
@@ -117,10 +120,10 @@ index 4764cb0e..a6ad7c37 100644
  			client = usernet.NewClientByName(l.Instance.Config.Networks[usernetIndex].Lima)
 diff --git a/pkg/driver/qemu/spill.go b/pkg/driver/qemu/spill.go
 new file mode 100644
-index 00000000..ab2aa2d1
+index 00000000..a1bfccb9
 --- /dev/null
 +++ b/pkg/driver/qemu/spill.go
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,77 @@
 +// SPDX-License-Identifier: Apache-2.0
 +package qemu
 +
@@ -140,7 +143,8 @@ index 00000000..ab2aa2d1
 +)
 +
 +// spillDiskName is the instance's swap disk (driver.SpillDiskSize): made
-+// empty for each start, removed when QEMU exits.
++// empty for each start, removed when QEMU exits. Cage's storage move skips
++// it by this name (cage.SpillDiskName).
 +const spillDiskName = "memory-spill.qcow2"
 +
 +// spillDiskSerial names the disk to the guest (/sys/block/vdX/serial).
@@ -185,8 +189,9 @@ index 00000000..ab2aa2d1
 +	return nil
 +}
 +
-+// spillDiskArgs attach the swap disk. What the guest frees in it is freed in
-+// the file too (discard), its contents need no flushing (cache=unsafe), and
++// spillDiskArgs attach the swap disk. What the guest frees in it is reused
++// in the file (discard; on Windows the file does not shrink until it is
++// removed), its contents need no flushing (cache=unsafe), and
 +// a full host disk fails the guest's write instead of pausing the VM
 +// (werror=report). One queue: on Windows every queue of every disk takes one
 +// of QEMU's 64 wait handles (cage.WindowsMaxCPUs).
