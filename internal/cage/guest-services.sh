@@ -92,6 +92,7 @@ Wants=display-governor.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]
+OOMScoreAdjust=-500
 User=cage-browser
 ExecStartPre=/usr/bin/rm -f /home/cage-browser/.vnc/display.sock
 ExecStart=/usr/local/libexec/service-log /usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/cage-browser/.vnc/passwd -AlwaysShared
@@ -116,6 +117,7 @@ After=browser-display.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]
+OOMScoreAdjust=-500
 User=cage-browser
 Environment=DISPLAY=:77
 ExecStart=/usr/local/libexec/service-log /usr/bin/openbox --config-file /etc/workbench/openbox.xml
@@ -131,6 +133,7 @@ After=browser-display.service browser-window-manager.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]
+OOMScoreAdjust=-200
 User=cage-browser
 Environment=DISPLAY=:77
 EnvironmentFile=/etc/workbench/environment
@@ -151,6 +154,7 @@ Description=Browser display pacing
 PartOf=browser-display.service
 After=browser-display.service
 [Service]
+OOMScoreAdjust=-500
 User=cage-browser
 Environment=DISPLAY=:77
 # The browser controller reports here the scrolling it delivers to a page.
@@ -168,6 +172,7 @@ After=browser-display.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]
+OOMScoreAdjust=-500
 User=cage-browser
 ExecStart=/usr/local/libexec/service-log /usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:16080 127.0.0.1:15900
 LogNamespace=services

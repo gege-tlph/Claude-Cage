@@ -431,6 +431,9 @@ func TestMemoryNotReservedNamesTheSwitch(t *testing.T) {
 		{"before QEMU", "Error: " + cage.StartupMemoryNotReserved + "（需要 9 GiB，可用 8.9 GiB）", "原因是无法为启动环境预留足够的内存（需要 9 GiB，可用 8.9 GiB）"},
 		{"before QEMU, commit", "Error: " + cage.StartupMemoryNotReserved + "（需要 9 GiB，系统提交余量 8.5 GiB）", "原因是无法为启动环境预留足够的内存（需要 9 GiB，系统提交余量 8.5 GiB）"},
 		{"by QEMU", "QEMU 启动失败：cannot set up guest memory 'pc.ram': no space", "原因是无法为启动环境预留足够的内存"},
+		// What vm.vmStartError makes of the hostagent's record (cage.MemoryReserveRecord).
+		{"kept resident, short", cage.StartupMemoryNotReserved + "（需要 9 GiB，可用 3.5 GiB）: Insufficient system resources；exiting", "原因是无法为启动环境预留足够的内存（需要 9 GiB，可用 3.5 GiB）"},
+		{"kept resident, refused", cage.StartupMemoryNotReserved + "（需要 9 GiB，Windows 拒绝常驻）: quota；exiting", "原因是无法为启动环境预留足够的内存（需要 9 GiB，Windows 拒绝常驻）"},
 	} {
 		f := environmentFailure("up", "启动环境", errors.New("exit status 1"), tc.output, failureFacts{memoryGiB: 8, preallocate: true})
 		if f == nil || f.Reason != tc.reason || !reflect.DeepEqual(f.Tools, tools) {
@@ -444,6 +447,17 @@ func TestMemoryNotReservedNamesTheSwitch(t *testing.T) {
 	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), "starting\nexit status 1", failureFacts{memoryGiB: 8, preallocate: true})
 	if f == nil || !f.Unknown || f.Reason != "原因未识别" {
 		t.Fatalf("unexplained start: %+v", f)
+	}
+}
+
+// Windows refusing to keep the memory resident at all is not a shortage:
+// closing programs would not help, only the switch does.
+func TestMemoryNotPinnedOffersOnlyTheSwitch(t *testing.T) {
+	healthyHost(t)
+	output := cage.StartupMemoryNotPinned + ": A required privilege is not held by the client.；exiting"
+	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{memoryGiB: 8, preallocate: true})
+	if f == nil || f.Error() != "启动环境失败，原因是 Windows 不允许固定环境内存。解决建议：关闭「启动时分配全部内存」。" || !reflect.DeepEqual(f.Tools, []string{"settings:resources", "start"}) {
+		t.Fatalf("%+v", f)
 	}
 }
 

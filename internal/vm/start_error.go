@@ -62,6 +62,11 @@ func vmStartError(cause error, instanceDir string, since time.Time) error {
 		if json.Unmarshal([]byte(line), &record) == nil && record.Message != "" {
 			line = record.Message
 		}
+		// The hostagent could not keep the memory resident: not a QEMU
+		// failure, and the whole reason (cage.MemoryReserveRecord).
+		if message, ok := strings.CutPrefix(line, cage.MemoryReservePrefix); ok {
+			return fmt.Errorf("%s；%w", diagnostics.Redact(message), cause)
+		}
 		_, message, ok := strings.Cut(line, "qemu[loader]")
 		if !ok {
 			_, message, ok = strings.Cut(line, "qemu[stderr]")

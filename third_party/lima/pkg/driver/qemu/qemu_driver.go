@@ -28,6 +28,7 @@ import (
 	"github.com/coreos/go-semver/semver"
 	"github.com/digitalocean/go-qemu/qmp"
 	"github.com/digitalocean/go-qemu/qmp/raw"
+	"github.com/docker/go-units"
 	"github.com/lima-vm/go-qcow2reader/image/qcow2"
 	rawImage "github.com/lima-vm/go-qcow2reader/image/raw"
 	"github.com/lima-vm/go-qcow2reader/image/vhdx"
@@ -426,6 +427,14 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 			socks.dgramConn.Close()
 		}
 	}()
+	if driver.SpillDiskSize != nil && *l.Instance.Config.OS == limatype.LINUX {
+		if memory, err := units.RAMInBytes(*l.Instance.Config.Memory); err == nil {
+			size := driver.SpillDiskSize(l.Instance.Dir, uint64(memory))
+			if qCfg.SpillDisk, err = createSpillDisk(ctx, *l.Instance.Config.Arch, l.Instance.Dir, size); err != nil {
+				logrus.WithError(err).Warn("starting without a swap disk")
+			}
+		}
+	}
 	var workingDir string
 	qExe, qArgs, err := cmdline(ctx, qCfg, &workingDir)
 	if err != nil {
@@ -556,9 +565,29 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	if err := qCmd.Start(); err != nil {
 		return nil, qemuExecutionError(err)
 	}
+	if driver.PreallocateMemory && driver.ReserveMemory != nil {
+		memory, err := units.RAMInBytes(*qCfg.LimaYAML.Memory)
+		if err == nil {
+			err = driver.ReserveMemory(qCmd.Process.Pid, uint64(memory))
+		}
+		if err != nil {
+			// Its memory is free again before the error is shown; the
+			// deferred cancel ends the helper processes.
+			_ = qCmd.Process.Kill()
+			_ = qCmd.Wait()
+			_ = removeSpillDisk(qCfg.SpillDisk)
+			return nil, err
+		}
+	}
 	l.qCmd = qCmd
 	l.vhostCmds = vhostCmds
-	l.qWaitCh = watchQEMU(func() error { return qemuExecutionError(qCmd.Wait()) }, func() error {
+	l.qWaitCh = watchQEMU(func() error {
+		err := qCmd.Wait()
+		if err := removeSpillDisk(qCfg.SpillDisk); err != nil {
+			logrus.WithError(err).Warn("could not remove the swap disk")
+		}
+		return qemuExecutionError(err)
+	}, func() error {
 		client := l.usernetClient
 		if usernetIndex := limayaml.FirstUsernetIndex(l.Instance.Config); usernetIndex != -1 {
 			client = usernet.NewClientByName(l.Instance.Config.Networks[usernetIndex].Lima)

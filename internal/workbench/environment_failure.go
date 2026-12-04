@@ -95,6 +95,10 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// machine up, an earlier try in this job did.
 	case strings.Contains(output, cage.StartupMemoryNotReserved) && facts.vm() != vmUp:
 		return memoryNotReserved(action, cause, output)
+	// Windows refused to keep that memory resident whatever was free: only
+	// the switch helps.
+	case strings.Contains(output, cage.StartupMemoryNotPinned) && facts.vm() != vmUp:
+		return usererror.Fail(action, "原因是 Windows 不允许固定环境内存", "关闭「启动时分配全部内存」", cause, usererror.ToolResources, usererror.ToolStart)
 	// Automatic memory checked the computer before QEMU and found too little
 	// for any start (#1115).
 	case strings.Contains(output, cage.WindowsStartupMemoryLow) && facts.vm() != vmUp:
@@ -267,12 +271,18 @@ var startCommitNumber = regexp.MustCompile(regexp.QuoteMeta(cage.WindowsCommitLo
 // the commit headroom, in GiB (cage.ResourceAllocation.StartLimits).
 var notReservedNumbers = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryNotReserved) + `（需要 (\d+) GiB，(可用|系统提交余量) ([\d.]+) GiB）`)
 
+// notResidentNumber: the memory was free, but Windows would not keep that
+// much resident (cage.ReserveProcessMemory), in GiB.
+var notResidentNumber = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryNotReserved) + `（需要 (\d+) GiB，Windows 拒绝常驻）`)
+
 // memoryNotReserved: 启动时分配全部内存 is on and the computer cannot give it
 // all (user, 2026-12-01). The numbers come from the start's own message: free
 // memory read again now may read as enough.
 func memoryNotReserved(action string, cause error, output string) *usererror.Failure {
 	reason := "原因是无法为启动环境预留足够的内存"
-	if m := notReservedNumbers.FindStringSubmatch(output); m != nil {
+	if m := notResidentNumber.FindStringSubmatch(output); m != nil {
+		reason = fmt.Sprintf("原因是无法为启动环境预留足够的内存（需要 %s GiB，Windows 拒绝常驻）", m[1])
+	} else if m := notReservedNumbers.FindStringSubmatch(output); m != nil {
 		if m[2] == "可用" {
 			reason = fmt.Sprintf("原因是无法为启动环境预留足够的内存（需要 %s GiB，可用 %s GiB）", m[1], m[3])
 		} else {

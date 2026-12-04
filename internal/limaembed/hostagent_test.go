@@ -1,11 +1,13 @@
 package limaembed
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
@@ -59,5 +61,27 @@ func TestHostagentMemoryFailureReachesStartupLog(t *testing.T) {
 	events, err := os.ReadFile(filepath.Join(profile, "logs", "events.jsonl"))
 	if err != nil || !strings.Contains(string(events), "WHPX: initializing partition") || strings.Contains(string(events), "private-token") {
 		t.Fatalf("incorrect diagnostics: %s, %v", events, err)
+	}
+}
+
+// A failed reservation reaches ha.stderr.log as one record, which the start
+// reads (vm.vmStartError); a successful one writes nothing.
+func TestReserveFailureIsRecorded(t *testing.T) {
+	var stderr strings.Builder
+	failure := errors.New(cage.StartupMemoryNotReserved + "（需要 9 GiB，Windows 拒绝常驻）: quota")
+	reserve := recordReserveFailure(func(pid int, bytes uint64) error {
+		if pid == 1 {
+			return nil
+		}
+		return failure
+	}, &stderr)
+	if err := reserve(1, 8<<30); err != nil || stderr.Len() != 0 {
+		t.Fatalf("success recorded: %v %q", err, stderr.String())
+	}
+	if err := reserve(2, 8<<30); err != failure || stderr.String() != cage.MemoryReserveRecord(failure) {
+		t.Fatalf("failure not recorded: %v %q", err, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), `"msg":"`+cage.MemoryReservePrefix+cage.StartupMemoryNotReserved) {
+		t.Fatal(stderr.String())
 	}
 }

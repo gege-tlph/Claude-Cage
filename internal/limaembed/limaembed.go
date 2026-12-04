@@ -54,6 +54,11 @@ func Run(args []string) bool {
 		if allocation, err := cage.LoadResourceAllocation(path); err == nil {
 			driver.PreallocateMemory = allocation.Preallocate && cage.PreallocationSupported()
 		}
+		// Memory taken at start also stays in RAM (user, 2026-12-04).
+		driver.ReserveMemory = recordReserveFailure(cage.ReserveProcessMemory, os.Stderr)
+		// Swap beyond zram, like the Windows page file, without keeping disk
+		// space after the VM stops (user, 2026-12-04).
+		driver.SpillDiskSize = cage.SpillDiskSize
 		hostagent.ManageResources = func(ctx context.Context, dir string, cfg *limatype.LimaYAML, balloon driver.MemoryBalloon, read func(context.Context, string) ([]byte, error)) func() {
 			maximum, err := units.RAMInBytes(*cfg.Memory)
 			if err != nil || *cfg.OS != limatype.LINUX {
@@ -185,6 +190,19 @@ func hostagentDiagnostics(store *diagnostics.Store, stderr io.Writer) *diagnosti
 			_, _ = io.WriteString(stderr, `{"level":"error","msg":"qemu[stderr]: `+cage.QEMUGuestMemoryFailure+`"}`+"\n")
 		}
 	})
+}
+
+// recordReserveFailure also writes a failed reservation to stderr, this
+// instance's ha.stderr.log: a managed hostagent logs to the profile's
+// diagnostics, and its start reads only ha.stderr.log (vm.vmStartError).
+func recordReserveFailure(reserve func(int, uint64) error, stderr io.Writer) func(int, uint64) error {
+	return func(pid int, bytes uint64) error {
+		err := reserve(pid, bytes)
+		if err != nil {
+			_, _ = io.WriteString(stderr, cage.MemoryReserveRecord(err))
+		}
+		return err
+	}
 }
 
 // windowsPath puts QEMU's usual folders on PATH, as limactl's main does.
