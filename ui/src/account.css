@@ -368,6 +368,10 @@
 .account-device-option strong { font-size: 14px; font-weight: 550; }
 .account-device-option small { color: var(--muted); font-size: 12px; line-height: 1.6; }
 
+/* Points up while closed and turns down as the menu opens, like the
+   status bar's network item (12-08). */
+.account-trigger > svg { flex: none; transition: transform 160ms var(--ease-out, ease-out); }
 .account-trigger[aria-expanded="false"] > svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .account-trigger > svg { transition: none; } }
 
 .account-trust-choice { display: grid; gap: 12px; margin: 16px 0; }
