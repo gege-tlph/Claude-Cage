@@ -77,7 +77,7 @@ func TestDesktopResizeScriptAppliesTheViewersDensity(t *testing.T) {
 	if output := resize("1.25"); output != "" || read(filepath.Join(desktop, "desktop-size")) != "1000 800 \n" || read(filepath.Join(desktop, "xsettings.conf")) != "" {
 		t.Fatalf("fixed density changed: %q", output)
 	}
-	if !strings.Contains(read(filepath.Join(root, "modes")), "--output VNC-0 --mode cage-1000x800") {
+	if !strings.Contains(read(filepath.Join(root, "modes")), "--output VNC-0 --mode mode-1000x800") {
 		t.Fatal("size not applied")
 	}
 

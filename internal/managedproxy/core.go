@@ -75,7 +75,7 @@ func corePathBeside(exe string) (string, error) {
 	if runtime.GOOS != "windows" {
 		resolved, err := filepath.EvalSymlinks(exe)
 		if err != nil {
-			return "", &coreError{stage: "解析 cage 可执行文件", err: err}
+			return "", &coreError{stage: "executable.resolve", err: err}
 		}
 		exe = resolved
 	}

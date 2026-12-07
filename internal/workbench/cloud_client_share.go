@@ -347,7 +347,13 @@ func (s *Server) createClientProjectShare(request context.Context, session *remo
 			var state struct {
 				Workspace string `json:"workspace"`
 			}
-			ready = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&state) == nil && state.Workspace == view.GuestPath
+			// A remote Cage lite from before 0.2.9 mounts under the former
+			// root; the share is the same, so use the path it reports.
+			if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&state) == nil &&
+				(state.Workspace == view.GuestPath || state.Workspace == formerClientMountRoot+"/"+id) {
+				ready = true
+				view.GuestPath = state.Workspace
+			}
 		}
 		res.Body.Close()
 		if ready {
@@ -360,6 +366,7 @@ func (s *Server) createClientProjectShare(request context.Context, session *remo
 				return failed()
 			}
 			entry.ready = true
+			entry.GuestPath = view.GuestPath
 			g.mu.Unlock()
 			return view, nil
 		}

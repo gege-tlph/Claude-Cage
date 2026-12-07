@@ -557,7 +557,7 @@ func TestExistingAccountLoginReportsCurrentAttempt(t *testing.T) {
 	}
 	probeErr := &accountProbeError{message: "读取账号状态超时，请确认环境已启动并检查 Claude Code", cause: context.DeadlineExceeded}
 	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) { return claudeGuestSnapshot{}, probeErr }
-	if err := s.confirmClaudeLogin(context.Background(), account.ID); !errors.Is(err, probeErr) || s.claudeAccounts.loginNotice != probeErr.Error() {
+	if err := s.confirmClaudeLogin(context.Background(), account.ID); !errors.Is(err, probeErr) || s.claudeAccounts.loginNotice != "确认登录失败，原因是读取账号状态超时。解决建议：等待环境启动完成后在账号卡片点「检查状态」。" {
 		t.Fatalf("panel did not report the confirmation error: %q, %v", s.claudeAccounts.loginNotice, err)
 	}
 	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) { return claudeGuestSnapshot{}, nil }

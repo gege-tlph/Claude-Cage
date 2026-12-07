@@ -93,17 +93,17 @@ func (s *Server) browserExtensionUpload(w http.ResponseWriter, r *http.Request) 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	response, err := s.browserClient().file(r.Context(), token, http.MethodPost, "/extensions-upload", r.Body, r.ContentLength)
 	if err != nil {
-		http.Error(w, browserTransportError("上传浏览器扩展", err, "重新连接浏览器，核对扩展是否已收到").Error(), http.StatusBadGateway)
+		httpFailure(w, browserTransportError("上传浏览器扩展", err, "核对扩展是否已收到后重试"), http.StatusBadGateway)
 		return
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, browserResponseLimit+1))
 	if err != nil {
-		http.Error(w, browserTransportError("上传浏览器扩展", err, "重新连接浏览器，核对扩展是否已收到").Error(), http.StatusBadGateway)
+		httpFailure(w, browserTransportError("上传浏览器扩展", err, "核对扩展是否已收到后重试"), http.StatusBadGateway)
 		return
 	}
 	if len(data) > browserResponseLimit {
-		http.Error(w, usererror.Fail("上传浏览器扩展", "原因是扩展包回执无效", "重新连接浏览器，核对扩展是否已收到", nil).Error(), http.StatusBadGateway)
+		httpFailure(w, usererror.Fail("上传浏览器扩展", "原因是扩展包回执无效", "核对扩展是否已收到后重试", nil), http.StatusBadGateway)
 		return
 	}
 	if response.StatusCode != http.StatusOK {

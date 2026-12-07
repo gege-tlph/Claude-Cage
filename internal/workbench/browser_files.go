@@ -88,7 +88,7 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token, method, path string, body io.Reader, length int64) {
 	response, err := s.browserClient().file(r.Context(), token, method, path, body, length)
 	if err != nil {
-		http.Error(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), 502)
+		httpFailure(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。"), 502)
 		return
 	}
 	defer response.Body.Close()
@@ -101,11 +101,11 @@ func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token,
 		const maxReceipt = 4096
 		receipt, err := io.ReadAll(io.LimitReader(response.Body, maxReceipt+1))
 		if err != nil {
-			http.Error(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), http.StatusBadGateway)
+			httpFailure(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。"), http.StatusBadGateway)
 			return
 		}
 		if len(receipt) > maxReceipt {
-			http.Error(w, usererror.Fail("传递浏览器文件", "原因是上传回执过大", "核对文件是否已收到", nil).Error(), http.StatusBadGateway)
+			httpFailure(w, usererror.Fail("传递浏览器文件", "原因是上传回执过大", "核对文件是否已收到", nil), http.StatusBadGateway)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

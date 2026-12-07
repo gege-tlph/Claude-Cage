@@ -36,7 +36,8 @@ export function dropAfter(row, clientY) {
   return clientY > top + height / 2;
 }
 
-const clientMount = /^\/run\/client-projects\/[0-9a-f]{32}$/;
+// A remote Cage lite before 0.2.9 mounts under /run/cage-client-projects.
+const clientMount = /^\/run\/(?:cage-)?client-projects\/[0-9a-f]{32}$/;
 const folderName = (path) => path?.split(/[\\/]/).filter(Boolean).at(-1);
 
 export function isClientProjectPath(path) {

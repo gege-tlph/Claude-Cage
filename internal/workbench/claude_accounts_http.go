@@ -588,16 +588,15 @@ func (s *Server) confirmClaudeLogin(ctx context.Context, id string) error {
 	err := s.refreshClaude(ctx, id, true)
 	if err != nil && !errors.Is(err, errClaudeAccessLost) {
 		// Raw registry and process errors may contain private paths or output.
-		notice := "确认登录失败，原因是没能读取账号状态。解决建议：在账号卡片上重新检查。"
-		var probe *accountProbeError
+		// The read's own error only picks the reason; the line names this
+		// step, and the next step is the card's own button.
+		notice := "确认登录失败，原因是读取账号状态失败。解决建议：在账号卡片点「检查状态」。"
 		var route *accountRouteError
 		switch {
-		case errors.As(err, &probe):
-			notice = probe.Error()
-		case errors.As(err, &route):
-			notice = route.Error()
 		case errors.Is(err, context.DeadlineExceeded):
-			notice = "确认登录失败，原因是读取账号状态超时。解决建议：确认环境已启动后重新检查。"
+			notice = "确认登录失败，原因是读取账号状态超时。解决建议：等待环境启动完成后在账号卡片点「检查状态」。"
+		case errors.As(err, &route):
+			notice = "确认登录失败，原因是账号出口不可用。解决建议：检查账号出口后在账号卡片点「检查状态」。"
 		}
 		m.mu.Lock()
 		if m.loginAccount == "" || m.loginAccount == id {

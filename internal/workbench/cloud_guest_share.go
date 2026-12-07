@@ -21,6 +21,10 @@ import (
 // the server host or persist them as grants across connections.
 const clientMountRoot = "/run/client-projects"
 
+// formerClientMountRoot is where a remote Cage lite before 0.2.9 mounts a
+// shared project; a newer client accepts what such a remote reports.
+const formerClientMountRoot = "/run/cage-client-projects"
+
 var clientMountID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var errClientMountGone = errors.New("本机项目共享已断开，请在本机重新选择文件夹")
 
@@ -35,7 +39,12 @@ type guestClientMount struct {
 func (m *guestClientMount) live() bool { return m.ready && m.ctx.Err() == nil }
 
 func isClientMountPath(path string) bool {
-	return path == clientMountRoot || strings.HasPrefix(path, clientMountRoot+"/")
+	for _, root := range []string{clientMountRoot, formerClientMountRoot} {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) clientMountWorkspace(path string) (string, error) {

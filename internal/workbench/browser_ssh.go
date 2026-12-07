@@ -176,7 +176,7 @@ type browserSSHFailure struct {
 
 func (f *browserSSHFailure) Error() string { return f.reason }
 
-const browserSSHRetry = "确认环境已启动后重新连接浏览器"
+const browserSSHRetry = "等待环境启动完成后重试"
 
 // classifyBrowserSSH names the failure from OpenSSH's report and exit status.
 // It returns nil for an ordinary end: a closed channel or a stopped process.
@@ -200,11 +200,11 @@ func classifyBrowserSSH(stderr string, waitErr error) *browserSSHFailure {
 	switch {
 	// Forwarding is checked first: its report also says "Connection refused".
 	case has("open failed", "stdio forwarding failed", "administratively prohibited"):
-		return failure("forward", "原因是浏览器组件没有接受连接", "等环境启动完成后重新连接浏览器", usererror.ToolRestart)
+		return failure("forward", "原因是浏览器组件未接受连接", browserSSHRetry)
 	case has("host key verification failed", "remote host identification has changed"):
-		return failure("host_key", "原因是环境的 SSH 主机密钥校验没通过", "重新检测环境", usererror.ToolDiagnostics)
+		return failure("host_key", "原因是环境的 SSH 主机密钥校验未通过", "导出诊断包", usererror.ToolDiagnostics)
 	case has("bad owner or permissions on", "can't open user config file", "bad configuration option", "terminating,"):
-		return failure("config", "原因是环境的 SSH 配置缺失或无效", "重新检测环境", usererror.ToolDiagnostics)
+		return failure("config", "原因是环境的 SSH 配置缺失或无效", "导出诊断包", usererror.ToolDiagnostics)
 	case has("permission denied", "too many authentication failures", "no supported authentication methods"):
 		return failure("auth", "原因是环境拒绝了 SSH 认证", "重启环境", usererror.ToolRestart)
 	case has("connection refused"):
@@ -212,16 +212,16 @@ func classifyBrowserSSH(stderr string, waitErr error) *browserSSHFailure {
 	case has("timed out"):
 		return failure("timeout", "原因是连接环境的 SSH 超时", browserSSHRetry)
 	case has("no route to host", "network is unreachable", "could not resolve hostname"):
-		return failure("unreachable", "原因是连不上环境的 SSH 地址", browserSSHRetry)
+		return failure("unreachable", "原因是无法连接到环境的 SSH 地址", browserSSHRetry)
 	case has("kex_exchange_identification", "banner exchange"):
 		return failure("handshake", "原因是环境的 SSH 在建立连接时断开", browserSSHRetry)
 	case has("connection closed by", "connection reset", "broken pipe"):
-		return failure("interrupted", "原因是浏览器和环境之间的连接断了", "重新连接浏览器，核对刚才的操作是否已完成")
+		return failure("interrupted", "原因是浏览器与环境之间的连接中断", "核对刚才的操作是否已完成后重试")
 	}
 	// OpenSSH exits with 255 for its own errors. A stopped process has no
 	// exit code and a closed channel exits 0: both are ordinary ends.
 	if exit.ExitCode() == 255 {
-		return failure("failed", "原因是 SSH 连接异常结束", "重新连接浏览器；仍失败时导出诊断包", usererror.ToolDiagnostics)
+		return failure("failed", "原因是 SSH 连接异常结束", "导出诊断包", usererror.ToolDiagnostics)
 	}
 	return nil
 }

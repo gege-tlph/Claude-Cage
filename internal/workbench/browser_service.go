@@ -28,6 +28,9 @@ type browserInputError struct{ error }
 // would otherwise show the browser as disconnected (#948).
 type browserRejection struct{ error }
 
+// Unwrap lets a three-part failure inside reach failureHeader.
+func (r browserRejection) Unwrap() error { return r.error }
+
 // browserCookieInput is one cookie to add or edit. Value is sensitive: it is
 // forwarded to the guest only and never logged or echoed in errors.
 type browserCookieInput struct {

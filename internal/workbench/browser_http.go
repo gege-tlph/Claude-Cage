@@ -31,7 +31,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.browserAction(r.Context(), action, input)
 	if err != nil {
-		http.Error(w, err.Error(), browserFailureStatus(err))
+		httpFailure(w, err, browserFailureStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -47,7 +47,7 @@ func (s *Server) remoteInput(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.browserAction(r.Context(), "ime", &input)
 	if err != nil {
-		http.Error(w, err.Error(), browserFailureStatus(err))
+		httpFailure(w, err, browserFailureStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

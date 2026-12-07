@@ -4,6 +4,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +74,7 @@ func TestBrowserSSHFailureNamesItsReason(t *testing.T) {
 		{"unreadable config", "Can't open user config file /secret/ssh.config: Permission denied", "browser.ssh.config", "SSH 配置"},
 		{"auth", "cage@127.0.0.1: Permission denied (publickey).", "browser.ssh.auth", "拒绝了 SSH 认证"},
 		{"host key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", "browser.ssh.host_key", "主机密钥"},
-		{"forward", "channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed", "browser.ssh.forward", "浏览器组件没有接受连接"},
+		{"forward", "channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed", "browser.ssh.forward", "浏览器组件未接受连接"},
 		{"handshake", "kex_exchange_identification: Connection closed by remote host\nConnection closed by 127.0.0.1 port 60022", "browser.ssh.handshake", "建立连接时断开"},
 		{"unknown", "secret-host-name /home/secret/.ssh/id_ed25519 something odd", "browser.ssh.failed", "SSH 连接异常结束"},
 	}
@@ -256,6 +257,12 @@ func TestBrowserSSHFailureReachesUploadEntrypoints(t *testing.T) {
 			if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "原因是环境拒绝了 SSH 认证") || strings.Contains(resp.Body.String(), "private@host") {
 				t.Fatalf("upload error %d: %s", resp.Code, resp.Body.String())
 			}
+			// The interface draws the tools only from the failure header.
+			if header := resp.Header().Get("X-Cage-Failure"); header == "" {
+				t.Fatal("upload failure has no three-part header")
+			} else if data, err := base64.RawURLEncoding.DecodeString(header); err != nil || !strings.Contains(string(data), `"restart"`) {
+				t.Fatalf("upload failure header lacks the restart tool: %s %v", data, err)
+			}
 			if n := starts(t, count); n != 1 {
 				t.Fatalf("unexpected SSH starts: %d", n)
 			}
@@ -275,13 +282,13 @@ echo 'Connection reset by peer private-host' >&2
 exit 255`)
 	s := browserSSHTestServer(t)
 	resp := request(s, http.MethodPost, "/api/browser/wheel", s.origin, `{"x":1,"y":1,"deltaY":10}`, true)
-	if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "原因是浏览器和环境之间的连接断了") || strings.Contains(resp.Body.String(), "private-host") {
+	if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "原因是浏览器与环境之间的连接中断") || strings.Contains(resp.Body.String(), "private-host") {
 		t.Fatalf("partial action response %d: %s", resp.Code, resp.Body.String())
 	}
 	upload := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	s.proxyBrowserFile(upload, req, "guest-token", http.MethodPost, "/upload-file", nil, 0)
-	if upload.Code != http.StatusBadGateway || !strings.Contains(upload.Body.String(), "原因是浏览器和环境之间的连接断了") || strings.Contains(upload.Body.String(), "partial") {
+	if upload.Code != http.StatusBadGateway || !strings.Contains(upload.Body.String(), "原因是浏览器与环境之间的连接中断") || strings.Contains(upload.Body.String(), "partial") {
 		t.Fatalf("partial upload acknowledgement %d: %s", upload.Code, upload.Body.String())
 	}
 	if n := starts(t, count); n != 2 {

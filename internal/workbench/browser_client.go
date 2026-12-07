@@ -146,9 +146,9 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		if path == "/resume-authorization" {
 			switch result.Error {
 			case "授权页面已关闭":
-				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页已关闭", "重新开始授权", nil)}
+				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页已关闭", "在账号卡片点「授权 Code」", nil)}
 			case "授权页面未能打开":
-				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页没能打开", "重新连接浏览器后重试", nil)}
+				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页未能打开", "在账号卡片点「授权 Code」", nil)}
 			}
 		}
 		known := map[string]string{

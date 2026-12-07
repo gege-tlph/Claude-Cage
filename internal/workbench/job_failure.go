@@ -110,6 +110,13 @@ func failureHeader(w http.ResponseWriter, err error) {
 	}
 }
 
+// httpFailure answers a request with err: its three parts in the header,
+// when it has them, and the joined text in the body.
+func httpFailure(w http.ResponseWriter, err error, status int) {
+	failureHeader(w, err)
+	http.Error(w, err.Error(), status)
+}
+
 // exitNodeName is the name of the applied exit node, "" without one.
 func (s *Server) exitNodeName() string {
 	p, err := managedproxy.Load(s.profile)
