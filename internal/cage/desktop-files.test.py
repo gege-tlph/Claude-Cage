@@ -185,9 +185,9 @@ class DesktopFileDBusTests(unittest.TestCase):
             document.write_bytes(b'generated document')
             theme_file = root / 'theme-variant'
             theme_file.write_text('dark\n', encoding='utf-8')
-            old_theme_env = os.environ.get('CAGE_THEME_VARIANT_FILE')
-            os.environ['CAGE_THEME_VARIANT_FILE'] = str(theme_file)
-            self.addCleanup(lambda: os.environ.__setitem__('CAGE_THEME_VARIANT_FILE', old_theme_env) if old_theme_env is not None else os.environ.pop('CAGE_THEME_VARIANT_FILE', None))
+            old_theme_env = os.environ.get('THEME_VARIANT_FILE')
+            os.environ['THEME_VARIANT_FILE'] = str(theme_file)
+            self.addCleanup(lambda: os.environ.__setitem__('THEME_VARIANT_FILE', old_theme_env) if old_theme_env is not None else os.environ.pop('THEME_VARIANT_FILE', None))
             broker = files.Broker(root / 'uploads')
             portal = files.Portal(broker)
             broker.deliver = portal.deliver

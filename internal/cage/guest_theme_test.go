@@ -36,18 +36,18 @@ func TestGuestThemeScript(t *testing.T) {
 
 func TestGuestThemeEnvironmentAndInstall(t *testing.T) {
 	t.Setenv(GuestThemeEnv, "")
-	if script := DefaultConfig().EnvironmentScript(); strings.Contains(script, GuestThemeEnv) {
+	if script := DefaultConfig().EnvironmentScript(); strings.Contains(script, GuestThemeVar) {
 		t.Fatalf("unexpected %s when unset: %s", GuestThemeEnv, script)
 	}
 	t.Setenv(GuestThemeEnv, "sepia")
-	if script := DefaultConfig().EnvironmentScript(); strings.Contains(script, GuestThemeEnv) {
+	if script := DefaultConfig().EnvironmentScript(); strings.Contains(script, GuestThemeVar) {
 		t.Fatalf("unexpected %s for invalid theme: %s", GuestThemeEnv, script)
 	}
 	for _, variant := range []string{"light", "dark"} {
 		t.Setenv(GuestThemeEnv, variant)
 		script := DefaultConfig().EnvironmentScript()
-		want := GuestThemeEnv + "=" + variant + "\n"
-		if !strings.Contains(script, want) || strings.Contains(script, "export "+GuestThemeEnv) {
+		want := GuestThemeVar + "=" + variant + "\n"
+		if !strings.Contains(script, want) || strings.Contains(script, "export "+GuestThemeVar) {
 			t.Fatalf("missing %q in EnvironmentScript: %s", want, script)
 		}
 	}

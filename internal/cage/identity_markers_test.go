@@ -27,7 +27,7 @@ var identityMarkerPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`journald@cage|namespace=cage`),
 	regexp.MustCompile(`\bcage-audio\b`),
 	regexp.MustCompile(`\bcage_(?:output|input)\b|device\.description=Cage`),
-	regexp.MustCompile(`\bCAGE_(?:LANGUAGE|WORKBENCH|TERMINAL_COMMAND|CLAUDE_ACCOUNT_ID|CLAUDE_SUBJECT|CLAUDE_LOGIN|LOGIN_CONNECTION|LOGIN_OWNER|ACCOUNT_BROWSER|DESKTOP_SESSION|NOTIFY_SOCKET|DISPLAY_ACTIVITY|DISPLAY_OUTPUT|CAPTURE_ID|CCS_CAPTURE|PHONE_[A-Z_]+)\b`),
+	regexp.MustCompile(`\bCAGE_(?:LANGUAGE|WORKBENCH|TERMINAL_COMMAND|CLAUDE_ACCOUNT_ID|CLAUDE_SUBJECT|CLAUDE_LOGIN|LOGIN_CONNECTION|LOGIN_OWNER|ACCOUNT_BROWSER|DESKTOP_SESSION|NOTIFY_SOCKET|DISPLAY_ACTIVITY|DISPLAY_OUTPUT|CAPTURE_ID|CCS_CAPTURE|GUEST_THEME|THEME_VARIANT_FILE|THEME_RUNTIME_DIRS|PHONE_[A-Z_]+)\b`),
 	regexp.MustCompile(`\bcage-password-vault\.json\b`),
 	regexp.MustCompile(`\bglobalThis\.cage[A-Za-z0-9_]*\b`),
 	regexp.MustCompile(`worldName:\s*["'][^"']*(?:cage|Cage)[^"']*["']`),
@@ -93,6 +93,8 @@ func TestInstalledComponentsCarryNoProductIdentity(t *testing.T) {
 			"setup":         c.SetupScript(),
 			"start":         c.StartScript(),
 			"desktop":       p.Linux(ClaudeDesktopInstallScript()),
+			"desktopFiles":  p.Linux(DesktopFileSupportScript()),
+			"theme":         GuestThemeScript,
 			"tools":         p.Linux(ToolsUpdateScript()),
 			"debianPrepare": DebianPrepareScript,
 		}

@@ -285,7 +285,7 @@ def rewrite_xsettings_file(
 
 
 def runtime_dirs() -> list[Path]:
-    override = os.environ.get("CAGE_THEME_RUNTIME_DIRS", "")
+    override = os.environ.get("THEME_RUNTIME_DIRS", "")
     if override.strip():
         return [Path(part) for part in override.split(os.pathsep) if part]
     dirs = [Path("/run/desktop-session")]

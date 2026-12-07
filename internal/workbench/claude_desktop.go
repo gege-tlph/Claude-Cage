@@ -525,13 +525,13 @@ if test -f /run/phone-desktop/layout.json; then exit 0; fi
 // prefix that runs the mode commands (read from stdin) where the display is
 // reachable.
 func displayResizeScript(run, prelude, hold, enter string, wid, hei int, scale string) string {
-	modes := fmt.Sprintf(`name=cage-%dx%d
+	modes := fmt.Sprintf(`name=mode-%dx%d
 if ! xrandr --query | grep -q " $name "; then
   xrandr --newmode "$name" %.3f %d %d %d %d %d %d %d %d +HSync -VSync
   xrandr --addmode VNC-0 "$name"
 fi
 xrandr --output VNC-0 --mode "$name"
-for old in $(xrandr --query | awk '/^ +cage-/ {print $1}'); do
+for old in $(xrandr --query | awk '/^ +(mode|cage)-/ {print $1}'); do
   if [ "$old" != "$name" ]; then xrandr --delmode VNC-0 "$old"; xrandr --rmmode "$old"; fi
 done
 `, wid, hei, float64((wid+32)*(hei+8)*60)/1000000, wid, wid+8, wid+16, wid+32, hei, hei+1, hei+2, hei+8)

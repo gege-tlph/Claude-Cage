@@ -287,6 +287,9 @@ const DebianMirrorEnv = "CAGE_DEBIAN_MIRROR_ORDER"
 // GuestThemeEnv carries the workbench's resolved light/dark variant into guest startup scripts.
 const GuestThemeEnv = "CAGE_GUEST_THEME"
 
+// GuestThemeVar is the name the variant goes by inside the environment.
+const GuestThemeVar = "GUEST_THEME"
+
 // InstallTLS12Env carries the user's explicit opt-in TLS 1.2 compatibility
 // switch to the host cage CLI. It stays on the host; when set to "1", setup
 // and tool-update subshells create a temporary CURL_HOME capped at TLS 1.2 so
@@ -408,7 +411,7 @@ func (c Config) EnvironmentScript() string {
 	env := fmt.Sprintf("CAGE_TZ=%s\nCAGE_LOCALE=%s\nexport BROWSER_LANG=%s\n", shellescape.Quote(c.Timezone), shellescape.Quote(c.Locale), shellescape.Quote(c.BrowserLanguage))
 	if theme := os.Getenv(GuestThemeEnv); theme == "light" || theme == "dark" {
 		// A session variable: steps that need it pass it on themselves.
-		env += fmt.Sprintf("%s=%s\n", GuestThemeEnv, shellescape.Quote(theme))
+		env += fmt.Sprintf("%s=%s\n", GuestThemeVar, shellescape.Quote(theme))
 	}
 	return env + guestEnv
 }

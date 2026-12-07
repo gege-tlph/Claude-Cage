@@ -105,7 +105,7 @@ d['editorPassword']=next(line.split(':',1)[1].strip() for line in yaml.read_text
 atomic_write(p, json.dumps(d), 0o640, grp.getgrnam('cage-browser').gr_gid)
 atomic_write(p.with_name('desktop-downloads.json'), json.dumps({'workspace': d['workspace']}), 0o644)
 PYCONTROL
-sudo -u cage-browser env BROWSER_LANG="$BROWSER_LANG" CAGE_GUEST_THEME="${CAGE_GUEST_THEME:-}" python3 - <<'PYCODE'
+sudo -u cage-browser env BROWSER_LANG="$BROWSER_LANG" GUEST_THEME="${GUEST_THEME:-}" python3 - <<'PYCODE'
 import json, os
 from pathlib import Path
 p = Path.home() / "profile/Default/Preferences"
@@ -135,7 +135,7 @@ d["credentials_enable_service"] = False
 if not isinstance(d.get("profile"), dict):
     d["profile"] = {}
 d["profile"]["password_manager_enabled"] = False
-theme = os.environ.get("CAGE_GUEST_THEME", "")
+theme = os.environ.get("GUEST_THEME", "")
 if theme in ("light", "dark"):
     if not isinstance(d.get("browser"), dict):
         d["browser"] = {}
@@ -161,13 +161,13 @@ except Exception:
         pass
     raise
 PYCODE
-if [ "${CAGE_GUEST_THEME:-}" = light ] || [ "${CAGE_GUEST_THEME:-}" = dark ]; then
+if [ "${GUEST_THEME:-}" = light ] || [ "${GUEST_THEME:-}" = dark ]; then
   # Appearance never decides whether the session starts.
-  sudo -u cage-browser env CAGE_GUEST_THEME="$CAGE_GUEST_THEME" python3 - <<'PYTHEME' || echo 'theme: browser preference not updated' >&2
+  sudo -u cage-browser env GUEST_THEME="$GUEST_THEME" python3 - <<'PYTHEME' || echo 'theme: browser preference not updated' >&2
 import json, os, tempfile
 from pathlib import Path
 p = Path("/home/cage-browser/theme.json")
-theme = os.environ["CAGE_GUEST_THEME"]
+theme = os.environ["GUEST_THEME"]
 fd, name = tempfile.mkstemp(prefix=".theme-", dir=p.parent)
 try:
     os.fchmod(fd, 0o600)
@@ -196,8 +196,8 @@ if not p.exists():
     p.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('/etc/workbench/editor-theme.json', p)
 PYEDITOR
-if [ "${CAGE_GUEST_THEME:-}" = light ] || [ "${CAGE_GUEST_THEME:-}" = dark ]; then
-  /usr/local/libexec/apply-theme "$CAGE_GUEST_THEME" || echo 'theme: some preferences not updated' >&2
+if [ "${GUEST_THEME:-}" = light ] || [ "${GUEST_THEME:-}" = dark ]; then
+  /usr/local/libexec/apply-theme "$GUEST_THEME" || echo 'theme: some preferences not updated' >&2
 fi
 # Systemd owns the editor independently of the SSH session and restarts crashes.
 # It starts when it is first opened (browser-agent.mjs): unused, it would hold

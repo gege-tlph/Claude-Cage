@@ -30,7 +30,7 @@ COLOR_SCHEMES = {'': 0, 'dark': 1, 'light': 2}
 
 
 def initial_color_scheme():
-    override = os.environ.get('CAGE_THEME_VARIANT_FILE', '')
+    override = os.environ.get('THEME_VARIANT_FILE', '')
     if override:
         candidate = Path(override)
     else:

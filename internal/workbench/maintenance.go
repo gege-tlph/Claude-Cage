@@ -221,7 +221,7 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	}
 	themePrefix := ""
 	if v := resolvedGuestTheme(filepath.Dir(configPath)); v != "" {
-		themePrefix = cage.GuestThemeEnv + "=" + v + "\n"
+		themePrefix = cage.GuestThemeVar + "=" + v + "\n"
 	}
 	cfg, err := cage.Load(configPath)
 	if err != nil {

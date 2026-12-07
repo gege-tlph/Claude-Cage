@@ -183,7 +183,7 @@ class GuestThemeTests(unittest.TestCase):
 
             sighup = getattr(signal, "SIGHUP", 1)
             with (
-                mock.patch.dict(os.environ, {"CAGE_THEME_RUNTIME_DIRS": str(runtime)}),
+                mock.patch.dict(os.environ, {"THEME_RUNTIME_DIRS": str(runtime)}),
                 mock.patch.object(guest_theme.os, "kill", side_effect=fake_kill),
                 mock.patch.object(guest_theme.signal, "SIGHUP", sighup, create=True),
                 mock.patch.object(guest_theme, "reload_xsettingsd", wraps=lambda d: guest_theme._orig_reload(d) if hasattr(guest_theme, "_orig_reload") else None),
@@ -192,7 +192,7 @@ class GuestThemeTests(unittest.TestCase):
 
             orig_reload = guest_theme.reload_xsettingsd
             with (
-                mock.patch.dict(os.environ, {"CAGE_THEME_RUNTIME_DIRS": str(runtime)}),
+                mock.patch.dict(os.environ, {"THEME_RUNTIME_DIRS": str(runtime)}),
                 mock.patch.object(guest_theme.os, "kill", side_effect=fake_kill),
                 mock.patch.object(guest_theme.signal, "SIGHUP", sighup, create=True),
                 mock.patch.object(guest_theme, "gsettings_binary", return_value="/usr/bin/gsettings"),
@@ -331,7 +331,7 @@ class GuestThemeTests(unittest.TestCase):
 
             worker = threading.Thread(target=accept_one, daemon=True)
             worker.start()
-            with mock.patch.dict(os.environ, {"CAGE_THEME_RUNTIME_DIRS": str(root)}):
+            with mock.patch.dict(os.environ, {"THEME_RUNTIME_DIRS": str(root)}):
                 guest_theme.apply_theme("dark", home=root)
             worker.join(timeout=3)
             self.assertTrue(received)
