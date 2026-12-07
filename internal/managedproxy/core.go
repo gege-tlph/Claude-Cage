@@ -69,12 +69,15 @@ func CorePath() (string, error) {
 
 // corePathBeside looks next to the real executable: a command started through
 // a symbolic link, such as the one install-cli creates, reports the link's
-// path (#1364).
+// path (#1364). A link that cannot be resolved is an error: the link's own
+// directory may hold another mihomo, and that one is never used.
 func corePathBeside(exe string) (string, error) {
 	if runtime.GOOS != "windows" {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
+		resolved, err := filepath.EvalSymlinks(exe)
+		if err != nil {
+			return "", &coreError{stage: "解析 cage 可执行文件", err: err}
 		}
+		exe = resolved
 	}
 	name := "mihomo"
 	if runtime.GOOS == "windows" {
