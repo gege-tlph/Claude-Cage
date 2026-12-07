@@ -7141,5 +7141,11 @@
   "确认登录失败，原因是读取账号状态失败。解决建议：在账号卡片点「检查状态」。": "Confirming sign-in failed: reading the account status failed. Suggestion: Click \"Check status\" on the account card.",
   "确认登录失败，原因是读取账号状态超时。解决建议：等待环境启动完成后在账号卡片点「检查状态」。": "Confirming sign-in failed: reading the account status timed out. Suggestion: Wait for the environment to finish starting, then click \"Check status\" on the account card.",
   "确认登录失败，原因是账号出口不可用。解决建议：检查账号出口后在账号卡片点「检查状态」。": "Confirming sign-in failed: the account exit is unavailable. Suggestion: Check the account exit, then click \"Check status\" on the account card.",
-  "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。": "Reading the account status failed: preparing the terminal failed. Suggestion: Click \"Update environment tools\" under \"Versions and components\"."
+  "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。": "Reading the account status failed: preparing the terminal failed. Suggestion: Click \"Update environment tools\" under \"Versions and components\".",
+  "停止 Claude Desktop": "Stop Claude Desktop",
+  "停止 Claude Desktop失败": "Stopping Claude Desktop failed",
+  "删除 Desktop 实例": "Delete Desktop instance",
+  "删除 Desktop 实例失败": "Deleting the Desktop instance failed",
+  "原因是 Desktop 会话仍在运行": "the Desktop session is still running",
+  "重启环境后重试": "Restart the environment, then try again"
 }

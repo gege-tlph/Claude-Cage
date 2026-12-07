@@ -341,7 +341,9 @@ export function SettingsPanel({
         return;
       }
       if (alone && !restartAfter) {
-        savePhase.finish(true);
+        // Opened from a failed start (「保存并启动环境」): start once saved.
+        const leave = () => { if (carryOn) void carryOnAfter(); };
+        if (!savePhase.finish(true, leave)) leave();
         return;
       }
     }

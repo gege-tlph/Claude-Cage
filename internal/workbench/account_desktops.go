@@ -14,6 +14,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 //go:embed linux-account-desktop.sh
@@ -267,6 +268,13 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	cmd.Stdin = bytes.NewReader(key)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		// systemd refused to stop a session that is still running (#1509).
+		if bytes.Contains(output, []byte("desktop-stop-stuck")) {
+			if action == "delete" {
+				return usererror.Fail("删除 Desktop 实例", "原因是 Desktop 会话仍在运行", "重启环境后重试", err, usererror.ToolRestart)
+			}
+			return usererror.Fail("停止 Claude Desktop", "原因是 Desktop 会话仍在运行", "重启环境后重试", err, usererror.ToolRestart)
+		}
 		if action == "delete" {
 			return errors.New("无法清理环境内的 Desktop 实例数据，暂未删除记录，请重试")
 		}
