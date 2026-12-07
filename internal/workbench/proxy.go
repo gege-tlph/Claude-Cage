@@ -1431,7 +1431,8 @@ func (s *Server) proxyConnections(w http.ResponseWriter, r *http.Request) {
 		} `json:"connections"`
 	}
 	if err := managedproxy.API(r.Context(), s.profile, "GET", "/connections", nil, &response); err != nil {
-		jsonReply(w, map[string]any{"connections": []any{}, "uploadTotal": 0, "downloadTotal": 0})
+		// available=false: the counters are unknown, not zero (speed shows —).
+		jsonReply(w, map[string]any{"connections": []any{}, "uploadTotal": 0, "downloadTotal": 0, "available": false})
 		return
 	}
 	items := []any{}

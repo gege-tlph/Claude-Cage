@@ -3018,11 +3018,15 @@ function StatusBar(p) {
   const [items, setItem] = useStatusItems();
   const live = p.running && !p.busy && !p.connectionError;
   const liveKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${p.busy}:${Boolean(p.connectionError)}`;
+  // Speed only reads the core's counters, so it stays on while a job runs
+  // (setup, Claude Desktop downloads); latency probes and waits for the job.
+  const speedLive = p.running && !p.connectionError && p.windowVisible;
+  const speedKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${Boolean(p.connectionError)}`;
   const folded = useFold(bar, [items, p.privacyMask]);
   const place = p.privacyMask ? "" : [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   const latency = <NetworkLatency key={liveKey} enabled={live} revision={p.proxy?.revision} selected={p.proxy?.selected} />;
-  const speed = <NetworkSpeed key={`speed:${liveKey}`} enabled={live && p.windowVisible} />;
+  const speed = <NetworkSpeed key={`speed:${speedKey}`} enabled={speedLive} />;
   const audio = <AudioControls audio={p.audio} />;
   return <footer ref={bar} className="status-bar">
     {p.sidebarCollapsed && p.desktopOpen && !p.storageRecovery && !p.managementPage && !p.settingsOpen && (
@@ -3032,7 +3036,7 @@ function StatusBar(p) {
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
       place={place} exitText={statusExitText(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone + (p.settings.auto_timezone ? " " + tr("· 自动") : "")}
-      speedEnabled={live && p.windowVisible} onSafety={() => p.setSafetyOpen(true)}
+      speedEnabled={speedLive} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}

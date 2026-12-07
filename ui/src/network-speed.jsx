@@ -24,6 +24,7 @@ export function NetworkSpeed({ enabled }) {
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
+        if (result.available === false) throw new Error("流量数据不可用");
         const current = {
           up: result.uploadTotal,
           down: result.downloadTotal,
