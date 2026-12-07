@@ -54,7 +54,7 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 		} `json:"uploads"`
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		httpFailure(w, err, http.StatusBadGateway)
 		return
 	}
 	if json.Unmarshal(snapshot, &state) != nil {
@@ -93,7 +93,7 @@ func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token,
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		http.Error(w, serviceHTTPFailure("传递浏览器文件", response.StatusCode).Error(), 502)
+		httpFailure(w, serviceHTTPFailure("传递浏览器文件", response.StatusCode), 502)
 		return
 	}
 	if method == "POST" {
@@ -212,7 +212,7 @@ func (s *Server) browserDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err := s.downloadInfo(r.Context(), r.PathValue("id"))
 	if err != nil {
-		http.Error(w, err.Error(), 409)
+		httpFailure(w, err, 409)
 		return
 	}
 	if r.PathValue("action") != "content" {
