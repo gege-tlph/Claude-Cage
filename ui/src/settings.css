@@ -774,13 +774,27 @@
 }
 .settings-page .resource-input > span,
 .settings-page .resource-fields small,
-.settings-page .resource-mode,
 .settings-page .resource-observation-note {
   font-size: var(--s-xs);
 }
 .settings-page .resource-actions {
   margin-top: 24px;
 }
+.settings-page .resource-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 28px 0 12px;
+}
+.settings-page .resource-heading > h4 {
+  margin: 0;
+  font-size: var(--s-md);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--strong);
+}
+.settings-page .resource-heading > .text-button { margin: 0; }
 .settings-page .resource-runtime {
   margin-top: 32px;
   padding-top: 20px;

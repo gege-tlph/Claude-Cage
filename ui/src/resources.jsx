@@ -116,12 +116,6 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
     onPending(dirty ? { names, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
   }, [onPending, dirty, names.join(), data]);
   useEffect(() => () => onPending?.(null), [onPending]);
-  // Values typed back to the defaults read as the default configuration.
-  const atDefaults = Boolean(draft && data &&
-    draft.memory_gib * 1073741824 === data.recommended_memory_bytes &&
-    draft.cpus === data.recommended_cpus &&
-    draft.disk_gib * 1073741824 === (data.recommended_disk_bytes || 24 * 1073741824));
-  const defaults = !preallocate && Boolean(draft?.automatic || atDefaults);
   const edit = (key, value) => {
     setDraft((current) => ({ ...current, automatic: false, [key]: value === "" ? "" : Number(value) }));
   };
@@ -148,7 +142,11 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
-    <h4>{tr("计算资源")}</h4>
+    {/* 恢复默认 sits on the heading: one row less (user, 2026-12-07). */}
+    <div className="resource-heading">
+      <h4>{tr("计算资源")}</h4>
+      {draft && data?.runtime !== "container" && <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>}
+    </div>
     {draft ? <form ref={form} className="resource-allocation" onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
@@ -170,10 +168,6 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
         <input type="checkbox" role="switch" checked={preallocate} disabled={busy}
           onChange={(e) => switchPreallocate(e.target.checked)} />
       </label>}
-      <div className="resource-actions">
-        <span className="resource-mode">{defaults ? tr("默认配置") : tr("自定义配置")}</span>
-        <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认资源")}</button>
-      </div>
       {!data.running && data.disk_change_pending && !dirty && (
         <div className="resource-actions">
           <button className="text-button" type="button" disabled={busy} onClick={apply}>

@@ -801,7 +801,6 @@ button.large {
 .settings-content .resource-input input { padding-right: 86px; font-variant-numeric: tabular-nums; font-size: 1.1429rem; height: 44px; }
 .resource-input > span { position: absolute; right: 30px; color: var(--muted); font-size: 0.8571rem; pointer-events: none; }
 .resource-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 20px; }
-.resource-mode { margin-right: auto; color: var(--muted); font-size: 0.8571rem; }
 .resource-actions .text-button { margin: 0; }
 .resource-actions button[type="submit"] { background: var(--button); color: var(--button-ink); border-color: var(--button); }
 .resource-settings .resource-minimum-note { margin: 10px 0 0; }
@@ -815,7 +814,6 @@ button.large {
 .resource-observation-note .field-help { margin: 10px 0 0; }
 @media (max-width: 600px) {
   .resource-fields { grid-template-columns: 1fr; gap: 16px; }
-  .resource-mode { flex-basis: 100%; }
 }
 .environment-versions .setting-summary-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .environment-versions .setting-summary-row strong { margin: 0; }
