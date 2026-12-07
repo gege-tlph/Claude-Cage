@@ -342,6 +342,14 @@ func resolveInfrastructureWith(ctx context.Context, host string, client *http.Cl
 			}
 		}
 	}
+	// The failed replies may all win the select even when cancellation or
+	// the deadline is already due; with no servers the loop never selects.
+	if err := parent.Err(); err != nil {
+		return netip.Addr{}, err
+	}
+	if ctx.Err() != nil {
+		return netip.Addr{}, infrastructureDNSTimeout{}
+	}
 	return netip.Addr{}, errInfrastructureDNS
 }
 
