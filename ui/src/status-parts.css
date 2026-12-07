@@ -10,6 +10,10 @@
 .status-bar button.status-network { max-width: 320px; }
 .status-network-state, .status-network-place { white-space: nowrap; }
 .status-network-place, .status-network-chevron { color: var(--muted); }
+/* The chevron turns to point down while the popup is open (12-08). */
+.status-network-chevron { flex: none; transition: transform 160ms var(--ease-out, ease-out); }
+.status-network[aria-expanded="true"] .status-network-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .status-network-chevron { transition: none; } }
 .status-bar button.status-network[aria-expanded="true"],
 .status-bar button.status-more[aria-expanded="true"],
 .status-bar button.status-restart-pending[aria-expanded="true"] { background: var(--hover); color: var(--strong); }
