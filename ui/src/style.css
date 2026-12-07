@@ -718,6 +718,7 @@ button.large {
   z-index: -1;
 }
 .sidebar-footer-actions {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
