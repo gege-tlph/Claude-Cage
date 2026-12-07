@@ -7129,5 +7129,21 @@
   "重新连接浏览器，核对刚才的操作是否已完成": "Reconnect the browser and check whether the last action completed",
   "重新连接浏览器；仍失败时导出诊断包": "Reconnect the browser; if it still fails, export a diagnostics package",
   "核对文件是否已收到": "Check whether the file arrived",
-  "重新连接浏览器，核对扩展是否已收到": "Reconnect the browser and check whether the extension arrived"
+  "重新连接浏览器，核对扩展是否已收到": "Reconnect the browser and check whether the extension arrived",
+  "打开授权终端": "Open sign-in terminal",
+  "返回授权页": "Back to authorization page",
+  "确认登录": "Confirm sign-in",
+  "确认登录失败": "Confirming sign-in failed",
+  "原因是没能读取账号状态": "the account status could not be read",
+  "在账号卡片上重新检查": "Check again on the account card",
+  "原因是读取账号状态超时": "reading the account status timed out",
+  "确认环境已启动后重新检查": "Make sure the environment is running, then check again",
+  "启动 Claude Code 失败": "Starting Claude Code failed",
+  "原因是准备终端失败": "preparing the terminal failed",
+  "同步环境组件后重试": "Sync the environment components, then try again",
+  "返回授权页失败": "Returning to the authorization page failed",
+  "原因是授权页已关闭": "the authorization page was closed",
+  "重新开始授权": "Start the authorization again",
+  "原因是授权页没能打开": "the authorization page could not be opened",
+  "重新连接浏览器后重试": "Reconnect the browser, then try again"
 }

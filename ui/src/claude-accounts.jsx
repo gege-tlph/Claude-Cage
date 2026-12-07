@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, Globe2, Layers, Pencil, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer, Trash2 } from "lucide-react";
+import { Modal, TerminalView } from "./views";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { AddAccountMenu, SchedulingMenu } from "./account-menus";
@@ -590,13 +591,14 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningBrowsers }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningBrowsers, onLoginTab, onStatus, terminalVisible }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
   const [busy, setBusy] = useState(false);
   // One toolbar menu at a time: { kind: "scheduling" | "add", anchor }.
   const [menu, setMenu] = useState(null);
+  const [openLoginTerminal, setOpenLoginTerminal] = useState("");
   const [node, setNode] = useState("");
   // null: 「需要前置」 off; "": on, nothing chosen yet.
   const [via, setVia] = useState(null);
@@ -757,9 +759,17 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     {menu?.kind === "add" && !addDisabled && <AddAccountMenu anchor={menu.anchor} onClose={closeMenu} proxySources={proxySources}
       ferryVia={ferryVia} node={node} onNode={(id) => { setNode(id); setVia(viaForExit(proxySources, id, via)); }} via={via} onVia={setVia} disabled={busy} onStart={startLogin}
       onBrowser={openAccountBrowser ? startBrowser : undefined} />}
-    {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span><button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
+    {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span>
+      <button type="button" onClick={() => setOpenLoginTerminal(enrollmentID)}>{tr("打开授权终端")}</button>
+      <button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
+    {enrollmentID && openLoginTerminal === enrollmentID && <Modal title="Claude 账号登录" wide onClose={() => setOpenLoginTerminal("")}>
+      <div className="claude-login-terminal">
+        <TerminalView key={enrollmentID} session={{id: enrollmentID, kind: "claude-login"}}
+          visible={terminalVisible} onStatus={onStatus} onLoginTab={onLoginTab} />
+      </div>
+    </Modal>}
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
-    {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
+    {!enrollmentID && loginNotice && <p className="claude-profile-note" role="status">{localizeBackendMessage(loginNotice, tr)}</p>}
     {detectionError && <p className="account-error" role="alert">{localizeBackendMessage(detectionError, tr)}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
     {!running ? <p className="claude-profile-note">{tr("环境未运行")}</p> :

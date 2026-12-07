@@ -142,6 +142,15 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 			return nil, usererror.Fail("保存浏览器主页", "原因是环境磁盘空间不足", "在环境清理里清理 APT 安装包缓存后重新检测", nil, usererror.ToolSettingsProject)
 		}
 
+		// Returning a login tab to its Code authorization request.
+		if path == "/resume-authorization" {
+			switch result.Error {
+			case "授权页面已关闭":
+				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页已关闭", "重新开始授权", nil)}
+			case "授权页面未能打开":
+				return nil, browserRejection{usererror.Fail("返回授权页", "原因是授权页没能打开", "重新连接浏览器后重试", nil)}
+			}
+		}
 		known := map[string]string{
 			"Tab no longer exists": "标签页已关闭。请重新打开网页后再操作。",
 			"Browser is starting":  "浏览器仍在启动。请等待启动完成后再操作。",

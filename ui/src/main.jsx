@@ -474,6 +474,7 @@ function App() {
       api("/browser/activate", { id: mixedBrowserId }).catch(error => setToast(error.message, "error"));
   }, [mixedBrowserId, status?.ready, browser.active]);
   const accountLogin = useRef("");
+  const loginAccount = useRef("");
   // The sign-in that runs in an account's own browser (upstream 3fef1ebc):
   // its end does not move the page to 账号管理.
   const accountBrowserLogin = useRef("");
@@ -814,6 +815,18 @@ function App() {
     const result = await action("/browser/internal-page", { mode, id });
     if (result) showBrowserResult(result);
   };
+  // The account's own browser shows its sign-in (upstream 3fef1ebc).
+  const showLoginTab = async (result) => {
+    if (result.desktop_instance_id) {
+      const catalog = await accountDesktops.refresh(true);
+      const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
+      if (entry) await accountDesktops.act(entry, "focus");
+      return;
+    }
+    showBrowserResult({
+      id: result.id, kind: "web", login: true, incognito: result.incognito !== false, title: "账号授权",
+    });
+  };
   const openSettingsPageResult = result => result.id ? showBrowserResult(result) : openBrowserPage(result.url, false);
   const openBrowser = () => {
     const tab =
@@ -872,7 +885,9 @@ function App() {
       waitJob: (job) => waitForJob(api, job),
     });
     if (!result) return null;
+    terminalListRevision.current++;
     accountLogin.current = result.id;
+    loginAccount.current = result.claude_account_id || id || "";
     accountBrowserLogin.current = browserProfile ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || id || "");
@@ -1253,9 +1268,13 @@ function App() {
           }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
-          const enrollment = t.find(item => item.background_login);
+          const logins = t.filter(item => item.background_login);
+          const enrollment = accountLogin.current
+            ? logins.find(item => item.id === accountLogin.current && (item.claude_account_id || "") === loginAccount.current)
+            : logins.length === 1 ? logins[0] : undefined;
           if (enrollment) {
             accountLogin.current = enrollment.id;
+            loginAccount.current = enrollment.claude_account_id || "";
             setEnrollmentID(enrollment.id);
             setEnrollmentAccountID(enrollment.claude_account_id || "");
           } else if (accountLogin.current) {
@@ -2424,7 +2443,8 @@ function App() {
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
-                  runningBrowsers={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running && item.browser_running).map(item => item.id))} />}
+                  runningBrowsers={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running && item.browser_running).map(item => item.id))}
+                  onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen} />}
               </div>
             </main>
           )}
@@ -2527,18 +2547,7 @@ function App() {
                         <TerminalView
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
-                          onLoginTab={async (result) => {
-                            // The account's own browser shows the sign-in (upstream 3fef1ebc).
-                            if (result.desktop_instance_id) {
-                              const catalog = await accountDesktops.refresh(true);
-                              const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
-                              if (entry) await accountDesktops.act(entry, "focus");
-                              return;
-                            }
-                            showBrowserResult({
-                              id: result.id, kind: "web", login: true, incognito: result.incognito !== false, title: "账号授权",
-                            });
-                          }}
+                          onLoginTab={showLoginTab}
                           onOpenPage={url => openBrowserPage(url, false)}
                           onControls={(control) =>
                             control

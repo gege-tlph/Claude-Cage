@@ -164,10 +164,11 @@ try {
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await saved();
   await page.getByRole("button", { name: "返回工作台", exact: true }).click();
-  // Hiding the terminal parks its output stream. Showing it reattaches to the same session.
+  // Settings is an overlay here: the terminal may stay attached, or park and
+  // reattach to the same session (upstream hides it). It never opens another.
   await readyTerminal.waitFor();
   assert.deepEqual(state.terminals.map(tab => tab.id), terminalIds);
-  assert.equal(state.terminalConnections, count + 1);
+  assert.ok(state.terminalConnections === count || state.terminalConnections === count + 1, `connections ${state.terminalConnections} from ${count}`);
   assert.equal(
     await page
       .locator(".xterm-char-measure-element")
