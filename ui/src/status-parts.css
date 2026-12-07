@@ -22,7 +22,7 @@
 .status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
 .status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
 /* Latency in the popup reads like the rows around it; a click still measures again. */
-.status-menu-value button.status-latency { display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
+.status-menu-value button.status-latency { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
 .status-menu-value button.status-latency:hover:not(:disabled) { background: none; color: var(--strong); text-decoration: underline; text-underline-offset: 3px; }
 .status-exit-lines { display: grid; }
 .status-exit-lines > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

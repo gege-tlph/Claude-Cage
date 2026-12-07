@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { ArrowUp, ArrowDown } from "lucide-react";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
+
+// Up arrow on the left, down arrow on the right, in the 24-unit grid and
+// stroke of the lucide icons around it (Activity for latency).
+function SpeedIcon() {
+  return (
+    <svg className="status-network-speed-icon" width="12" height="12" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 20V4M3 8l4-4 4 4" />
+      <path d="M17 4v16M13 16l4 4 4-4" />
+    </svg>
+  );
+}
 
 function speedLabel(value) {
   if (value == null) return "—";
@@ -61,24 +72,16 @@ export function NetworkSpeed({ enabled }) {
     };
   }, [enabled]);
 
-  // Without a rate one muted state reads better than two dashes (12-08).
-  if (!enabled || !rates) {
-    return (
-      <span className="status-network-speed" role="group" aria-label={tr("代理实时速度")}>
-        <span className="status-network-speed-empty">{tr("暂无数据")}</span>
-      </span>
-    );
-  }
+  // One drawn up/down icon, lined up with the latency icon above it, then
+  // upload and download side by side; without a rate the same icon and one
+  // muted state (12-08).
   return (
     <span className="status-network-speed" role="group" aria-label={tr("代理实时速度")}>
-      <span>
-        <ArrowUp size={12} role="img" aria-label={tr("上行速度")} tabIndex={0} />
-        <span>{speedLabel(rates.up)}</span>
-      </span>
-      <span>
-        <ArrowDown size={12} role="img" aria-label={tr("下行速度")} tabIndex={0} />
-        <span>{speedLabel(rates.down)}</span>
-      </span>
+      <SpeedIcon />
+      {enabled && rates ? <>
+        <span className="status-network-speed-up" title={tr("上行速度")} aria-label={`${tr("上行速度")} ${speedLabel(rates.up)}`}>{speedLabel(rates.up)}</span>
+        <span className="status-network-speed-down" title={tr("下行速度")} aria-label={`${tr("下行速度")} ${speedLabel(rates.down)}`}>{speedLabel(rates.down)}</span>
+      </> : <span className="status-network-speed-empty">{tr("暂无数据")}</span>}
     </span>
   );
 }

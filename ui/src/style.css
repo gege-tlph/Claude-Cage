@@ -946,25 +946,28 @@ button.large {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Icon to text 5px, as the latency button (.status-bar button), so the text
+   lines up under 延迟; 12px between upload and download. */
 .status-network-speed {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 5px;
   flex-shrink: 0;
   font-size: 0.7857rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.status-network-speed > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.status-network-speed-icon {
+  flex: none;
 }
-.status-network-speed > span > span {
-  min-width: 8ch;
-  text-align: right;
+/* Upload keeps a fixed width so download stays put as the numbers change. */
+.status-network-speed-up {
+  min-width: 9ch;
 }
-.status-network-speed > span.status-network-speed-empty {
+.status-network-speed-down {
+  margin-left: 7px;
+}
+.status-network-speed-empty {
   color: var(--muted);
 }
 .status-feedback {
@@ -3246,9 +3249,6 @@ svg {
   .status-bar {
     gap: 4px;
     padding-inline: 10px;
-  }
-  .status-network-speed {
-    gap: 6px;
   }
   .welcome {
     padding: 24px 20px;
