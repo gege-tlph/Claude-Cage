@@ -1118,6 +1118,12 @@ def prepare_account_switch(request):
         # project; history from an unrelated project is still refused.
         if row.get("cwd") and not workspace_within(row["cwd"], workspace):
             raise ValueError("历史项目与当前项目不一致")
+        # Only conversation turns call or answer tools. Claude Code 2.1.326
+        # also logs api-request-blob rows that copy a request's messages; their
+        # tool calls are answered in the turns themselves (#1591). Rows without
+        # a type are still counted, so an unanswered call is never skipped.
+        if row.get("type") not in (None, "assistant", "user"):
+            continue
         blocks = (row.get("message") or {}).get("content", [])
         if not isinstance(blocks, list):
             continue

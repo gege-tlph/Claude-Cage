@@ -78,6 +78,8 @@ class ChannelTests(unittest.TestCase):
             {"type":"user","message":{"content":"perform task"}},
             {"type":"assistant","message":{"content":[tool]}},
             {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-completed","content":"done"}]}},
+            # Claude Code 2.1.326 copies request messages into its log (#1591).
+            {"type":"api-request-blob","message":{"content":[{"type":"tool_use","id":"tool-in-request-copy","name":"Bash","input":{}}]}},
         ])
         connection,switch_id,target = [str(uuid.uuid4()) for _ in range(3)]
         request = {"cli_id":self.session,"config":str(self.home / ".claude"),"connection":connection,"workspace":self.project,"target_cli_id":target,"switch_id":switch_id}
