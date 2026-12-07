@@ -81,7 +81,7 @@ async function runScenario(name, firstWaitMs, rejectFirst = false) {
     const waitingButton = () => page.getByRole("button", { name: "正在进入…", exact: true });
     const workbench = () => page.getByRole("complementary", { name: "项目与终端" });
     await entryButton().waitFor();
-    await page.getByRole("heading", { name: "环境已就绪", exact: true }).waitFor();
+    await page.locator('.welcome[data-environment="ready"]').waitFor();
     await screenshot("ready");
 
     async function attemptEntry(waitMs, attemptNumber) {

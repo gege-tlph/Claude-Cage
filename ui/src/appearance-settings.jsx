@@ -14,6 +14,7 @@ import {
 import { api, native, nativeAvailable } from "./api";
 import { useAppearance } from "./appearance";
 import { isLinux, isMac, isWindows } from "./platform.mjs";
+import { useRecentSessionPrefs } from "./home-greeting.jsx";
 import {
   colorGroups,
   colorTokens,
@@ -658,6 +659,7 @@ export function AppearanceSettings() {
     [synced, setSynced] = useState(false),
     [themeError, setThemeError] = useState("");
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
+  const [recentPrefs, updateRecent] = useRecentSessionPrefs();
   const sync = async () => {
     setSyncing(true);
     setSyncError("");
@@ -731,6 +733,18 @@ export function AppearanceSettings() {
                 aria-label={tr("同步环境内部主题")}
                 checked={appearance.syncGuestTheme}
                 onChange={(e) => patch({ syncGuestTheme: e.target.checked })}
+              />
+            </label>
+          </SettingRow>
+          {/* Kept on this computer, as the status bar's items (12-08). */}
+          <SettingRow label={tr("首页显示最近会话")}>
+            <label className="appearance-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={tr("首页显示最近会话")}
+                checked={recentPrefs.show}
+                onChange={(e) => updateRecent((current) => ({ ...current, show: e.target.checked }))}
               />
             </label>
           </SettingRow>

@@ -54,7 +54,7 @@ try {
  assert.match(await bar.innerText(), /LoopsForge/);
  assert.equal(await bar.locator('svg.route-text-arrow').count(), 1);
  // Leaving or changing the section keeps the draft unless the user discards it.
- await page.getByRole('button',{name:'返回工作台',exact:true}).first().click();
+ await page.getByRole('button',{name: '返回',exact:true}).first().click();
  // ← stays while changes wait; the submit bar flashes instead of a dialog.
  await page.locator('.settings-submit-bar.is-attention').waitFor();
  assert.equal(await page.getByRole('dialog').count(),0,'leaving opened a dialog');

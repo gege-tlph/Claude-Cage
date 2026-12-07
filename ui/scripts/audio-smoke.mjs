@@ -65,7 +65,9 @@ try {
   await page.mouse.move(sliderBox.x + sliderBox.width / 2, sliderBox.y + sliderBox.height / 2, { steps: 10 });
   assert.equal(await slider.count(), 1, "moving from the speaker into the slider keeps it open");
   await page.mouse.move(10, 10);
-  assert.equal(await slider.count(), 0, "moving away closes the slider");
+  assert.equal(await slider.count(), 1, "moving away keeps the slider open (user 12-08)");
+  await page.mouse.click(10, 10);
+  assert.equal(await slider.count(), 0, "a click outside closes the slider");
   assert.deepEqual(await speaker.boundingBox(), closedSpeakerBox);
   assert.deepEqual(await neighbor.boundingBox(), closedNeighborBox);
   await speaker.focus();

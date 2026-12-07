@@ -446,13 +446,13 @@ export function SettingsPanel({
   const settingsHeading = titleSlot ? <>
     {createPortal(<div className="titlebar-start">
       <button id="settings-back" type="button" className="sidebar-brand titlebar-brand"
-        aria-label={tr("工作台")} title={tr("工作台")} onClick={() => close(true)}>
+        aria-label={tr("首页")} title={tr("首页")} onClick={() => close(true)}>
         <CageLogo className="brand-logo" />
         <ProductName />
       </button>
       {/* Where the workbench has its sidebar toggle: the way back, in sight. */}
       <button type="button" className="icon-button titlebar-sidebar-toggle titlebar-home"
-        aria-label={tr("返回工作台")} title={tr("返回工作台")} onClick={() => close(true)}>
+        aria-label={tr("返回")} title={tr("返回")} onClick={() => close(true)}>
         <House size={16} />
       </button>
     </div>, titleSlot)}
@@ -461,8 +461,8 @@ export function SettingsPanel({
     <button
       id="settings-back"
       className="back-to-workspace"
-      aria-label={tr("返回工作台")}
-      title={tr("返回工作台")}
+      aria-label={tr("返回")}
+      title={tr("返回")}
       onClick={() => close()}
     >
       <ChevronLeft size={20} />

@@ -18,7 +18,14 @@
 .status-bar button.status-more[aria-expanded="true"],
 .status-bar button.status-restart-pending[aria-expanded="true"] { background: var(--hover); color: var(--strong); }
 
-.popup-menu.status-network-menu, .popup-menu.status-more-menu { min-width: 260px; }
+.popup-menu.status-more-menu { min-width: 260px; }
+/* The network popup is as wide as its rows: the key column takes the
+   longest name (出口 / Time zone), not a fixed 72px, so no empty band is
+   left on the right (12-08). */
+.status-network-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
+.status-network-menu .popup-menu-group > * { grid-column: 1 / -1; }
+.status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 16px; align-items: center; }
+.status-network-menu .status-menu-key { width: auto; }
 .status-menu-row { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px; font-size: 0.9286rem; }
 .status-menu-row.status-menu-link { width: 100%; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.9286rem; text-align: start; cursor: pointer; }
 .status-menu-row.status-menu-link:hover { background: var(--hover); }
@@ -33,6 +40,7 @@
 /* The place under the address: smaller and muted (12-08). */
 .status-exit-lines > span + span { font-size: 0.7857rem; color: var(--muted); }
 .status-menu-strong { color: var(--strong); }
+.status-menu-muted { color: var(--muted); }
 .status-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
 .status-bar button.status-privacy-mask { justify-content: center; width: 24px; padding: 0; color: var(--muted); }

@@ -434,7 +434,7 @@ export async function createWorkbench({
   });
   if (beforeNavigate) await beforeNavigate(page, state);
   await page.goto(url || process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
-  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? /^(系统与存储|网络代理|安装与检查)$/ : /^(先启动 Cage 环境|Cage lite)$/ }).waitFor();
+  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await (state.initialization.required ? page.getByRole("heading", { name: /^(系统与存储|网络代理|安装与检查)$/ }) : page.locator('.welcome[data-environment="stopped"]')).waitFor();
   return { browser, context, page, state, errors };
 }
 

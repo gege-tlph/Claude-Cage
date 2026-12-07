@@ -165,7 +165,7 @@ try {
     ),
     false,
   );
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await page
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
@@ -185,7 +185,7 @@ try {
   await select("light", "high-contrast");
   await page.getByRole("button", { name: "深色", exact: true }).click();
   await saved();
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.waitForFunction(
     () =>
       getComputedStyle(document.querySelector(".xterm-scrollable-element"))

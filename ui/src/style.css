@@ -2685,21 +2685,29 @@ svg {
 /* Anchored at the top, about where centring puts the stopped home page:
    what changes while the environment starts (system picker, errors) grows
    downwards instead of re-centring the logo and title. */
+/* --home-lift: how far the block rises for the recent sessions below it
+   (main.jsx, about a third of the list; none while the list is not shown).
+   It glides up as the list appears after a start, and back when the list is
+   cleared (12-08). */
 .welcome-content {
   width: min(100%, 460px);
-  margin-top: max(0px, calc(50vh - 199px));
+  margin-top: max(0px, calc(50vh - 199px - var(--home-lift, 0px)));
+  /* Slow at both ends, so the way back after 清空 reads as a glide too. */
+  transition: margin-top 420ms cubic-bezier(0.4, 0, 0.2, 1);
   text-align: center;
   padding-bottom: 40px;
   animation: surface-enter 220ms var(--ease-out);
 }
+@media (prefers-reduced-motion: reduce) { .welcome-content { transition: none; } }
 .welcome-logo {
   display: block;
   width: 64px;
   height: 64px;
   object-fit: contain;
-  border-radius: 16px;
   margin: 0 auto 14px;
-  box-shadow: var(--shadow-sm);
+  /* No tile on the home page: the welcome gradient is not the paper colour,
+     so the mark's tile and a shadow read as a box (user 12-08). */
+  --cage-mark-tile: transparent;
 }
 .welcome h1 {
   font-size: 1.7143rem;

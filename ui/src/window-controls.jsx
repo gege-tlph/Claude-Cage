@@ -43,7 +43,7 @@ export function TitleBar({ home, onHome, collapsed, onToggleSidebar, sidebarWidt
     <div id="titlebar-slot" className="titlebar-slot" />
     {!settingsOpen && <div className={`titlebar-start${collapsed ? " collapsed" : ""}`}>
       <button type="button" className={`sidebar-brand titlebar-brand ${home ? "selected" : ""}`} onClick={onHome}
-        aria-label={tr("工作台")} aria-current={home ? "page" : undefined} title={tr("工作台")}>
+        aria-label={tr("首页")} aria-current={home ? "page" : undefined} title={tr("首页")}>
         <CageLogo className="brand-logo" />
         <ProductName />
       </button>

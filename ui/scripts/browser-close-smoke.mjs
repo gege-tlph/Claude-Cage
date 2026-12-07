@@ -23,7 +23,7 @@ const close = {
   },
 };
 const open = page.getByRole('button', { name: '打开浏览器', exact: true });
-const home = page.getByRole('heading', { name: '环境已就绪', exact: true });
+const home = page.locator('.welcome[data-environment="ready"]');
 const shot = name => page.screenshot({ path: fileURLToPath(new URL(name + '.png', output)) });
 try {
   await page.addInitScript(() => {

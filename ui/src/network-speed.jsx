@@ -22,14 +22,36 @@ function speedLabel(value) {
   return `${(value / 1024 ** 3).toFixed(1)} GiB/s`;
 }
 
-export function NetworkSpeed({ enabled }) {
-  const tr = useTranslation();
+// One sampler for the whole status bar (useSpeedSampler in StatusBar): the
+// bar item, the 「⋯」 row and the network popup all show its last rate, so
+// opening any of them shows a number at once (user 12-08). It reads every
+// second while one of them is on screen, every 5 s otherwise.
+let viewers = 0;
+const wakers = new Set();
+function useSpeedViewer() {
+  useEffect(() => {
+    viewers += 1;
+    for (const wake of wakers) wake();
+    return () => { viewers -= 1; };
+  }, []);
+}
+
+export function useSpeedSampler(enabled, key) {
   const [rates, setRates] = useState(null);
   useEffect(() => {
+    setRates(null);
     if (!enabled) return;
     const controller = new AbortController();
-    let previous = null, timer;
+    let previous = null, timer = 0, last = 0, measuring = false;
+    const schedule = () => {
+      clearTimeout(timer);
+      const wait = Math.max(0, last + (viewers ? 1000 : 5000) - performance.now());
+      timer = setTimeout(measure, wait);
+    };
     const measure = async () => {
+      if (measuring) return;
+      measuring = true;
+      last = performance.now();
       try {
         const result = await api("/proxy/connections", undefined, undefined, {}, {
           signal: controller.signal,
@@ -62,15 +84,26 @@ export function NetworkSpeed({ enabled }) {
         previous = null;
         setRates(null);
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(measure, 1000);
+        measuring = false;
+        if (!controller.signal.aborted) schedule();
       }
     };
+    // A view opening moves the next reading up to one second after the last.
+    const wake = () => { if (!measuring) schedule(); };
+    wakers.add(wake);
     measure();
     return () => {
+      wakers.delete(wake);
       controller.abort();
       clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, key]);
+  return rates;
+}
+
+export function NetworkSpeed({ enabled, rates }) {
+  const tr = useTranslation();
+  useSpeedViewer();
 
   // One drawn up/down icon, lined up with the latency icon above it, then
   // upload and download side by side; without a rate the same icon and one

@@ -271,7 +271,7 @@ try {
   // A Desktop signed in as another card's identity: a red pill, and the
   // failure on its own line.
   Object.assign(draft, { desktop_status: "identity_conflict", desktop_conflict: workID });
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
   await card.getByText("Desktop 登录身份不符", { exact: true }).waitFor();
   assert.equal(await card.locator('.claude-status-pill[data-conflict="true"]').count(), 1);

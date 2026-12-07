@@ -557,7 +557,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
       data-open={visible} inert={!visible} tabIndex={-1}>
       <div className="sidebar-top">
         <span className="plugin-sidebar-title">
-          <button className="icon-button" onClick={onBack} aria-label={tr("返回工作台侧栏")} title={tr("返回工作台侧栏（Esc）")}><ArrowLeft size={16} /></button>
+          <button className="icon-button" onClick={onBack} aria-label={tr("返回")} title={tr("返回（Esc）")}><ArrowLeft size={16} /></button>
           {tr("插件")}
         </span>
         <span className="plugin-sidebar-tools">

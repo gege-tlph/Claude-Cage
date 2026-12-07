@@ -90,7 +90,7 @@ try {
   await panel.locator(".tailscale-key").waitFor();
   await panel.getByRole("button", { name: "移除 SSH 公钥" }).click(); await panel.locator(".tailscale-key").waitFor({ state: "hidden" });
   checks.push("application proxy credential copied without rendering; SSH opt-in keyboard disclosure; failed key keeps input; saved key survives refresh and can be revoked");
-  await page.getByRole("button", { name: "工作台", exact: true }).click(); await panel.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "首页", exact: true }).click(); await panel.waitFor({ state: "hidden" });
   await open.click(); await panel.getByRole("button", { name: "断开连接", exact: true }).click();
   await page.getByRole("dialog", { name: "断开 Tailscale？", exact: true }).getByRole("button", { name: "取消", exact: true }).click(); assert.equal(tail.enabled, true);
   await panel.getByRole("button", { name: "断开连接", exact: true }).click();

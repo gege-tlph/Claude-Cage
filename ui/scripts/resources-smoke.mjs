@@ -48,7 +48,7 @@ try {
   assert.equal(await page.getByText("没有未保存的修改", { exact: true }).count(), 0);
   // ← stays while changes wait; the submit bar names them and flashes.
   await bar.getByText("内存上限 · CPU 上限", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("dialog").count(), 0, "no dialog while changes wait");
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");

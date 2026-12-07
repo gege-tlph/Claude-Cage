@@ -3,13 +3,16 @@ import { Activity } from "lucide-react";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 
-// inMenu: the popup's row already says 延迟, so idle and measuring states
-// drop the word (暂无数据 / 检测中…, as the speed row).
-export function NetworkLatency({ enabled, revision, selected, inMenu = false }) {
-  const tr = useTranslation();
+// One sampler for the whole status bar (useLatencySampler in StatusBar),
+// every 30 s while the environment is up: the bar item, the 「⋯」 row and
+// the network popup all show its last sample, so opening any of them shows a
+// number at once (user 12-08). A click on any of them measures again.
+export function useLatencySampler({ enabled, revision, selected, key }) {
   const [sample, setSample] = useState(null),
     [retry, setRetry] = useState(0);
   useEffect(() => {
+    // Another node, revision or environment: the old sample does not apply.
+    setSample(null);
     if (!enabled) return;
     let cancelled = false,
       timer;
@@ -59,7 +62,21 @@ export function NetworkLatency({ enabled, revision, selected, inMenu = false }) 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, revision, selected, retry]);
+  }, [enabled, revision, selected, key, retry]);
+  const remeasure = () => {
+    setSample(null);
+    setRetry((value) => value + 1);
+  };
+  return { sample, remeasure };
+}
+
+// inMenu: the popup's row already says 延迟, so idle and measuring states
+// drop the word (暂无数据 / 检测中…, as the speed row).
+export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false }) {
+  const tr = useTranslation();
+  // In the popup, 检测中… and 暂无数据 are states, not values: muted, as the
+  // speed row's 暂无数据 (12-08).
+  const text = enabled ? (inMenu && sample?.label === "延迟 —" ? "暂无数据" : sample?.label) || (inMenu ? "检测中…" : "测延迟…") : (inMenu ? "暂无数据" : "延迟 —");
   return (
     <button
       className="status-latency"
@@ -70,13 +87,10 @@ export function NetworkLatency({ enabled, revision, selected, inMenu = false }) 
           : tr("环境启动并连接代理后检测网络延迟")
       }
       disabled={!enabled}
-      onClick={() => {
-        setSample(null);
-        setRetry((value) => value + 1);
-      }}
+      onClick={onRemeasure}
     >
       <Activity size={12} />
-      <span>{tr(enabled ? (inMenu && sample?.label === "延迟 —" ? "暂无数据" : sample?.label) || (inMenu ? "检测中…" : "测延迟…") : (inMenu ? "暂无数据" : "延迟 —"))}</span>
+      <span className={inMenu && (text === "检测中…" || text === "暂无数据") ? "status-menu-muted" : undefined}>{tr(text)}</span>
     </button>
   );
 }

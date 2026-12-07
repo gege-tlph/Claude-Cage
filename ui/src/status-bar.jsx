@@ -38,7 +38,7 @@ export function useStatusItems() {
 // not fit; the privacy mask leaves it (it hides addresses only). The popup
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton).
-export function NetworkChip({ label, healthy, place, exitLines, timezone, speedEnabled, latencyEnabled, latencyKey, proxy, onSafety, onNetworkSettings, onRegionSettings }) {
+export function NetworkChip({ label, healthy, place, exitLines, timezone, timezoneAuto, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -50,7 +50,7 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, speedE
       {place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
-    {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="start" onClose={() => setAnchor(null)}>
+    {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
       <MenuGroup label={tr("网络")}>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
@@ -60,15 +60,15 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, speedE
         </div>
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
           <span className="status-menu-key">{tr("时区")}</span>
-          <span className="status-menu-value">{timezone}</span>
+          <span className="status-menu-value">{timezone}{timezoneAuto && <span className="status-menu-muted"> {tr("· 自动")}</span>}</span>
         </button>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("延迟")}</span>
-          <span className="status-menu-value"><NetworkLatency key={latencyKey} enabled={latencyEnabled} revision={proxy?.revision} selected={proxy?.selected} inMenu /></span>
+          <span className="status-menu-value"><NetworkLatency enabled={latencyEnabled} sample={latencySample.sample} onRemeasure={latencySample.remeasure} inMenu /></span>
         </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
-          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} /></span>
+          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} rates={rates} /></span>
         </div>
       </MenuGroup>
       <div className="status-menu-sep" />

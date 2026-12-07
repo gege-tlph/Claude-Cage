@@ -37,18 +37,23 @@ export function useCLISessions(enabled, visible) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
+  // A list has come back since the environment was last read: an empty one
+  // then means no sessions, not "not read yet" (the home page, 12-08).
+  const [loaded, setLoaded] = useState(false);
   const refresh = () => { setLoading(true); setRevision(value => value + 1); };
   useEffect(() => {
     window.addEventListener("cage-cli-sessions-changed", refresh);
     return () => window.removeEventListener("cage-cli-sessions-changed", refresh);
   }, []);
   useEffect(() => {
+    if (!enabled) setLoaded(false);
     if (!enabled || !visible) { setLoading(false); return; }
     return startSessionPolling(signal => desktopSessionRequest("/sessions", { signal }), {
       onLoading: setLoading,
       onResult: result => {
         setSessions(previous => reconcileSessionSnapshot(previous, result.sessions || [], Boolean(result.notice)));
         setError(result.notice || "");
+        setLoaded(true);
       },
       onError: error => setError(error.message),
     });
@@ -57,7 +62,7 @@ export function useCLISessions(enabled, visible) {
     setSessions(previous => previous.map(session => session.id === view.id ? { ...session, paused: view.paused } : session));
     refresh();
   };
-  return { sessions, error, loading, refresh, continued };
+  return { sessions, error, loading, loaded, refresh, continued };
 }
 
 export function ArchivedSessions({ request = desktopSessionRequest, ready, onRestored }) {

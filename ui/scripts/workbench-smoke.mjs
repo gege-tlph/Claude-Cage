@@ -21,8 +21,7 @@ try {
   await page
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
-  await page
-    .getByRole("heading", { name: "环境已就绪", exact: true })
+  await page.locator('.welcome[data-environment="ready"]')
     .waitFor();
   await page
     .getByRole("button", { name: "添加项目", exact: true })
@@ -61,8 +60,7 @@ try {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.equal(state.settings.workspace, state.chosenFolder);
   await page.reload();
-  await page
-    .getByRole("heading", { name: "环境已就绪", exact: true })
+  await page.locator('.welcome[data-environment="ready"]')
     .waitFor();
   await page
     .getByRole("region", { name: "项目 design-lab", exact: true })
@@ -85,8 +83,7 @@ try {
   assert.equal(await page.getByText("环境标签", { exact: true }).count(), 0);
   assert.equal(await page.getByText("最近项目", { exact: true }).count(), 0);
   checks.push("真实目录列表刷新读回、不使用本地历史、项目打开失败保留路径");
-  await page
-    .getByRole("heading", { name: "环境已就绪", exact: true })
+  await page.locator('.welcome[data-environment="ready"]')
     .waitFor();
   await page
     .getByRole("button", { name: "在 design-lab 新建终端", exact: true })
@@ -102,7 +99,7 @@ try {
   const actions = page.getByRole("group", { name: "终端 1 的操作", exact: true });
   await terminalTab.hover();
   await actions.waitFor();
-  await page.getByRole("button", { name: "工作台", exact: true }).hover();
+  await page.getByRole("button", { name: "首页", exact: true }).hover();
   await actions.waitFor({ state: "hidden" });
   await terminalTab.focus();
   // WebKit's default keyboard mode skips buttons when tabbing. The tab's
@@ -210,7 +207,7 @@ try {
   await shot("settings");
   await page.getByRole("radio", { name: /^原生 Linux/ }).check();
   await page
-    .getByRole("button", { name: "返回工作台", exact: true })
+    .getByRole("button", { name: "返回", exact: true })
     .first()
     .click();
   // Leaving with unapplied changes stays; the submit bar flashes.
@@ -229,7 +226,7 @@ try {
   state.failSave = false;
   await page.locator(".settings-submit-bar").getByRole("button", { name: /^(保存|应用)$/ }).click();
   await page.locator(".settings-submit.open").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "返回工作台", exact: true }).first().click();
+  await page.getByRole("button", { name: "返回", exact: true }).first().click();
   await page
     .getByRole("region", { name: "设置", exact: true })
     .waitFor({ state: "hidden" });
@@ -346,7 +343,7 @@ try {
   await deleteTab.waitFor({ state: "detached" });
   assert.equal(state.terminals.length, 2);
   checks.push("终端行悬停展开、键盘置顶、重命名、取消和确认关闭指定普通终端");
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await shot("main-minimum");
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await page.reload();
