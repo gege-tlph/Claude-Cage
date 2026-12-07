@@ -490,6 +490,16 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 				next.TerminalID = terminal.id
 			}
 		}
+		// /clear starts another CLI session in the same terminal. The new
+		// record keeps the handoff choice the terminal's session had (#1592).
+		if newRecord && terminal != nil {
+			terminal.mu.Lock()
+			previous := byID[terminal.sharedID]
+			terminal.mu.Unlock()
+			if previous != nil && previous.ID != next.ID {
+				next.SwitchPolicy = previous.SwitchPolicy
+			}
+		}
 		next.UpdatedAt = time.UnixMilli(int64(item.UpdatedAt * 1000)).UTC()
 		if newRecord || !reflect.DeepEqual(record, &next) {
 			if err := writePrivate(mobileRecordPath(s.profile, next.ID), &next); err != nil {

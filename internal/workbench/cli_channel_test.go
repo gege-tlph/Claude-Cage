@@ -369,6 +369,7 @@ func TestClearedCLISessionReleasesTerminalFromOldHistory(t *testing.T) {
 	}
 	record.Connection, record.GuestWorkspace, record.Resume = connection, guestPath(project), true
 	record.CustomTitle, record.Pinned, record.MetadataSet = "旧会话命名", true, true
+	record.SwitchPolicy = "allow" // kept by the session /clear starts (#1592)
 	if err := writePrivate(mobileRecordPath(s.profile, oldID), record); err != nil {
 		t.Fatal(err)
 	}
@@ -438,6 +439,9 @@ else:
 		current, err := s.mobileCLI.record(s.profile, newID)
 		if err != nil || current.CLIID != newCLI || current.TerminalID != terminalID {
 			t.Fatalf("new history does not own the PTY: %+v %v", current, err)
+		}
+		if current.SwitchPolicy != "allow" {
+			t.Fatalf("new history lost the terminal's handoff choice: %q", current.SwitchPolicy)
 		}
 		old, err := s.mobileCLI.record(s.profile, oldID)
 		if err != nil || old.CLIID != oldCLI || old.TerminalID != "" || old.Archived {

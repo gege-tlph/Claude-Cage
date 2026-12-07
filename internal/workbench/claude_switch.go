@@ -413,6 +413,15 @@ func (s *Server) monitorClaudeAccount(terminal *terminalSession, id string) {
 				return
 			case <-ticker.C:
 			}
+			// /clear moves the terminal on to another CLI session; follow it
+			// so the handoff watches the session that is running (#1592).
+			terminal.mu.Lock()
+			current := terminal.sharedID
+			terminal.mu.Unlock()
+			if current != "" && current != id {
+				id = current
+				lastUsageCheck, observation = time.Time{}, codeLoginObservation{}
+			}
 			epoch, ok := s.account.access()
 			if !ok {
 				continue
@@ -436,13 +445,21 @@ func (s *Server) maybeSwitchClaudeAccount(ctx context.Context, id string, lastUs
 	if err == nil && observation != nil && s.observeCodeLogin(ctx, view, observation) {
 		return
 	}
-	if err != nil || view.Paused || view.AccountFailure != "rate_limit" || view.SwitchPolicy != "allow" || view.AccountSwitch != nil && view.AccountSwitch.Phase != "completed" {
+	if err != nil || view.Paused || view.AccountFailure != "rate_limit" || view.AccountSwitch != nil && view.AccountSwitch.Phase != "completed" {
 		return
 	}
 	s.claudeAccounts.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	s.claudeAccounts.mu.Unlock()
 	if err != nil {
+		return
+	}
+	// A record without its own choice follows the global one (#1592).
+	policy := view.SwitchPolicy
+	if policy == "" {
+		policy = list.Scheduling.SwitchPolicy
+	}
+	if policy != "allow" {
 		return
 	}
 	s.mobileCLI.mu.Lock()
