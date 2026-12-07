@@ -964,6 +964,9 @@ button.large {
   min-width: 8ch;
   text-align: right;
 }
+.status-network-speed > span.status-network-speed-empty {
+  color: var(--muted);
+}
 .status-feedback {
   max-width: 48vw;
   overflow: hidden;

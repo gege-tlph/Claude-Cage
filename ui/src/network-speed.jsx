@@ -61,15 +61,23 @@ export function NetworkSpeed({ enabled }) {
     };
   }, [enabled]);
 
+  // Without a rate one muted state reads better than two dashes (12-08).
+  if (!enabled || !rates) {
+    return (
+      <span className="status-network-speed" role="group" aria-label={tr("代理实时速度")}>
+        <span className="status-network-speed-empty">{tr("暂无数据")}</span>
+      </span>
+    );
+  }
   return (
     <span className="status-network-speed" role="group" aria-label={tr("代理实时速度")}>
       <span>
         <ArrowUp size={12} role="img" aria-label={tr("上行速度")} tabIndex={0} />
-        <span>{speedLabel(enabled ? rates?.up : null)}</span>
+        <span>{speedLabel(rates.up)}</span>
       </span>
       <span>
         <ArrowDown size={12} role="img" aria-label={tr("下行速度")} tabIndex={0} />
-        <span>{speedLabel(enabled ? rates?.down : null)}</span>
+        <span>{speedLabel(rates.down)}</span>
       </span>
     </span>
   );
