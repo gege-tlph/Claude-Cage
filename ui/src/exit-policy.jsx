@@ -3,6 +3,7 @@ import React from "react";
 import { Globe2, LoaderCircle } from "lucide-react";
 import { canonicalExitPolicy } from "./safety-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
+import { usePrivacyMask } from "./privacy-mask.mjs";
 
 const countries =
   "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR HK MO TW IN BR".split(" ");
@@ -33,6 +34,8 @@ export function ExitPolicyFields({
   probing,
 }) {
   const tr = useTranslation();
+  // The mask hides the measured address, not the place (12-08).
+  const masked = usePrivacyMask();
   const policy = { ...canonicalExitPolicy(), ...value };
   const update = (key, next) => onChange({ ...policy, [key]: next });
   const bind = () =>
@@ -166,7 +169,7 @@ export function ExitPolicyFields({
           <strong>
             {observation.country} · {observation.region} · {observation.city}
           </strong>
-          <code>{observation.ip}</code>
+          {masked ? <small>{tr("IP 已隐藏")}</small> : <code>{observation.ip}</code>}
           <small>
             {observation.country_code} ·{" "}
             {new Date(observation.checked_at).toLocaleTimeString(activeInterfaceLanguage())}

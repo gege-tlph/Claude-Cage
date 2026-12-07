@@ -3,7 +3,9 @@ import { Activity } from "lucide-react";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 
-export function NetworkLatency({ enabled, revision, selected }) {
+// inMenu: the popup's row already says 延迟, so idle and measuring states
+// drop the word (暂无数据 / 检测中…, as the speed row).
+export function NetworkLatency({ enabled, revision, selected, inMenu = false }) {
   const tr = useTranslation();
   const [sample, setSample] = useState(null),
     [retry, setRetry] = useState(0);
@@ -74,7 +76,7 @@ export function NetworkLatency({ enabled, revision, selected }) {
       }}
     >
       <Activity size={12} />
-      <span>{tr(enabled ? sample?.label || "测延迟…" : "延迟 —")}</span>
+      <span>{tr(enabled ? (inMenu && sample?.label === "延迟 —" ? "暂无数据" : sample?.label) || (inMenu ? "检测中…" : "测延迟…") : (inMenu ? "暂无数据" : "延迟 —"))}</span>
     </button>
   );
 }

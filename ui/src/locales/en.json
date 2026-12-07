@@ -7148,5 +7148,6 @@
   "删除 Desktop 实例失败": "Deleting the Desktop instance failed",
   "原因是 Desktop 会话仍在运行": "the Desktop session is still running",
   "重启环境后重试": "Restart the environment, then try again",
-  "暂无数据": "No data"
+  "暂无数据": "No data",
+  "检测中…": "Measuring…"
 }

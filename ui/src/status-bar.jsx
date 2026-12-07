@@ -15,9 +15,9 @@ import { NetworkLatency } from "./network-latency";
 import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
-// Items the bar shows; 网速 is off unless chosen. The exit's place is not
-// among them: the privacy mask hides it, and it folds last when space runs
-// out (user, 2026-12-07).
+// Items the bar can show. The exit's place is not among them: it sits in the
+// network item, folds last when space runs out (user, 2026-12-07) and is
+// never masked (the mask hides addresses only, 12-08).
 // Latency and speed live in the network popup; a switch pins either to the bar.
 export const STATUS_ITEM_DEFAULTS = { latency: false, speed: false, clock: true, audio: true };
 const ITEM_NAMES = { latency: "延迟", speed: "网速", clock: "环境时间", audio: "声音" };
@@ -64,7 +64,7 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, speedE
         </button>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("延迟")}</span>
-          <span className="status-menu-value"><NetworkLatency key={latencyKey} enabled={latencyEnabled} revision={proxy?.revision} selected={proxy?.selected} /></span>
+          <span className="status-menu-value"><NetworkLatency key={latencyKey} enabled={latencyEnabled} revision={proxy?.revision} selected={proxy?.selected} inMenu /></span>
         </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
