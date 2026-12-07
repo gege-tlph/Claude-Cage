@@ -26,6 +26,8 @@
 .status-menu-value button.status-latency:hover:not(:disabled) { background: none; color: var(--strong); text-decoration: underline; text-underline-offset: 3px; }
 .status-exit-lines { display: grid; }
 .status-exit-lines > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The place under the address: smaller and muted (12-08). */
+.status-exit-lines > span + span { font-size: 0.7857rem; color: var(--muted); }
 .status-menu-strong { color: var(--strong); }
 .status-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
