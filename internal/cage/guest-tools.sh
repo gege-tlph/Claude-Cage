@@ -7,12 +7,22 @@ cage_tool_version() {
   awk '$1 ~ /^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/ && !found { print $1; found=1 }'
 }
 
+# Bytes a partial download holds: the file and any saved parallel ranges.
+cage_partial_bytes() {
+  { if [ -f "$1" ]; then wc -c < "$1"; fi
+    if [ -d "$1.ranges" ]; then find "$1.ranges" -type f -printf '%s\n'; fi
+  } | awk '{ n += $1 } END { print n + 0 }'
+}
+
 # The caller holds the checksum directory lock. Partial files survive a failed
 # attempt; only a complete checksum-verified artifact is eligible for install.
 cage_download_tool() (
   set -euo pipefail
   local upstream="$1" checksum="$2" artifact="$3" hash="${4:-sha256sum}" mirror="${5:-}"
-  local attempts="${6:-4}" attempt status http url part host
+  local attempts="${6:-4}" attempt status http url part host before
+  # source: the next attempt's server. The mirror gets one try, and only after
+  # the official source failed without progress or failed its one resume.
+  local source=official mirror_tried="" official_resumed=""
   if [ -f "$artifact" ]; then
     if printf '%s  %s\n' "$checksum" "$artifact" | "$hash" --check --status; then return 0; fi
     rm -f "$artifact"
@@ -22,10 +32,13 @@ cage_download_tool() (
     part="$artifact.part"
     # Keep each source's partial separate so a failed mirror can return to the
     # official source's saved offset, even when it stopped after receiving data.
-    if [ "$attempt" = 2 ] && [ -n "$mirror" ]; then
+    if [ "$source" = mirror ]; then
       url="$mirror"
       part="$artifact.mirror.part"
+      mirror_tried=1
+      source=official
     fi
+    before="$(cage_partial_bytes "$part")"
     host="${url#https://}"
     printf 'Downloading %s from %s (attempt %s/%s; resume from %s bytes).\n' "${artifact##*/}" "${host%%/*}" "$attempt" "$attempts" "$(if [ -f "$part" ]; then wc -c < "$part"; else echo 0; fi)"
     if http="$(cage_curl_download "$part" --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location \
@@ -60,8 +73,19 @@ cage_download_tool() (
       fi
       continue
     fi
-    if [ "$attempt" = 1 ] && [ -n "$mirror" ]; then
+    if [ -n "$mirror" ] && [ -z "$mirror_tried" ]; then
+      # An official download that broke off after receiving data resumes
+      # there once: switching would fetch the whole file again from zero.
+      case "$status" in
+        18|28|52|55|56|92)
+          if [ -z "$official_resumed" ] && [ "$(cage_partial_bytes "$part")" -gt "$before" ]; then
+            official_resumed=1
+            echo 'Official download interrupted; resuming from the saved offset.' >&2
+            continue
+          fi ;;
+      esac
       echo 'Official download unavailable; trying the fallback mirror.' >&2
+      source=mirror
       continue
     fi
     case "$status" in

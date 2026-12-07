@@ -362,7 +362,7 @@ func TestToolDownloadRecoversFromSustainedLowSpeed(t *testing.T) {
 
 func TestToolMirrorFallbackPreservesOfficialProgress(t *testing.T) {
 	skipGuestScriptOnWindows(t)
-	for _, mode := range []string{"complete", "corrupt", "missing", "interrupted"} {
+	for _, mode := range []string{"resumed", "complete", "corrupt", "missing", "interrupted"} {
 		t.Run(mode, func(t *testing.T) {
 			const data = "verified package contents"
 			var official, mirror atomic.Int32
@@ -398,7 +398,9 @@ func TestToolMirrorFallbackPreservesOfficialProgress(t *testing.T) {
 				if r.Header.Get("Range") != "bytes=5-" {
 					t.Errorf("official progress lost: Range=%q", r.Header.Get("Range"))
 				}
-				if mirror.Load() == 0 {
+				// resumed: the official source serves the rest on its one resume.
+				// Otherwise the resume fails without progress and the mirror runs.
+				if mirror.Load() == 0 && mode != "resumed" {
 					w.WriteHeader(503)
 					return
 				}
@@ -414,12 +416,17 @@ func TestToolMirrorFallbackPreservesOfficialProgress(t *testing.T) {
 			if out, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("fallback failed: %v %s", err, out)
 			}
-			wantOfficial := int32(2)
-			if mode == "complete" {
-				wantOfficial = 1
+			// Break off with data, resume once, then the mirror, then back to the
+			// official offset when the mirror did not deliver.
+			wantOfficial, wantMirror := int32(3), int32(1)
+			switch mode {
+			case "resumed":
+				wantOfficial, wantMirror = 2, 0
+			case "complete":
+				wantOfficial = 2
 			}
 			got, err := os.ReadFile(filepath.Join(dir, "package"))
-			if err != nil || string(got) != data || mirror.Load() != 1 || official.Load() != wantOfficial {
+			if err != nil || string(got) != data || mirror.Load() != wantMirror || official.Load() != wantOfficial {
 				t.Fatalf("package=%q err=%v official=%d mirror=%d", got, err, official.Load(), mirror.Load())
 			}
 			for _, suffix := range []string{".part", ".mirror.part", ".part.ranges", ".mirror.part.ranges"} {
