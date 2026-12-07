@@ -105,7 +105,7 @@ import { TOOL_CANCELED, desktopFlow, enableClientHelloSplit, enableInstallTLS12,
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
-import { HostModeButton, MoreMenu, NetworkChip, RestartButton, useFold, useStatusItems } from "./status-bar";
+import { HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -3021,11 +3021,11 @@ function StatusBar(p) {
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
-      place={items.location ? place : ""} exitText={statusExitText(p.status, p.privacyMask, tr)}
-      privacyMask={p.privacyMask} onPrivacyMask={setPrivacyMasked}
+      place={place} exitText={statusExitText(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone + (p.settings.auto_timezone ? " " + tr("· 自动") : "")}
       speedEnabled={live && p.windowVisible} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
+    <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{speed}</span>}
     {/* Messages grow toward the start from here. */}

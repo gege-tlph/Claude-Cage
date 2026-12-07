@@ -22,10 +22,9 @@
 .status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
 .status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
 .status-menu-strong { color: var(--strong); }
-.status-menu-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
-.status-menu-icon:hover { background: var(--hover); color: var(--strong); }
 .status-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
+.status-bar button.status-privacy-mask { justify-content: center; width: 24px; padding: 0; color: var(--muted); }
 .status-host-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-orange); }
 
 .status-bar button.status-more { position: relative; justify-content: center; width: 28px; padding: 0; color: var(--muted); }

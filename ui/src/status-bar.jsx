@@ -14,9 +14,11 @@ import { NetworkSpeed } from "./network-speed";
 import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
-// Items the bar shows; 网速 is off unless chosen.
-export const STATUS_ITEM_DEFAULTS = { location: true, latency: true, speed: false, clock: true, audio: true };
-const ITEM_NAMES = { location: "出口位置", latency: "延迟", speed: "网速", clock: "环境时间", audio: "声音" };
+// Items the bar shows; 网速 is off unless chosen. The exit's place is not
+// among them: the privacy mask hides it, and it folds last when space runs
+// out (user, 2026-12-07).
+export const STATUS_ITEM_DEFAULTS = { latency: true, speed: false, clock: true, audio: true };
+const ITEM_NAMES = { latency: "延迟", speed: "网速", clock: "环境时间", audio: "声音" };
 
 export function useStatusItems() {
   const [items, setItems] = useState(() => {
@@ -31,9 +33,9 @@ export function useStatusItems() {
 }
 
 // NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops while the
-// privacy mask is on, when the bar hides it, or when it does not fit; the
-// popup holds the exit, the mask, the time zone and the speed.
-export function NetworkChip({ label, healthy, place, exitText, privacyMask, onPrivacyMask, timezone, speedEnabled, onSafety, onNetworkSettings, onRegionSettings }) {
+// privacy mask is on or when it does not fit; the popup holds the exit, the
+// time zone and the speed. The mask itself stays in the bar (PrivacyMaskButton).
+export function NetworkChip({ label, healthy, place, exitText, timezone, speedEnabled, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -50,8 +52,6 @@ export function NetworkChip({ label, healthy, place, exitText, privacyMask, onPr
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
           <span className="status-menu-value">{exitText}</span>
-          <button className="status-menu-icon" aria-pressed={privacyMask} aria-label={tr("隐私打码")} title={tr("隐私打码")}
-            onClick={() => onPrivacyMask(!privacyMask)}>{privacyMask ? <EyeOff size={13} /> : <Eye size={13} />}</button>
         </div>
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
           <span className="status-menu-key">{tr("时区")}</span>
@@ -71,6 +71,13 @@ export function NetworkChip({ label, healthy, place, exitText, privacyMask, onPr
       </button>
     </PopupMenu>}
   </>;
+}
+
+// PrivacyMaskButton: the privacy mask (#804, #836), always in the bar.
+export function PrivacyMaskButton({ on, onChange }) {
+  const tr = useTranslation();
+  return <button className="status-privacy-mask" aria-pressed={on} aria-label={tr("隐私打码")} title={tr("隐私打码")}
+    onClick={() => onChange(!on)}>{on ? <EyeOff size={12} /> : <Eye size={12} />}</button>;
 }
 
 // HostModeButton: 「主机模式」, with a dot while always allowed; the full
