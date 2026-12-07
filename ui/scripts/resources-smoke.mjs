@@ -16,6 +16,15 @@ await page.route("**/api/environment/resources", async (route) => {
   }
   return route.fulfill({ json: { ...allocation, ...(windowsRuntime ? { runtime: "hyperv", min_memory_gib: 4, min_cpus: 2 } : {}), running: false, recommended_memory_bytes: 12 * 2 ** 30, recommended_cpus: 5, max_memory_gib: 12, max_cpus: 5, disk_gib: allocation.disk_gib ?? 24, min_disk_gib: 16, max_disk_gib: 256 } });
 });
+// The page's one submit bar commits resources (2026-12-07); the environment
+// is stopped here, so its button is 保存.
+const bar = page.locator(".settings-submit-bar");
+const saveButton = bar.getByRole("button", { name: "保存", exact: true });
+const barOpen = () => page.locator(".settings-submit.open").count();
+async function saved(count) {
+  for (let i = 0; i < 50 && saves.length < count; i++) await page.waitForTimeout(100);
+  assert.equal(saves.length, count, "the submit bar saved the resources");
+}
 async function open() {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
@@ -23,27 +32,29 @@ async function open() {
 }
 try {
   await open();
-  assert.equal(await page.getByRole("button", { name: "保存资源配置", exact: true }).isDisabled(), true);
+  assert.equal(await barOpen(), 0, "nothing to apply yet");
   assert.equal(await page.getByRole("button", { name: "恢复默认资源", exact: true }).isDisabled(), true);
   if (windowsRuntime) {
     assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).getAttribute("min"), "4");
     assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).getAttribute("min"), "2");
     await page.getByLabel("内存上限（GiB）", { exact: true }).fill("3");
-    await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
+    await saveButton.click();
+    await page.waitForTimeout(300);
     assert.equal(saves.length, 0);
 
   }
   await page.getByLabel("内存上限（GiB）", { exact: true }).fill("4");
   await page.getByLabel("CPU 逻辑核心数", { exact: true }).fill("2");
   assert.equal(await page.getByText("没有未保存的修改", { exact: true }).count(), 0);
+  // ← stays while changes wait; the submit bar names them and flashes.
+  await bar.getByText("内存上限 · CPU 上限", { exact: true }).waitFor();
   await page.getByRole("button", { name: "返回工作台", exact: true }).click();
-  const discard = page.getByRole("dialog", { name: "放弃尚未保存的修改？", exact: true });
-  await discard.waitFor();
-  await discard.getByRole("button", { name: "取消", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByRole("dialog").count(), 0, "no dialog while changes wait");
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");
   await page.screenshot({ path: "/tmp/cage-resource-settings.png", fullPage: true });
-  await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
-  await page.locator(".resource-save-note").getByText("已保存", { exact: true }).waitFor();
+  await saveButton.click();
+  await saved(1);
   assert.deepEqual(allocation, { automatic: false, memory_gib: 4, cpus: 2, disk_gib: 24 });
   assert.equal(await page.getByRole("switch", { name: "启动时分配全部内存" }).count(), 0, "offered only where it applies");
   await page.reload();
@@ -52,11 +63,12 @@ try {
   assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).inputValue(), "2");
   const count = saves.length;
   await page.getByLabel("内存上限（GiB）", { exact: true }).fill("13");
-  await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
+  await saveButton.click();
+  await page.waitForTimeout(300);
   assert.equal(saves.length, count);
   await page.getByLabel("内存上限（GiB）", { exact: true }).fill("6");
   rejectSave = true;
-  await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
+  await saveButton.click();
   await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).waitFor();
   await page.waitForResponse(response => response.url().endsWith("/api/environment/resources") && response.request().method() === "GET" && response.ok());
 
@@ -67,8 +79,8 @@ try {
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "12");
   assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).inputValue(), "5");
   assert.equal(allocation.automatic, false, "reset stays a draft until saved");
-  await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
-  await page.locator(".resource-save-note").getByText("已保存", { exact: true }).waitFor();
+  await saveButton.click();
+  await saved(count + 1);
   assert.equal(allocation.automatic, true);
   await page.reload();
   await open();

@@ -67,8 +67,8 @@ export function StatusBarHost({ overlay = false, children }) {
 }
 
 function LogIcon() {
-  return <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-    <rect x="2.5" y="2" width="11" height="12" rx="2" /><path d="M5 5.5h6M5 8h6M5 10.5h3.5" />
+  return <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <rect x="2" y="1.25" width="12" height="13.5" rx="2" /><path d="M5 5h6M5 8h6M5 11h3.5" />
   </svg>;
 }
 

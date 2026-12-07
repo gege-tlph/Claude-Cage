@@ -804,7 +804,6 @@ button.large {
 .resource-mode { margin-right: auto; color: var(--muted); font-size: 0.8571rem; }
 .resource-actions .text-button { margin: 0; }
 .resource-actions button[type="submit"] { background: var(--button); color: var(--button-ink); border-color: var(--button); }
-.resource-settings .resource-save-note { margin: 10px 0 0; }
 .resource-settings .resource-minimum-note { margin: 10px 0 0; }
 .resource-runtime { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
 .resource-runtime-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
@@ -2656,9 +2655,6 @@ svg {
   width: 1px;
   background: var(--line);
 }
-.status-bar > .status-exit-toggle {
-  padding-inline: 4px;
-}
 .status-bar > button:last-child:hover:not(:disabled) {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -3215,10 +3211,6 @@ svg {
   .content-breadcrumb > button {
     max-width: 180px;
   }
-  .status-bar > .status-divider,
-  .status-bar > .status-timezone {
-    display: none;
-  }
   .status-bar {
     gap: 8px;
     padding-inline: 12px;
@@ -3246,7 +3238,6 @@ svg {
   .content-breadcrumb > button {
     max-width: 145px;
   }
-  .status-bar > .status-exit,
   .status-feedback,
   .status-feedback:has(.safety-checklist-link) {
     display: none;
@@ -3834,7 +3825,6 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .sidebar-project-folders span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-project-folders small { font-size: 10px; }
 /* A saved setting the running environment applies at its next start. */
-.restart-tag { display: inline-block; margin-inline-start: 8px; padding: 0 6px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.6; color: var(--accent); background: var(--accent-soft); vertical-align: middle; white-space: nowrap; }
 .status-bar .status-restart-pending { color: var(--accent); }
 .status-bar .status-host-mode { color: var(--accent); }
 

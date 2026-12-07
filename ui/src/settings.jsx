@@ -35,11 +35,11 @@ import { SafetyMessage } from "./safety-message";
 import { FailureCard } from "./failure-card";
 import { DNSField, DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { failureOf } from "./failure-text.mjs";
-import { reapplyNode, recheckNetwork, restoreFerry, settleJob } from "./failure-flows.mjs";
+import { reapplyNode, recheckNetwork, restoreFerry, settleJob, waitForJob } from "./failure-flows.mjs";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
-import { followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
+import { RESTART_TIME_SETTINGS, followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
@@ -75,6 +75,12 @@ const sectionGroups = [
     ["about", "关于", Info],
   ],
 ];
+const RESTART_CONFIRM = {
+  title: "应用设置并重启环境？",
+  body: "请先保存编辑器中的文件。当前终端会话会结束，浏览器的页面和登录状态将保留。",
+  confirm: "保存并重启",
+};
+
 export function SettingsPanel({
   current,
   status,
@@ -99,7 +105,6 @@ export function SettingsPanel({
   const [localKeyboard, setLocalKeyboard] = useState(() => clientKeyboard(current.keyboard));
   const [accountDirty, setAccountDirty] = useState(false);
   const [proxyDirty, setProxyDirty] = useState(false);
-  const [resourceDirty, setResourceDirty] = useState(false);
   const [draft, setDraft] = useState({ ...current }),
     [section, setSection] = useState(initialSection),
     [probe, setProbe] = useState(null),
@@ -120,6 +125,8 @@ export function SettingsPanel({
   }, [current]);
   // A node or chain chosen on 网络与代理 and not yet applied (ProxySettings).
   const [proxyPending, setProxyPending] = useState(null);
+  // Compute resources changed on 环境与恢复 and not yet saved (ResourceSettings).
+  const [resourcePending, setResourcePending] = useState(null);
   const savePhase = usePhase();
   // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
   const dnsSection = useRef(null), advancedSection = useRef(null);
@@ -178,12 +185,12 @@ export function SettingsPanel({
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
     // leaves after 撤销修改 or the apply (user, 2026-11-28: no dialog).
-    if (changed || proxyPending) {
+    if (changed || proxyPending || resourcePending) {
       setAttention((n) => n + 1);
       return;
     }
     if (
-      (!accountDirty && !proxyDirty && !resourceDirty) ||
+      (!accountDirty && !proxyDirty) ||
       (await onConfirm({
         title: "放弃尚未保存的修改？",
         body: "当前环境不会改变。关闭后会丢弃这次表单修改。",
@@ -266,7 +273,7 @@ export function SettingsPanel({
     throw new Error(name);
   };
   const exitProbe = useAction(check), zoneProbe = useAction(check), languageProbe = useAction(check);
-  const save = async ({ saveStaticDraft = false } = {}) => {
+  const save = async ({ saveStaticDraft = false, confirmed = false } = {}) => {
     if (busy) return;
     if (saveStaticDraft) {
       if (
@@ -278,13 +285,10 @@ export function SettingsPanel({
       )
         return;
     } else if (
+      !confirmed &&
       environmentChanged &&
       status.vm_running &&
-      !(await onConfirm({
-        title: "应用设置并重启环境？",
-        body: "请先保存编辑器中的文件。当前终端会话会结束，浏览器的页面和登录状态将保留。",
-        confirm: "保存并重启",
-      }))
+      !(await onConfirm(RESTART_CONFIRM))
     )
       return;
     setError("");
@@ -297,6 +301,7 @@ export function SettingsPanel({
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
       setJobId(result.id);
+      return result.id;
     } catch (e) {
       savePhase.finish(false);
       setError(e.message);
@@ -310,13 +315,36 @@ export function SettingsPanel({
   const running = Boolean(status.vm_running);
   const restartNeeded = running && (environmentChanged || Boolean(proxyPending?.restart));
   const carrying = carryOn === "start" && !running;
-  const submitLabel = carrying ? tr("保存并启动环境") : restartNeeded ? tr("应用并重启") : running ? tr("应用") : tr("保存");
-  const submitBusy = carrying ? tr("启动中") : restartNeeded ? tr("应用中") : tr("保存中");
-  const submitSummary = pendingSummary(draft, current, proxyPending, tr);
-  // The node or chain first (it may restart the environment), then the
-  // settings; a failed start then carries on (carryOnAfter).
-  const applyAll = async () => {
+  // Only settings read at the next start changed: 应用并重启 now, or
+  // 下次启动生效, which leaves 待重启 in the status bar.
+  const deferrable = running && !carrying && !restartNeeded &&
+    (Boolean(resourcePending) || RESTART_TIME_SETTINGS.some((key) => settingChanged(key, draft, current)));
+  const submitLabel = carrying ? tr("保存并启动环境") : restartNeeded || deferrable ? tr("应用并重启") : running ? tr("应用") : tr("保存");
+  const submitBusy = carrying ? tr("启动中") : restartNeeded || deferrable ? tr("应用中") : tr("保存中");
+  const submitSummary = pendingSummary(draft, current, proxyPending, tr, resourcePending?.names ?? []);
+  // Asked once, before anything is saved: a refusal leaves everything as it
+  // was.
+  const confirmRestart = () => onConfirm(RESTART_CONFIRM);
+  // Resources first (stored, no restart), then the node or chain (it may
+  // restart the environment), then the settings; a failed start then
+  // carries on (carryOnAfter). later: 下次启动生效.
+  const applyAll = async ({ later = false } = {}) => {
     if (busy) return;
+    const restartAfter = deferrable && !later;
+    const confirmed = (environmentChanged && running) || restartAfter;
+    if (confirmed && !(await confirmRestart())) return;
+    const alone = !changed && !proxyPending;
+    if (resourcePending) {
+      if (alone) savePhase.start();
+      if (!(await resourcePending.save())) {
+        if (alone) savePhase.finish(false);
+        return;
+      }
+      if (alone && !restartAfter) {
+        savePhase.finish(true);
+        return;
+      }
+    }
     if (proxyPending) {
       if (!changed) savePhase.start();
       const ok = await proxyPending.apply();
@@ -324,7 +352,7 @@ export function SettingsPanel({
         if (!changed) savePhase.finish(false);
         return;
       }
-      if (!changed) {
+      if (!changed && !restartAfter) {
         const leave = () => { if (carryOn) void carryOnAfter(); };
         if (!savePhase.finish(true, leave)) leave();
         return;
@@ -333,7 +361,25 @@ export function SettingsPanel({
       // settings wait for that start to end.
       await settleJob(api);
     }
-    if (changed) await save();
+    const job = changed ? await save({ confirmed }) : "";
+    if (restartAfter) {
+      if (changed && !job) return; // the save failed and says so
+      try {
+        if (job) {
+          // The restart replaces the settings job, so the page ends it here
+          // rather than waiting to see it in the status.
+          const ended = await waitForJob(api, job);
+          if (ended?.error || ended?.canceled) return; // its failure shows (job effect)
+          setJobId("");
+          onSaved();
+        }
+        await api("/environment/restart", {});
+        savePhase.finish(true);
+      } catch (e) {
+        savePhase.finish(false);
+        setError(e.message);
+      }
+    }
   };
   const undoAll = () => {
     setDraft({ ...current });
@@ -341,6 +387,7 @@ export function SettingsPanel({
     setError("");
     setFailure(null);
     proxyPending?.undo();
+    resourcePending?.undo();
   };
   const zones = useMemo(
     () => [
@@ -854,14 +901,14 @@ export function SettingsPanel({
                   </label>}
                   {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
-                      <strong>{tr("优先流畅")}</strong>{status.restart_pending?.includes("balanced_display") && <span className="restart-tag">{tr("待重启")}</span>}
+                      <strong>{tr("优先流畅")}</strong>
                     </span>
                     <input type="checkbox" role="switch" checked={draft.balanced_display}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
                   {typeof current.project_file_cache === "boolean" && <label className="settings-row settings-switch-row" title={tr("减少读取项目文件时与本机的往返。在本机上所做的改动最多 20 秒后在环境中可见，也可以在项目栏点“刷新项目文件”立即同步。")}>
                     <span className="settings-row-copy">
-                      <strong>{tr("项目文件缓存")}</strong>{status.restart_pending?.includes("project_file_cache") && <span className="restart-tag">{tr("待重启")}</span>}
+                      <strong>{tr("项目文件缓存")}</strong>
                     </span>
                     <input type="checkbox" role="switch" checked={draft.project_file_cache}
                       onChange={(event) => update("project_file_cache", event.target.checked)} />
@@ -971,7 +1018,7 @@ export function SettingsPanel({
                     onOpenProxy={() => setSection("network")}
                   />
                 )}
-                {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onDirtyChange={setResourceDirty} />}
+                {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} />}
                 <LogLevelSettings />
                 <DiagnosticSettings />
                 {status.can_restore && (
@@ -1039,14 +1086,15 @@ export function SettingsPanel({
           )}
         </div>
         <SettingsSubmitBar
-          open={Boolean(changed || proxyPending)}
+          open={Boolean(changed || proxyPending || resourcePending)}
           summary={submitSummary}
           label={submitLabel}
           busyLabel={submitBusy}
           phase={savePhase.phase}
           disabled={busy || Boolean(proxyPending && !proxyPending.ready)}
           disabledReason={busy ? tr("另一个操作仍在进行") : proxyPending && !proxyPending.ready ? tr("链式代理还有待选择的节点") : ""}
-          onApply={applyAll}
+          onApply={() => applyAll()}
+          secondary={deferrable ? { label: tr("下次启动生效"), onClick: () => applyAll({ later: true }) } : null}
           onUndo={undoAll}
           attention={attention}
         />

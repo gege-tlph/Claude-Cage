@@ -18,7 +18,11 @@ for (const platform of ["darwin", "windows", "linux"]) {
     });
     await page.reload();
     await page.locator(".welcome-subtitle").getByText("首次关闭原因：" + firstReason).waitFor();
-    const openPanel = () => page.locator(".status-bar").getByRole("button", { name: "外网已关闭" }).click();
+    // The status bar's network item opens its popup; 网络检查 opens the panel.
+    const openPanel = async () => {
+      await page.locator(".status-bar").getByRole("button", { name: "外网已关闭" }).click();
+      await page.locator(".status-network-menu").getByRole("button", { name: "网络检查", exact: true }).click();
+    };
     const panel = page.getByRole("dialog", { name: "网络与隔离检查" });
     await openPanel();
     await panel.getByText("首次关闭原因：" + firstReason).waitFor();

@@ -56,3 +56,10 @@ test("an emptied line in a list is not a change", () => {
   // 网页主页 is saved from the browser's settings, not this bar.
   assert.equal(settingsChanged({ ...current, browser_home_url: "https://example.com/" }, current), false);
 });
+
+test("pendingSummary names changes held elsewhere on the page", () => {
+  const current = { timezone: "Asia/Shanghai" };
+  assert.equal(pendingSummary({ ...current }, current, null, undefined, ["内存上限", "CPU 上限"]), "内存上限 · CPU 上限");
+  assert.equal(pendingSummary({ ...current, timezone: "Europe/Paris" }, current, { summary: "出口 日本 01" }, undefined, ["内存上限", "CPU 上限"]),
+    "出口 日本 01 · 内存上限 · CPU 上限 · 等 1 项");
+});

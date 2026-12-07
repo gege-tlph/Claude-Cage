@@ -17,13 +17,9 @@ import { CageLogo } from "./cage-logo.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Clock3,
-  Eye,
-  EyeOff,
   FolderOpen,
   Globe2,
   LoaderCircle,
-  MapPin,
   PanelLeftOpen,
   Power,
   RefreshCw,
@@ -40,7 +36,7 @@ import { usePasswordVault } from "./password-vault";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
-import { newlyPending, restartDialog } from "./restart-pending.mjs";
+import { restartDialog } from "./restart-pending.mjs";
 import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
@@ -109,6 +105,7 @@ import { TOOL_CANCELED, desktopFlow, enableClientHelloSplit, enableInstallTLS12,
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
+import { HostModeButton, MoreMenu, NetworkChip, RestartButton, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -639,22 +636,14 @@ function App() {
   };
   const confirm = (options) =>
     new Promise((resolve) => setDialog({ ...options, resolve }));
-  // Settings saved while the environment runs that apply at its next start:
-  // ask once when they become pending; "Later" leaves the status bar item.
+  // Settings saved while the environment runs that apply at its next start
+  // (下次启动生效): the status bar's 待重启 is the reminder; asked only from it.
   const restartPending = status?.vm_running ? status.restart_pending ?? [] : [];
-  const restartSeen = useRef(null);
   const askRestart = async (pending) => {
     if (!(await confirm(restartDialog(pending, tr)))) return;
     try { await api("/environment/restart", {}); }
     catch (error) { notify(error.message, "error"); }
   };
-  const restartKey = restartPending.join(",");
-  useEffect(() => {
-    if (!status) return;
-    const added = newlyPending(restartSeen.current, restartPending);
-    restartSeen.current = restartPending;
-    if (added.length && !status.job?.running) askRestart(restartPending);
-  }, [restartKey, Boolean(status)]);
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
     // Here, not in the page: by then the buttons behind it take no focus.
@@ -2752,88 +2741,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <footer className="status-bar">
-            {/* Over a remote desktop the sidebar's reveal sits here, at the
-                status bar's start, not on the desktop's picture, whose upper
-                left is the guest's own menu (upstream 8bf7dae9, #1263). */}
-            {sidebarCollapsed && desktopOpen && !storageRecovery && !managementPage && !settingsOpen && (
-              <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
-                onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
-            )}
-            {sidebarCollapsed && <AppUpdateButton updates={appUpdates} />}
-            <button onClick={() => setSafetyOpen(true)} title={tr("网络与隔离检查")}>
-              <EnvironmentShield
-                size={14}
-                healthy={status.ready && network.mode === "open"}
-              />
-              <span>{running ? tr(network.label) : tr("网络检查")}</span>
-            </button>
-            <span className="status-divider" />
-            {/* The privacy mask (#804, #836) sits before the exit text so it
-                keeps its place when the text changes length. */}
-            <button
-              className="status-exit-toggle"
-              aria-label={tr("隐私打码")}
-              aria-pressed={privacyMask}
-              title={tr("隐私打码")}
-              onClick={() => setPrivacyMasked(!privacyMask)}
-            >
-              {privacyMask ? <EyeOff size={12} /> : <Eye size={12} />}
-            </button>
-            <button className="status-exit" onClick={() => openSettings("network")}>
-              <MapPin size={12} />
-              <span>{statusExitText(status, privacyMask, tr)}</span>
-            </button>
-            <span className="status-divider" />
-            <button className="status-timezone" onClick={() => openSettings("region")}>
-              <Clock3 size={12} />
-              {settings.timezone}
-              {settings.auto_timezone ? " " + tr("· 自动") : ""}
-            </button>
-            <span className="status-divider" />
-            <NetworkLatency
-              key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-              enabled={running && !busy && !connectionError}
-              revision={proxy?.revision}
-              selected={proxy?.selected}
-            />
-            <NetworkSpeed
-              key={`speed:${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-              enabled={running && !busy && !connectionError && windowVisible}
-            />
-            {/* Messages sit in the free space and grow toward the start, so the
-                clock and controls after them keep their place as text changes. */}
-            <span className="status-spacer">
-              <StatusActivity job={status.job} toast={toast} toastCount={toastCount}
-                running={running} ready={status.ready} remote={isRemoteClient()} />
-            </span>
-            <MicrophoneIndicator mic={mic} />
-            <AudioControls audio={audio} />
-            <EnvironmentClock timezone={settings.timezone} clock12Hour={settings.clock_12_hour} />
-            {pluginsAvailable && hostModeOn && (
-              <button className="status-host-mode" aria-current={managementPage === "plugins" && pluginPage?.kind === "plugin" && pluginPage.name === "commands" ? "page" : undefined}
-                onClick={openHostMode}>
-                <TerminalSquare size={12} />
-                <span>{hostModeUnasked ? tr("主机模式 · 始终允许") : tr("主机模式")}</span>
-              </button>
-            )}
-            {running && restartPending.length > 0 && (
-              <button className="status-restart-pending" disabled={busy} onClick={() => askRestart(restartPending)}>
-                <RefreshCw size={12} />
-                <span>{tr("待重启")}</span>
-              </button>
-            )}
-            <button
-              onClick={stop}
-              disabled={
-                Boolean(startRequest) || (!running && !orphaned && !busy) || (status?.job?.kind === "stop" && busy)
-              }
-              title={tr("停止当前环境")}
-            >
-              <Power size={12} />
-              <span>{tr("停止环境")}</span>
-            </button>
-          </footer>
+          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, stop, startRequest, orphaned }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3088,4 +2996,60 @@ function App() {
 }
 export default function Workbench() {
   return <AccountProvider><AppearanceProvider><AccountGate><InitializationGate><App /></InitializationGate></AccountGate></AppearanceProvider></AccountProvider>;
+}
+
+// The status bar (status-bar.jsx). Fixed items at both ends; items that come
+// and go (update, microphone, 待重启, host mode) sit together before the
+// right-hand fixed items, the longest-lived nearest them, so none pushes a
+// fixed button. The sidebar's reveal stays at the start, where the sidebar
+// was (upstream 8bf7dae9, #1263).
+function StatusBar(p) {
+  const tr = useTranslation();
+  const bar = useRef(null);
+  const [items, setItem] = useStatusItems();
+  const live = p.running && !p.busy && !p.connectionError;
+  const liveKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${p.busy}:${Boolean(p.connectionError)}`;
+  const folded = useFold(bar, [items, p.privacyMask]);
+  const place = p.privacyMask ? "" : [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
+  const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
+  const latency = <NetworkLatency key={liveKey} enabled={live} revision={p.proxy?.revision} selected={p.proxy?.selected} />;
+  const speed = <NetworkSpeed key={`speed:${liveKey}`} enabled={live && p.windowVisible} />;
+  const audio = <AudioControls audio={p.audio} />;
+  return <footer ref={bar} className="status-bar">
+    {p.sidebarCollapsed && p.desktopOpen && !p.storageRecovery && !p.managementPage && !p.settingsOpen && (
+      <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
+        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
+    )}
+    <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
+      place={items.location ? place : ""} exitText={statusExitText(p.status, p.privacyMask, tr)}
+      privacyMask={p.privacyMask} onPrivacyMask={setPrivacyMasked}
+      timezone={p.settings.timezone + (p.settings.auto_timezone ? " " + tr("· 自动") : "")}
+      speedEnabled={live && p.windowVisible} onSafety={() => p.setSafetyOpen(true)}
+      onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
+    {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}
+    {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{speed}</span>}
+    {/* Messages grow toward the start from here. */}
+    <span className="status-spacer">
+      <StatusActivity job={p.status.job} toast={p.toast} toastCount={p.toastCount}
+        running={p.running} ready={p.status.ready} remote={isRemoteClient()} />
+    </span>
+    <span className="status-dynamic">
+      {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}
+      <MicrophoneIndicator mic={p.mic} />
+      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} busy={p.busy} onRestart={() => p.askRestart(p.restartPending)} />}
+      {p.pluginsAvailable && p.hostModeOn && (
+        <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
+          current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
+      )}
+    </span>
+    <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
+    {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
+    {items.clock && <span className="status-slot" data-fold="0" data-fold-key="clock">{clock}</span>}
+    <button onClick={p.stop}
+      disabled={Boolean(p.startRequest) || (!p.running && !p.orphaned && !p.busy) || (p.status?.job?.kind === "stop" && p.busy)}
+      title={tr("停止当前环境")}>
+      <Power size={12} />
+      <span>{tr("停止环境")}</span>
+    </button>
+  </footer>;
 }

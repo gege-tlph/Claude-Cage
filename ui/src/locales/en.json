@@ -7098,5 +7098,16 @@
   "紫色": "Purple",
   "代码": "Code",
   "文档": "Docs",
-  "实验": "Experiment"
+  "实验": "Experiment",
+  "已收起": "Hidden",
+  "底栏显示": "Show in status bar",
+  "出口位置": "Exit location",
+  "环境时间": "Environment time",
+  "网速": "Network speed",
+  "声音": "Sound",
+  "延迟": "Latency",
+  "更多": "More",
+  "速度": "Speed",
+  "网络设置": "Network settings",
+  "下次启动生效": "Apply at next start"
 }

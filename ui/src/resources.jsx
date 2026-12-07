@@ -1,8 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
+
+// resourceNames names what the draft changes, for 「待应用：」.
+function resourceNames(draft, data, preallocate) {
+  const names = [];
+  if (!draft.automatic) {
+    if (draft.memory_gib !== data.memory_gib) names.push("内存上限");
+    if (draft.cpus !== data.cpus) names.push("CPU 上限");
+    if (draft.disk_gib !== data.disk_gib) names.push("硬盘上限");
+  }
+  if (preallocate !== Boolean(data.preallocate)) names.push("启动时分配全部内存");
+  if (!names.length) names.push("计算资源");
+  return names;
+}
 
 const gib = (bytes) => `${(bytes / 1073741824).toFixed(1)} GiB`;
 const allocationFrom = (data) => ({
@@ -14,7 +27,9 @@ const allocationFrom = (data) => ({
   preallocate: undefined,
 });
 
-export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
+// The settings page commits these through its one submit bar (onPending):
+// while the environment runs, 应用并重启 or 下次启动生效 (design 2026-12-07).
+export function ResourceSettings({ status, onConfirm, onPending }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const [data, setData] = useState(null);
@@ -22,24 +37,25 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   const [readError, setReadError] = useState("");
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
-  const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (data && data.runtime !== "container") {
       setDraft((current) => !current || (current.automatic && data.automatic) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
     }
   }, [data]);
-  const save = async (event) => {
-    event.preventDefault();
+  const form = useRef(null);
+  // save stores the allocation without a restart; true when stored. Values
+  // out of range stay in the form with the browser's own notice.
+  const save = async () => {
+    if (form.current && !form.current.reportValidity()) return false;
     setStarting(true);
-    setSaved(false);
     try {
       await api("/environment/resources", { allocation: draft });
       const next = await api("/environment/resources");
       setData(next);
       setDraft(allocationFrom(next));
-      setSaved(true);
       setError("");
-    } catch (e) { setError(e.message); }
+      return true;
+    } catch (e) { setError(e.message); return false; }
     finally { setStarting(false); }
   };
   useEffect(() => {
@@ -90,13 +106,16 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       preallocate: on,
       ...(on && !current.automatic ? { memory_gib: Math.max(current.memory_gib || 0, data.min_preallocated_gib || 0) } : {}),
     }));
-    setSaved(false);
   };
   const dirty = draft && data && (preallocate !== Boolean(data.preallocate) || draft.automatic !== data.automatic || (!draft.automatic && (draft.memory_gib !== data.memory_gib || draft.cpus !== data.cpus || draft.disk_gib !== data.disk_gib)));
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const names = dirty ? resourceNames(draft, data, preallocate) : [];
   useEffect(() => {
-    onDirtyChange?.(Boolean(dirty));
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
+    if (!onPending) return;
+    onPending(dirty ? { names, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
+  }, [onPending, dirty, names.join(), data]);
+  useEffect(() => () => onPending?.(null), [onPending]);
   // Values typed back to the defaults read as the default configuration.
   const atDefaults = Boolean(draft && data &&
     draft.memory_gib * 1073741824 === data.recommended_memory_bytes &&
@@ -105,7 +124,6 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   const defaults = !preallocate && Boolean(draft?.automatic || atDefaults);
   const edit = (key, value) => {
     setDraft((current) => ({ ...current, automatic: false, [key]: value === "" ? "" : Number(value) }));
-    setSaved(false);
   };
   const reset = () => {
     const defaultDisk = data.configured_disk_bytes > 0
@@ -118,7 +136,6 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       disk_gib: defaultDisk,
       preallocate: false,
     });
-    setSaved(false);
     setError("");
   };
   if (data?.runtime === "container") return <section className="environment-versions" aria-label={tr("计算资源")}>
@@ -132,33 +149,31 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   </section>;
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
     <h4>{tr("计算资源")}</h4>
-    {draft ? <form className="resource-allocation" onSubmit={save}>
+    {draft ? <form ref={form} className="resource-allocation" onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
-        <label><span>{tr("内存上限")}{status.restart_pending?.includes("memory") && <span className="restart-tag">{tr("待重启")}</span>}</span>
+        <label><span>{tr("内存上限")}</span>
           <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" required value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
           <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
         </label>
-        <label><span>{tr("CPU 上限")}{status.restart_pending?.includes("cpus") && <span className="restart-tag">{tr("待重启")}</span>}</span>
+        <label><span>{tr("CPU 上限")}</span>
           <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" required value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
           <small id="resource-cpu-help">{tr("默认") + " "}{data.recommended_cpus}{" " + tr("个 · 可调") + " "}{data.min_cpus || 1}–{data.max_cpus}{" " + tr("个")}</small>
         </label>
-        <label><span>{tr("硬盘上限")}{status.restart_pending?.includes("disk") && <span className="restart-tag">{tr("待重启")}</span>}</span>
+        <label><span>{tr("硬盘上限")}</span>
           <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" required value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
           <small id="resource-disk-help">{tr("默认") + " "}{gib(data.recommended_disk_bytes || 24 * 1073741824)}{" " + tr("· 可调") + " "}{data.min_disk_gib || 16}–{data.max_disk_gib || 256} GiB</small>
         </label>
       </fieldset>
       {data.preallocate_available && <label className="toggle-row resource-preallocate">
-        <span>{tr("启动时分配全部内存")}{status.restart_pending?.includes("preallocate") && <span className="restart-tag">{tr("待重启")}</span>}</span>
+        <span>{tr("启动时分配全部内存")}</span>
         <input type="checkbox" role="switch" checked={preallocate} disabled={busy}
           onChange={(e) => switchPreallocate(e.target.checked)} />
       </label>}
       <div className="resource-actions">
-        <span className="resource-mode">{defaults ? tr("默认配置") : tr("自定义配置")}{dirty ? " " + tr("· 未保存") : ""}</span>
+        <span className="resource-mode">{defaults ? tr("默认配置") : tr("自定义配置")}</span>
         <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认资源")}</button>
-        <button type="submit" disabled={busy || !dirty}>{starting ? tr("正在保存…") : tr("保存资源配置")}</button>
       </div>
-      {saved && <p role="status" className="field-help resource-save-note">{tr("已保存")}</p>}
       {!data.running && data.disk_change_pending && !dirty && (
         <div className="resource-actions">
           <button className="text-button" type="button" disabled={busy} onClick={apply}>

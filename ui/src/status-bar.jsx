@@ -1,0 +1,169 @@
+// The status bar's own parts (design agreed 2026-12-07, notes/ui-demo-2026-12-07).
+// Fixed items keep their place at both ends; items that come and go sit
+// together between the message and the right-hand fixed items, so they take
+// the message's room and push no fixed button. What does not fit folds into
+// 「⋯」, which also chooses what the bar shows. The bar only carries reminders
+// that outlive the page where they arose (待重启, host mode, a failure).
+import React, { useLayoutEffect, useState } from "react";
+import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare } from "lucide-react";
+import { restartSettingNames } from "./restart-pending.mjs";
+import { useTranslation } from "./interface-language.mjs";
+import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
+import { EnvironmentShield } from "./environment-shield";
+import { NetworkSpeed } from "./network-speed";
+import "./status-parts.css";
+
+const ITEMS_KEY = "cage-status-items";
+// Items the bar shows; 网速 is off unless chosen.
+export const STATUS_ITEM_DEFAULTS = { location: true, latency: true, speed: false, clock: true, audio: true };
+const ITEM_NAMES = { location: "出口位置", latency: "延迟", speed: "网速", clock: "环境时间", audio: "声音" };
+
+export function useStatusItems() {
+  const [items, setItems] = useState(() => {
+    try { return { ...STATUS_ITEM_DEFAULTS, ...JSON.parse(localStorage.getItem(ITEMS_KEY) || "{}") }; } catch { return STATUS_ITEM_DEFAULTS; }
+  });
+  const set = (key, on) => setItems(current => {
+    const next = { ...current, [key]: on };
+    try { localStorage.setItem(ITEMS_KEY, JSON.stringify(next)); } catch { /* private window */ }
+    return next;
+  });
+  return [items, set];
+}
+
+// NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops while the
+// privacy mask is on, when the bar hides it, or when it does not fit; the
+// popup holds the exit, the mask, the time zone and the speed.
+export function NetworkChip({ label, healthy, place, exitText, privacyMask, onPrivacyMask, timezone, speedEnabled, onSafety, onNetworkSettings, onRegionSettings }) {
+  const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
+  const close = (then) => () => { setAnchor(null); then(); };
+  return <>
+    <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <EnvironmentShield size={14} healthy={healthy} />
+      <span className="status-network-state">{label}</span>
+      {place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+      <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
+    </button>
+    {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" onClose={() => setAnchor(null)}>
+      <MenuGroup label={tr("网络")}>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("出口")}</span>
+          <span className="status-menu-value">{exitText}</span>
+          <button className="status-menu-icon" aria-pressed={privacyMask} aria-label={tr("隐私打码")} title={tr("隐私打码")}
+            onClick={() => onPrivacyMask(!privacyMask)}>{privacyMask ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+        </div>
+        <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
+          <span className="status-menu-key">{tr("时区")}</span>
+          <span className="status-menu-value">{timezone}</span>
+        </button>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("速度")}</span>
+          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} /></span>
+        </div>
+      </MenuGroup>
+      <div className="status-menu-sep" />
+      <button type="button" className="popup-menu-item" onClick={close(onSafety)}>
+        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} /></span><span>{tr("网络检查")}</span>
+      </button>
+      <button type="button" className="popup-menu-item" onClick={close(onNetworkSettings)}>
+        <Settings2 size={14} /><span>{tr("网络设置")}</span>
+      </button>
+    </PopupMenu>}
+  </>;
+}
+
+// HostModeButton: 「主机模式」, with a dot while always allowed; the full
+// state is its accessible name and tooltip.
+export function HostModeButton({ unasked, current, onOpen }) {
+  const tr = useTranslation();
+  const name = unasked ? tr("主机模式 · 始终允许") : tr("主机模式");
+  return <button className="status-host-mode" aria-current={current ? "page" : undefined} aria-label={name} title={name} onClick={onOpen}>
+    <TerminalSquare size={12} />
+    <span>{tr("主机模式")}</span>
+    {unasked && <span className="status-host-dot" aria-hidden="true" />}
+  </button>;
+}
+
+// useFold: while the bar overflows, hide its [data-fold] items, lowest number
+// first, and return the keys of those hidden for 「⋯」.
+export function useFold(bar, deps) {
+  const [folded, setFolded] = useState([]);
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!element) return undefined;
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const items = [...element.querySelectorAll("[data-fold]")].sort((a, b) => Number(a.dataset.fold) - Number(b.dataset.fold));
+      for (const item of items) item.style.display = "";
+      const gone = [];
+      for (const item of items) {
+        if (element.scrollWidth <= element.clientWidth) break;
+        item.style.display = "none";
+        gone.push(item.dataset.foldKey);
+      }
+      setFolded(current => current.join() === gone.join() ? current : gone);
+    };
+    const later = () => { if (!frame) frame = requestAnimationFrame(fit); };
+    fit();
+    const resize = new ResizeObserver(later);
+    resize.observe(element);
+    // Items that come and go, and text that changes length.
+    const mutation = new MutationObserver(later);
+    mutation.observe(element, { childList: true, subtree: true, characterData: true });
+    return () => { resize.disconnect(); mutation.disconnect(); cancelAnimationFrame(frame); };
+  }, deps);
+  return folded;
+}
+
+// MoreMenu 「⋯」: the items folded away (已收起), then which the bar shows.
+export function MoreMenu({ folded, items, setItem, rows }) {
+  const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
+  const shown = folded.filter(key => rows[key]);
+  return <>
+    <button className="status-more" aria-haspopup="menu" aria-expanded={Boolean(anchor)} aria-label={tr("更多")} title={tr("更多")}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <MoreHorizontal size={14} />
+      {shown.length > 0 && <span className="status-more-count" aria-hidden="true">{shown.length}</span>}
+    </button>
+    {anchor && <PopupMenu anchor={anchor} label={tr("更多")} className="status-more-menu" onClose={() => setAnchor(null)}>
+      {shown.length > 0 && <>
+        <MenuGroup label={tr("已收起")}>
+          {shown.map(key => <div key={key} className="status-menu-row">
+            <span className="status-menu-key">{tr(ITEM_NAMES[key])}</span>
+            <span className="status-menu-value">{rows[key]}</span>
+          </div>)}
+        </MenuGroup>
+        <div className="status-menu-sep" />
+      </>}
+      <MenuGroup label={tr("底栏显示")}>
+        {Object.keys(ITEM_NAMES).map(key => <SwitchItem key={key} checked={items[key]} label={tr(ITEM_NAMES[key])} onChange={on => setItem(key, on)} />)}
+      </MenuGroup>
+    </PopupMenu>}
+  </>;
+}
+
+// RestartButton: the one place that says 待重启 for the whole app. It lists
+// what waits and offers 立即重启.
+export function RestartButton({ pending, busy, onRestart }) {
+  const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
+  return <>
+    <button className="status-restart-pending" disabled={busy} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <RefreshCw size={12} />
+      <span>{tr("待重启")}</span>
+    </button>
+    {anchor && <PopupMenu anchor={anchor} label={tr("待重启")} className="status-restart-menu" onClose={() => setAnchor(null)}>
+      <MenuGroup label={tr("待重启")}>
+        {pending.map(id => <div key={id} className="status-menu-row status-menu-strong">{tr(restartSettingNames[id] ?? id)}</div>)}
+      </MenuGroup>
+      <div className="status-menu-sep" />
+      <button type="button" className="popup-menu-item" onClick={() => { setAnchor(null); onRestart(); }}>
+        <RefreshCw size={14} /><span>{tr("立即重启")}</span>
+      </button>
+    </PopupMenu>}
+  </>;
+}

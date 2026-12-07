@@ -57,7 +57,8 @@ export function followSaved(draft, previous, current) {
 // pendingSummary lists what the submit bar would apply: the node or chain
 // first, then each changed setting by its name, at most three and the count
 // of the rest. A changed time zone shows the zone itself.
-export function pendingSummary(draft, current, proxyPending, tr = (text, ...values) => values.reduce((out, value, i) => out.replace(`{${i}}`, value), text)) {
+// extra: names of changes held elsewhere on the page (计算资源).
+export function pendingSummary(draft, current, proxyPending, tr = (text, ...values) => values.reduce((out, value, i) => out.replace(`{${i}}`, value), text), extra = []) {
   const names = [];
   for (const key of Object.keys({ ...current, ...draft })) {
     if (key === "browser_home_url" || !differs(key, draft, current)) continue;
@@ -66,7 +67,12 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
     const text = name === "时区" && draft.timezone && !draft.auto_timezone ? tr("时区 {0}", draft.timezone) : tr(name);
     if (!names.includes(text)) names.push(text);
   }
-  const parts = [proxyPending?.summary, ...names].filter(Boolean);
+  const parts = [proxyPending?.summary, ...extra.map((name) => tr(name)), ...names].filter(Boolean);
   if (parts.length > 3) return parts.slice(0, 3).join(" · ") + " · " + tr("等 {0} 项", parts.length - 3);
   return parts.join(" · ");
 }
+
+// Saved settings the running environment reads only at its next start
+// (restart_pending.go): with only these changed, the page may apply them
+// now with a restart or leave them for the next start.
+export const RESTART_TIME_SETTINGS = ["balanced_display", "project_file_cache"];

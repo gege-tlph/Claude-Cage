@@ -1,0 +1,38 @@
+/* The status bar's parts (status-bar.jsx; status-bar.css styles the message). Items keep their width; the
+   message takes what is left, at least 96px, and what does not fit folds
+   into 「⋯」 instead of squeezing the message away. */
+.status-bar > * { flex-shrink: 0; }
+.status-bar > .status-spacer { flex: 1 1 auto; min-width: 96px; }
+.status-bar .status-dynamic { display: inline-flex; align-items: center; gap: inherit; }
+.status-bar .status-dynamic:empty { display: none; }
+.status-bar .status-slot { display: inline-flex; align-items: center; }
+
+.status-bar button.status-network { max-width: 320px; }
+.status-network-state, .status-network-place { white-space: nowrap; }
+.status-network-place, .status-network-chevron { color: var(--muted); }
+.status-bar button.status-network[aria-expanded="true"],
+.status-bar button.status-more[aria-expanded="true"],
+.status-bar button.status-restart-pending[aria-expanded="true"] { background: var(--hover); color: var(--strong); }
+
+.popup-menu.status-network-menu, .popup-menu.status-more-menu { min-width: 260px; }
+.status-menu-row { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px; font-size: 0.9286rem; }
+.status-menu-row.status-menu-link { width: 100%; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.9286rem; text-align: start; cursor: pointer; }
+.status-menu-row.status-menu-link:hover { background: var(--hover); }
+.status-menu-key { flex: none; width: 72px; color: var(--muted); white-space: nowrap; }
+.status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
+.status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
+.status-menu-strong { color: var(--strong); }
+.status-menu-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.status-menu-icon:hover { background: var(--hover); color: var(--strong); }
+.status-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+
+.status-host-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-orange); }
+
+.status-bar button.status-more { position: relative; justify-content: center; width: 28px; padding: 0; color: var(--muted); }
+.status-more-count { position: absolute; top: -2px; right: -3px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: 6px; background: var(--muted); color: var(--paper); font-size: 9px; line-height: 12px; text-align: center; }
+.popup-menu-item > span.status-menu-glyph { flex: none; display: inline-flex; }
+
+/* The message sits 1px high: the eye levels it against the 操作日志 icon
+   beside it, and centred CJK text reads low there (chosen by eye at 150% by
+   the user, 2026-12-07). */
+.status-bar .status-message-text { translate: 0 -1px; }
