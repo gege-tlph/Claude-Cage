@@ -41,3 +41,14 @@ sudo() { echo 'unexpected privileged action' >&2; exit 91; }
 		})
 	}
 }
+
+// A first install can write the display governor before anything else has
+// created /usr/local/libexec.
+func TestDisplayGovernorCreatesLibexecFirst(t *testing.T) {
+	script := displayGovernorScript()
+	made := strings.Index(script, "install -d -m 0755 /usr/local/libexec\n")
+	written := strings.Index(script, "/usr/local/libexec/display-governor")
+	if made < 0 || written < made {
+		t.Fatalf("libexec is not created before the governor is written:\n%s", script[:min(len(script), 200)])
+	}
+}
