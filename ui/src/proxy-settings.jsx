@@ -768,9 +768,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
           {tr(proxy.state_label)}
         </span>}
       </div>}
-      {!renderExit && active && status.location && !masked && (
+      {!renderExit && active && status.location && (
         <p className="field-help">
-          {tr("最近检查出口：{0}", `${status.location.ip} · ${status.location.country} ${status.location.city}`.trim())}
+          {tr("最近检查出口：{0}", `${masked ? tr("IP 已隐藏") : status.location.ip} · ${status.location.country} ${status.location.city}`.trim())}
         </p>
       )}
       {!proxy.core_available && (

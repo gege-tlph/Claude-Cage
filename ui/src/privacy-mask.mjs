@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { clientStorageKey } from "./client-context.mjs";
 
 // Privacy mask (#804, #836): one switch hides what a screenshot or a shared
-// screen should not carry — the exit address and place, and the email and
+// screen should not carry — the exit address (not its place, 12-08), and the email and
 // organization of Claude accounts. Masked values never reach the page, so
 // screen readers and copied text miss them too. Saved per client.
 const KEY = "cage-privacy-mask";

@@ -18,7 +18,9 @@
   box-shadow: var(--shadow-md);
   animation: popover-in 140ms var(--ease-out);
 }
-.popup-menu-group { display: grid; gap: 1px; }
+/* minmax(0, 1fr): a long value cuts with an ellipsis instead of widening the
+   column past the menu (the network popup's exit, 12-08). */
+.popup-menu-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .popup-menu-label {
   padding: 6px 10px 3px;
   overflow: hidden;

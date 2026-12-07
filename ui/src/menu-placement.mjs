@@ -5,7 +5,10 @@ import { useLayoutEffect } from "react";
 // whenever its size changes (a list opening inside it, a second step).
 // It writes left/top/visibility on the element directly, before paint, so the
 // popup can take focus in the same commit; give it visibility:hidden in CSS.
-export function useAnchoredPlacement(ref, anchor) {
+// align "start": left edge on the button's left edge instead, for a button at
+// the start of the workbench (the status bar's network item), so the popup
+// stays on the workbench side of the sidebar, expanded or collapsed (12-08).
+export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !anchor?.isConnected) return undefined;
@@ -13,7 +16,8 @@ export function useAnchoredPlacement(ref, anchor) {
       if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
       const { width, height } = element.getBoundingClientRect();
-      const left = Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8));
+      const wanted = align === "start" ? box.left : box.right - width;
+      const left = Math.max(8, Math.min(wanted, window.innerWidth - width - 8));
       const below = box.bottom + 6;
       const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;
@@ -36,7 +40,7 @@ export function useAnchoredPlacement(ref, anchor) {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [ref, anchor]);
+  }, [ref, anchor, align]);
 }
 
 // What is about to open over the menus: "settings" or a "dialog". Menus are

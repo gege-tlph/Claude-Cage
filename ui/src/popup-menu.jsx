@@ -10,12 +10,12 @@ import "./popup-menu.css";
 // Closes on a click elsewhere, Escape, Tab, scrolling the page, resizing, and
 // when settings or a dialog opens. A popup with a search field takes role
 // "dialog" and marks the field data-autofocus.
-export function PopupMenu({ anchor, label, onClose, className = "", role = "menu", children }) {
+export function PopupMenu({ anchor, label, onClose, className = "", role = "menu", align = "end", children }) {
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   // Placed again when its content changes size (a list appearing inside).
-  useAnchoredPlacement(node, anchor);
+  useAnchoredPlacement(node, anchor, align);
 
   useLayoutEffect(() => {
     const element = node.current;

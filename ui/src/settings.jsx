@@ -519,11 +519,10 @@ export function SettingsPanel({
                           <small className="settings-exit-meta">
                             {currentLoc ? (
                               <>
-                                {masked ? <span>{tr("IP 已隐藏")}</span> : <>
-                                  <span>{`${currentLoc.country} · ${currentLoc.city}`}</span>
-                                  <code>{currentLoc.ip}</code>
-                                  <span>{currentLoc.timezone}</span>
-                                </>}
+                                {/* The mask hides the address only (12-08). */}
+                                <span>{`${currentLoc.country} · ${currentLoc.city}`}</span>
+                                {masked ? <span>{tr("IP 已隐藏")}</span> : <code>{currentLoc.ip}</code>}
+                                <span>{currentLoc.timezone}</span>
                                 <span>{new Date(currentLoc.checked_at).toLocaleTimeString(document.documentElement.lang, { hour: "2-digit", minute: "2-digit" })}</span>
                                 {probe && <span className="settings-ok-pill"><Check size={12} />{tr("验证通过")}</span>}
                               </>

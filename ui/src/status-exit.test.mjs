@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { statusExitText } from "./status-exit.mjs";
+import { statusExitLines } from "./status-exit.mjs";
+
+const statusExitText = (...args) => statusExitLines(...args).join(" · ");
 
 const tr = text => `[${text}]`;
 const status = {
@@ -14,14 +16,20 @@ test("statusExitText shows the exit address and place", () => {
   assert.equal(statusExitText({ safety: status.safety }, false, tr), "203.0.113.7");
 });
 
-test("statusExitText leaves out address and place while hidden (#804)", () => {
+test("statusExitLines puts the address and the place on their own lines", () => {
+  assert.deepEqual(statusExitLines(status, false, tr), ["203.0.113.7", "日本 · 东京"]);
+  assert.deepEqual(statusExitLines({ safety: status.safety }, false, tr), ["203.0.113.7"]);
+});
+
+test("the mask hides the address and keeps the place (#804, 12-08)", () => {
   for (const value of [status, { location: status.location }, { safety: status.safety }]) {
-    const text = statusExitText(value, true, tr);
-    assert.equal(text, "[IP 已隐藏]");
-    for (const secret of ["203.0.113.7", "198.51.100.2", "日本", "东京"]) {
-      assert.ok(!text.includes(secret), `${secret} leaked into ${text}`);
+    const lines = statusExitLines(value, true, tr);
+    assert.equal(lines[0], "[IP 已隐藏]");
+    for (const secret of ["203.0.113.7", "198.51.100.2"]) {
+      assert.ok(!lines.join(" ").includes(secret), `${secret} leaked into ${lines}`);
     }
   }
+  assert.deepEqual(statusExitLines(status, true, tr), ["[IP 已隐藏]", "日本 · 东京"]);
 });
 
 test("statusExitText keeps states that reveal nothing", () => {

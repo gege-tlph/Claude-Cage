@@ -11,13 +11,15 @@ import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
 import { NetworkSpeed } from "./network-speed";
+import { NetworkLatency } from "./network-latency";
 import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
 // Items the bar shows; 网速 is off unless chosen. The exit's place is not
 // among them: the privacy mask hides it, and it folds last when space runs
 // out (user, 2026-12-07).
-export const STATUS_ITEM_DEFAULTS = { latency: true, speed: false, clock: true, audio: true };
+// Latency and speed live in the network popup; a switch pins either to the bar.
+export const STATUS_ITEM_DEFAULTS = { latency: false, speed: false, clock: true, audio: true };
 const ITEM_NAMES = { latency: "延迟", speed: "网速", clock: "环境时间", audio: "声音" };
 
 export function useStatusItems() {
@@ -32,10 +34,11 @@ export function useStatusItems() {
   return [items, set];
 }
 
-// NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops while the
-// privacy mask is on or when it does not fit; the popup holds the exit, the
-// time zone and the speed. The mask itself stays in the bar (PrivacyMaskButton).
-export function NetworkChip({ label, healthy, place, exitText, timezone, speedEnabled, onSafety, onNetworkSettings, onRegionSettings }) {
+// NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops when it does
+// not fit; the privacy mask leaves it (it hides addresses only). The popup
+// holds the exit (address, then place), the time zone, the latency and the
+// speed. The mask itself stays in the bar (PrivacyMaskButton).
+export function NetworkChip({ label, healthy, place, exitLines, timezone, speedEnabled, latencyEnabled, latencyKey, proxy, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -47,16 +50,22 @@ export function NetworkChip({ label, healthy, place, exitText, timezone, speedEn
       {place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
-    {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" onClose={() => setAnchor(null)}>
+    {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="start" onClose={() => setAnchor(null)}>
       <MenuGroup label={tr("网络")}>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
-          <span className="status-menu-value">{exitText}</span>
+          <span className="status-menu-value status-exit-lines" title={exitLines.join(" · ")}>
+            {exitLines.map((line, index) => <span key={index}>{line}</span>)}
+          </span>
         </div>
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
           <span className="status-menu-key">{tr("时区")}</span>
           <span className="status-menu-value">{timezone}</span>
         </button>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("延迟")}</span>
+          <span className="status-menu-value"><NetworkLatency key={latencyKey} enabled={latencyEnabled} revision={proxy?.revision} selected={proxy?.selected} /></span>
+        </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
           <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} /></span>

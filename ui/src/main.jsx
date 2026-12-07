@@ -97,7 +97,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
-import { statusExitText } from "./status-exit.mjs";
+import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
@@ -3023,7 +3023,8 @@ function StatusBar(p) {
   const speedLive = p.running && !p.connectionError && p.windowVisible;
   const speedKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${Boolean(p.connectionError)}`;
   const folded = useFold(bar, [items, p.privacyMask]);
-  const place = p.privacyMask ? "" : [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
+  // The place is not private: the mask hides addresses only (user 12-08).
+  const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   const latency = <NetworkLatency key={liveKey} enabled={live} revision={p.proxy?.revision} selected={p.proxy?.selected} />;
   const speed = <NetworkSpeed key={`speed:${speedKey}`} enabled={speedLive} />;
@@ -3034,9 +3035,9 @@ function StatusBar(p) {
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
-      place={place} exitText={statusExitText(p.status, p.privacyMask, tr)}
+      place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone + (p.settings.auto_timezone ? " " + tr("· 自动") : "")}
-      speedEnabled={speedLive} onSafety={() => p.setSafetyOpen(true)}
+      speedEnabled={speedLive} latencyEnabled={live} latencyKey={liveKey} proxy={p.proxy} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}
