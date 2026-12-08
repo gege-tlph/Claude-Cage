@@ -94,7 +94,9 @@ try {
  await bar.getByRole('button',{name:'撤销修改',exact:true}).click();
  assert.equal(await hops.count(),3);
  await page.getByRole('button',{name:'单节点',exact:true}).click();
- assert.equal(await hops.count(),0);
+ // 单节点 keeps one 出口 slot (user 12-08); the chain's rows are gone.
+ assert.equal(await hops.count(),1);
+ assert.equal(await page.getByRole('list',{name:'链式代理'}).count(),0);
  await apply.click(); await settle();
  assert.deepEqual(saved.route,['exit']);
  // A changed backend list cannot silently shorten a pending route.
