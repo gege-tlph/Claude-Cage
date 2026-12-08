@@ -16,6 +16,7 @@ const ADAPTERS = {
     { name: "Ethernet", ipv4: "192.168.1.20", default_route: true, up: true },
     { name: "Wi-Fi 2", ipv4: "10.0.0.8", default_route: true, up: true },
     { name: "以太网 2", ipv4: "", default_route: false, up: false },
+    { name: "Wi-Fi 3", ipv4: "", default_route: false, up: true },
   ],
 };
 
@@ -45,6 +46,7 @@ for (const theme of ["light", "dark"]) {
   try {
     const { page, state } = f;
     await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
     const { row } = await openRow(page);
     // It sits right above 网卡绑定兼容模式.
     const next = await row.evaluate((element) => element.nextElementSibling?.textContent ?? "");
@@ -62,11 +64,13 @@ for (const theme of ["light", "dark"]) {
     const [buttonBox, menuBox] = [await button.boundingBox(), await menu.boundingBox()];
     assert.ok(menuBox.y >= buttonBox.y + buttonBox.height - 1, "the list floats under the button");
     const items = menu.getByRole("menuitemradio");
-    assert.equal(await items.count(), 4);
+    assert.equal(await items.count(), 5);
     assert.equal(await items.nth(0).getAttribute("aria-checked"), "true");
     assert.match(await items.nth(1).innerText(), /Ethernet\s+192\.168\.1\.20 · 默认路由/);
     assert.match(await items.nth(3).innerText(), /以太网 2\s+未连接/);
     assert.equal(await items.nth(3).isDisabled(), true, "an adapter that is not connected cannot be picked");
+    assert.match(await items.nth(4).innerText(), /Wi-Fi 3\s+没有 IPv4 地址/);
+    assert.equal(await items.nth(4).isDisabled(), true, "an adapter without IPv4 cannot be picked");
     if (shots) {
       const box = await row.boundingBox();
       const clip = { x: Math.min(box.x, menuBox.x) - 8, y: box.y - 8, width: Math.max(box.x + box.width, menuBox.x + menuBox.width) - Math.min(box.x, menuBox.x) + 16, height: menuBox.y + menuBox.height - box.y + 16 };
@@ -93,6 +97,7 @@ for (const theme of ["light", "dark"]) {
   try {
     const { page } = g;
     await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
     const { row } = await openRow(page);
     const state = row.locator("small.outbound-interface-problem");
     assert.equal(await state.innerText(), "USB 网卡 · 找不到");
