@@ -85,13 +85,6 @@ func outboundFailure(reason string) error {
 	return usererror.Because(reason, "把出口网卡改回自动，或换一张网卡", nil, usererror.ToolInterfaceAuto, usererror.ToolSettingsNetwork)
 }
 
-// ErrOutboundInterface reports whether err is a card chosen by hand that is
-// not usable now.
-func ErrOutboundInterface(err error) bool {
-	f, ok := usererror.AsFailure(err)
-	return ok && len(f.Tools) > 0 && f.Tools[0] == usererror.ToolInterfaceAuto
-}
-
 // manualInterface is name when that card can carry the core's traffic now.
 func manualInterface(ctx context.Context, name string) (string, error) {
 	cards, err := listOutboundCards(ctx)

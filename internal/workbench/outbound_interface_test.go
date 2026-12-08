@@ -60,14 +60,14 @@ func TestNetworkInterfacesListsCardsAndCurrent(t *testing.T) {
 
 func TestOutboundInterfaceSettingAppliesTheNodeAgain(t *testing.T) {
 	s := testServer(t)
-	oldReapply, oldName := reapplyForOutbound, managedproxy.OutboundInterface()
+	oldReapply, oldName := reapplyAfterSettings, managedproxy.OutboundInterface()
 	t.Cleanup(func() {
-		reapplyForOutbound = oldReapply
+		reapplyAfterSettings = oldReapply
 		managedproxy.SetOutboundInterface(oldName)
 	})
 	var reapplied []string
 	var reapplyErr error
-	reapplyForOutbound = func(*Server) error {
+	reapplyAfterSettings = func(*Server) error {
 		reapplied = append(reapplied, managedproxy.OutboundInterface())
 		return reapplyErr
 	}
@@ -102,8 +102,8 @@ func TestOutboundInterfaceSettingAppliesTheNodeAgain(t *testing.T) {
 	}
 	// A card that cannot be used: saved, and its failure is the job's.
 	reapplyErr = usererror.Because("原因是找不到出口网卡「Gone」", "把出口网卡改回自动，或换一张网卡", nil, usererror.ToolInterfaceAuto, usererror.ToolSettingsNetwork)
-	if err := save("Gone"); !managedproxy.ErrOutboundInterface(err) {
-		t.Fatalf("failure: %v", err)
+	if f, ok := usererror.AsFailure(save("Gone")); !ok || f.Tools[0] != usererror.ToolInterfaceAuto {
+		t.Fatalf("failure: %v", f)
 	}
 	data, _ := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
 	if !strings.Contains(string(data), `"outbound_interface": "Gone"`) {
@@ -143,5 +143,55 @@ func TestOlderSettingsClientKeepsOutboundInterface(t *testing.T) {
 	v, ok := s.proposed(w, r)
 	if !ok || v.Preferences.OutboundInterface != "Ethernet" {
 		t.Fatalf("older client dropped the card: %q, %v %s", v.Preferences.OutboundInterface, ok, w.Body)
+	}
+}
+
+// O-1: saving the compatibility mode off applies the node in the settings
+// job; changing the card too applies it once.
+func TestSettingsSaveAppliesNodeOnceForRelayAndCard(t *testing.T) {
+	s := testServer(t)
+	oldReapply, oldInUse, oldName := reapplyAfterSettings, bindRelayInUse, managedproxy.OutboundInterface()
+	t.Cleanup(func() {
+		reapplyAfterSettings, bindRelayInUse = oldReapply, oldInUse
+		managedproxy.SetOutboundInterface(oldName)
+	})
+	reapplies := 0
+	reapplyAfterSettings = func(*Server) error { reapplies++; return nil }
+	bindRelayInUse = func(string) bool { return true }
+	cfg, _ := cage.Load(s.configPath)
+	save := func(relayOff bool, card string) {
+		t.Helper()
+		input := settingsView(cfg, s.preferences)
+		input.BindRelayOff, input.OutboundInterface = relayOff, card
+		_, p, err := proposedSettings(input, cfg, s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.apply(savedProfile{cfg, p}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verdict := func() {
+		t.Helper()
+		if err := managedproxy.SaveBindRelayVerdict(s.profile, managedproxy.BindRelayVerdict{Interface: "test-nic0", Network: "10.0.0.0/24"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verdict()
+	save(true, "")
+	if reapplies != 1 {
+		t.Fatalf("compatibility mode off: %d applies", reapplies)
+	}
+	if _, ok := managedproxy.LoadBindRelayVerdict(s.profile); ok {
+		t.Fatal("verdict kept")
+	}
+	save(false, "")
+	if reapplies != 1 {
+		t.Fatalf("turning the mode on applied the node: %d", reapplies)
+	}
+	verdict()
+	save(true, "Ethernet")
+	if reapplies != 2 {
+		t.Fatalf("both changed: %d applies, want one more", reapplies)
 	}
 }

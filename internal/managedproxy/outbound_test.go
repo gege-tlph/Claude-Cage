@@ -49,13 +49,10 @@ func TestManualOutboundInterfaceIsTheOnlyCard(t *testing.T) {
 		if len(f.Tools) != 2 || f.Tools[0] != usererror.ToolInterfaceAuto || f.Tools[1] != usererror.ToolSettingsNetwork || f.Route || f.Lead != "" {
 			t.Fatalf("%s: tools %v, route %v, lead %q", tc.name, f.Tools, f.Route, f.Lead)
 		}
-		if !ErrOutboundInterface(err) {
-			t.Fatalf("%s: not recognized as an outbound failure", tc.name)
-		}
 	}
 	read := errors.New("read failed")
 	useOutbound(t, "Ethernet", nil, read)
-	if _, err := PhysicalInterface(context.Background()); !errors.Is(err, read) || ErrOutboundInterface(err) {
+	if _, err := PhysicalInterface(context.Background()); !errors.Is(err, read) {
 		t.Fatalf("list error: %v", err)
 	}
 }
@@ -131,7 +128,7 @@ func TestDarwinListedInterfacesSkipsServiceInterfaces(t *testing.T) {
 		"Hardware Port: Thunderbolt Bridge", "Device: bridge0", "",
 	}, "\n")
 	route := "   route to: default\ninterface: en0\n"
-	interfaces := []net.Interface{{Name: "en0", Flags: net.FlagUp}, {Name: "en5"}, {Name: "bridge0", Flags: net.FlagUp}}
+	interfaces := []net.Interface{{Name: "en0", Flags: net.FlagUp | net.FlagRunning}, {Name: "en5", Flags: net.FlagUp}, {Name: "bridge0", Flags: net.FlagUp | net.FlagRunning}}
 	addrs := func(iface net.Interface) ([]net.Addr, error) {
 		if iface.Name == "en0" {
 			return []net.Addr{&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)}, &net.IPNet{IP: net.ParseIP("192.168.2.4"), Mask: net.CIDRMask(24, 32)}}, nil

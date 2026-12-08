@@ -16,14 +16,15 @@ import (
 // card alone, since physicalProxyInterface keeps answering with it.
 
 var (
-	listProxyInterfaces = managedproxy.ListPhysicalInterfaces
-	reapplyForOutbound  = (*Server).reapplyOutboundInterface
+	listProxyInterfaces  = managedproxy.ListPhysicalInterfaces
+	reapplyAfterSettings = (*Server).reapplyNodeAfterSettings
 )
 
-// reapplyOutboundInterface applies the applied node again so the core binds
-// the card now chosen. Without an applied node, or with the environment
-// stopped, the next start binds it.
-func (s *Server) reapplyOutboundInterface() error {
+// reapplyNodeAfterSettings applies the applied node again inside the
+// settings job, so the core binds the card now chosen, or leaves the
+// interface-binding compatibility mode just turned off. Without an applied
+// node, or with the environment stopped, the next start does it.
+func (s *Server) reapplyNodeAfterSettings() error {
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {
 		return err
