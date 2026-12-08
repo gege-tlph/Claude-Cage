@@ -36,8 +36,14 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   // Only native automatic mode limits allocation to twelve million pixels.
   const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio),
     automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1);
-  const pixelsWide = Math.floor(width * ratio * limit);
-  const pixelsHigh = Math.floor(height * ratio * limit);
+  // At exactly 2x and not capped, the frame keeps even sides: a fractional
+  // pane (1000.5 CSS px while a split or the sidebar is dragged) would give
+  // 2001 pixels, half a CSS pixel on the host canvas and in the guest's
+  // logical viewport (upstream b73de2f6). Before the fitting density below.
+  const even = ratio === 2 && limit === 1;
+  const fit = (pixels) => { const floored = Math.floor(pixels); return even ? floored - (floored & 1) : floored; };
+  const pixelsWide = fit(width * ratio * limit);
+  const pixelsHigh = fit(height * ratio * limit);
   if (follow) {
     scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
     if (!desktop && hostScale > 1) {
