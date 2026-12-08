@@ -79,8 +79,10 @@ try {
   checks.push("导入本机设置、明暗主题独立保存、跟随系统实时切换、16/13 字号");
   await page
     .getByRole("region", { name: "深色主题", exact: true })
-    .getByRole("button", { name: "自定义", exact: true })
+    .getByRole("button", { name: "自定义…", exact: true })
     .click();
+  const darkEditor = page.getByRole("dialog", { name: "自定义深色主题", exact: true });
+  await darkEditor.getByRole("tab", { name: "字体与对比度", exact: true }).click();
   await page.getByLabel("深色主题代码字体", { exact: true }).fill("Menlo");
   await saved();
   const translucentSwitch = page.getByLabel("深色主题半透明侧栏", { exact: true });
@@ -88,6 +90,8 @@ try {
     await translucentSwitch.uncheck();
     await saved();
   }
+  await darkEditor.getByRole("button", { name: "完成", exact: true }).click();
+  await darkEditor.waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() => document.documentElement.dataset.translucent),
     "false",

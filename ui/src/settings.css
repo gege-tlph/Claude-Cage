@@ -977,7 +977,6 @@
 }
 .settings-page .appearance-row p,
 .settings-page .appearance-import p,
-.settings-page .theme-options-hint,
 .settings-page .theme-preset-summary p,
 .settings-page .appearance-save-state {
   font-size: var(--s-xs);
@@ -985,8 +984,7 @@
 }
 .settings-page .appearance-mode button,
 .settings-page .appearance-import button,
-.settings-page .theme-library button,
-.settings-page .theme-color-group summary {
+.settings-page .theme-library button {
   font-size: var(--s-sm);
 }
 .settings-page .theme-card-heading strong,
@@ -1000,8 +998,7 @@
 .settings-page .theme-customize,
 .settings-page .theme-color-field > span,
 .settings-page .theme-library-manage span,
-.settings-page .theme-status-preview span,
-.settings-page .theme-reset-colors {
+.settings-page .theme-status-preview span {
   font-size: var(--s-xs);
 }
 /* Hex and number fields are sized for their content; keep them compact. */

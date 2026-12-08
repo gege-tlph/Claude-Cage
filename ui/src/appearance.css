@@ -305,7 +305,7 @@ button.primary:hover:not(:disabled) {
   border-top: 1px solid var(--line-subtle);
   border-radius: 0;
   padding: 9px 14px;
-  justify-content: space-between;
+  justify-content: flex-start;
   font-size: 0.786rem;
   color: var(--muted);
   background: transparent;
@@ -314,34 +314,106 @@ button.primary:hover:not(:disabled) {
   background: var(--hover);
   color: var(--strong);
 }
-.theme-customize .rotated {
-  transform: rotate(180deg);
+/* 自定义: the page behind stays clear, each color shows on it at once. */
+.theme-editor-scrim,
+:root[data-theme="dark"] .theme-editor-scrim {
+  background: transparent;
+  backdrop-filter: none;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: 56px 32px 20px;
 }
-.theme-options {
-  padding: 16px;
-  border-top: 1px solid var(--line);
+.theme-editor-scrim .modal {
+  width: min(640px, 100%);
+  height: min(560px, calc(100dvh - 76px));
 }
-.settings-content
-  .theme-options
-  label:not(.check-line):not(.choice):not(.toggle-row) {
+.theme-editor-scrim .modal-head {
+  height: 52px;
+}
+.theme-editor-scrim .modal h2 {
+  font-size: 1.0714rem;
+}
+.theme-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+}
+.theme-editor-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-inline-end: 1px solid var(--line);
+  overflow: auto;
+}
+.theme-editor-tabs button {
+  justify-content: flex-start;
+  text-align: start;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  padding: 7px 10px;
+  min-height: 0;
+  font-size: 0.857rem;
+  color: var(--muted);
+  background: transparent;
+}
+.theme-editor-tabs button:hover:not([aria-selected="true"]) {
+  background: var(--hover);
+  color: var(--strong);
+}
+.theme-editor-tabs button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--strong);
+  font-weight: 550;
+}
+.theme-editor-panel {
+  padding: 6px 18px 16px;
+  overflow: auto;
+}
+.theme-editor-panel > .theme-color-field + .theme-color-field {
+  border-top: 1px solid var(--line-subtle);
+}
+.theme-editor-fonts {
+  padding-top: 10px;
+}
+.theme-editor-fonts label:not(.appearance-switch) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   font-size: 0.857rem;
   margin-bottom: 16px;
 }
-.theme-options output {
+.theme-editor-fonts output {
   float: right;
   color: var(--muted);
 }
-.settings-content .theme-options input[type="range"] {
+.theme-editor-fonts input[type="range"] {
   height: 20px;
   padding: 0;
   border: 0;
   accent-color: var(--accent);
 }
-.settings-content
-  .theme-options
-  input:not([type="checkbox"]):not([type="range"]) {
-  height: 34px;
+.theme-editor-scrim .modal-footer {
+  justify-content: flex-end;
+  padding: 12px 18px;
+}
+.theme-editor-reset {
+  margin-inline-end: auto;
+}
+.theme-editor-name {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
   font-size: 0.857rem;
+}
+.theme-editor-note {
+  color: var(--success);
+  font-size: 0.786rem;
+}
+.theme-editor-failure {
+  color: var(--danger);
+  font-size: 0.786rem;
 }
 .settings-content .appearance-switch {
   display: flex !important;
@@ -467,8 +539,7 @@ button.primary:hover:not(:disabled) {
   font-weight: 600;
   color: var(--strong);
 }
-.theme-library-heading p,
-.theme-options-hint {
+.theme-library-heading p {
   color: var(--muted);
   font-size: 0.857rem;
   line-height: 1.6;
@@ -562,18 +633,6 @@ button.primary:hover:not(:disabled) {
   color: var(--danger);
   font-size: 0.786rem;
 }
-.theme-color-group {
-  border-top: 1px solid var(--line);
-}
-.theme-color-group summary {
-  padding: 12px 0;
-  font-size: 0.857rem;
-  font-weight: 500;
-  cursor: var(--control-cursor);
-}
-.theme-color-group summary:hover {
-  color: var(--link);
-}
 .theme-terminal-preview {
   padding: 12px;
   border: 1px solid var(--line);
@@ -588,14 +647,6 @@ button.primary:hover:not(:disabled) {
   height: 12px;
   vertical-align: middle;
   margin-left: 4px;
-}
-.theme-reset-colors {
-  width: 100%;
-  margin: 12px 0 20px;
-  font-size: 0.786rem;
-}
-.theme-customize svg {
-  transition: transform 120ms;
 }
 @media (max-width: 1050px) {
   .theme-library-fields {
@@ -659,4 +710,9 @@ button.primary:hover:not(:disabled) {
 }
 .theme-status-preview svg {
   flex: none;
+}
+/* Swatch, value, then the slot for 恢复: values line up in one column. */
+.theme-editor-panel .theme-color-value {
+  display: grid;
+  grid-template-columns: 24px 96px 24px;
 }

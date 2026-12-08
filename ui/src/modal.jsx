@@ -28,7 +28,8 @@ function focusModal(node) {
 // the page around it is clicked: one that pops up on its own must not take a
 // click meant for the page as an answer. closeLabel names what the close
 // button does, when that is more than closing.
-export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板" }) {
+// scrimClassName styles the page around it, as the theme editor's clear one.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "" }) {
   const tr = useTranslation();
   const panel = useRef(),
     closeRef = useRef(onClose);
@@ -80,7 +81,9 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       )
         return;
       if (e.key === "Escape") {
-        if (e.target.closest('[role="combobox"][aria-expanded="true"]')) return;
+        // An open list, or a field that undoes its own step on Escape
+        // (data-modal-escape="field"), keeps the dialog open.
+        if (e.target.closest?.('[role="combobox"][aria-expanded="true"], [data-modal-escape="field"]')) return;
         e.preventDefault();
         // Closing this one can make the next dialog the last one before its
         // listener runs: one Escape closes one dialog.
@@ -128,7 +131,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
   }, []);
   return (
     <div
-      className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}`}
+      className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}${scrimClassName ? " " + scrimClassName : ""}`}
       onMouseDown={(e) => {
         if (scrimCloses && e.target === e.currentTarget) onClose?.();
       }}
