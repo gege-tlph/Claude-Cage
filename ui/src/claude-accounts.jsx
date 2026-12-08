@@ -487,9 +487,9 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts
         {profile.source === "managed" && !profile.code_unlinked && (
           <label className="check-line claude-history-separate"
             title={active > 0 ? tr("请先结束该账号的终端，再切换历史保存方式") : profile.history_isolated ? tr("单独保存历史") : tr("共用历史")}>
-            <input type="checkbox" checked={Boolean(profile.history_isolated)} disabled={busy || !!environment || active > 0}
-              onChange={(e) => { const isolated = e.target.checked; perform(() => change({ action: "history", id: profile.id, history_isolated: isolated })); }} />
             <span>{tr("单独保存历史")}</span>
+            <input type="checkbox" role="switch" checked={Boolean(profile.history_isolated)} disabled={busy || !!environment || active > 0}
+              onChange={(e) => { const isolated = e.target.checked; perform(() => change({ action: "history", id: profile.id, history_isolated: isolated })); }} />
           </label>
         )}
         </div>

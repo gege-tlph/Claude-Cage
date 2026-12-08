@@ -2155,9 +2155,9 @@ function App() {
           <div className="modal-body">
             {(Array.isArray(dialog.body) ? dialog.body : [dialog.body]).map((line, index) => <p key={index}>{tr(line)}</p>)}
             {dialog.check && <label className="modal-check">
-              <input type="checkbox" checked={Boolean(dialog.checked)} disabled={dialog.pending}
-                onChange={event => setDialog(current => current && { ...current, checked: event.target.checked })} />
               <span>{tr(dialog.check)}</span>
+              <input type="checkbox" role="switch" checked={Boolean(dialog.checked)} disabled={dialog.pending}
+                onChange={event => setDialog(current => current && { ...current, checked: event.target.checked })} />
             </label>}
             {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.error} /></div>}
           </div>

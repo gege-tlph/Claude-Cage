@@ -4,7 +4,7 @@ import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
 import { useTranslation } from "./interface-language.mjs";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
-import { focusChecked, MenuGroup, moveFocus, RadioItem } from "./popup-menu";
+import { focusChecked, MenuGroup, moveFocus, RadioItem, SwitchItem } from "./popup-menu";
 import { TERMINAL_LIMIT } from "./session-order.mjs";
 import {
   autoSelectionUnavailable,
@@ -147,8 +147,8 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
         </MenuGroup>
       </div>
       <div className="popup-menu-separator" role="separator" />
-      <label className="popup-menu-check"><input type="checkbox" checked={handoff} disabled={busy}
-        onChange={e => { manualHandoff.current = true; setHandoff(e.target.checked); }} />{tr("额度用尽后自动接续")}</label>
+      <SwitchItem checked={handoff} disabled={busy} label={tr("额度用尽后自动接续")}
+        onChange={checked => { manualHandoff.current = true; setHandoff(checked); }} />
       {handoff && <p className="popup-menu-note">{tr(handoffNote)}</p>}
       <div className="popup-menu-footer">
         <button type="button" className="primary" disabled={busy || (autoDisabled && account === "auto")}

@@ -69,7 +69,7 @@ try {
   await shot('import-results');
   await importer.getByRole('button', { name: '完成并关闭', exact: true }).click();
   await importer.waitFor({ state: 'hidden' });
-  const enabled = settings.getByRole('checkbox', { name: '启用 阅读助手', exact: true });
+  const enabled = settings.getByRole('switch', { name: '启用 阅读助手', exact: true });
   assert.equal(await enabled.isChecked(), false);
   await enabled.click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="启用 阅读助手"]')?.checked === true);

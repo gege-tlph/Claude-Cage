@@ -43,7 +43,7 @@ for (const platform of ["windows", "darwin", "linux"]) {
     await page.goto(workbenchURL);
   };
   const menu = () => page.getByRole("button", { name: /^账户菜单，/ });
-  const remember = () => page.getByRole("checkbox", { name: /^记住我/ });
+  const remember = () => page.getByRole("switch", { name: /^记住我/ });
   const trustReply = () => page.waitForResponse(response => response.url().endsWith("/api/client/trusted-login"));
   const login = async (password = "fixture-password") => {
     await page.getByLabel("账户密码", { exact: true }).fill(password);
@@ -154,7 +154,7 @@ try {
   remote.state.account.unlocked = false;
   await remote.page.reload();
   await remote.page.getByLabel("账户密码", { exact: true }).waitFor();
-  assert.equal(await remote.page.getByRole("checkbox", { name: /^记住我/ }).count(), 0);
+  assert.equal(await remote.page.getByRole("switch", { name: /^记住我/ }).count(), 0);
   assert.deepEqual(remote.errors, []);
   console.log("PASS remote: local computer trust is unavailable for a remote host");
 } finally { await remote.browser.close(); }

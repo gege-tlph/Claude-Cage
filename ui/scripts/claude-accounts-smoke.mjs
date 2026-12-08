@@ -249,7 +249,7 @@ try {
       assert.equal(await picker.getByRole("radio", { name: "自动选择账号" }).isDisabled(), expectedDefault !== "auto");
     }
     if (account) await picker.locator(`[role="radio"][data-value="${account}"]`).click();
-    const checkbox = page.getByRole("checkbox", {name:"额度用尽后自动接续"});
+    const checkbox = page.getByRole("switch", {name:"额度用尽后自动接续"});
     assert.equal(await checkbox.isChecked(), false);
     if (handoff) {
       await checkbox.check();

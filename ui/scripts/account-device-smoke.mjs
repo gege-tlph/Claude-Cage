@@ -35,15 +35,15 @@ try {
  Object.assign(state.account,{exists:false,unlocked:false,username:'',devices:{}});
  await page.reload();
  await page.getByRole("button", { name: "从 Cage 配置" }).click();
- const defaultRemember=page.getByRole('checkbox',{name:/记住登录/});
+ const defaultRemember=page.getByRole('switch',{name:/记住登录/});
  await defaultRemember.waitFor();assert.equal(await defaultRemember.isChecked(),true);
  await page.getByLabel('用户名',{exact:true}).fill('林间工作室');
  await page.getByLabel('设置密码',{exact:true}).fill('fixture-password');
  await page.getByLabel('确认密码',{exact:true}).fill('fixture-password');
  await page.getByRole('button',{name:'创建本地账户',exact:true}).click();await menu().waitFor();
  await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
- const automatic=page.getByRole('checkbox',{name:/记住登录/});
- const biometric=page.getByRole('checkbox',{name:/使用 Touch ID 解锁/});
+ const automatic=page.getByRole('switch',{name:/记住登录/});
+ const biometric=page.getByRole('switch',{name:/使用 Touch ID 解锁/});
  await page.waitForFunction(()=>document.querySelector('.account-device-settings input')?.checked);
  assert.equal(await automatic.isChecked(),true);
  await biometric.click();await page.getByRole('status').filter({hasText:'已开启'}).waitFor();
