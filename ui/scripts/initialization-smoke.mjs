@@ -51,7 +51,7 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
   try {
     await page.getByRole("heading", { name: "下一步：重启环境并重新检测", exact: true }).waitFor();
     assert.equal(await restart().count(), 1);
-    assert.equal(await page.getByRole("button", { name: /^(重试|运行)网络与隔离检查$/ }).count(), 0,
+    assert.equal(await page.getByRole("button", { name: "网络与隔离检查", exact: true }).count(), 0,
       "a retry must not compete with the required restart");
     assert.equal(await page.getByRole("button", { name: /^(继续安装|重新启动并检查)$/ }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "进入工作台", exact: true }).count(), 0);
@@ -205,7 +205,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       state.status.job = { id: "retry-network", kind: "safety", running: true, message: "正在检查联网条件" };
       return route.fulfill({ json: state.status.job });
     });
-    await page.getByRole("button", { name: "运行网络与隔离检查", exact: true }).click();
+    await page.getByRole("button", { name: "网络与隔离检查", exact: true }).click();
     await page.getByText("正在检查联网条件", { exact: true }).waitFor();
     assert.equal(networkChecks, 1);
     assert.equal(starts, 2, "network recovery must not restart installation");

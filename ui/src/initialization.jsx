@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, LoaderCircle, ShieldCheck } from "lucide-react";
+import { Check, ChevronLeft, LoaderCircle } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { isRemoteClient } from "./client-context.mjs";
 import { useAccount } from "./account";
@@ -8,7 +8,7 @@ import { InitializationStorage } from "./initialization-storage";
 import { GuestProfileOptions, guestOptionsForSystem } from "./guest-profile";
 import { ProxySettings } from "./proxy-settings";
 import { InitializationDNS } from "./initialization-dns";
-import { SetupProgress } from "./setup-progress";
+import { SetupProgress, SetupStateCard } from "./setup-progress";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { InitializationDetails } from "./initialization-checks";
 import { StatusActivity } from "./status-activity";
@@ -399,12 +399,16 @@ function Initialization({ initial, onComplete }) {
           {step === "install" && <>
             {finishedCard ? <SetupProgress job={finishedCard} finished entering={entering} onEnter={enter} disconnected={Boolean(connectionError)} />
             : checkingCard ? <SetupProgress job={checkingCard} checking onStop={stop} disconnected={Boolean(connectionError)} />
-            : showReady ? <div className="initialization-ready"><ShieldCheck size={36} /><h2 role={entering ? "status" : undefined}>{tr(entering ? "正在进入工作台" : "环境已就绪")}</h2></div> : <>
+            : showReady ? <SetupStateCard className="initialization-ready" percent={100} busy={entering} role={entering ? "status" : undefined}
+              title={tr(entering ? "正在进入工作台" : "环境已就绪")} /> : <>
             {needsRestart && <section className="initialization-notice" aria-label={tr("需要重启环境")}><h2>{tr("需要重启环境")}</h2><button className="primary" disabled={busy || Boolean(connectionError)} onClick={restart}>{status.vm_running ? tr("重启环境并检查") : tr("启动环境并检查")}</button></section>}
             {progress ? <SetupProgress job={progress} onStop={stop} onRetry={needsRestart ? restart : install} onTool={initializationTool} disconnected={Boolean(connectionError) || submitting} /> : checkPending
               // Installed and connected: the network check is this card's state (no second block).
-              ? <div className="initialization-operation" role="status"><p>{status.safety?.error || installJob.error || status.network_error || tr("网络与隔离未检查")}</p><button className="primary" disabled={Boolean(connectionError)} onClick={checkNetwork}>{tr("网络与隔离检查")}</button></div>
-              : mirrors ? null : <div className="initialization-operation" role="status"><p>{(installBusy || backgroundRunning) && <LoaderCircle size={18} className="spin" />}{measuring ? tr("正在测量软件源速度…") : backgroundRunning ? localizeBackendMessage(job.message, tr) || tr("正在更新订阅…") : stopped ? tr("安装已停止") : installMessage || (status.vm_running ? tr("环境已启动") : resumable ? tr("安装未完成") : tr("未开始"))}</p>{!busy && !installJob.error && !mirrors && !needsRestart && <button className="primary" disabled={Boolean(connectionError)} onClick={install}>{status.ready ? tr("重新启动并检查") : resumable ? tr("继续安装") : tr("开始安装")}</button>}{installBusy && !measuring && <button onClick={stop} disabled={submitting}>{tr("停止安装")}</button>}</div>}
+              ? <SetupStateCard className="initialization-operation" role="status" current="services" title={tr("网络与隔离未检查")}
+                error={status.safety?.error || installJob.error || status.network_error}>
+                <button className="primary" disabled={Boolean(connectionError)} onClick={checkNetwork}>{tr("网络与隔离检查")}</button>
+              </SetupStateCard>
+              : mirrors ? null : <SetupStateCard className="initialization-operation" role="status" busy={installBusy || backgroundRunning} title={measuring ? tr("正在测量软件源速度…") : backgroundRunning ? localizeBackendMessage(job.message, tr) || tr("正在更新订阅…") : stopped ? tr("安装已停止") : installMessage || (status.vm_running ? tr("环境已启动") : resumable ? tr("安装未完成") : tr("未开始"))}>{!busy && !installJob.error && !mirrors && !needsRestart && <button className="primary" disabled={Boolean(connectionError)} onClick={install}>{status.ready ? tr("重新启动并检查") : resumable ? tr("继续安装") : tr("开始安装")}</button>}{installBusy && !measuring && <button onClick={stop} disabled={submitting}>{tr("停止安装")}</button>}</SetupStateCard>}
             {installJob.error && !progress && !checkPending && installJob.failure && <FailureCard failure={installJob.failure} hide={["settings:project", "settings:resources"]} labels={{ "settings:network": "网络代理", "settings:dns": "网络代理" }}
               onTool={(name) => initializationTool(name, installJob.failure)} />}
             {installJob.error && !progress && !checkPending && !installJob.failure && <div className="initialization-notice" role="alert"><SafetyMessage message={installJob.error} />{!networkPending && !needsRestart && <button className="primary" disabled={busy || Boolean(connectionError)} onClick={install}>{tr("继续安装")}</button>}</div>}
