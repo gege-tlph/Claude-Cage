@@ -70,6 +70,20 @@ internal static class UpdateWaitTests
             var message = await reading;
             Check(message is { Restore: true } && message.Value.Confirmation == token, $"second start sent {token}, the running App read {message}");
         }
+        // A start on another Win32 desktop asks for the window (#1512).
+        {
+            using var handOver = new MemoryStream();
+            InstanceMessage.Write(handOver, null, handOver: true);
+            handOver.Position = 0;
+            Check(await InstanceMessage.Read(handOver, CancellationToken.None) is { HandOver: true, Restore: false }, "hand-over request was not read");
+            // The update helper's start keeps sending its token.
+            using var helper = new MemoryStream();
+            var token = Guid.NewGuid();
+            InstanceMessage.Write(helper, token, handOver: true);
+            helper.Position = 0;
+            var read = await InstanceMessage.Read(helper, CancellationToken.None);
+            Check(read is { HandOver: false, Restore: true } && read.Value.Confirmation == token, "a confirmation was sent as a hand-over");
+        }
         // An old second start sends only 1; anything else is ignored.
         using var unknown = new MemoryStream([7, 1]);
         Check(await InstanceMessage.Read(unknown, CancellationToken.None) == null, "unknown message was accepted");

@@ -66,14 +66,25 @@ internal static class Program
         // still being replaced; it ends only for a helper that hangs.
         if (helper != null && UpdateWait.Legacy(helper) && !UpdateWait.Wait(UpdateWait.InstallPath, instanceMutex, TimeSpan.FromMinutes(15))) return 0;
         using var mutex = new Mutex(true, instanceMutex, out var owner);
+        var desktopMarker = SingleInstance.DesktopMarker(key, SingleInstance.CurrentDesktop());
         if (!owner)
         {
             if (SmokeOutput != null) return 3;
+            // An App whose window is on another Win32 desktop cannot show it
+            // here: it closes its window, its mutex passes to this start, and
+            // this start opens here (#1512). It refuses while it starts its
+            // backend or installs or completes an update; this start then
+            // gives up after 15 s.
+            var handOver = SingleInstance.HandOverWanted(SingleInstance.AppOnThisDesktop(desktopMarker), confirmation);
             try
             {
-                using var client = new NamedPipeClientStream(".", "Cage-" + key, PipeDirection.Out, PipeOptions.CurrentUserOnly);
-                client.Connect(3000);
-                InstanceMessage.Write(client, confirmation);
+                SingleInstance.Signal(key, confirmation, handOver);
+                if (handOver)
+                {
+                    try { owner = mutex.WaitOne(TimeSpan.FromSeconds(15)); }
+                    catch (AbandonedMutexException) { owner = true; }
+                    if (!owner) MessageBox.Show(InterfaceLanguage.Text("Cage lite 已在运行，但窗口暂时无法唤起。请从任务栏打开 Cage lite。"), "Cage lite");
+                }
             }
             // The update helper reports an App that could not take its token.
             catch (Exception error) when (confirmation != null && error is (IOException or UnauthorizedAccessException)) { }
@@ -82,8 +93,11 @@ internal static class Program
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { MessageBox.Show(InterfaceLanguage.Text("Cage lite 已在运行，但窗口暂时无法唤起。请从任务栏打开 Cage lite。"), "Cage lite"); }
             catch (TimeoutException) { MessageBox.Show(InterfaceLanguage.Text("Cage lite 正在启动，请稍候。"), "Cage lite"); }
             if (confirmation is { } handed) AppUpdater.AwaitConfirmation(handed, TimeSpan.FromSeconds(115));
-            return 0;
+            if (!owner) return 0;
         }
+        // Held, never locked: its existence tells a later start that this
+        // App's window is on the same desktop.
+        using var onThisDesktop = new Mutex(false, desktopMarker);
         using var form = new MainWindow();
         using var cancellation = new CancellationTokenSource();
         _ = Task.Run(async () =>
@@ -98,6 +112,7 @@ internal static class Program
                     if (await InstanceMessage.Read(pipe, cancellation.Token) is not { } message) continue;
                     if (message.Confirmation is { } token) form.AcceptUpdateConfirmation(token);
                     if (message.Restore && form.IsHandleCreated) form.BeginInvoke(form.RestoreWindow);
+                    if (message.HandOver && form.IsHandleCreated) form.BeginInvoke(form.HandOver);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (IOException) { }
