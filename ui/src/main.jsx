@@ -39,7 +39,6 @@ import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
 import { AppearanceProvider } from "./appearance";
-import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
 import { environmentState } from "./tray-state.mjs";
@@ -2664,15 +2663,12 @@ function App() {
                   )}
                   </div>
                   </>}
-                  <div className="start-project-box">
+                  {/* One state, one place (user 12-08, option B): the status bar's
+                      network item keeps the only shield; with the greeting the
+                      card is just its button. */}
+                  <div className={`start-project-box${greeting ? " start-project-box--bare" : ""}`}>
                     <div className="start-project-row">
-                      <div className="environment-summary">
-                        <span className="environment-shield-badge" aria-hidden="true">
-                          <EnvironmentShield
-                            healthy={status.ready && network.mode === "open"}
-                            size={20}
-                          />
-                        </span>
+                      {!greeting && <div className="environment-summary">
                         <span className="environment-summary-copy">
                           <strong>{tr("隔离环境")}</strong>
                           <small className="environment-status-line">
@@ -2686,7 +2682,7 @@ function App() {
                                   : tr("环境已停止")}
                           </small>
                         </span>
-                      </div>
+                      </div>}
                       <button
                         className="primary"
                         ref={showHome ? terminalTrigger : undefined}

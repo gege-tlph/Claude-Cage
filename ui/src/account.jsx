@@ -634,7 +634,10 @@ function AccountRecoveryRow({ disabled, onDirty }) {
   );
 }
 
-export function AccountMenu({ onSettings, onConfirm, onStatus, busy }) {
+// environment: { mode, label } of the environment's network, shown as a dot
+// on the avatar (user 12-08, option B: the sidebar's own status row is gone;
+// the status bar's network item opens the checklist).
+export function AccountMenu({ onSettings, onConfirm, onStatus, busy, environment }) {
   const tr = useTranslation();
   const { account, act, deviceNotice, setDeviceNotice } = useAccount();
   useEffect(() => {
@@ -687,9 +690,15 @@ export function AccountMenu({ onSettings, onConfirm, onStatus, busy }) {
         aria-label={tr("账户菜单，{0}", (account.username))}
         aria-expanded={open}
         aria-haspopup="menu"
+        title={environment?.label || undefined}
+        aria-describedby={environment?.label ? "account-environment-state" : undefined}
         onClick={() => setOpen(!open)}
       >
-        <AccountAvatar account={account} />
+        <span className="account-avatar-status">
+          <AccountAvatar account={account} />
+          {environment && <i className={`status-dot ${environment.mode} account-status-dot`} aria-hidden="true" />}
+        </span>
+        {environment?.label && <span id="account-environment-state" hidden>{environment.label}</span>}
         <span className="account-trigger-name">
           <strong>{account.username}</strong>
           <small>{account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : tr("本地账户")}</small>
