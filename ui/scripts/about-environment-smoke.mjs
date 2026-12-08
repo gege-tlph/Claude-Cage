@@ -52,18 +52,18 @@ async function open({ running = true, componentsCurrent = false, remote = false,
   try {
     await environment.getByRole("status").filter({ hasText: "需要更新" }).waitFor();
     const table = environment.getByRole("table", { name: "环境工具" });
-    await environment.getByText("7 项，2 项可更新", { exact: true }).waitFor();
-    assert.equal(await table.getByText("可更新", { exact: true }).count(), 2);
-    await table.getByText("4.106.2 → 4.106.3", { exact: true }).waitFor();
-    await table.getByText("1.19.33 → 1.19.34", { exact: true }).waitFor();
+    await environment.getByText("2 项可更新", { exact: true }).waitFor();
+    assert.equal(await table.getByText(/^→ /).count(), 2);
+    await table.getByRole("row").filter({ hasText: "文件编辑器" }).getByText("4.106.2", { exact: true }).waitFor();
+    await table.getByText("→ 4.106.3", { exact: true }).waitFor();
+    await table.getByText("→ 1.19.34", { exact: true }).waitFor();
     assert.equal(await table.getByText("浏览器", { exact: true }).count(), 0, "current rows start folded");
     await table.getByRole("button", { name: "其余 5 项" }).click();
     await table.getByText("浏览器", { exact: true }).waitFor();
     await table.getByText("Debian 安全更新", { exact: true }).waitFor();
     await table.getByText("官方最新版", { exact: true }).waitFor();
     assert.equal(await table.getByText("最新", { exact: true }).count(), 2, "only version-numbered tools say 最新");
-    assert.equal(await environment.getByRole("button", { name: "更新环境工具", exact: true }).isDisabled(), true, "tools wait for components");
-    assert.equal(await environment.getByRole("button", { name: "更新环境工具", exact: true }).getAttribute("title"), "先更新环境组件");
+    assert.equal(await environment.getByRole("button", { name: "更新环境工具", exact: true }).count(), 0, "one next step: tools wait for components");
     await environment.getByText("v4.4212.0", { exact: true }).waitFor();
     assert.equal(await environment.getByText("服务器", { exact: true }).count(), 0, "no server row on this computer");
     await environment.getByRole("button", { name: "更新环境组件", exact: true }).click();
@@ -93,7 +93,7 @@ async function open({ running = true, componentsCurrent = false, remote = false,
     await environment.getByText("7 项", { exact: true }).waitFor();
     const table = environment.getByRole("table", { name: "环境工具" });
     await table.getByRole("button", { name: "全部 7 项" }).click();
-    assert.equal(await table.getByText("可更新", { exact: true }).count(), 0);
+    assert.equal(await table.getByText(/^→ /).count(), 0);
     assert.equal(await table.getByText("最新", { exact: true }).count(), 0, "a stopped environment confirms nothing");
     assert.equal(await environment.getByRole("button", { name: "更新环境工具", exact: true }).isDisabled(), true);
     assert.deepEqual(errors, []);

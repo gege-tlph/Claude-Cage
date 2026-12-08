@@ -78,22 +78,22 @@ export function EnvironmentVersions({ status, onConfirm }) {
   const outdated = rows.filter((row) => row.outdated);
   const others = rows.filter((row) => !row.outdated);
   const failure = error || data?.error;
-  const versionCell = (row) => row.outdated
-    ? <span className="about-tool-version" title={row.raw}>{row.current || "—"}{" → "}{row.required}</span>
-    : <span className="about-tool-version" title={row.raw}>{row.current || "—"}</span>;
-  const tag = (row) => row.outdated ? <span className="about-chip about-chip--update">{tr("可更新")}</span>
-    : row.comparable ? <span className="about-chip">{tr("最新")}</span>
-      : row.required ? <span className="about-tool-source">{tr(row.required)}</span> : <span />;
+  // Three plain columns: name, installed version, where it goes. Only an
+  // update is colored; the rest say 最新 or what they follow.
+  const target = (row) => row.outdated ? <span className="about-tool-target about-tool-target--update">{"→ " + row.required}</span>
+    : row.comparable ? <span className="about-tool-target">{tr("最新")}</span>
+      : row.required ? <span className="about-tool-target">{tr(row.required)}</span> : null;
+  // One next step at a time: the tools wait for the components.
   const componentsFirst = Boolean(data?.components?.update_required);
   const toolRow = (row) => <div className="about-tool-row" key={row.key} role="row">
     <span role="cell">{tr(row.name)}</span>
-    <span role="cell">{versionCell(row)}</span>
-    <span role="cell">{tag(row)}</span>
+    <span role="cell" className="about-tool-version" title={row.raw}>{row.current || "—"}</span>
+    <span role="cell">{target(row)}</span>
   </div>;
   return (
     <section className="settings-card about-environment" aria-label={tr("环境组件")}>
       <div className="settings-row">
-        <div className="settings-row-copy">
+        <div className="about-tools-title">
           <strong>{tr("环境组件")}</strong>
           <small role="status">{stateLabel}</small>
         </div>
@@ -107,13 +107,13 @@ export function EnvironmentVersions({ status, onConfirm }) {
       </div>}
       {rows.length > 0 && <>
         <div className="settings-row about-tools-head">
-          <div className="settings-row-copy">
+          <div className="about-tools-title">
             <strong>{tr("环境工具")}</strong>
-            <small>{outdated.length ? tr("{0} 项，{1} 项可更新", rows.length, outdated.length) : tr("{0} 项", rows.length)}</small>
+            <small>{outdated.length ? tr("{0} 项可更新", outdated.length) : tr("{0} 项", rows.length)}</small>
           </div>
-          <div className="settings-row-control">
-            <button disabled={busy || !data?.tools_update_allowed} title={componentsFirst ? tr("先更新环境组件") : undefined} onClick={() => update(true)}>{tr("更新环境工具")}</button>
-          </div>
+          {!componentsFirst && <div className="settings-row-control">
+            <button disabled={busy || !data?.tools_update_allowed} onClick={() => update(true)}>{tr("更新环境工具")}</button>
+          </div>}
         </div>
         <div className="about-tools" role="table" aria-label={tr("环境工具")}>
           {outdated.map(toolRow)}
@@ -126,10 +126,10 @@ export function EnvironmentVersions({ status, onConfirm }) {
           </>}
         </div>
       </>}
-      {desktop?.installed && <div className="settings-row">
-        <div className="settings-row-copy">
+      {desktop?.installed && <div className="settings-row about-desktop">
+        <div className="about-tools-title">
           <strong>Claude Desktop</strong>
-          <small><span>{desktop.version ? `v${desktop.version}` : "—"}</span>{" · "}{tr("官方软件源")}</small>
+          <small><span className="about-tool-version">{desktop.version ? `v${desktop.version}` : "—"}</span>{" · "}{tr("官方软件源")}</small>
         </div>
         <div className="settings-row-control">
           <button aria-label={tr("更新 Claude Desktop")} disabled={busy || !running} onClick={updateDesktop}>{tr("更新")}</button>

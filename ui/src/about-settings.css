@@ -31,15 +31,18 @@ body:has(.about-settings[data-says-failure]) .app-update-error { display: none; 
 .about-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 16px; padding: 0 18px 8px; }
 .about-tool-row { display: contents; font-size: var(--s-sm); color: var(--ink); }
 .about-tool-row > span { min-height: 32px; display: flex; align-items: center; }
-.about-tool-row > span:nth-child(3) { justify-content: flex-end; }
-.about-tool-version { font: var(--s-xs) var(--code-font-family); color: var(--muted); white-space: nowrap; }
-.about-tool-source { font-size: var(--s-xs); color: var(--muted); white-space: nowrap; }
-.about-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: var(--s-xs); font-weight: 500; color: var(--muted); background: var(--chrome); white-space: nowrap; }
-.about-chip--update { color: var(--warning-ink, var(--warning)); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.about-tool-row > span:nth-child(2) { justify-content: flex-end; }
+.about-tool-version { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.about-tool-target { font-size: var(--s-sm); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.about-tool-target--update { color: var(--warning); font-weight: 500; }
+/* Title and its count on one line. */
+.about-tools-title { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.about-tools-title > strong { font-size: var(--s-sm); font-weight: 560; color: var(--strong); }
+.about-tools-title > small { font-size: var(--s-xs); color: var(--muted); }
 .settings-page .settings-content .about-tools-more { grid-column: 1 / -1; justify-self: start; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .settings-page .settings-content .about-tools-more:hover { color: var(--strong); }
 .about-tools-more svg { transition: transform var(--duration-fast, 120ms) var(--ease-out); }
 .about-tools-more svg.rotated { transform: rotate(90deg); }
-.about-environment-foot { display: flex; justify-content: flex-end; padding: 4px 12px 10px; border-top: 1px solid var(--line-subtle); }
+.about-environment-foot { display: flex; justify-content: flex-end; padding: 2px 18px 8px; }
 .about-environment-foot .text-button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--s-sm); }
 .about-environment-error, .about-card-note { margin: 0 18px 12px; font-size: var(--s-sm); }
