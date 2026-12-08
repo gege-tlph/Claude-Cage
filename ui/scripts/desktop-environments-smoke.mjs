@@ -72,6 +72,8 @@ const { browser, page, state, errors } = await createWorkbench({
     const reply = (value) => route.fulfill({ json: value });
     if (path === "/client/language") return reply({ language: "system", active: "zh-CN", system: "zh-CN" });
     if (path === "/client/notifications") return reply({});
+    // Host-tool approvals stream (host-approval-state.mjs): nothing to approve here.
+    if (path === "/client/approvals/events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
     if (path === "/client/hosts") return reply({ hosts: [host, second] });
     if (path === "/client/local-status") return reply(local);
     if (path === "/client/context") {
@@ -145,6 +147,10 @@ try {
   await click("SSH 主机");
   await click("连接此主机");
   await page.getByText("正在验证…", { exact: true }).waitFor();
+  // 连接此主机 names the host it asks for (requestTarget options, e3d9e1b3;
+  // a stale positional call sent no host_id from 0.2.4 to 0.2.9).
+  const asked = actions.filter(([p, b]) => p === "/client/candidate" && b.mode === "remote").at(-1)?.[1];
+  assert.ok(asked?.host_id, "the remote candidate carries the host id");
   assert.equal(await page.getByRole("dialog").count(), 0);
   holdSSH = false;
   await visible("无法连接云端服务");
