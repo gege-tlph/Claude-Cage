@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { InfoButton } from "./info-button";
 import { api } from "./api";
 import "./environment-cache.css";
 import { FailureCard } from "./failure-card";
@@ -93,7 +95,14 @@ export function EnvironmentCache({ status, onConfirm }) {
   }
 
   return <section className="environment-cache" aria-label={tr("环境清理")} aria-busy={working}>
-    <h4>{tr("环境清理")}</h4>
+    <div className="env-block-head">
+      <h4>{tr("环境清理")}</h4>
+      {inventory && <InfoButton label={tr("保留的资料")}>
+        <strong>{tr("以下资料保留")}</strong>
+        {inventory.protected.map(item => <p key={item.title}>{localizeBackendMessage(item.title, tr)}{tr("：发现") + " "}{item.present}{" " + tr("处")}{item.unknown ? tr("，{0} 处无法确认", (item.unknown)) : ""}</p>)}
+        {inventory.notice && <p className="info-popover-note">{localizeBackendMessage(inventory.notice, tr)}</p>}
+      </InfoButton>}
+    </div>
     <div className="environment-version-actions">
       {(status.vm_running || status.ready) && <button disabled={working || status.job?.running} onClick={refresh}>
         {working ? tr("正在处理…") : disk || inventory ? tr("重新盘点") : status.ready ? tr("只读盘点") : tr("查看环境磁盘用量")}
@@ -111,7 +120,6 @@ export function EnvironmentCache({ status, onConfirm }) {
       {result.outcomes.map(item => <p key={item.id}>{localizeBackendMessage(result.titles[item.id] || item.id, tr)}{tr("：")}{localizeBackendMessage(item.reason, tr)}</p>)}
     </div>}
     {inventory && <>
-      <p className="field-help">{localizeBackendMessage(inventory.notice, tr)}</p>
       <div className="cache-items">
         {inventory.items.filter(item => item.state !== "absent").map(item => <label className="check-line cache-item" key={item.id}>
           <input type="checkbox" aria-label={localizeBackendMessage(item.title, tr)} checked={selected.includes(item.id)} disabled={disabled || item.state !== "ready"}
@@ -121,19 +129,14 @@ export function EnvironmentCache({ status, onConfirm }) {
         </label>)}
       </div>
       {!inventory.items.some(item => item.state !== "absent") && <p>{tr("未发现允许清单中的缓存。")}</p>}
-      <div className="cache-protected" aria-label={tr("受保护资料")}>
-        <strong>{tr("以下资料保留")}</strong>
-        {inventory.protected.map(item => <p key={item.title}>{localizeBackendMessage(item.title, tr)}{tr("：发现") + " "}{item.present}{" " + tr("处")}{item.unknown ? tr("，{0} 处无法确认", (item.unknown)) : ""}</p>)}
-      </div>
-      <div className="cache-recovery" aria-label={tr("缓存恢复批次")}>
-        <h4>{tr("缓存恢复批次")}</h4>
+      <details className="cache-recovery env-fold" aria-label={tr("缓存恢复批次")}>
+        <summary className="fold-summary"><ChevronDown size={15} className="fold-chevron" aria-hidden="true" />{tr("缓存恢复批次")}<span className="env-fold-count">{inventory.batches.length}</span></summary>
         {!inventory.batches.length && <p className="field-help">{tr("暂无可恢复批次。")}</p>}
         {inventory.batches.map(batch => <div className="setting-summary-row" key={batch.id}>
           <span>{new Date(batch.created_at * 1000).toLocaleString(activeInterfaceLanguage())} · {batch.count}{" " + tr("项缓存")}</span>
           <button disabled={disabled} onClick={() => mutate("restore", batch.id)}>{tr("恢复此批缓存")}</button>
         </div>)}
-      </div>
+      </details>
     </>}
-    <p className="field-help">{tr("盘点、保护资料与可恢复清理的流程参考了 claude-post-ban-cleanup 和 Claude-Guardian，由 Cage lite 独立实现。")}</p>
   </section>;
 }

@@ -1211,3 +1211,34 @@
 .outbound-interface-row small.outbound-interface-problem { color: var(--danger); }
 .popup-menu.outbound-interface-menu { min-width: 300px; max-width: min(360px, calc(100vw - 16px)); }
 .outbound-interface-menu .popup-menu-item > .popup-menu-hint { max-width: 60%; }
+
+/* 环境 (user 12-08): tabs, what runs now, a heading with its 「?」, folded lists. */
+.env-tabs { margin: 4px 0 14px; }
+.env-task { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 9px; font-size: .9286rem;
+  color: var(--strong); background: color-mix(in srgb, var(--accent) 10%, var(--paper)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.env-block-head { display: flex; align-items: center; gap: 6px; }
+.env-block-head h4 { margin: 0; }
+.info-button { width: 24px; height: 24px; color: var(--muted); }
+.popup-menu.info-popover { max-width: min(340px, calc(100vw - 16px)); }
+.info-popover-body { display: grid; gap: 6px; padding: 6px 8px; font-size: .8929rem; line-height: 1.5; }
+.info-popover-body p { margin: 0; color: var(--ink); }
+.info-popover-body .info-popover-note { color: var(--muted); }
+.env-fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); padding: 6px 0; }
+.env-fold-count { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 当前运行 as four tiles (resources.jsx, user 12-08). */
+.resource-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.resource-tile { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
+.resource-tile-name { font-size: .8571rem; color: var(--muted); }
+.resource-tile strong { font-size: 1.0714rem; font-variant-numeric: tabular-nums; color: var(--strong); }
+.resource-tile small { font-size: .7857rem; color: var(--muted); }
+.resource-tile-bar { display: block; height: 5px; border-radius: 3px; background: var(--chrome-dark, var(--line)); overflow: hidden; }
+.resource-tile-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+/* The first block of a 环境 tab sits right under the tabs: no rule of its own. */
+.settings-fields > [role="tabpanel"] > :first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+/* Our drawn chevron for every fold here; it turns as the account menu's does. */
+.fold-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.fold-summary::-webkit-details-marker { display: none; }
+.fold-chevron { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 160ms var(--ease-out, ease-out); }
+details[open] > .fold-summary > .fold-chevron { transform: none; }
+@media (prefers-reduced-motion: reduce) { .fold-chevron { transition: none; } }

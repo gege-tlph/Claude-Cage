@@ -13,6 +13,9 @@ export function EnvironmentStorage({ status, onConfirm }) {
   const [directory, setDirectory] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  // The new location's field opens on 更改位置… (user 12-08: 环境 › 资源
+  // shows the current directory only).
+  const [changing, setChanging] = useState(false);
   const job = status.job;
   const recovery = status.storage_recovery?.required ? status.storage_recovery : location?.recovery;
   // Neither missing nor recoverable: only a rebuild leaves it (#846).
@@ -110,16 +113,21 @@ export function EnvironmentStorage({ status, onConfirm }) {
     {location?.missing && location.error && <p role="alert" className="error-message"><SafetyMessage message={location.error} /></p>}
     {location?.backup && <p className="field-help">{tr("迁移前的备份保存在") + " "}<code>{location.backup}</code></p>}
     {location?.reset && <p className="field-help">{tr("重建前的存储保存在") + " "}<code>{location.reset}</code></p>}
+    {!(changing || directory) ? <div className="storage-actions">
+      <button type="button" disabled={formLocked} onClick={() => setChanging(true)}>{tr("更改位置…")}</button>
+    </div> : <>
     <label>{tr("新存储位置")}
       <input value={directory} onChange={(e) => { setDirectory(e.target.value); setError(""); }} spellCheck="false"
-        disabled={formLocked} placeholder={tr("本地磁盘上专用空文件夹的完整路径")} />
+        disabled={formLocked} placeholder={tr("本地磁盘上专用空文件夹的完整路径")} autoFocus />
     </label>
     <div className="storage-actions">
       {nativeAvailable() && <button type="button" disabled={formLocked} onClick={choose}><FolderOpen size={15} />{tr("选择文件夹")}</button>}
       <button type="button" disabled={formLocked || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
         {location?.has_environment ? tr("迁移到此位置") : tr("使用此位置")}
       </button>
+      <button type="button" disabled={formLocked} onClick={() => { setChanging(false); setDirectory(""); setError(""); }}>{tr("取消")}</button>
     </div>
+    </>}
     </>}
     {storageJob && job.running && <p role="status" className="field-help">{localizeBackendMessage(job.message, tr)}</p>}
     {error && error !== recovery?.error && error !== unavailable?.error && <p role="alert" className="error-message"><SafetyMessage message={error} /></p>}

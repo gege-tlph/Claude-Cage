@@ -7,8 +7,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { recheck: "Recheck install status", settings: "Environment and recovery", missing: "Environment storage folder no longer exists: " }
-  : { recheck: "重新检查安装状态", settings: "环境与恢复", missing: "环境存储目录已不存在：" };
+  ? { recheck: "Recheck install status", settings: "Environment", missing: "Environment storage folder no longer exists: " }
+  : { recheck: "重新检查安装状态", settings: "环境", missing: "环境存储目录已不存在：" };
 const folder = "C:\\Users\\demo\\Documents\\A very long folder name for the Cage environment storage\\CageData";
 let missing = true;
 let reads = 0;
@@ -35,7 +35,8 @@ try {
   const card = await page.locator(".guest-system-picker-error").boundingBox();
   for (const button of [recheck, page.getByRole("button", { name: t.settings, exact: true })]) {
     const box = await button.boundingBox();
-    assert.ok(box.width > 80, `button squeezed to ${box.width}px`);
+    assert.ok(box.width > 40, `button squeezed to ${box.width}px`);
+    assert.ok(await button.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "button label clipped");
     assert.ok(box.x + box.width <= card.x + card.width + 1, "button leaves the card");
   }
 

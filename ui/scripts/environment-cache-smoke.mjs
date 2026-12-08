@@ -45,7 +45,8 @@ for (const system of ["macos", "windows-11", "debian"]) {
   const { page, browser, errors } = fixture;
   try {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
+    await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境", exact: true }).click();
+    await page.getByRole("tab", { name: "清理", exact: true }).click();
     const panel = page.getByRole("region", { name: "环境清理" });
     assert.equal(calls.length, 0, "Opening settings must not inspect or clean");
     await panel.getByRole("button", { name: "只读盘点", exact: true }).click();
@@ -75,6 +76,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
     dialog = page.getByRole("dialog", { name: "清理所选缓存？", exact: true });
     await dialog.getByRole("button", { name: "清理缓存", exact: true }).click();
     await panel.getByRole("status").getByText("缓存清理完成，恢复副本已保留", { exact: true }).waitFor();
+    await panel.locator("details.cache-recovery > summary").click();
     await panel.getByRole("button", { name: "恢复此批缓存", exact: true }).click();
     dialog = page.getByRole("dialog", { name: "恢复这批缓存？", exact: true });
     await dialog.getByRole("button", { name: "恢复缓存", exact: true }).click();
@@ -88,7 +90,8 @@ for (const system of ["macos", "windows-11", "debian"]) {
     fixture.state.status.ready = false;
     await page.reload();
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
+    await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境", exact: true }).click();
+    await page.getByRole("tab", { name: "清理", exact: true }).click();
     await panel.getByRole("button", { name: "查看环境磁盘用量", exact: true }).click();
     await panel.getByText("环境磁盘空间不足", { exact: true }).waitFor();
     assert.equal(calls.length, 6, "Offline inspection must not call cache inventory");

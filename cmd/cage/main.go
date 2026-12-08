@@ -119,7 +119,7 @@ func run() int {
 	cli.Command = "claude-cage"
 	cli.UpdateHint = updateHint
 	// --reset deletes the environment's disk with the user's files and logins.
-	cli.StaleBaseHint = "提示：Cage lite 的基础镜像比当前环境新。当前环境的磁盘会保留，不需要重建；请在 Cage lite 的“设置 > 环境与恢复”中更新环境组件或环境工具，也可以运行 cage update-tools。"
+	cli.StaleBaseHint = "提示：Cage lite 的基础镜像比当前环境新。当前环境的磁盘会保留，不需要重建；请在 Cage lite 的“设置 > 关于”中更新环境组件或环境工具，也可以运行 cage update-tools。"
 	args, namedAccount, err := cageArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

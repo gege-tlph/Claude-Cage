@@ -38,7 +38,7 @@ export function GuestSystemPicker({ system, onChange, onReselect, onSettings, re
   if (!view || !system) return error ? <div className="guest-system-picker guest-system-picker-error"><span role="alert">{localizeBackendMessage(error, tr)}</span>
     <div className="guest-system-picker-actions">
       <button type="button" onClick={() => retry((n) => n + 1)}>{tr("重新检查安装状态")}</button>
-      {onSettings && <button type="button" onClick={onSettings}>{tr("环境与恢复")}</button>}
+      {onSettings && <button type="button" onClick={onSettings}>{tr("环境")}</button>}
     </div></div> : null;
   if (!view.pending) return null;
   return (

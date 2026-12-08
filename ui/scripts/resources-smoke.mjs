@@ -27,7 +27,7 @@ async function saved(count) {
 }
 async function open() {
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
+  await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境", exact: true }).click();
   await page.getByLabel("内存上限（GiB）", { exact: true }).waitFor();
 }
 try {

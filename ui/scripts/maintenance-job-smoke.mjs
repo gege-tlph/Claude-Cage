@@ -32,10 +32,11 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
   const panel = page.getByRole("region", { name: "一键换机与指纹重置" });
   const settings = page.getByRole("button", { name: "设置", exact: true });
   const group = page.getByRole("navigation", { name: "设置分组" });
-  const environment = group.getByRole("button", { name: "环境与恢复", exact: true });
+  const environment = group.getByRole("button", { name: "环境", exact: true });
   try {
     await settings.click();
     await environment.click();
+    await page.getByRole("tab", { name: "换机", exact: true }).click();
     if (quick) await panel.getByRole("radio", { name: /快速换机（原地重置）/ }).check();
     const start = panel.getByRole("button", { name: quick ? "执行快速换机" : "一键换新机", exact: true });
     if (cleanup) await panel.getByRole("switch", { name: /彻底清理旧数据/ }).check();
@@ -56,6 +57,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
       await panel.getByText(task.message, { exact: true }).waitFor();
       await group.getByRole("button", { name: "通用", exact: true }).click();
       await environment.click();
+    await page.getByRole("tab", { name: "换机", exact: true }).click();
       await panel.getByText(task.message, { exact: true }).waitFor();
       task = { ...task, running: false, message: "已完成" };
       await panel.getByRole("status").getByText("已完成", { exact: true }).waitFor();
@@ -65,6 +67,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
     await page.reload();
     if (!await environment.isVisible()) await settings.click();
     await environment.click();
+    await page.getByRole("tab", { name: "换机", exact: true }).click();
     await panel.getByText(task.error || task.message, { exact: true }).waitFor();
     await enabled(panel.getByRole("button", { name: "一键换新机", exact: true }), "一键换新机");
     assert.equal(requestCount, 1);

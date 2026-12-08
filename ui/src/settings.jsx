@@ -16,8 +16,8 @@ import {
   ChevronDown,
   Globe2,
   Clock3,
-  FolderOpen,
   Check,
+  LoaderCircle,
   RotateCcw,
   ChevronLeft,
   House,
@@ -29,6 +29,7 @@ import {
   Info,
 } from "lucide-react";
 import { api } from "./api";
+import { localizeBackendMessage } from "./backend-message.mjs";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import "./settings.css";
 import { SafetyMessage } from "./safety-message";
@@ -46,13 +47,10 @@ import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
 import { canonicalExitPolicy } from "./safety-state.mjs";
-import { EnvironmentVersions } from "./environment-versions";
 import { EnvironmentStorage } from "./environment-storage";
 import { EnvironmentCache } from "./environment-cache";
 import { EnvironmentDeviceReset } from "./environment-device-reset";
 import { ResourceSettings } from "./resources";
-import { DiagnosticSettings } from "./diagnostics.jsx";
-import { LogLevelSettings } from "./log-level";
 import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
 import { useTranslation } from "./interface-language.mjs";
@@ -72,7 +70,7 @@ const sectionGroups = [
   [
     ["network", "网络与代理", Globe2],
     ["region", "时区与语言", Clock3],
-    ["project", "环境与恢复", RotateCcw],
+    ["project", "环境", RotateCcw],
     ["about", "关于", Info],
   ],
 ];
@@ -102,12 +100,15 @@ export function SettingsPanel({
   onTool,
 }) {
   const tr = useTranslation();
-  const activeWorkspace = workspace || status?.workspace || current.workspace || status?.projects?.[0] || "";
   const [localKeyboard, setLocalKeyboard] = useState(() => clientKeyboard(current.keyboard));
   const [accountDirty, setAccountDirty] = useState(false);
   const [proxyDirty, setProxyDirty] = useState(false);
+  // 环境's tabs (user 12-08): 资源 / 清理 / 换机 / 恢复. "project:restore" opens
+  // one directly; a storage that needs recovering opens 恢复.
+  const [envTab, setEnvTab] = useState(() => String(initialSection).split(":")[1] || (status?.storage_recovery?.required ? "restore" : "resources"));
+  useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
   const [draft, setDraft] = useState({ ...current }),
-    [section, setSection] = useState(initialSection),
+    [section, setSection] = useState(String(initialSection).split(":")[0]),
     [probe, setProbe] = useState(null),
     [probing, setProbing] = useState(false),
     [probeFailed, setProbeFailed] = useState(false),
@@ -126,7 +127,7 @@ export function SettingsPanel({
   }, [current]);
   // A node or chain chosen on 网络与代理 and not yet applied (ProxySettings).
   const [proxyPending, setProxyPending] = useState(null);
-  // Compute resources changed on 环境与恢复 and not yet saved (ResourceSettings).
+  // Compute resources changed on 环境 › 资源 and not yet saved (ResourceSettings).
   const [resourcePending, setResourcePending] = useState(null);
   const savePhase = usePhase();
   // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
@@ -407,7 +408,9 @@ export function SettingsPanel({
     [],
   );
   const contentRef = useRef();
-  const goToSection = async (id) => {
+  const goToSection = async (target) => {
+    const [id, tab] = String(target).split(":");
+    if (tab) setEnvTab(tab);
     if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
     if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
     setSection(id);
@@ -502,15 +505,39 @@ export function SettingsPanel({
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
           {section === "about" && <AboutSettings updates={appUpdates} />}
-          {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
+          {section === "archived-sessions" && <>
+            <div className="section-title">
+              <h3>{tr("已归档会话")}</h3>
+            </div>
+            <ArchivedSessions ready={status.ready && !busy} />
+          </>}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
+          {/* 环境's title, what runs now and its tabs stay usable while a task
+              runs; the tabs' own controls wait as before (fieldset below). */}
+          {section === "project" && <>
+            <div className="section-title">
+              <h3>{tr("环境")}</h3>
+            </div>
+            {status.job?.running && <div className="env-task" role="status">
+              <LoaderCircle size={14} className="spin" aria-hidden="true" />
+              <span>{localizeBackendMessage(status.job.message || "", tr) || tr("正在处理…")}</span>
+            </div>}
+            <div role="tablist" aria-label={tr("环境")} className="proxy-tabs env-tabs">
+              {[["resources", "资源"], ["clean", "清理"], ["reset", "换机"], ["restore", "恢复"]].map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={envTab === id} onClick={() => setEnvTab(id)}>{tr(label)}</button>
+              ))}
+            </div>
+          </>}
           <fieldset className="settings-fields" disabled={busy && !(section === "project" && status.storage_recovery?.required)}>
             {section === "mobile" && (isRemoteClient()
               ? <section className="section-title"><h3>{tr("连接这台电脑")}</h3><p>{tr("请先切换到这台电脑的本机环境，再生成或管理手机配对码。")}</p></section>
               : <MobilePairSettings relay={draft.mobile_relay ?? ""} savedRelay={current.mobile_relay ?? ""} onChange={value => update("mobile_relay",value)} onConfirm={onConfirm} />)}
             {section === "network" && (
               <>
+                <div className="section-title">
+                  <h3>{tr("网络与代理")}</h3>
+                </div>
                 <ProxySettings
                   onTool={settingsTool}
                   onDirty={setProxyDirty}
@@ -1001,37 +1028,35 @@ export function SettingsPanel({
             )}
             {section === "project" && (
               <>
-                <div className="section-title">
-                  <h3>{tr("环境与恢复")}</h3>
+                {/* Every tab stays mounted: an unapplied resource change, a
+                    reset in progress or a listed cache keep their state. */}
+                <div role="tabpanel" aria-label={tr("资源")} hidden={envTab !== "resources"}>
+                  {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} />}
+                  {status.local_vm_storage && !isRemoteClient() && !status.storage_recovery?.required && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
                 </div>
-                <div className="settings-card">
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <strong>{tr("当前项目")}</strong>
-                      <small className="settings-mono-path" title={activeWorkspace}>
-                        {activeWorkspace || tr("尚未选择项目")}
-                      </small>
-                    </div>
-                    <FolderOpen size={18} className="settings-row-icon" />
-                  </div>
+                <div role="tabpanel" aria-label={tr("清理")} hidden={envTab !== "clean"}>
+                  {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}
                 </div>
-                {status.local_vm_storage && !isRemoteClient() && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
-                {!status.storage_recovery?.required && <EnvironmentVersions status={status} onConfirm={onConfirm} />}
-                {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}
-                {!status.storage_recovery?.required && (
-                  <EnvironmentDeviceReset
-                    key={getClientContext().connection_id}
-                    status={status}
-                    onConfirm={onConfirm}
-                    onOpenProxy={() => setSection("network")}
-                  />
-                )}
-                {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} />}
-                <LogLevelSettings />
-                <DiagnosticSettings />
-                {status.can_restore && (
-                  <button
-                    className="text-button"
+                <div role="tabpanel" aria-label={tr("换机")} hidden={envTab !== "reset"}>
+                  {!status.storage_recovery?.required && (
+                    <EnvironmentDeviceReset
+                      key={getClientContext().connection_id}
+                      status={status}
+                      onConfirm={onConfirm}
+                      onOpenProxy={() => setSection("network")}
+                    />
+                  )}
+                </div>
+                <div role="tabpanel" aria-label={tr("恢复")} hidden={envTab !== "restore"}>
+                  {status.local_vm_storage && !isRemoteClient() && status.storage_recovery?.required && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
+                  {status.can_restore && (
+                    <div className="settings-card">
+                      <div className="settings-row">
+                        <div className="settings-row-copy">
+                          <strong>{tr("恢复上次保存前的设置")}</strong>
+                        </div>
+                        <button
+                    type="button"
                     disabled={busy}
                     onClick={async () => {
                       if (
@@ -1050,10 +1075,13 @@ export function SettingsPanel({
                       }
                     }}
                   >
-                    <RotateCcw size={14} />
-                    {tr("恢复上次保存前的设置")}
+                    {tr("恢复并重启")}
                   </button>
-                )}
+                      </div>
+                    </div>
+                  )}
+                  {!status.can_restore && !status.storage_recovery?.required && <p className="field-help">{tr("无可恢复项")}</p>}
+                </div>
               </>
             )}
           </fieldset>

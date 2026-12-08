@@ -26,7 +26,9 @@ try {
   });
   const openStorageSettings = async () => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
+    await page.getByRole("button", { name: "环境", exact: true }).click();
+    // The new location's field opens on 更改位置….
+    await page.getByRole("region", { name: "本机环境存储" }).getByRole("button", { name: "更改位置…", exact: true }).click();
   };
   await openStorageSettings();
   const panel = page.getByRole("region", { name: "本机环境存储" });
