@@ -514,7 +514,8 @@ func darwinListedInterfaces(hardware, route string, interfaces []net.Interface, 
 		seen[name] = true
 		card := PhysicalNIC{Name: name, DefaultRoute: name == defaultName}
 		if iface, ok := byName[name]; ok {
-			card.Up = iface.Flags&net.FlagUp != 0
+			// Up alone is the administrative state (O-2).
+			card.Up = iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagRunning != 0
 			if addresses, err := addrs(iface); err == nil {
 				card.IPv4 = firstIPv4(addresses)
 			}

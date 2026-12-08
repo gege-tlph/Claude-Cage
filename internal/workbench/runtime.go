@@ -895,7 +895,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	token, ready := s.credentials.Token, s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
-	s.bindRelaySwitched(oldPrefs, v.Preferences)
+	relaySwitched := s.bindRelaySwitched(oldPrefs, v.Preferences)
 	outboundSwitched := s.outboundInterfaceSwitched(oldPrefs, v.Preferences)
 	if !changed && ready && browserHomeURL(oldPrefs) != browserHomeURL(v.Preferences) {
 		ctx, cancel := s.controlContext()
@@ -921,10 +921,11 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			}
 		}
 	}
-	if outboundSwitched && !(changed && wasReady) {
-		// A restart above already bound the new card.
+	if (outboundSwitched || relaySwitched) && !(changed && wasReady) {
+		// A restart above already applied the node. Both changed at once:
+		// one apply covers both.
 		s.setMessage("正在应用内置代理节点…")
-		if err = reapplyForOutbound(s); err != nil {
+		if err = reapplyAfterSettings(s); err != nil {
 			return err
 		}
 	}

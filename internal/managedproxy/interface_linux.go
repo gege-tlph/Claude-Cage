@@ -124,7 +124,9 @@ func listLinuxInterfaces(ctx context.Context) ([]PhysicalNIC, error) {
 			Name:         iface.Name,
 			IPv4:         firstIPv4(addresses),
 			DefaultRoute: routed[iface.Name],
-			Up:           iface.Flags&net.FlagUp != 0,
+			// FlagUp is only the administrative state: a card with its cable
+			// out and a static address is up but not running (O-2).
+			Up: iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagRunning != 0,
 		})
 	}
 	return cards, nil
