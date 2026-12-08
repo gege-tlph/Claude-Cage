@@ -128,10 +128,15 @@ test ! -e /home/cage/.claude/.credentials.json
 test ! -e /home/cage/.claude.json
 test ! -e /home/cage/.claude-cage/account.json
 sh /usr/local/lib/cage-image-restore-sources
-systemctl stop ssh cage-audio.socket cage-audio.service
-systemctl stop systemd-journald@cage.service systemd-journald@cage.socket systemd-journald-dev-log@cage.socket 2>/dev/null || true
+# Units carry neutral names since #605 (audio-output, journal namespace
+# services); stopping the former cage-audio.* failed with "not loaded" and
+# ended the build here (upstream issue #1596). An optional unit that is not
+# there is not an error; one still active afterwards is.
+systemctl stop ssh
+systemctl stop audio-output.service 2>/dev/null || true
+systemctl stop systemd-journald@services.service systemd-journald@services.socket systemd-journald-dev-log@services.socket 2>/dev/null || true
 systemctl stop systemd-journald.service systemd-journald.socket systemd-journald-dev-log.socket systemd-journald-audit.socket 2>/dev/null || true
-if systemctl is-active --quiet ssh cage-audio.socket cage-audio.service systemd-journald@cage.service; then exit 1; fi
+if systemctl is-active --quiet ssh audio-output.service systemd-journald@services.service; then exit 1; fi
 rm -f /etc/ssh/ssh_host_* /etc/ssh/cage_authorized_keys
 rm -rf /home/cage/.cache/cage/downloads /home/cage/.cache/mise /home/cage/.npm /home/cage/.config/code-server /home/cage/.config/pulse
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /var/log/journal/* /run/log/journal/*
