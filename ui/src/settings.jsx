@@ -70,7 +70,7 @@ const sectionGroups = [
   [
     ["network", "网络与代理", Globe2],
     ["region", "时区与语言", Clock3],
-    ["project", "环境", RotateCcw],
+    ["project", "环境与恢复", RotateCcw],
     ["about", "关于", Info],
   ],
 ];
@@ -127,7 +127,7 @@ export function SettingsPanel({
   }, [current]);
   // A node or chain chosen on 网络与代理 and not yet applied (ProxySettings).
   const [proxyPending, setProxyPending] = useState(null);
-  // Compute resources changed on 环境 › 资源 and not yet saved (ResourceSettings).
+  // Compute resources changed on 环境与恢复 › 资源 and not yet saved (ResourceSettings).
   const [resourcePending, setResourcePending] = useState(null);
   const savePhase = usePhase();
   // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
@@ -517,13 +517,13 @@ export function SettingsPanel({
               runs; the tabs' own controls wait as before (fieldset below). */}
           {section === "project" && <>
             <div className="section-title">
-              <h3>{tr("环境")}</h3>
+              <h3>{tr("环境与恢复")}</h3>
             </div>
             {status.job?.running && <div className="env-task" role="status">
               <LoaderCircle size={14} className="spin" aria-hidden="true" />
               <span>{localizeBackendMessage(status.job.message || "", tr) || tr("正在处理…")}</span>
             </div>}
-            <div role="tablist" aria-label={tr("环境")} className="proxy-tabs env-tabs">
+            <div role="tablist" aria-label={tr("环境与恢复")} className="proxy-tabs env-tabs">
               {[["resources", "资源"], ["clean", "清理"], ["reset", "换机"], ["restore", "恢复"]].map(([id, label]) => (
                 <button key={id} type="button" role="tab" aria-selected={envTab === id} onClick={() => setEnvTab(id)}>{tr(label)}</button>
               ))}

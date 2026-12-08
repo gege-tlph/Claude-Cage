@@ -6,8 +6,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { settings: "Settings", page: "Environment", panel: "Local environment storage", rebuild: "Rebuild environment", title: "Rebuild the environment?", cancel: "Cancel", kept: "Storage before the rebuild is in" }
-  : { settings: "设置", page: "环境", panel: "本机环境存储", rebuild: "重建环境", title: "重建环境？", cancel: "取消", kept: "重建前的存储保存在" };
+  ? { settings: "Settings", page: "Environment and recovery", panel: "Local environment storage", rebuild: "Rebuild environment", title: "Rebuild the environment?", cancel: "Cancel", kept: "Storage before the rebuild is in" }
+  : { settings: "设置", page: "环境与恢复", panel: "本机环境存储", rebuild: "重建环境", title: "重建环境？", cancel: "取消", kept: "重建前的存储保存在" };
 const unplugged = "环境存储不可用，请重新连接原磁盘：E:\\CageData";
 const archive = "C:\\Users\\demo\\.claude-cage\\state-reset-20261124-170000";
 let location = { unavailable: { error: unplugged } };

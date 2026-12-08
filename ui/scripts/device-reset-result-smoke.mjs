@@ -3,8 +3,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const en = process.env.SMOKE_LANG === "en";
 const labels = en
-  ? { settings: "Settings", recovery: "Environment", tab: "New device", incomplete: "Quick switch incomplete", stage: "Write hardware identity", complete: "Quick in-place switch complete", skipped: "Uncleaned items", browser: "Full browser profile and sign-ins" }
-  : { settings: "设置", recovery: "环境", tab: "换机", incomplete: "快速换机未完成", stage: "写入硬件身份", complete: "已完成原地快速换机", skipped: "未清理项目", browser: "浏览器完整资料与登录态" };
+  ? { settings: "Settings", recovery: "Environment and recovery", tab: "New device", incomplete: "Quick switch incomplete", stage: "Write hardware identity", complete: "Quick in-place switch complete", skipped: "Uncleaned items", browser: "Full browser profile and sign-ins" }
+  : { settings: "设置", recovery: "环境与恢复", tab: "换机", incomplete: "快速换机未完成", stage: "写入硬件身份", complete: "已完成原地快速换机", skipped: "未清理项目", browser: "浏览器完整资料与登录态" };
 const info = {
   supported: true, ready: true, vm_running: true, runtime_kind: "qemu", host_os: "windows",
   current: { hostname: "ORIGINAL" }, targets: [{ id: "browser_profile", title: "浏览器完整资料与登录态" }], protected: [], archives: [], recovery_batches: [], audio_models: [],

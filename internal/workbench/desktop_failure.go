@@ -70,7 +70,7 @@ func desktopInstallFailure(update bool, cause error, output string) error {
 		f = downloadFailure(stage, cause, output)
 	}
 	if f == nil && containsAny(strings.ToLower(output), "no space left on device") {
-		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境 › 资源中调大硬盘上限后重试", cause, usererror.ToolSettingsProject)
+		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境与恢复 › 资源中调大硬盘上限后重试", cause, usererror.ToolSettingsProject)
 	}
 	if f == nil {
 		f = usererror.Unrecognized("", lastErrorLine(output), "重试", cause, tool, usererror.ToolLog, usererror.ToolDiagnostics)

@@ -7,8 +7,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { recheck: "Recheck install status", settings: "Environment", missing: "Environment storage folder no longer exists: " }
-  : { recheck: "重新检查安装状态", settings: "环境", missing: "环境存储目录已不存在：" };
+  ? { recheck: "Recheck install status", settings: "Environment and recovery", missing: "Environment storage folder no longer exists: " }
+  : { recheck: "重新检查安装状态", settings: "环境与恢复", missing: "环境存储目录已不存在：" };
 const folder = "C:\\Users\\demo\\Documents\\A very long folder name for the Cage environment storage\\CageData";
 let missing = true;
 let reads = 0;

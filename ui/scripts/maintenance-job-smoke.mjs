@@ -32,7 +32,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
   const panel = page.getByRole("region", { name: "一键换机与指纹重置" });
   const settings = page.getByRole("button", { name: "设置", exact: true });
   const group = page.getByRole("navigation", { name: "设置分组" });
-  const environment = group.getByRole("button", { name: "环境", exact: true });
+  const environment = group.getByRole("button", { name: "环境与恢复", exact: true });
   try {
     await settings.click();
     await environment.click();

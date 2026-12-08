@@ -1,4 +1,4 @@
-// 设置 › 环境 (user 12-08): four tabs 资源 / 清理 / 换机 / 恢复, 查看恢复选项 on
+// 设置 › 环境与恢复 (user 12-08): four tabs 资源 / 清理 / 换机 / 恢复, 查看恢复选项 on
 // the home page opens 恢复 directly, 受保护资料 floats behind a 「?」 beside
 // its heading, and 网络与代理 / 已归档会话 carry the page title as the others do.
 import assert from "node:assert/strict";
@@ -13,9 +13,9 @@ await page.route("**/api/environment/device-reset**", (route) => route.request()
 } }));
 const tab = (name) => page.getByRole("tab", { name, exact: true });
 try {
-  // 查看恢复选项 → 设置 › 环境 › 恢复.
+  // 查看恢复选项 → 设置 › 环境与恢复 › 恢复.
   await page.getByRole("button", { name: "查看恢复选项", exact: true }).click();
-  await page.getByRole("heading", { name: "环境", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "环境与恢复", exact: true }).waitFor();
   assert.equal(await tab("恢复").getAttribute("aria-selected"), "true", "查看恢复选项 opens 恢复");
   await page.getByRole("tabpanel", { name: "恢复" }).getByRole("button", { name: "恢复并重启", exact: true }).waitFor();
   assert.deepEqual(await page.getByRole("tab").allInnerTexts(), ["资源", "清理", "换机", "恢复"]);

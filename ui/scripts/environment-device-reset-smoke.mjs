@@ -204,7 +204,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await page
       .getByRole("navigation", { name: "设置分组" })
-      .getByRole("button", { name: "环境", exact: true })
+      .getByRole("button", { name: "环境与恢复", exact: true })
       .click();
     await page.getByRole("tab", { name: "换机", exact: true }).click();
 
@@ -301,7 +301,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     const openResetPanel = async () => {
       await page
         .getByRole("navigation", { name: "设置分组" })
-        .getByRole("button", { name: "环境", exact: true })
+        .getByRole("button", { name: "环境与恢复", exact: true })
         .click();
       await page.getByRole("tab", { name: "换机", exact: true }).click();
       await panel.getByText("DESKTOP-7Q4N8K2").first().waitFor();

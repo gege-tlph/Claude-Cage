@@ -55,7 +55,7 @@ try {
   assert.equal(await page.evaluate((instance) => localStorage.getItem(`cage-keyboard:remote:${instance}`), instance), "native");
   assert.equal(state.requests.filter((item) => item.path === "/settings" && item.method === "POST").length, savesBefore, "client keyboard changes must not write cloud settings");
   await macKeyboard.check();
-  await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境", exact: true }).click();
+  await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
   await page.getByRole("heading", { name: "服务器容器资源上限", exact: true }).waitFor();
   const resources = page.getByRole("region", { name: "计算资源" });
   await resources.getByText("8.0 GiB", { exact: true }).waitFor();

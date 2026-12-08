@@ -13,7 +13,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
   const [directory, setDirectory] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  // The new location's field opens on 更改位置… (user 12-08: 环境 › 资源
+  // The new location's field opens on 更改位置… (user 12-08: 环境与恢复 › 资源
   // shows the current directory only).
   const [changing, setChanging] = useState(false);
   const job = status.job;

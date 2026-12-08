@@ -149,7 +149,7 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 		}
 		f = usererror.Because(reason, "稍后继续安装", cause, retry...)
 	case strings.Contains(lower, "no space left on device"):
-		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境 › 资源中调大硬盘上限后继续安装", cause, usererror.ToolSettingsProject, usererror.ToolStart)
+		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境与恢复 › 资源中调大硬盘上限后继续安装", cause, usererror.ToolSettingsProject, usererror.ToolStart)
 	case containsAny(lower, "could not get lock", "unable to acquire the dpkg", "another process using it"):
 		f = usererror.Because("原因是"+stage+"时另一个安装进程占着软件包管理器", "稍后继续安装，不要手动删除安装锁文件", cause, retry...)
 	case containsAny(lower, "failed to fetch", "unable to fetch some archives"):
