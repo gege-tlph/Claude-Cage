@@ -34,7 +34,7 @@ body:has(.about-settings[data-says-failure]) .app-update-error { display: none; 
 .about-tool-row > span:nth-child(2) { justify-content: flex-end; }
 .about-tool-version { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .about-tool-target { font-size: var(--s-sm); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.about-tool-target--update { color: var(--warning); font-weight: 500; }
+.about-tool-target--update { color: var(--success); font-weight: 500; }
 /* Title and its count on one line. */
 .about-tools-title { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .about-tools-title > strong { font-size: var(--s-sm); font-weight: 560; color: var(--strong); }
