@@ -57,9 +57,12 @@ async function settled(expect) {
   }
   assert.fail(`guest ${JSON.stringify(size)} for pane ${JSON.stringify(box)}; expected ${JSON.stringify(box && expect(box))}`);
 }
-const follows = box => ({ width: Math.floor(box.width * density), height: Math.floor(box.height * density) });
+// At density 2 an uncapped frame keeps even sides (displayGeometry, upstream
+// b73de2f6): a fractional pane rounds down to the even pixel count.
+const pixels = value => { const floored = Math.floor(value); return density === 2 ? floored - (floored & 1) : floored; };
+const follows = box => ({ width: pixels(box.width * density), height: pixels(box.height * density) });
 const floored = box => box.width >= minWidth ? follows(box) : {
-  width: Math.floor(minWidth * density), height: Math.floor(box.height * minWidth / box.width * density),
+  width: pixels(minWidth * density), height: pixels(box.height * minWidth / box.width * density),
 };
 try {
   await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
