@@ -46,7 +46,7 @@ try {
   await retry.waitFor();
   await panel.getByText(state.status.storage_recovery.error, { exact: true }).waitFor();
   assert.equal(await panel.getByLabel("新存储位置").count(), 0);
-  assert.equal(await page.getByRole("region", { name: "环境版本", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("region", { name: "环境组件", exact: true }).count(), 0);
 
   await retry.click();
   await panel.getByRole("status").waitFor();

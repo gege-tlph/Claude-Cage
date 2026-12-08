@@ -73,8 +73,8 @@ try {
   assert.equal(state.status.vm_running, true);
   checks.push("download retry reports durable save", "editor recovery leaves VM running");
   await page.getByRole("button", { name: "设置", exact: false }).first().click();
-  await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
-  await page.getByRole("region", { name: "环境版本" }).getByText("需要更新", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "关于", exact: true }).click();
+  await page.getByRole("region", { name: "环境组件" }).getByText("需要更新", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "更新环境工具", exact: true }).isDisabled(), true);
   await page.getByRole("button", { name: "更新环境工具", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, "environment-versions.png") });

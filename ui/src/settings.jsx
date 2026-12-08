@@ -502,7 +502,7 @@ export function SettingsPanel({
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : section === "account" ? "settings-content settings-content--account" : section === "mobile" ? "settings-content settings-content--remote" : "settings-content"} ref={contentRef}>
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
-          {section === "about" && <AboutSettings updates={appUpdates} />}
+          {section === "about" && <AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} />}
           {section === "archived-sessions" && <>
             <div className="section-title">
               <h3>{tr("已归档会话")}</h3>

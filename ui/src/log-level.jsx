@@ -33,20 +33,26 @@ function setLogLevel(level) {
 
 const labels = { debug: "调试", info: "信息", warn: "警告", error: "错误" };
 
-// LogLevelSettings is the settings row; it applies at once.
-export function LogLevelSettings() {
+// LogLevelControl is the four-way switch; it applies at once.
+export function LogLevelControl() {
   const tr = useTranslation();
   const level = useLogLevel();
+  return <div className="settings-segmented" role="group" aria-label={tr("日志等级")}>
+    {LOG_LEVELS.map((value) => (
+      <button key={value} type="button" aria-pressed={level === value} onClick={() => setLogLevel(value)}>{tr(labels[value])}</button>
+    ))}
+  </div>;
+}
+
+// LogLevelSettings is the settings row.
+export function LogLevelSettings() {
+  const tr = useTranslation();
   return <section className="settings-group" aria-label={tr("操作日志")}>
     <h3>{tr("操作日志")}</h3>
     <div className="settings-card">
       <div className="settings-row">
         <div className="settings-row-copy"><strong>{tr("日志等级")}</strong></div>
-        <div className="settings-segmented" role="group" aria-label={tr("日志等级")}>
-          {LOG_LEVELS.map((value) => (
-            <button key={value} type="button" aria-pressed={level === value} onClick={() => setLogLevel(value)}>{tr(labels[value])}</button>
-          ))}
-        </div>
+        <LogLevelControl />
       </div>
     </div>
   </section>;
