@@ -43,27 +43,27 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
   });
   const { page, state } = f;
   page.setDefaultTimeout(5000);
-  const restart = () => page.getByRole("button", { name: /^(重启环境|启动环境)并重新检测$/ });
+  const restart = () => page.getByRole("button", { name: /^(重启环境|启动环境)并检查$/ });
   const confirm = async (name) => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name, exact: true }).click();
   };
   try {
-    await page.getByRole("heading", { name: "下一步：重启环境并重新检测", exact: true }).waitFor();
+    await page.getByRole("region", { name: "需要重启环境", exact: true }).getByRole("heading", { name: "需要重启环境", exact: true }).waitFor();
     assert.equal(await restart().count(), 1);
-    assert.equal(await page.getByRole("button", { name: "网络与隔离检查", exact: true }).count(), 0,
+    assert.equal(await page.getByRole("button", { name: /^(重试|运行)?网络与隔离检查$/ }).count(), 0,
       "a retry must not compete with the required restart");
     assert.equal(await page.getByRole("button", { name: /^(继续安装|重新启动并检查)$/ }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "进入工作台", exact: true }).count(), 0);
     if (evidence) await page.screenshot({ path: `${evidence}/environment-restart.png`, fullPage: true });
 
     await restart().click();
-    await page.getByRole("dialog").getByText(/请先保存文件/).waitFor();
+    await page.getByRole("dialog").getByText("当前终端会话会结束。检查通过前外网保持关闭。", { exact: true }).waitFor();
     await confirm("取消");
     assert.equal(stops + starts, 0, "cancel must not stop the environment");
 
     await restart().click(); await confirm("重启并检查");
-    await page.getByText("正在停止环境", { exact: true }).waitFor();
+    await page.locator(".initialization-stage").getByText("正在停止环境", { exact: true }).waitFor();
     assert.equal(stops, 1);
     assert.equal(await page.getByRole("button", { name: "进入工作台", exact: true }).count(), 0);
     await page.setViewportSize({ width: 600, height: 650 });
@@ -81,12 +81,12 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
     disconnected = false;
     disconnectOnStop = false;
     state.status.job = { id: "stop-2", kind: "stop", running: false, error: "停止请求中断，环境仍在运行" };
-    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(button => button.textContent === "重启环境并重新检测" && !button.disabled));
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(button => button.textContent === "重启环境并检查" && !button.disabled));
     await restart().click(); await confirm("重启并检查");
-    await page.getByText("正在停止环境", { exact: true }).waitFor();
+    await page.locator(".initialization-stage").getByText("正在停止环境", { exact: true }).waitFor();
     assert.equal(starts, 0);
     Object.assign(state.status, { ready: false, vm_running: false, job: { id: "stop-3", kind: "stop", running: false } });
-    await page.getByText("正在启动并检查环境", { exact: true }).waitFor();
+    await page.locator(".initialization-stage").getByText("正在启动并检查环境", { exact: true }).waitFor();
     assert.equal(starts, 1);
     assert.equal(stops, 3);
     await page.getByRole("alert").filter({ hasText: "响应传输中断" }).first().waitFor();
@@ -131,7 +131,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
         const submitted = route.request().postDataJSON();
         assert.equal(submitted.guest_system, system);
         assert.deepEqual(Object.keys(submitted).filter(key => key !== "guest_system" && key !== "guest_profile"), []);
-        state.status.job = { id: "install-" + starts, running: true, kind: "start", setup_progress: { system, phase: "image", operation: "download", label: "正在下载系统镜像", received: 25 * 1048576, total: 100 * 1048576, bytes_per_second: 1048576 }, log: "镜像下载已开始" };
+        state.status.job = { id: "install-" + starts, running: true, kind: "start", setup_progress: { system, phase: "image", operation: "download", label: "正在下载 Debian 13 镜像", received: 25 * 1048576, total: 100 * 1048576, bytes_per_second: 1048576 }, log: "镜像下载已开始" };
         return route.fulfill({ json: state.status.job });
       });
       await page.route("**/api/environment/initialization", route => {
@@ -149,7 +149,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const storage = page.getByRole("region", { name: "环境存储目录" });
     await storage.getByLabel("存储目录", { exact: true }).waitFor();
     assert.equal(await storage.getByLabel("存储目录", { exact: true }).inputValue(), initialDirectory);
-    await storage.getByText("这是 Cage 的环境数据目录。更新、重装或卸载应用会保留这里的数据；请勿手动删除。").waitFor();
+    assert.equal(await storage.locator("p").count(), 0, "no explanatory sentence under the storage field");
     assert.equal(await storage.getByText("当前环境目录", { exact: true }).count(), 0);
     assert.equal(await storage.getByText("新存储位置", { exact: true }).count(), 0);
     await page.locator(".initialization-content").evaluate(async element => {
@@ -161,23 +161,24 @@ for (const platform of ["darwin", "windows", "linux"]) {
     assert.equal(await page.locator(".guest-system-picker").count(), 0);
     if (evidence) await page.screenshot({ path: `${evidence}/${platform}-system.png`, fullPage: true });
     await page.getByRole("button", { name: "下一步：配置代理" }).click();
-    await page.getByRole("heading", { name: "连接你的网络代理" }).waitFor();
+    await page.getByRole("heading", { name: "网络代理", exact: true, level: 1 }).waitFor();
     await page.getByRole("button", { name: "上一步", exact: true }).click();
     await storage.getByLabel("存储目录", { exact: true }).waitFor();
     await page.getByRole("button", { name: "下一步：配置代理" }).click();
-    await page.getByRole("button", { name: "开始安装", exact: true }).click();
+    await page.getByRole("button", { name: "下一步：安装", exact: true }).click();
     const progress = page.getByRole("region", { name: "环境安装进度" });
-    await progress.getByText("25 MiB / 100 MiB", { exact: true }).waitFor();
-    assert.equal(await progress.getByRole("progressbar").getAttribute("aria-valuenow"), "25");
+    await progress.getByText("25 MiB / 100 MiB · 1 MiB/s", { exact: true }).waitFor();
+    assert.equal(await progress.getByRole("progressbar").getAttribute("aria-valuenow"), "7");
+    assert.match(await progress.getByRole("progressbar").getAttribute("aria-valuetext"), /25 MiB \/ 100 MiB/);
     assert.equal(await page.getByRole("complementary", { name: "项目与终端" }).count(), 0);
     await page.reload();
-    await progress.getByText("25 MiB / 100 MiB", { exact: true }).waitFor();
+    await progress.getByText("25 MiB / 100 MiB · 1 MiB/s", { exact: true }).waitFor();
     assert.equal(starts, 1, "refresh must not restart the accepted installation");
     state.status.job = { ...state.status.job, running: false, error: "下载中断，已保存部分文件" };
     await progress.getByRole("alert").waitFor();
     if (evidence) await page.screenshot({ path: `${evidence}/${platform}-failed.png`, fullPage: true });
     const mirrorHelp = page.getByText("系统镜像遵循主机代理设置。", { exact: false });
-    await mirrorHelp.waitFor();
+    assert.equal(await mirrorHelp.count(), 0);
     const failedDownload = state.status.job;
     const preflightError = "启动环境失败：启动前的代理出口检查未通过。连接在返回完整结果前中断";
     state.status.job = { id: "failed-preflight", running: false, kind: "start", error: preflightError };
@@ -197,7 +198,8 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.setViewportSize(desktopViewport);
     state.status.job = { id: "install-2", kind: "start", running: false, message: "环境已启动，联网检查未通过", error: "联网检查未通过：浏览器检测通道返回 HTTP 503，外网保持关闭" };
     Object.assign(state.status, { ready: true, vm_running: true, safety: { gate: { mode: "closed" } } });
-    await page.getByRole("heading", { name: "系统已安装，完成使用检查", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "安装与检查", exact: true, level: 1 }).waitFor();
+    await page.locator(".initialization-operation").getByText("联网检查未通过：浏览器检测通道返回 HTTP 503，外网保持关闭", { exact: false }).waitFor();
     assert.equal(await page.getByRole("button", { name: "继续安装", exact: true }).count(), 0);
     let networkChecks = 0;
     await page.route("**/api/safety/check", route => {
@@ -206,7 +208,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       return route.fulfill({ json: state.status.job });
     });
     await page.getByRole("button", { name: "网络与隔离检查", exact: true }).click();
-    await page.getByText("正在检查联网条件", { exact: true }).waitFor();
+    await page.locator(".initialization-stage").getByText("正在检查联网条件", { exact: true }).waitFor();
     assert.equal(networkChecks, 1);
     assert.equal(starts, 2, "network recovery must not restart installation");
     state.status.job = { id: "install-2", kind: "start", running: false };
@@ -224,7 +226,8 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.evaluate(() => window.cageNativeAction("quit"));
     const quitDialog = page.getByRole("dialog", { name: "退出 Cage lite", exact: true });
     await quitDialog.getByRole("button", { name: "取消", exact: true }).click();
-    assert.equal(await page.getByRole("heading", { name: "为 Cage lite 准备独立环境" }).count(), 0);
+    assert.equal(await page.getByRole("heading", { name: "系统与存储", exact: true, level: 1 }).count(), 0);
+    assert.equal(await page.locator("main.initialization").count(), 0);
     assert.deepEqual(errors, []);
     console.log(`PASS ${platform}: independent initialization without a system choice, back navigation, progress, refresh, retry, completion gate and reopen`);
   } finally { await browser.close(); }
@@ -255,10 +258,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await f.page.getByRole("button", { name: "下一步：配置代理" }).click();
     await f.page.getByRole("alert").filter({ hasText: "请选择专用空文件夹" }).waitFor();
     assert.equal(await input.inputValue(), "/preview/chosen-state");
-    assert.equal(await f.page.getByRole("heading", { name: "连接你的网络代理" }).count(), 0);
+    assert.equal(await f.page.getByRole("heading", { name: "网络代理", exact: true, level: 1 }).count(), 0);
     fail = false;
     await f.page.getByRole("button", { name: "下一步：配置代理" }).click();
-    await f.page.getByRole("heading", { name: "连接你的网络代理" }).waitFor();
+    await f.page.getByRole("heading", { name: "网络代理", exact: true, level: 1 }).waitFor();
     assert.equal(location.directory, "/preview/chosen-state");
     assert.equal(writes, 2);
     await f.page.getByRole("button", { name: "上一步", exact: true }).click();
@@ -269,14 +272,19 @@ for (const platform of ["darwin", "windows", "linux"]) {
 }
 
 {
-  let imported = false, applied = false;
+  let imported = false, applied = false; const bodies = {}; let starts = 0, mirrorSaved = null;
   const f = await createWorkbench({ initialization: { required: true, tracked: true }, beforeNavigate: async (page, state) => {
     state.status.local_vm_storage = true;
     await page.route("**/api/environment/storage", route => route.fulfill({ json: { directory: "/preview/cage-state", has_environment: false } }));
     await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: { fresh: true, available: false } }));
+    await page.route("**/api/host/debian-mirrors", route => route.request().method() === "POST"
+      ? (mirrorSaved = route.request().postDataJSON(), route.fulfill({ json: { ok: true } }))
+      : route.fulfill({ json: { samples: [{ id: "nju", name: "南京大学镜像", host: "mirrors.nju.edu.cn", bytes: 4194304, bytes_per_second: 2097152 }, { id: "official", name: "Debian 官方源（CDN）", host: "deb.debian.org", bytes: 4194304, bytes_per_second: 1048576 }], recommended: "nju", domestic: "nju", preference: "nju", decided: false } }));
+    await page.route("**/api/start", route => { starts++; state.status.job = { id: "install-1", kind: "start", running: true, setup_progress: { phase: "image", operation: "download", label: "正在下载 Debian 13 镜像", received: 1048576, total: 100 * 1048576 } }; return route.fulfill({ json: state.status.job }); });
     const nodes = [{ id: "node", name: "本机测试代理", type: "socks5" }, ...Array.from({ length: 244 }, (_, i) => ({ id: `other-${i}`, name: `其他节点 ${i}`, type: "socks5" }))];
     await page.route("**/api/proxy", route => route.fulfill({ json: { active: applied, selected: applied ? "node" : "", sources: imported ? [{ id: "source", name: "自有节点", nodes }] : [], port: 17896, core_available: true } }));
     for (const action of ["import", "route"]) await page.route(`**/api/proxy/${action}`, route => {
+      bodies[action] = route.request().postDataJSON();
       if (action === "import") imported = true;
       else applied = true;
       state.status.job = { id: action, kind: "proxy", running: false, message: "已完成" };
@@ -286,11 +294,12 @@ for (const platform of ["darwin", "windows", "linux"]) {
   try {
     const { page } = f;
     await page.getByRole("button", { name: "下一步：配置代理" }).click();
-    const start = page.getByRole("button", { name: "开始安装", exact: true });
+    const start = page.getByRole("button", { name: "下一步：安装", exact: true });
     assert.ok(await start.isDisabled());
-    await page.getByRole("button", { name: "添加来源", exact: true }).click();
+    await page.getByRole("tab", { name: "订阅", exact: true }).click();
+    await page.getByRole("button", { name: "添加订阅", exact: true }).click();
     await page.getByRole("button", { name: "手动节点", exact: true }).click();
-    await page.getByLabel("来源名称", { exact: true }).fill("自有节点");
+    await page.getByLabel("订阅名称", { exact: true }).fill("自有节点");
     await page.getByLabel("节点名称", { exact: true }).fill("本机测试代理");
     await page.getByLabel("服务器", { exact: true }).fill("192.0.2.10");
     await page.getByRole("button", { name: "导入并验证", exact: true }).click();
@@ -301,8 +310,21 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.getByRole("button", { name: "选择节点 本机测试代理", exact: true }).click();
     await page.getByRole("button", { name: "应用代理", exact: true }).click();
     await page.getByText("已完成", { exact: true }).waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent === '开始安装' && !button.disabled));
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent === '下一步：安装' && !button.disabled));
+    assert.deepEqual(f.errors, []);
+    assert.ok(JSON.stringify(bodies.import).includes("192.0.2.10"), "the manual node's server is sent");
+    assert.ok(JSON.stringify(bodies.route).includes('"node"'), "应用代理 sends the chosen node");
+    await page.getByRole("button", { name: "下一步：安装", exact: true }).click();
+    const mirrorsSection = page.getByRole("region", { name: "Debian 软件源" });
+    await mirrorsSection.getByRole("radio", { name: /南京大学镜像优先/ }).waitFor();
+    assert.equal(await mirrorsSection.getByRole("radio", { name: /南京大学镜像优先/ }).isChecked(), true, "recommended source preselected");
+    await mirrorsSection.getByRole("radio", { name: /官方源优先/ }).check();
+    await mirrorsSection.getByRole("button", { name: "开始安装", exact: true }).click();
+    await page.getByRole("region", { name: "环境安装进度" }).getByRole("progressbar").waitFor();
+    assert.deepEqual(mirrorSaved, { preference: "auto" });
+    assert.equal(starts, 1);
     assert.deepEqual(f.errors, []);
     console.log("PASS first proxy: manual import, node selection and explicit apply unlock installation inside initialization");
   } finally { await f.browser.close(); }
 }
+
