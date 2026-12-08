@@ -2,6 +2,8 @@
 .session-account-options { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
 .session-account-options p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .session-account-options .check-line { display: flex; align-items: center; gap: 7px; min-block-size: 0; padding-block: 2px; }
+/* A switch row: name left, switch right, on the phone page too (no style.css there). */
+.session-account-options .check-line:has(> input[role="switch"]) { justify-content: space-between; }
 .session-account-options input[type=checkbox] { flex: none; }
 .session-account-current { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .session-account-current dt { color: var(--muted); }

@@ -6,6 +6,7 @@ import { ClientRoot } from "./remote-hosts";
 import { native } from "./api";
 import { QuitPrompt, quitPromptOpen } from "./quit-prompt";
 import "./style.css";
+import "./controls.css";
 import { IconHints } from "./icon-hints.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { StartupSplash, StartupStage } from "./startup-splash.jsx";

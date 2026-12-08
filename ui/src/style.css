@@ -1211,7 +1211,9 @@ button.large {
   width: 100%;
   font-weight: 400;
 }
-.settings-content input:disabled {
+/* Not checkboxes or switches: a checked one keeps its accent fill and turns faint
+   (controls.css). */
+.settings-content input:disabled:where(:not([type="checkbox"])) {
   background: var(--chrome);
   color: var(--ink);
 }
@@ -3162,7 +3164,7 @@ svg {
   background: var(--paper);
   height: 40px;
 }
-.settings-content input:disabled {
+.settings-content input:disabled:where(:not([type="checkbox"])) {
   background: var(--chrome) !important;
   color: var(--muted);
 }

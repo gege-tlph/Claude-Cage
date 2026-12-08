@@ -300,10 +300,8 @@
   white-space: nowrap;
 }
 /* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs).
-   The same switch everywhere else a checkbox has role="switch"; :where adds no
-   weight, so a place with its own switch style keeps it. */
-.settings-page .settings-switch-row input[type="checkbox"],
-:where(input[type="checkbox"][role="switch"]) {
+   Every other role="switch" checkbox: controls.css. */
+.settings-page .settings-switch-row input[type="checkbox"] {
   appearance: none;
   width: 38px;
   height: 22px;
@@ -316,8 +314,7 @@
   cursor: var(--control-cursor, default);
   transition: background-color 160ms var(--ease-out);
 }
-.settings-page .settings-switch-row input[type="checkbox"]::after,
-:where(input[type="checkbox"][role="switch"])::after {
+.settings-page .settings-switch-row input[type="checkbox"]::after {
   content: "";
   position: absolute;
   width: 16px;
@@ -329,65 +326,14 @@
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
   transition: transform 160ms var(--ease-out);
 }
-.settings-page .settings-switch-row input[type="checkbox"]:checked,
-:where(input[type="checkbox"][role="switch"]):checked {
+.settings-page .settings-switch-row input[type="checkbox"]:checked {
   background: var(--accent);
 }
-.settings-page .settings-switch-row input[type="checkbox"]:checked::after,
-:where(input[type="checkbox"][role="switch"]):checked::after {
+.settings-page .settings-switch-row input[type="checkbox"]:checked::after {
   background: var(--accent-ink, var(--paper));
   transform: translateX(16px);
 }
-/* Checkboxes that stay checkboxes (picking items from a list, confirming
-   before going on) are drawn in the switch's colors: a rounded box, filled
-   with the accent and a check when on, a bar when partly on. :where adds no
-   weight, so the size a place gives its checkbox still applies. */
-:where(input[type="checkbox"]:not([role="switch"])) {
-  appearance: none;
-  position: relative;
-  inline-size: 16px;
-  block-size: 16px;
-  margin: 0;
-  flex: none;
-  border: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--line));
-  border-radius: 25%;
-  background: var(--paper);
-  cursor: var(--control-cursor, default);
-  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
-}
-:where(input[type="checkbox"]:not([role="switch"]))::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 50%;
-  height: 25%;
-  border: solid var(--accent-ink, var(--paper));
-  border-width: 0 0 2px 2px;
-  transform: translate(-50%, -50%) rotate(-45deg) scale(0);
-  transition: transform 120ms var(--ease-out);
-}
-:where(input[type="checkbox"]:not([role="switch"])):is(:checked, :indeterminate) {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-:where(input[type="checkbox"]:not([role="switch"])):checked::after {
-  transform: translate(-50%, -50%) rotate(-45deg) scale(1);
-}
-:where(input[type="checkbox"]:not([role="switch"])):indeterminate::after {
-  top: 50%;
-  height: 0;
-  border-width: 0 0 2px;
-  transform: translate(-50%, -50%) scale(1);
-}
-:where(input[type="checkbox"]:not([role="switch"])):hover:not(:disabled, :checked, :indeterminate) {
-  border-color: var(--accent);
-}
-:where(input[type="checkbox"]:not([role="switch"])):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-:where(input[type="checkbox"]:not([role="switch"])):disabled {
+.settings-page .settings-switch-row input[type="checkbox"]:disabled {
   opacity: 0.5;
   cursor: default;
 }
