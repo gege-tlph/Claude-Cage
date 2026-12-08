@@ -34,7 +34,8 @@ try {
   await check("系统时区", "Asia/Tokyo");
 
   await page.getByRole("button", { name: "外观", exact: true }).click();
-  await page.getByRole("button", { name: "自定义", exact: true }).first().click();
+  await page.getByRole("button", { name: "自定义…", exact: true }).first().click();
+  await page.getByRole("tab", { name: "字体与对比度", exact: true }).click();
   const ui = page.getByRole("combobox", { name: /界面字体$/ }).first();
   const code = page.getByRole("combobox", { name: /代码字体$/ }).first();
   await check(await ui.getAttribute("aria-label"), "Arial");

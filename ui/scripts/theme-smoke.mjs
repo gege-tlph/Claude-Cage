@@ -33,11 +33,16 @@ const open = async () => {
     if (el.disabled) throw new Error("appearance still loading");
   });
 };
+// The page no longer says 更改自动保存: wait for a new save to be sent and done.
+let savesSeen = 0;
 const saved = async () => {
-  await page
-    .locator(".appearance-save-state")
-    .filter({ hasText: /更改自动保存|已同步 Codex 外观/ })
-    .waitFor();
+  const saves = () => state.requests.filter((r) => r.path === "/appearance" && r.method === "POST").length;
+  for (let waited = 0; saves() <= savesSeen; waited += 50) {
+    if (waited > 10000) throw new Error("no appearance save was sent");
+    await page.waitForTimeout(50);
+  }
+  savesSeen = saves();
+  await page.waitForFunction(() => !/正在保存|未保存/.test(document.querySelector(".appearance-save-state")?.textContent || ""));
 };
 const edit = async (label, value) => {
   const input = page.getByLabel(label, { exact: true });
@@ -46,6 +51,22 @@ const edit = async (label, value) => {
   await saved();
 };
 const light = () => page.getByRole("region", { name: "浅色主题", exact: true });
+const editor = () => page.getByRole("dialog", { name: "自定义浅色主题", exact: true });
+const library = () => page.getByRole("region", { name: "我的主题", exact: true });
+const customize = async (group) => {
+  // Where it sits in the page, not on screen: the click may scroll.
+  const place = () => library().evaluate((el) => [el.offsetTop, el.offsetHeight]);
+  const before = await place();
+  await light().getByRole("button", { name: "自定义…", exact: true }).click();
+  await editor().waitFor();
+  // The dialog floats: 我的主题 stays where it was.
+  assert.deepEqual(await place(), before);
+  if (group) await editor().getByRole("tab", { name: group, exact: true }).click();
+};
+const done = async () => {
+  await editor().getByRole("button", { name: "完成", exact: true }).click();
+  await editor().waitFor({ state: "detached" });
+};
 const color = (key) =>
   page.evaluate(
     (key) => getComputedStyle(document.documentElement).getPropertyValue(key),
@@ -61,32 +82,43 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await open();
   await shot("themes-light");
-  await edit("浅色主题背景", "#fdf6e3");
-  await light().getByRole("button", { name: "自定义", exact: true }).click();
-  await light().getByText("界面与层级", { exact: true }).click();
-  await edit("浅色主题面板背景", "#e8dec3");
+  await edit("浅色主题的背景", "#fdf6e3");
+  await customize("界面与层级");
+  await edit("浅色主题的面板背景", "#e8dec3");
   assert.equal(await color("--chrome"), "#e8dec3");
-  await light().getByText("按钮与交互", { exact: true }).click();
-  await edit("浅色主题主按钮背景", "#426b52");
-  await edit("浅色主题主按钮文字", "#ffffff");
+  await editor().getByRole("tab", { name: "界面与层级", exact: true }).press("ArrowDown");
+  assert.equal(
+    await editor().getByRole("tab", { name: "按钮与交互", exact: true }).getAttribute("aria-selected"),
+    "true",
+  );
+  await edit("浅色主题的主按钮背景", "#426b52");
+  await edit("浅色主题的主按钮文字", "#ffffff");
   assert.equal(await color("--button"), "#426b52");
-  await light().getByText("终端", { exact: true }).click();
-  await edit("浅色主题终端背景", "#101820");
-  await light().getByText("终端 ANSI 配色", { exact: true }).click();
-  await edit("浅色主题终端红色", "#f08080");
+  await editor().getByRole("tab", { name: "终端", exact: true }).click();
+  await edit("浅色主题的终端背景", "#101820");
+  await editor().getByRole("tab", { name: "终端 ANSI 配色", exact: true }).click();
+  await edit("浅色主题的终端红色", "#f08080");
   await shot("themes-colors");
+  await editor().getByRole("tab", { name: "界面与层级", exact: true }).click();
   const originalChrome = state.appearance.lightTheme.colors.chrome;
-  await page.getByLabel("浅色主题面板背景", { exact: true }).fill("#oops");
-  await page.getByLabel("浅色主题面板背景", { exact: true }).press("Tab");
+  await page.getByLabel("浅色主题的面板背景", { exact: true }).fill("#oops");
+  await page.getByLabel("浅色主题的面板背景", { exact: true }).press("Tab");
   assert.equal(state.appearance.lightTheme.colors.chrome, originalChrome);
-  await page.getByLabel("浅色主题面板背景", { exact: true }).press("Escape");
-  checks.push("基础色和元素色即时生效、终端和 ANSI 独立覆盖、无效 HEX 不提交");
-  await page.getByLabel("主题名称", { exact: true }).fill("森林日光");
-  await page.getByRole("button", { name: "另存为主题", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "主题已保存" }).waitFor();
+  // Escape closes the dialog, the unfinished value is dropped.
+  await page.getByLabel("浅色主题的面板背景", { exact: true }).press("Escape");
+  await editor().waitFor({ state: "detached" });
+  assert.equal(state.appearance.lightTheme.colors.chrome, originalChrome);
+  await customize();
+  checks.push("自定义弹窗：分组切换、即时生效、终端和 ANSI 独立覆盖、无效 HEX 不提交、Esc 关闭、我的主题位置不变");
+  await editor().getByRole("button", { name: "另存为我的主题", exact: true }).click();
+  await editor().getByLabel("主题名称", { exact: true }).fill("森林日光");
+  await editor().getByRole("button", { name: "保存", exact: true }).click();
+  await editor().getByRole("status").filter({ hasText: "主题已保存" }).waitFor();
   assert.equal(state.appearance.customThemes.length, 1);
+  assert.equal(state.appearance.customThemes[0].name, "森林日光");
+  await done();
   const savedTheme = structuredClone(state.appearance.customThemes[0]);
-  await edit("浅色主题背景", "#eeeeee");
+  await edit("浅色主题的背景", "#eeeeee");
   await page
     .getByRole("button", { name: "恢复已保存配色", exact: true })
     .click();
@@ -132,7 +164,7 @@ try {
     "命名保存、切换还原、原生导出内容、同名导入不覆盖、取消和无效文件保留设置",
   );
   const second = state.appearance.customThemes[1];
-  await edit("浅色主题背景", "#f5efdd");
+  await edit("浅色主题的背景", "#f5efdd");
   await page.getByLabel("主题名称", { exact: true }).fill("森林日光 II");
   await page.getByRole("button", { name: "更新此主题", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "主题已保存" }).waitFor();
@@ -140,8 +172,8 @@ try {
   assert.equal(state.appearance.customThemes[1].name, "森林日光 II");
   assert.equal(state.appearance.customThemes[0].name, "森林日光");
   state.failAppearance = true;
-  await page.getByLabel("浅色主题背景", { exact: true }).fill("#fafafa");
-  await page.getByLabel("浅色主题背景", { exact: true }).press("Enter");
+  await page.getByLabel("浅色主题的背景", { exact: true }).fill("#fafafa");
+  await page.getByLabel("浅色主题的背景", { exact: true }).press("Enter");
   await page
     .getByRole("alert")
     .filter({ hasText: "外观设置未能保存" })
@@ -155,14 +187,14 @@ try {
   await open();
   assert.equal(state.appearance.customThemes.length, 2);
   assert.equal(
-    await page.getByLabel("浅色主题背景", { exact: true }).inputValue(),
+    await page.getByLabel("浅色主题的背景", { exact: true }).inputValue(),
     "#fafafa",
   );
   await chooseInline(page
     .getByLabel("已保存的主题", { exact: true }), second.id);
   await saved();
   assert.equal(
-    await page.getByLabel("浅色主题背景", { exact: true }).inputValue(),
+    await page.getByLabel("浅色主题的背景", { exact: true }).inputValue(),
     "#f5efdd",
   );
   // Codex sync must preserve the user's library.
@@ -214,13 +246,16 @@ try {
     ),
     false,
   );
-  await light().getByRole("button", { name: "自定义", exact: true }).click();
-  await light().getByText("界面与层级", { exact: true }).click();
-  const row = page.getByLabel("浅色主题面板背景", { exact: true });
+  await customize("界面与层级");
+  const row = page.getByLabel("浅色主题的面板背景", { exact: true });
   await row.scrollIntoViewIfNeeded();
   await shot("themes-minimum-colors");
   const bounds = await row.boundingBox();
   assert.ok(bounds.x + bounds.width <= 820);
+  const box = await editor().boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 820 && box.y + box.height <= 558);
+  await page.keyboard.press("Escape");
+  await editor().waitFor({ state: "detached" });
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await saved();
   await page.getByRole("button", { name: "返回", exact: true }).click();
@@ -241,9 +276,9 @@ try {
   await shot("themes-terminal");
   const connections = state.terminalConnections;
   await open();
-  await light().getByRole("button", { name: "自定义", exact: true }).click();
-  await light().getByText("终端", { exact: true }).click();
-  await edit("浅色主题终端背景", "#202830");
+  await customize("终端");
+  await edit("浅色主题的终端背景", "#202830");
+  await done();
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".xterm-scrollable-element")].some(
@@ -251,6 +286,18 @@ try {
     ),
   );
   assert.equal(state.terminalConnections, connections);
+  await open();
+  await customize();
+  await editor().getByRole("button", { name: "恢复默认", exact: true }).click();
+  await saved();
+  assert.deepEqual(state.appearance.lightTheme.colors, {});
+  assert.deepEqual(state.appearance.lightTheme.terminal, {});
+  assert.equal(
+    await editor().getByRole("button", { name: "恢复默认", exact: true }).isDisabled(),
+    true,
+  );
+  await done();
+  checks.push("恢复默认清空元素色与终端色，Esc 与「完成」关闭弹窗");
   checks.push(
     "浏览器文件上传与下载往返、浅深色与 820px 无溢出、已有终端实时改色且不重连",
   );
