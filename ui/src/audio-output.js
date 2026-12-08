@@ -2,6 +2,9 @@ import { api } from "./api";
 import { runtimeSocketURL } from "./client-context.mjs";
 import workletURL from "./audio-worklet.js?url&no-inline";
 
+// Connection attempts in a row before audio stops retrying by itself.
+const maxAudioFailures = 4;
+
 export class AudioOutput {
   constructor(onState, onError = () => {}) {
     this.onState = onState;
@@ -9,11 +12,17 @@ export class AudioOutput {
     this.active = false;
     this.volume = 1;
     this.generation = 0;
+    // Failed connections in a row; after maxAudioFailures it stops retrying
+    // until audio is turned on again (#1613).
+    this.failures = 0;
   }
   setActive(active) {
     if (this.active === active) return;
     this.active = active;
-    if (active) this.activate();
+    if (active) {
+      this.failures = 0;
+      this.activate();
+    }
     else {
       this.disconnect();
       this.context?.suspend().catch(() => {});
@@ -41,13 +50,16 @@ export class AudioOutput {
       const resume = this.context.resume();
       if (this.context.state !== "running") this.onState("blocked");
       void resume.then(() => {
-        if (this.context.state === "running") this.connect();
+        // A key or click resumes playback; it does not cut a retry's wait
+        // short or revive one that gave up (#1613).
+        if (this.context.state === "running" && !this.retry) this.connect();
       }).catch(() => this.onState("blocked"));
     } catch { this.onState("unsupported"); }
   }
   disconnect() {
     this.generation++;
     clearTimeout(this.retry);
+    this.retry = null;
     this.opening = false;
     const socket = this.socket;
     this.socket = null;
@@ -68,7 +80,9 @@ export class AudioOutput {
   }
   async connect() {
     if (!this.active || this.disposed || this.context.state !== "running" || this.socket || this.opening) return;
+    if (this.failures >= maxAudioFailures) return;
     clearTimeout(this.retry);
+    this.retry = null;
     this.opening = true;
     const generation = this.generation;
     const live = () => this.active && !this.disposed && generation === this.generation;
@@ -78,8 +92,17 @@ export class AudioOutput {
       this.opening = false;
       this.socket = null;
       this.node?.port.postMessage("reset");
+      this.failures++;
+      if (this.failures >= maxAudioFailures) {
+        this.onState("disconnected");
+        this.onError("声音连接未能建立");
+        return;
+      }
       this.onState("disconnected");
-      this.retry = setTimeout(() => this.connect(), 2500);
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        this.connect();
+      }, Math.min(2500 * 2 ** (this.failures - 1), 20000));
     };
     try {
       await this.prepare();
@@ -99,6 +122,8 @@ export class AudioOutput {
             confirmed = header.format === "s16le" && header.sample_rate === 48000 && header.channels === 2;
           } catch { confirmed = false; }
           if (!confirmed) socket.close();
+          // The server took the connection; a quiet stream is not a failure.
+          else this.failures = 0;
         } else if (confirmed) {
           this.onState("playing");
           this.node.port.postMessage(data, [data]);
