@@ -7230,5 +7230,7 @@
   "默认路由": "Default route",
   "找不到": "Not found",
   "改回自动": "Back to Auto",
-  "自动：按路由选默认的物理网卡，网卡变化时自动重新绑定。指定网卡：只用这一张，它不可用时外网保持关闭。": "Auto: the physical adapter with the default route, bound again when adapters change. A chosen adapter: only that one; while it cannot be used, the internet stays closed."
+  "自动：按路由选默认的物理网卡，网卡变化时自动重新绑定。指定网卡：只用这一张，它不可用时外网保持关闭。": "Auto: the physical adapter with the default route, bound again when adapters change. A chosen adapter: only that one; while it cannot be used, the internet stays closed.",
+  "选择出口": "Choose the exit",
+  "选择前置": "Choose a relay"
 }

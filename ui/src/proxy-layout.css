@@ -39,3 +39,8 @@
    it after another section). */
 .settings-page .settings-content .settings-advanced-body > .network-exit-policy { margin-top: 0; padding-top: 0; border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .proxy-route-editor .proxy-route-hop { transition: none; } }
+
+/* 选择出口 / 选择前置 (user 12-08): while a slot is being chosen the 节点
+   heading names it in the slot's blue; it flashes once (proxy-settings.jsx). */
+.proxy-node-heading { border-radius: 9px; margin-inline: -8px; padding-inline: 8px; }
+.proxy-node-heading.is-picking h4 { color: var(--status-blue, var(--accent)); }
