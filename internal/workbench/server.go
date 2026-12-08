@@ -314,6 +314,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			s.preferences.BalancedDisplay = false
 			_ = json.Unmarshal(b, &s.preferences)
 		}
+		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
 		if !s.storageRecoveryStatus().Required {
 			if err = s.prepareEnvironment(); err != nil {
 				return err
@@ -503,6 +504,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/account", s.accountStatus)
 	mux.HandleFunc("POST /api/account/{action}", s.accountAction)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("GET /api/network/interfaces", s.networkInterfaces)
 	mux.HandleFunc("GET /api/host-tools", s.getHostTools)
 	mux.HandleFunc("POST /api/host-tools", s.setHostTools)
 	mux.HandleFunc("POST /api/host-tools/call", s.callHostTool)
@@ -1001,6 +1003,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.DirectLAN = s.preferences.DirectLAN
 	input.LocationIPInfoFallback = s.preferences.LocationIPInfoFallback
 	input.BindRelayOff = s.preferences.BindRelayOff
+	input.OutboundInterface = s.preferences.OutboundInterface
 	s.mu.Unlock()
 	// Clients predating the DNS options keep the saved ones.
 	if current, err := loadConfig(s.configPath); err == nil {

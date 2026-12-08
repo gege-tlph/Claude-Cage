@@ -35,7 +35,14 @@ var (
 
 // PhysicalInterface uses the system's preferred reachable IPv4 hardware port.
 // A route through utun is not a physical uplink, even when it is the default.
+//
+// A card chosen by hand in the network settings (SetOutboundInterface) is
+// the only one used then: when it is missing, not connected or without
+// IPv4, this fails rather than falling back to another card (D31).
 func PhysicalInterface(ctx context.Context) (string, error) {
+	if name := OutboundInterface(); name != "" {
+		return manualInterface(ctx, name)
+	}
 	if runtime.GOOS == "windows" {
 		return windowsPhysicalInterface(ctx)
 	}
@@ -464,4 +471,55 @@ func routeString(proxy map[string]any, key string) (string, bool) {
 	}
 	text, ok := value.(string)
 	return text, ok
+}
+
+// listDarwinInterfaces is the card list of the network settings (D31): the
+// hardware ports networksetup lists that are not service interfaces,
+// connected or not; the default route is read as the automatic choice
+// reads it.
+func listDarwinInterfaces(ctx context.Context) ([]PhysicalNIC, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	hardware, err := runDarwinNetworksetup(ctx)
+	if err != nil {
+		return nil, errors.New("无法读取物理网卡，请检查主机网络后重试")
+	}
+	route, _ := runDarwinRoute(ctx)
+	interfaces, err := listNetInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	return darwinListedInterfaces(string(hardware), string(route), interfaces, netInterfaceAddrs), nil
+}
+
+func darwinListedInterfaces(hardware, route string, interfaces []net.Interface, addrs func(net.Interface) ([]net.Addr, error)) []PhysicalNIC {
+	byName := map[string]net.Interface{}
+	for _, iface := range interfaces {
+		byName[iface.Name] = iface
+	}
+	defaultName := ""
+	for _, line := range strings.Split(route, "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "interface:" {
+			defaultName = fields[1]
+		}
+	}
+	var cards []PhysicalNIC
+	seen := map[string]bool{}
+	for _, line := range strings.Split(hardware, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != "Device:" || isVirtualMACInterface(fields[1]) || seen[fields[1]] {
+			continue
+		}
+		name := fields[1]
+		seen[name] = true
+		card := PhysicalNIC{Name: name, DefaultRoute: name == defaultName}
+		if iface, ok := byName[name]; ok {
+			card.Up = iface.Flags&net.FlagUp != 0
+			if addresses, err := addrs(iface); err == nil {
+				card.IPv4 = firstIPv4(addresses)
+			}
+		}
+		cards = append(cards, card)
+	}
+	return cards
 }

@@ -617,6 +617,8 @@ func run() int {
 
 	os.Setenv(cage.ConfigEnv, path)
 	profile := filepath.Dir(path)
+	// The card chosen in the network settings binds the core here too (D31).
+	managedproxy.LoadOutboundInterface(profile)
 	state := filepath.Join(profile, "state")
 	os.Unsetenv("CAGE_LIMA_CACHE_DIR")
 	os.Unsetenv("CAGE_LOGICAL_LIMA_HOME")

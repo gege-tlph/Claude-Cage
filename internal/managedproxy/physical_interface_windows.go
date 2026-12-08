@@ -53,6 +53,23 @@ func windowsPhysicalInterface(ctx context.Context) (string, error) {
 }
 
 func windowsPhysicalAdapters(ctx context.Context) (map[uint32]windowsPhysicalAdapter, error) {
+	list, err := windowsAdapterInfos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The automatic choice sees connected adapters only, as before D31.
+	var up []windowsAdapterInfo
+	for _, a := range list {
+		if a.up {
+			up = append(up, a)
+		}
+	}
+	return windowsUplinkAdapters(up), nil
+}
+
+// windowsAdapterInfos reads every adapter the IP Helper reports, connected
+// or not; up tells which are.
+func windowsAdapterInfos(ctx context.Context) ([]windowsAdapterInfo, error) {
 	size := uint32(15000) // Recommended initial buffer for GetAdaptersAddresses.
 	flags := uint32(windows.GAA_FLAG_SKIP_ANYCAST | windows.GAA_FLAG_SKIP_MULTICAST | windows.GAA_FLAG_SKIP_DNS_SERVER)
 	var buffer []byte
@@ -84,20 +101,22 @@ func windowsPhysicalAdapters(ctx context.Context) (map[uint32]windowsPhysicalAda
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if adapter.IfIndex == 0 || adapter.OperStatus != windows.IfOperStatusUp {
+		if adapter.IfIndex == 0 {
 			continue
 		}
 		row := windows.MibIfRow2{InterfaceIndex: adapter.IfIndex}
 		// WithoutStatistics avoids asking the driver for counters that we do not need.
-		if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &row); err != nil ||
-			row.OperStatus != windows.IfOperStatusUp {
+		if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &row); err != nil {
 			continue
 		}
+		address := preferredWindowsIPv4(adapter.FirstUnicastAddress)
 		info := windowsAdapterInfo{
 			index:    adapter.IfIndex,
 			metric:   adapter.Ipv4Metric,
 			hardware: row.InterfaceAndOperStatusFlags&windowsHardwareInterface != 0,
-			ipv4:     hasPreferredWindowsIPv4(adapter.FirstUnicastAddress),
+			up:       adapter.OperStatus == windows.IfOperStatusUp && row.OperStatus == windows.IfOperStatusUp,
+			ipv4:     address != "",
+			address:  address,
 		}
 		if n := min(int(adapter.PhysicalAddressLength), len(adapter.PhysicalAddress)); n > 0 {
 			info.mac = append([]byte(nil), adapter.PhysicalAddress[:n]...)
@@ -109,7 +128,7 @@ func windowsPhysicalAdapters(ctx context.Context) (map[uint32]windowsPhysicalAda
 			info.description = windows.UTF16PtrToString(adapter.Description)
 		}
 		// VPNs use IF_TYPE_PPP too; RAS tells a PPPoE dial-up connection apart.
-		if row.Type == windows.IF_TYPE_PPP && info.ipv4 {
+		if row.Type == windows.IF_TYPE_PPP && info.ipv4 && info.up {
 			if pppoeConnections == nil {
 				pppoeConnections = windowsPPPoEConnections(ctx)
 			}
@@ -118,20 +137,66 @@ func windowsPhysicalAdapters(ctx context.Context) (map[uint32]windowsPhysicalAda
 		list = append(list, info)
 	}
 	runtime.KeepAlive(buffer)
-	return windowsUplinkAdapters(list), nil
+	return list, nil
 }
 
-func hasPreferredWindowsIPv4(first *windows.IpAdapterUnicastAddress) bool {
+// preferredWindowsIPv4 is the first preferred, routable IPv4 address.
+func preferredWindowsIPv4(first *windows.IpAdapterUnicastAddress) string {
 	for address := first; address != nil; address = address.Next {
 		if address.DadState != windows.IpDadStatePreferred || address.Address.Sockaddr == nil {
 			continue
 		}
 		ip := address.Address.IP()
 		if ip.To4() != nil && !ip.IsLinkLocalUnicast() && !ip.IsLoopback() && !ip.IsUnspecified() {
-			return true
+			return ip.To4().String()
 		}
 	}
-	return false
+	return ""
+}
+
+// listWindowsInterfaces is the card list of the network settings (D31): the
+// adapters the automatic choice accepts, and hardware adapters that are
+// not connected or have no IPv4.
+func listWindowsInterfaces(ctx context.Context) ([]PhysicalNIC, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	list, err := windowsAdapterInfos(ctx)
+	if err != nil {
+		return nil, usererror.Because("原因是读不出 Windows 的网卡信息", "重试", err)
+	}
+	var up []windowsAdapterInfo
+	for _, a := range list {
+		if a.up {
+			up = append(up, a)
+		}
+	}
+	accepted := windowsUplinkAdapters(up)
+	routed := map[uint32]bool{}
+	var table *windows.MibIpForwardTable2
+	if windows.GetIpForwardTable2(windows.AF_INET, &table) == nil && table != nil {
+		routed = windowsDefaultRouted(accepted, table.Rows())
+		windows.FreeMibTable(unsafe.Pointer(table))
+	}
+	return windowsListedInterfaces(list, accepted, routed), nil
+}
+
+// windowsDefaultRouted marks the adapters with an IPv4 default route the
+// automatic choice would count (selectWindowsPhysicalInterface).
+func windowsDefaultRouted(adapters map[uint32]windowsPhysicalAdapter, routes []windows.MibIpForwardRow2) map[uint32]bool {
+	routed := map[uint32]bool{}
+	for _, route := range routes {
+		adapter, ok := adapters[route.InterfaceIndex]
+		if !ok || route.DestinationPrefix.Prefix.Family != windows.AF_INET || route.DestinationPrefix.PrefixLength != 0 ||
+			route.NextHop.Family != windows.AF_INET || route.Loopback != 0 {
+			continue
+		}
+		nextHop := (*windows.RawSockaddrInet4)(unsafe.Pointer(&route.NextHop))
+		if nextHop.Addr == [4]byte{} && !adapter.pppoe {
+			continue
+		}
+		routed[route.InterfaceIndex] = true
+	}
+	return routed
 }
 
 func selectWindowsPhysicalInterface(adapters map[uint32]windowsPhysicalAdapter, routes []windows.MibIpForwardRow2) string {
