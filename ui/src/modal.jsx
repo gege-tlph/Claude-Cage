@@ -81,7 +81,9 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       )
         return;
       if (e.key === "Escape") {
-        if (e.target.closest('[role="combobox"][aria-expanded="true"]')) return;
+        // An open list, or a field that undoes its own step on Escape
+        // (data-modal-escape="field"), keeps the dialog open.
+        if (e.target.closest?.('[role="combobox"][aria-expanded="true"], [data-modal-escape="field"]')) return;
         e.preventDefault();
         // Closing this one can make the next dialog the last one before its
         // listener runs: one Escape closes one dialog.

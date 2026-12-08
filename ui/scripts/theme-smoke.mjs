@@ -110,6 +110,16 @@ try {
   assert.equal(state.appearance.lightTheme.colors.chrome, originalChrome);
   await customize();
   checks.push("自定义弹窗：分组切换、即时生效、终端和 ANSI 独立覆盖、无效 HEX 不提交、Esc 关闭、我的主题位置不变");
+  // Escape in the name field only leaves naming: the dialog stays, the
+  // focus returns to 另存为我的主题.
+  await editor().getByRole("button", { name: "另存为我的主题", exact: true }).click();
+  await editor().getByLabel("主题名称", { exact: true }).fill("半成品");
+  await editor().getByLabel("主题名称", { exact: true }).press("Escape");
+  await editor().getByLabel("主题名称", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await editor().count(), 1, "Escape in the name field closed the dialog");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "另存为我的主题");
+  assert.equal(state.appearance.customThemes.length, 0);
+  checks.push("命名框 Esc 只取消命名，弹窗保留，焦点回到另存为");
   await editor().getByRole("button", { name: "另存为我的主题", exact: true }).click();
   await editor().getByLabel("主题名称", { exact: true }).fill("森林日光");
   await editor().getByRole("button", { name: "保存", exact: true }).click();

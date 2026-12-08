@@ -324,6 +324,12 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
   const [note, setNote] = useState("");
   const [failure, setFailure] = useState("");
   const tabList = useRef(null);
+  const saveAsButton = useRef(null);
+  // Leaving the name field (取消, Esc) hands the focus back to 另存为.
+  const stopNaming = () => {
+    setNaming(false); setFailure("");
+    requestAnimationFrame(() => saveAsButton.current?.focus());
+  };
   const current = tabs.find((item) => item.id === tab) || tabs[0];
   const title = variant === "light" ? "自定义浅色主题" : "自定义深色主题";
   const panelId = `theme-editor-${variant}-panel`;
@@ -389,8 +395,14 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
             value={name}
             maxLength={80}
             autoFocus
+            data-modal-escape="field"
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                stopNaming();
+                return;
+              }
               if (event.key === "Enter" && name.trim() && !savingAs) {
                 event.preventDefault();
                 void saveAs();
@@ -398,7 +410,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
             }}
           />
           {failure && <span className="theme-editor-failure" role="alert">{tr(failure)}</span>}
-          <button type="button" onClick={() => { setNaming(false); setFailure(""); }}>{tr("取消")}</button>
+          <button type="button" onClick={stopNaming}>{tr("取消")}</button>
           <button type="button" className="primary" disabled={savingAs || !name.trim()} onClick={() => void saveAs()}>{tr("保存")}</button>
         </>
       ) : (
@@ -413,7 +425,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
             {tr("恢复默认")}
           </button>
           {note && <span className="theme-editor-note" role="status">{tr(note)}</span>}
-          <button type="button" onClick={() => { setNote(""); setNaming(true); }}>{tr("另存为我的主题")}</button>
+          <button type="button" ref={saveAsButton} onClick={() => { setNote(""); setNaming(true); }}>{tr("另存为我的主题")}</button>
           <button type="button" className="primary" onClick={onClose}>{tr("完成")}</button>
         </>
       )}
