@@ -237,3 +237,46 @@ func TestDesktopFileOpenResolvesDownloadsAndForcesReveal(t *testing.T) {
 		t.Fatal("invalid download_id accepted")
 	}
 }
+
+// D17: a project file the environment asks to open is opened only when it is
+// a document, picture or media file; anything else is revealed.
+func TestProjectFileOpenOnlyOpensDocumentKinds(t *testing.T) {
+	project := t.TempDir()
+	for _, tc := range []struct {
+		name, want string
+		dir        bool
+	}{
+		{"报告.PDF", "open", false},
+		{"notes.md", "open", false},
+		{"chart.png", "open", false},
+		{"page.html", "open", false},
+		{"setup.exe", "reveal", false},
+		{"run.bat", "reveal", false},
+		{"tool.ps1", "reveal", false},
+		{"script.js", "reveal", false},
+		{"main.py", "reveal", false},
+		{"report.pdf.exe", "reveal", false},
+		{"link.lnk", "reveal", false},
+		{"site.url", "reveal", false},
+		{"Makefile", "reveal", false},
+		{"build", "open", true},
+		{"Tool.app", "reveal", true},
+	} {
+		path := filepath.Join(project, tc.name)
+		var err error
+		if tc.dir {
+			err = os.Mkdir(path, 0o700)
+		} else {
+			err = os.WriteFile(path, []byte("x"), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, action, err := projectOpenTarget(path, "open"); err != nil || action != tc.want {
+			t.Errorf("%s: action %q, %v; want %q", tc.name, action, err, tc.want)
+		}
+		if _, action, _ := projectOpenTarget(path, "reveal"); action != "reveal" {
+			t.Errorf("%s: a reveal request became %q", tc.name, action)
+		}
+	}
+}
