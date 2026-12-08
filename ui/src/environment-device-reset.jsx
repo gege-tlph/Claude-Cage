@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { InfoButton } from "./info-button";
+import { ChevronDown, X } from "lucide-react";
 import { api } from "./api";
 import { clientStorageKey } from "./client-context.mjs";
 import { InlineSelect } from "./inline-select";
@@ -277,7 +278,13 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
 
   return (
     <section className="environment-device-reset" aria-label={tr("一键换机与指纹重置")} aria-busy={working || loading}>
-      <h4>{tr("一键换机与指纹重置")}</h4>
+      <div className="env-block-head">
+        <h4>{tr("一键换机与指纹重置")}</h4>
+        {info?.supported && <InfoButton label={tr("受保护资料")}>
+          <strong>{tr("受保护资料")}</strong>
+          {(info.protected || []).map((item) => <p key={item}>{tr(item)}</p>)}
+        </InfoButton>}
+      </div>
 
       {info && !info.supported && (
         <p className="field-help">{info.unsupported_reason || tr("当前连接方式不支持直接换机。")}</p>
@@ -375,7 +382,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
 
           {mode === "rebuild" && (
             <details className="guest-profile-options">
-              <summary>{tr("自定义新机名称与设备配置")}</summary>
+              <summary className="fold-summary"><ChevronDown size={15} className="fold-chevron" aria-hidden="true" />{tr("自定义新机名称与设备配置")}</summary>
               <fieldset disabled={busy}>
                 {customTextFields.map(([key, label, placeholder, maxLength]) => (
                   <label key={key}>
@@ -483,12 +490,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </details>
           )}
 
-          <div className="cache-protected" aria-label={tr("受保护资料")}>
-            <strong>{tr("受保护资料")}</strong>
-            {(info.protected || []).map((item) => (
-              <p key={item}>{tr(item)}</p>
-            ))}
-          </div>
 
           <label className="check-line device-reset-irreversible">
             <span>
@@ -607,8 +608,8 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
 
           {((info.archives && info.archives.length > 0) ||
             (info.recovery_batches && info.recovery_batches.length > 0)) && (
-            <div className="cache-recovery" aria-label={tr("旧环境归档与恢复")}>
-              <h4>{tr("旧环境归档与恢复")}</h4>
+            <details className="cache-recovery env-fold" aria-label={tr("旧环境归档与恢复")}>
+              <summary className="fold-summary"><ChevronDown size={15} className="fold-chevron" aria-hidden="true" />{tr("旧环境归档与恢复")}<span className="env-fold-count">{(info.archives || []).length + (info.recovery_batches || []).length}</span></summary>
               {(info.archives || []).map((archive) => (
                 <div className="setting-summary-row" key={archive.id}>
                   <span>
@@ -647,7 +648,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   </span>
                 </div>
               ))}
-            </div>
+            </details>
           )}
         </>
       )}

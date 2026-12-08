@@ -159,7 +159,7 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	case containsAny(lower, "no space left on device", "not enough space on the disk"):
 		return spaceFailure(action, cause, dir)
 	case containsAny(lower, "must be less than unix_path_max", "` too long: `", "vm name too long"):
-		return fail("原因是环境目录路径太长", "在环境与恢复中把环境目录迁到更短的路径", usererror.ToolSettingsProject)
+		return fail("原因是环境目录路径太长", "在环境与恢复 › 资源中把环境目录迁到更短的路径", usererror.ToolSettingsProject)
 	case strings.Contains(lower, "which lima cannot mount"):
 		return fail("原因是目录路径含空格，无法共享进环境", "把该目录移到不含空格的路径后"+next, retry[0])
 	case containsAny(lower, "is also your own lima's home", "set agent_vm_lima_home to a folder for agent-vm alone"):
@@ -217,7 +217,7 @@ func checkedFailure(action string, cause error, facts failureFacts) *usererror.F
 			if kind == host.VolumeNetwork {
 				kind = "网络驱动器"
 			}
-			return usererror.Fail(action, "原因是环境目录所在磁盘不支持（"+kind+"）", "在环境与恢复中把环境目录迁到 NTFS 磁盘", cause, usererror.ToolSettingsProject)
+			return usererror.Fail(action, "原因是环境目录所在磁盘不支持（"+kind+"）", "在环境与恢复 › 资源中把环境目录迁到 NTFS 磁盘", cause, usererror.ToolSettingsProject)
 		}
 	}
 	return nil

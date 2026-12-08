@@ -35,7 +35,8 @@ try {
   const card = await page.locator(".guest-system-picker-error").boundingBox();
   for (const button of [recheck, page.getByRole("button", { name: t.settings, exact: true })]) {
     const box = await button.boundingBox();
-    assert.ok(box.width > 80, `button squeezed to ${box.width}px`);
+    assert.ok(box.width > 40, `button squeezed to ${box.width}px`);
+    assert.ok(await button.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "button label clipped");
     assert.ok(box.x + box.width <= card.x + card.width + 1, "button leaves the card");
   }
 

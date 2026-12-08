@@ -46,7 +46,7 @@ Desktop Code 请求选择目录时，Cage 显示“选择工作项目”。选�
 
 切换到终端或浏览器时 Desktop 保持运行。在左侧栏的 Desktop 项上点击关闭按钮即可释放其运行资源，登录资料继续保留。
 
-Claude Desktop 由 Anthropic 官方 apt 软件源更新，应用内的更新入口可能打开官方说明页。在“设置 → 环境与恢复”的版本与组件中点击“更新 Claude Desktop”，保存工作后确认，Cage 会关闭应用、安装软件源中的可用版本并重新打开。关闭应用后也可选择“更新 / 修复安装”。需要通过终端操作时，先关闭 Desktop，再在 Cage 终端运行：
+Claude Desktop 由 Anthropic 官方 apt 软件源更新，应用内的更新入口可能打开官方说明页。在“设置 → 关于”的环境组件中点击“更新 Claude Desktop”，保存工作后确认，Cage 会关闭应用、安装软件源中的可用版本并重新打开。关闭应用后也可选择“更新 / 修复安装”。需要通过终端操作时，先关闭 Desktop，再在 Cage 终端运行：
 
 ```sh
 sudo apt update

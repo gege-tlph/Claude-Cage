@@ -2782,7 +2782,7 @@ function App() {
                       <FoldedText className="start-error-detail" text={withoutRepeatedLead(localizeBackendMessage(status.job.error, tr), heading)} />
                       <div className="start-error-actions">
                         <SafetyChecklistButton message={status.job.error} />
-                        {status.can_restore && <button className="text-button" onClick={() => openSettings("project")}>{tr("查看恢复选项")}</button>}
+                        {status.can_restore && <button className="text-button" onClick={() => openSettings("project:restore")}>{tr("查看恢复选项")}</button>}
                       </div>
                     </div>;
                   })()}

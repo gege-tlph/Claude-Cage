@@ -206,6 +206,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
       .getByRole("navigation", { name: "设置分组" })
       .getByRole("button", { name: "环境与恢复", exact: true })
       .click();
+    await page.getByRole("tab", { name: "换机", exact: true }).click();
 
     const panel = page.getByRole("region", { name: "一键换机与指纹重置" });
     await panel.getByText("DESKTOP-7Q4N8K2").first().waitFor();
@@ -280,6 +281,8 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     assert.equal(rebuildExec.input.custom_profile.hostname, "B860MSL-K7R2M9");
 
     // 5. Test archive deletion & batch restore
+    const archives = panel.locator("details.cache-recovery");
+    if (!(await archives.evaluate((el) => el.open))) await archives.locator("summary").click();
     await panel.getByRole("button", { name: "删除归档", exact: true }).click();
     dialog = page.getByRole("dialog", { name: "永久删除这份旧环境归档？", exact: true });
     await dialog.getByRole("button", { name: "确认永久删除", exact: true }).click();
@@ -300,6 +303,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
         .getByRole("navigation", { name: "设置分组" })
         .getByRole("button", { name: "环境与恢复", exact: true })
         .click();
+      await page.getByRole("tab", { name: "换机", exact: true }).click();
       await panel.getByText("DESKTOP-7Q4N8K2").first().waitFor();
     };
     await openResetPanel();
