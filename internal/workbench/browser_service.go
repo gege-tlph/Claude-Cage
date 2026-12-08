@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
@@ -225,7 +226,22 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 		}
 		body, _ = json.Marshal(input)
 	}
+	if opensBrowserTab(action) {
+		defer s.beginBrowserTabOpen()()
+	}
 	data, err := s.guestAPI(ctx, token, method, "/"+action, body)
+	// Once more only when the controller never took the command. A command
+	// that timed out may have opened the tab already: another try would open
+	// a second one.
+	if err != nil && opensBrowserTab(action) && tabOpenNotTaken(err) {
+		timer := time.NewTimer(400 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+			data, err = s.guestAPI(ctx, token, method, "/"+action, body)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +252,68 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 		return nil, errors.New("浏览器响应超出大小限制")
 	}
 	return data, err
+}
+
+// A tab open holds Chromium's target calls, and the safety monitor's sample
+// of the browser's time zone and language waits behind it. Within this window
+// a sample that timed out is not taken as a failed check (#1571; open
+// upstream PR #1645).
+const (
+	browserTabOpenGrace = 15 * time.Second
+	browserTabOpenMax   = 30 * time.Second
+)
+
+func opensBrowserTab(action string) bool {
+	switch action {
+	case "new", "settings", "internal-page", "editor", "editor-restart":
+		return true
+	}
+	return false
+}
+
+// tabOpenNotTaken: the browser was still starting, or SSH never handed the
+// request to the controller.
+func tabOpenNotTaken(err error) bool {
+	var failure *browserSSHFailure
+	if errors.As(err, &failure) && (failure.code == "browser.ssh.forward" || failure.code == "browser.ssh.refused") {
+		return true
+	}
+	return strings.Contains(err.Error(), "浏览器仍在启动")
+}
+
+// beginBrowserTabOpen marks a tab open in progress; the function it returns
+// ends it, and the grace window starts when the last one ends.
+func (s *Server) beginBrowserTabOpen() func() {
+	s.mu.Lock()
+	if s.browserTabOpens == 0 {
+		s.browserTabOpenSince = time.Now()
+	}
+	s.browserTabOpens++
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if s.browserTabOpens > 0 {
+				s.browserTabOpens--
+			}
+			if s.browserTabOpens == 0 {
+				s.browserTabOpenUntil = time.Now().Add(browserTabOpenGrace)
+			}
+			s.mu.Unlock()
+		})
+	}
+}
+
+// browserTabOpenActive: a tab open is in progress (for at most
+// browserTabOpenMax), or one ended within browserTabOpenGrace.
+func (s *Server) browserTabOpenActive(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.browserTabOpens > 0 && now.Sub(s.browserTabOpenSince) < browserTabOpenMax {
+		return true
+	}
+	return now.Before(s.browserTabOpenUntil)
 }
 
 func validCookieKey(key string) bool {

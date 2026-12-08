@@ -45,11 +45,17 @@ export function retryLeftovers(cdp, exclusions) {
   return retries.get(exclusions) ?? Promise.resolve();
 }
 
+// A settings sample shares Chromium with tab creation. It gets longer than the
+// 4.5 s command default, so a tab that has just opened does not time the
+// sample out, and still ends inside the host's limit for the audit (#1571;
+// open upstream PR #1645).
+export const settingsReadTimeout = 8000;
+
 async function openSettingsTarget(cdp, url) {
   try {
     return await cdp("Target.createTarget", {
       url, background: true, newWindow: false,
-    });
+    }, undefined, settingsReadTimeout);
   } catch (error) {
     if (!/no browser is open/i.test(error?.message || "")) throw error;
     // When all normal tabs are closed (or only private/login windows remain),
@@ -57,7 +63,7 @@ async function openSettingsTarget(cdp, url) {
     // profile's renderer preferences without flashing over the workspace.
     return cdp("Target.createTarget", {
       url, background: true, newWindow: true, windowState: "minimized",
-    });
+    }, undefined, settingsReadTimeout);
   }
 }
 
@@ -71,14 +77,14 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
   let targetId;
   try {
     ({ targetId } = await openSettingsTarget(cdp, url));
-    const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+    const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }, undefined, settingsReadTimeout);
     const response = await cdp("Runtime.evaluate", {
       expression: `(async () => ({timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         expected_timezone: new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone,
         language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
         ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}}))()`,
       awaitPromise: true, returnByValue: true,
-    }, sessionId);
+    }, sessionId, settingsReadTimeout);
     if (response.exceptionDetails || !response.result?.value)
       throw new Error("浏览器配置诊断未完成");
     return response.result.value;
@@ -199,4 +205,60 @@ export async function auditBrowser(
       });
     }
   }
+}
+
+const commandTimeout = /^Browser command timed out: ([A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*)$/;
+
+// Fixed stage names only. A CDP method outside this list is "command", so the
+// host never records anything a page could put into the text (#1580).
+export function commandTimeoutStage(method) {
+  switch (method) {
+    case "Target.createTarget": return "create_target";
+    case "Target.attachToTarget": return "attach_target";
+    case "Target.activateTarget": return "activate_target";
+    case "Target.createBrowserContext": return "create_context";
+    case "Runtime.evaluate": return "read_settings";
+    case "Page.navigate": return "navigate";
+    default:
+      return typeof method === "string" && method.startsWith("Browser.") ? "window" : "command";
+  }
+}
+
+// classifyAuditFailure turns a failed audit, or a browser command that timed
+// out on another route, into a fixed HTTP status, stage and code (#1580; open
+// upstream PRs #1645, #1641). The text is one of the controller's own
+// sentences the workbench already knows; anything else is "internal" and its
+// original text, which can hold a page address or a path, is dropped.
+export function classifyAuditFailure(error) {
+  const message = String(error?.message || "");
+  const timed = message.match(commandTimeout);
+  if (timed || error?.code === "cdp_timeout")
+    return { status: 503, stage: commandTimeoutStage(timed?.[1] || ""), code: "cdp_timeout", error: "Browser command timed out" };
+  if (error?.code === "browser_busy")
+    return { status: 503, stage: "tab_open", code: "browser_busy", error: "Browser is opening a tab" };
+  if (message === "Browser is starting")
+    return { status: 503, stage: "readiness", code: "not_ready", error: message };
+  if (/no browser is open/i.test(message))
+    return { status: 503, stage: "create_target", code: "browser_unavailable", error: "Failed to open new tab - no browser is open" };
+  const known = {
+    "诊断时区无效": [400, "request", "invalid_timezone"],
+    "诊断页面无法连接": [503, "navigate", "unreachable"],
+    "诊断页面尚未就绪": [503, "read_network", "not_ready"],
+    "浏览器配置诊断未完成": [500, "read_settings", "incomplete"],
+    "浏览器诊断未完成": [500, "read_network", "incomplete"],
+  };
+  if (known[message]) {
+    const [status, stage, code] = known[message];
+    return { status, stage, code, error: message };
+  }
+  return { status: 500, stage: "audit", code: "internal", error: "浏览器检测未能完成" };
+}
+
+// A settings sample started while a tab is being created times out on the
+// same Chromium target calls. Wait for the open, bounded, and report a browser
+// still busy instead of racing it. It returns whether the open is still going.
+export async function waitUntilTabOpenSettles(opening, wait, limitMs = 8000) {
+  const started = Date.now();
+  while (opening() && Date.now() - started < limitMs) await wait(50);
+  return Boolean(opening());
 }

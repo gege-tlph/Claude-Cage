@@ -1,7 +1,7 @@
 import vm from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auditBrowser, retryLeftovers } from "./browser-audit.mjs";
+import { auditBrowser, classifyAuditFailure, retryLeftovers, settingsReadTimeout, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 
 function browser(failMethod, failStage = "network", excluded = new Set()) {
   const contexts = new Set(), pages = new Map(), calls = [];
@@ -281,4 +281,46 @@ test("only Chromium's own answers count as a page that is gone", async () => {
     await retry;
     assert.equal(b.excluded.size, dropped ? 0 : 1, message);
   }
+});
+
+// #1571 / #1580 (open upstream PRs #1645, #1641): the settings sample waits
+// longer than the command default, and a failed audit answers fixed words.
+test("the settings sample gives its browser commands the longer limit", async () => {
+  const b = browser();
+  const limits = new Map();
+  const cdp = (method, params, sessionId, timeout) => {
+    if (!limits.has(method)) limits.set(method, timeout);
+    return b.cdp(method, params, sessionId);
+  };
+  await auditBrowser(cdp, b.excluded, false, "UTC");
+  for (const method of ["Target.createTarget", "Target.attachToTarget", "Runtime.evaluate"])
+    assert.equal(limits.get(method), settingsReadTimeout, method);
+});
+
+test("audit failures keep a fixed stage and code and never echo the exception", () => {
+  assert.deepEqual(classifyAuditFailure(new Error("Browser command timed out: Target.createTarget")),
+    { status: 503, stage: "create_target", code: "cdp_timeout", error: "Browser command timed out" });
+  assert.equal(classifyAuditFailure(new Error("Browser command timed out: Browser.setWindowBounds")).stage, "window");
+  assert.equal(classifyAuditFailure(new Error("Browser command timed out: Page.navigate at example.com")).code, "internal");
+  const leaked = classifyAuditFailure(new Error("open /home/secret/profile failed token=abc"));
+  assert.deepEqual(leaked, { status: 500, stage: "audit", code: "internal", error: "浏览器检测未能完成" });
+  assert.deepEqual(classifyAuditFailure({ code: "browser_busy" }),
+    { status: 503, stage: "tab_open", code: "browser_busy", error: "Browser is opening a tab" });
+  assert.equal(classifyAuditFailure(new Error("Browser is starting")).code, "not_ready");
+  assert.equal(classifyAuditFailure(new Error("Failed to open new tab - no browser is open")).code, "browser_unavailable");
+  assert.equal(classifyAuditFailure(new Error("诊断时区无效")).status, 400);
+  assert.deepEqual(classifyAuditFailure(new Error("浏览器配置诊断未完成")),
+    { status: 500, stage: "read_settings", code: "incomplete", error: "浏览器配置诊断未完成" });
+});
+
+test("a settings sample waits out a tab that is opening, at most the limit", async () => {
+  let opening = true, waits = 0;
+  const busy = await waitUntilTabOpenSettles(() => opening, async () => {
+    waits++;
+    if (waits === 2) opening = false;
+  }, 1000);
+  assert.equal(busy, false);
+  assert.equal(waits, 2);
+  assert.equal(await waitUntilTabOpenSettles(() => true, async () => {}, 0), true);
+  assert.equal(await waitUntilTabOpenSettles(() => false, async () => { throw new Error("no wait"); }), false);
 });

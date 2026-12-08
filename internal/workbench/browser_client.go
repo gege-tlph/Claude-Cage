@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -132,8 +133,21 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		var result struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`
+			Stage string `json:"stage"`
 		}
 		_ = json.Unmarshal(data, &result)
+		stage, code := knownBrowserFailureFields(result.Stage, result.Code)
+		// Before 0.3.1 the controller answered a browser command that timed
+		// out with a 400 and this one sentence. Nothing else is read from it.
+		if match := legacyCommandTimeout.FindStringSubmatch(result.Error); code == "" && match != nil {
+			stage, code = commandTimeoutStage(match[1]), "cdp_timeout"
+		}
+		// The browser answered but its control did not finish in time: busy,
+		// not a refusal and not a lost connection (#1571, #1580).
+		if code == "cdp_timeout" || code == "browser_busy" {
+			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d stage=%s code=%s", path, response.StatusCode, stage, code))
+			return nil, browserRejection{browserControlFailure(path, code)}
+		}
 		// Older guests sent Node's ENOSPC message in a 400. Never forward
 		// the raw message: it can contain a private path.
 		if path == "/homepage" && ((response.StatusCode == http.StatusInsufficientStorage && result.Code == "disk_full") ||
@@ -190,10 +204,10 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 			"账号出口无效":                                                     "账号独立出口配置无效，请检查节点设置后重试。",
 		}
 		if reason := known[result.Error]; reason != "" {
-			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d reason=%s", path, response.StatusCode, result.Error))
+			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d reason=%s%s", path, response.StatusCode, result.Error, browserFailureFieldSuffix(stage, code)))
 			return nil, browserRejection{errors.New(browserOperation(path) + "失败：" + reason)}
 		}
-		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d", path, response.StatusCode))
+		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d%s", path, response.StatusCode, browserFailureFieldSuffix(stage, code)))
 		return nil, serviceHTTPFailure(browserOperation(path), response.StatusCode)
 	}
 	return data, nil
@@ -213,4 +227,68 @@ func (c *browserClient) events(ctx context.Context, token string) (io.ReadCloser
 
 func (c *browserClient) file(ctx context.Context, token, method, path string, body io.Reader, length int64) (*http.Response, error) {
 	return c.open(ctx, token, method, path, "application/octet-stream", body, length, 30*time.Minute)
+}
+
+// legacyCommandTimeout is the one sentence a controller from before 0.3.1
+// sent for a browser command that timed out; the method is read only to name
+// a fixed stage.
+var legacyCommandTimeout = regexp.MustCompile(`^Browser command timed out: ([A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*)$`)
+
+// commandTimeoutStage is browser-audit.mjs's commandTimeoutStage.
+func commandTimeoutStage(method string) string {
+	switch method {
+	case "Target.createTarget":
+		return "create_target"
+	case "Target.attachToTarget":
+		return "attach_target"
+	case "Target.activateTarget":
+		return "activate_target"
+	case "Target.createBrowserContext":
+		return "create_context"
+	case "Runtime.evaluate":
+		return "read_settings"
+	case "Page.navigate":
+		return "navigate"
+	}
+	if strings.HasPrefix(method, "Browser.") {
+		return "window"
+	}
+	return "command"
+}
+
+// knownBrowserFailureFields keeps a stage and a code the controller sends
+// only when they are its own fixed words, so nothing else reaches the log.
+func knownBrowserFailureFields(stage, code string) (string, string) {
+	switch stage {
+	case "tab_open", "create_target", "attach_target", "activate_target", "create_context", "read_settings", "navigate", "read_network", "window", "command", "readiness", "request", "audit":
+	default:
+		stage = ""
+	}
+	switch code {
+	case "cdp_timeout", "browser_busy", "not_ready", "browser_unavailable", "unreachable", "incomplete", "internal", "invalid_timezone":
+	default:
+		code = ""
+	}
+	return stage, code
+}
+
+func browserFailureFieldSuffix(stage, code string) string {
+	if stage == "" && code == "" {
+		return ""
+	}
+	return fmt.Sprintf(" stage=%s code=%s", stage, code)
+}
+
+// browserCommandBusy is the cause of a browser that answered while its
+// control was busy or timed out. The safety monitor reads it as a sample that
+// did not happen, never as a time zone or language that differs.
+type browserCommandBusy struct{ code string }
+
+func (e browserCommandBusy) Error() string { return "browser control " + e.code }
+
+func browserControlFailure(path, code string) error {
+	if code == "browser_busy" {
+		return usererror.Fail(browserOperation(path), "原因是浏览器正在打开标签", "稍后重试", browserCommandBusy{code}).WithLevel(usererror.LevelInfo)
+	}
+	return usererror.Fail(browserOperation(path), "原因是浏览器控制命令超时", "稍后重试", browserCommandBusy{code})
 }
