@@ -31,6 +31,9 @@ const (
 	ToolDiagnostics     = "diagnostics"
 	ToolLog             = "log"
 	ToolSettingsNetwork = "settings:network"
+	// ToolInterfaceAuto sets the outbound interface back to automatic and
+	// applies the node again (D31).
+	ToolInterfaceAuto   = "interface-auto"
 	ToolSettingsProject = "settings:project"
 	ToolResources       = "settings:resources"
 	// Proxy and network (group 2): each carries the flow through, see

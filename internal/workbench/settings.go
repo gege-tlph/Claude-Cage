@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
@@ -78,6 +79,9 @@ type Preferences struct {
 	// core always binds its interface itself, and no A/B dial runs (#777).
 	// On by default, when the mode starts only on the program's own finding.
 	BindRelayOff bool `json:"bind_relay_off,omitempty"`
+	// OutboundInterface is the network card the proxy core binds to, chosen
+	// by hand; empty chooses it automatically, as before (D31, #1595).
+	OutboundInterface string `json:"outbound_interface,omitempty"`
 }
 
 func (p Preferences) locationOptions() exitpolicy.LookupOptions {
@@ -281,6 +285,12 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 		return c, p, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
 	}
 	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
+	// Only a card on the list is ever bound (PhysicalInterface); this keeps
+	// a stray value out of the saved preferences.
+	p.OutboundInterface = strings.TrimSpace(p.OutboundInterface)
+	if len(p.OutboundInterface) > 256 || strings.ContainsFunc(p.OutboundInterface, unicode.IsControl) {
+		return c, p, errors.New("出口网卡名称无效")
+	}
 	p.BrowserHomeURL = strings.TrimSpace(browserHomeURL(p))
 	home, e := url.Parse(p.BrowserHomeURL)
 	if e != nil || home == nil || (home.Scheme != "https" && home.Scheme != "http") || home.Hostname() == "" || home.User != nil {

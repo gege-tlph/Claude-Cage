@@ -896,6 +896,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
 	s.bindRelaySwitched(oldPrefs, v.Preferences)
+	outboundSwitched := s.outboundInterfaceSwitched(oldPrefs, v.Preferences)
 	if !changed && ready && browserHomeURL(oldPrefs) != browserHomeURL(v.Preferences) {
 		ctx, cancel := s.controlContext()
 		defer cancel()
@@ -918,6 +919,13 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			if err = s.activateProxy(p, v.Config); err != nil {
 				return fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", err)
 			}
+		}
+	}
+	if outboundSwitched && !(changed && wasReady) {
+		// A restart above already bound the new card.
+		s.setMessage("正在应用内置代理节点…")
+		if err = reapplyForOutbound(s); err != nil {
+			return err
 		}
 	}
 	if pendingStaticDraftErr != nil {

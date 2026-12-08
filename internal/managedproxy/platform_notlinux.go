@@ -14,3 +14,6 @@ func stopLinuxCore(string) error { return errors.New("Linux core is unavailable 
 func linuxPhysicalInterface(context.Context) (string, error) {
 	return "", errors.New("Linux interface is unavailable on this platform")
 }
+func listLinuxInterfaces(context.Context) ([]PhysicalNIC, error) {
+	return nil, errors.New("Linux interface is unavailable on this platform")
+}
