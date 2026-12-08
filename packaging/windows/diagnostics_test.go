@@ -70,6 +70,63 @@ func TestSilentInstallerDistinguishesUnpackFromUninstaller(t *testing.T) {
 	}
 }
 
+// Issue #1646: the staging step failed with only
+// {"phase":"creating_staging_directory","helperExit":"cannot_create_staging_directory"},
+// so a security product denying writes to the installer could not be told
+// apart from a read-only folder. The failing Win32 step and its error code
+// are kept (from open contribution #1647; the helper fallback is not taken).
+func TestStagingFailureRecordsWin32Step(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if !strings.Contains(text, "Var StageError") {
+		t.Fatal("the staging failure reason needs a script variable")
+	}
+	if strings.Index(text, "Var StageError") > strings.Index(text, `!include "CageInstallerLanguages.nsh"`) {
+		t.Fatal("StageError must be declared before the language strings that show it")
+	}
+	section := sectionBody(t, text, `Section "Cage" Main`)
+	create := strings.Index(section, `!insertmacro CreateCageStage "$0\" $StageDir`)
+	abort := strings.Index(section, `Abort "$(CageSetupStage)"`)
+	if create < 0 || abort < create || !strings.Contains(section[create:abort], `StrCpy $HelperExit "cannot_create_staging_directory/$StageError"`) {
+		t.Fatal("a staging failure must keep the Win32 step in helperExit")
+	}
+
+	include, err := os.ReadFile("CageInstallerDirectory.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := string(include)
+	for _, step := range []string{"gettempfilename:", "deletefile:", "createdirectory:"} {
+		if !strings.Contains(directory, step) {
+			t.Fatalf("the %s step is not named in helperExit", strings.TrimSuffix(step, ":"))
+		}
+	}
+	if strings.Count(directory, "?e'") != 3 {
+		t.Fatal("each Win32 call must capture its own error code")
+	}
+	// GetTempFileName creates the file; it has to go before the directory
+	// takes its name, or CreateDirectoryW always fails with 183.
+	temp := strings.Index(directory, "kernel32::GetTempFileNameW")
+	remove := strings.Index(directory, "kernel32::DeleteFileW")
+	mkdir := strings.Index(directory, "kernel32::CreateDirectoryW")
+	if temp < 0 || !(temp < remove && remove < mkdir) {
+		t.Fatal("the temporary name must be released before the staging directory is created")
+	}
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(languages), "\n") {
+		if strings.HasPrefix(line, "LangString CageSetupStage ") && !strings.Contains(line, "$StageError") {
+			t.Fatalf("the staging message does not show the reason: %s", line)
+		}
+	}
+}
+
 func functionBody(t *testing.T, text, name string) string {
 	t.Helper()
 	marker := "Function " + name + "\n"
