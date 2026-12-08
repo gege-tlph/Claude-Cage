@@ -56,6 +56,10 @@ type guestObservation struct {
 	LCAll               string             `json:"lc_all"`
 	SystemTimezone      string             `json:"system_timezone"`
 	LocaleValid         bool               `json:"locale_valid"`
+	LocaleExpected      string             `json:"locale_expected,omitempty"`
+	LocaleGenerated     *bool              `json:"locale_generated,omitempty"`
+	LocaleLoadable      *bool              `json:"locale_loadable,omitempty"`
+	LocaleError         string             `json:"locale_error,omitempty"`
 	LocaltimeTarget     string             `json:"localtime_target,omitempty"`
 	UTCOffsetExpected   *int               `json:"utc_offset_expected,omitempty"`
 	UTCOffsetActual     *int               `json:"utc_offset_actual,omitempty"`
@@ -593,8 +597,8 @@ func guestSettingsMatch(v guestObservation, cfg cage.Config) bool {
 // tzdata cannot hide behind a correct TZ variable.
 func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 	var mismatches []string
-	if !v.LocaleValid {
-		mismatches = append(mismatches, "系统语言环境无法加载")
+	if issue := guestLocaleIssue(v, cfg); issue != "" {
+		mismatches = append(mismatches, issue)
 	}
 	if v.TZ != cfg.Timezone {
 		mismatches = append(mismatches, fmt.Sprintf("TZ 变量不一致（期望 %q，实际 %q）", cfg.Timezone, v.TZ))
@@ -602,16 +606,97 @@ func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 	if v.SystemTimezone != cfg.Timezone {
 		mismatches = append(mismatches, fmt.Sprintf("系统时区文件不一致（期望 %q，实际 %q）", cfg.Timezone, v.SystemTimezone))
 	}
-	if v.Lang != cfg.Locale {
+	if !sameLocale(v.Lang, cfg.Locale) {
 		mismatches = append(mismatches, fmt.Sprintf("LANG 不一致（期望 %q，实际 %q）", cfg.Locale, v.Lang))
 	}
-	if v.LCAll != cfg.Locale {
+	if !sameLocale(v.LCAll, cfg.Locale) {
 		mismatches = append(mismatches, fmt.Sprintf("LC_ALL 不一致（期望 %q，实际 %q）", cfg.Locale, v.LCAll))
 	}
 	if issue := effectiveTimezoneIssue(v, cfg); issue != "" {
 		mismatches = append(mismatches, issue)
 	}
 	return strings.Join(mismatches, "；")
+}
+
+// normalizedLocale spells a locale name the way glibc looks it up: the
+// codeset loses case and punctuation (UTF-8, utf-8 and UTF8 are all utf8),
+// while language, territory and modifier stay case-sensitive, as glibc
+// treats them. en_US.utf8 is therefore en_US.UTF-8, but en_us.UTF-8 is not.
+func normalizedLocale(name string) string {
+	name = strings.TrimSpace(name)
+	base, modifier, hasModifier := strings.Cut(name, "@")
+	language, codeset, hasCodeset := strings.Cut(base, ".")
+	if !hasCodeset {
+		return name
+	}
+	var b strings.Builder
+	digits := true
+	for _, r := range strings.ToLower(codeset) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			digits = digits && r >= '0' && r <= '9'
+		}
+	}
+	normalized := b.String()
+	if digits && normalized != "" {
+		normalized = "iso" + normalized
+	}
+	out := language + "." + normalized
+	if hasModifier {
+		out += "@" + modifier
+	}
+	return out
+}
+
+func sameLocale(a, b string) bool {
+	return a != "" && normalizedLocale(a) == normalizedLocale(b)
+}
+
+// guestLocaleIssue requires the configured locale to be generated in the
+// environment and loadable by its configured name, besides the environment
+// loading its own LANG/LC_ALL. Only evidence against it fails: a list or a
+// load result that could not be read (locale -a missing or timing out, an
+// environment probe that did not report it) is named in the passed evidence
+// (guestLocaleEvidence) but does not close internet access. LocaleValid is
+// still required, as before.
+func guestLocaleIssue(v guestObservation, cfg cage.Config) string {
+	var issues []string
+	if v.LocaleExpected != "" && !sameLocale(v.LocaleExpected, cfg.Locale) {
+		issues = append(issues, fmt.Sprintf("语言环境检测对象不一致（期望 %q，实际 %q）", cfg.Locale, v.LocaleExpected))
+	}
+	if v.LocaleGenerated != nil && !*v.LocaleGenerated {
+		issues = append(issues, fmt.Sprintf("语言环境 %q 没有生成（locale -a 里没有 %s）", cfg.Locale, normalizedLocale(cfg.Locale)))
+	}
+	// The load error (LocaleError, Python's "unsupported locale setting")
+	// stays in the boundary diagnostics record, not in the evidence.
+	if v.LocaleLoadable != nil && !*v.LocaleLoadable {
+		issues = append(issues, fmt.Sprintf("语言环境 %q 无法加载", cfg.Locale))
+	}
+	if !v.LocaleValid {
+		issues = append(issues, "系统语言环境无法加载")
+	}
+	return strings.Join(issues, "；")
+}
+
+// guestLocaleEvidence names what the passed check knows about the locale,
+// and which part it could not read.
+func guestLocaleEvidence(v guestObservation) string {
+	generated, loadable := v.LocaleGenerated != nil, v.LocaleLoadable != nil
+	if generated && loadable {
+		return "语言环境已生成并可加载"
+	}
+	var parts []string
+	if generated {
+		parts = append(parts, "语言环境已生成")
+	} else {
+		parts = append(parts, "语言环境的已生成列表未读到")
+	}
+	if loadable {
+		parts = append(parts, "语言环境可加载")
+	} else {
+		parts = append(parts, "语言环境的加载结果未读到")
+	}
+	return strings.Join(parts, "；")
 }
 
 func effectiveTimezoneIssue(v guestObservation, cfg cage.Config) string {
@@ -1066,6 +1151,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.setMessage("正在验证离线约束、共享文件与系统配置…")
 	boundaryInput := boundaryProbeInput(port, report.ID, private.Name(), shared.Name(), challenge)
 	boundaryInput["timezone"] = cfg.Timezone
+	boundaryInput["locale"] = cfg.Locale
 	if containerenv.Configured(s.profile) {
 		boundaryInput["management_host"] = containerenv.GatewayIP
 	}
@@ -1086,7 +1172,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 	}
 	if boundaryErr == nil {
 		if guestSettingsMatch(boundary, cfg) {
-			set("guest_settings", cage.CheckPassed, "环境进程与系统的时区和语言读回结果符合已应用配置；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
+			set("guest_settings", cage.CheckPassed, "环境进程与系统的时区和语言读回结果符合已应用配置；"+guestLocaleEvidence(boundary)+"；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
+			if boundary.LocaleGenerated == nil || boundary.LocaleLoadable == nil {
+				_ = diagnostics.New(s.profile).Record("warn", "safety", fmt.Sprintf("stage=guest-locale locale=%s generated_read=%t loadable_read=%t", cfg.Locale, boundary.LocaleGenerated != nil, boundary.LocaleLoadable != nil))
+			}
 		} else {
 			evidence := "系统读回结果与已应用配置不一致"
 			if detail := linuxGuestSettingsMismatch(boundary, cfg); detail != "" {
@@ -1435,7 +1524,7 @@ const guestProbeRetryDelay = 500 * time.Millisecond
 // one fresh connection before the gate closes. Any other failure, or a
 // second lost connection, closes the gate as before.
 func (s *Server) monitorGuestSettings(ctx context.Context, cfg cage.Config, timing *monitorTiming) (issue string, recoverable bool) {
-	input := map[string]any{"stage": "environment", "timezone": cfg.Timezone}
+	input := map[string]any{"stage": "environment", "timezone": cfg.Timezone, "locale": cfg.Locale}
 	guest, err := s.guestObservation(ctx, input)
 	if guestProbeTransportLost(err) {
 		timing.stage("guest_settings_transport_lost")

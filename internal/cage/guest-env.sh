@@ -2,9 +2,28 @@
 set -euo pipefail
 sudo ln -sf "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
 printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
-if ! locale -a | tr '[:upper:]' '[:lower:]' | grep -qx "${CAGE_LOCALE,,}" && ! locale -a | grep -q "${CAGE_LOCALE%%.*}.utf8"; then
-  printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
+# glibc lists a generated locale by its normalized name (en_US.UTF-8 is
+# en_US.utf8). Compare that exact name: the language and territory are
+# case-sensitive, and a substring or case-folded match can skip generation.
+# Status 2: locale -a itself could not be read.
+cage_locale_generated() {
+  local available
+  available=$(locale -a 2>/dev/null) || return 2
+  grep -qxF "${CAGE_LOCALE%%.*}.utf8" <<< "$available"
+}
+if ! cage_locale_generated; then
+  if ! grep -qxF "$CAGE_LOCALE UTF-8" /etc/locale.gen 2>/dev/null; then
+    printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
+  fi
   sudo locale-gen >/dev/null
+  # A locale still missing does not stop the start: the network check names
+  # it and keeps internet access closed (workbench/safety.go guestLocaleIssue).
+  cage_locale_status=0
+  cage_locale_generated || cage_locale_status=$?
+  if [ "$cage_locale_status" -eq 1 ]; then
+    printf 'Warning: locale %s was not generated (locale -a lacks %s)\n' "$CAGE_LOCALE" "${CAGE_LOCALE%%.*}.utf8" >&2
+  fi
+  unset cage_locale_status
 fi
 sudo install -d -m 0755 /etc/workbench
 printf 'TZ=%s\nLANG=%s\nLC_ALL=%s\nBROWSER=/usr/local/bin/xdg-open\n' "$CAGE_TZ" "$CAGE_LOCALE" "$CAGE_LOCALE" | sudo tee /etc/workbench/environment >/dev/null
