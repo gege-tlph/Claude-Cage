@@ -58,6 +58,7 @@ TrayStateTests.Run();
 #if WINDOWS
 NativeInputTests.Run();
 TrayMenuTests.Run();
+await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
 using (var preview = new System.Drawing.Bitmap(2, 2))

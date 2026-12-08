@@ -17,7 +17,8 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;
   const automatic = desktop && zoom === "auto" && !follow;
-  const zoomFactor = Number.isFinite(zoom) && zoom > 0 ? zoom * (follow ? hostScale : 1) : 1;
+  // An invalid zoom counts as 1; the host scale still applies (upstream 7e7edc8a).
+  const zoomFactor = (Number.isFinite(zoom) && zoom > 0 ? zoom : 1) * (follow ? hostScale : 1);
   // A pane narrower than minWidth (Claude Desktop beside another pane) keeps
   // the guest that wide, in its own logical pixels, and grows the height
   // alike: noVNC scales the whole frame down to the pane instead of cutting
@@ -35,8 +36,14 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   // Only native automatic mode limits allocation to twelve million pixels.
   const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio),
     automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1);
-  const pixelsWide = Math.floor(width * ratio * limit);
-  const pixelsHigh = Math.floor(height * ratio * limit);
+  // At exactly 2x and not capped, the frame keeps even sides: a fractional
+  // pane (1000.5 CSS px while a split or the sidebar is dragged) would give
+  // 2001 pixels, half a CSS pixel on the host canvas and in the guest's
+  // logical viewport (upstream b73de2f6). Before the fitting density below.
+  const even = ratio === 2 && limit === 1;
+  const fit = (pixels) => { const floored = Math.floor(pixels); return even ? floored - (floored & 1) : floored; };
+  const pixelsWide = fit(width * ratio * limit);
+  const pixelsHigh = fit(height * ratio * limit);
   if (follow) {
     scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
     if (!desktop && hostScale > 1) {

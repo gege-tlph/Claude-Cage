@@ -37,10 +37,12 @@
     <Compile Include="../windows/UpdateWindow.cs" Link="UpdateWindow.cs" />
     <Compile Include="../windows/UpdateWait.cs" Link="UpdateWait.cs" />
     <Compile Include="../windows/UpdateProgress.cs" Link="UpdateProgress.cs" />
+    <Compile Include="../windows/SingleInstance.cs" Link="SingleInstance.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(WindowsNativeInputTests)' != 'true'">
     <Compile Remove="NativeInputTests.cs" />
     <Compile Remove="TrayMenuTests.cs" />
     <Compile Remove="UpdateWaitTests.cs" />
+    <Compile Remove="SingleInstanceTests.cs" />
   </ItemGroup>
 </Project>

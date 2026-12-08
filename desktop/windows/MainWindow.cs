@@ -314,6 +314,12 @@ internal sealed class MainWindow : Form
     }
 
     public void RestoreWindow() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); PublishVisibility(); }
+    // Closes this window for a start on another Win32 desktop, where this one
+    // cannot be shown (#1512). The control service and the environment keep
+    // running. Not while the backend starts, an update installs or completes,
+    // or this start's update is not yet confirmed: that start then gives up
+    // and this window stays.
+    public void HandOver() { if (bootstrapping || completingUpdate || updater.Installing || updater.ConfirmationSettling) return; allowQuit = true; Close(); }
     private async Task ReloadWorkbench()
     {
         RestoreWindow();

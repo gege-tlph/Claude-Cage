@@ -150,9 +150,19 @@ internal sealed class AppUpdater : IDisposable
         if (File.Exists(marker)) Thread.Sleep(2000);
     }
 
+    private DateTime confirmedAt = DateTime.MinValue;
+
+    // An update this start was made for is not confirmed yet, or only just:
+    // helpers before 0.2.3 read the confirmation about every 500 ms and only
+    // while this process runs, as AwaitConfirmation allows for. Closing the
+    // window now would roll the update back (review 12-08 H-2).
+    public bool ConfirmationSettling =>
+        PendingConfirmation() != null || DateTime.UtcNow - confirmedAt < TimeSpan.FromSeconds(2);
+
     public void MarkReady()
     {
         if (!Guid.TryParse(Environment.GetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION"), out var token)) return;
+        confirmedAt = DateTime.UtcNow;
         Directory.CreateDirectory(Root); UpdatePolicy.PlainPath(Root);
         File.WriteAllText(Path.Combine(Root, "launch-" + token + ".json"), JsonSerializer.Serialize(new { version = Version }));
         Change("current", "Cage lite 已更新至 " + Version);

@@ -14,6 +14,7 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // Guest is the Linux environment as one part of the workbench sees it.
@@ -67,6 +68,12 @@ func (s *Server) link() *guestLink {
 	return &s.guestLink
 }
 
+// errSSHUnavailable is returned when the host has no trusted OpenSSH client
+// (macOS and Linux only; Windows ships its own). NixOS and GNU Guix add it in
+// the system configuration.
+var errSSHUnavailable error = usererror.Fail("连接环境", "原因是找不到 OpenSSH 客户端",
+	"用系统软件包安装 OpenSSH（NixOS、GNU Guix 在系统配置里加入）", nil)
+
 // ssh prepares an SSH process to the environment. forwarding keeps the
 // forwards the arguments ask for; everything else refuses them.
 func (g *guestLink) ssh(ctx context.Context, forwarding bool, args ...string) *exec.Cmd {
@@ -88,6 +95,10 @@ func (g *guestLink) sshProgram(ctx context.Context, program, verbosity string, f
 	}
 	base := []string{verbosity, "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", forwards, "-o", "ControlPath=none"}
 	cmd := exec.CommandContext(ctx, program, append(base, args...)...)
+	if program == "" {
+		// No trusted client: fail at Start rather than look ssh up anywhere.
+		cmd.Err = errSSHUnavailable
+	}
 	cmd.Env = sshEnvironment()
 	host.HideCommandWindow(cmd)
 	return cmd
