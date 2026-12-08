@@ -20,6 +20,8 @@ type windowsAdapterInfo struct {
 	hardware    bool   // MIB_IF_ROW2 HardwareInterface
 	pppoe       bool   // an active built-in Windows PPPoE connection (RAS)
 	ipv4        bool   // has a preferred, routable IPv4 address
+	address     string // that address (D31's card list)
+	up          bool   // connected; the automatic choice sees only these
 	mac         []byte // permanent or current link-layer address
 }
 
@@ -75,6 +77,25 @@ func windowsUplinkAdapters(list []windowsAdapterInfo) map[uint32]windowsPhysical
 		}
 	}
 	return out
+}
+
+// windowsListedInterfaces is the card list (D31): what the automatic choice
+// accepts, connected and with IPv4, and every hardware adapter besides,
+// whatever its state.
+func windowsListedInterfaces(list []windowsAdapterInfo, accepted map[uint32]windowsPhysicalAdapter, routed map[uint32]bool) []PhysicalNIC {
+	var cards []PhysicalNIC
+	seen := map[string]bool{}
+	for _, a := range list {
+		if a.name == "" || seen[a.name] {
+			continue
+		}
+		if _, ok := accepted[a.index]; !ok && !a.hardware {
+			continue
+		}
+		seen[a.name] = true
+		cards = append(cards, PhysicalNIC{Name: a.name, IPv4: a.address, DefaultRoute: routed[a.index], Up: a.up})
+	}
+	return cards
 }
 
 func isHyperVVirtualEthernet(description string) bool {

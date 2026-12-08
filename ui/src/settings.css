@@ -1155,3 +1155,8 @@
 /* Actions that belong to a failure shown as a card above them. */
 .settings-failure-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .settings-failure-actions:empty { display: none; }
+
+/* 出口网卡 (outbound-interface.jsx): the chosen adapter that cannot be used. */
+.outbound-interface-row small.outbound-interface-problem { color: var(--danger); }
+.popup-menu.outbound-interface-menu { min-width: 300px; max-width: min(360px, calc(100vw - 16px)); }
+.outbound-interface-menu .popup-menu-item > .popup-menu-hint { max-width: 60%; }

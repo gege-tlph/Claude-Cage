@@ -35,7 +35,8 @@ import { SafetyMessage } from "./safety-message";
 import { FailureCard } from "./failure-card";
 import { DNSField, DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { failureOf } from "./failure-text.mjs";
-import { reapplyNode, recheckNetwork, restoreFerry, settleJob, waitForJob } from "./failure-flows.mjs";
+import { autoInterface, reapplyNode, recheckNetwork, restoreFerry, settleJob, waitForJob } from "./failure-flows.mjs";
+import { OutboundInterfaceRow } from "./outbound-interface";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
@@ -261,6 +262,10 @@ export function SettingsPanel({
       setDraft(next);
       if (!(await probeWith(next))) throw new Error("probe");
       return;
+    }
+    if (name === "interface-auto") {
+      setDraft({ ...draft, outbound_interface: "" });
+      return autoInterface(api);
     }
     if (name === "settings:dns") return openDNS();
     if (name === "settings:network") return setSection("network");
@@ -670,6 +675,8 @@ export function SettingsPanel({
                               onChange={(e) => update("tls_client_hello_split", e.target.checked)}
                             />
                           </label>
+                          <OutboundInterfaceRow value={draft.outbound_interface ?? ""} disabled={busy}
+                            onChange={(next) => update("outbound_interface", next)} />
                           <label className="settings-row settings-switch-row" title={tr("默认开启。仅当代理核心经本机网卡连接被拒（如 Windows 错误 10049），而同时绑定该网卡地址能连通时才启用；换网络后重新判定。关闭后始终按原方式绑定网卡。")}>
                             <span className="settings-row-copy">
                               <strong>{tr("网卡绑定兼容模式")}</strong>
