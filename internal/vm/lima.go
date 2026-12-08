@@ -108,12 +108,14 @@ func UserLimaHome() string {
 
 // ChildEnv is this process's environment for another agent-vm process. The
 // LIMA_HOME NewLima set is for Lima's packages here only: a child would take
-// it for the user's own and refuse to share it with its VMs.
+// it for the user's own and refuse to share it with its VMs. The snapshot is
+// taken under limaHomeMu with NewLima's record, so a NewLima running
+// meanwhile cannot slip its LIMA_HOME into an environment read as unset.
 func ChildEnv() []string {
 	limaHomeMu.Lock()
 	set, user := limaHomeSet, userLimaHome
-	limaHomeMu.Unlock()
 	env := os.Environ()
+	limaHomeMu.Unlock()
 	if set == "" {
 		return env
 	}
