@@ -127,12 +127,14 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 // revealed in the file manager, since the agent can write any file into a
 // project folder (open PR #1616, D17). Code files are revealed too: Windows
 // runs .js and .vbs, and may run .py, when opened. So are web pages (html,
-// svg, xml run their scripts in the browser) and Office documents (they can
-// fetch a remote template or linked content) (review D17-1).
+// svg, xml run their scripts in the browser) (review D17-1). Office
+// documents open, the old binary formats too (user 12-08); only the
+// macro-enabled formats are revealed.
 var projectOpenExtensions = map[string]bool{
 	".txt": true, ".md": true, ".markdown": true, ".log": true, ".csv": true, ".tsv": true,
 	".json": true, ".yaml": true, ".yml": true, ".toml": true,
-	".pdf": true,
+	".pdf": true, ".docx": true, ".xlsx": true, ".pptx": true, ".odt": true, ".ods": true, ".odp": true,
+	".doc": true, ".xls": true, ".ppt": true,
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true,
 	".tif": true, ".tiff": true, ".heic": true, ".avif": true,
 	".mp3": true, ".wav": true, ".m4a": true, ".flac": true, ".ogg": true, ".opus": true,
