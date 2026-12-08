@@ -99,6 +99,9 @@ type Server struct {
 	guestThemeMu                                     sync.Mutex
 	tickets                                          sessionTickets
 	browserControl                                   *browserClient
+	browserTabOpens                                  int       // tab opens in progress; s.mu
+	browserTabOpenSince                              time.Time // when the first of them began; s.mu
+	browserTabOpenUntil                              time.Time // grace after the last one ended; s.mu
 	guestLink                                        guestLink
 	op                                               sync.Mutex
 	profile, configPath, exe, origin, token, session string

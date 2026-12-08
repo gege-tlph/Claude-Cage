@@ -25,6 +25,11 @@ type networkRecovery struct {
 	// the attempt before this one failed. The wait then runs alongside the
 	// retry delay instead of after it.
 	pressureSince time.Time
+	// pressureBackoff: the last full recheck failed while memory was under
+	// pressure. Once a fresh sample shows the pressure gone, the next attempt
+	// runs before Next, once per recovery (pressureAdvanced).
+	pressureBackoff  bool
+	pressureAdvanced bool
 }
 
 // hostPressureMaxWait bounds how long host memory pressure alone postpones an
@@ -168,8 +173,24 @@ func (s *Server) recoverNetwork() {
 		timing.result = "proxy_not_ready"
 		return
 	case time.Now().Before(r.Next):
-		timing.result = "retry_not_due"
-		return
+		if !r.pressureBackoff || r.pressureAdvanced || time.Until(r.Next) < 15*time.Second || !s.memoryPressureCleared() {
+			timing.result = "retry_not_due"
+			return
+		}
+		// The last attempt failed under memory pressure, which is gone now:
+		// try again at once instead of sitting out the backoff (#1605; open
+		// upstream PR #1641).
+		s.mu.Lock()
+		if s.recovery != r {
+			s.mu.Unlock()
+			timing.result = "superseded"
+			return
+		}
+		s.recovery.pressureAdvanced = true
+		s.recovery.Next = time.Now()
+		r = s.recovery
+		s.mu.Unlock()
+		diagnostics.Log("info", "network", "memory pressure cleared; pending full recheck advanced")
 	}
 	// The resource manager refreshes UpdatedAt even when a sample fails.
 	// Only a recent pressure measurement should postpone the full gate check.
@@ -220,6 +241,28 @@ func (s *Server) recoverNetwork() {
 	_, _ = s.submitJob("network-recovery", func() error { return s.runNetworkRecovery(r, s.runSafetyCheck) })
 }
 
+// memoryPressureCleared: a fresh sample of the environment shows no memory
+// pressure, and the host shows none either. A missing or stale sample is no
+// evidence that the pressure is gone.
+func (s *Server) memoryPressureCleared() bool {
+	resources, err := cage.ReadResourceStatus(s.instanceDir())
+	if err != nil || resources.Guest == nil || time.Since(resources.ObservedAt) > 10*time.Second || time.Since(resources.UpdatedAt) > 10*time.Second {
+		return false
+	}
+	return !resources.Pressure && !resources.HostPressure
+}
+
+// memoryPressureNow: a fresh sample shows memory pressure in the environment
+// or on the host.
+func (s *Server) memoryPressureNow() bool {
+	resources, err := cage.ReadResourceStatus(s.instanceDir())
+	if err != nil {
+		return false
+	}
+	return resources.Pressure && time.Since(resources.ObservedAt) <= 10*time.Second ||
+		resources.HostPressure && time.Since(resources.UpdatedAt) <= 10*time.Second
+}
+
 func (s *Server) runNetworkRecovery(expected networkRecovery, recheck func() error) error {
 	s.mu.Lock()
 	stopped := s.closing || s.networkPaused || s.safety.pauseVersion != expected.PauseVersion
@@ -251,12 +294,14 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	// A failed full check changes the gate epoch. Keep that exact epoch for the
 	// next attempt, while preserving user/configuration changes as cancellation.
 	var current cage.GateStatus
+	pressure := false
 	if err != nil {
 		if client, e := s.gateClient(); e == nil {
 			ctx, cancel := context.WithTimeout(s.lifetimeContext(), 3*time.Second)
 			current, _ = client.Status(ctx)
 			cancel()
 		}
+		pressure = s.memoryPressureNow()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -280,6 +325,7 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	s.recovery.Next = now.Add(delay)
 	s.recovery.pressureLogged = false
 	s.recovery.pressureSince = now
+	s.recovery.pressureBackoff = pressure
 	// Show the latest full-check failure rather than the initial monitoring
 	// error, which may describe a different missing sample by this point.
 	s.safety.monitorError = diagnostics.Redact(usererror.Display("自动完整重检", err, "等待下一次重检；仍失败时导出诊断包。").Error())

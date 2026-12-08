@@ -1434,6 +1434,12 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	timing.until = state.Until
 	s.publishGate(state)
 	if state.Mode != cage.GateOpen || state.Report == nil {
+		// The deferred browser sample belonged to the lease that just ended.
+		s.mu.Lock()
+		if s.safety.monitorError == transientBrowserSampleMessage {
+			s.safety.monitorError = ""
+		}
+		s.mu.Unlock()
 		timing.result = "gate_not_open"
 		if state.Mode == cage.GateClosed && !state.Fault {
 			timing.result, timing.gateRun, timing.gateEpoch = "gate_closed", state.RunID, state.Epoch
@@ -1497,15 +1503,26 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		browser, e := s.browserObservation(ctx, cfg, false)
 		if e != nil {
 			s.closeIdleBrowserConnections()
-			timing.stage("browser_settings_retry")
-			select {
-			case <-ctx.Done():
-			case <-time.After(guestProbeRetryDelay):
-				browser, e = s.browserObservation(ctx, cfg, false)
+			// While a tab is opening, another sample 500 ms later meets the
+			// same stall; the next round samples again instead.
+			if !transientBrowserSampleFailure(e) || !s.browserTabOpenActive(time.Now()) {
+				timing.stage("browser_settings_retry")
+				select {
+				case <-ctx.Done():
+				case <-time.After(guestProbeRetryDelay):
+					browser, e = s.browserObservation(ctx, cfg, false)
+				}
 			}
 		}
 		timing.stage("browser_settings")
+		if e != nil && s.deferTransientBrowserSample(ctx, client, state, e) {
+			timing.result = "browser_control_retry"
+			return
+		}
 		if e != nil {
+			// With the controller's own stage and code (browser_client), this
+			// says what memory looked like when the sample failed (#1605).
+			_ = diagnostics.New(s.profile).Record("warn", "safety-probe", "stage=browser_settings result=observation_failed cause="+browserSampleCause(e)+memoryPressureDetail(s.instanceDir()))
 			issue = "浏览器时区或语言的运行状态无法确认，请重新检测"
 			if probe, ok := errors.AsType[browserProbeError](e); ok {
 				// The same form as the system settings' (monitorGuestSettings).
@@ -1524,6 +1541,11 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 }
 
 const transientExitProbeMessage = "出口检测暂时超时，正在重试"
+
+// transientBrowserSampleMessage is shown while a browser sample that could
+// not run during a tab open waits for the next round; the lease is not
+// extended.
+const transientBrowserSampleMessage = "浏览器检测暂时超时，正在重试"
 
 const guestProbeRetryDelay = 500 * time.Millisecond
 
@@ -1555,6 +1577,99 @@ func (s *Server) monitorGuestSettings(ctx context.Context, cfg cage.Config, timi
 		return "系统时区或语言的运行状态无法确认，请重新检测", false
 	}
 	return "", false
+}
+
+// transientBrowserSampleFailure: the browser's time zone and language could
+// not be read because its control was busy, still starting or out of reach.
+// That is no evidence about the settings. A sample that was read and differs
+// never comes here.
+func transientBrowserSampleFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if _, ok := errors.AsType[browserCommandBusy](err); ok {
+		return true
+	}
+	if failure, ok := errors.AsType[*browserSSHFailure](err); ok {
+		switch failure.code {
+		case "browser.ssh.forward", "browser.ssh.refused", "browser.ssh.timeout", "browser.ssh.interrupted":
+			return true
+		}
+	}
+	// Matched, not shown: a browser still starting, a controller that gave
+	// 502/503 or 504 (serviceFailure).
+	text := err.Error()
+	return strings.Contains(text, "浏览器仍在启动") || strings.Contains(text, "原因是环境里的服务没有响应") ||
+		strings.Contains(text, "原因是等环境里的服务响应超时")
+}
+
+// deferTransientBrowserSample keeps the lease as it is when the browser
+// sample failed only because a tab was opening (#1571; open upstream PR
+// #1645). The lease is not extended: if no later round reads the browser
+// before it ends, the network closes then. Outside a tab open, or for any
+// other failure, it returns false and the monitor closes the network as before.
+func (s *Server) deferTransientBrowserSample(ctx context.Context, client *cage.GateClient, observed cage.GateStatus, cause error) bool {
+	if !transientBrowserSampleFailure(cause) || !s.browserTabOpenActive(time.Now()) {
+		return false
+	}
+	s.safetyOp.Lock()
+	defer s.safetyOp.Unlock()
+	s.mu.Lock()
+	blocked := s.networkMonitorBlockedLocked()
+	s.mu.Unlock()
+	if blocked || ctx.Err() != nil {
+		return true
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil || cfg.Fingerprint() != observed.Configuration {
+		return false
+	}
+	current, err := client.Status(ctx)
+	if err != nil {
+		return true // The existing gate expires by itself if it is unreachable.
+	}
+	if current.RunID != observed.RunID || current.Epoch != observed.Epoch || current.Mode != cage.GateOpen {
+		return true // A newer transition owns this gate.
+	}
+	pressure := ""
+	if resources, err := cage.ReadResourceStatus(s.instanceDir()); err == nil && time.Since(resources.ObservedAt) <= 10*time.Second {
+		pressure = fmt.Sprintf(" guest_pressure=%t host_pressure=%t", resources.Pressure, resources.HostPressure)
+	}
+	_ = diagnostics.New(s.profile).Record("warn", "browser", fmt.Sprintf("operation=/audit result=deferred cause=%s tab_open=true%s", browserSampleCause(cause), pressure))
+	s.mu.Lock()
+	s.safety.monitorError = transientBrowserSampleMessage
+	s.mu.Unlock()
+	return true
+}
+
+// memoryPressureDetail is the latest resource sample in fixed fields, for
+// the log only (open upstream PR #1641).
+func memoryPressureDetail(dir string) string {
+	status, err := cage.ReadResourceStatus(dir)
+	if err != nil || status.Guest == nil || status.ObservedAt.IsZero() {
+		return fmt.Sprintf(" resource_sample=unavailable host_pressure=%t", err == nil && status.HostPressure)
+	}
+	guest := status.Guest
+	return fmt.Sprintf(" resource_sample_age_ms=%d guest_pressure=%t host_pressure=%t guest_available_mib=%d guest_total_mib=%d swap_free_mib=%d swap_total_mib=%d memory_stall_avg10=%.2f memory_stall_avg300=%.2f io_stall_avg10=%.2f io_stall_avg300=%.2f",
+		max(time.Since(status.ObservedAt), 0).Milliseconds(), status.Pressure, status.HostPressure,
+		guest.Available>>20, guest.Total>>20, guest.SwapFree>>20, guest.SwapTotal>>20, guest.Stall, guest.MemoryStall300, guest.IOStall, guest.IOStall300)
+}
+
+// browserSampleCause is a fixed word for the log, never the error's text.
+func browserSampleCause(err error) string {
+	if control, ok := errors.AsType[browserCommandBusy](err); ok {
+		return control.code
+	}
+	if failure, ok := errors.AsType[*browserSSHFailure](err); ok {
+		return strings.ReplaceAll(failure.code, ".", "_")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline"
+	}
+	return "unavailable"
 }
 
 // Keep the already granted lease unchanged while retrying a timed-out exit
