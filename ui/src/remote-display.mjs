@@ -17,7 +17,8 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;
   const automatic = desktop && zoom === "auto" && !follow;
-  const zoomFactor = Number.isFinite(zoom) && zoom > 0 ? zoom * (follow ? hostScale : 1) : 1;
+  // An invalid zoom counts as 1; the host scale still applies (upstream 7e7edc8a).
+  const zoomFactor = (Number.isFinite(zoom) && zoom > 0 ? zoom : 1) * (follow ? hostScale : 1);
   // A pane narrower than minWidth (Claude Desktop beside another pane) keeps
   // the guest that wide, in its own logical pixels, and grows the height
   // alike: noVNC scales the whole frame down to the pane instead of cutting
