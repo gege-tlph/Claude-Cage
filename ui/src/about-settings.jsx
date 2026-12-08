@@ -10,6 +10,8 @@ import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
 import { CageLogo } from "./cage-logo.jsx";
 import { ProductName } from "./product-name.jsx";
+import { EnvironmentVersions } from "./environment-versions";
+import { DiagnosticsCard } from "./diagnostics.jsx";
 
 const repository = "https://github.com/gege-tlph/Claude-Cage";
 const links = [
@@ -65,7 +67,8 @@ function updateRow(item, own, checking, failure, tr) {
 
 // updates: the App's updater when this page runs in the App; a browser or
 // remote client checks through the controller instead.
-export function AboutSettings({ updates }) {
+// status and onConfirm are the settings page's, for 环境组件.
+export function AboutSettings({ updates, status, onConfirm }) {
   const tr = useTranslation();
   const own = updates?.available ? updates : null;
   const [build, setBuild] = useState(null);
@@ -157,6 +160,8 @@ export function AboutSettings({ updates }) {
         {action && <div className="settings-row-control">{action}</div>}
       </div>
     </div>
+    {status && <EnvironmentVersions status={status} onConfirm={onConfirm} />}
+    <DiagnosticsCard />
     <nav className="about-links" aria-label={tr("链接")}>
       {links.map(([kind, label, href]) => <a key={kind} href={href} target="_blank" rel="noopener noreferrer" onClick={reference(kind)}>
         {tr(label)}<ExternalLink size={13} aria-hidden="true" /></a>)}

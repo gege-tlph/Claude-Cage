@@ -42,8 +42,8 @@ try {
   await page.getByText("正在连接工作区…", { exact: true }).waitFor();
   releaseStatus();
   await page.getByRole("button", { name: /^设置/ }).click();
-  await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
-  const versions = page.getByRole("region", { name: "环境版本" });
+  await page.getByRole("button", { name: "关于", exact: true }).click();
+  const versions = page.getByRole("region", { name: "环境组件" });
   await versions.getByText("v4.4212.0", { exact: true }).waitFor();
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();

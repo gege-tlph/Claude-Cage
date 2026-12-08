@@ -20,3 +20,26 @@ body:has(.about-settings[data-says-failure]) .app-update-error { display: none; 
 .about-links a { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: var(--s-sm); text-decoration: none; }
 .about-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .about-settings .failure-card { margin-top: 16px; }
+/* 环境组件 and 诊断 (moved here from 环境与恢复, 12-08): cards below the
+   Cage lite card; a tool row says 可更新 only when it can be compared. */
+.about-settings > .settings-card + .settings-card { margin-top: 16px; }
+.settings-page .settings-content .about-card-title { min-height: 0; padding-bottom: 4px; }
+.about-card-title > strong { font-size: var(--s-md); font-weight: 600; color: var(--strong); }
+.about-environment .settings-row-copy > strong:first-child { color: var(--strong); }
+.settings-page .settings-content .about-tools-head { border-bottom: 0; }
+/* One grid for all rows, so versions and tags line up. */
+.about-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 16px; padding: 0 18px 8px; }
+.about-tool-row { display: contents; font-size: var(--s-sm); color: var(--ink); }
+.about-tool-row > span { min-height: 32px; display: flex; align-items: center; }
+.about-tool-row > span:nth-child(3) { justify-content: flex-end; }
+.about-tool-version { font: var(--s-xs) var(--code-font-family); color: var(--muted); white-space: nowrap; }
+.about-tool-source { font-size: var(--s-xs); color: var(--muted); white-space: nowrap; }
+.about-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: var(--s-xs); font-weight: 500; color: var(--muted); background: var(--chrome); white-space: nowrap; }
+.about-chip--update { color: var(--warning-ink, var(--warning)); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.settings-page .settings-content .about-tools-more { grid-column: 1 / -1; justify-self: start; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.settings-page .settings-content .about-tools-more:hover { color: var(--strong); }
+.about-tools-more svg { transition: transform var(--duration-fast, 120ms) var(--ease-out); }
+.about-tools-more svg.rotated { transform: rotate(90deg); }
+.about-environment-foot { display: flex; justify-content: flex-end; padding: 4px 12px 10px; border-top: 1px solid var(--line-subtle); }
+.about-environment-foot .text-button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--s-sm); }
+.about-environment-error, .about-card-note { margin: 0 18px 12px; font-size: var(--s-sm); }
