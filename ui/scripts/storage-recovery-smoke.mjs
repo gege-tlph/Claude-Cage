@@ -55,9 +55,15 @@ try {
   assert.equal(await repair.isDisabled(), true);
   await retry.evaluate(button => { button.click(); button.click(); });
   assert.equal(attempts.length, 1, "disabled recovery button submitted the same operation twice");
+  // The diagnostics package lives in 关于 (12-08); it still exports while
+  // the storage waits for recovery, and 环境与恢复 comes back on 恢复.
+  const groups = page.getByRole("navigation", { name: "设置分组" });
+  await groups.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("button", { name: "导出诊断包", exact: true }).click();
   await page.getByText("诊断包已保存。分享前请检查其中内容。", { exact: true }).waitFor();
   assert.equal(exports, 1, "recovery blocked diagnostic export");
+  await groups.getByRole("button", { name: "环境与恢复", exact: true }).click();
+  await retry.waitFor();
 
   state.status.storage_recovery.error = "系统管理服务协议需要更新，旧磁盘仍待恢复";
   state.status.job = { ...state.status.job, running: false, error: state.status.storage_recovery.error };

@@ -17,7 +17,6 @@ import {
   Globe2,
   Clock3,
   Check,
-  LoaderCircle,
   RotateCcw,
   ChevronLeft,
   House,
@@ -29,7 +28,6 @@ import {
   Info,
 } from "lucide-react";
 import { api } from "./api";
-import { localizeBackendMessage } from "./backend-message.mjs";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import "./settings.css";
 import { SafetyMessage } from "./safety-message";
@@ -513,19 +511,15 @@ export function SettingsPanel({
           </>}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
-          {/* 环境's title, what runs now and its tabs stay usable while a task
-              runs; the tabs' own controls wait as before (fieldset below). */}
+          {/* The title and tabs stay usable while a task runs (the status bar
+              shows the task); the tabs' own controls wait as before (fieldset below). */}
           {section === "project" && <>
             <div className="section-title">
               <h3>{tr("环境与恢复")}</h3>
             </div>
-            {status.job?.running && <div className="env-task" role="status">
-              <LoaderCircle size={14} className="spin" aria-hidden="true" />
-              <span>{localizeBackendMessage(status.job.message || "", tr) || tr("正在处理…")}</span>
-            </div>}
             <div role="tablist" aria-label={tr("环境与恢复")} className="proxy-tabs env-tabs">
               {[["resources", "资源"], ["clean", "清理"], ["reset", "换机"], ["restore", "恢复"]].map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={envTab === id} onClick={() => setEnvTab(id)}>{tr(label)}</button>
+                <button key={id} type="button" role="tab" aria-selected={envTab === id} disabled={id !== "restore" && Boolean(status.storage_recovery?.required)} onClick={() => setEnvTab(id)}>{tr(label)}</button>
               ))}
             </div>
           </>}
@@ -1030,14 +1024,14 @@ export function SettingsPanel({
               <>
                 {/* Every tab stays mounted: an unapplied resource change, a
                     reset in progress or a listed cache keep their state. */}
-                <div role="tabpanel" aria-label={tr("资源")} hidden={envTab !== "resources"}>
+                <div role="tabpanel" aria-label={tr("资源")} hidden={envTab !== "resources"} className="env-panel">
                   {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} />}
                   {status.local_vm_storage && !isRemoteClient() && !status.storage_recovery?.required && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
                 </div>
-                <div role="tabpanel" aria-label={tr("清理")} hidden={envTab !== "clean"}>
+                <div role="tabpanel" aria-label={tr("清理")} hidden={envTab !== "clean"} className="env-panel">
                   {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}
                 </div>
-                <div role="tabpanel" aria-label={tr("换机")} hidden={envTab !== "reset"}>
+                <div role="tabpanel" aria-label={tr("换机")} hidden={envTab !== "reset"} className="env-panel">
                   {!status.storage_recovery?.required && (
                     <EnvironmentDeviceReset
                       key={getClientContext().connection_id}
@@ -1047,7 +1041,7 @@ export function SettingsPanel({
                     />
                   )}
                 </div>
-                <div role="tabpanel" aria-label={tr("恢复")} hidden={envTab !== "restore"}>
+                <div role="tabpanel" aria-label={tr("恢复")} hidden={envTab !== "restore"} className="env-panel env-restore">
                   {status.local_vm_storage && !isRemoteClient() && status.storage_recovery?.required && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
                   {status.can_restore && (
                     <div className="settings-card">

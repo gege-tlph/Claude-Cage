@@ -22,7 +22,7 @@ try {
   // Only the chosen tab shows; 资源 holds 计算资源.
   await tab("资源").click();
   await page.getByRole("region", { name: "计算资源" }).waitFor();
-  assert.equal(await page.getByRole("tabpanel", { name: "恢复" }).isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "恢复并重启", exact: true }).isVisible(), false, "only the chosen tab shows");
   // Moved to 关于: no versions, log level or diagnostics here.
   for (const name of ["环境版本", "操作日志", "诊断包"]) assert.equal(await page.getByRole("region", { name, exact: true }).count(), 0, `${name} left 环境`);
   // 换机: 受保护资料 behind the 「?」 only.

@@ -97,7 +97,7 @@ export function EnvironmentCache({ status, onConfirm }) {
   return <section className="environment-cache" aria-label={tr("环境清理")} aria-busy={working}>
     <div className="env-block-head">
       <h4>{tr("环境清理")}</h4>
-      {inventory && <InfoButton label={tr("保留的资料")}>
+      {inventory && <InfoButton label={tr("受保护资料")}>
         <strong>{tr("以下资料保留")}</strong>
         {inventory.protected.map(item => <p key={item.title}>{localizeBackendMessage(item.title, tr)}{tr("：发现") + " "}{item.present}{" " + tr("处")}{item.unknown ? tr("，{0} 处无法确认", (item.unknown)) : ""}</p>)}
         {inventory.notice && <p className="info-popover-note">{localizeBackendMessage(inventory.notice, tr)}</p>}

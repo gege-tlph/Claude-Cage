@@ -157,6 +157,7 @@
    settings; headings inside cards, dialogs and lists keep their own layout. */
 .settings-page .settings-fields > h4,
 .settings-page .settings-fields > section > h4,
+.settings-page .env-block-head > h4,
 .settings-page .environment-versions > h4,
 .settings-page .appearance-fields > h4,
 .settings-page .settings-group > h3 {
@@ -1214,21 +1215,19 @@
 
 /* 环境 (user 12-08): tabs, what runs now, a heading with its 「?」, folded lists. */
 .env-tabs { margin: 4px 0 14px; }
-.env-task { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 9px; font-size: .9286rem;
-  color: var(--strong); background: color-mix(in srgb, var(--accent) 10%, var(--paper)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
-.env-block-head { display: flex; align-items: center; gap: 6px; }
-.env-block-head h4 { margin: 0; }
+.env-block-head { display: flex; align-items: center; gap: 6px; margin: 28px 0 12px; }
+.settings-page .env-block-head > h4 { margin: 0; }
 .info-button { width: 24px; height: 24px; color: var(--muted); }
 .popup-menu.info-popover { max-width: min(340px, calc(100vw - 16px)); }
 .info-popover-body { display: grid; gap: 6px; padding: 6px 8px; font-size: .8929rem; line-height: 1.5; }
 .info-popover-body p { margin: 0; color: var(--ink); }
 .info-popover-body .info-popover-note { color: var(--muted); }
 .env-fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); padding: 6px 0; }
-.env-fold-count { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.env-fold-count { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 当前运行 as four tiles (resources.jsx, user 12-08). */
 .resource-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 10px; }
-.resource-tile { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
+.resource-tile { display: grid; align-content: start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
 .resource-tile-name { font-size: .8571rem; color: var(--muted); }
 .resource-tile strong { font-size: 1.0714rem; font-variant-numeric: tabular-nums; color: var(--strong); }
 .resource-tile small { font-size: .7857rem; color: var(--muted); }
@@ -1236,9 +1235,26 @@
 .resource-tile-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 /* The first block of a 环境 tab sits right under the tabs: no rule of its own. */
 .settings-fields > [role="tabpanel"] > :first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.settings-fields > [role="tabpanel"] > :first-child > .env-block-head:first-child { margin-top: 0; }
+/* B4-5: blocks on 恢复 keep apart. */
+.env-restore:not([hidden]) { display: grid; gap: 20px; }
 /* Our drawn chevron for every fold here; it turns as the account menu's does. */
-.fold-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.fold-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); }
 .fold-summary::-webkit-details-marker { display: none; }
 .fold-chevron { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 160ms var(--ease-out, ease-out); }
 details[open] > .fold-summary > .fold-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .fold-chevron { transition: none; } }
+
+/* 环境与恢复's weights (user 12-08): headings 600, everything else regular. */
+.settings-page .env-panel *:not(h4, h5, .fold-summary, .fold-summary *, .resource-tile > strong, .device-reset-summary-head > strong, button.primary) { font-weight: 400; }
+.settings-page .env-panel .device-reset-summary-head > strong,
+.settings-page .env-panel .cache-result > strong:first-of-type { font-weight: 600; }
+.settings-page .env-panel .resource-tile > strong { font-weight: 600; font-size: 1.1429rem; }
+/* Labels read quieter than what they label, values as plain text. */
+.settings-page .env-panel .setting-summary-row > span,
+.settings-page .env-panel .device-reset-current span { color: var(--muted); }
+.settings-page .settings-content .env-panel label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) { font-weight: 400; }
+/* The first row under the tabs starts right there (user 12-08: no extra line),
+   and a heading row is as tall with its 「?」 as without. */
+.settings-fields > [role="tabpanel"] > :first-child > :first-child { margin-top: 0; }
+.env-block-head { min-height: 30px; }

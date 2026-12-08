@@ -7,7 +7,7 @@
 .cache-item strong { font-size: 14px; color: var(--strong); }
 .cache-item small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
 .cache-size { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
-.cache-protected, .cache-result { padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--chrome); margin-top: 12px; }
-.cache-protected p, .cache-result p { margin: 6px 0 0; font-size: 13px; }
+.cache-result { padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--chrome); margin-top: 12px; }
+.cache-result p { margin: 6px 0 0; font-size: 13px; }
 .cache-recovery { margin-top: 16px; }
 @media (max-width: 520px) { .cache-item { flex-wrap: wrap; } .cache-size { width: 100%; text-align: left; padding-left: 24px; } }
