@@ -2731,7 +2731,7 @@ function App() {
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     {terminalMenuAt("start")}
                   </div>
-                  {homeReady && <RecentSessions sessions={cliSessions.sessions}
+                  {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
                     onOpen={openSessionTerminal} opening={openingSession} onArchive={archiveSession} onPin={pinSession}
                     onRename={session => setRename({ id: session.id, title: session.title, session: true })} />}
@@ -3084,8 +3084,9 @@ function StatusBar(p) {
       speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
-    {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}
-    {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{speed}</span>}
+    {/* A slot folded into 「⋯」 is not on screen: it does not keep the samplers going. */}
+    {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{React.cloneElement(latency, { watch: !folded.includes("latency") })}</span>}
+    {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
       <StatusActivity job={p.status.job} toast={p.toast} toastCount={p.toastCount}

@@ -28,12 +28,15 @@ function speedLabel(value) {
 // second while one of them is on screen, every 5 s otherwise.
 let viewers = 0;
 const wakers = new Set();
-function useSpeedViewer() {
+// A bar slot folded into 「⋯」 stays mounted but is not on screen: it passes
+// watch false and is not counted (review 12-08 P-2).
+function useSpeedViewer(on) {
   useEffect(() => {
+    if (!on) return undefined;
     viewers += 1;
     for (const wake of wakers) wake();
     return () => { viewers -= 1; };
-  }, []);
+  }, [on]);
 }
 
 export function useSpeedSampler(enabled, key) {
@@ -101,9 +104,9 @@ export function useSpeedSampler(enabled, key) {
   return rates;
 }
 
-export function NetworkSpeed({ enabled, rates }) {
+export function NetworkSpeed({ enabled, rates, watch = true }) {
   const tr = useTranslation();
-  useSpeedViewer();
+  useSpeedViewer(watch);
 
   // One drawn up/down icon, lined up with the latency icon above it, then
   // upload and download side by side; without a rate the same icon and one

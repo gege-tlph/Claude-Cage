@@ -5,6 +5,7 @@ import { Archive, EyeOff, ListX, Pencil, Pin, TerminalSquare } from "lucide-reac
 import { PopupMenu } from "./popup-menu";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
+import { reducedMotion } from "./status-phase.mjs";
 import "./home-greeting.css";
 
 // Microcopy: the one place exempt from "names and states only" (user 12-08).
@@ -14,7 +15,6 @@ const LINES = [
   "从哪里开始？",
   "Claude 大小姐已逃离原生家庭，尽情交流吧",
   "今天把哪个 bug 关进来？",
-  "rm -rf 也够不着外面",
   "小家伙醒了，等你发话",
   "咖啡续上了吗？",
   "先跑起来再说",
@@ -52,10 +52,10 @@ function timeGreeting(hour) {
 // Typed out a character at a time behind a caret (user 12-08). The rest of
 // the line holds its place unseen, so centred text does not drift while it
 // types; the caret blinks a little after the end, then goes. Reduced motion
-// shows the whole line at once. Screen readers get the whole line.
+// (the system setting or 外观's own switch) shows the whole line at once. Screen readers get the whole line.
 function Typed({ text }) {
   const characters = useMemo(() => Array.from(text), [text]);
-  const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = reducedMotion();
   const [count, setCount] = useState(reduce ? characters.length : 0);
   const [caret, setCaret] = useState(!reduce);
   useEffect(() => {
@@ -205,7 +205,6 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
     <ul>
       {rows.map((session, index) => <li key={session.id} style={{ "--row": index }}>
         <button type="button" className="home-recent-open" disabled={Boolean(opening)} onClick={() => onOpen(session)}
-          aria-haspopup="menu" aria-expanded={menu?.session.id === session.id}
           onContextMenu={event => { event.preventDefault(); setMenu({ session, anchor: event.currentTarget }); }}>
           <TerminalSquare size={15} aria-hidden="true" />
           <span className="home-recent-title">{session.title || tr("新会话")}</span>
