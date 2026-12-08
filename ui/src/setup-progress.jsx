@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { SafetyMessage } from "./safety-message";
 import "./setup-progress.css";
 import { useTranslation } from "./interface-language.mjs";
@@ -21,6 +22,36 @@ function bytes(value) {
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
   return `${Number(value.toFixed(unit && value < 100 ? 1 : 0))} ${units[unit]}`;
+}
+
+// SetupStateCard is the install card for a state rather than a running
+// install: not checked yet, stopped, not started, ready (user 12-08: those
+// showed as a grey block with left-aligned text, or a green card, unlike the
+// install card). Same card, stages, title line, number and bar, the action at
+// the bottom right; no ticks and no other colours. percent undefined shows no
+// number and an empty bar. title may carry role="status" (role).
+export function SetupStateCard({ className = "", title, meta = " ", percent, current = null, busy = false, error, role, children }) {
+  const tr = useTranslation();
+  const known = Number.isFinite(percent);
+  return <section className={`setup-progress setup-state ${className}`} aria-label={tr("环境安装进度")}>
+    <ol className="setup-stages" aria-label={tr("安装阶段")}>
+      {stages.map(([key, name]) => <li key={key} aria-current={key === current ? "step" : undefined}>{tr(name)}</li>)}
+    </ol>
+    <div className="setup-transfer">
+      <div className="setup-transfer-heading">
+        <div className="setup-transfer-description">
+          <h2 key={title} className="setup-step-name" role={role}>{busy && <LoaderCircle size={16} className="spin setup-state-spinner" aria-hidden="true" />}{title}</h2>
+          <span className="setup-transfer-bytes">{meta}</span>
+        </div>
+        {known && <strong className="setup-transfer-number">{percent}<small>%</small></strong>}
+      </div>
+      <div role="progressbar" aria-label={tr("安装进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? percent : undefined} className="setup-meter">
+        {known && percent > 0 && <span className="setup-meter-done" style={{ width: `${percent}%` }} />}
+      </div>
+      {error && <p className="setup-transfer-error" role="alert"><SafetyMessage message={error} /></p>}
+    </div>
+    <div className="setup-transfer-actions">{children}</div>
+  </section>;
 }
 
 // SetupProgress is the install card (design agreed 2026-11-28, demo v6–v8):
