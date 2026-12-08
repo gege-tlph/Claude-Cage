@@ -206,10 +206,15 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 	if a.unasked[request.Plugin] {
 		return nil
 	}
+	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
+	if !forceAsk {
+		if allowed, err := a.grantedWithoutDialog(hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments); allowed {
+			return err
+		}
+	}
 	if err := showable(request.Arguments, len(request.Arguments)); err != nil {
 		return err
 	}
-	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
 	title := "允许 Claude 使用这台电脑上的插件？"
 	if request.FromView {
 		title = "允许插件页面使用它的工具？"
@@ -287,10 +292,28 @@ func (e unshowableRequest) Error() string { return string(e) }
 // decide asks unless key was already allowed. shown is the text the user
 // must be able to read in full to judge the request.
 func (a *hostApprovals) decide(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, ui uiApprovalRequest) error {
+	if allowed, err := a.grantedWithoutDialog(key, permissions, shown); allowed {
+		return err
+	}
 	if err := showable(shown, length); err != nil {
 		return err
 	}
 	return a.askUnlessAllowed(ctx, key, permissions, title, message, prompt, ui, true, true)
+}
+
+// grantedWithoutDialog reports whether key is allowed for good, so no dialog
+// opens and nothing has to fit one: a long call to a plugin the user always
+// allows runs, as for the built-in commands plugin (upstream issue #1602).
+// A NUL still refuses it. Tools asked about every time (neverAlways) do not
+// come here.
+func (a *hostApprovals) grantedWithoutDialog(key string, permissions []string, shown string) (bool, error) {
+	if !a.alwaysAllowed(key, permissions) {
+		return false, nil
+	}
+	if strings.ContainsRune(shown, 0) {
+		return true, unshowableRequest("the request contains a NUL character and was not run")
+	}
+	return true, nil
 }
 
 // hiddenText reports whether s has characters a dialog cannot show as they
