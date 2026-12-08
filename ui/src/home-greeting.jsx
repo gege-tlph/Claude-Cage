@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Archive, EyeOff, ListX, Pencil, Pin, TerminalSquare } from "lucide-react";
 import { PopupMenu } from "./popup-menu";
+import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { reducedMotion } from "./status-phase.mjs";
@@ -38,6 +39,29 @@ const LINES = [
   "摸鱼请出笼，干活请进笼",
   "别慌，先 git commit 一下",
 ];
+
+// Whether this computer already has an environment, for the greeting's
+// first-use test. The account view never carried guest_system, so 0.3.0
+// treated every local environment as first use (12-09). Running or
+// connected means installed; otherwise ask the record the system picker
+// reads, again after every job (an install, a removal, a new storage
+// folder). Until it answers, the last answer stands, and none counts as
+// installed: the wizard already covers a computer with no proxy.
+export function useEnvironmentInstalled(status, local) {
+  const [installed, setInstalled] = useState(null);
+  const settled = Boolean(status) && !status.job?.running;
+  const jobID = status?.job?.id || "";
+  const missing = Boolean(status?.storage_missing);
+  useEffect(() => {
+    if (!local || !settled) return;
+    let active = true;
+    api("/environment/guest-systems").then((view) => {
+      if (active) setInstalled(!view?.fresh && !view?.pending);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [local, settled, jobID, missing]);
+  return Boolean(status?.vm_running || status?.ready) || installed !== false;
+}
 
 let lastLine = "";
 

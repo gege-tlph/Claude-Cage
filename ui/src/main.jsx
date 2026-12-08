@@ -14,7 +14,7 @@ import {
   nextSidebarWidth,
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
-import { HomeGreeting, RecentSessions, recentLift, recentRows, useRecentSessionPrefs } from "./home-greeting.jsx";
+import { HomeGreeting, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -594,7 +594,9 @@ function App() {
   // (no proxy yet, or no environment installed) keeps the 1-2-3 steps and
   // the state titles; so do storage problems, the install progress and a
   // lost connection to the backend, which want the user's attention.
-  const firstUse = Boolean(setupProxy || (!account?.guest_system && status?.local_vm_storage && !isRemoteClient()));
+  const localEnvironment = Boolean(status?.local_vm_storage && !isRemoteClient());
+  const environmentInstalled = useEnvironmentInstalled(status, localEnvironment);
+  const firstUse = Boolean(setupProxy || (localEnvironment && !environmentInstalled));
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
   const homeTransit = Boolean(status && (busy || (status.vm_running && (!status.ready || network.mode !== "open"))));
   const homeTransitTitle = !homeTransit ? "" : busy
