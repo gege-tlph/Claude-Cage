@@ -43,6 +43,8 @@ const TOOLS = {
   "split-retry": { label: "开启分段传输并重试", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
   "ferry-restore": { label: "恢复 Ferry 代理链", icon: <RefreshCw size={15} />, busy: "恢复中", waits: true },
   "tls12-retry": { label: "开启兼容模式并继续", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
+  // 出口网卡 back to 自动 (D31): the chosen adapter cannot be used.
+  "interface-auto": { label: "改回自动", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
   "open-desktop": { label: "打开 Claude Desktop", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "reopen-desktop": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "install-desktop": { label: "安装 Claude Desktop", icon: <Download size={15} />, busy: "安装中", waits: true },
