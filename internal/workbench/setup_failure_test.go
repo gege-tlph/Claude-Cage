@@ -2,7 +2,10 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -33,6 +36,8 @@ func TestInstallFailureNamesTheStep(t *testing.T) {
 			"原因是安装 Linux 基础软件包时下载连接中断", []string{"start", "log"}},
 		{"apt dpkg", "安装 Linux 基础软件包", "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'\n" + apt,
 			"原因是安装 Linux 基础软件包时，上次中断的安装没能补完（dpkg）", []string{"start", "log"}},
+		{"apt fetch", "安装 Linux 基础软件包", "E: Failed to fetch http://deb.debian.org/debian/pool/main/g/git/git_2.47.deb  404  Not Found\n" + apt,
+			"原因是安装 Linux 基础软件包时没能从软件源下载部分文件", []string{"settings:network", "start"}},
 		{"apt unknown", "安装 Python", "something odd happened\n" + apt,
 			"卡在安装 Python，原因未识别", []string{"start", "log", "diagnostics"}},
 		{"curl tls", "下载 Chromium 浏览器", "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL\n",
@@ -52,6 +57,42 @@ func TestInstallFailureNamesTheStep(t *testing.T) {
 	}
 	if installStage("正在下载 Debian 13 镜像…") != "下载 Debian 13 镜像" {
 		t.Fatal("stage")
+	}
+}
+
+// Issue #1486 (upstream a052016b): on a first boot the Debian APT bootstrap
+// runs under cloud-init, and Lima relays its marker and APT output as logrus
+// lines. They are read like the setup script's own, so the failure names the
+// APT step and not a bare exit status.
+func TestInstallFailureReadsCloudInitAPT(t *testing.T) {
+	healthyHost(t)
+	var log strings.Builder
+	for _, line := range []string{
+		"Detected dependency provisioning scripts, running before default dependency installation",
+		"Updating Debian APT 3.0.3 to a version with the delayed-item memory fix...",
+		"Err:1 http://user:secret@deb.debian.org/debian-security trixie-security/main amd64 apt amd64 3.0.4",
+		"  SSL connection failed: unexpected eof while reading [IP: 10.0.2.2 7890]",
+		"E: Failed to fetch https://deb.debian.org/debian-security/pool/updates/main/a/apt/apt_3.0.4_amd64.deb  unexpected eof while reading [IP: 10.0.2.2 7890]",
+		"E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?",
+		"APT_FAILED exit=100 command=apt-get install -y --only-upgrade --no-install-recommends apt libapt-pkg7.0",
+		"+ CODE=1",
+		"+ exit 1",
+	} {
+		fmt.Fprintln(&log, `time="2026-12-04T10:00:00+08:00" level=info msg=`+strconv.Quote("[cloud-init] "+line))
+	}
+	log.WriteString("Error: Failed to start base VM. Full log: local diagnostic logs\n")
+	f := installFailure("准备环境", errors.New("exit status 1"), log.String(), failureFacts{})
+	if f.Reason != "原因是准备环境时下载连接中断" {
+		t.Fatalf("reason: %+v", f)
+	}
+	ev := parseAPTFailure(log.String())
+	if ev == nil || ev.packages[0] != "apt" || !strings.Contains(ev.command, "apt-get install") {
+		t.Fatalf("evidence: %+v", ev)
+	}
+	for _, line := range ev.tail {
+		if strings.Contains(line, "7890") || strings.Contains(line, "msg=") {
+			t.Fatalf("tail keeps the endpoint or the logrus wrapper: %q", line)
+		}
 	}
 }
 

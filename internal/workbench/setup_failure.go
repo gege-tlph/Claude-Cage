@@ -152,6 +152,10 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境与恢复中调大磁盘后继续安装", cause, usererror.ToolSettingsProject, usererror.ToolStart)
 	case containsAny(lower, "could not get lock", "unable to acquire the dpkg", "another process using it"):
 		f = usererror.Because("原因是"+stage+"时另一个安装进程占着软件包管理器", "稍后继续安装，不要手动删除安装锁文件", cause, retry...)
+	case containsAny(lower, "failed to fetch", "unable to fetch some archives"):
+		// Any other fetch error: an HTTP status, a hash or size mismatch
+		// (upstream a052016b). Finished packages stay in the APT cache.
+		f = usererror.Because("原因是"+stage+"时没能从软件源下载部分文件", "检查软件源和所选代理后继续安装", cause, network...)
 	default:
 		last := ""
 		if len(ev.tail) > 0 {
