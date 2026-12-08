@@ -1205,6 +1205,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	paused := s.networkPaused
 	s.proxyNetworkLost = false
 	s.proxyNetworkRetry = time.Time{}
+	s.proxyNetworkFailures = 0
 	s.exitProbeError = ""
 	s.locationError = ""
 	s.location = nil

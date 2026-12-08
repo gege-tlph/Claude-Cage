@@ -125,6 +125,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 			s.exitProbeError = ""
 			s.proxyNetworkLost = false
 			s.proxyNetworkRetry = time.Time{}
+			s.proxyNetworkFailures = 0
 		}
 	}
 	s.mu.Unlock()
