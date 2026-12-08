@@ -2406,7 +2406,6 @@ function App() {
             onSettings={openSettings}
             onAccountConfirm={confirm}
             onAccountStatus={notify}
-            onSafety={() => setSafetyOpen(true)}
             onCollapse={() =>
               persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
             }

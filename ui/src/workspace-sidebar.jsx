@@ -26,7 +26,6 @@ import {
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { EnvironmentShield } from "./environment-shield";
 import { CageLogo } from "./cage-logo.jsx";
 import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
@@ -281,7 +280,6 @@ export function WorkspaceSidebar({
   onSettings,
   onAccountConfirm,
   onAccountStatus,
-  onSafety,
   onCollapse,
   updateAction,
 }) {
@@ -706,13 +704,9 @@ export function WorkspaceSidebar({
         )}
       </div>
       <div className="sidebar-bottom">
-        <button className="sidebar-status" onClick={onSafety}>
-          <i className={`status-dot ${network.mode}`} />
-          <span>{healthy ? tr("环境运行正常") : runtimeLabel}</span>
-          <EnvironmentShield size={17} healthy={healthy} />
-        </button>
         <div className="sidebar-footer-actions">
-          <AccountMenu onSettings={onSettings} onConfirm={onAccountConfirm} onStatus={onAccountStatus} busy={busy} />
+          <AccountMenu onSettings={onSettings} onConfirm={onAccountConfirm} onStatus={onAccountStatus} busy={busy}
+            environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
           <button className="icon-button" aria-label={tr("设置")} title={`${tr("设置")} ${shortcut("⌘,")}`} onClick={() => onSettings("keyboard")}><Settings size={17} /></button>
           {updateAction}
         </div>
