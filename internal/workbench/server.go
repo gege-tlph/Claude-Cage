@@ -170,23 +170,27 @@ type Server struct {
 	networkPaused           bool
 	proxyNetworkLost        bool
 	proxyNetworkRetry       time.Time
-	pendingProxyRefresh     *pendingProxyRefresh             // Accessed by serialized proxy operations.
-	deferredProxyRefreshes  map[string]*deferredProxyRefresh // By source ID, under the operation lock, as above.
-	proxyInterfaceLost      bool
-	proxyInterfaceError     string
-	proxyBindingCheck       proxyBindingCheck
-	coreRestart             proxyCoreRestart
-	bindRelay               bindRelayCheck
-	checkCancel             context.CancelFunc
-	lifeContext             context.Context
-	lifeCancel              context.CancelFunc
-	monitors                sync.WaitGroup
-	activities              sync.WaitGroup
-	closeOnce               sync.Once
-	closeErr                error
-	deviceReset             deviceResetHooks
-	abandonedVMState        func(context.Context, string) (bool, error)
-	controlPublished        bool
+	// proxyNetworkFailures counts automatic rebinds that failed in a row.
+	proxyNetworkFailures int
+	// proxyNetworkFailedOn is the physical interface those rebinds were for.
+	proxyNetworkFailedOn   string
+	pendingProxyRefresh    *pendingProxyRefresh             // Accessed by serialized proxy operations.
+	deferredProxyRefreshes map[string]*deferredProxyRefresh // By source ID, under the operation lock, as above.
+	proxyInterfaceLost     bool
+	proxyInterfaceError    string
+	proxyBindingCheck      proxyBindingCheck
+	coreRestart            proxyCoreRestart
+	bindRelay              bindRelayCheck
+	checkCancel            context.CancelFunc
+	lifeContext            context.Context
+	lifeCancel             context.CancelFunc
+	monitors               sync.WaitGroup
+	activities             sync.WaitGroup
+	closeOnce              sync.Once
+	closeErr               error
+	deviceReset            deviceResetHooks
+	abandonedVMState       func(context.Context, string) (bool, error)
+	controlPublished       bool
 
 	// guestUpdateGeneration changes whenever an attach, update or stop
 	// decides guestUpdateRequired, so a slower version query cannot

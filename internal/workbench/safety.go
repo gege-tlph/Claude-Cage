@@ -115,8 +115,9 @@ func (s *Server) publishGate(state cage.GateStatus) {
 	event := s.observeInterruptionLocked(old, state)
 	s.safety.Gate = &state
 	// However the network opened again, the recheck of an earlier closure has
-	// nothing left to do. One scheduled for a later closure stays.
-	if state.Mode == cage.GateOpen && s.recovery.RunID == state.RunID && s.recovery.Epoch < state.Epoch {
+	// nothing left to do, nor one left from an earlier run of the
+	// environment. One scheduled for a later closure stays.
+	if state.Mode == cage.GateOpen && s.recovery.RunID != "" && (s.recovery.RunID != state.RunID || s.recovery.Epoch < state.Epoch) {
 		s.recovery = networkRecovery{}
 	}
 	if state.Mode == cage.GateOpen && state.Report != nil {
@@ -128,6 +129,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 			s.exitProbeError = ""
 			s.proxyNetworkLost = false
 			s.proxyNetworkRetry = time.Time{}
+			s.proxyNetworkFailures = 0
 		}
 	}
 	s.mu.Unlock()
@@ -1442,7 +1444,10 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		recheckClosed := state.Reason == "检查或监测授权已到期"
 		if state.Mode == cage.GateClosed && recheckClosed && state.Report != nil {
 			s.mu.Lock()
-			pending := s.recovery.RunID != ""
+			// Only a recheck of this very closure is pending; one left from
+			// another run or closure must not stop this one (#1611).
+			pending := s.recovery.RunID == state.RunID && s.recovery.Epoch == state.Epoch &&
+				s.recovery.Configuration == state.Configuration
 			s.mu.Unlock()
 			if !pending {
 				s.scheduleNetworkRecovery(state)
@@ -1459,6 +1464,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		if err = state.Report.Authorizes(state.RunID, state.Configuration, time.Now()); err != nil {
 			issue = err.Error()
+			// A report that only aged out (24 h) is rechecked by itself, not
+			// left closed until someone presses recheck (#1611).
+			recoverable = errors.Is(err, cage.ErrReportExpired)
 		}
 	}
 	timing.stage("configuration_report")

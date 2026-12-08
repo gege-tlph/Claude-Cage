@@ -45,6 +45,9 @@ export function ClaudeDesktop({
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
+  // The job the status showed when ours was submitted: any other id there
+  // later means ours is over (#1613).
+  const priorJob = useRef("");
   const opened = useRef(false);
   const statusRequest = useRef(null);
   const statusRevision = useRef(0);
@@ -87,6 +90,7 @@ export function ClaudeDesktop({
     setSubmitting(true);
     setError("");
     setFailure(null);
+    priorJob.current = status.job?.id || "";
     try {
       const job = await api(`/claude-desktop/${action}`, {});
       setJobID(job.id);
@@ -129,7 +133,18 @@ export function ClaudeDesktop({
     };
   }, [screenVisible, status.vm_running, status.job?.running]);
   useEffect(() => {
-    if (!jobID || status.job?.id !== jobID || status.job.running) return;
+    if (!jobID || !status.job?.id) return;
+    if (status.job.id !== jobID) {
+      // Another job replaced ours between two status reads (a fast job
+      // finished unseen): its result is gone, so read the state afresh
+      // instead of keeping the buttons disabled.
+      if (status.job.id !== priorJob.current) {
+        setJobID("");
+        refresh();
+      }
+      return;
+    }
+    if (status.job.running) return;
     setJobID("");
     if (status.job.error) {
       setError(status.job.error);
@@ -138,7 +153,7 @@ export function ClaudeDesktop({
     }
     if (status.job.kind === "claude-desktop-install") run("start");
     else refresh();
-  }, [status.job]);
+  }, [status.job, jobID]);
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
       {!nativeAvailable() && <BrowserUploads requests={defaultUploads} onStatus={onStatus} />}

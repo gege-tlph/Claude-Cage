@@ -12,6 +12,10 @@ import (
 const SafetyPolicyVersion = "cage-safety/3"
 const SafetyReportLifetime = 24 * time.Hour
 
+// ErrReportExpired is a report whose evidence was valid and has aged out:
+// the workbench rechecks by itself instead of reading it as a mismatch.
+var ErrReportExpired = errors.New("检测报告已过期，请重新检测")
+
 type CheckState = exitpolicy.State
 
 const (
@@ -54,7 +58,7 @@ func (r SafetyReport) Authorizes(runID, configuration string, now time.Time) err
 		return errors.New("检测报告不属于当前环境配置，请重新检测")
 	}
 	if r.CreatedAt.IsZero() || r.CreatedAt.After(now.Add(time.Minute)) || !now.Before(r.CreatedAt.Add(SafetyReportLifetime)) {
-		return errors.New("检测报告已过期，请重新检测")
+		return ErrReportExpired
 	}
 	seen := make(map[string]SafetyCheck, len(r.Checks))
 	for _, check := range r.Checks {

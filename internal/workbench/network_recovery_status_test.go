@@ -20,6 +20,30 @@ func TestFailedNetworkRecoveryShowsLatestCheckReason(t *testing.T) {
 	}
 }
 
+// From open PR #1616 (#1611): a grant on a new run drops a recheck left from
+// the earlier run; one for a later closure of the same run stays (bb60d79d).
+func TestFreshGrantClearsStaleRecoveryPromise(t *testing.T) {
+	s := testServer(t)
+	closed := cage.GateStatus{RunID: "old-run", Epoch: 3, Configuration: "cfg-old", Mode: cage.GateClosed, Report: &cage.SafetyReport{ID: "r1"}}
+	s.publishGate(closed)
+	s.scheduleNetworkRecovery(closed)
+	if s.recovery.RunID != closed.RunID {
+		t.Fatal("closure did not schedule recovery")
+	}
+	fresh := cage.GateStatus{RunID: "new-run", Epoch: 4, Configuration: "cfg-old", Mode: cage.GateOpen, Report: &cage.SafetyReport{ID: "r2"}}
+	s.publishGate(fresh)
+	if s.recovery.RunID != "" {
+		t.Fatalf("fresh grant kept stale recovery: %+v", s.recovery)
+	}
+	later := cage.GateStatus{RunID: "new-run", Epoch: 6, Configuration: "cfg-old", Mode: cage.GateClosed, Report: &cage.SafetyReport{ID: "r2"}}
+	s.publishGate(later)
+	s.scheduleNetworkRecovery(later)
+	s.publishGate(cage.GateStatus{RunID: "new-run", Epoch: 5, Configuration: "cfg-old", Mode: cage.GateOpen, Report: &cage.SafetyReport{ID: "r2"}})
+	if s.recovery.Epoch != later.Epoch {
+		t.Fatalf("an older grant dropped the recheck of a later closure: %+v", s.recovery)
+	}
+}
+
 func TestNetworkRecoveryStatusExplainsWaitWithoutChangingPermission(t *testing.T) {
 	s, gate := failedMonitoringServer(t)
 	now := time.Now()

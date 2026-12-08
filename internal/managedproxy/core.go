@@ -395,6 +395,27 @@ func Stop(profile string) error {
 	}
 	return nil
 }
+
+// waitPortFree tries to listen on the core's port until it can or wait
+// has passed; a port still taken then belongs to another program.
+func waitPortFree(ctx context.Context, port int, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			return l.Close()
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("代理端口已被占用，请更换独立端口")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func Start(ctx context.Context, profile string, s Store) error {
 	if _, err := s.Route(); err != nil {
 		return err
@@ -423,11 +444,11 @@ func Start(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	// Never attach to or kill an unknown listener, even if it uses our port.
-	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", s.Port))
-	if err != nil {
-		return errors.New("代理端口已被占用，请更换独立端口")
+	// launchctl bootout returns before the old core has exited, so its port
+	// is given a few seconds to free up (#1612).
+	if err := waitPortFree(ctx, s.Port, 5*time.Second); err != nil {
+		return err
 	}
-	l.Close()
 	_, err = CorePath()
 	if err != nil {
 		return err

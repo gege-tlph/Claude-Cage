@@ -120,6 +120,49 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 	return target, "reveal", nil
 }
 
+// projectOpenExtensions are the kinds of file the environment may have
+// opened on this computer with one request: documents, pictures, audio and
+// video, which their usual apps show rather than run. Everything else (a
+// script, a program, a shortcut, a file without an extension) is only
+// revealed in the file manager, since the agent can write any file into a
+// project folder (open PR #1616, D17). Code files are revealed too: Windows
+// runs .js and .vbs, and may run .py, when opened. So are web pages (html,
+// svg, xml run their scripts in the browser) and Office documents (they can
+// fetch a remote template or linked content) (review D17-1).
+var projectOpenExtensions = map[string]bool{
+	".txt": true, ".md": true, ".markdown": true, ".log": true, ".csv": true, ".tsv": true,
+	".json": true, ".yaml": true, ".yml": true, ".toml": true,
+	".pdf": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true,
+	".tif": true, ".tiff": true, ".heic": true, ".avif": true,
+	".mp3": true, ".wav": true, ".m4a": true, ".flac": true, ".ogg": true, ".opus": true,
+	".mp4": true, ".mov": true, ".webm": true, ".mkv": true, ".m4v": true,
+}
+
+// projectOpenTarget is how a file in a project folder is shown when the
+// environment asks to open it: listed kinds open, folders open (except a
+// macOS app bundle, which /usr/bin/open would launch), the rest is revealed.
+func projectOpenTarget(target, action string) (string, string, error) {
+	info, err := os.Stat(target)
+	if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
+		return "", "", errors.New("文件已移动、删除或无法访问")
+	}
+	if action != "open" {
+		return target, action, nil
+	}
+	extension := strings.ToLower(filepath.Ext(target))
+	if info.IsDir() {
+		if extension == ".app" {
+			return target, "reveal", nil
+		}
+		return target, "open", nil
+	}
+	if projectOpenExtensions[extension] {
+		return target, "open", nil
+	}
+	return target, "reveal", nil
+}
+
 func (s *Server) resolveDesktopDownloadOpen(downloadID, guest string, directory bool) (string, string, error) {
 	if !browserFileID.MatchString(downloadID) {
 		return "", "", errors.New("下载标识无效")
@@ -201,6 +244,9 @@ func (s *Server) desktopFileOpenAction(w http.ResponseWriter, r *http.Request) {
 		projects, err = s.projectPaths()
 		if err == nil {
 			target, err = resolveProjectFilePath(guest, projects)
+		}
+		if err == nil {
+			target, action, err = projectOpenTarget(target, action)
 		}
 	}
 	if err != nil {
