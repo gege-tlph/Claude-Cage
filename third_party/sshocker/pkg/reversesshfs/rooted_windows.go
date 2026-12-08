@@ -534,6 +534,9 @@ func setName(src windows.Handle, class, flags uint32, dir windows.Handle, name s
 	}
 	name16 = name16[:len(name16)-1]
 	size := unsafe.Offsetof(fileNameInformation{}.FileName) + uintptr(len(name16))*2
+	// A one-character name ends inside the structure's padding; the kernel
+	// still wants at least the whole structure (#1446).
+	size = max(size, unsafe.Sizeof(fileNameInformation{}))
 	buf := make([]uint64, (size+7)/8)
 	info := (*fileNameInformation)(unsafe.Pointer(&buf[0]))
 	info.Flags = flags
