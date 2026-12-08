@@ -29,12 +29,20 @@ await page.route("**/api/audio", route => route.fulfill(permissionMissing
   : { json: format }));
 const packet = Buffer.alloc(3840);
 for (let i = 0; i < 960; i++) for (let channel = 0; channel < 2; channel++) packet.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 1000 / 48000) * 10000), i * 4 + channel * 2);
+// The guest bridge reports demand:false first and starts PCM only once
+// something plays (open PR #1644): the page keeps its device suspended until then.
 await page.routeWebSocket("**/api/audio**", socket => {
   connected++; open++;
   socket.send(JSON.stringify(format));
-  const timer = setInterval(() => socket.send(packet), 20);
+  socket.send(JSON.stringify({ demand: false }));
+  let timer = setTimeout(() => {
+    socket.send(JSON.stringify({ demand: true }));
+    timers.delete(timer);
+    timer = setInterval(() => socket.send(packet), 20);
+    timers.add(timer);
+  }, 100);
   timers.add(timer);
-  socket.onClose(() => { clearInterval(timer); timers.delete(timer); open--; });
+  socket.onClose(() => { clearTimeout(timer); clearInterval(timer); timers.delete(timer); open--; });
 });
 const waitFor = async predicate => {
   for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 30)); }
@@ -117,6 +125,6 @@ try {
   console.error({ pageErrors: errors, body: await page.locator("body").innerText(), connected, open, preference: await page.evaluate(() => localStorage.getItem("cage.audio")) });
   throw error;
 } finally {
-  for (const timer of timers) clearInterval(timer);
+  for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
   await browser.close(); await vite.close();
 }

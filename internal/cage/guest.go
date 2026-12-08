@@ -56,6 +56,14 @@ func guestAudioInputScript() string {
 	return "sudo install -d -m 0755 /usr/local/libexec\nsudo tee /usr/local/libexec/audio-input >/dev/null <<'CAGE_AUDIO_INPUT'\n" + guestAudioInput + "\nCAGE_AUDIO_INPUT\nsudo chmod 0755 /usr/local/libexec/audio-input\n"
 }
 
+//go:embed guest-audio-output.py
+var guestAudioOutput string
+
+// GuestAudioOutputScript is the playback bridge. The workbench sends it over
+// SSH for each audio connection, so it is not part of the installed guest
+// components and needs no component update.
+func GuestAudioOutputScript() string { return guestAudioOutput }
+
 //go:embed guest-memory.sh
 var guestMemory string
 

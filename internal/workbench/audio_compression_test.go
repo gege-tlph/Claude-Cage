@@ -126,8 +126,7 @@ func (s *audioCompressionStream) writePCM(t *testing.T, data []byte) {
 	t.Helper()
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.writer.Write(data)
-		result <- err
+		result <- writeAudioFrame(s.writer, audioFramePCM, data)
 	}()
 	select {
 	case err := <-result:
