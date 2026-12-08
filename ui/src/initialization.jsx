@@ -185,7 +185,11 @@ function Initialization({ initial, onComplete }) {
           setCanReselect(Boolean(install?.reselect));
           if (!restored.current) {
             restored.current = true;
-            if (initial.started && !initial.prepared && !account?.guest_system && !install?.pending && !next.job?.running && !next.job?.setup_progress && !next.ready) setStep("system");
+            // A start that failed before any download (the proxy exit
+            // preflight) keeps its failure on screen after a reload instead
+            // of sending setup back to step 1 (upstream a450be49).
+            const failedStart = next.job?.kind === "start" && Boolean(next.job.error);
+            if (!failedStart && initial.started && !initial.prepared && !account?.guest_system && !install?.pending && !next.job?.running && !next.job?.setup_progress && !next.ready) setStep("system");
           }
         }
         if (next.job?.running && ["start", "guest-install", "safety"].includes(next.job.kind)) setStep("install");
