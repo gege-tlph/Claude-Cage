@@ -983,6 +983,14 @@ function App() {
       }
     }
   };
+  // The home page's recent sessions: one still open in a terminal is shown
+  // there, as its sidebar row does; openSessionTerminal ignores a running
+  // session, so the row did nothing (12-09).
+  const openRecentSession = session => {
+    const tab = tabs.find(item => item.kind === "terminal" && !item.closed && item.cli_session_id === session.id);
+    if (tab) void select(tab.id);
+    else void openSessionTerminal(session);
+  };
   const archiveSession = async (session, anchor) => {
     await confirm({title:"归档这段会话？", body:"归档会关闭关联终端。历史将保留，可从设置中的已归档会话恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
       submit: async () => {
@@ -2735,7 +2743,7 @@ function App() {
                   </div>
                   {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
-                    onOpen={openSessionTerminal} opening={openingSession} onArchive={archiveSession} onPin={pinSession}
+                    onOpen={openRecentSession} opening={openingSession} onArchive={archiveSession} onPin={pinSession}
                     onRename={session => setRename({ id: session.id, title: session.title, session: true })} />}
                   </>}
                   {status.project_error && (
@@ -2861,7 +2869,7 @@ function App() {
       )}
       {rename && (
         <Modal
-          title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : tr("重命名标签")}
+          title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.session ? tr("重命名会话") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
           footer={
             <>
