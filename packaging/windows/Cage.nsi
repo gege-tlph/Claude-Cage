@@ -988,6 +988,15 @@ Section "Cage" Main
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Cage.exe,0"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ; Where the user's uninstall key is read-only (some automation sandboxes),
+  ; the program files stay usable but nothing is registered. The exit code
+  ; stays 0, as an update must not roll back a working copy; the diagnostic
+  ; says what did not register (upstream issue #1617).
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 != $INSTDIR
+    StrCpy $HelperExit "$HelperExit/registration:not_written"
+    Call WriteInstallDiagnostic
+  ${EndIf}
   SetOutPath "$INSTDIR"
   ${If} $DesktopShortcut == 1
     CreateShortcut "$DESKTOP\Cage.lnk" "$INSTDIR\Cage.exe"
@@ -1023,6 +1032,9 @@ Section "Cage" Main
   !insertmacro InstallPhase "adding_user_path"
   nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path add "$INSTDIR\resources"'
   Pop $0
+  ${If} $0 != 0
+    StrCpy $HelperExit "$HelperExit/user_path:$0"
+  ${EndIf}
   ${If} $LANGUAGE != $InstallerSystemLanguage
     ; Seed a fresh profile after a successful interactive installation.
     nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'

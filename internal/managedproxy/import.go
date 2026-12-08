@@ -97,6 +97,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		// Canonicalize only fields Cage reads or rewrites. Protocol parameters
 		// and opaque maps such as HTTP headers belong to the bundled core.
 		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "dialer-proxy")
+		adoptUserIDAlias(p)
 		name, _ := p["name"].(string)
 		counts[name]++
 	}
@@ -384,6 +385,25 @@ func subscriptionNoticeLabel(name, server string, config map[string]any) string 
 		}
 	}
 	return ""
+}
+
+// adoptUserIDAlias reads a VLESS or VMess user ID written as uid, as some
+// clients (飞鸟加速) export it, as uuid. The core ignores the unknown key and
+// passes its check with an empty uuid, so such a node failed only when dialed
+// (upstream issue #1599). An existing uuid is never replaced.
+func adoptUserIDAlias(p map[string]any) {
+	switch typ, _ := p["type"].(string); strings.ToLower(typ) {
+	case "vless", "vmess":
+	default:
+		return
+	}
+	if id, _ := p["uuid"].(string); strings.TrimSpace(id) != "" {
+		return
+	}
+	if id, ok := p["uid"].(string); ok && strings.TrimSpace(id) != "" {
+		p["uuid"] = strings.TrimSpace(id)
+		delete(p, "uid")
+	}
 }
 
 func normalizeImportKeys(p map[string]any, keys ...string) error {

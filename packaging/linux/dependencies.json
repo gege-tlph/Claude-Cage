@@ -1,14 +1,14 @@
 {
   "architecture": "amd64",
   "mihomo": {
-    "version": "v1.19.33",
-    "file": "mihomo-linux-amd64-compatible-v1.19.33.gz",
-    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-compatible-v1.19.33.gz",
-    "sha256": "386508bfb1c72c43b6a0eda73708ecdce82546581b0ebcb16366c53757c622b6"
+    "version": "v1.19.34",
+    "file": "mihomo-linux-amd64-compatible-v1.19.34.gz",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-compatible-v1.19.34.gz",
+    "sha256": "2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06"
   },
   "mihomoSource": {
-    "file": "mihomo-v1.19.33-source.tar.gz",
-    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.33.tar.gz",
-    "sha256": "e7c596b37ff27ec487d19b1920f73e0c97a78067ea35766530ee9659ade72711"
+    "file": "mihomo-v1.19.34-source.tar.gz",
+    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.34.tar.gz",
+    "sha256": "e3284a44f1052f1c454c90d418faa244516c2470bf232b455ea18fc4f5fa6028"
   }
 }
