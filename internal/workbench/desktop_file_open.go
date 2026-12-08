@@ -126,13 +126,14 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 // script, a program, a shortcut, a file without an extension) is only
 // revealed in the file manager, since the agent can write any file into a
 // project folder (open PR #1616, D17). Code files are revealed too: Windows
-// runs .js and .vbs, and may run .py, when opened.
+// runs .js and .vbs, and may run .py, when opened. So are web pages (html,
+// svg, xml run their scripts in the browser) and Office documents (they can
+// fetch a remote template or linked content) (review D17-1).
 var projectOpenExtensions = map[string]bool{
 	".txt": true, ".md": true, ".markdown": true, ".log": true, ".csv": true, ".tsv": true,
-	".json": true, ".yaml": true, ".yml": true, ".toml": true, ".xml": true,
-	".pdf": true, ".docx": true, ".xlsx": true, ".pptx": true, ".odt": true, ".ods": true, ".odp": true,
-	".html": true, ".htm": true,
-	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true, ".svg": true,
+	".json": true, ".yaml": true, ".yml": true, ".toml": true,
+	".pdf": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true,
 	".tif": true, ".tiff": true, ".heic": true, ".avif": true,
 	".mp3": true, ".wav": true, ".m4a": true, ".flac": true, ".ogg": true, ".opus": true,
 	".mp4": true, ".mov": true, ".webm": true, ".mkv": true, ".m4v": true,
