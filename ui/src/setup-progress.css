@@ -64,3 +64,7 @@
   .setup-progress { padding: 16px; }
   .setup-transfer-heading { gap: 8px; }
 }
+
+/* A state card (SetupStateCard): the spinner sits before its title. */
+.setup-state .setup-step-name { display: flex; align-items: center; gap: 8px; }
+.setup-state-spinner { flex: none; color: var(--accent); }
