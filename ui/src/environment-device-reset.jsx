@@ -491,15 +491,16 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
           </div>
 
           <label className="check-line device-reset-irreversible">
+            <span>
+              <strong>{tr("彻底清理旧数据（不可恢复）")}</strong>
+            </span>
             <input
               type="checkbox"
+              role="switch"
               checked={irreversible}
               disabled={busy}
               onChange={(event) => setIrreversible(event.target.checked)}
             />
-            <span>
-              <strong>{tr("彻底清理旧数据（不可恢复）")}</strong>
-            </span>
           </label>
 
           <div className="environment-version-actions">

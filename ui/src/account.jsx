@@ -403,8 +403,8 @@ export function AccountGate({ children }) {
               )}
               {(localDesktop() || (creating && deviceSupport?.supported && deviceSupport.device_status)) && (
                 <label className="account-device-option check-line">
-                  <input type="checkbox" checked={rememberThisDevice} onChange={(e) => setRememberLogin(e.target.checked)} />
                   <span><strong>{localDesktop() ? tr("记住我") : tr("记住登录")}</strong></span>
+                  <input type="checkbox" role="switch" checked={rememberThisDevice} onChange={(e) => setRememberLogin(e.target.checked)} />
                 </label>
               )}
               {!creating && deviceSupport?.supported && credentialPresent(deviceSupport.device_status?.biometric) && account.devices?.biometric && (
@@ -979,6 +979,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
           </span>
           <input
             type="checkbox"
+            role="switch"
             checked={Boolean(account.devices?.automatic) && states.automatic === "available"}
             disabled={busy || states.automatic === "unavailable"}
             onChange={(event) => change("automatic", event.target.checked)}
@@ -993,6 +994,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
           </span>
           <input
             type="checkbox"
+            role="switch"
             checked={Boolean(account.devices?.biometric) && credentialPresent(states.biometric)}
             disabled={busy || states.biometric === "unavailable" || (!deviceSupport.biometric_available && !credentialPresent(states.biometric))}
             onChange={(event) => change("biometric", event.target.checked)}

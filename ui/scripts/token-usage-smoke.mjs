@@ -118,7 +118,7 @@ try {
   if(output)await page.screenshot({path:output+"/zoom-200.png",animations:"disabled"});
   await page.evaluate(()=>document.documentElement.style.zoom="");
   await main.locator(".token-settings summary").click();
-  const enable=main.getByRole("checkbox",{name:"启用本地统计",exact:true});
+  const enable=main.getByRole("switch",{name:"启用本地统计",exact:true});
   await enable.click();
   await main.getByText("统计已暂停，已保存的计数继续保留。",{exact:true}).waitFor();
   assert.equal(await main.getByRole("button",{name:"刷新统计",exact:true}).isDisabled(),true);

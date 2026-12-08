@@ -242,7 +242,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     }
 
     // 3. Test irreversible checkbox + double confirmation modal (cancel first, then execute)
-    const irrev = panel.getByRole("checkbox", { name: /彻底清理旧数据（不可恢复）/ });
+    const irrev = panel.getByRole("switch", { name: /彻底清理旧数据（不可恢复）/ });
     assert.equal(await irrev.isChecked(), false);
     await irrev.check();
     await panel.getByRole("button", { name: "执行快速换机", exact: true }).click();

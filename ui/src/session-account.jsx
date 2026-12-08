@@ -113,7 +113,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
         {view.candidates.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}
       </InlineSelect></label>
       {!onConfirm && <label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} />{tr("允许将此会话历史交给所选账号")}</label>}
-      <label className="check-line"><input type="checkbox" checked={continueTask} onChange={e=>{setContinueTask(e.target.checked);pending.current=null;}} />{tr("换好后继续未完成的任务")}</label>
+      <label className="check-line">{tr("换好后继续未完成的任务")}<input type="checkbox" role="switch" checked={continueTask} onChange={e=>{setContinueTask(e.target.checked);pending.current=null;}} /></label>
       <button type="button" className="primary" disabled={busy || occupied || !target || !onConfirm && !confirmed} onClick={()=>void handOver()}>{busy?tr("正在交接…"):tr("换账号继续")}</button>
     </div>}
     {switching && sw.phase!=="starting" && <button disabled={busy || occupied} onClick={()=>change({action:"switch",request_id:sw.id,source_id:view.source_id,target,confirm:true})}>{tr("重试账号交接")}</button>}

@@ -299,8 +299,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs) */
-.settings-page .settings-switch-row input[type="checkbox"] {
+/* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs).
+   The same switch everywhere else a checkbox has role="switch"; :where adds no
+   weight, so a place with its own switch style keeps it. */
+.settings-page .settings-switch-row input[type="checkbox"],
+:where(input[type="checkbox"][role="switch"]) {
   appearance: none;
   width: 38px;
   height: 22px;
@@ -313,7 +316,8 @@
   cursor: var(--control-cursor, default);
   transition: background-color 160ms var(--ease-out);
 }
-.settings-page .settings-switch-row input[type="checkbox"]::after {
+.settings-page .settings-switch-row input[type="checkbox"]::after,
+:where(input[type="checkbox"][role="switch"])::after {
   content: "";
   position: absolute;
   width: 16px;
@@ -325,10 +329,12 @@
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
   transition: transform 160ms var(--ease-out);
 }
-.settings-page .settings-switch-row input[type="checkbox"]:checked {
+.settings-page .settings-switch-row input[type="checkbox"]:checked,
+:where(input[type="checkbox"][role="switch"]):checked {
   background: var(--accent);
 }
-.settings-page .settings-switch-row input[type="checkbox"]:checked::after {
+.settings-page .settings-switch-row input[type="checkbox"]:checked::after,
+:where(input[type="checkbox"][role="switch"]):checked::after {
   background: var(--accent-ink, var(--paper));
   transform: translateX(16px);
 }

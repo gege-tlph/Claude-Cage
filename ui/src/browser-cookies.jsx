@@ -13,8 +13,8 @@ function CookieEditor({ editor, busy, onChange, onSave, onCancel }) {
   const { form } = editor;
   const field = (name, label, extra = {}) => <label>{label}<input value={form[name]} disabled={busy} spellCheck={false}
     autoComplete="off" autoCapitalize="off" onChange={event => onChange({ ...form, [name]: event.target.value })} {...extra} /></label>;
-  const check = (name, label) => <label className="cookie-check"><input type="checkbox" checked={form[name]} disabled={busy}
-    onChange={event => onChange({ ...form, [name]: event.target.checked })} />{label}</label>;
+  const check = (name, label) => <label className="cookie-check">{label}<input type="checkbox" role="switch" checked={form[name]} disabled={busy}
+    onChange={event => onChange({ ...form, [name]: event.target.checked })} /></label>;
   return <form className="cookie-editor" aria-label={editor.key ? tr("编辑 Cookie") : tr("新增 Cookie")}
     onSubmit={event => { event.preventDefault(); onSave(); }}>
     <strong>{editor.key ? tr("编辑 Cookie") : tr("新增 Cookie")}</strong>
@@ -22,7 +22,7 @@ function CookieEditor({ editor, busy, onChange, onSave, onCancel }) {
     <label>{tr("值")}<textarea className={revealed ? "" : "cookie-secret"} value={form.value} disabled={busy} rows={2}
       spellCheck={false} autoComplete="off" autoCapitalize="off" maxLength={4096} data-sensitive="true"
       onChange={event => onChange({ ...form, value: event.target.value })} /></label>
-    <label className="cookie-check"><input type="checkbox" checked={revealed} onChange={event => setRevealed(event.target.checked)} />{tr("显示值")}</label>
+    <label className="cookie-check">{tr("显示值")}<input type="checkbox" role="switch" checked={revealed} onChange={event => setRevealed(event.target.checked)} /></label>
     {field("domain", tr("域名"), { required: true, maxLength: 254 })}
     {field("path", tr("路径"), { required: true, maxLength: 1024 })}
     <div className="cookie-editor-row">{check("secure", "Secure")}{check("httpOnly", "HttpOnly")}

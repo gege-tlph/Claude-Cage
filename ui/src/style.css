@@ -1141,6 +1141,7 @@ button.large {
   color: var(--ink);
   cursor: pointer;
 }
+.modal-check:has(> input[role="switch"]) { justify-content: space-between; }
 .modal-check input { margin: 0; accent-color: var(--accent, currentColor); }
 .anchored-modal-scrim {
   background: transparent;
@@ -1245,6 +1246,10 @@ button.large {
   flex: none;
   margin: 0;
   accent-color: var(--accent);
+}
+/* A switch sits at the end of its row, after the name. */
+.check-line:has(> input[role="switch"]) {
+  justify-content: space-between;
 }
 .check-line > input:focus-visible {
   outline: 2px solid var(--accent);
@@ -3057,6 +3062,10 @@ svg {
   align-items: center;
   gap: 8px;
 }
+.project-permissions label:has(> input[role="switch"]) {
+  justify-content: space-between;
+  gap: 16px;
+}
 .settings-page {
   position: fixed;
   inset: 0;
@@ -3790,7 +3799,8 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .cookie-editor-row > label:not(.cookie-check), .cookie-editor-row > span { display: inline-flex; align-items: center; gap: 6px; }
 .cookie-editor-row > button { padding: 6px 10px; }
 .cookie-editor .cookie-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.cookie-editor .cookie-check > input { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
+.cookie-editor .cookie-check > input:not([role="switch"]) { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
+.cookie-editor .cookie-check:has(> input[role="switch"]) { gap: 8px; }
 .cookie-editor-note { color: var(--muted); margin: 0; }
 .browser-more-menu .vault-browser {
   border-top: 1px solid var(--line);
