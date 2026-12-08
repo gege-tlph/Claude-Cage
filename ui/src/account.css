@@ -384,3 +384,6 @@
 /* The environment's state on the avatar (user 12-08, option B). */
 .account-avatar-status { position: relative; display: inline-flex; flex: none; }
 .account-status-dot { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; box-sizing: border-box; border: 2px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
+/* The ring takes the button's own fill while hovered or open. */
+.account-trigger:hover .account-status-dot,
+.account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }

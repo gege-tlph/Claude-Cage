@@ -39,6 +39,7 @@ import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
 import { AppearanceProvider } from "./appearance";
+import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
 import { environmentState } from "./tray-state.mjs";
@@ -2405,7 +2406,6 @@ function App() {
             onSettings={openSettings}
             onAccountConfirm={confirm}
             onAccountStatus={notify}
-            onSafety={() => setSafetyOpen(true)}
             onCollapse={() =>
               persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
             }
@@ -2663,12 +2663,15 @@ function App() {
                   )}
                   </div>
                   </>}
-                  {/* One state, one place (user 12-08, option B): the status bar's
-                      network item keeps the only shield; with the greeting the
-                      card is just its button. */}
-                  <div className={`start-project-box${greeting ? " start-project-box--bare" : ""}`}>
+                  <div className="start-project-box">
                     <div className="start-project-row">
-                      {!greeting && <div className="environment-summary">
+                      <div className="environment-summary">
+                        <span className="environment-shield-badge" aria-hidden="true">
+                          <EnvironmentShield
+                            healthy={status.ready && network.mode === "open"}
+                            size={20}
+                          />
+                        </span>
                         <span className="environment-summary-copy">
                           <strong>{tr("隔离环境")}</strong>
                           <small className="environment-status-line">
@@ -2682,7 +2685,7 @@ function App() {
                                   : tr("环境已停止")}
                           </small>
                         </span>
-                      </div>}
+                      </div>
                       <button
                         className="primary"
                         ref={showHome ? terminalTrigger : undefined}

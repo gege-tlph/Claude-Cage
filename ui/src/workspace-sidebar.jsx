@@ -280,7 +280,6 @@ export function WorkspaceSidebar({
   onSettings,
   onAccountConfirm,
   onAccountStatus,
-  onSafety,
   onCollapse,
   updateAction,
 }) {
