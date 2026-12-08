@@ -12,7 +12,8 @@
 .device-reset-current span { color: var(--muted); white-space: nowrap; }
 .device-reset-current strong { overflow-wrap: anywhere; text-align: right; color: var(--strong); }
 .environment-device-reset label.device-reset-irreversible { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; margin: 12px 0; }
-.environment-device-reset label.device-reset-irreversible > input { flex: 0 0 auto; width: auto; margin-top: 3px; }
+.environment-device-reset label.device-reset-irreversible > input:not([role="switch"]) { flex: 0 0 auto; width: auto; margin-top: 3px; }
+.environment-device-reset label.device-reset-irreversible:has(> input[role="switch"]) { align-items: center; justify-content: space-between; }
 .environment-device-reset label.device-reset-irreversible small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; font-weight: 400; }
 .device-reset-warning { font-size: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; margin: 8px 0; }
 .device-reset-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }

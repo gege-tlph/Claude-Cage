@@ -44,7 +44,7 @@
 .extension-item .browser-setting-heading { margin-top: 0; flex-wrap: wrap; }
 .extension-version { display: inline-block; margin-left: 9px; color: var(--muted); font-size: .92rem; }
 .extension-enable { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; }
-.extension-enable input, .extension-import-row input { accent-color: var(--focus); width: 16px; height: 16px; flex: none; }
+.extension-enable input:not([role="switch"]), .extension-import-row input { accent-color: var(--focus); width: 16px; height: 16px; flex: none; }
 .extension-permissions { margin: 12px 0; color: var(--muted); }
 .extension-permissions summary { cursor: pointer; color: var(--strong); padding: 4px 0; }
 .extension-permissions ul { margin: 8px 0; padding-left: 22px; max-height: 180px; overflow: auto; overflow-wrap: anywhere; line-height: 1.6; }

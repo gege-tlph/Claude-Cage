@@ -83,7 +83,7 @@ try {
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
   await page.waitForTimeout(200);
   assert.equal(switches.length, 0);
-  await panel.getByRole("checkbox", { name: "换好后继续未完成的任务" }).check();
+  await panel.getByRole("switch", { name: "换好后继续未完成的任务" }).check();
   await panel.getByRole("button", { name: "换账号继续", exact: true }).click();
   await page.getByRole("dialog", { name: "把这段对话交给 账号 B 继续？" }).getByRole("button", { name: "换账号继续", exact: true }).click();
   await page.waitForTimeout(300);

@@ -299,7 +299,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs) */
+/* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs).
+   Every other role="switch" checkbox: controls.css. */
 .settings-page .settings-switch-row input[type="checkbox"] {
   appearance: none;
   width: 38px;
@@ -331,6 +332,10 @@
 .settings-page .settings-switch-row input[type="checkbox"]:checked::after {
   background: var(--accent-ink, var(--paper));
   transform: translateX(16px);
+}
+.settings-page .settings-switch-row input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 /* Segmented control (e.g. 24h / 12h clock) */
 .settings-page .settings-segmented {

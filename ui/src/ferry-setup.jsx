@@ -627,8 +627,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         {firstRunAccount && <p className="field-help ferry-password-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
         {firstRunAccount && (
           <label className="account-device-option check-line">
-            <input type="checkbox" checked={remember} disabled={busy} onChange={(e) => setRemember(e.target.checked)} />
             <span><strong>{tr("记住我")}</strong></span>
+            <input type="checkbox" role="switch" checked={remember} disabled={busy} onChange={(e) => setRemember(e.target.checked)} />
           </label>
         )}
       </>,

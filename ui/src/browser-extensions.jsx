@@ -146,7 +146,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }) {
     <div className="browser-setting-heading"><h3>{tr("已安装的扩展")}{items ? `（${items.length}）` : ''}</h3></div>
     {items === null && !error ? <p role="status">{tr("正在读取扩展…")}</p> : items?.length === 0 ? <div className="extension-empty"><Puzzle size={28} /><strong>{tr("让浏览器更合用")}</strong></div> : items?.map(item => <article className="extension-item" key={item.id}>
       <div className="browser-setting-heading"><div><strong>{item.name}</strong><span className="extension-version">{item.version}</span></div>
-        <label className="extension-enable"><input type="checkbox" aria-label={tr("启用 {0}", (item.name))} checked={Boolean(item.enabled)} disabled={Boolean(busy) || item.mayDisable === false} onChange={() => act(item.enabled ? 'disable' : 'enable', item.id)} />{item.enabled ? tr("已启用") : tr("已停用")}</label></div>
+        <label className="extension-enable">{item.enabled ? tr("已启用") : tr("已停用")}<input type="checkbox" role="switch" aria-label={tr("启用 {0}", (item.name))} checked={Boolean(item.enabled)} disabled={Boolean(busy) || item.mayDisable === false} onChange={() => act(item.enabled ? 'disable' : 'enable', item.id)} /></label></div>
       {item.description && <p>{item.description}</p>}{item.error && <p role="alert" className="browser-settings-error">{item.error}</p>}
       <Permissions item={item} />
       <div className="extension-item-footer"><span>{item.id}</span><div className="browser-setting-actions">

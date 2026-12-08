@@ -13,6 +13,7 @@ import { ArchivedSessions } from "../cli-sessions";
 import { SessionAccount } from "../session-account";
 import { PausedSession } from "../paused-session";
 import { useTranslation } from "../interface-language.mjs";
+import "../controls.css";
 import "./mobile.css";
 import { IconHints } from "../icon-hints.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";

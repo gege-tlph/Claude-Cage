@@ -29,7 +29,7 @@ const account = () => page.evaluate(async () => {
   return (await fetch("/api/account", { headers: { "X-Cage-Connection": context.connection_id } })).json();
 });
 const menu = () => page.getByRole("button", { name: /^账户菜单，/ });
-const remember = () => page.getByRole("checkbox", { name: /^记住我/ });
+const remember = () => page.getByRole("switch", { name: /^记住我/ });
 const password = randomBytes(24).toString("base64url");
 const restart = async () => {
   await context?.close();
