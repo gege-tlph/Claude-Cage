@@ -184,10 +184,12 @@ export class AudioOutput {
       if (!live()) return;
       if (format.format !== "s16le" || format.sample_rate !== 48000 || format.channels !== 2) throw new Error("声音格式不兼容");
       this.onError("");
-      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio"));
+      // demand=1 asks for the demand messages; an older server ignores it and
+      // sends PCM alone, which then plays as it arrives (12-09).
+      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio?demand=1"));
       socket.binaryType = "arraybuffer";
       this.socket = socket;
-      let confirmed = false;
+      let confirmed = false, demandKnown = false;
       socket.onmessage = ({ data }) => {
         if (!live()) return;
         if (typeof data === "string") {
@@ -201,9 +203,10 @@ export class AudioOutput {
             else this.failures = 0;
             return;
           }
-          if (confirmed && typeof header?.demand === "boolean") this.applyDemand(header.demand);
+          if (confirmed && typeof header?.demand === "boolean") { demandKnown = true; this.applyDemand(header.demand); }
           return;
         }
+        if (confirmed && !demandKnown && !this.demand) this.applyDemand(true);
         if (confirmed && this.demand) {
           this.onState("playing");
           this.node.port.postMessage(data, [data]);

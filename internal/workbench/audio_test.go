@@ -51,7 +51,7 @@ func TestAudioStreamsWholeFramesAndClosesOnCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 	s.origin = server.URL
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": {server.URL}})
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/?demand=1", http.Header{"Origin": {server.URL}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAudioIdleDemandDoesNotForwardPCM(t *testing.T) {
 	}))
 	defer server.Close()
 	s.origin = server.URL
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": {server.URL}})
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/?demand=1", http.Header{"Origin": {server.URL}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +162,50 @@ func TestAudioIdleDemandDoesNotForwardPCM(t *testing.T) {
 	message = read()
 	if message.err != nil || message.kind != websocket.BinaryMessage || !bytes.Equal(message.data, packet) {
 		t.Fatal("playing stream did not forward PCM", message.err)
+	}
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("audio handler leaked")
+	}
+}
+
+// A page from before 12-09 (another computer's Cage lite) closes the socket on
+// any text message without a format. It does not ask for demand messages, so
+// it gets PCM alone.
+func TestAudioWithoutDemandQueryForwardsPCMOnly(t *testing.T) {
+	s := testServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	finished := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(finished)
+		s.streamAudio(w, r.WithContext(ctx), reader)
+	}))
+	defer server.Close()
+	s.origin = server.URL
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": {server.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if _, _, err = ws.ReadMessage(); err != nil {
+		t.Fatal("missing audio format", err)
+	}
+	packet := bytes.Repeat([]byte{5, 6, 7, 8}, 8)
+	go func() {
+		_ = writeAudioFrame(writer, audioFrameDemand, []byte(`{"demand":false}`))
+		_ = writeAudioFrame(writer, audioFrameDemand, []byte(`{"demand":true}`))
+		_ = writeAudioFrame(writer, audioFramePCM, packet)
+	}()
+	_ = ws.SetReadDeadline(time.Now().Add(time.Second))
+	kind, data, err := ws.ReadMessage()
+	if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(data, packet) {
+		t.Fatalf("expected PCM alone: kind=%d data=%q err=%v", kind, data, err)
 	}
 	cancel()
 	select {

@@ -223,3 +223,24 @@ test("a confirmed stream clears earlier failures", async () => {
     h.output.close();
   }
 });
+
+test("asks for demand messages and plays PCM from a server that never sends them", async () => {
+  const h = createHarness();
+  try {
+    h.output.setActive(true);
+    await flush();
+    await flush();
+    const ws = h.sockets[0];
+    assert.match(ws.url, /\/audio\?demand=1$/);
+    ws.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
+    await flush();
+    const frame = new ArrayBuffer(8);
+    ws.onmessage({ data: frame });
+    await flush();
+    assert.equal(h.posted.includes(frame), true, "an older server's PCM must still play");
+    assert.equal(h.context.state, "running");
+    assert.equal(ws.closed, false);
+  } finally {
+    h.output.close();
+  }
+});

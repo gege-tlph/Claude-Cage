@@ -106,6 +106,11 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamAudio(w http.ResponseWriter, r *http.Request, source io.ReadCloser) {
 	defer source.Close()
+	// Only a page that asks for them gets the demand messages. An older page
+	// (another computer's Cage lite connected here) closes the socket on any
+	// text message without a format, so it gets PCM alone, which now arrives
+	// only while something plays (12-09).
+	demandAware := r.URL.Query().Get("demand") == "1"
 	ws, err := s.upgradeWithCompression(w, r, true)
 	if err != nil {
 		return
@@ -126,7 +131,7 @@ func (s *Server) streamAudio(w http.ResponseWriter, r *http.Request, source io.R
 	go func() {
 		defer close(done)
 		defer ws.Close()
-		_ = sendAudioPCM(ws, source)
+		_ = sendAudioPCM(ws, source, demandAware)
 	}()
 	defer func() { _ = source.Close(); _ = ws.Close(); <-done }()
 	// The stream is output-only. Do not read/decompress incoming data: a wire
@@ -166,7 +171,7 @@ func readAudioFrame(r io.Reader) (byte, []byte, error) {
 	return kind, payload, nil
 }
 
-func sendAudioPCM(ws *websocket.Conn, source io.Reader) error {
+func sendAudioPCM(ws *websocket.Conn, source io.Reader, demandAware bool) error {
 	for {
 		kind, payload, err := readAudioFrame(source)
 		if err != nil {
@@ -179,6 +184,9 @@ func sendAudioPCM(ws *websocket.Conn, source io.Reader) error {
 			}
 			if json.Unmarshal(payload, &demand) != nil || demand.Demand == nil {
 				return errors.New("invalid audio demand")
+			}
+			if !demandAware {
+				continue
 			}
 			ws.EnableWriteCompression(false)
 			_ = ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
