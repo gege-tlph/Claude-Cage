@@ -137,12 +137,14 @@ type Server struct {
 	hostCLIBrowser                                   hostCLIFocus
 	hostTools                                        *hostTools
 	hostToolsRemoved                                 bool
-	hostMarket                                       hostMarketCache
-	hostGrants                                       *hostGrants
-	hostGrantsOnce                                   sync.Once
-	uiApprovals                                      uiApprovalBroker
-	remoteApprovals                                  remoteApprovalHub
-	clientBridge                                     serverClientPluginBridge
+	// hostToolsConfigMu orders writes of the clients' entry (applyHostToolsConfig).
+	hostToolsConfigMu sync.Mutex
+	hostMarket        hostMarketCache
+	hostGrants        *hostGrants
+	hostGrantsOnce    sync.Once
+	uiApprovals       uiApprovalBroker
+	remoteApprovals   remoteApprovalHub
+	clientBridge      serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
 	defaultPlugins   defaultPlugins

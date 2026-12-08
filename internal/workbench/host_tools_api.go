@@ -334,27 +334,20 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 			}
 			return grants.grant(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions)
 		}
-		var err error
-		if project == "" {
-			err = errors.Join(grants.revokePlugin(hostCommandsPlugin), grants.revokeProjects())
-		} else {
-			err = grants.revoke(hostGrantProject + project)
-		}
-		if err != nil {
-			return err
-		}
+		// Stop first: calls already allowed in this start must end even
+		// when taking the grant back fails (upstream 7b2b44dd).
 		s.closeHostTools()
-		return nil
+		if project == "" {
+			return errors.Join(grants.revokePlugin(hostCommandsPlugin), grants.revokeProjects())
+		}
+		return grants.revoke(hostGrantProject + project)
 	}
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
 		return errors.New("插件名称无效")
 	}
 	if !always {
-		if err := grants.revokePlugin(name); err != nil {
-			return err
-		}
 		s.closeHostTools()
-		return nil
+		return grants.revokePlugin(name)
 	}
 	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
 	if err != nil || manifest.Name != name {
@@ -501,6 +494,16 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Enabled != nil && !*body.Enabled && previous.HostTools {
+		// Turning the tools off also takes back host mode's "always allow":
+		// turned on again, host mode asks first (upstream 7b2b44dd, half of
+		// it: host mode itself keeps its switch).
+		s.closeHostTools()
+		if err := s.hostGrantStore().revokeHostMode(); err != nil {
+			requestError(w, err)
+			return
+		}
+	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
 		next := previous
 		next.HostTools = *body.Enabled
@@ -575,9 +578,45 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		s.closeHostTools()
 	}
 	if ready || !s.hostToolsView().Enabled {
-		s.ensureHostTools()
+		if err := s.ensureHostTools(); err != nil {
+			hostModeOpened := body.Plugin == hostCommandsPlugin && body.On != nil && *body.On && !previous.HostModeOn
+			if hostModeOpened {
+				// Host mode the environment's clients do not know of must
+				// not read as on (upstream 3d54e640, for our switch).
+				s.closeHostTools()
+				if e := s.recordHostPluginOn(hostCommandsPlugin, false); e != nil {
+					err = errors.Join(err, e)
+				}
+			}
+			failure := hostToolsApplyFailure(body.Enabled, body.Plugin, body.On, err)
+			failureHeader(w, failure)
+			http.Error(w, failure.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	jsonReply(w, s.hostToolsView())
+}
+
+// hostToolsApplyFailure names what failed to reach the environment after a
+// change on the tools page: writing the clients' entry and rules, or
+// starting the tools.
+func hostToolsApplyFailure(enabled *bool, plugin string, on *bool, err error) *usererror.Failure {
+	action := "应用插件设置"
+	switch {
+	case plugin == hostCommandsPlugin && on != nil && *on:
+		action = "打开主机模式"
+	case plugin == hostCommandsPlugin && on != nil:
+		action = "关闭主机模式"
+	case enabled != nil && *enabled:
+		action = "打开主机工具"
+	case enabled != nil:
+		action = "关闭主机工具"
+	}
+	var config hostToolsConfigError
+	if errors.As(err, &config) {
+		return usererror.Fail(action, "原因是没能写入环境里的 Claude Code 配置", "稍后重试", err, usererror.ToolDiagnostics)
+	}
+	return usererror.Fail(action, "原因是主机工具没能启动", "重启环境后重试", err, usererror.ToolRestart)
 }
 
 // hostMarketCache keeps the community list between requests.

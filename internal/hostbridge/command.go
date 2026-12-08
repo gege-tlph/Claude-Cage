@@ -32,8 +32,9 @@ const (
 // When AllowAnyDir is false, Dirs reports the directories a command may start
 // in (the first is the default). When AllowAnyDir is true, commands and local
 // file tools may operate in any directory on this computer outside
-// ProtectedDirs, defaulting to the first open project directory or the user's
-// home directory.
+// ProtectedDirs. DefaultDir supplies the active project in this mode, or an
+// empty string to use the user's home directory. Without this callback, the
+// first directory in Dirs is used when available.
 //
 // MapDir, if set, turns the directory a caller names into this computer's
 // spelling of it, for callers that see the same directory under another path.
