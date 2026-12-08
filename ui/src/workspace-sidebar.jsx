@@ -361,9 +361,9 @@ export function WorkspaceSidebar({
           type="button"
           className={`sidebar-brand ${home ? "selected" : ""}`}
           onClick={onHome}
-          aria-label={tr("工作台")}
+          aria-label={tr("首页")}
           aria-current={home ? "page" : undefined}
-          title={tr("工作台")}
+          title={tr("首页")}
         >
           <CageLogo className="brand-logo" />
           <ProductName />

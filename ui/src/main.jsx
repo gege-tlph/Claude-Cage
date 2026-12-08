@@ -14,6 +14,7 @@ import {
   nextSidebarWidth,
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
+import { HomeGreeting, RecentSessions, recentLift, recentRows, useRecentSessionPrefs } from "./home-greeting.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -103,8 +104,8 @@ import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { TOOL_CANCELED, desktopFlow, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
-import { NetworkLatency } from "./network-latency";
-import { NetworkSpeed } from "./network-speed";
+import { NetworkLatency, useLatencySampler } from "./network-latency";
+import { NetworkSpeed, useSpeedSampler } from "./network-speed";
 import { HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
@@ -584,6 +585,36 @@ function App() {
   // The sidebar, the start card and the Windows tray name the same state.
   const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode });
   const runtimeLabel = tr(runtime.status);
+  // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
+  const [recentPrefs] = useRecentSessionPrefs();
+  const homeReady = Boolean(status?.vm_running && status.ready && !busy && network.mode === "open" && !storageRecovery && !status.storage_missing && !connectionError);
+  // The greeting stays through stopping, starting, connecting and the exit
+  // check: the line under it shows that state instead of the quip, so the
+  // title does not change four times in one start (user 12-08). First use
+  // (no proxy yet, or no environment installed) keeps the 1-2-3 steps and
+  // the state titles; so do storage problems, the install progress and a
+  // lost connection to the backend, which want the user's attention.
+  const firstUse = Boolean(setupProxy || (!account?.guest_system && status?.local_vm_storage && !isRemoteClient()));
+  const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
+  const homeTransit = Boolean(status && (busy || (status.vm_running && (!status.ready || network.mode !== "open"))));
+  const homeTransitTitle = !homeTransit ? "" : busy
+    ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目" })[status.job.kind] || "正在准备环境"
+    : !status.ready ? "环境正在连接" : "";
+  const homeTransitDetail = homeTransit ? welcomeStatus(status, busy, network, tr) : { message: "" };
+  // The block rises by what the recent list below it needs, only while the
+  // list shows: stopped, it sits in the middle; once running and read, it
+  // glides up as the rows fade in (user 12-08).
+  const recentNow = homeReady && cliSessions.loaded && !cliSessions.error ? recentRows(cliSessions.sessions, recentPrefs).length : 0;
+  const homeLift = greeting && recentPrefs.show ? recentLift(recentNow) : 0;
+  // A new quip each time the home page comes into view: pages such as SSH
+  // and settings cover it without unmounting it, so count the returns.
+  const homeVisible = Boolean(showHome && !managementPage && !settingsOpen);
+  const [homeVisit, setHomeVisit] = useState(0);
+  const homeWasVisible = useRef(homeVisible);
+  useEffect(() => {
+    if (homeVisible && !homeWasVisible.current) setHomeVisit(visit => visit + 1);
+    homeWasVisible.current = homeVisible;
+  }, [homeVisible]);
   // Until everything below is loaded, and on the page that says loading it
   // failed, there is no workbench to take the tray's commands.
   const workbenchUp = Boolean(status && settings && !fatal);
@@ -2565,9 +2596,9 @@ function App() {
               </>
             )}
             {showHome && (
-              <div className="welcome">
-                <div className="welcome-content">
-                  <CageLogo className="welcome-logo" label="Cage lite" />
+              <div className="welcome" data-environment={!status ? "" : busy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting"}>
+                <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
+                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" />}
                   {storageRecovery ? <>
                     <h1>{tr("环境存储需要恢复")}</h1>
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
@@ -2582,6 +2613,11 @@ function App() {
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
+                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} status={homeTransit ? <>
+                    {homeTransitTitle && tr(homeTransitTitle)}
+                    {homeTransitTitle && homeTransitDetail.message && " · "}
+                    {homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                  </> : null} /> : <>
                   <h1>
                     {busy
                       ? status.job.kind === "stop"
@@ -2627,6 +2663,7 @@ function App() {
                     </ol>
                   )}
                   </div>
+                  </>}
                   <div className="start-project-box">
                     <div className="start-project-row">
                       <div className="environment-summary">
@@ -2694,6 +2731,10 @@ function App() {
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     {terminalMenuAt("start")}
                   </div>
+                  {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
+                    projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
+                    onOpen={openSessionTerminal} opening={openingSession} onArchive={archiveSession} onPin={pinSession}
+                    onRename={session => setRename({ id: session.id, title: session.title, session: true })} />}
                   </>}
                   {status.project_error && (
                     <div className="start-error" role="alert">
@@ -3026,8 +3067,11 @@ function StatusBar(p) {
   // The place is not private: the mask hides addresses only (user 12-08).
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
-  const latency = <NetworkLatency key={liveKey} enabled={live} revision={p.proxy?.revision} selected={p.proxy?.selected} />;
-  const speed = <NetworkSpeed key={`speed:${speedKey}`} enabled={speedLive} />;
+  // One sample of each feeds the bar items, 「⋯」 and the network popup.
+  const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });
+  const rates = useSpeedSampler(speedLive, speedKey);
+  const latency = <NetworkLatency enabled={live} sample={latencySample.sample} onRemeasure={latencySample.remeasure} />;
+  const speed = <NetworkSpeed enabled={speedLive} rates={rates} />;
   const audio = <AudioControls audio={p.audio} />;
   return <footer ref={bar} className="status-bar">
     {p.sidebarCollapsed && p.desktopOpen && !p.storageRecovery && !p.managementPage && !p.settingsOpen && (
@@ -3036,12 +3080,13 @@ function StatusBar(p) {
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
-      timezone={p.settings.timezone + (p.settings.auto_timezone ? " " + tr("· 自动") : "")}
-      speedEnabled={speedLive} latencyEnabled={live} latencyKey={liveKey} proxy={p.proxy} onSafety={() => p.setSafetyOpen(true)}
+      timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
+      speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
-    {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{latency}</span>}
-    {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{speed}</span>}
+    {/* A slot folded into 「⋯」 is not on screen: it does not keep the samplers going. */}
+    {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{React.cloneElement(latency, { watch: !folded.includes("latency") })}</span>}
+    {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
       <StatusActivity job={p.status.job} toast={p.toast} toastCount={p.toastCount}

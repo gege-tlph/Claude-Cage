@@ -17,7 +17,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       },
     });
     await page.reload();
-    await page.locator(".welcome-subtitle").getByText("首次关闭原因：" + firstReason).waitFor();
+    await page.locator(".home-greeting-state", { hasText: "首次关闭原因：" + firstReason }).waitFor();
     // The status bar's network item opens its popup; 网络检查 opens the panel.
     const openPanel = async () => {
       await page.locator(".status-bar").getByRole("button", { name: "外网已关闭" }).click();

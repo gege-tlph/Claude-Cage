@@ -198,7 +198,7 @@ try {
   // A 前置 blocked since is named, not shown as an ID.
   account.proxy_via_id = "old";
   applied.add(key("vps2", "old"));
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await page.getByRole("button", { name: "Claude 账号管理", exact: true }).click();
   await card.waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll("article")].some((el) => el.textContent.includes("前置节点不可用 → VPS 新加坡")));

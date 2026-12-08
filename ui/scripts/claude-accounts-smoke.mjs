@@ -93,7 +93,7 @@ async function checkLongAccountList() {
       "5h and 7d progress bars must start and end at the same horizontal positions");
     assert.ok(first.y + first.height <= second.y, "the two limits occupy separate rows");
   }
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 850 });
 }
 
@@ -159,7 +159,7 @@ async function checkUsagePanel() {
   assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "window history fits the narrow account list");
   await page.setViewportSize({ width: 1280, height: 850 });
   assert.equal(waves(), before + 1, "polling the completed query does not start another query");
-  const back = page.getByRole("button", { name: "工作台", exact: true });
+  const back = page.getByRole("button", { name: "首页", exact: true });
   await back.click();
   offlineUsage = true;
   await openAccounts();
@@ -257,7 +257,7 @@ try {
     }
     await page.getByRole("button", {name:"创建 Claude Code 终端"}).click();
   };
-  const back = () => page.getByRole("button", { name: "工作台", exact: true }).click();
+  const back = () => page.getByRole("button", { name: "首页", exact: true }).click();
   const rename = async (before, label) => {
     const row = profileCard(before);
     await row.getByRole("button", { name: "修改 " + before + " 的备注" }).click();

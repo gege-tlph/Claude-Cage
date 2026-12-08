@@ -103,8 +103,7 @@ try {
   await page
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
-  await page
-    .getByRole("heading", { name: "环境已就绪", exact: true })
+  await page.locator('.welcome[data-environment="ready"]')
     .waitFor();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await tabs.getByRole("tab").waitFor();

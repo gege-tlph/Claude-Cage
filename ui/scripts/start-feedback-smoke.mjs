@@ -10,7 +10,8 @@ const assertLoading = async () => {
   await loading.waitFor({ timeout: 500 });
   assert.equal(await loading.isDisabled(), true);
   assert.equal(await page.getByRole("dialog").count(), 0);
-  await page.getByRole("heading", { name: "正在准备环境", exact: true }).waitFor({ timeout: 500 });
+  // The greeting stays; the line under it says the environment is starting.
+  await page.locator('.welcome[data-environment="busy"] .home-greeting-state', { hasText: "正在准备环境" }).waitFor({ timeout: 500 });
 };
 try {
   await page.route("**/api/start", async route => {
@@ -30,7 +31,7 @@ try {
   await assertLoading();
   assert.equal(starts, 1);
   state.status.job = { id: "delayed-start", kind: "start", running: true, message: "正在准备测试环境…" };
-  await page.locator(".welcome-subtitle").getByText("正在准备测试环境…", { exact: true }).waitFor();
+  await page.locator(".home-greeting-state", { hasText: "正在准备测试环境…" }).waitFor();
   await assertLoading();
   state.status.job = { ...state.status.job, running: false, error: "测试启动失败" };
   await page.getByRole("button", { name: "启动环境", exact: true }).waitFor();

@@ -122,7 +122,7 @@ try {
   await enable.click();
   await main.getByText("统计已暂停，已保存的计数继续保留。",{exact:true}).waitFor();
   assert.equal(await main.getByRole("button",{name:"刷新统计",exact:true}).isDisabled(),true);
-  await page.getByRole("button",{name:"返回工作台",exact:true}).click();
+  await page.getByRole("button",{name: "返回",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"Token 用量",exact:true}).count(),0);
   await page.getByRole("button",{name:/^账户菜单，/}).click();
   await page.getByRole("menuitem",{name:"设置",exact:true}).click();

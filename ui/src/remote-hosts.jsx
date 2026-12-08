@@ -637,7 +637,7 @@ function Environment({ context, refresh, unreachable, children }) {
                   className="icon-button"
                   disabled={Boolean(busy) || verifying}
                   onClick={closeSidebar}
-                  aria-label={tr("返回工作台侧栏")}
+                  aria-label={tr("返回")}
                 >
                   <ArrowLeft size={16} />
                 </button>

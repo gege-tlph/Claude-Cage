@@ -148,7 +148,7 @@ try {
     ),
     false,
   );
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.getByRole("button", { name: "启动环境", exact: true }).click();
   await page
     .getByRole("button", { name: "新建终端", exact: true })
@@ -163,7 +163,7 @@ try {
   await showAppearance();
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await saved();
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   // Settings is an overlay here: the terminal may stay attached, or park and
   // reattach to the same session (upstream hides it). It never opens another.
   await readyTerminal.waitFor();

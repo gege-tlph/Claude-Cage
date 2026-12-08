@@ -21,7 +21,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       } else {
         await page.getByRole("button", { name: "启动环境", exact: true }).click();
       }
-      await page.getByRole(install ? "button" : "heading", { name: install ? "进入工作台" : "环境已就绪", exact: true }).waitFor();
+      await (install ? page.getByRole("button", { name: "进入工作台", exact: true }) : page.locator('.welcome[data-environment="ready"]')).waitFor();
       assert.equal(state.requests.filter(request => request.path === "/start").length, 1);
       assert.equal(state.requests.some(request => request.path === "/host/git"), false);
       assert.equal(await page.getByText(/启用.*Git.*保护|保护本机 Git/).count(), 0);

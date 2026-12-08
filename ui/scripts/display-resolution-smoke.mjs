@@ -133,7 +133,7 @@ try {
   // Read at the next start: saved without a restart (下次启动生效).
   await page.locator(".settings-submit-bar").getByRole("button", { name: "下次启动生效", exact: true }).click();
   await page.locator(".settings-submit.open").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "返回工作台", exact: true }).click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.getByRole("region", { name: "设置", exact: true }).waitFor({ state: "hidden" });
   assert.equal(state.settings.balanced_display, true);
   await matched(1, 2); // Reconnect to the application that was already running.

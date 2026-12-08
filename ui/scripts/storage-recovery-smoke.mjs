@@ -88,9 +88,9 @@ try {
   await panel.getByText(location.directory, { exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector(".environment-storage input")?.disabled);
   assert.equal(await retry.count(), 0);
-  await page.getByRole("button", { name: "返回工作台", exact: true }).first().click();
+  await page.getByRole("button", { name: "返回", exact: true }).first().click();
   await page.getByRole("button", { name: "启动环境", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector(".welcome h1")?.textContent === "环境已就绪");
+  await page.waitForFunction(() => document.querySelector(".welcome")?.dataset.environment === "ready");
   assert.equal(state.requests.filter(request => request.path === "/start").length, 1);
   assert.deepEqual(errors, []);
   console.log(`Storage recovery login, settings, failure cause, duplicate rejection, diagnostics, repair, preparation and normal start passed (${page.viewportSize().width}px)`);

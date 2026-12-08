@@ -29,7 +29,7 @@ try {
   await page
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
-  await page.getByRole("heading", { name: "环境已就绪" }).waitFor();
+  await page.locator('.welcome[data-environment="ready"]').waitFor();
   await page.getByText("环境运行正常", { exact: true }).waitFor();
   assert.ok(
     (await page
@@ -41,7 +41,7 @@ try {
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button")
     .allTextContents();
-  assert.ok(await page.getByRole("button", { name: "工作台", exact: true }).isVisible());
+  assert.ok(await page.getByRole("button", { name: "首页", exact: true }).isVisible());
   assert.ok(links.some((text) => /浏览器/.test(text)));
   await shot("running");
   await page.getByRole("button", { name: /^打开浏览器/ }).click();
@@ -70,7 +70,7 @@ try {
     starts,
   );
   await page.reload();
-  await page.getByRole("heading", { name: "环境已就绪" }).waitFor();
+  await page.locator('.welcome[data-environment="ready"]').waitFor();
   await page.getByRole("button", { name: /^打开浏览器/ }).click();
   await page.getByRole("button", { name: "新建网页", exact: true }).click();
   await page.waitForFunction(
@@ -81,11 +81,11 @@ try {
   state.status.safety.gate.until = new Date(Date.now() - 1000).toISOString();
   await page.getByText("离线可用", { exact: true }).waitFor();
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await shot("offline");
   state.status.ready = false;
   state.status.vm_running = false;
-  await page.getByRole("heading", { name: "Cage lite" }).waitFor();
+  await page.locator('.welcome[data-environment="stopped"]').waitFor();
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("minimum");

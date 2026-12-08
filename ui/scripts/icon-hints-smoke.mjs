@@ -60,9 +60,9 @@ try {
   }, "The plugin panel must slide over the sidebar without moving the workspace");
   assert.deepEqual(await pluginSidebar.boundingBox(), originalBounds);
   assert.equal(await mainSidebar.evaluate(el => el.inert), true);
-  const back = pluginSidebar.getByRole("button", { name: "返回工作台侧栏" });
+  const back = pluginSidebar.getByRole("button", { name: "返回", exact: true });
   await back.hover();
-  assert.equal(await hint.textContent(), "返回工作台侧栏（Esc）");
+  assert.equal(await hint.textContent(), "返回（Esc）");
   await back.click();
   await pluginSidebar.waitFor({ state: "hidden" });
   await page.waitForFunction(element => document.activeElement === element, await plugins.elementHandle());

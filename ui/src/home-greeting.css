@@ -1,0 +1,88 @@
+/* Home greeting and recent sessions (home-greeting.jsx, 12-08). */
+.home-greeting h1 { margin-bottom: 0; }
+.home-greeting-sub {
+  margin: 8px 0 28px;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+/* Typed line: the caret takes no width, so nothing moves while it types. */
+.typed-rest { visibility: hidden; }
+.typed-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-right: -2px;
+  vertical-align: -0.15em;
+  background: currentColor;
+  animation: typed-blink 1s steps(1) infinite;
+}
+@keyframes typed-blink { 50% { opacity: 0; } }
+
+.home-recent { margin-top: 26px; text-align: start; }
+.home-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  padding: 0 4px 0 10px;
+}
+.home-recent h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7857rem;
+  font-weight: 600;
+}
+.home-recent ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.home-recent-clear {
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 0.7857rem;
+  cursor: pointer;
+}
+.home-recent-clear:hover { background: var(--hover); color: var(--strong); }
+.home-recent li { border-radius: 8px; }
+.home-recent li:hover, .home-recent li:focus-within { background: var(--hover); }
+.home-recent-open {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 0.9286rem;
+  text-align: start;
+  cursor: pointer;
+}
+.home-recent-open:hover:not(:disabled) { color: var(--strong); }
+.home-recent-open > svg { color: var(--muted); }
+.home-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-project, .home-recent time {
+  color: var(--muted);
+  font-size: 0.8571rem;
+  white-space: nowrap;
+}
+.home-recent-project { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.home-recent time { min-width: 5.5em; text-align: end; font-variant-numeric: tabular-nums; }
+
+
+/* The list fades in row by row as it appears, while the block above glides
+   up (user 12-08); a row that fills a gap fades in alone. */
+.home-recent-head { animation: recent-in 280ms var(--ease-out, ease-out) both; }
+.home-recent li { animation: recent-in 320ms var(--ease-out, ease-out) both; animation-delay: calc(80ms + var(--row, 0) * 60ms); }
+@keyframes recent-in { from { opacity: 0; transform: translateY(6px); } }
+.home-recent.leaving { animation: recent-out 240ms ease-in forwards; }
+@keyframes recent-out { to { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .home-recent-head, .home-recent li, .home-recent.leaving { animation: none; } }

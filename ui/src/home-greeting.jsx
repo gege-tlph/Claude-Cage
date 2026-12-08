@@ -1,0 +1,233 @@
+// Home page greeting and recent sessions (user 12-08). The greeting shows in
+// every calm or passing state once set up; see main.jsx (greeting).
+import React, { useEffect, useMemo, useState } from "react";
+import { Archive, EyeOff, ListX, Pencil, Pin, TerminalSquare } from "lucide-react";
+import { PopupMenu } from "./popup-menu";
+import { useTranslation } from "./interface-language.mjs";
+import { CageLogo } from "./cage-logo.jsx";
+import { reducedMotion } from "./status-phase.mjs";
+import "./home-greeting.css";
+
+// Microcopy: the one place exempt from "names and states only" (user 12-08).
+// Ours, not Claude's; some lean on the cage.
+const LINES = [
+  "今天想做点什么？",
+  "从哪里开始？",
+  "Claude 大小姐已逃离原生家庭，尽情交流吧",
+  "今天把哪个 bug 关进来？",
+  "小家伙醒了，等你发话",
+  "咖啡续上了吗？",
+  "先跑起来再说",
+  "又见面了",
+  "慢慢来，比较快",
+  "写点能跑的东西吧",
+  // Nonsense (user 12-08: 胡言乱语).
+  "今天的 bug 看起来很好吃",
+  "键盘已预热至 37°C",
+  "据说多敲几下回车，代码会自己跑起来",
+  "小螃蟹偷偷吃掉了你一半的 TODO",
+  "今日宜重构，忌周五上线",
+  "本笼子已通过螃蟹安全认证",
+  "写不出代码的时候，就先给变量起名字",
+  "有个 bug 正在门口排队取号",
+  "螃蟹说它不会写 Rust，只会横着走",
+  "所有 bug 都是 feature 的远房亲戚",
+  "宇宙的答案是 42，你的答案在终端里",
+  "今日运势：编译一次通过（大概）",
+  "小家伙正在笼子里做广播体操",
+  "摸鱼请出笼，干活请进笼",
+  "别慌，先 git commit 一下",
+];
+
+let lastLine = "";
+
+function timeGreeting(hour) {
+  if (hour >= 5 && hour < 11) return "早上好";
+  if (hour >= 11 && hour < 13) return "中午好";
+  if (hour >= 13 && hour < 18) return "下午好";
+  if (hour >= 18 && hour < 23) return "晚上好";
+  return "夜深了";
+}
+
+// Typed out a character at a time behind a caret (user 12-08). The rest of
+// the line holds its place unseen, so centred text does not drift while it
+// types; the caret blinks a little after the end, then goes. Reduced motion
+// (the system setting or 外观's own switch) shows the whole line at once. Screen readers get the whole line.
+function Typed({ text }) {
+  const characters = useMemo(() => Array.from(text), [text]);
+  const reduce = reducedMotion();
+  const [count, setCount] = useState(reduce ? characters.length : 0);
+  const [caret, setCaret] = useState(!reduce);
+  useEffect(() => {
+    if (reduce) { setCount(characters.length); setCaret(false); return undefined; }
+    setCount(0);
+    setCaret(true);
+    let shown = 0, timer;
+    const step = () => {
+      shown += 1;
+      setCount(shown);
+      if (shown < characters.length) timer = setTimeout(step, /[，。？！、,.?!]/.test(characters[shown - 1]) ? 220 : 55 + Math.random() * 45);
+      else timer = setTimeout(() => setCaret(false), 1600);
+    };
+    timer = setTimeout(step, 380);
+    return () => clearTimeout(timer);
+  }, [characters, reduce]);
+  return <span className="typed" aria-label={text} role="text">
+    <span aria-hidden="true">{characters.slice(0, count).join("")}</span>
+    {caret && <span className="typed-caret" aria-hidden="true" />}
+    <span className="typed-rest" aria-hidden="true">{characters.slice(count).join("")}</span>
+  </span>;
+}
+
+// Logo, 「晚上好，名字」 large, a quip muted under it. A new quip each time
+// the home page is entered (the component mounts again); none in between,
+// and no button to change it (user 12-08). While the environment stops,
+// starts, connects or checks its exit, `status` takes the quip's place;
+// the same quip comes back after.
+export function HomeGreeting({ name, status }) {
+  const tr = useTranslation();
+  const [line] = useState(() => {
+    // Never the same quip twice in a row, or a return reads as no change.
+    const choices = LINES.filter(item => item !== lastLine);
+    return choices[Math.floor(Math.random() * choices.length)];
+  });
+  // Noted once shown: React may run the initialiser twice in development.
+  useEffect(() => { lastLine = line; }, [line]);
+  const hello = tr(timeGreeting(new Date().getHours())) + (name ? tr("，") + name : "");
+  return <div className="home-greeting">
+    <CageLogo className="welcome-logo" label="Cage lite" />
+    <h1>{hello}</h1>
+    <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
+  </div>;
+}
+
+function ago(value, tr) {
+  const then = new Date(value).valueOf();
+  if (Number.isNaN(then)) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
+  if (minutes < 1) return tr("刚刚");
+  if (minutes < 60) return tr("{0} 分钟前", minutes);
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return tr("{0} 小时前", hours);
+  return tr("{0} 天前", Math.round(hours / 24));
+}
+
+// What the home page shows of recent sessions, kept on this computer as the
+// status bar's items are (useStatusItems): the 设置 → 外观 switch, the rows
+// removed one by one, and how far 清空 reached. Removing or clearing only
+// hides rows here; the sessions stay in the sidebar. A removed session comes
+// back once it is used again (its time moves past the one noted), and
+// clearing notes the newest time then shown, so guest and host clocks are
+// never compared.
+const RECENT_KEY = "cage-home-recent";
+const recentListeners = new Set();
+function readRecent() {
+  try {
+    const value = JSON.parse(localStorage.getItem(RECENT_KEY) || "{}") || {};
+    return {
+      show: value.show !== false,
+      hidden: value.hidden && typeof value.hidden === "object" ? value.hidden : {},
+      clearedThrough: typeof value.clearedThrough === "string" ? value.clearedThrough : "",
+    };
+  } catch {
+    return { show: true, hidden: {}, clearedThrough: "" };
+  }
+}
+export function useRecentSessionPrefs() {
+  const [prefs, setPrefs] = useState(readRecent);
+  useEffect(() => {
+    const sync = () => setPrefs(readRecent());
+    recentListeners.add(sync);
+    window.addEventListener("storage", sync);
+    return () => { recentListeners.delete(sync); window.removeEventListener("storage", sync); };
+  }, []);
+  const update = change => {
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(change(readRecent()))); } catch { /* private window */ }
+    for (const listener of recentListeners) listener();
+  };
+  return [prefs, update];
+}
+
+const time = value => { const parsed = Date.parse(value); return Number.isNaN(parsed) ? 0 : parsed; };
+
+// The rows the list shows: not cleared, not removed, newest first, four.
+export function recentRows(sessions, prefs) {
+  const cleared = time(prefs.clearedThrough);
+  return sessions.filter(session => session.updated_at && time(session.updated_at) > cleared
+    && !(prefs.hidden[session.id] && time(session.updated_at) <= time(prefs.hidden[session.id])))
+    .sort((a, b) => time(b.updated_at) - time(a.updated_at)).slice(0, 4);
+}
+
+// How far the home block rises for the list below it: about a third of the
+// list's height, so the whole sits a little above the middle; nothing with no
+// rows (user 12-08: 100px was too much, and empty below after 清空).
+export function recentLift(rows) {
+  return rows > 0 ? Math.round((54 + 38 * rows) * 0.35) : 0;
+}
+
+// Up to four sessions, newest first; a click resumes one. The row carries
+// nothing else: a right click (or the menu key) opens its menu under it,
+// with the sidebar's own session actions and 从最近会话移除 (user 12-08).
+// 清空 empties the list. With nothing left the section is not shown.
+export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRename, onPin, onArchive }) {
+  const tr = useTranslation();
+  const [prefs, update] = useRecentSessionPrefs();
+  const [menu, setMenu] = useState(null);
+  const recent = prefs.show ? recentRows(sessions, prefs) : [];
+  // When the last rows go (清空, or the last one removed) they fade out
+  // while the block above glides back down, instead of vanishing (12-08).
+  // The rows last shown are kept for that, in the same render, so the list
+  // never blinks out for a frame first.
+  const [last, setLast] = useState([]);
+  if (recent.length && (recent.length !== last.length || recent.some((row, index) => row.id !== last[index].id))) setLast(recent);
+  const fading = !recent.length && last.length > 0 && prefs.show;
+  useEffect(() => {
+    if (!fading) return undefined;
+    const timer = setTimeout(() => setLast([]), 260);
+    return () => clearTimeout(timer);
+  }, [fading]);
+  const rows = recent.length ? recent : fading ? last : [];
+  if (!rows.length) return null;
+  const remove = session => update(current => {
+    // Keep notes only for sessions that still exist.
+    const hidden = Object.fromEntries(Object.entries(current.hidden).filter(([id]) => sessions.some(item => item.id === id)));
+    return { ...current, hidden: { ...hidden, [session.id]: session.updated_at } };
+  });
+  const clear = () => update(current => ({
+    ...current, hidden: {},
+    clearedThrough: sessions.reduce((latest, item) => time(item.updated_at) > time(latest) ? item.updated_at : latest, current.clearedThrough),
+  }));
+  return <section className={`home-recent${recent.length ? "" : " leaving"}`} aria-label={tr("最近会话")} inert={!recent.length || undefined}>
+    <div className="home-recent-head">
+      <h2>{tr("最近会话")}</h2>
+      <button type="button" className="home-recent-clear" onClick={clear}>{tr("清空")}</button>
+    </div>
+    <ul>
+      {rows.map((session, index) => <li key={session.id} style={{ "--row": index }}>
+        <button type="button" className="home-recent-open" disabled={Boolean(opening)} onClick={() => onOpen(session)}
+          onContextMenu={event => { event.preventDefault(); setMenu({ session, anchor: event.currentTarget }); }}>
+          <TerminalSquare size={15} aria-hidden="true" />
+          <span className="home-recent-title">{session.title || tr("新会话")}</span>
+          <span className="home-recent-project">{projectLabel(session.workspace)}</span>
+          <time dateTime={session.updated_at}>{ago(session.updated_at, tr)}</time>
+        </button>
+      </li>)}
+    </ul>
+    {menu && <PopupMenu anchor={menu.anchor} label={menu.session.title || tr("新会话")} className="home-recent-menu" align="start" onClose={() => setMenu(null)}>
+      {[
+        [TerminalSquare, "继续会话", () => onOpen(menu.session), Boolean(opening)],
+        [Pencil, "重命名", () => onRename(menu.session)],
+        [Pin, menu.session.pinned ? "取消置顶" : "置顶", () => onPin(menu.session)],
+        [Archive, "归档会话", () => onArchive(menu.session, menu.anchor)],
+      ].map(([Icon, label, act, disabled]) => <button key={label} type="button" role="menuitem" className="popup-menu-item" disabled={disabled}
+        onClick={() => { setMenu(null); act(); }}><Icon size={14} /><span>{tr(label)}</span></button>)}
+      <div className="status-menu-sep" />
+      <button type="button" role="menuitem" className="popup-menu-item" onClick={() => { setMenu(null); remove(menu.session); }}>
+        <EyeOff size={14} /><span>{tr("从最近会话移除")}</span>
+      </button>
+      <button type="button" role="menuitem" className="popup-menu-item" onClick={() => { setMenu(null); clear(); }}>
+        <ListX size={14} /><span>{tr("清空最近会话")}</span>
+      </button>
+    </PopupMenu>}
+  </section>;
+}

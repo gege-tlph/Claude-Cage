@@ -8,6 +8,9 @@ import { useLayoutEffect } from "react";
 // align "start": left edge on the button's left edge instead, for a button at
 // the start of the workbench (the status bar's network item), so the popup
 // stays on the workbench side of the sidebar, expanded or collapsed (12-08).
+// align "center": centred on the button, but never left of the button's
+// container (the status bar), so it still stays off the sidebar (the network
+// item, user 12-08).
 export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -16,8 +19,10 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
       if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
       const { width, height } = element.getBoundingClientRect();
-      const wanted = align === "start" ? box.left : box.right - width;
-      const left = Math.max(8, Math.min(wanted, window.innerWidth - width - 8));
+      const centred = align === "center";
+      const wanted = align === "start" ? box.left : centred ? box.left + (box.width - width) / 2 : box.right - width;
+      const floor = centred ? Math.max(8, anchor.parentElement?.getBoundingClientRect().left ?? 8) : 8;
+      const left = Math.max(floor, Math.min(wanted, window.innerWidth - width - 8));
       const below = box.bottom + 6;
       const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;
