@@ -467,20 +467,31 @@ func ShrinkColdDiskImage(ctx context.Context, instanceDir string, targetDiskGiB 
 
 	switch info.Format {
 	case "raw":
+		// Clone the untouched image first. VerifyAndRelocateGPT rewrites the
+		// primary and backup GPT in place; if the backup failed afterwards,
+		// rollback would restore a table already pinned to the smaller size.
+		if err := cloneDiskBackup(ctx, info.Path, diskBackup); err != nil {
+			return fmt.Errorf("创建磁盘安全备份失败：%w", err)
+		}
 		f, err := os.OpenFile(info.Path, os.O_RDWR, 0)
 		if err != nil {
+			_ = os.Remove(diskBackup)
 			return err
 		}
 		gptErr := VerifyAndRelocateGPT(f, targetBytes)
 		closeErr := f.Close()
-		if gptErr != nil {
-			return fmt.Errorf("校验磁盘分区表失败，已保留原磁盘未作改动：%w", gptErr)
-		}
-		if closeErr != nil {
+		if gptErr != nil || closeErr != nil {
+			// GPT writes can fail halfway through. Restore from the clone
+			// instead of deleting it, so a partially rewritten table is not
+			// left without a recovery copy.
+			if rollbackErr := RollbackDiskShrink(instanceDir); rollbackErr != nil {
+				// The clone stays beside the disk for a manual restore.
+				return fmt.Errorf("校验磁盘分区表失败，原磁盘没能从备份恢复（备份在 %s）：%w", diskBackup, errors.Join(gptErr, closeErr, rollbackErr))
+			}
+			if gptErr != nil {
+				return fmt.Errorf("校验磁盘分区表失败，已从备份恢复原磁盘：%w", gptErr)
+			}
 			return closeErr
-		}
-		if err := cloneDiskBackup(ctx, info.Path, diskBackup); err != nil {
-			return fmt.Errorf("创建磁盘安全备份失败：%w", err)
 		}
 		if err := os.WriteFile(yamlBackup, limaYAMLBytes, 0600); err != nil {
 			_ = os.Remove(diskBackup)

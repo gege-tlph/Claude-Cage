@@ -3479,6 +3479,8 @@
   "目标分区空间过小": "The target partition is too small",
   "当前环境已用 {0} GiB，至少需要 {1} GiB 硬盘上限以保留安全余量。请先清理环境内文件，或设置不低于 {2} GiB 的容量。": "The environment uses {0} GiB and needs a disk limit of at least {1} GiB to keep a safety margin. Clean up files in the environment first, or set a size of at least {2} GiB.",
   "校验磁盘分区表失败，已保留原磁盘未作改动：{0}": "Disk partition table check failed; the original disk is kept unchanged: {0}",
+  "校验磁盘分区表失败，已从备份恢复原磁盘：{0}": "Disk partition table check failed; the original disk was restored from the backup: {0}",
+  "校验磁盘分区表失败，原磁盘没能从备份恢复（备份在 {0}）：{1}": "Disk partition table check failed; the original disk couldn't be restored from the backup (backup at {0}): {1}",
   "创建磁盘安全备份失败：{0}": "Couldn't create the disk safety backup: {0}",
   "找不到 qemu-img，无法紧缩虚拟磁盘：{0}": "qemu-img not found, so the virtual disk can't be compacted: {0}",
   "紧缩虚拟磁盘失败：{0} ({1})": "Couldn't compact the virtual disk: {0} ({1})",
