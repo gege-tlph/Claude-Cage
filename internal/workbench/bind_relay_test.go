@@ -73,12 +73,17 @@ func TestBindRelayStartsOnlyOnTheProbesFinding(t *testing.T) {
 	old := s.preferences
 	next := old
 	next.BindRelayOff = true
-	s.bindRelaySwitched(old, next)
-	awaitJobIdle(t, &s.jobs)
+	// The settings job applies the node again itself (O-1): no job here.
+	if !s.bindRelaySwitched(old, next) {
+		t.Fatal("switching off in relay mode did not ask for the node to be applied again")
+	}
 	if _, ok := managedproxy.LoadBindRelayVerdict(s.profile); ok {
 		t.Fatal("switching off kept the verdict")
 	}
-	if reapplies != 2 {
-		t.Fatalf("switching off did not apply the core again: %d", reapplies)
+	if reapplies != 1 {
+		t.Fatalf("switching off submitted its own apply: %d", reapplies)
+	}
+	if s.bindRelaySwitched(old, next) {
+		t.Fatal("no verdict left, yet asked to apply again")
 	}
 }

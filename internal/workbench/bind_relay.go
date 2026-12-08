@@ -95,23 +95,23 @@ func (s *Server) bindRelayActive() bool {
 	return bindRelayInUse(filepath.Join(managedproxy.Dir(s.profile), "config.yaml"))
 }
 
-// bindRelaySwitched follows the switch: turning it off forgets the verdict,
-// and a core in relay mode is applied again without it.
-func (s *Server) bindRelaySwitched(old, next Preferences) {
+// bindRelaySwitched follows the switch: turning it off forgets the verdict.
+// It reports whether the core runs in relay mode and so must be applied
+// again without it. The settings job that saved the switch applies it: a
+// job submitted from inside that job would only be refused as busy (O-1).
+func (s *Server) bindRelaySwitched(old, next Preferences) bool {
 	if old.BindRelayOff == next.BindRelayOff || !next.BindRelayOff {
-		return
+		return false
 	}
 	if _, ok := managedproxy.LoadBindRelayVerdict(s.profile); !ok {
-		return
+		return false
 	}
 	active := s.bindRelayActive()
 	if err := managedproxy.ClearBindRelayVerdict(s.profile); err != nil {
 		diagnostics.Log("warn", "proxy", "网卡绑定兼容模式未能清除判定结果")
-		return
+		return false
 	}
-	if active {
-		_, _ = s.submitJob("proxy-network", func() error { return reapplyForBindRelay(s) })
-	}
+	return active
 }
 
 // restartProxyCoreForBindRelay applies the applied node again, the core

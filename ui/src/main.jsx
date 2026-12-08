@@ -101,7 +101,7 @@ import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
-import { TOOL_CANCELED, desktopFlow, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
+import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, useSpeedSampler } from "./network-speed";
@@ -1199,6 +1199,7 @@ function App() {
       }
     }
     if (name === "split-retry") return enableClientHelloSplit(api, () => startEnvironment(startOptions()));
+    if (name === "interface-auto") return autoInterface(api, () => startEnvironment(startOptions()));
     if (name === "ferry-restore") return restoreFerry(api, () => startEnvironment(startOptions()));
     if (name === "tls12-retry") return enableInstallTLS12(api, () => startEnvironment(startOptions()));
     if (name === "open-desktop") return desktopFlow(api, "start");

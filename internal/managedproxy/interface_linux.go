@@ -101,3 +101,51 @@ func selectLinuxPhysicalInterface(routes string, usable map[string]bool) (string
 	}
 	return "", usererror.Because("原因是找不到带 IPv4 默认路由的网卡", "连接网络后重试", nil)
 }
+
+// listLinuxInterfaces is the card list of the network settings (D31): the
+// links isPhysicalLink accepts, connected or not.
+func listLinuxInterfaces(ctx context.Context) ([]PhysicalNIC, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	routes, _ := os.ReadFile("/proc/net/route")
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	routed := linuxDefaultRouted(string(routes))
+	var cards []PhysicalNIC
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback != 0 || !isPhysicalLink("/sys/class/net", iface.Name) {
+			continue
+		}
+		addresses, _ := iface.Addrs()
+		cards = append(cards, PhysicalNIC{
+			Name:         iface.Name,
+			IPv4:         firstIPv4(addresses),
+			DefaultRoute: routed[iface.Name],
+			// FlagUp is only the administrative state: a card with its cable
+			// out and a static address is up but not running (O-2).
+			Up: iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagRunning != 0,
+		})
+	}
+	return cards, nil
+}
+
+// linuxDefaultRouted: the links with an active IPv4 default route, read
+// as selectLinuxPhysicalInterface reads them.
+func linuxDefaultRouted(routes string) map[string]bool {
+	routed := map[string]bool{}
+	for _, line := range strings.Split(routes, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 8 || fields[1] != "00000000" || fields[7] != "00000000" {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[3], 16, 32)
+		if err != nil || flags&1 == 0 || flags&0x200 != 0 {
+			continue
+		}
+		routed[fields[0]] = true
+	}
+	return routed
+}

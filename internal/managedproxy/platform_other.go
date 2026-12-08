@@ -15,3 +15,6 @@ func stopWindowsCore(string) error { return errors.New("Windows core is unavaila
 func windowsPhysicalInterface(context.Context) (string, error) {
 	return "", errors.New("Windows interface is unavailable on this platform")
 }
+func listWindowsInterfaces(context.Context) ([]PhysicalNIC, error) {
+	return nil, errors.New("Windows interface is unavailable on this platform")
+}

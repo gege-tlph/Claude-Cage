@@ -144,6 +144,19 @@ export async function enableClientHelloSplit(api, start) {
   if (start) return start();
 }
 
+// autoInterface sets 出口网卡 back to 自动 (D31) and carries on as
+// enableClientHelloSplit does: a running environment checks its network again,
+// a stopped one starts (start) when given.
+export async function autoInterface(api, start) {
+  const settings = await api("/settings");
+  const payload = { ...settings, outbound_interface: "" };
+  delete payload.browser_home_url;
+  const job = await api("/settings", payload);
+  ended(await waitForJob(api, job.id));
+  if ((await api("/status")).vm_running) return recheckNetwork(api);
+  if (start) return start();
+}
+
 // enableInstallTLS12 saves the install TLS 1.2 mode, then continues the
 // install (carryOn), which ends where the install ends.
 export async function enableInstallTLS12(api, carryOn) {

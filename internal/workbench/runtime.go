@@ -895,7 +895,8 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	token, ready := s.credentials.Token, s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
-	s.bindRelaySwitched(oldPrefs, v.Preferences)
+	relaySwitched := s.bindRelaySwitched(oldPrefs, v.Preferences)
+	outboundSwitched := s.outboundInterfaceSwitched(oldPrefs, v.Preferences)
 	if !changed && ready && browserHomeURL(oldPrefs) != browserHomeURL(v.Preferences) {
 		ctx, cancel := s.controlContext()
 		defer cancel()
@@ -918,6 +919,14 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			if err = s.activateProxy(p, v.Config); err != nil {
 				return fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", err)
 			}
+		}
+	}
+	if (outboundSwitched || relaySwitched) && !(changed && wasReady) {
+		// A restart above already applied the node. Both changed at once:
+		// one apply covers both.
+		s.setMessage("正在应用内置代理节点…")
+		if err = reapplyAfterSettings(s); err != nil {
+			return err
 		}
 	}
 	if pendingStaticDraftErr != nil {
