@@ -74,8 +74,13 @@ func TestSafetyReportRequiresCompleteCurrentEvidence(t *testing.T) {
 			r := valid
 			r.Checks = append([]SafetyCheck(nil), valid.Checks...)
 			change(&r)
-			if r.Authorizes(valid.RunID, valid.Configuration, time.Now()) == nil {
+			err := r.Authorizes(valid.RunID, valid.Configuration, time.Now())
+			if err == nil {
 				t.Fatal("invalid evidence authorized networking")
+			}
+			// Only an aged-out report is rechecked by itself (#1611).
+			if errors.Is(err, ErrReportExpired) != (name == "expired") {
+				t.Fatalf("expired = %v for %s: %v", errors.Is(err, ErrReportExpired), name, err)
 			}
 		})
 	}
