@@ -26,11 +26,17 @@ internal sealed class MainWindow : Form
     // Reloading the interface recreates WebView2 while a bridge request may
     // still be awaiting: then IsDisposed is false and CoreWebView2 is null,
     // and posting the answer would crash Cage.exe (#1607). The answer has no
-    // page left to go to and is dropped.
+    // page left to go to and is dropped. The browser process can also end
+    // between that check and the post (InvalidOperationException, which
+    // includes ObjectDisposedException, or COMException): the answer is
+    // dropped too, because the catch in Receive posts through here and a
+    // throw out of that async void handler ends the process (PR #1631).
     private void PostBridgeReply(object reply)
     {
         if (IsDisposed || web.IsDisposed || web.CoreWebView2 is not { } core) return;
-        core.PostWebMessageAsJson(JsonSerializer.Serialize(reply));
+        try { core.PostWebMessageAsJson(JsonSerializer.Serialize(reply)); }
+        catch (InvalidOperationException) { }
+        catch (System.Runtime.InteropServices.COMException) { }
     }
     private readonly NativeInput nativeInput;
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(720, 0), Text = InterfaceLanguage.Text("正在启动工作台…"), Margin = new Padding(12) };
@@ -1069,7 +1075,12 @@ internal sealed class MainWindow : Form
         catch (Exception error)
         {
             _ = Backend.Report(error.ToString());
-            if (id.Length != 0) PostBridgeReply(new { id, error = error.Message });
+            // Nothing may leave this catch: Receive is async void.
+            if (id.Length != 0)
+            {
+                try { PostBridgeReply(new { id, error = error.Message }); }
+                catch (Exception nested) { _ = Backend.Report(nested.ToString()); }
+            }
         }
         finally { if (counted) nativeRequests--; }
     }

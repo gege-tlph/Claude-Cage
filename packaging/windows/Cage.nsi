@@ -73,6 +73,7 @@ Page custom ShortcutOptionsPage ShortcutOptionsLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !include "CageInstallerOptions.nsh"
 Var StageDir
+Var StageError
 Var BackupDir
 Var ExistingInstall
 Var DesktopShortcutControl
@@ -718,7 +719,10 @@ Section "Cage" Main
   CreateDirectory "$0\"
   !insertmacro CreateCageStage "$0\" $StageDir
   ${If} $StageDir == ""
-    StrCpy $HelperExit "cannot_create_staging_directory"
+    ; The Win32 step and error code tell a blocked installer from a folder
+    ; that is read-only (issue #1646): "gettempfilename:5".
+    StrCpy $HelperExit "cannot_create_staging_directory/$StageError"
+    DetailPrint "creating_staging_directory: $StageError"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}
@@ -758,6 +762,8 @@ Section "Cage" Main
   ${If} ${Errors}
     RMDir "$StageDir"
     StrCpy $HelperExit "cannot_enter_staging_directory"
+    ; The staging folder exists; only entering it failed.
+    StrCpy $StageError "setoutpath"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}
