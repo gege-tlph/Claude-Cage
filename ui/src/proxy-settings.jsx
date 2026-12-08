@@ -46,6 +46,7 @@ import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
 import { choose, toChain, toSingle } from "./proxy-route.mjs";
+import { reducedMotion } from "./status-phase.mjs";
 
 const bytes = (v) => {
   const n = Math.max(0, Number(v) || 0);
@@ -122,8 +123,25 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
   const [routeDraft, setRouteDraft] = useState(null);
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
   const [activeHop, setActiveHop] = useState(-1);
-  const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); };
+  // pickCue counts the times a slot became the one being chosen: each time,
+  // the 节点 heading below says what to pick and flashes once (user 12-08).
+  const [pickCue, setPickCue] = useState(0);
+  const nodeHeading = useRef(null);
+  const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); if (active >= 0) setPickCue((n) => n + 1); };
   const tabChosen = useRef(false);
+  useEffect(() => {
+    const heading = nodeHeading.current;
+    if (!pickCue || !heading) return;
+    const reduce = reducedMotion();
+    const box = heading.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) heading.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    if (reduce || typeof heading.animate !== "function") return;
+    heading.animate([
+      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))" },
+      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))", offset: 0.3 },
+      { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1.5px transparent" },
+    ], { duration: 1200, easing: "ease-out" });
+  }, [pickCue]);
   const [relayPort, setRelayPort] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
@@ -606,6 +624,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
     return { icon: "idle" };
   };
   const exitSlot = route.length === 1 || activeHop === route.length - 1 || (activeHop < 0 && !route.at(-1));
+  const pickLabel = activeHop >= 0 && route.length ? (activeHop === route.length - 1 ? "选择出口" : "选择前置") : "";
   const renderNodeRow = (n) => {
     const state = nodeState(n);
     const inPool = poolHop ? poolHop.relay.node_ids.includes(n.id) : false;
@@ -833,7 +852,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                     type="button"
                     aria-pressed={route.length === 1}
                     disabled={busy}
-                    onClick={() => editRoute(toSingle(route.filter((hop) => !isGroup(hop))))}
+                    onClick={() => editRoute({ ...toSingle(route.filter((hop) => !isGroup(hop))), active: 0 })}
                   >
                     {tr("单节点")}
                   </button>
@@ -859,6 +878,21 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   </button>
                 )}
               </div>
+              {route.length === 1 && (
+                <div className="proxy-route-editor">
+                  <ol className="proxy-route-hops" aria-label={tr("单节点")}>
+                    <li className={`proxy-route-hop is-exit${activeHop === 0 ? " is-active" : ""}`}>
+                      <button type="button" className="proxy-hop-pick" disabled={busy} aria-pressed={activeHop === 0}
+                        onClick={() => editRoute({ route, active: 0 })}>
+                        <span className="proxy-hop-role">{tr("出口")}</span>
+                        <span className={`proxy-hop-name${route[0] ? "" : " empty"}`}>
+                          {route[0] ? routeName(route[0]) : activeHop === 0 ? tr("在下面选择节点") : tr("待选择")}
+                        </span>
+                      </button>
+                    </li>
+                  </ol>
+                </div>
+              )}
               {route.length > 1 && (
                 <ProxyRouteEditor
                   route={route}
@@ -909,8 +943,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
             </section>
           )}
           {allNodes.length > 0 && (
-            <div className="proxy-node-heading">
-              <h4>{tr("节点")}</h4>
+            <div ref={nodeHeading} className={`proxy-node-heading${pickLabel ? " is-picking" : ""}`}>
+              <h4 aria-live="polite">{pickLabel ? tr(pickLabel) : tr("节点")}</h4>
               <button
                 type="button"
                 disabled={busy}
