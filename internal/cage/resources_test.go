@@ -158,6 +158,16 @@ func TestResourcesRejectIncompleteOrImpossibleObservation(t *testing.T) {
 	if err != nil || s.Available != 2000000<<10 || s.OOMKills != 3 || s.Stall != .5 {
 		t.Fatal(s, err)
 	}
+	// Five-minute memory stall and I/O stall, for the log; a value that cannot
+	// be a percentage is dropped (#1605).
+	psi, err := parseResources([]byte(strings.Replace(valid, "avg60=0.0 total=2", "avg60=0.0 avg300=0.25 total=2", 1) + "full avg10=9.00 avg60=9.00 avg300=9.00 total=1\nio_psi some avg10=4.00 avg60=2.00 avg300=1.50 total=9\n"))
+	if err != nil || psi.Stall != .5 || psi.MemoryStall300 != .25 || psi.IOStall != 4 || psi.IOStall300 != 1.5 {
+		t.Fatal("pressure averages", psi, err)
+	}
+	bad, err := parseResources([]byte(valid + "io_psi some avg10=NaN avg300=250 total=9\n"))
+	if err != nil || bad.IOStall != 0 || bad.IOStall300 != 0 {
+		t.Fatal("impossible I/O stall kept", bad, err)
+	}
 	balloon, err := parseResources([]byte(valid + "balloon_inflate 131072\nballoon_deflate 65536\npage_size 4096\n"))
 	if err != nil || balloon.Balloon != 256<<20 {
 		t.Fatal("balloon acknowledgement lost", balloon, err)
@@ -384,7 +394,8 @@ func standInGuest(t *testing.T, script string, programs map[string]string) (dir,
 	}
 	write("proc/meminfo", "MemTotal: 8000000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3500000 kB\nAnonPages: 2000000 kB\n", 0o600)
 	write("proc/vmstat", "oom_kill 2\nballoon_inflate 0\nballoon_deflate 0\n", 0o600)
-	write("proc/pressure/memory", "some avg10=1.25 avg60=0.50 avg300=0.10 total=1000\n", 0o600)
+	write("proc/pressure/memory", "some avg10=1.25 avg60=0.50 avg300=0.10 total=1000\nfull avg10=0.50 avg60=0.20 avg300=0.05 total=400\n", 0o600)
+	write("proc/pressure/io", "some avg10=3.50 avg60=2.00 avg300=1.25 total=5000\nfull avg10=2.00 avg60=1.00 avg300=0.75 total=3000\n", 0o600)
 	write("proc/stat", "cpu  100 5 50 800 20 0 3 0 0 0\n", 0o600)
 	write("proc/sys/kernel/random/boot_id", "12345678-1234-1234-1234-123456789012\n", 0o600)
 	for pid, process := range map[string]struct {
@@ -458,7 +469,7 @@ func TestSlowResourceScanDelaysNoAnswer(t *testing.T) {
 			t.Fatalf("run %d: %v", run, err)
 		}
 		s, err := parseResources([]byte(data))
-		if err != nil || s.Available != 3000000<<10 || s.OOMKills != 2 || s.Stall != 1.25 || s.cpuTotal == 0 {
+		if err != nil || s.Available != 3000000<<10 || s.OOMKills != 2 || s.Stall != 1.25 || s.MemoryStall300 != .1 || s.IOStall != 3.5 || s.IOStall300 != 1.25 || s.cpuTotal == 0 {
 			t.Fatalf("run %d: %v %+v\n%s", run, err, s, data)
 		}
 		if strings.Contains(data, "private") || strings.Contains(data, "/etc") {

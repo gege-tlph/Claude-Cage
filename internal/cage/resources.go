@@ -68,6 +68,7 @@ printf 'page_size %s\n' "$page_size"
 if [ -r /proc/pressure/memory ]; then
   while IFS= read -r line; do printf '%s\n' "$line"; done < /proc/pressure/memory
 fi
+if [ -r /proc/pressure/io ] && IFS= read -r line < /proc/pressure/io; then printf 'io_psi %s\n' "$line"; fi
 while read -r zram rest; do
   case "$zram" in /dev/zram*) ;; *) continue ;; esac
   zram=/sys/block/${zram#/dev/}/mm_stat
@@ -112,6 +113,9 @@ type ResourceSample struct {
 	OOMKills          uint64  `json:"oom_kills"`
 	Balloon           uint64  `json:"balloon_bytes"`
 	Stall             float64 `json:"memory_stall_percent"`
+	MemoryStall300    float64 `json:"memory_stall_300_percent,omitempty"`
+	IOStall           float64 `json:"io_stall_percent,omitempty"`
+	IOStall300        float64 `json:"io_stall_300_percent,omitempty"`
 	ZramOriginal      uint64  `json:"zram_original_bytes,omitempty"`
 	ZramUsed          uint64  `json:"zram_used_bytes,omitempty"`
 	DiskTotal         uint64  `json:"disk_total_bytes,omitempty"`
@@ -231,6 +235,24 @@ func (l *memoryUseLog) line(now time.Time, s ResourceSample) string {
 	return b.String()
 }
 
+// psiAverage reads one average, such as avg300=0.50, from a pressure line. A
+// missing or impossible value is 0. MemoryStall300, IOStall and IOStall300
+// (/proc/pressure/io "some") are for the log only (#1605).
+func psiAverage(fields []string, name string) (float64, bool) {
+	prefix := name + "="
+	for _, value := range fields {
+		if !strings.HasPrefix(value, prefix) {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimPrefix(value, prefix), 64)
+		if err != nil || math.IsNaN(v) || v < 0 || v > 100 {
+			return 0, false
+		}
+		return v, true
+	}
+	return 0, false
+}
+
 func parseResources(data []byte) (ResourceSample, error) {
 	var s ResourceSample
 	var inflated, deflated, pageSize uint64
@@ -289,6 +311,12 @@ func parseResources(data []byte) (ResourceSample, error) {
 				if strings.HasPrefix(value, "avg10=") {
 					s.Stall, _ = strconv.ParseFloat(strings.TrimPrefix(value, "avg10="), 64)
 				}
+			}
+			s.MemoryStall300, _ = psiAverage(f[1:], "avg300")
+		case "io_psi":
+			if len(f) > 1 && f[1] == "some" {
+				s.IOStall, _ = psiAverage(f[2:], "avg10")
+				s.IOStall300, _ = psiAverage(f[2:], "avg300")
 			}
 		case "zram":
 			// mm_stat: orig_data_size compr_data_size mem_used_total, in bytes.

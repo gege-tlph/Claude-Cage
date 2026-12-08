@@ -1520,6 +1520,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 			return
 		}
 		if e != nil {
+			// With the controller's own stage and code (browser_client), this
+			// says what memory looked like when the sample failed (#1605).
+			_ = diagnostics.New(s.profile).Record("warn", "safety-probe", "stage=browser_settings result=observation_failed cause="+browserSampleCause(e)+memoryPressureDetail(s.instanceDir()))
 			issue = "浏览器时区或语言的运行状态无法确认，请重新检测"
 			if probe, ok := errors.AsType[browserProbeError](e); ok {
 				// The same form as the system settings' (monitorGuestSettings).
@@ -1640,6 +1643,19 @@ func (s *Server) deferTransientBrowserSample(ctx context.Context, client *cage.G
 	s.safety.monitorError = transientBrowserSampleMessage
 	s.mu.Unlock()
 	return true
+}
+
+// memoryPressureDetail is the latest resource sample in fixed fields, for
+// the log only (open upstream PR #1641).
+func memoryPressureDetail(dir string) string {
+	status, err := cage.ReadResourceStatus(dir)
+	if err != nil || status.Guest == nil || status.ObservedAt.IsZero() {
+		return fmt.Sprintf(" resource_sample=unavailable host_pressure=%t", err == nil && status.HostPressure)
+	}
+	guest := status.Guest
+	return fmt.Sprintf(" resource_sample_age_ms=%d guest_pressure=%t host_pressure=%t guest_available_mib=%d guest_total_mib=%d swap_free_mib=%d swap_total_mib=%d memory_stall_avg10=%.2f memory_stall_avg300=%.2f io_stall_avg10=%.2f io_stall_avg300=%.2f",
+		max(time.Since(status.ObservedAt), 0).Milliseconds(), status.Pressure, status.HostPressure,
+		guest.Available>>20, guest.Total>>20, guest.SwapFree>>20, guest.SwapTotal>>20, guest.Stall, guest.MemoryStall300, guest.IOStall, guest.IOStall300)
 }
 
 // browserSampleCause is a fixed word for the log, never the error's text.
