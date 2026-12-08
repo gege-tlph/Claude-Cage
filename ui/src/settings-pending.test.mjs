@@ -63,3 +63,12 @@ test("pendingSummary names changes held elsewhere on the page", () => {
   assert.equal(pendingSummary({ ...current, timezone: "Europe/Paris" }, current, { summary: "出口 日本 01" }, undefined, ["内存上限", "CPU 上限"]),
     "出口 日本 01 · 内存上限 · CPU 上限 · 等 1 项");
 });
+
+test("an empty string the backend leaves out is not a change", () => {
+  // 出口网卡 back to 自动: the draft keeps "", the saved settings omit the key.
+  assert.equal(settingChanged("outbound_interface", { outbound_interface: "" }, {}), false);
+  assert.equal(settingsChanged({ dns_url: "x", outbound_interface: "" }, { dns_url: "x" }), false);
+  assert.equal(settingChanged("outbound_interface", { outbound_interface: "" }, { outbound_interface: "eth0" }), true);
+  assert.equal(settingChanged("outbound_interface", { outbound_interface: "eth0" }, {}), true);
+  assert.equal(pendingSummary({ outbound_interface: "" }, {}, null), "");
+});

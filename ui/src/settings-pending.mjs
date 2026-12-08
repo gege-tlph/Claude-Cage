@@ -24,7 +24,9 @@ function comparable(key, value) {
   if (LISTS.has(key) && (value == null || Array.isArray(value))) {
     return (value || []).map((item) => String(item ?? "").trim()).filter(Boolean);
   }
-  return value ?? null;
+  // The backend leaves an empty string out (omitempty): 出口网卡 back to
+  // 自动 saved "" and read back as missing, and stayed 待应用 (12-09).
+  return value === "" ? null : value ?? null;
 }
 
 // settingChanged tells whether one setting in the draft differs from the saved one.

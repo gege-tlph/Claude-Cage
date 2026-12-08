@@ -58,3 +58,9 @@ test("running with a tool missing: it can be updated", () => {
   const [row] = toolRowsFrom({ mise: { current: "", required: "2025.11.8" } }, true);
   assert.equal(row.outdated, true);
 });
+
+test("a stopped proxy core is not an update", () => {
+  const rows = toolRowsFrom({ proxy: { current: "", required: "v1.19.34" } }, true);
+  assert.equal(rows[0].outdated, false);
+  assert.equal(rows[0].comparable, false);
+});

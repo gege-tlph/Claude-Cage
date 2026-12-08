@@ -40,7 +40,10 @@ export function toolRowsFrom(tools, running) {
       const raw = String(tools[key].current || "");
       const required = String(tools[key].required || "").trim();
       const current = versionOf(raw) || raw;
-      const canCompare = comparable(required);
+      // The proxy row reads the running core: with none running (network
+      // paused, no node) there is nothing to compare, and 更新环境工具
+      // would not change it (12-09).
+      const canCompare = comparable(required) && !(key === "proxy" && !raw);
       const wanted = required.replace(/^v/, "");
       return {
         key, name, raw, current, required: canCompare ? wanted : sources[required] || required,

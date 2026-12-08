@@ -83,6 +83,14 @@ for (const theme of ["light", "dark"]) {
     assert.equal((await button.innerText()).trim(), "Ethernet");
     assert.equal(state.settings.outbound_interface ?? "", "", "not saved before 保存");
     await page.locator(".settings-submit").filter({ hasText: "出口网卡" }).waitFor();
+    // Back to 自动: the draft holds "", the saved settings leave the key out
+    // (omitempty). Nothing is pending (12-09).
+    await button.click();
+    await menu.waitFor();
+    await menu.getByRole("menuitemradio").nth(0).click();
+    await menu.waitFor({ state: "detached" });
+    assert.equal((await button.innerText()).trim(), "自动");
+    await page.locator(".settings-submit").filter({ hasText: "出口网卡" }).waitFor({ state: "detached" });
     assert.deepEqual(f.errors, []);
     pass.push(`choose (${theme})`);
   } finally { await f.browser.close(); }
