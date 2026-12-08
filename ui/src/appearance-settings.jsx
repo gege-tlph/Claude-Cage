@@ -1,8 +1,7 @@
 import { InlineSelect } from "./inline-select";
-import React, { useEffect, useRef, useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   Check,
-  ChevronDown,
   Download,
   LoaderCircle,
   Monitor,
@@ -38,6 +37,7 @@ import {
   uiFontSuggestionsForPlatform,
 } from "./appearance-state.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { Modal } from "./modal";
 
 const codeFontSuggestions = ["SF Mono", "Menlo", "Monaco", "JetBrains Mono"];
 const windowsCodeFontSuggestions = ["Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono"];
@@ -188,9 +188,9 @@ function ColorField({ theme, name, value, onChange, onReset, compact = false }) 
     </div>
   );
 }
-function ThemeCard({ variant, value, active, onChange, codeFonts }) {
+function ThemeCard({ variant, value, active, onChange, codeFonts, onSaveAs }) {
   const tr = useTranslation();
-  const [advanced, setAdvanced] = useState(false);
+  const [editing, setEditing] = useState(false);
   const label = variant === "light" ? tr("浅色主题") : tr("深色主题");
   const options = presets[variant];
   const patch = (delta) => onChange({ ...value, preset: "custom", ...delta });
@@ -283,131 +283,238 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
         ))}
       </div>
       <button
+        type="button"
         className="theme-customize"
-        onClick={() => setAdvanced(!advanced)}
-        aria-expanded={advanced}
+        aria-haspopup="dialog"
+        onClick={() => setEditing(true)}
       >
-        {tr("自定义")}
-        <ChevronDown size={14} className={advanced ? "rotated" : ""} />
+        {tr("自定义…")}
       </button>
-      {advanced && (
-        <div className="theme-options">
-          {colorGroups.map((group) => (
-            <details className="theme-color-group" key={group.label}>
-              <summary>{tr(group.label)}</summary>
-              {group.entries.map(([key, name]) => (
-                <ColorField
-                  key={key}
-                  theme={label}
-                  name={tr(name)}
-                  value={vars[colorTokens[key]]}
-                  onChange={(color) => setColor("colors", key, color)}
-                  onReset={
-                    value.colors?.[key]
-                      ? () => setColor("colors", key)
-                      : undefined
-                  }
-                />
-              ))}
-            </details>
-          ))}
-          {terminalColorGroups.map((group) => (
-            <details className="theme-color-group" key={group.label}>
-              <summary>{tr(group.label)}</summary>
-              {group.entries.map(([key, name]) => (
-                <ColorField
-                  key={key}
-                  theme={label}
-                  name={tr("终端{0}", tr(name))}
-                  value={terminal[key]}
-                  onChange={(color) => setColor("terminal", key, color)}
-                  onReset={
-                    value.terminal?.[key]
-                      ? () => setColor("terminal", key)
-                      : undefined
-                  }
-                />
-              ))}
-            </details>
-          ))}
-          <div
-            className="theme-terminal-preview"
-            style={{
-              background: terminal.background,
-              color: terminal.foreground,
-            }}
-            aria-label={tr("{0}终端预览", label)}
-          >
-            <span style={{ color: terminal.green }}>~/cage</span> ${" "}
-            <span style={{ color: terminal.blue }}>echo</span> hello
-            <i style={{ background: terminal.cursor }} />
-          </div>
-          <button
-            className="theme-reset-colors"
-            disabled={
-              !Object.keys(value.colors || {}).length &&
-              !Object.keys(value.terminal || {}).length
-            }
-            onClick={() => patch({ colors: {}, terminal: {} })}
-          >
-            <RotateCcw size={13} />
-            {tr("恢复全部自动颜色")}
-          </button>
-          <label>
-            {tr("对比度") + " "}<output>{value.contrast}</output>
-            <input
-              aria-label={tr("{0}对比度", label)}
-              type="range"
-              min="0"
-              max="100"
-              value={value.contrast}
-              onChange={(e) => patch({ contrast: Number(e.target.value) })}
-            />
-          </label>
-          <label>
-            {tr("界面字体")}
-            <InlineSelect editable
-              aria-label={tr("{0}界面字体", label)}
-              value={value.fonts.ui}
-              placeholder={tr("系统默认")}
-              onValueChange={(next) =>
-                patch({ fonts: { ...value.fonts, ui: next } })
-              }
-            >
-              {uiFontSuggestions.map((name) => <option key={name} value={name} />)}
-            </InlineSelect>
-          </label>
-          <label>
-            {tr("代码字体")}
-            <InlineSelect editable
-              aria-label={tr("{0}代码字体", label)}
-              value={value.fonts.code}
-              placeholder={tr("系统等宽字体")}
-              onValueChange={(next) =>
-                patch({ fonts: { ...value.fonts, code: next } })
-              }
-            >
-              {codeFonts.map((name) => <option key={name} value={name} />)}
-            </InlineSelect>
-          </label>
-          {isMac && (
-            <label className="appearance-switch">
-              <span>{tr("半透明侧栏")}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={tr("{0}半透明侧栏", label)}
-                checked={!value.opaqueWindows}
-                onChange={(e) => patch({ opaqueWindows: !e.target.checked })}
-              />
-            </label>
-          )}
-        </div>
+      {editing && (
+        <ThemeEditor
+          variant={variant}
+          label={label}
+          value={value}
+          vars={vars}
+          terminal={terminal}
+          patch={patch}
+          setColor={setColor}
+          codeFonts={codeFonts}
+          onSaveAs={onSaveAs}
+          onClose={() => setEditing(false)}
+        />
       )}
     </section>
   );
 }
-function ThemeLibrary({ appearance, update, saving, onError }) {
+// 自定义 opens over the page without dimming it, so every color change shows
+// on the page behind at once; the theme cards and 我的主题 stay where they
+// are. Groups on the left, the group's colors on the right.
+function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, codeFonts, onSaveAs, onClose }) {
+  const tr = useTranslation();
+  const tabs = [
+    ...colorGroups.map((group) => ({ id: group.label, kind: "colors", group })),
+    ...terminalColorGroups.map((group) => ({ id: group.label, kind: "terminal", group })),
+    { id: "字体与对比度", kind: "fonts" },
+  ];
+  const [tab, setTab] = useState(tabs[0].id);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const [savingAs, setSavingAs] = useState(false);
+  const [note, setNote] = useState("");
+  const [failure, setFailure] = useState("");
+  const tabList = useRef(null);
+  const current = tabs.find((item) => item.id === tab) || tabs[0];
+  const title = variant === "light" ? "自定义浅色主题" : "自定义深色主题";
+  const panelId = `theme-editor-${variant}-panel`;
+  const tabId = (id) => `theme-editor-${variant}-tab-${tabs.findIndex((item) => item.id === id)}`;
+  const overridden =
+    Object.keys(value.colors || {}).length || Object.keys(value.terminal || {}).length;
+  const moveTab = (event) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    const edge = { Home: 0, End: tabs.length - 1 }[event.key];
+    if (step === undefined && edge === undefined) return;
+    event.preventDefault();
+    const index = tabs.findIndex((item) => item.id === current.id);
+    const next = tabs[edge ?? (index + step + tabs.length) % tabs.length];
+    setTab(next.id);
+    tabList.current?.querySelector(`#${CSS.escape(tabId(next.id))}`)?.focus();
+  };
+  const saveAs = async () => {
+    setSavingAs(true);
+    setFailure("");
+    setNote("");
+    const problem = await onSaveAs(name);
+    setSavingAs(false);
+    if (problem) {
+      setFailure(problem);
+      return;
+    }
+    setNaming(false);
+    setName("");
+    setNote("主题已保存");
+  };
+  const rows = current.kind === "fonts" ? null : current.group.entries.map(([key, name]) =>
+    current.kind === "colors" ? (
+      <ColorField
+        key={key}
+        theme={label}
+        name={tr(name)}
+        value={vars[colorTokens[key]]}
+        onChange={(color) => setColor("colors", key, color)}
+        onReset={value.colors?.[key] ? () => setColor("colors", key) : undefined}
+      />
+    ) : (
+      <ColorField
+        key={key}
+        theme={label}
+        name={tr("终端{0}", tr(name))}
+        value={terminal[key]}
+        onChange={(color) => setColor("terminal", key, color)}
+        onReset={value.terminal?.[key] ? () => setColor("terminal", key) : undefined}
+      />
+    ));
+  return (
+    <Modal
+      title={title}
+      wide
+      scrimClassName="theme-editor-scrim"
+      onClose={onClose}
+      footer={naming ? (
+        <>
+          <input
+            className="theme-editor-name"
+            aria-label={tr("主题名称")}
+            placeholder={tr("为当前配色命名")}
+            value={name}
+            maxLength={80}
+            autoFocus
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && name.trim() && !savingAs) {
+                event.preventDefault();
+                void saveAs();
+              }
+            }}
+          />
+          {failure && <span className="theme-editor-failure" role="alert">{tr(failure)}</span>}
+          <button type="button" onClick={() => { setNaming(false); setFailure(""); }}>{tr("取消")}</button>
+          <button type="button" className="primary" disabled={savingAs || !name.trim()} onClick={() => void saveAs()}>{tr("保存")}</button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="theme-editor-reset"
+            disabled={!overridden}
+            onClick={() => patch({ colors: {}, terminal: {} })}
+          >
+            <RotateCcw size={13} />
+            {tr("恢复默认")}
+          </button>
+          {note && <span className="theme-editor-note" role="status">{tr(note)}</span>}
+          <button type="button" onClick={() => { setNote(""); setNaming(true); }}>{tr("另存为我的主题")}</button>
+          <button type="button" className="primary" onClick={onClose}>{tr("完成")}</button>
+        </>
+      )}
+    >
+      <div className="theme-editor-body">
+        <div
+          ref={tabList}
+          className="theme-editor-tabs"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={tr("颜色分组")}
+          onKeyDown={moveTab}
+        >
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              id={tabId(item.id)}
+              type="button"
+              role="tab"
+              aria-selected={item.id === current.id}
+              aria-controls={panelId}
+              tabIndex={item.id === current.id ? 0 : -1}
+              onClick={() => setTab(item.id)}
+            >
+              {tr(item.id)}
+            </button>
+          ))}
+        </div>
+        <div
+          id={panelId}
+          className="theme-editor-panel"
+          role="tabpanel"
+          aria-labelledby={tabId(current.id)}
+        >
+          {rows}
+          {current.kind === "terminal" && (
+            <div
+              className="theme-terminal-preview"
+              style={{ background: terminal.background, color: terminal.foreground }}
+              aria-label={tr("{0}终端预览", label)}
+            >
+              <span style={{ color: terminal.green }}>~/cage</span> ${" "}
+              <span style={{ color: terminal.blue }}>echo</span> hello
+              <i style={{ background: terminal.cursor }} />
+            </div>
+          )}
+          {current.kind === "fonts" && (
+            <div className="theme-editor-fonts">
+              <label>
+                {tr("对比度") + " "}<output>{value.contrast}</output>
+                <input
+                  aria-label={tr("{0}对比度", label)}
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={value.contrast}
+                  onChange={(e) => patch({ contrast: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                {tr("界面字体")}
+                <InlineSelect editable
+                  aria-label={tr("{0}界面字体", label)}
+                  value={value.fonts.ui}
+                  placeholder={tr("系统默认")}
+                  onValueChange={(next) => patch({ fonts: { ...value.fonts, ui: next } })}
+                >
+                  {uiFontSuggestions.map((name) => <option key={name} value={name} />)}
+                </InlineSelect>
+              </label>
+              <label>
+                {tr("代码字体")}
+                <InlineSelect editable
+                  aria-label={tr("{0}代码字体", label)}
+                  value={value.fonts.code}
+                  placeholder={tr("系统等宽字体")}
+                  onValueChange={(next) => patch({ fonts: { ...value.fonts, code: next } })}
+                >
+                  {codeFonts.map((name) => <option key={name} value={name} />)}
+                </InlineSelect>
+              </label>
+              {isMac && (
+                <label className="appearance-switch">
+                  <span>{tr("半透明侧栏")}</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={tr("{0}半透明侧栏", label)}
+                    checked={!value.opaqueWindows}
+                    onChange={(e) => patch({ opaqueWindows: !e.target.checked })}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, saving, onError }, ref) {
   const tr = useTranslation();
   const themes = appearance.customThemes;
   const matching = themes.find((item) => sameTheme(item, appearance));
@@ -442,33 +549,46 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       darkTheme: structuredClone(item.darkTheme),
     }));
   };
-  const save = (replace) =>
-    run(async () => {
-      const title = validateThemeName(name);
-      if (!replace && themes.length >= customThemeLimit)
-        throw new Error(tr("最多保存 50 个自定义主题，请先删除不需要的主题"));
-      const document = themeDocument(title, appearance);
-      const item = {
-        id: replace ? current.id : crypto.randomUUID(),
-        name: title,
-        lightTheme: document.lightTheme,
-        darkTheme: document.darkTheme,
-      };
-      if (
-        await update((previous) => ({
-          ...previous,
-          customThemes: replace
-            ? previous.customThemes.map((old) =>
-                old.id === item.id ? item : old,
-              )
-            : [...previous.customThemes, item],
-        }))
-      ) {
-        setSelectedId(item.id);
-        setName(title);
-        setNotice("主题已保存");
+  // Throws its failure; true once saved.
+  const saveTheme = async (replace, rawName) => {
+    const title = validateThemeName(rawName);
+    if (!replace && themes.length >= customThemeLimit)
+      throw new Error(tr("最多保存 50 个自定义主题，请先删除不需要的主题"));
+    const document = themeDocument(title, appearance);
+    const item = {
+      id: replace ? current.id : crypto.randomUUID(),
+      name: title,
+      lightTheme: document.lightTheme,
+      darkTheme: document.darkTheme,
+    };
+    if (
+      await update((previous) => ({
+        ...previous,
+        customThemes: replace
+          ? previous.customThemes.map((old) =>
+              old.id === item.id ? item : old,
+            )
+          : [...previous.customThemes, item],
+      }))
+    ) {
+      setSelectedId(item.id);
+      setName(title);
+      setNotice("主题已保存");
+      return true;
+    }
+    return false;
+  };
+  const save = (replace) => run(() => saveTheme(replace, name));
+  // 另存为我的主题 in the 自定义 dialog: its failure comes back to it.
+  useImperativeHandle(ref, () => ({
+    saveAs: async (rawName) => {
+      try {
+        return (await saveTheme(false, rawName)) ? "" : "未保存";
+      } catch (e) {
+        return e.message;
       }
-    });
+    },
+  }));
   const importText = async (text) => {
     const document = parseThemeDocument(text);
     if (themes.length >= customThemeLimit)
@@ -643,7 +763,7 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       )}
     </section>
   );
-}
+});
 export function AppearanceSettings() {
   const tr = useTranslation();
   const { appearance, theme, variant, loading, saving, error, update, retry } =
@@ -660,6 +780,7 @@ export function AppearanceSettings() {
     [themeError, setThemeError] = useState("");
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
   const [recentPrefs, updateRecent] = useRecentSessionPrefs();
+  const library = useRef(null);
   const sync = async () => {
     setSyncing(true);
     setSyncError("");
@@ -758,10 +879,12 @@ export function AppearanceSettings() {
               value={appearance[key + "Theme"]}
               active={variant === key}
               onChange={(value) => patch({ [key + "Theme"]: value })}
+              onSaveAs={(name) => library.current?.saveAs(name) ?? Promise.resolve("未保存")}
             />
           ))}
         </div>
         <ThemeLibrary
+          ref={library}
           key={String(loading)}
           appearance={appearance}
           update={update}
