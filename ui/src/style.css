@@ -3873,3 +3873,8 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .terminal-divider-y::after { height: 1px; width: 100%; }
 .terminal-divider:hover, .terminal-divider:focus-visible, .terminal-divider:active { background: var(--accent); }
 .terminal-divider:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+/* With the greeting the start card is only its button (user 12-08). */
+.start-project-box--bare { border: 0; background: transparent; box-shadow: none; overflow: visible; }
+.start-project-box--bare:hover { border-color: transparent; }
+.start-project-box--bare .start-project-row { justify-content: center; padding: 4px 0; }

@@ -30,12 +30,12 @@ try {
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
-  await page.getByText("环境运行正常", { exact: true }).waitFor();
-  assert.ok(
-    (await page
-      .getByRole("img", { name: "环境运行正常，网络检查通过" })
-      .count()) >= 2,
-  );
+  // One state, one place (user 12-08, option B): a dot on the account
+  // avatar, no status row in the sidebar, no state block on the home card.
+  await page.locator(".account-status-dot.open").waitFor();
+  assert.equal(await page.locator(".account-trigger").getAttribute("title"), "环境运行正常");
+  assert.equal(await page.locator(".sidebar-status").count(), 0);
+  assert.equal(await page.locator(".start-project-box .environment-summary").count(), 0);
   assert.equal(state.saves.length, 0);
   const links = await page
     .getByRole("navigation", { name: "主导航" })
