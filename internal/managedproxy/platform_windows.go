@@ -269,12 +269,16 @@ func startWindowsCore(ctx context.Context, profile string, s Store) (err error) 
 		_ = cmd.Wait()
 		return err
 	}
+	// A core that quits while starting is reported at once, as on Linux,
+	// instead of after the whole 15-second wait (#1612).
+	exited := make(chan struct{})
 	go func() {
 		err := cmd.Wait()
 		_ = log.Close()
 		if err != nil {
 			_ = diagnostics.New(profile).Record("error", "proxy", "core exited: "+err.Error())
 		}
+		close(exited)
 	}()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -285,6 +289,8 @@ func startWindowsCore(ctx context.Context, profile string, s Store) (err error) 
 		select {
 		case <-ctx.Done():
 			return stopWindowsCoreAfterFailure(profile, ctx.Err())
+		case <-exited:
+			return stopWindowsCoreAfterFailure(profile, errors.Join(ErrCoreExited, lastReadiness))
 		case <-timeout.C:
 			return stopWindowsCoreAfterFailure(profile, errors.Join(ErrCoreNotReady, lastReadiness))
 		case <-ticker.C:
