@@ -249,13 +249,12 @@ func (s *Server) revokeHostGrant(key string) error {
 	if !grants.has(key) {
 		return errors.New("没有找到这项授权")
 	}
-	if err := grants.revoke(key); err != nil {
-		return err
-	}
+	// Stop first, as setHostPluginAlways: allowed calls end even when the
+	// grant cannot be taken back.
 	if !strings.HasPrefix(key, hostGrantRemotePlugin) {
 		s.closeHostTools()
 	}
-	return nil
+	return grants.revoke(key)
 }
 
 // clientPluginGrants lists, and takes back, the remote hosts' use of this

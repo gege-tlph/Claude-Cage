@@ -56,6 +56,10 @@ type guestObservation struct {
 	LCAll               string             `json:"lc_all"`
 	SystemTimezone      string             `json:"system_timezone"`
 	LocaleValid         bool               `json:"locale_valid"`
+	LocaleExpected      string             `json:"locale_expected,omitempty"`
+	LocaleGenerated     *bool              `json:"locale_generated,omitempty"`
+	LocaleLoadable      *bool              `json:"locale_loadable,omitempty"`
+	LocaleError         string             `json:"locale_error,omitempty"`
 	LocaltimeTarget     string             `json:"localtime_target,omitempty"`
 	UTCOffsetExpected   *int               `json:"utc_offset_expected,omitempty"`
 	UTCOffsetActual     *int               `json:"utc_offset_actual,omitempty"`
@@ -593,8 +597,8 @@ func guestSettingsMatch(v guestObservation, cfg cage.Config) bool {
 // tzdata cannot hide behind a correct TZ variable.
 func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 	var mismatches []string
-	if !v.LocaleValid {
-		mismatches = append(mismatches, "系统语言环境无法加载")
+	if issue := guestLocaleIssue(v, cfg); issue != "" {
+		mismatches = append(mismatches, issue)
 	}
 	if v.TZ != cfg.Timezone {
 		mismatches = append(mismatches, fmt.Sprintf("TZ 变量不一致（期望 %q，实际 %q）", cfg.Timezone, v.TZ))
@@ -602,16 +606,97 @@ func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 	if v.SystemTimezone != cfg.Timezone {
 		mismatches = append(mismatches, fmt.Sprintf("系统时区文件不一致（期望 %q，实际 %q）", cfg.Timezone, v.SystemTimezone))
 	}
-	if v.Lang != cfg.Locale {
+	if !sameLocale(v.Lang, cfg.Locale) {
 		mismatches = append(mismatches, fmt.Sprintf("LANG 不一致（期望 %q，实际 %q）", cfg.Locale, v.Lang))
 	}
-	if v.LCAll != cfg.Locale {
+	if !sameLocale(v.LCAll, cfg.Locale) {
 		mismatches = append(mismatches, fmt.Sprintf("LC_ALL 不一致（期望 %q，实际 %q）", cfg.Locale, v.LCAll))
 	}
 	if issue := effectiveTimezoneIssue(v, cfg); issue != "" {
 		mismatches = append(mismatches, issue)
 	}
 	return strings.Join(mismatches, "；")
+}
+
+// normalizedLocale spells a locale name the way glibc looks it up: the
+// codeset loses case and punctuation (UTF-8, utf-8 and UTF8 are all utf8),
+// while language, territory and modifier stay case-sensitive, as glibc
+// treats them. en_US.utf8 is therefore en_US.UTF-8, but en_us.UTF-8 is not.
+func normalizedLocale(name string) string {
+	name = strings.TrimSpace(name)
+	base, modifier, hasModifier := strings.Cut(name, "@")
+	language, codeset, hasCodeset := strings.Cut(base, ".")
+	if !hasCodeset {
+		return name
+	}
+	var b strings.Builder
+	digits := true
+	for _, r := range strings.ToLower(codeset) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			digits = digits && r >= '0' && r <= '9'
+		}
+	}
+	normalized := b.String()
+	if digits && normalized != "" {
+		normalized = "iso" + normalized
+	}
+	out := language + "." + normalized
+	if hasModifier {
+		out += "@" + modifier
+	}
+	return out
+}
+
+func sameLocale(a, b string) bool {
+	return a != "" && normalizedLocale(a) == normalizedLocale(b)
+}
+
+// guestLocaleIssue requires the configured locale to be generated in the
+// environment and loadable by its configured name, besides the environment
+// loading its own LANG/LC_ALL. Only evidence against it fails: a list or a
+// load result that could not be read (locale -a missing or timing out, an
+// environment probe that did not report it) is named in the passed evidence
+// (guestLocaleEvidence) but does not close internet access. LocaleValid is
+// still required, as before.
+func guestLocaleIssue(v guestObservation, cfg cage.Config) string {
+	var issues []string
+	if v.LocaleExpected != "" && !sameLocale(v.LocaleExpected, cfg.Locale) {
+		issues = append(issues, fmt.Sprintf("语言环境检测对象不一致（期望 %q，实际 %q）", cfg.Locale, v.LocaleExpected))
+	}
+	if v.LocaleGenerated != nil && !*v.LocaleGenerated {
+		issues = append(issues, fmt.Sprintf("语言环境 %q 没有生成（locale -a 里没有 %s）", cfg.Locale, normalizedLocale(cfg.Locale)))
+	}
+	// The load error (LocaleError, Python's "unsupported locale setting")
+	// stays in the boundary diagnostics record, not in the evidence.
+	if v.LocaleLoadable != nil && !*v.LocaleLoadable {
+		issues = append(issues, fmt.Sprintf("语言环境 %q 无法加载", cfg.Locale))
+	}
+	if !v.LocaleValid {
+		issues = append(issues, "系统语言环境无法加载")
+	}
+	return strings.Join(issues, "；")
+}
+
+// guestLocaleEvidence names what the passed check knows about the locale,
+// and which part it could not read.
+func guestLocaleEvidence(v guestObservation) string {
+	generated, loadable := v.LocaleGenerated != nil, v.LocaleLoadable != nil
+	if generated && loadable {
+		return "语言环境已生成并可加载"
+	}
+	var parts []string
+	if generated {
+		parts = append(parts, "语言环境已生成")
+	} else {
+		parts = append(parts, "语言环境的已生成列表未读到")
+	}
+	if loadable {
+		parts = append(parts, "语言环境可加载")
+	} else {
+		parts = append(parts, "语言环境的加载结果未读到")
+	}
+	return strings.Join(parts, "；")
 }
 
 func effectiveTimezoneIssue(v guestObservation, cfg cage.Config) string {
@@ -858,6 +943,56 @@ func (s *Server) warmColdRoute(ctx context.Context, client *cage.GateClient, pre
 	return client.CheckObservation(ctx, checking)
 }
 
+// supersededCheckFailure is a check's own first failure after a newer
+// transition already replaced its checking authorization. The job shows that
+// failure as it would have without the replacement (a Failure keeps its three
+// lines and tools), while recovery still sees ErrObservationSuperseded and
+// leaves the newer closure alone.
+type supersededCheckFailure struct{ first error }
+
+func (e supersededCheckFailure) Error() string { return e.first.Error() }
+func (e supersededCheckFailure) Unwrap() []error {
+	return []error{e.first, cage.ErrObservationSuperseded}
+}
+
+// finishSafetyCheck closes only the checking authorization the run still owns.
+// When a newer transition already replaced it, the run returns the superseded
+// sentinel; a substantive first failure stays with it (and in diagnostics)
+// instead of 「联网检测所属的授权已失效」. A cancellation is not a failure of
+// its own: it returns the bare sentinel as before.
+func (s *Server) finishSafetyCheck(client *cage.GateClient, owned cage.GateStatus, granted bool, returned error) error {
+	s.safetyOp.Lock()
+	defer s.safetyOp.Unlock()
+	s.mu.Lock()
+	paused := s.networkPaused
+	s.mu.Unlock()
+	if !granted && !paused {
+		reason := "联网检查尚未完成，还没有取得全部检测结果"
+		if returned != nil {
+			reason = returned.Error()
+		}
+		closed, e := client.CloseObserved(context.Background(), owned, reason)
+		if errors.Is(e, cage.ErrObservationSuperseded) {
+			if returned != nil && !errors.Is(returned, cage.ErrObservationSuperseded) && !errors.Is(returned, context.Canceled) {
+				_ = diagnostics.New(s.profile).Record("warn", "safety", fmt.Sprintf("stage=cleanup superseded=true epoch=%d first_error=%v", owned.Epoch, returned))
+				return supersededCheckFailure{first: usererror.Own(returned)}
+			}
+			return cage.ErrObservationSuperseded
+		}
+		if e == nil {
+			s.publishGate(closed)
+		}
+	}
+	s.mu.Lock()
+	if returned != nil {
+		s.safety.Error = returned.Error()
+	} else {
+		s.safety.Error = ""
+	}
+	s.mu.Unlock()
+	return returned
+}
+
 func (s *Server) runSafetyCheck() (returned error) {
 	defer func() {
 		s.mu.Lock()
@@ -913,33 +1048,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 	}
 	owned := state
 	granted := false
+	// The report below is published only after this cleanup has decided
+	// whether the check still owned its authorization.
+	var saveReport func()
 	defer func() {
-		s.safetyOp.Lock()
-		defer s.safetyOp.Unlock()
-		s.mu.Lock()
-		paused := s.networkPaused
-		s.mu.Unlock()
-		if !granted && !paused {
-			reason := "联网检查尚未完成，还没有取得全部检测结果"
-			if returned != nil {
-				reason = returned.Error()
-			}
-			closed, e := client.CloseObserved(context.Background(), owned, reason)
-			if errors.Is(e, cage.ErrObservationSuperseded) {
-				returned = cage.ErrObservationSuperseded
-				return
-			}
-			if e == nil {
-				s.publishGate(closed)
-			}
+		returned = s.finishSafetyCheck(client, owned, granted, returned)
+		if saveReport != nil && !errors.Is(returned, cage.ErrObservationSuperseded) {
+			saveReport()
 		}
-		s.mu.Lock()
-		if returned != nil {
-			s.safety.Error = returned.Error()
-		} else {
-			s.safety.Error = ""
-		}
-		s.mu.Unlock()
 	}()
 	if err := s.warmColdRoute(ctx, client, previous, state); err != nil {
 		return err
@@ -976,12 +1092,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		s.publishGate(state)
 	}
 	report := cage.SafetyReport{Policy: cage.SafetyPolicyVersion, ID: randomToken()[:32], RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
-	defer func() {
+	saveReport = func() {
 		// Preserve partial reports too: cancellation or a transport failure must
 		// not leave the last successful report as the only diagnostic evidence.
-		if errors.Is(returned, cage.ErrObservationSuperseded) {
-			return
-		}
 		s.publishReport(report)
 		if err := writePrivate(filepath.Join(s.profile, "last-safety-report.json"), report); err != nil {
 			_ = diagnostics.New(s.profile).Record("error", "safety", "保存检测报告失败: "+err.Error())
@@ -993,7 +1106,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 			}
 			_ = diagnostics.New(s.profile).Record(level, "safety", fmt.Sprintf("check_started=%s check=%s state=%s critical=%t evidence=%s remedy=%s operation_error=%v", report.CreatedAt.UTC().Format(time.RFC3339Nano), check.ID, check.State, check.Critical, check.Evidence, check.Remedy, returned))
 		}
-	}()
+	}
 	for _, item := range [][2]string{{"egress_policy", "环境外出站约束"}, {"proxy_transport", "终端检测通道"}, {"dns_transport", "DNS 与解析约束"}, {"guest_settings", "系统时区与语言"}, {"browser_settings", "浏览器时区与语言"}, {"filesystem_boundary", "共享文件与宿主私有目录"}, {"management_boundary", "宿主管理接口"}, {"fail_closed", "代理故障关闭"}, {"udp_policy", "UDP 出站约束"}, {"ipv6_policy", "IPv6 出站约束"}, {"exit_consistency", "出口符合已保存规则"}} {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: item[0], Title: item[1], Critical: true, State: cage.CheckUnknown, Evidence: "尚未取得证据", Remedy: "完成检测后查看结果；未知项目不会自动通过", CheckedAt: report.CreatedAt})
 	}
@@ -1038,6 +1151,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.setMessage("正在验证离线约束、共享文件与系统配置…")
 	boundaryInput := boundaryProbeInput(port, report.ID, private.Name(), shared.Name(), challenge)
 	boundaryInput["timezone"] = cfg.Timezone
+	boundaryInput["locale"] = cfg.Locale
 	if containerenv.Configured(s.profile) {
 		boundaryInput["management_host"] = containerenv.GatewayIP
 	}
@@ -1058,7 +1172,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 	}
 	if boundaryErr == nil {
 		if guestSettingsMatch(boundary, cfg) {
-			set("guest_settings", cage.CheckPassed, "环境进程与系统的时区和语言读回结果符合已应用配置；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
+			set("guest_settings", cage.CheckPassed, "环境进程与系统的时区和语言读回结果符合已应用配置；"+guestLocaleEvidence(boundary)+"；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
+			if boundary.LocaleGenerated == nil || boundary.LocaleLoadable == nil {
+				_ = diagnostics.New(s.profile).Record("warn", "safety", fmt.Sprintf("stage=guest-locale locale=%s generated_read=%t loadable_read=%t", cfg.Locale, boundary.LocaleGenerated != nil, boundary.LocaleLoadable != nil))
+			}
 		} else {
 			evidence := "系统读回结果与已应用配置不一致"
 			if detail := linuxGuestSettingsMismatch(boundary, cfg); detail != "" {
@@ -1407,7 +1524,7 @@ const guestProbeRetryDelay = 500 * time.Millisecond
 // one fresh connection before the gate closes. Any other failure, or a
 // second lost connection, closes the gate as before.
 func (s *Server) monitorGuestSettings(ctx context.Context, cfg cage.Config, timing *monitorTiming) (issue string, recoverable bool) {
-	input := map[string]any{"stage": "environment", "timezone": cfg.Timezone}
+	input := map[string]any{"stage": "environment", "timezone": cfg.Timezone, "locale": cfg.Locale}
 	guest, err := s.guestObservation(ctx, input)
 	if guestProbeTransportLost(err) {
 		timing.stage("guest_settings_transport_lost")
