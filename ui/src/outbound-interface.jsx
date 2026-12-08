@@ -61,7 +61,7 @@ export function OutboundInterfaceRow({ value = "", onChange, disabled }) {
       <RadioItem checked={!value} hint={current ? tr("当前 {0}", current) : undefined} onSelect={() => choose("")}>{tr("自动")}</RadioItem>
       {list?.length ? <div className="status-menu-sep" /> : null}
       {(list ?? []).map((item) => <RadioItem key={item.name} value={item.name} checked={value === item.name}
-        disabled={!item.up && value !== item.name} hint={detail(item)} onSelect={() => choose(item.name)}>{item.name}</RadioItem>)}
+        disabled={(!item.up || !item.ipv4) && value !== item.name} hint={detail(item)} onSelect={() => choose(item.name)}>{item.name}</RadioItem>)}
       {value && !list?.some((item) => item.name === value) &&
         <RadioItem checked value={value} hint={tr("找不到")} onSelect={() => {}}>{value}</RadioItem>}
     </PopupMenu>}
