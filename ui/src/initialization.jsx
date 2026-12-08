@@ -404,7 +404,7 @@ function Initialization({ initial, onComplete }) {
             {needsRestart && <section className="initialization-notice" aria-label={tr("需要重启环境")}><h2>{tr("需要重启环境")}</h2><button className="primary" disabled={busy || Boolean(connectionError)} onClick={restart}>{status.vm_running ? tr("重启环境并检查") : tr("启动环境并检查")}</button></section>}
             {progress ? <SetupProgress job={progress} onStop={stop} onRetry={needsRestart ? restart : install} onTool={initializationTool} disconnected={Boolean(connectionError) || submitting} /> : checkPending
               // Installed and connected: the network check is this card's state (no second block).
-              ? <SetupStateCard className="initialization-operation" role="status" current="services" percent={96} title={tr("网络与隔离未检查")}
+              ? <SetupStateCard className="initialization-operation" role="status" current="services" title={tr("网络与隔离未检查")}
                 error={status.safety?.error || installJob.error || status.network_error}>
                 <button className="primary" disabled={Boolean(connectionError)} onClick={checkNetwork}>{tr("网络与隔离检查")}</button>
               </SetupStateCard>
