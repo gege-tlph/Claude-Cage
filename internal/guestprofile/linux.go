@@ -90,8 +90,7 @@ for cage_virgl_pkg in libgl1-mesa-dri libegl1 mesa-vulkan-drivers; do
   if ! dpkg-query -W -f='${Architecture}:${Status}\n' "$cage_virgl_pkg" 2>/dev/null |
     grep -Fx -e "${cage_virgl_arch}:install ok installed" -e 'all:install ok installed' >/dev/null; then
     sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
-      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
-      -o APT::Update::Error-Mode=any update </dev/null
+      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' update </dev/null
     sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends libgl1-mesa-dri libegl1 mesa-vulkan-drivers </dev/null
     break
   fi

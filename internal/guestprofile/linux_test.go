@@ -206,7 +206,7 @@ case "$action" in
       prev="$arg"
     done
     [ "$has_pre_invoke" = 1 ]
-    [ "$has_error_mode" = 1 ]
+    [ "$has_error_mode" = 0 ]
     [ ! -e "$FIXTURE/lists/security_Packages.lz4" ]
     [ -s "$FIXTURE/lists/archive_Packages" ]
     [ -f "$FIXTURE/lists/lock" ]
