@@ -7219,5 +7219,11 @@
   "原因是{0}时没能从软件源下载部分文件": "some files could not be downloaded from the package source while {0}",
   "检查软件源和所选代理后继续安装": "Check the package source and the selected proxy, then continue the installation",
   "原因是找不到 OpenSSH 客户端": "no OpenSSH client was found",
-  "用系统软件包安装 OpenSSH（NixOS、GNU Guix 在系统配置里加入）": "Install OpenSSH from the system packages (on NixOS or GNU Guix, add it to the system configuration)"
+  "用系统软件包安装 OpenSSH（NixOS、GNU Guix 在系统配置里加入）": "Install OpenSSH from the system packages (on NixOS or GNU Guix, add it to the system configuration)",
+  "出口网卡": "Network adapter",
+  "没有 IPv4 地址": "No IPv4 address",
+  "默认路由": "Default route",
+  "找不到": "Not found",
+  "改回自动": "Back to Auto",
+  "自动：按路由选默认的物理网卡，网卡变化时自动重新绑定。指定网卡：只用这一张，它不可用时外网保持关闭。": "Auto: the physical adapter with the default route, bound again when adapters change. A chosen adapter: only that one; while it cannot be used, the internet stays closed."
 }
