@@ -727,7 +727,7 @@ function Environment({ context, refresh, unreachable, children }) {
                         }
                         onClick={() =>
                           act("verify", () =>
-                            requestTarget("remote", host, password || (needsDeploy && secretForTrust.current?.id === host.id ? secretForTrust.current.secret : ""), false, needsDeploy),
+                            requestTarget("remote", { item: host, secret: password || (needsDeploy && secretForTrust.current?.id === host.id ? secretForTrust.current.secret : ""), deploy: needsDeploy }),
                           )
                         }
                       >
