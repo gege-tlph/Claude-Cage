@@ -106,6 +106,38 @@ func TestNodeProbeDoesNotInheritRequestCancellation(t *testing.T) {
 	}
 }
 
+// Review A2-1: the probe is not the first request's, but the gate closing
+// while it runs still ends it.
+func TestNodeProbeEndsWhenTheGateCloses(t *testing.T) {
+	g := fixtureGate(t)
+	fixtureGrant(t, g)
+	observed := make(chan context.Context, 1)
+	h := nodeHandler{parent: g, life: t.Context(), fingerprint: g.Status().Configuration,
+		verify: func(ctx context.Context) error {
+			observed <- ctx
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.check(context.Background(), false)
+		done <- err
+	}()
+	probe := <-observed
+	g.Close("test")
+	select {
+	case <-probe.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the probe kept running after the gate closed")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("a probe cut off by the closing gate granted the node")
+	}
+	if _, err := h.check(context.Background(), false); err == nil {
+		t.Fatal("a closed gate let the node through")
+	}
+}
+
 func TestLocationLookupOptionsFollowWorkbenchPreference(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")

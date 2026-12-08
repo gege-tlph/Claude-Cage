@@ -313,9 +313,16 @@ func (n *nodeHandler) check(ctx context.Context, background bool) (context.Conte
 
 		// Probe on the node's lifetime, not the first caller's request:
 		// closing a browser tab must not revoke every session on this node.
-		verify, cancel := context.WithTimeout(n.life, 20*time.Second)
-		err := n.verify(verify)
-		cancel()
+		// It still runs as a gate operation, so the gate closing meanwhile
+		// ends it rather than letting it reach out through the node for up
+		// to 20 seconds (review A2-1).
+		probe, done, _, err := n.parent.operation(n.life, false)
+		if err == nil {
+			verify, cancel := context.WithTimeout(probe, 20*time.Second)
+			err = n.verify(verify)
+			cancel()
+			done()
+		}
 
 		n.mu.Lock()
 		n.verifying = false
