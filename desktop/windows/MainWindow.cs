@@ -22,6 +22,16 @@ internal sealed record SavedAppearance(
 internal sealed class MainWindow : Form
 {
     private WebView2 web = new() { Dock = DockStyle.Fill, Visible = false };
+
+    // Reloading the interface recreates WebView2 while a bridge request may
+    // still be awaiting: then IsDisposed is false and CoreWebView2 is null,
+    // and posting the answer would crash Cage.exe (#1607). The answer has no
+    // page left to go to and is dropped.
+    private void PostBridgeReply(object reply)
+    {
+        if (IsDisposed || web.IsDisposed || web.CoreWebView2 is not { } core) return;
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(reply));
+    }
     private readonly NativeInput nativeInput;
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(720, 0), Text = InterfaceLanguage.Text("正在启动工作台…"), Margin = new Padding(12) };
     private readonly FlowLayoutPanel status = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(48), WrapContents = false, Visible = false };
@@ -781,7 +791,7 @@ internal sealed class MainWindow : Form
             if (!Guid.TryParse(id, out _)) return;
             if (completingSmoke)
             {
-                if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = "自检正在结束，未执行新的原生操作" }));
+                PostBridgeReply(new { id, error = "自检正在结束，未执行新的原生操作" });
                 return;
             }
             nativeRequests++; counted = true;
@@ -1048,12 +1058,12 @@ internal sealed class MainWindow : Form
                 case "quitNow": result = true; allowQuit = true; BeginInvoke(Close); break;
                 default: throw new InvalidDataException("未知原生操作");
             }
-            if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result }));
+            PostBridgeReply(new { id, result });
         }
         catch (Exception error)
         {
             _ = Backend.Report(error.ToString());
-            if (id.Length != 0 && !IsDisposed && !web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = error.Message }));
+            if (id.Length != 0) PostBridgeReply(new { id, error = error.Message });
         }
         finally { if (counted) nativeRequests--; }
     }
