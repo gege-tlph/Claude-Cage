@@ -418,7 +418,13 @@ func (s *Server) monitorClaudeAccount(terminal *terminalSession, id string) {
 			terminal.mu.Lock()
 			current := terminal.sharedID
 			terminal.mu.Unlock()
-			if current != "" && current != id {
+			// A hand-started CLI took the session over and this tab is a
+			// plain shell now (detachManualConversation): leave that session
+			// alone until the terminal serves one again (PR #1638).
+			if current == "" {
+				continue
+			}
+			if current != id {
 				id = current
 				lastUsageCheck, observation = time.Time{}, codeLoginObservation{}
 			}
