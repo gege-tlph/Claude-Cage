@@ -83,7 +83,10 @@ internal static class Program
                 {
                     try { owner = mutex.WaitOne(TimeSpan.FromSeconds(15)); }
                     catch (AbandonedMutexException) { owner = true; }
-                    if (!owner) MessageBox.Show(InterfaceLanguage.Text("Cage lite 已在运行，但窗口暂时无法唤起。请从任务栏打开 Cage lite。"), "Cage lite");
+                    // The App refused for now (it is starting or completing an
+                    // update); its taskbar button is on the other desktop, so
+                    // only waiting helps (review 12-08 H-1).
+                    if (!owner) MessageBox.Show(InterfaceLanguage.Text("Cage lite 正在启动，请稍候。"), "Cage lite");
                 }
             }
             // The update helper reports an App that could not take its token.

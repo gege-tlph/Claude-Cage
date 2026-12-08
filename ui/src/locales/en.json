@@ -7149,5 +7149,11 @@
   "原因是 Desktop 会话仍在运行": "the Desktop session is still running",
   "重启环境后重试": "Restart the environment, then try again",
   "暂无数据": "No data",
-  "检测中…": "Measuring…"
+  "检测中…": "Measuring…",
+  "APT 未能从软件源下载部分文件": "APT could not download some files from the package source",
+  "请检查软件源和所选代理后重试安装。": "Check the package source and the selected proxy, then retry the installation.",
+  "原因是{0}时没能从软件源下载部分文件": "some files could not be downloaded from the package source while {0}",
+  "检查软件源和所选代理后继续安装": "Check the package source and the selected proxy, then continue the installation",
+  "原因是找不到 OpenSSH 客户端": "no OpenSSH client was found",
+  "用系统软件包安装 OpenSSH（NixOS、GNU Guix 在系统配置里加入）": "Install OpenSSH from the system packages (on NixOS or GNU Guix, add it to the system configuration)"
 }

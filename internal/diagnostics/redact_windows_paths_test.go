@@ -44,6 +44,10 @@ func TestRedactWindowsPathsInPython(t *testing.T) {
 			t.Skip("python unavailable")
 		}
 	}
+	// Windows may answer "python" with a store stub that runs nothing.
+	if out, err := exec.Command(python, "-I", "-c", "import json,re").CombinedOutput(); err != nil {
+		t.Skipf("python unusable: %v %s", err, out)
+	}
 	lines, _ := json.Marshal(windowsPathLines)
 	script := "import json,re,sys\n" +
 		"rules=[(re.compile(p),r) for p,r in json.loads(sys.argv[1])]\n" +
@@ -53,7 +57,7 @@ func TestRedactWindowsPathsInPython(t *testing.T) {
 		" print(json.dumps(s))\n"
 	out, err := exec.Command(python, "-I", "-c", script, guestRules(), string(lines)).CombinedOutput()
 	if err != nil {
-		t.Skipf("python run failed: %v %s", err, out)
+		t.Fatalf("the guest's Python rejected the rules: %v %s", err, out)
 	}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(got) != len(windowsPathLines) {
