@@ -22,7 +22,10 @@ import (
 
 // The unit is written the first time Desktop opens. An environment that has
 // never opened it has nothing to stop, which must not fail an update (#1476).
-const stopDefaultDesktop = "if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi"
+// A unit file systemd has not loaded (older environment images) has nothing
+// running either: stop then exits 5, "not loaded", which also counts as
+// stopped (#1577). Any other stop failure still fails the caller.
+const stopDefaultDesktop = "if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service || [ $? -eq 5 ]; fi"
 
 type claudeDesktopTestHooks struct {
 	inspect      func(context.Context) (map[string]desktopObservation, error)
