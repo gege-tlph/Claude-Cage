@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Push-Location $repository
 try {
     if (-not $SkipUI) {
-        if (-not (Test-Path -LiteralPath 'ui/node_modules')) { Invoke-BuildTool $npm @('--prefix', 'ui', 'ci', '--no-audit', '--no-fund') }
+        if (-not (Test-Path -LiteralPath 'ui/node_modules')) { Invoke-BuildTool $npm @('--prefix', 'ui', 'ci', '--include=dev', '--no-audit', '--no-fund') }
         Invoke-BuildTool $npm @('--prefix', 'ui', 'run', 'build')
     }
     if (-not (Test-Path -LiteralPath 'internal/workbench/web/index.html')) { throw 'Build the UI before using -SkipUI.' }

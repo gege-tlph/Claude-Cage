@@ -29,7 +29,7 @@ if [[ "$platform" == macos ]]; then
   macos_check_toolchain
 fi
 if [[ "$skip_ui" == false ]]; then
-  [[ -d ui/node_modules ]] || npm --prefix ui ci --no-audit --no-fund
+  [[ -d ui/node_modules ]] || npm --prefix ui ci --include=dev --no-audit --no-fund
   npm --prefix ui run build
 else
   node ui/scripts/verify-build.mjs
