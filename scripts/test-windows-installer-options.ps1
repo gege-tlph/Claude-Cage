@@ -18,6 +18,8 @@ RequestExecutionLevel user
 SilentInstall silent
 !include "LogicLib.nsh"
 !include "${OPTIONS_FILE}"
+; CreateCageStage records its failed Win32 step here (Cage.nsi declares it).
+Var StageError
 !include "${DIRECTORY_RULES}"
 OutFile "${SETUP}"
 Function .onInit

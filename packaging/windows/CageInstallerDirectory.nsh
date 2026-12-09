@@ -6,6 +6,8 @@
 ; installer reads the same as a read-only folder otherwise (issue #1646).
 ; System::Call's ?e takes GetLastError before the plugin returns; a later
 ; GetLastError() call reports the plugin's own error instead.
+; The includer declares Var StageError (Cage.nsi; the options fixture in
+; scripts/test-windows-installer-options.ps1).
 !macro CreateCageStage PARENT OUT
   Push $7
   Push $8
