@@ -72,6 +72,9 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在安装 Tailscale"), "安装 Tailscale"},
 	{messagePrefix("正在停止旧 Ubuntu 环境"), "停止环境"},
 	{messagePrefix("正在把旧 Ubuntu 环境原样移到"), "移走旧环境"},
+	// After a reset without the recovery key or a deleted account.
+	{messagePrefix("正在清除环境内的登录"), "清除登录"},
+	{messagePrefix("正在删除环境"), "删除环境"},
 	{messagePrefix("正在准备 "), "准备镜像"},
 }
 
