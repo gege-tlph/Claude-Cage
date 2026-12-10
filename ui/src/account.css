@@ -557,23 +557,37 @@
 @media (prefers-reduced-motion: reduce) { .account-step { animation: none; } }
 .account-step > form,
 .account-step-body { width: 100%; display: flex; flex-direction: column; align-items: center; }
-.account-step-back { position: absolute; top: 14px; left: -6px; z-index: 1; color: var(--muted); }
-.account-step-back:hover:not(:disabled) { color: var(--ink); }
+.account-step-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  margin: 0 0 20px -6px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+.account-step-back:hover:not(:disabled) { color: var(--ink); background: none; }
+/* Solid ground under the steps (user 12-11, 「很虚」): the blurred workbench
+   showed through as smudges beside the fields, and glows softened every
+   edge. A plain page, solid tile, clear field edges, no halos. */
+.account-gate:has(.account-steps) { background: var(--paper); }
+.account-gate.account-veil:has(.account-steps) { background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .account-step-icon {
-  width: 68px;
-  height: 68px;
+  width: 60px;
+  height: 60px;
   display: grid;
   place-items: center;
-  border-radius: 20px;
-  color: var(--accent);
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, var(--paper)), color-mix(in srgb, var(--accent) 6%, var(--paper)));
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), inset 0 1px 0 rgb(255 255 255 / 0.22);
 }
-.account-step-icon.danger {
-  color: var(--danger);
-  background: linear-gradient(160deg, color-mix(in srgb, var(--danger) 15%, var(--paper)), color-mix(in srgb, var(--danger) 5%, var(--paper)));
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--danger) 12%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--danger) 14%, transparent);
-}
+.account-step-icon.danger { background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 80%, #fff), var(--danger)); }
 .account-steps h1 { margin: 20px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }
 .account-step-who {
   display: inline-flex;
@@ -597,15 +611,28 @@
   color: var(--success);
 }
 .account-step .account-field { width: 100%; margin-top: 28px; gap: 0; }
-.account-step .password-input input { height: 48px; border-radius: 14px; font-size: 15px; }
-.account-step .password-input > .account-lock-go { width: 34px; height: 34px; min-height: 34px; border-radius: 10px; }
+.account-step .password-input input { height: 48px; border-radius: 12px; font-size: 15px; }
+.account-step .password-input input,
+.account-step .account-key-input textarea {
+  border: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
+  background: var(--paper);
+  box-shadow: none;
+}
+.account-step .password-input input:focus-visible,
+.account-step .account-key-input textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.account-step .password-input.wrong input,
+.account-step .account-key-input.wrong textarea { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+/* The arrow: a ring while there is nothing to send, solid once there is. */
+.account-step .password-input > .account-lock-go { width: 30px; height: 30px; min-height: 30px; right: 9px; border-radius: 50%; }
+.account-step .password-input > .account-lock-go:disabled { color: color-mix(in srgb, var(--ink) 38%, var(--paper)); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.account-step .password-input.with-action > .icon-button { right: 46px; }
 .account-key-input textarea {
   display: block;
   width: 100%;
   min-height: 0;
   padding: 12px 52px 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.7;

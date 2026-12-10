@@ -775,7 +775,7 @@ function AccountRecovery({ onBack, onReset }) {
   </>;
   return (
     <section className="account-lock account-steps" aria-label={tr("重置密码")}>
-      <button type="button" className="icon-button account-step-back" aria-label={tr("返回")} title={tr("返回")} disabled={busy} onClick={back}><ChevronLeft size={20} /></button>
+      <button type="button" className="account-step-back" disabled={busy} onClick={back}><ChevronLeft size={18} />{tr("返回")}</button>
       <div key={step} className={`account-step${backwards ? " backwards" : ""}`}>
         {step === "key" && <form onSubmit={submit}>
           {head(KeyRound, tr("输入恢复密钥"))}
