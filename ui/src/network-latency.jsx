@@ -106,8 +106,8 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
 export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false, watch = true }) {
   const tr = useTranslation();
   useLatencyViewer(watch);
-  // In the popup, 检测中… and 暂无数据 are states, not values: muted, as the
-  // speed row's 暂无数据 (12-08).
+  // In the popup 检测中… is a state, not a value: muted. 暂无数据 greys the
+  // whole item, icon too, as the speed item (is-empty, 12-10).
   const text = enabled ? sample?.label || (inMenu ? "检测中…" : "测延迟…") : "暂无数据";
   return (
     <button
@@ -122,7 +122,7 @@ export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false, w
       onClick={onRemeasure}
     >
       <Activity size={12} />
-      <span className={inMenu && (text === "检测中…" || text === "暂无数据") ? "status-menu-muted" : undefined}>{tr(text)}</span>
+      <span className={inMenu && text === "检测中…" ? "status-menu-muted" : undefined}>{tr(text)}</span>
     </button>
   );
 }
