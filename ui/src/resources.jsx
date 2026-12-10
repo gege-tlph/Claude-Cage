@@ -8,8 +8,8 @@ import { useWindowVisibility } from "./window-visibility";
 function resourceNames(draft, data, preallocate) {
   const names = [];
   if (!draft.automatic) {
-    if (draft.memory_gib !== data.memory_gib) names.push("内存上限");
     if (draft.cpus !== data.cpus) names.push("CPU 上限");
+    if (draft.memory_gib !== data.memory_gib) names.push("内存上限");
     if (draft.disk_gib !== data.disk_gib) names.push("硬盘上限");
   }
   if (preallocate !== Boolean(data.preallocate)) names.push("启动时分配全部内存");
@@ -147,8 +147,8 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   if (data?.runtime === "container") return <section className="environment-versions" aria-label={tr("计算资源")}>
     <h4>{tr("服务器容器资源上限")}</h4>
     <div className="setting-summary-row"><span>{tr("资源限制核验")}</span><strong>{data.running ? resourcesVerified ? tr("已核验") : tr("未通过核验") : tr("环境未运行")}</strong></div>
-    <div className="setting-summary-row"><span>{tr("容器内存上限")}</span><strong>{data.running ? resourcesVerified ? gib(data.configured_memory_bytes) : tr("未核验") : gib(data.recommended_memory_bytes)}</strong></div>
     <div className="setting-summary-row"><span>{tr("容器 CPU 上限")}</span><strong>{data.running ? resourcesVerified ? tr("{0} 个逻辑核心", (data.configured_cpus)) : tr("未核验") : tr("{0} 个逻辑核心", (data.recommended_cpus))}</strong></div>
+    <div className="setting-summary-row"><span>{tr("容器内存上限")}</span><strong>{data.running ? resourcesVerified ? gib(data.configured_memory_bytes) : tr("未核验") : gib(data.recommended_memory_bytes)}</strong></div>
     <div className="setting-summary-row"><span>{tr("进程与线程总数上限")}</span><strong>{data.running ? resourcesVerified ? data.pids_limit : tr("未核验") : tr("运行后核验")}</strong></div>
     <p className="field-help">{data.running ? resourcesVerified ? tr("已从服务器核验容器所属资源组的实际限制。实时内存与 CPU 用量尚未提供。") : tr("无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。") : tr("环境尚未运行，当前显示部署配置中的资源上限。")}</p>
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
@@ -162,13 +162,13 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
     {draft ? <form ref={form} className="resource-allocation" onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
-        <label><span>{tr("内存上限")}</span>
-          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" required value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
-          <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
-        </label>
         <label><span>{tr("CPU 上限")}</span>
           <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" required value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
           <small id="resource-cpu-help">{tr("默认") + " "}{data.recommended_cpus}{" " + tr("个 · 可调") + " "}{data.min_cpus || 1}–{data.max_cpus}{" " + tr("个")}</small>
+        </label>
+        <label><span>{tr("内存上限")}</span>
+          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" required value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
+          <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
         </label>
         <label><span>{tr("硬盘上限")}</span>
           <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" required value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
@@ -191,14 +191,14 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
     {data?.running && <div className="resource-runtime">
       <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5></div>
       {/* Four tiles instead of eight rows (user 12-08): what is used, of what,
-          and the limit this start runs with. */}
+          and the limit this start runs with. CPU first, as in the form (user 12-10). */}
       <div className="resource-tiles">
-        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.configured_memory_bytes))}
-          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : tr("等待采样")}
-          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} />
         <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.configured_cpus))}
           value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : tr("等待采样")}
           ratio={fresh && Number.isFinite(observation.cpu_percent) ? observation.cpu_percent / 100 : null} />
+        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.configured_memory_bytes))}
+          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : tr("等待采样")}
+          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} />
         {data.configured_disk_bytes > 0 && <ResourceTile name={tr("环境硬盘")} limit={tr("上限 {0}", gib(data.configured_disk_bytes))}
           value={fresh && guest?.disk_total_bytes ? `${gib(guest.disk_used_bytes)} / ${gib(guest.disk_total_bytes)}` : tr("等待采样")}
           ratio={fresh && guest?.disk_total_bytes ? guest.disk_used_bytes / guest.disk_total_bytes : null} />}
