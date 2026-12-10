@@ -428,6 +428,20 @@ func run() int {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "ok"})
 		return 0
 	}
+	// The native launcher, once the system has verified its user, asks this
+	// computer's workload for a one-time proof (verifySystemAccount).
+	if args[0] == "account-proof" {
+		if len(args) != 2 || args[1] != "--json" {
+			return fail(fmt.Errorf("account-proof --json"))
+		}
+		proof, err := workbench.AccountSystemProof(path)
+		if err != nil {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
+			return 1
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "ok", "proof": proof})
+		return 0
+	}
 	if args[0] == "log-relay" {
 		if len(args) != 2 {
 			return 2
