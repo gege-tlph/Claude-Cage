@@ -307,6 +307,20 @@ func TestDeleteAccountConfirmedByPasswordProofOrName(t *testing.T) {
 	}
 }
 
+// Deleting everything still clears the environment's sign-ins: its disk may
+// not go (a container, or a failed removal), and a fresh one has none to
+// clear, which is harmless.
+func TestDeleteAllAlsoClearsTheEnvironmentsSignIns(t *testing.T) {
+	s, _ := accountResetServer(t)
+	s.accountWipeGuest = func(context.Context) error { return errGuestWipeWaits }
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest || wipe.DataDone || wipe.Scope != accountWipeAll {
+		t.Fatalf("record after deleting all: %+v", wipe)
+	}
+}
+
 func TestSystemProofChangesThePasswordWithoutLosingData(t *testing.T) {
 	s, _ := accountResetServer(t)
 	original := append([]byte(nil), s.account.key...)
@@ -414,5 +428,55 @@ func TestAccountWipeCommandRunsAsRootWithTheHomes(t *testing.T) {
 	command := accountWipeCommand("/home/dev", "/home/browser")
 	if !strings.HasPrefix(command, "exec sudo -n /usr/bin/python3 -I -c ") || !strings.HasSuffix(command, " /home/dev /home/browser") {
 		t.Fatal(command)
+	}
+}
+
+// The desktop gateway carries this window's proof to whichever computer the
+// window shows: a keyless reset or deletion never goes to another computer,
+// nor from cage agent on this one, even with the window's cookie.
+func TestGatewayKeepsAccountResetAndDeleteOnThisComputer(t *testing.T) {
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; w.WriteHeader(200) }))
+	defer upstream.Close()
+	s := testServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.remote = newDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: upstream})
+	t.Cleanup(s.remote.close)
+	d := s.remote.desktop
+	session := &remotehost.Session{Origin: upstream.URL, Client: upstream.Client(), Transport: upstream.Client().Transport, Context: ctx,
+		Manifest: remotehost.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("c", 64)}}
+	send := func(path, initiator string) int {
+		r := httptest.NewRequest(http.MethodPost, s.origin+path, strings.NewReader(`{"scope":"account","password":"initial-test-password"}`))
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(connectionHeader, "conn-1")
+		if initiator != "" {
+			r.Header.Set(jobInitiatorHeader, initiator)
+		}
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, mode := range []string{"remote", "local"} {
+		d.mu.Lock()
+		d.active = &desktopTarget{id: "conn-1", mode: mode, ctx: ctx, cancel: cancel, session: session}
+		d.generation = "conn-1"
+		d.mu.Unlock()
+		for _, path := range []string{"/api/account/forgot-reset", "/api/account/delete"} {
+			if mode == "remote" {
+				if code := send(path, ""); code != http.StatusForbidden {
+					t.Errorf("%s to another computer from the window: %d", path, code)
+				}
+			}
+			if code := send(path, jobInitiatorAgent); code != http.StatusForbidden {
+				t.Errorf("%s by cage agent (%s): %d", path, mode, code)
+			}
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("%d refused requests reached a backend", hits)
 	}
 }

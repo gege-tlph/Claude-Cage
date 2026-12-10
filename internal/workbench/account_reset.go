@@ -448,7 +448,7 @@ func (s *Server) resetWithoutKey(ctx context.Context, password string) (string, 
 func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 	var wipe accountWipe
 	err := s.account.deleteRecord(func(old *accountRecord) error {
-		wipe = accountWipe{For: accountWipeDeleted, Scope: scope, Trusted: trustedCredentialIDs(old), Guest: scope != accountWipeAll, Created: time.Now().Unix()}
+		wipe = accountWipe{For: accountWipeDeleted, Scope: scope, Trusted: trustedCredentialIDs(old), Guest: true, Created: time.Now().Unix()}
 		if err := writePrivate(s.accountWipePath(), &wipe); err != nil {
 			return errors.New("账户未能删除，请重试")
 		}
