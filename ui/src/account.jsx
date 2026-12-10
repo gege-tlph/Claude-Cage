@@ -768,7 +768,6 @@ function AccountRecovery({ onBack, onReset }) {
     {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
   </button>;
   const failure = error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>;
-  const verifiedTag = way === "clear" && <p className="account-step-verified"><ShieldCheck size={13} aria-hidden="true" />{mac ? tr("已验证 Mac 账户") : tr("已验证 Windows 账户")}</p>;
   const head = (Icon, title, tone = "") => <>
     <span className={`account-step-icon ${tone}`} aria-hidden="true"><Icon size={30} strokeWidth={1.8} /></span>
     <h1>{title}</h1>
@@ -807,8 +806,8 @@ function AccountRecovery({ onBack, onReset }) {
           </button>
         </div>}
         {step === "password" && <form onSubmit={submit}>
+          {/* What is cleared and the verification were on the step before (user 12-11). */}
           {head(LockKeyhole, tr("设置新密码"))}
-          {verifiedTag}
           <div className="account-step-pair">
             {/* Enter here goes on to the confirmation (its arrow waits for both). */}
             <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" inline
@@ -824,7 +823,6 @@ function AccountRecovery({ onBack, onReset }) {
               action={arrow(password && confirmation, way === "clear" ? tr("清除并重置密码") : tr("重置密码"))} />
           </div>
           {wrong.count > 0 && <p key={wrong.count} className="sr-only" role="alert">{tr(wrong.text)}</p>}
-          {way === "clear" && <p className="account-step-warn">{tr("将清除")}{tr("：")}{FORGOT_CLEARED.map(([, name]) => tr(name)).join(tr("、"))}</p>}
           {failure}
         </form>}
       </div>

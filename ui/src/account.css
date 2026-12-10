@@ -609,14 +609,6 @@
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .account-step-who > .account-avatar { width: 22px; height: 22px; font-size: 11px; }
-.account-step-verified {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--success);
-}
 .account-step .account-field { width: 100%; margin-top: 28px; gap: 0; }
 .account-step-pair { width: 100%; margin-top: 28px; display: flex; flex-direction: column; gap: 10px; }
 .account-step-pair > .account-field { margin-top: 0; }
@@ -667,7 +659,6 @@
 .account-step-kept { width: 100%; margin: 12px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .account-step-kept > span { margin-right: 8px; font-weight: 600; color: var(--success); }
 .account-step-submit { width: 100%; min-height: 48px; margin-top: 24px; border-radius: 14px; font-size: 15px; }
-.account-step-warn { margin: 14px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
 .account-step .account-error { margin: 14px 0 0; text-align: center; }
 .account-step-cleared { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
 .account-key-card {
