@@ -73,16 +73,25 @@ function timeGreeting(hour) {
   return "夜深了";
 }
 
-// After the line: slow blinks, then the caret fades (home-greeting.css).
-// Two quick blinks and gone felt hurried (user 12-10).
-export const CARET_BLINK_MS = 1100, CARET_BLINKS = 3, CARET_FADE_MS = 600;
+// The typing rhythm (user 12-10: two quick blinks and gone felt hurried).
+// The caret fades in and waits a moment, the line types at an easy pace
+// with a breath at punctuation, each character easing in; then the caret
+// blinks slowly three times and fades. home-greeting.css takes the caret
+// timings from these through custom properties.
+export const TYPING = {
+  leadMs: 650,
+  charMs: [70, 120],
+  pauseMs: 280,
+  blinkMs: 1200,
+  blinks: 3,
+  fadeMs: 800,
+};
 
 // Typed out a character at a time behind a caret (user 12-08). The rest of
 // the line holds its place unseen, so centred text does not drift while it
-// types. The caret stays solid while it types, as an editor's does, blinks
-// slowly a few times after the end, then fades. Reduced motion (the system
-// setting or 外观's own switch) shows the whole line at once. Screen readers
-// get the whole line.
+// types. The caret stays solid while it types, as an editor's does.
+// Reduced motion (the system setting or 外观's own switch) shows the whole
+// line at once, with no caret. Screen readers get the whole line.
 function Typed({ text }) {
   const characters = useMemo(() => Array.from(text), [text]);
   const reduce = reducedMotion();
@@ -94,24 +103,30 @@ function Typed({ text }) {
     setCount(0);
     setCaret("typing");
     let shown = 0, timer;
+    const [fastest, slowest] = TYPING.charMs;
     const step = () => {
       shown += 1;
       setCount(shown);
       if (shown < characters.length) {
-        timer = setTimeout(step, /[，。？！、,.?!]/.test(characters[shown - 1]) ? 220 : 55 + Math.random() * 45);
+        timer = setTimeout(step, /[，。？！、；：,.?!;:]/.test(characters[shown - 1]) ? TYPING.pauseMs : fastest + Math.random() * (slowest - fastest));
         return;
       }
       setCaret("blink");
       timer = setTimeout(() => {
         setCaret("fade");
-        timer = setTimeout(() => setCaret(false), CARET_FADE_MS);
-      }, CARET_BLINK_MS * CARET_BLINKS);
+        timer = setTimeout(() => setCaret(false), TYPING.fadeMs);
+      }, TYPING.blinkMs * TYPING.blinks);
     };
-    timer = setTimeout(step, 380);
+    timer = setTimeout(step, TYPING.leadMs);
     return () => clearTimeout(timer);
   }, [characters, reduce]);
-  return <span className="typed" aria-label={text} role="text">
-    <span aria-hidden="true">{characters.slice(0, count).join("")}</span>
+  // The newest character eases in on its own; the ones before it are plain.
+  const typed = characters.slice(0, count);
+  const newest = !reduce && count > 0 ? typed.pop() : "";
+  return <span className="typed" aria-label={text} role="text" style={{
+    "--caret-blink": `${TYPING.blinkMs}ms`, "--caret-blinks": TYPING.blinks, "--caret-fade": `${TYPING.fadeMs}ms`,
+  }}>
+    <span aria-hidden="true">{typed.join("")}{newest && <span key={count} className="typed-new">{newest}</span>}</span>
     {caret && <span className={`typed-caret ${caret}`} aria-hidden="true" />}
     <span className="typed-rest" aria-hidden="true">{characters.slice(count).join("")}</span>
   </span>;

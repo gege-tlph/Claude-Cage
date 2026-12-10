@@ -17,16 +17,21 @@
   vertical-align: -0.15em;
   background: currentColor;
 }
-/* Solid while typing; after the line, three slow eased blinks
-   (CARET_BLINK_MS × CARET_BLINKS in home-greeting.jsx), then a fade (12-10). */
-.typed-caret.blink { animation: typed-blink 1100ms ease-in-out 3 both; }
-.typed-caret.fade { animation: typed-fade 600ms ease-out forwards; }
+/* The rhythm is TYPING in home-greeting.jsx (12-10). The caret eases in and
+   stays solid while typing; after the line it blinks slowly (more on than
+   off, soft edges), then fades. Each new character eases in. */
+.typed-caret.typing { animation: typed-caret-in 240ms ease-out both; }
+.typed-caret.blink { animation: typed-blink var(--caret-blink, 1200ms) ease-in-out var(--caret-blinks, 3) both; }
+.typed-caret.fade { animation: typed-fade var(--caret-fade, 800ms) ease-in-out forwards; }
+.typed-new { animation: typed-char-in 140ms ease-out both; }
+@keyframes typed-caret-in { from { opacity: 0; } }
 @keyframes typed-blink {
-  0%, 50% { opacity: 1; }
-  62%, 88% { opacity: 0; }
+  0%, 55% { opacity: 1; }
+  68%, 88% { opacity: 0; }
   100% { opacity: 1; }
 }
 @keyframes typed-fade { from { opacity: 1; } to { opacity: 0; } }
+@keyframes typed-char-in { from { opacity: 0; } }
 
 .home-recent { margin-top: 26px; text-align: start; }
 .home-recent-head {
