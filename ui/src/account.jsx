@@ -25,6 +25,8 @@ import {
   LoaderCircle,
   LockKeyhole,
   Monitor,
+  Network,
+  Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -702,7 +704,8 @@ function FerryWelcome() {
 // sign in again with.
 const FORGOT_CLEARED = [
   [SquareTerminal, "Claude Code 登录"], [Monitor, "Claude Desktop 登录"], [Globe2, "浏览器网站登录"],
-  [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Smartphone, "手机配对"], [Fingerprint, "快捷解锁"],
+  [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Network, "Tailscale 登录"], [Server, "SSH 主机凭据"],
+  [Smartphone, "手机配对"], [Fingerprint, "快捷解锁"],
 ];
 const FORGOT_KEPT = ["环境", "项目", "会话记录", "浏览器书签与历史", "设置与代理"];
 const FORGOT_BACK = { key: null, clear: "key", password: null };

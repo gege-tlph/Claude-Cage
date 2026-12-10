@@ -7307,5 +7307,7 @@
   "浏览器书签与历史": "Browser bookmarks and history",
   "账户与全部登录": "Account and all sign-ins",
   "Claude Code 会话记录": "Claude Code conversation history",
-  "Claude Desktop 数据": "Claude Desktop data"
+  "Claude Desktop 数据": "Claude Desktop data",
+  "Tailscale 登录": "Tailscale sign-in",
+  "SSH 主机凭据": "SSH host credentials"
 }
