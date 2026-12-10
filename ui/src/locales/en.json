@@ -7328,5 +7328,10 @@
   "关闭上方标签": "Close tabs above",
   "关闭下方标签": "Close tabs below",
   "已关闭 {0} 个标签": "Closed {0} tabs",
-  "关闭 {0} 个标签？": "Close {0} tabs?"
+  "关闭 {0} 个标签？": "Close {0} tabs?",
+  "下载次数": "Downloads",
+  "收起 {0} 的工具栏": "Collapse the toolbar of {0}",
+  "展开 {0} 的工具栏": "Expand the toolbar of {0}",
+  "收起工具栏": "Collapse toolbar",
+  "展开工具栏": "Expand toolbar"
 }

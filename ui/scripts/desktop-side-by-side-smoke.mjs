@@ -9,8 +9,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { beside: "Open side by side", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running" }
-  : { beside: "并排打开", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中" };
+  ? { beside: "Open side by side", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", fold: "Collapse toolbar", unfold: "Expand toolbar" }
+  : { beside: "并排打开", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", fold: "收起工具栏", unfold: "展开工具栏" };
 const instanceA = "b".repeat(24);
 const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: true, dedicated: false }];
 // The backend names an unrenamed default Desktop this way in every language.
@@ -100,8 +100,31 @@ try {
   const defaultName = defaultRow.locator(".account-desktop-label");
   assert.equal((await defaultName.textContent()).trim(), en ? "Default Desktop" : "默认 Desktop");
 
+  // Upstream #1682: both halves fold their title bars, and both screens then
+  // start at the top on one line; nothing reconnects.
+  const connections = sockets.length;
+  await defaultPane.getByTitle(t.fold, { exact: true }).click();
+  await instancePane.getByTitle(t.fold, { exact: true }).click();
+  assert.equal(await defaultPane.locator(":scope > header").count(), 0);
+  assert.equal(await instancePane.locator(":scope > header").count(), 0);
+  const [foldedLeft, foldedRight] = [await defaultPane.locator(".remote-canvas").boundingBox(), await instancePane.locator(".account-desktop-screen").boundingBox()];
+  assert.equal(foldedLeft.y, foldedRight.y, `folded: the screens start at different heights (${foldedLeft.y} / ${foldedRight.y})`);
+  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-folded.png` });
+  await defaultPane.getByTitle(t.unfold, { exact: true }).click();
+  await instancePane.getByTitle(t.unfold, { exact: true }).click();
+  await assertSideBySide("unfolded");
+  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split.png` });
+  assert.equal(sockets.length, connections, "folding a title bar reconnected a screen");
+
+  // The instance pane has its own 退出分屏: the default Desktop is then shown
+  // the usual way, without the split's title bar.
+  await instancePane.getByRole("button", { name: t.exit, exact: true }).click();
+  await instancePane.waitFor({ state: "detached" });
+  await defaultPane.waitFor();
+  assert.equal(await defaultPane.locator(":scope > header").count(), 0);
+
   assert.deepEqual(errors, []);
-  console.log(`desktop side by side (${lang}): both entries open default left and instance right, exit folds one pane, no restart`);
+  console.log(`desktop side by side (${lang}): both entries open default left and instance right, exit folds one pane from either side, title bars fold, no restart`);
 } finally {
   await browser.close();
 }

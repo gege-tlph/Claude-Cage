@@ -9,15 +9,20 @@ import {
   desktopMergeNoticeTarget,
   desktopLabel,
   desktopTitle,
+  desktopToolbarStorageKey,
   fallbackDesktopInstance,
   flatDesktopTooltip,
   hasDefaultDesktop,
   isMultiDesktopMode,
   mergedDefaultInstance,
+  readDesktopToolbarCollapsed,
   reconcileAccountDesktopPanes,
+  saveDesktopToolbarCollapsed,
   soleDesktopInstance,
   visibleDesktopCount,
   workbenchAudioEnabled,
+  pasteActiveDesktopPane,
+  removeDesktopPane,
 } from "./account-desktop-state.mjs";
 import { setMessages } from "./message-catalog.mjs";
 
@@ -33,11 +38,12 @@ test("default and independent Desktop split left/right from either entry without
   assert.deepEqual(addDesktopBeside([], instanceA, null), [instanceA]);
 });
 
-test("catalog refresh keeps the mixed split, but merging accounts never shows the same guest twice", () => {
+test("catalog refresh keeps the mixed split, drops a removed default, and merging accounts never shows the same guest twice", () => {
   const mixed = [defaultDesktop, instanceA];
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop, instanceA] }), mixed);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA] }), mixed);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], redirects: { default: instanceA.id } }), [instanceA]);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], default_removed: true }), [instanceA]);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop] }), [defaultDesktop]);
 });
 
@@ -57,6 +63,38 @@ test("shared audio and microphone stay enabled while viewing numbered account de
   assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
+});
+
+test("numbered Desktop toolbars default to expanded and remember collapse per instance (#1529)", () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => (values.has(key) ? values.get(key) : null),
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  };
+  const keyA = desktopToolbarStorageKey(instanceA.id);
+  const keyB = desktopToolbarStorageKey(instanceB.id);
+  assert.notEqual(keyA, keyB);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), false);
+
+  saveDesktopToolbarCollapsed(keyA, true, storage);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), true);
+  assert.equal(readDesktopToolbarCollapsed(keyB, storage), false);
+
+  // Expanding again forgets the instance instead of storing a default.
+  saveDesktopToolbarCollapsed(keyA, false, storage);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), false);
+  assert.equal(values.size, 0);
+
+  // Remote viewers keep their own preference through the client storage scope.
+  assert.equal(desktopToolbarStorageKey("x", (key) => `${key}:remote:host`), "cage.desktop-toolbar-collapsed:x:remote:host");
+
+  // Unavailable storage leaves the toolbar expanded and usable.
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); }, removeItem() { throw new Error("denied"); } };
+  assert.equal(readDesktopToolbarCollapsed(keyA, broken), false);
+  assert.doesNotThrow(() => saveDesktopToolbarCollapsed(keyA, true, broken));
+  assert.equal(readDesktopToolbarCollapsed(keyA, null), false);
+  assert.doesNotThrow(() => saveDesktopToolbarCollapsed(keyA, true, null));
 });
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
@@ -230,4 +268,72 @@ test("claudeDesktopUpdateEventAction deduplicates prompts and respects active jo
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-update" }, dialogOpen: false, prompting: false }), "ignore");
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-install" }, dialogOpen: false, prompting: false }), "ignore");
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "environment-tools" }, dialogOpen: false, prompting: false }), "busy");
+});
+
+test("removeDesktopPane exits split from either pane and normalizes sole default back to []", () => {
+  assert.deepEqual(removeDesktopPane([defaultDesktop, instanceA], "default"), [instanceA]);
+  assert.deepEqual(removeDesktopPane([defaultDesktop, instanceA], instanceA.id), []);
+  assert.deepEqual(removeDesktopPane([instanceA, instanceB], instanceA.id), [instanceB]);
+  assert.deepEqual(removeDesktopPane([instanceA, instanceB], instanceB.id), [instanceA]);
+  assert.deepEqual(removeDesktopPane([instanceA], instanceA.id), []);
+});
+
+test("pasteActiveDesktopPane reports unavailable focused pane without falling back to the other split pane", () => {
+  const pasted = [];
+  const defaultControl = { pasteText: (text) => { pasted.push(["default", text]); return true; } };
+  const connectingA = { pasteText: () => false };
+  const readyB = { pasteText: (text) => { pasted.push(["b", text]); return true; } };
+  const controls = new Map([[instanceA.id, connectingA], [instanceB.id, readyB]]);
+
+  let unavailable = 0;
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: instanceA.id,
+      defaultControl,
+      controls,
+      text: "hello",
+      onUnavailable: () => { unavailable++; },
+    }),
+    false,
+  );
+  assert.equal(unavailable, 1);
+  assert.deepEqual(pasted, []);
+
+  // Missing control entry (pane still mounting) also notifies instead of falling back.
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: "missing-pane",
+      defaultControl,
+      controls,
+      text: "hello",
+      onUnavailable: () => { unavailable++; },
+    }),
+    false,
+  );
+  assert.equal(unavailable, 2);
+  assert.deepEqual(pasted, []);
+
+  // Ready focused pane receives text without triggering unavailable notice.
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: "default",
+      defaultControl,
+      controls,
+      text: "for-default",
+      onUnavailable: () => { unavailable++; },
+    }),
+    true,
+  );
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: instanceB.id,
+      defaultControl,
+      controls,
+      text: "for-b",
+      onUnavailable: () => { unavailable++; },
+    }),
+    true,
+  );
+  assert.equal(unavailable, 2);
+  assert.deepEqual(pasted, [["default", "for-default"], ["b", "for-b"]]);
 });

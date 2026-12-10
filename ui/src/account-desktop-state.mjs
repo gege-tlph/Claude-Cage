@@ -24,6 +24,23 @@ export function addDesktopBeside(panes, account, defaultEntry) {
   return current.length ? [current[0], account] : [account];
 }
 
+// removeDesktopPane takes one pane out of a split (upstream #1682). A
+// default Desktop left on its own is no split: [] shows it the usual way.
+export function removeDesktopPane(panes, id) {
+  const next = panes.filter((pane) => pane.id !== id);
+  if (next.length === 1 && next[0].id === "default") return [];
+  return next;
+}
+
+// pasteActiveDesktopPane pastes into the focused pane only, never the other
+// half of the split; onUnavailable when that pane cannot take it.
+export function pasteActiveDesktopPane({ activePaneID, defaultControl, controls, text, onUnavailable }) {
+  const target = activePaneID === "default" ? defaultControl : controls?.get(activePaneID);
+  if (target?.pasteText(text)) return true;
+  onUnavailable?.();
+  return false;
+}
+
 export function hasDefaultDesktop(catalog) {
   if (!catalog) return true;
   return !catalog.default_removed && !catalog.redirects?.default;
@@ -85,6 +102,8 @@ export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault =
   const updated = [];
   for (const pane of oldPanes) {
     const id = catalog.redirects?.[pane.id] || pane.id;
+    // A removed default Desktop leaves the split (upstream #1585).
+    if (id === "default" && !hasDefaultDesktop(catalog)) continue;
     const item = catalog.instances.find((a) => a.id === id) || (pane.id === id && id === "default" ? pane : null);
     if (!item || seen.has(id)) continue;
     seen.add(id);
@@ -136,6 +155,28 @@ export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
     return "busy";
   }
   return "prompt";
+}
+
+// #1529: a numbered Desktop pane's account toolbar can be collapsed to give
+// the remote display its height. The choice is a per-instance viewer
+// preference: expanded unless this client stored "collapsed" for the id.
+const desktopToolbarPrefix = "cage.desktop-toolbar-collapsed:";
+export const desktopToolbarStorageKey = (id, scope = (key) => key) => scope(desktopToolbarPrefix + id);
+
+export function readDesktopToolbarCollapsed(key, storage) {
+  try {
+    return (storage ?? globalThis.localStorage)?.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveDesktopToolbarCollapsed(key, collapsed, storage) {
+  try {
+    const target = storage ?? globalThis.localStorage;
+    if (collapsed) target?.setItem(key, "1");
+    else target?.removeItem(key);
+  } catch { /* The toolbar stays usable without storage; it just is not remembered. */ }
 }
 
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {
