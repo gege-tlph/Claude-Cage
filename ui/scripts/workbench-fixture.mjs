@@ -2,6 +2,8 @@
 import { createRequire } from "node:module";
 import { defaultAppearance, presets } from "../src/appearance-state.mjs";
 const require = createRequire(import.meta.url);
+// What GET /api/audio and the socket's first message carry (internal/workbench/audio.go).
+const audioFormat = { format: "s16le", sample_rate: 48000, channels: 2 };
 export async function createWorkbench({
   viewport = { width: 1280, height: 850 },
   recordVideo,
@@ -108,6 +110,10 @@ export async function createWorkbench({
           "\r\n\u001b[1mCage\u001b[0m  ·  Linux terminal\r\n\r\n~/Projects/design-lab  $ ",
         ),
       );
+    } else if (new URL(socket.url()).pathname === "/api/audio") {
+      // An idle guest: the format, then nothing until something plays. A
+      // closed socket made every page give up and toast an audio error.
+      socket.send(JSON.stringify(audioFormat));
     } else socket.close();
   });
   await context.route("**/api/**", async (route) => {
@@ -165,6 +171,8 @@ export async function createWorkbench({
     }
     if (startupFailure && path === "/status") return route.fulfill({ status: 503, body: "测试：控制服务暂不可用" });
     let result = {};
+    // Without the format, every page with audio on toasted 「声音格式不兼容」 (12-10).
+    if (path === "/audio") return route.fulfill({ json: audioFormat });
     if (path === "/favorites") {
       if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
       return route.fulfill({ json: { items: [], folders: [] } });
