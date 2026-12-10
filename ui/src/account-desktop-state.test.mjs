@@ -9,12 +9,15 @@ import {
   desktopMergeNoticeTarget,
   desktopLabel,
   desktopTitle,
+  desktopToolbarStorageKey,
   fallbackDesktopInstance,
   flatDesktopTooltip,
   hasDefaultDesktop,
   isMultiDesktopMode,
   mergedDefaultInstance,
+  readDesktopToolbarCollapsed,
   reconcileAccountDesktopPanes,
+  saveDesktopToolbarCollapsed,
   soleDesktopInstance,
   visibleDesktopCount,
   workbenchAudioEnabled,
@@ -57,6 +60,38 @@ test("shared audio and microphone stay enabled while viewing numbered account de
   assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
+});
+
+test("numbered Desktop toolbars default to expanded and remember collapse per instance (#1529)", () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => (values.has(key) ? values.get(key) : null),
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  };
+  const keyA = desktopToolbarStorageKey(instanceA.id);
+  const keyB = desktopToolbarStorageKey(instanceB.id);
+  assert.notEqual(keyA, keyB);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), false);
+
+  saveDesktopToolbarCollapsed(keyA, true, storage);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), true);
+  assert.equal(readDesktopToolbarCollapsed(keyB, storage), false);
+
+  // Expanding again forgets the instance instead of storing a default.
+  saveDesktopToolbarCollapsed(keyA, false, storage);
+  assert.equal(readDesktopToolbarCollapsed(keyA, storage), false);
+  assert.equal(values.size, 0);
+
+  // Remote viewers keep their own preference through the client storage scope.
+  assert.equal(desktopToolbarStorageKey("x", (key) => `${key}:remote:host`), "cage.desktop-toolbar-collapsed:x:remote:host");
+
+  // Unavailable storage leaves the toolbar expanded and usable.
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); }, removeItem() { throw new Error("denied"); } };
+  assert.equal(readDesktopToolbarCollapsed(keyA, broken), false);
+  assert.doesNotThrow(() => saveDesktopToolbarCollapsed(keyA, true, broken));
+  assert.equal(readDesktopToolbarCollapsed(keyA, null), false);
+  assert.doesNotThrow(() => saveDesktopToolbarCollapsed(keyA, true, null));
 });
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
