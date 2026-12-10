@@ -321,6 +321,15 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "请在本机 Cage lite 窗口处理授权请求", http.StatusForbidden)
 		return true
 	}
+	// The local transport carries this computer's window proof for any
+	// caller: a keyless reset and 删除账户 pass only from that window, and
+	// never to another computer (user 12-11).
+	if r.URL.Path == "/api/account/forgot-reset" || r.URL.Path == "/api/account/delete" {
+		if remote || !s.hasTrustedView(r) || requestInitiator(r) == jobInitiatorAgent {
+			http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
+			return true
+		}
+	}
 	// A remote host's questions reach this computer over its approval
 	// channel, never as a window's event stream.
 	if remote && (r.URL.Path == "/api/projects/client-share" || strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") || r.URL.Path == "/api/host-tools/client-bridge") {

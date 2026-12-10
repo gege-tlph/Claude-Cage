@@ -71,7 +71,7 @@ test("only a job that starts the environment is shown as starting it", () => {
     assert.deepEqual(state({ vm_running: true, ready: true, job: running(kind) }), { environment: "busy", status: "应用中" }, kind + " before it stops the environment");
     assert.deepEqual(state({ vm_running: false, job: { ...running(kind), running: false, error: "失败" } }), { environment: "stopped", status: "已停止" }, kind + " failed");
   }
-  for (const kind of ["proxy", "proxy-update", "proxy-network", "storage", "storage-recovery", "settings", "project", "device-reset", "logout", ""])
+  for (const kind of ["proxy", "proxy-update", "proxy-network", "storage", "storage-recovery", "settings", "project", "device-reset", "account-delete", ""])
     assert.deepEqual(state({ vm_running: false, job: running(kind) }), { environment: "busy", status: "应用中" }, kind);
   assert.deepEqual(state({ vm_running: false, job: running("safety") }), { environment: "busy", status: "检查中" });
   assert.deepEqual(state({ vm_running: true, job: running("start") }), { environment: "busy", status: "应用中" });

@@ -718,6 +718,9 @@ const DELETE_ALL = [
   [Monitor, "Claude Desktop 数据"], [Globe2, "浏览器数据"], [Folder, "项目列表"], [Settings, "设置与代理"],
 ];
 const DELETE_KEPT = { account: FORGOT_KEPT, all: ["项目文件夹", "已下载的安装文件"] };
+// Clearing the sign-ins in a running environment ends what uses them
+// (account_wipe.py): said only while it runs. A draft (D-71-7).
+const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览器、Claude Desktop 将结束运行，请确认你的工作已保存。";
 // The keyless reset and deleting the account only in the Cage lite app on
 // this computer: from a browser or another computer, whoever reaches the
 // screen could wipe the account and take the environment. The backend must
@@ -752,6 +755,9 @@ function AccountRecovery({ onBack, onReset }) {
   // computer, nothing does.
   const [system, setSystem] = useState(() => onThisComputer() ? "verify" : "elsewhere");
   const [name, setName] = useState("");
+  // What confirmed it, sent with the reset: the proof the launcher got from
+  // the system's sign-in, or the account name typed in its place.
+  const [confirmed, setConfirmed] = useState({});
   const [nameShake, setNameShake] = useState(false);
   const [nameMiss, setNameMiss] = useState(0);
   useEffect(() => {
@@ -774,14 +780,14 @@ function AccountRecovery({ onBack, onReset }) {
     setBusy(true); setError("");
     try {
       const result = await native("verifySystemAccount", { operation: "verify", reason: tr("重置 Cage lite 密码") });
-      if (result?.verified) { setWay("clear"); go("password"); }
+      if (result?.verified && result.proof) { setConfirmed({ system_proof: result.proof }); setWay("clear"); go("password"); }
       else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
     } catch { setError("系统账户验证未通过"); }
     finally { setBusy(false); }
   };
   const confirmName = (event) => {
     event.preventDefault();
-    if (name.trim() === account.username) { setWay("clear"); go("password"); return; }
+    if (name.trim() === account.username) { setConfirmed({ username: name.trim() }); setWay("clear"); go("password"); return; }
     setName(""); setNameShake(true); setNameMiss((count) => count + 1);
   };
   const submit = async (event) => {
@@ -802,11 +808,14 @@ function AccountRecovery({ onBack, onReset }) {
     setBusy(true); setError("");
     try {
       await act(way === "key" ? "recovery-reset" : "forgot-reset",
-        { ...(way === "key" ? { recovery_key: code } : {}), password, confirm_password: confirmation });
+        { ...(way === "key" ? { recovery_key: code } : confirmed), password, confirm_password: confirmation });
       onReset();
     } catch (e) {
       if (way === "key" && /恢复密钥/.test(e.message)) {
         setPassword(""); setConfirmation(""); go("key", true); setKeyShake(true); setKeyMiss((count) => count + 1);
+      } else if (way === "clear" && /系统账户验证|账户名/.test(e.message)) {
+        // The proof is good once, for two minutes: verify again.
+        setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true); setError(e.message);
       } else setError(e.message);
     } finally { setBusy(false); }
   };
@@ -844,6 +853,7 @@ function AccountRecovery({ onBack, onReset }) {
             <ul>{FORGOT_CLEARED.map(([Icon, name]) => <li key={name}><Icon size={16} aria-hidden="true" />{tr(name)}</li>)}</ul>
           </div>
           <p className="account-step-kept"><span>{tr("保留")}</span>{FORGOT_KEPT.map((name) => tr(name)).join(tr("、"))}</p>
+          {account.background_running && <p className="account-step-ends">{tr(SIGN_IN_WIPE_ENDS)}</p>}
           {failure}
           {system === "elsewhere" ? <p className="account-step-local"><Monitor size={15} aria-hidden="true" />{tr("仅限在本机操作")}</p>
             : system === "name" ? <form className="account-step-name" onSubmit={confirmName}>
@@ -917,7 +927,7 @@ function AccountProof({ label, value, onChange }) {
     setBusy(true); setError("");
     try {
       const result = await native("verifySystemAccount", { operation: "verify", reason: tr("验证 Cage lite 账户") });
-      if (result?.verified) onChange({ system_proof: result.proof || "verified" });
+      if (result?.verified && result.proof) onChange({ system_proof: result.proof });
       else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
     } catch { setError("系统账户验证未通过"); }
     finally { setBusy(false); }
@@ -1044,6 +1054,7 @@ function AccountDeleteSettings({ disabled }) {
               <ul>{(scope === "all" ? DELETE_ALL : DELETE_ACCOUNT).map(([Icon, label]) => <li key={label}><Icon size={16} aria-hidden="true" />{tr(label)}</li>)}</ul>
             </div>
             <p className="account-step-kept"><span>{tr("保留")}</span>{DELETE_KEPT[scope].map((label) => tr(label)).join(tr("、"))}</p>
+            {account.background_running && <p className="account-step-ends">{tr(SIGN_IN_WIPE_ENDS)}</p>}
             {byName
               ? <div className="account-field">
                 <label htmlFor="account-delete-name">{tr("账户名")}</label>

@@ -1,0 +1,536 @@
+package workbench
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
+		"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
+)
+
+// A password reset without the recovery key (忘记密码 → 没有恢复密钥) and
+// 删除账户 (user 12-11). The one who resets is this computer's system user,
+// not necessarily whoever signed in to Claude, the sites and the phone, so
+// every sign-in goes: Claude Code (all accounts), Claude Desktop, the
+// browser's site logins, the password vault, plugin secrets, the Tailscale
+// sign-in, saved SSH host credentials, paired phones, quick unlock and 记住我.
+// The environment, projects, conversation history, bookmarks and history,
+// settings and the proxies (Ferry included) stay.
+//
+// The clearing is recorded before the account changes (account-wipe.json),
+// for the account record it follows. What this computer keeps is cleared at
+// once, or at the next start of the backend if that was cut short. What the
+// environment keeps needs it running: while it is stopped the clearing waits
+// for its next start, before the network opens and anything there can use
+// those sign-ins.
+
+//go:embed account_wipe.py
+var accountWipeScript string
+
+var accountWipeProgram = sync.OnceValue(func() string { return inlinePython("account_wipe.py", accountWipeScript) })
+
+const accountWipeFile = "account-wipe.json"
+
+const (
+	accountWipeReset   = "reset"
+	accountWipeAccount = "account"
+	accountWipeAll     = "all"
+	accountWipeDeleted = "deleted"
+)
+
+type accountWipe struct {
+	// For is the account record this clearing follows (recordFingerprint),
+	// or "deleted". A record that is not that one means the change never
+	// happened: the clearing is dropped. Empty once the change is written:
+	// the clearing is then owed whatever the account does next.
+	For   string `json:"for"`
+	Scope string `json:"scope"`
+	// Trusted are the 记住我 / 受信任的本机 credentials of the old record.
+	Trusted  []string `json:"trusted,omitempty"`
+	HostDone bool     `json:"host_done,omitempty"`
+	Guest    bool     `json:"guest"`
+	// DataDone: scope all, the environment and this computer's data are gone.
+	DataDone bool  `json:"data_done,omitempty"`
+	Created  int64 `json:"created"`
+}
+
+func recordFingerprint(record *accountRecord) string {
+	if record == nil {
+		return accountWipeDeleted
+	}
+	digest := sha256.New()
+	digest.Write(record.Salt)
+	digest.Write(record.SealedKey)
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+func trustedCredentialIDs(record *accountRecord) []string {
+	var ids []string
+	if record == nil {
+		return nil
+	}
+	if record.TrustedDevice != "" {
+		ids = append(ids, record.TrustedDevice)
+	}
+	if record.TrustedUnlock != nil && record.TrustedUnlock.ID != "" {
+		ids = append(ids, record.TrustedUnlock.ID)
+	}
+	return ids
+}
+
+// forgotReset gives the account a new data key under the new password and a
+// new recovery key. before records the clearing first, for the new record.
+// The workspace stays locked: the new password opens it.
+func (a *localAccount) forgotReset(password string, before func(old, next *accountRecord) error) (string, error) {
+	if err := validAccountPassword(password); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.record == nil {
+		return "", errors.New("请先创建本地账户")
+	}
+	if a.record.TrustedDevice != "" {
+		return "", errors.New("请先在本机的「设置 → 账户」设置密码")
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return "", err
+	}
+	defer clear(key)
+	record := &accountRecord{Version: 1, Username: a.record.Username, Avatar: a.record.Avatar}
+	if err := sealAccountKey(record, password, key); err != nil {
+		return "", err
+	}
+	recoveryKey, err := newAccountRecovery(record, key)
+	if err != nil {
+		return "", err
+	}
+	if err = before(a.record, record); err != nil {
+		return "", err
+	}
+	if err = writePrivate(a.path, record); err != nil {
+		return "", errors.New("新密码未能保存，原密码仍然有效")
+	}
+	a.record = record
+	a.nextAttempt = time.Time{}
+	a.lockLocked()
+	return recoveryKey, nil
+}
+
+// deleteRecord removes the account: the next window offers to create one.
+func (a *localAccount) deleteRecord(before func(old *accountRecord) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.record == nil {
+		return errors.New("请先创建本地账户")
+	}
+	if err := before(a.record); err != nil {
+		return err
+	}
+	if err := os.Remove(a.path); err != nil && !os.IsNotExist(err) {
+		return errors.New("账户未能删除，请重试")
+	}
+	a.record = nil
+	a.lockLocked()
+	return nil
+}
+
+// checkPassword confirms the password of an unlocked account, a second
+// later after a wrong one.
+func (a *localAccount) checkPassword(password string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.record == nil || len(a.key) != 32 {
+		return errors.New("请先解锁 Cage lite")
+	}
+	if time.Now().Before(a.nextAttempt) {
+		return errors.New("请稍后再试")
+	}
+	key, err := openAccountKey(a.record, password)
+	if err != nil {
+		a.nextAttempt = time.Now().Add(time.Second)
+		return err
+	}
+	clear(key)
+	a.nextAttempt = time.Time{}
+	return nil
+}
+
+// rewrapPassword is a password change confirmed by the system's sign-in:
+// the open data key is sealed under the new password, so nothing is lost.
+func (a *localAccount) rewrapPassword(newPassword string) error {
+	if err := validAccountPassword(newPassword); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.record == nil || len(a.key) != 32 {
+		return errors.New("请先解锁 Cage lite")
+	}
+	if a.record.TrustedDevice != "" {
+		return errors.New("请先在本机的「设置 → 账户」设置密码")
+	}
+	record, err := a.passwordRecord(a.key, newPassword)
+	if err != nil {
+		return err
+	}
+	if err = writePrivate(a.path, record); err != nil {
+		return errors.New("新密码未能保存，原密码仍然有效")
+	}
+	a.record = record
+	return nil
+}
+
+// regenerateRecovery is recovery-generate confirmed by the system's sign-in.
+func (a *localAccount) regenerateRecovery() (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.record == nil || len(a.key) != 32 {
+		return "", errors.New("请先解锁 Cage lite")
+	}
+	record := *a.record
+	code, err := newAccountRecovery(&record, a.key)
+	if err != nil {
+		return "", err
+	}
+	if err = writePrivate(a.path, &record); err != nil {
+		return "", errors.New("恢复密钥未能保存，原有恢复方式保持有效")
+	}
+	a.record = &record
+	return code, nil
+}
+
+func (s *Server) accountWipePath() string { return filepath.Join(s.profile, accountWipeFile) }
+
+func (s *Server) loadAccountWipe() *accountWipe {
+	data, err := os.ReadFile(s.accountWipePath())
+	if err != nil {
+		return nil
+	}
+	var wipe accountWipe
+	if json.Unmarshal(data, &wipe) != nil {
+		// Unreadable: clear everything again rather than nothing.
+		return &accountWipe{Scope: accountWipeReset, Guest: true}
+	}
+	return &wipe
+}
+
+func (s *Server) saveAccountWipe(wipe *accountWipe) error {
+	if wipe.HostDone && !wipe.Guest && (wipe.Scope != accountWipeAll || wipe.DataDone) {
+		if err := os.Remove(s.accountWipePath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return writePrivate(s.accountWipePath(), wipe)
+}
+
+// accountWipeCurrent reports whether a recorded clearing follows the account
+// as it is now; one that does not was recorded for a change that never
+// happened.
+func (s *Server) accountWipeCurrent(wipe *accountWipe) bool {
+	if wipe == nil {
+		return false
+	}
+	if wipe.For == "" {
+		return true
+	}
+	s.account.mu.Lock()
+	current := recordFingerprint(s.account.record)
+	s.account.mu.Unlock()
+	return current == wipe.For
+}
+
+// resumeAccountWipe runs at the backend's start: the part on this computer
+// that a reset or a deletion did not finish.
+func (s *Server) resumeAccountWipe() {
+	wipe := s.loadAccountWipe()
+	if wipe == nil {
+		return
+	}
+	if !s.accountWipeCurrent(wipe) {
+		_ = os.Remove(s.accountWipePath())
+		return
+	}
+	// The change happened: what is left is owed whatever the account does next.
+	wipe.For = ""
+	if !wipe.HostDone {
+		if err := s.clearAccountHost(wipe); err != nil {
+			diagnostics.Log("error", "account", "clearing sign-ins on this computer: "+err.Error())
+		} else {
+			wipe.HostDone = true
+		}
+	}
+	_ = s.saveAccountWipe(wipe)
+	if wipe.Scope == accountWipeAll && !wipe.DataDone {
+		go func() {
+			if _, err := s.submitJob("account-delete", s.removeAccountData); err != nil {
+				diagnostics.Log("error", "account", "removing all data again: "+err.Error())
+			}
+		}()
+	}
+}
+
+// clearAccountHost clears the sign-ins this computer keeps.
+func (s *Server) clearAccountHost(wipe *accountWipe) error {
+	var failures []error
+	removeFile := func(name string) {
+		if err := os.Remove(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+		}
+	}
+	removeFile("password-vault.json")
+	removeFile(pluginSecretsFile)
+	// Which plugin secrets have a value: none now, so they are asked again.
+	plugins := s.readPluginSettings()
+	changed := false
+	for name, record := range plugins {
+		if len(record.Secrets) > 0 {
+			record.Secrets = nil
+			plugins[name] = record
+			changed = true
+		}
+	}
+	if changed {
+		if err := s.writePluginSettings(plugins); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(wipe.Trusted) > 0 {
+		if dir, err := trustedLocalDir(); err == nil {
+			for _, id := range wipe.Trusted {
+				if validTrustedID(id) {
+					if err := os.Remove(filepath.Join(dir, id+".json")); err != nil && !os.IsNotExist(err) {
+						failures = append(failures, err)
+					}
+				}
+			}
+		}
+	}
+	if err := s.unpairAllPhones(); err != nil {
+		failures = append(failures, err)
+	}
+	hosts := remotehost.NewStore(filepath.Dir(desktopConfigPath(s.configPath)))
+	if wipe.Scope == accountWipeAll {
+		failures = append(failures, hosts.Clear())
+	} else {
+		failures = append(failures, hosts.ClearCredentials())
+	}
+	return errors.Join(failures...)
+}
+
+var errGuestWipeWaits = errors.New("环境未运行，环境内的登录将在下次启动时清除")
+
+// wipeGuestSignIns clears the sign-ins the running environment keeps.
+func (s *Server) wipeGuestSignIns(ctx context.Context) error {
+	if s.accountWipeGuest != nil {
+		return s.accountWipeGuest(ctx)
+	}
+	s.mu.Lock()
+	ready := s.ready
+	s.mu.Unlock()
+	if !ready {
+		return errGuestWipeWaits
+	}
+	p, err := guestprofile.Load(s.profile)
+	if err != nil {
+		return err
+	}
+	// The Tailscale node signs out itself where it runs; its state file goes
+	// below either way.
+	if s.tailnetPluginInstalled() {
+		signOut, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_, _ = s.callTailnet(signOut, tailnetTools["logout"], json.RawMessage(`{}`))
+		cancel()
+	}
+	// Plugins inside the environment hold sign-ins and secrets of the old key.
+	s.closeHostTools()
+	defer func() { _ = s.ensureHostTools() }()
+	wipeCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if _, err = s.guest(wipeCtx, accountWipeCommand(p.WorkHomePath(), p.BrowserHomePath())); err != nil {
+		return err
+	}
+	// The browser was stopped to clear its sign-ins; it starts again without them.
+	_ = s.restartGuestBrowser(ctx)
+	return nil
+}
+
+func accountWipeCommand(workHome, browserHome string) string {
+	return "exec " + shellescape.QuoteCommand([]string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", accountWipeProgram(), workHome, browserHome})
+}
+
+// finishAccountWipe clears what it can now and records what is left.
+func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error {
+	var failure error
+	if !wipe.HostDone {
+		if failure = s.clearAccountHost(wipe); failure == nil {
+			wipe.HostDone = true
+		}
+	}
+	if wipe.Guest {
+		if err := s.wipeGuestSignIns(ctx); err == nil {
+			wipe.Guest = false
+		} else if !errors.Is(err, errGuestWipeWaits) {
+			diagnostics.Log("error", "account", "clearing sign-ins in the environment: "+diagnostics.Redact(err.Error()))
+		}
+	}
+	return errors.Join(failure, s.saveAccountWipe(wipe))
+}
+
+// runPendingGuestWipe runs at an environment start once the guest answers,
+// before the network check opens the gate: sign-ins a reset or a deletion
+// cleared do not reach the network again.
+func (s *Server) runPendingGuestWipe() error {
+	wipe := s.loadAccountWipe()
+	if wipe == nil || !wipe.Guest {
+		return nil
+	}
+	if !s.accountWipeCurrent(wipe) {
+		_ = os.Remove(s.accountWipePath())
+		return nil
+	}
+	s.setMessage("正在清除环境内的登录…")
+	if err := s.wipeGuestSignIns(s.operationContext()); err != nil {
+		return usererror.Fail("启动环境", "原因是重置密码或删除账户后，环境内的登录尚未清除（"+diagnostics.Redact(err.Error())+"）", "重新启动环境", err, usererror.ToolRestart)
+	}
+	wipe.Guest = false
+	return s.saveAccountWipe(wipe)
+}
+
+// resetWithoutKey is forgot-reset, confirmed already.
+func (s *Server) resetWithoutKey(ctx context.Context, password string) (string, error) {
+	var wipe accountWipe
+	recoveryKey, err := s.account.forgotReset(password, func(old, next *accountRecord) error {
+		wipe = accountWipe{For: recordFingerprint(next), Scope: accountWipeReset, Trusted: trustedCredentialIDs(old), Guest: true, Created: time.Now().Unix()}
+		if err := writePrivate(s.accountWipePath(), &wipe); err != nil {
+			return errors.New("新密码未能保存，原密码仍然有效")
+		}
+		return nil
+	})
+	if err != nil {
+		if wipe.For != "" {
+			_ = os.Remove(s.accountWipePath())
+		}
+		return "", err
+	}
+	// The password is reset; what is left of the clearing is owed whatever
+	// the account does next (a new password changes the record), and runs
+	// again at the next start.
+	wipe.For = ""
+	if err = s.finishAccountWipe(ctx, &wipe); err != nil {
+		diagnostics.Log("error", "account", "keyless reset left sign-ins to clear: "+diagnostics.Redact(err.Error()))
+	}
+	return recoveryKey, nil
+}
+
+// deleteAccount is 删除账户, confirmed already. scope all goes on as a job
+// that stops the environment and removes it with this computer's data.
+func (s *Server) deleteAccount(ctx context.Context, scope string) error {
+	var wipe accountWipe
+	err := s.account.deleteRecord(func(old *accountRecord) error {
+		wipe = accountWipe{For: accountWipeDeleted, Scope: scope, Trusted: trustedCredentialIDs(old), Guest: true, Created: time.Now().Unix()}
+		if err := writePrivate(s.accountWipePath(), &wipe); err != nil {
+			return errors.New("账户未能删除，请重试")
+		}
+		return nil
+	})
+	if err != nil {
+		if wipe.For != "" {
+			_ = os.Remove(s.accountWipePath())
+		}
+		return err
+	}
+	// Owed even after a new account is created.
+	wipe.For = ""
+	if err = s.finishAccountWipe(ctx, &wipe); err != nil {
+		diagnostics.Log("error", "account", "account deletion left sign-ins to clear: "+diagnostics.Redact(err.Error()))
+	}
+	return nil
+}
+
+// accountDataFiles are this computer's records that 删除账户 with all data
+// removes: the project list, the Claude account roster and usage, settings
+// and the proxies (Ferry included). The environment goes separately;
+// the user's own project folders, the downloaded setup files (the image
+// cache and the base template) and the logs stay.
+var accountDataFiles = []string{
+	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
+	"host-cli-account.json", "codex-desktop-projects.json", "network-intent.json",
+	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
+	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
+}
+
+// removeAccountData is the job of 删除账户 with all data: the environment
+// stops, its disk goes, and the records above; the next start is a first
+// run.
+func (s *Server) removeAccountData() error {
+	wipe := s.loadAccountWipe()
+	if wipe == nil || wipe.Scope != accountWipeAll || wipe.DataDone {
+		return nil
+	}
+	if err := s.stopEnvironment(); err != nil {
+		return err
+	}
+	if err := managedproxy.Stop(s.profile); err != nil {
+		return err
+	}
+	s.setMessage("正在删除环境…")
+	var failures []error
+	if containerenv.Configured(s.profile) {
+		failures = append(failures, errors.New("容器环境需在容器工具中删除"))
+	} else {
+		limaHome := s.deviceResetLimaHome()
+		name := cage.InstanceName(s.profile, s.environmentDir())
+		if name != "" && name != vmname.Template && !strings.ContainsAny(name, `/\`) {
+			failures = append(failures, host.RemoveAllWritable(filepath.Join(limaHome, name)))
+			state := filepath.Join(s.profile, "state")
+			for _, marker := range []string{".agent-vm-built-by-", ".agent-vm-policy-", ".agent-vm-term-", ".agent-vm-version-"} {
+				if err := os.Remove(filepath.Join(state, marker+name)); err != nil && !os.IsNotExist(err) {
+					failures = append(failures, err)
+				}
+			}
+		}
+	}
+	for _, name := range accountDataFiles {
+		if err := os.Remove(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+		}
+	}
+	proxyDir := managedproxy.Dir(s.profile)
+	for _, name := range []string{"sources.json", "config.yaml", "account-policy"} {
+		if err := host.RemoveAllWritable(filepath.Join(proxyDir, name)); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+		}
+	}
+	if err := writePrivate(s.configPath, cage.DefaultConfig()); err != nil {
+		failures = append(failures, err)
+	}
+	if err := writePrivate(filepath.Join(s.profile, "initialization.json"), initializationRecord{Version: 1}); err != nil {
+		failures = append(failures, err)
+	}
+	if err := errors.Join(failures...); err != nil {
+		return usererror.Fail("删除全部数据", "原因是部分数据未能删除（"+diagnostics.Redact(err.Error())+"）", "重新打开 Cage lite 后再删除一次", err)
+	}
+	wipe.DataDone = true
+	return s.saveAccountWipe(wipe)
+}

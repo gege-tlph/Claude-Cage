@@ -1,0 +1,482 @@
+package workbench
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
+)
+
+// accountResetServer is a test server whose account is the real persisted
+// store, unlocked, with a recovery key, a saved vault entry, a plugin secret,
+// 记住我, a saved SSH host with a key file and the environment stopped.
+func accountResetServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	s := testServer(t)
+	devices := t.TempDir()
+	previous := trustedLocalDir
+	trustedLocalDir = func() (string, error) { return devices, nil }
+	t.Cleanup(func() { trustedLocalDir = previous })
+	a, err := loadLocalAccount(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := a.createAccount("林间工作室", "initial-test-password", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.lock)
+	s.account = a
+	if err = a.withVault(context.Background(), true, func(db *vaultData) error {
+		return db.save(vaultEntry{Origin: "https://example.com", Username: "alice", Password: "site-secret"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.withPluginSecrets(true, func(secrets map[string]map[string]string) error {
+		secrets["notes"] = map[string]string{"token": "plugin-secret"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.writePluginSettings(map[string]pluginSettingsRecord{"notes": {Values: map[string]string{"folder": "/work"}, Secrets: []string{"token"}, GuestSecrets: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.trustedLogin("enable", "initial-test-password", devices); err != nil {
+		t.Fatal(err)
+	}
+	hosts := remotehost.NewStore(filepath.Dir(desktopConfigPath(s.configPath)))
+	if _, err = hosts.Upsert(remotehost.HostProfile{Name: "build", Host: "build.example", User: "dev",
+		Auth: remotehost.AuthConfig{Kind: "key_file", IdentityFile: filepath.Join(t.TempDir(), "id_ed25519")}}); err != nil {
+		t.Fatal(err)
+	}
+	return s, code
+}
+
+
+func TestRecoveryCheckChecksTheKeyAloneAndWaitsAfterAMiss(t *testing.T) {
+	s, code := accountResetServer(t)
+	s.account.lock()
+	if w := request(s, "POST", "/api/account/recovery-check", s.origin, `{"recovery_key":"`+strings.ToLower(code)+`"}`, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if s.account.view().Unlocked {
+		t.Fatal("checking the key unlocked the account")
+	}
+	wrong := strings.Repeat("0", 64)
+	w := request(s, "POST", "/api/account/recovery-check", s.origin, `{"recovery_key":"`+wrong+`"}`, true)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "恢复密钥不正确或已失效，请核对保存的最新密钥") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// A second try at once waits, as unlocking does, even with the right key.
+	if w = request(s, "POST", "/api/account/recovery-check", s.origin, `{"recovery_key":"`+code+`"}`, true); w.Code != 400 || !strings.Contains(w.Body.String(), "请稍后再试") {
+		t.Fatal("no wait after a wrong key", w.Code, w.Body.String())
+	}
+	s.account.nextAttempt = time.Time{}
+	if w = request(s, "POST", "/api/account/recovery-check", s.origin, `{"recovery_key":"`+code+`"}`, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestForgotResetOnlyFromThisComputersWindowWithASystemProof(t *testing.T) {
+	s, _ := accountResetServer(t)
+	s.account.lock()
+	body := `{"password":"new-test-password","confirm_password":"new-test-password","system_proof":"` + s.systemProofs.mint() + `"}`
+	// A browser or a phone: no window proof.
+	if w := request(s, "POST", "/api/account/forgot-reset", s.origin, body, true); w.Code != http.StatusForbidden {
+		t.Fatal("reset from a browser", w.Code, w.Body.String())
+	}
+	// The Agent carries the window proof but is not the user.
+	if w := requestWithHeader(s, "POST", "/api/account/forgot-reset", body, jobInitiatorHeader, jobInitiatorAgent); w.Code != http.StatusForbidden {
+		t.Fatal("reset by the Agent", w.Code, w.Body.String())
+	}
+	// A proof the launcher never minted.
+	forged := `{"password":"new-test-password","confirm_password":"new-test-password","system_proof":"` + strings.Repeat("c", 64) + `"}`
+	if w := windowRequest(s, "POST", "/api/account/forgot-reset", forged, ""); w.Code != 400 || !strings.Contains(w.Body.String(), "系统账户验证已失效") {
+		t.Fatal("forged proof", w.Code, w.Body.String())
+	}
+	// Neither proof nor name: refused.
+	if w := windowRequest(s, "POST", "/api/account/forgot-reset", `{"password":"new-test-password","confirm_password":"new-test-password"}`, ""); w.Code != 400 {
+		t.Fatal("reset without verification", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(s.profile, "password-vault.json")); err != nil {
+		t.Fatal("a refused reset cleared the vault", err)
+	}
+}
+
+func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
+	s, oldCode := accountResetServer(t)
+	keep := filepath.Join(s.profile, "projects.json")
+	if err := os.WriteFile(keep, []byte(`{"projects":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trusted := trustedCredentialIDs(s.account.record)
+	if len(trusted) != 1 {
+		t.Fatal("记住我 not enabled", trusted)
+	}
+	s.account.lock()
+	proof := s.systemProofs.mint()
+	body := `{"password":"new-test-password","confirm_password":"new-test-password","system_proof":"` + proof + `"}`
+	w := windowRequest(s, "POST", "/api/account/forgot-reset", body, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var reply struct {
+		accountView
+		RecoveryKey string `json:"recovery_key"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.RecoveryKey) != 71 || reply.RecoveryKey == oldCode {
+		t.Fatal("no new recovery key", w.Body.String())
+	}
+	if reply.Unlocked || reply.TrustedLogin || !reply.RecoveryReady || len(reply.Devices) != 0 {
+		t.Fatalf("view after reset: %+v", reply.accountView)
+	}
+	// The proof was good once.
+	if s.systemProofs.consume(proof) {
+		t.Fatal("system proof accepted twice")
+	}
+	for _, name := range []string{"password-vault.json", pluginSecretsFile} {
+		if _, err := os.Stat(filepath.Join(s.profile, name)); !os.IsNotExist(err) {
+			t.Fatal(name, "kept", err)
+		}
+	}
+	plugins := s.readPluginSettings()
+	if record := plugins["notes"]; len(record.Secrets) != 0 || record.Values["folder"] != "/work" || !record.GuestSecrets {
+		t.Fatalf("plugin settings: %+v", record)
+	}
+	devices, _ := trustedLocalDir()
+	if _, err := os.Stat(filepath.Join(devices, trusted[0]+".json")); !os.IsNotExist(err) {
+		t.Fatal("记住我 credential kept", err)
+	}
+	hosts, _ := remotehost.NewStore(filepath.Dir(desktopConfigPath(s.configPath))).List()
+	if len(hosts) != 1 || hosts[0].Auth.IdentityFile != "" {
+		t.Fatalf("SSH hosts: %+v", hosts)
+	}
+	if data, err := os.ReadFile(keep); err != nil || string(data) != `{"projects":[]}` {
+		t.Fatal("project list touched", err)
+	}
+	// The environment is stopped: its sign-ins wait for the next start.
+	wipe := s.loadAccountWipe()
+	if wipe == nil || !wipe.Guest || !wipe.HostDone || wipe.Scope != accountWipeReset {
+		t.Fatalf("pending clearing: %+v", wipe)
+	}
+	// The old password and the old key are gone; the new password opens a
+	// new, empty vault.
+	if err := s.account.unlock("initial-test-password"); err == nil {
+		t.Fatal("old password accepted")
+	}
+	s.account.nextAttempt = time.Time{}
+	if err := s.account.checkRecovery(oldCode); err == nil {
+		t.Fatal("old recovery key accepted")
+	}
+	s.account.nextAttempt = time.Time{}
+	if err := s.account.unlock("new-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.account.withVault(context.Background(), false, func(db *vaultData) error {
+		if len(db.Entries) != 0 {
+			t.Fatal("old vault entries readable")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A new password before the next start does not drop what is owed.
+	if err := s.account.changePassword("new-test-password", "third-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	s.accountWipeGuest = func(context.Context) error { ran++; return nil }
+	if err := s.runPendingGuestWipe(); err != nil || ran != 1 {
+		t.Fatal("pending clearing at start", err, ran)
+	}
+	if _, err := os.Stat(s.accountWipePath()); !os.IsNotExist(err) {
+		t.Fatal("clearing record kept after it ran", err)
+	}
+}
+
+func TestPendingGuestWipeBlocksTheStartUntilItRuns(t *testing.T) {
+	s, _ := accountResetServer(t)
+	s.accountWipeGuest = func(context.Context) error { return errGuestWipeWaits }
+	if err := s.deleteAccount(context.Background(), accountWipeAccount); err != nil {
+		t.Fatal(err)
+	}
+	s.accountWipeGuest = func(context.Context) error { return errors.New("ssh: guest unreachable") }
+	if err := s.runPendingGuestWipe(); err == nil {
+		t.Fatal("start went on with the sign-ins in place")
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest {
+		t.Fatal("clearing record lost after a failure", wipe)
+	}
+	// A new account meanwhile does not cancel it.
+	if _, err := s.account.createAccount("新的", "another-test-password", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	if err := s.runPendingGuestWipe(); err != nil {
+		t.Fatal(err)
+	}
+	if s.loadAccountWipe() != nil {
+		t.Fatal("clearing record kept")
+	}
+}
+
+func TestAccountWipeRecordedForAChangeThatNeverHappenedIsDropped(t *testing.T) {
+	s, _ := accountResetServer(t)
+	// A crash between recording the clearing and writing the new record.
+	if err := writePrivate(s.accountWipePath(), &accountWipe{For: strings.Repeat("f", 64), Scope: accountWipeReset, Guest: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeAccountWipe()
+	if _, err := os.Stat(filepath.Join(s.profile, "password-vault.json")); err != nil {
+		t.Fatal("vault of an unchanged account cleared", err)
+	}
+	if s.loadAccountWipe() != nil {
+		t.Fatal("stale clearing record kept")
+	}
+}
+
+func TestResumeAccountWipeFinishesThisComputersPart(t *testing.T) {
+	s, _ := accountResetServer(t)
+	current := recordFingerprint(s.account.record)
+	if err := writePrivate(s.accountWipePath(), &accountWipe{For: current, Scope: accountWipeReset, Guest: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeAccountWipe()
+	if _, err := os.Stat(filepath.Join(s.profile, "password-vault.json")); !os.IsNotExist(err) {
+		t.Fatal("vault kept", err)
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.HostDone || !wipe.Guest || wipe.For != "" {
+		t.Fatalf("record after resume: %+v", wipe)
+	}
+}
+
+func TestDeleteAccountConfirmedByPasswordProofOrName(t *testing.T) {
+	s, _ := accountResetServer(t)
+	ran := 0
+	s.accountWipeGuest = func(context.Context) error { ran++; return nil }
+	if w := windowRequest(s, "POST", "/api/account/delete", `{"scope":"everything","password":"initial-test-password"}`, ""); w.Code != 400 {
+		t.Fatal("unknown scope", w.Code)
+	}
+	if w := request(s, "POST", "/api/account/delete", s.origin, `{"scope":"account","password":"initial-test-password"}`, true); w.Code != http.StatusForbidden {
+		t.Fatal("delete from a browser", w.Code)
+	}
+	if w := windowRequest(s, "POST", "/api/account/delete", `{"scope":"account","password":"wrong-password"}`, ""); w.Code != 400 || !s.account.exists() {
+		t.Fatal("wrong password", w.Code)
+	}
+	s.account.nextAttempt = time.Time{}
+	// The name alone stands in only where the system has no sign-in.
+	previous := systemSignInMissing
+	systemSignInMissing = func() bool { return false }
+	t.Cleanup(func() { systemSignInMissing = previous })
+	if w := windowRequest(s, "POST", "/api/account/delete", `{"scope":"account","username":"林间工作室"}`, ""); w.Code != 400 || !s.account.exists() {
+		t.Fatal("name accepted where the system can verify", w.Code)
+	}
+	systemSignInMissing = func() bool { return true }
+	if w := windowRequest(s, "POST", "/api/account/delete", `{"scope":"account","username":"别人"}`, ""); w.Code != 400 || !strings.Contains(w.Body.String(), "账户名不一致") {
+		t.Fatal("wrong name", w.Code, w.Body.String())
+	}
+	w := windowRequest(s, "POST", "/api/account/delete", `{"scope":"account","username":" 林间工作室 "}`, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var view accountView
+	if json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Exists || view.Unlocked {
+		t.Fatalf("view after delete: %s", w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(s.profile, "account.json")); !os.IsNotExist(err) {
+		t.Fatal("account file kept", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.profile, "password-vault.json")); !os.IsNotExist(err) {
+		t.Fatal("vault kept", err)
+	}
+	if ran != 1 || s.loadAccountWipe() != nil {
+		t.Fatal("environment sign-ins not cleared at once", ran)
+	}
+	// The setup chooser: a new account can be created.
+	if w = request(s, "POST", "/api/account/create", s.origin, `{"username":"新的","password":"another-test-password","confirm_password":"another-test-password"}`, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+// Deleting everything still clears the environment's sign-ins: its disk may
+// not go (a container, or a failed removal), and a fresh one has none to
+// clear, which is harmless.
+func TestDeleteAllAlsoClearsTheEnvironmentsSignIns(t *testing.T) {
+	s, _ := accountResetServer(t)
+	s.accountWipeGuest = func(context.Context) error { return errGuestWipeWaits }
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest || wipe.DataDone || wipe.Scope != accountWipeAll {
+		t.Fatalf("record after deleting all: %+v", wipe)
+	}
+}
+
+func TestSystemProofChangesThePasswordWithoutLosingData(t *testing.T) {
+	s, _ := accountResetServer(t)
+	original := append([]byte(nil), s.account.key...)
+	w := windowRequest(s, "POST", "/api/account/password", `{"password":"proof-test-password","confirm_password":"proof-test-password","system_proof":"`+s.systemProofs.mint()+`"}`, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	s.account.lock()
+	if err := s.account.unlock("proof-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if string(original) != string(s.account.key) {
+		t.Fatal("data key changed")
+	}
+	if err := s.account.withVault(context.Background(), false, func(db *vaultData) error {
+		if len(db.Entries) != 1 {
+			t.Fatal("vault lost")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A proof from a browser session is refused even when minted.
+	if w = request(s, "POST", "/api/account/password", s.origin, `{"password":"other-test-password","confirm_password":"other-test-password","system_proof":"`+s.systemProofs.mint()+`"}`, true); w.Code != 400 {
+		t.Fatal("proof from a browser", w.Code)
+	}
+	// recovery-generate confirmed by the system.
+	w = windowRequest(s, "POST", "/api/account/recovery-generate", `{"system_proof":"`+s.systemProofs.mint()+`"}`, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "recovery_key") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestSystemProofsAreShortLivedAndFew(t *testing.T) {
+	now := time.Now()
+	proofs := systemProofs{now: func() time.Time { return now }}
+	first := proofs.mint()
+	now = now.Add(systemProofLifetime)
+	if proofs.consume(first) {
+		t.Fatal("expired proof accepted")
+	}
+	var minted []string
+	for range systemProofLimit + 1 {
+		minted = append(minted, proofs.mint())
+		now = now.Add(time.Second)
+	}
+	if proofs.consume(minted[0]) {
+		t.Fatal("oldest proof kept beyond the limit")
+	}
+	if !proofs.consume(minted[len(minted)-1]) || proofs.consume(minted[len(minted)-1]) {
+		t.Fatal("proof not single-use")
+	}
+}
+
+func TestLauncherMintsSystemProofWithTheControllerToken(t *testing.T) {
+	s, _ := accountResetServer(t)
+	post := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", s.origin+"/api/desktop-local/system-proof", strings.NewReader(`{"token":"`+token+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", s.origin)
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w
+	}
+	if w := post(strings.Repeat("0", 64)); w.Code != http.StatusUnauthorized {
+		t.Fatal("proof without the token", w.Code)
+	}
+	w := post(s.token)
+	var reply struct {
+		Proof string `json:"proof"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || !s.systemProofs.consume(reply.Proof) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestAgentCannotResetOrDeleteTheAccount(t *testing.T) {
+	for _, path := range []string{"/api/account/forgot-reset", "/api/account/delete"} {
+		_, err := AgentRequest(context.Background(), filepath.Join(t.TempDir(), "config.json"), AgentTarget{}, "POST", path, strings.NewReader("{}"), "application/json", "")
+		var agentErr *AgentError
+		if !errors.As(err, &agentErr) || agentErr.Code != "user_action_required" {
+			t.Fatal(path, err)
+		}
+	}
+}
+
+func TestAccountWipePythonScript(t *testing.T) {
+	py := ""
+	for _, candidate := range []string{"python3", "python"} {
+		resolved, err := exec.LookPath(candidate)
+		if err == nil && exec.Command(resolved, "-c", "import sys; raise SystemExit(0 if sys.version_info[0] == 3 else 1)").Run() == nil {
+			py = resolved
+			break
+		}
+	}
+	if py == "" {
+		t.Skip("python3 not found")
+	}
+	if out, err := exec.Command(py, "-m", "unittest", "account_wipe_test.py").CombinedOutput(); err != nil {
+		t.Fatalf("account_wipe_test.py failed: %v\n%s", err, out)
+	}
+}
+
+func TestAccountWipeCommandRunsAsRootWithTheHomes(t *testing.T) {
+	command := accountWipeCommand("/home/dev", "/home/browser")
+	if !strings.HasPrefix(command, "exec sudo -n /usr/bin/python3 -I -c ") || !strings.HasSuffix(command, " /home/dev /home/browser") {
+		t.Fatal(command)
+	}
+}
+
+// The desktop gateway carries this window's proof to whichever computer the
+// window shows: a keyless reset or deletion never goes to another computer,
+// nor from cage agent on this one, even with the window's cookie.
+func TestGatewayKeepsAccountResetAndDeleteOnThisComputer(t *testing.T) {
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; w.WriteHeader(200) }))
+	defer upstream.Close()
+	s := testServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.remote = newDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: upstream})
+	t.Cleanup(s.remote.close)
+	d := s.remote.desktop
+	session := &remotehost.Session{Origin: upstream.URL, Client: upstream.Client(), Transport: upstream.Client().Transport, Context: ctx,
+		Manifest: remotehost.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("c", 64)}}
+	send := func(path, initiator string) int {
+		r := httptest.NewRequest(http.MethodPost, s.origin+path, strings.NewReader(`{"scope":"account","password":"initial-test-password"}`))
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(connectionHeader, "conn-1")
+		if initiator != "" {
+			r.Header.Set(jobInitiatorHeader, initiator)
+		}
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, mode := range []string{"remote", "local"} {
+		d.mu.Lock()
+		d.active = &desktopTarget{id: "conn-1", mode: mode, ctx: ctx, cancel: cancel, session: session}
+		d.generation = "conn-1"
+		d.mu.Unlock()
+		for _, path := range []string{"/api/account/forgot-reset", "/api/account/delete"} {
+			if mode == "remote" {
+				if code := send(path, ""); code != http.StatusForbidden {
+					t.Errorf("%s to another computer from the window: %d", path, code)
+				}
+			}
+			if code := send(path, jobInitiatorAgent); code != http.StatusForbidden {
+				t.Errorf("%s by cage agent (%s): %d", path, mode, code)
+			}
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("%d refused requests reached a backend", hits)
+	}
+}

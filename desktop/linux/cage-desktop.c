@@ -1132,6 +1132,11 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
     } else if (!strcmp(name, "accountDevice")) {
         if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"supported\":false}");
         else reply_error(reply, "Linux 版本使用账户密码解锁。");
+    } else if (!strcmp(name, "verifySystemAccount")) {
+        /* No system sign-in to ask for here: the page asks for the account
+           name in its place (user 12-11). */
+        if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"available\":false}");
+        else reply_json(reply, context, "{\"verified\":false}");
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
         const char *uri = !strcmp(kind, "source") ? "https://github.com/gege-tlph/Claude-Cage/commits/main"

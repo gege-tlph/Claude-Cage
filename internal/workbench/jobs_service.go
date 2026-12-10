@@ -51,10 +51,6 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 		return Job{}, err
 	}
 	var afterSuccess func() error
-	if kind == "logout" {
-		kind = "stop"
-		afterSuccess = func() error { return s.account.lockAccess(true) }
-	}
 	intentFailed := false
 	job, err := s.jobs.submitWithInitiator(&s.op, kind, initiator, s.safety.pauseVersion, func() error {
 		if kind == "safety" || (kind == "start" || kind == "restore") {

@@ -80,6 +80,12 @@ type Server struct {
 	windowOwners                                     map[int]bool
 	remote                                           *remoteGateway
 	account                                          *localAccount
+	// systemProofs are the system sign-ins the native launcher vouched for
+	// (account_proof.go).
+	systemProofs systemProofs
+	// accountWipeGuest replaces the environment's part of a keyless reset
+	// or a deletion in tests.
+	accountWipeGuest func(context.Context) error
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool
@@ -309,6 +315,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if err != nil {
 			return err
 		}
+		// A keyless reset or a deletion cut short finishes clearing the
+		// sign-ins this computer keeps before anything reads them.
+		s.resumeAccountWipe()
 		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
 		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
@@ -460,6 +469,7 @@ func (s *Server) handler() http.Handler {
 	} else {
 		mux.HandleFunc("POST /api/handoff", s.handoff)
 		mux.HandleFunc("POST /api/desktop-local/trusted-login", s.localTrustedLogin)
+		mux.HandleFunc("POST /api/desktop-local/system-proof", s.localSystemProof)
 		mux.HandleFunc("POST /api/desktop-local/{action}", s.desktopLocalControl)
 	}
 	if s.desktopEntry {
@@ -1307,10 +1317,6 @@ func (s *Server) startAfterSettingAside(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
-	s.requestStop(w, r, false)
-}
-
-func (s *Server) requestStop(w http.ResponseWriter, r *http.Request, logout bool) {
 	if err := s.requireStorageReady(); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -1326,11 +1332,7 @@ func (s *Server) requestStop(w http.ResponseWriter, r *http.Request, logout bool
 		_ = cage.RequestJobStop(s.profile, jobID)
 	}
 	_ = s.pauseNetworkNow("正在停止环境")
-	kind := "stop"
-	if logout {
-		kind = "logout"
-	}
-	s.launchFrom(w, initiator, kind, s.stopEnvironment)
+	s.launchFrom(w, initiator, "stop", s.stopEnvironment)
 }
 
 func (s *Server) cookieName() string { u, _ := url.Parse(s.origin); return cookieName + "_" + u.Port() }

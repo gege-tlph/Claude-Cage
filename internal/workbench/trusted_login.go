@@ -127,6 +127,20 @@ func (s *Server) localTrustedLogin(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, trustedLoginReply{Error: "请先注册 Cage lite 用户名和密码，再开始安装"})
 		return
 	}
+	devices, err := trustedLocalDir()
+	if err == nil {
+		err = s.account.trustedLogin(in.Action, in.Password, devices)
+	}
+	reply := trustedLoginReply{}
+	if err != nil {
+		reply.Error = err.Error()
+	}
+	jsonReply(w, reply)
+}
+
+// trustedLocalDir holds this system user's 记住我 and 受信任的本机
+// credentials, outside the Cage profile.
+var trustedLocalDir = func() (string, error) {
 	base, err := os.UserConfigDir()
 	if runtime.GOOS == "windows" {
 		base = os.Getenv("LOCALAPPDATA")
@@ -134,14 +148,10 @@ func (s *Server) localTrustedLogin(w http.ResponseWriter, r *http.Request) {
 	if !filepath.IsAbs(base) {
 		err = errors.New("无法确定本机系统用户配置目录")
 	}
-	if err == nil {
-		err = s.account.trustedLogin(in.Action, in.Password, filepath.Join(base, "Cage", "trusted-local"))
-	}
-	reply := trustedLoginReply{}
 	if err != nil {
-		reply.Error = err.Error()
+		return "", err
 	}
-	jsonReply(w, reply)
+	return filepath.Join(base, "Cage", "trusted-local"), nil
 }
 
 func (a *localAccount) trustedLogin(action, password, devices string) error {

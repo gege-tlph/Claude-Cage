@@ -276,3 +276,31 @@ func (s *Store) Delete(id string) error {
 	}
 	return failure("host_not_found", "远程主机配置已不存在")
 }
+
+// ClearCredentials keeps every saved host but forgets how this computer
+// signs in to it: the key file or the agent named for it. The host key it
+// was trusted with stays, so the next connection still checks the server.
+// A keyless password reset and 删除账户 clear them (user 12-11).
+func (s *Store) ClearCredentials() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	profiles, err := s.read()
+	if err != nil || len(profiles) == 0 {
+		return err
+	}
+	for i := range profiles {
+		profiles[i].Auth = AuthConfig{Kind: "agent"}
+	}
+	return s.write(profiles)
+}
+
+// Clear forgets every saved host: 删除账户 with all data.
+func (s *Store) Clear() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	profiles, err := s.read()
+	if err != nil || len(profiles) == 0 {
+		return err
+	}
+	return s.write([]HostProfile{})
+}

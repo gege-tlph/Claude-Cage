@@ -111,7 +111,7 @@ func AgentOperations() []AgentOperation {
 	post("project.remove", "Remove a project and revoke every bound folder share. Close its terminals, running sessions and editors first. Preserve files and history", "/api/projects/remove", object(map[string]string{"workspace": "string"}))
 	post("project.refresh", "Linux guests only: forget cached names and attributes of project files so host-side changes show at once", "/api/projects/refresh", object(nil))
 
-	for _, action := range []string{"profile", "password", "lock", "logout", "suspend"} {
+	for _, action := range []string{"profile", "password", "lock", "suspend"} {
 		schema := object(nil)
 		if action == "profile" {
 			schema = object(map[string]string{"username": "string", "avatar": "string"})

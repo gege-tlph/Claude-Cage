@@ -35,6 +35,7 @@
     "showNotification",
     "trayState",
     "uploadHostFiles",
+    "verifySystemAccount",
     "workbenchReady"
   ],
   "unsupported": {

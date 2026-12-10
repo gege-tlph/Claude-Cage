@@ -155,6 +155,9 @@ export async function createWorkbench({
         if (body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
       } else if (action === "recovery-reset" || action === "forgot-reset") {
         if (action === "recovery-reset" && body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
+        // Without the key: the system's sign-in (its proof) or, on a computer
+        // without one, the account name confirmed it (the backend's rule).
+        if (action === "forgot-reset" && body.system_proof !== "fixture-system-proof" && !(body.username !== undefined && body.username === state.account.username)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "系统账户验证已失效，请重新验证" });
         if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "新密码至少 8 位，且两次一致" });
         state.accountPassword = body.password;
         state.account.recovery_ready = true;
@@ -185,15 +188,6 @@ export async function createWorkbench({
         state.accountPassword = body.password;
       } else if (action === "lock") { state.account.unlocked = false; state.account.require_authentication = true; }
       else if (action === "suspend") state.account.unlocked = false;
-      else if (action === "logout") {
-        Object.assign(state.status, { ready: false, vm_running: false });
-        state.account.unlocked = false;
-        state.account.devices = {};
-        state.account.require_authentication = true;
-        state.terminals = [];
-        state.status.job = { id: "account-logout", kind: "stop", running: false };
-        return route.fulfill({ json: state.status.job });
-      }
       return route.fulfill({ json: accountView() });
     }
     if (!state.account.unlocked && !["/session", "/launch", "/appearance"].includes(path)) return route.fulfill({ status: 423, body: "Cage lite 已锁定，请先登录" });
