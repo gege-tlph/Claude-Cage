@@ -278,7 +278,8 @@ func tabOpenNotTaken(err error) bool {
 	if errors.As(err, &failure) && (failure.code == "browser.ssh.forward" || failure.code == "browser.ssh.refused") {
 		return true
 	}
-	return strings.Contains(err.Error(), "浏览器仍在启动")
+	_, starting := errors.AsType[browserStarting](err)
+	return starting
 }
 
 // beginBrowserTabOpen marks a tab open in progress; the function it returns

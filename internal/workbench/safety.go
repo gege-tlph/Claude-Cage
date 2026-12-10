@@ -1602,11 +1602,13 @@ func transientBrowserSampleFailure(err error) bool {
 			return true
 		}
 	}
-	// Matched, not shown: a browser still starting, a controller that gave
-	// 502/503 or 504 (serviceFailure).
-	text := err.Error()
-	return strings.Contains(text, "浏览器仍在启动") || strings.Contains(text, "原因是环境里的服务没有响应") ||
-		strings.Contains(text, "原因是等环境里的服务响应超时")
+	// A browser still starting, a controller that gave 502/503 or 504
+	// (serviceFailure): by type, never by the sentence (upstream d6fb5766).
+	if _, ok := errors.AsType[browserStarting](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[serviceUnavailable](err)
+	return ok
 }
 
 // deferTransientBrowserSample keeps the lease as it is when the browser

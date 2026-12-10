@@ -205,7 +205,11 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		}
 		if reason := known[result.Error]; reason != "" {
 			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d reason=%s%s", path, response.StatusCode, result.Error, browserFailureFieldSuffix(stage, code)))
-			return nil, browserRejection{errors.New(browserOperation(path) + "失败：" + reason)}
+			rejection := errors.New(browserOperation(path) + "失败：" + reason)
+			if result.Error == "Browser is starting" {
+				rejection = browserStarting{rejection}
+			}
+			return nil, browserRejection{rejection}
 		}
 		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d%s", path, response.StatusCode, browserFailureFieldSuffix(stage, code)))
 		return nil, serviceHTTPFailure(browserOperation(path), response.StatusCode)
@@ -282,6 +286,13 @@ func browserFailureFieldSuffix(stage, code string) string {
 // browserCommandBusy is the cause of a browser that answered while its
 // control was busy or timed out. The safety monitor reads it as a sample that
 // did not happen, never as a time zone or language that differs.
+// browserStarting: the controller answered but Chromium is not ready yet
+// (browser-agent.mjs "Browser is starting"). Asked for by type, not by its
+// sentence (upstream d6fb5766).
+type browserStarting struct{ error }
+
+func (e browserStarting) Unwrap() error { return e.error }
+
 type browserCommandBusy struct{ code string }
 
 func (e browserCommandBusy) Error() string { return "browser control " + e.code }

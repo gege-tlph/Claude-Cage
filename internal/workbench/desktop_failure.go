@@ -146,15 +146,22 @@ func fileTransferFailure(status int, data []byte) error {
 	return serviceFailure("传递文件", status)
 }
 
+// serviceUnavailable is the cause under a 502, 503 or 504 from a service
+// in the environment: callers ask for it by type, not by the sentence
+// (upstream d6fb5766). It adds nothing to the message.
+type serviceUnavailable struct{ status int }
+
+func (e serviceUnavailable) Error() string { return fmt.Sprintf("service HTTP %d", e.status) }
+
 // serviceFailure: a service inside the environment answered with an error
 // status (F4).
 func serviceFailure(action string, status int) error {
 	code := fmt.Sprintf("HTTP %d", status)
 	switch status {
 	case http.StatusBadGateway, http.StatusServiceUnavailable:
-		return usererror.Fail(action, "原因是环境里的服务没有响应（"+code+"）", "重启环境", nil, usererror.ToolRestart)
+		return usererror.Fail(action, "原因是环境里的服务没有响应（"+code+"）", "重启环境", serviceUnavailable{status}, usererror.ToolRestart)
 	case http.StatusGatewayTimeout:
-		return usererror.Fail(action, "原因是等环境里的服务响应超时（"+code+"）", "稍后重试", nil)
+		return usererror.Fail(action, "原因是等环境里的服务响应超时（"+code+"）", "稍后重试", serviceUnavailable{status})
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return usererror.Fail(action, "原因是环境拒绝了这次连接（"+code+"）", "重新连接环境", nil)
 	case http.StatusNotFound, http.StatusGone:

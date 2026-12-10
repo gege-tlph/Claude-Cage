@@ -6,6 +6,7 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -268,5 +269,37 @@ func TestTabOpenTimeoutIsConcreteAndNotRetried(t *testing.T) {
 	}
 	if requests.Load() != 1 {
 		t.Fatalf("a command timeout was retried %d times", requests.Load())
+	}
+}
+
+// Upstream d6fb5766: whether a failed browser sample keeps the network open,
+// and whether a tab open is tried again, is decided by the error's type. The
+// same sentence from anywhere else no longer counts.
+func TestTransientBrowserFailureIsReadFromTheErrorType(t *testing.T) {
+	starting := browserRejection{browserStarting{errors.New("打开网页失败：浏览器仍在启动。请等待启动完成后再操作。")}}
+	for _, tc := range []struct {
+		name               string
+		err                error
+		transient, notTook bool
+	}{
+		{"browser still starting", browserProbeError{starting}, true, true},
+		{"502", serviceHTTPFailure("读取浏览器设置", http.StatusBadGateway), true, false},
+		{"503", serviceHTTPFailure("读取浏览器设置", http.StatusServiceUnavailable), true, false},
+		{"504", serviceHTTPFailure("读取浏览器设置", http.StatusGatewayTimeout), true, false},
+		{"500", serviceHTTPFailure("读取浏览器设置", http.StatusInternalServerError), false, false},
+		{"same sentence, other source", errors.New("浏览器仍在启动；原因是环境里的服务没有响应（HTTP 502）"), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := transientBrowserSampleFailure(tc.err); got != tc.transient {
+				t.Fatalf("transient = %t, want %t", got, tc.transient)
+			}
+			if got := tabOpenNotTaken(tc.err); got != tc.notTook {
+				t.Fatalf("not taken = %t, want %t", got, tc.notTook)
+			}
+		})
+	}
+	// The type adds nothing to what the user reads.
+	if got := serviceHTTPFailure("传递文件", http.StatusBadGateway).Error(); strings.Contains(got, "service HTTP") {
+		t.Fatalf("cause leaked into the message: %q", got)
 	}
 }
