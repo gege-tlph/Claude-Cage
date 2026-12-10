@@ -271,6 +271,7 @@ export function WorkspaceTabs({
                   onRename(menu.tab);
                 }}
               >
+                <Pencil size={14} />
                 {tr("重命名标签")}
               </button>
               <button
