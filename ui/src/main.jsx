@@ -758,9 +758,15 @@ function App() {
         top: pane.top - box.top + (side === "bottom" ? height : 0),
       }};
     }
+    // Beside what the screen shows: with only the dragged tab on screen there
+    // is nothing to put it beside, so no drop and no hint (12-11).
+    if (!panes.some(tab => tab.id !== id)) return null;
     const side = x < box.left + box.width * (dualBrowser && nativeSplit?.fraction || 0.5) ? "left" : "right";
     return { side };
   };
+  // The drop does what the last hint showed; no hint, no drop. It used to
+  // measure again on release and could split where no hint had been.
+  const shownDrop = useRef(null);
   const placeTerminal = (target, pane, side, pendingPane = "") => {
     if (!canEditTerminalLayout || layoutScopeRef.current !== layoutScope ||
       (layoutScope && terminalTabsScopeRef.current !== layoutScope) ||
@@ -774,17 +780,19 @@ function App() {
     clear: () => setDropTarget(null),
     hover(id, x, y) {
       const target = destination(id, x, y);
+      shownDrop.current = target && { id, target };
       setDropTarget(target);
       return target?.side;
     },
-    drop(id, x, y) {
-      if (layoutScopeRef.current !== layoutScope) return false;
-      const target = destination(id, x, y);
-      if (!target) return false;
+    drop(id) {
+      const shown = shownDrop.current;
+      shownDrop.current = null;
+      if (layoutScopeRef.current !== layoutScope || shown?.id !== id) return false;
+      const { target } = shown;
       if (target.pane) {
         if (!placeTerminal(target.pane, id, target.side)) return false;
       } else {
-        const pair = splitTab(layout, tabs, id, target.side);
+        const pair = splitTab(layout, panes.map(tab => tab.id), id, target.side);
         if (id.startsWith("terminal:") && pair.other?.startsWith("terminal:")) {
           if (!placeTerminal(pair.other, id, target.side)) return false;
         } else {

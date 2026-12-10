@@ -169,11 +169,13 @@ export function focusTab(layout, id) {
   return { ...layout, active: id };
 }
 
-export function splitTab(layout, tabs, id, side) {
-  if (!tabs.some(tab => tab.id === id)) return layout;
+// shown: the tab ids on screen now. The other half is one of them, never a
+// tab the screen does not show: dragging the only terminal beside itself
+// pulled the hidden browser tab in (user, 12-11).
+export function splitTab(layout, shown, id, side) {
   const opposite = layout.side === side ? layout.other : layout.active;
-  const other = [opposite, layout.other, layout.active, ...tabs.map(tab => tab.id)]
-    .find(candidate => candidate !== id && tabs.some(tab => tab.id === candidate));
+  const other = [opposite, layout.other, layout.active, ...shown]
+    .find(candidate => candidate && candidate !== id && shown.includes(candidate));
   return other ? { active: id, other, side } : layout;
 }
 

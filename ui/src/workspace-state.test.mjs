@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   isClientProjectPath,
   mergeBrowserTabs,
+  splitTab,
   mergeTabs,
   orderedProjects,
   persistProjectAppearance,
@@ -135,4 +136,17 @@ test("projectSaveOpens skips activation only for a direct sidebar edit", () => {
   assert.equal(projectSaveOpens("browse", "/p/b"), true);
   assert.equal(projectSaveOpens("browse", ""), true);
   assert.equal(projectSaveOpens("edit", ""), true);
+});
+
+test("a tab goes beside what the screen shows, never a hidden tab", () => {
+  // Only the dragged terminal on screen: nothing to put it beside (12-11).
+  assert.deepEqual(splitTab({ active: "terminal:1", other: "web:1", side: "right" }, ["terminal:1"], "terminal:1", "left"),
+    { active: "terminal:1", other: "web:1", side: "right" });
+  assert.deepEqual(splitTab({ active: "terminal:1" }, ["terminal:1"], "terminal:1", "right"), { active: "terminal:1" });
+  // The browser on screen: the terminal goes beside it.
+  assert.deepEqual(splitTab({ active: "web:1" }, ["web:1"], "terminal:1", "right"),
+    { active: "terminal:1", other: "web:1", side: "right" });
+  // A split on screen: the side dropped on is replaced, the other stays.
+  assert.deepEqual(splitTab({ active: "web:1", other: "terminal:2", side: "left" }, ["web:1", "terminal:2"], "terminal:3", "left"),
+    { active: "terminal:3", other: "terminal:2", side: "left" });
 });
