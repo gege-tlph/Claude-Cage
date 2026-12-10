@@ -77,7 +77,7 @@ try {
     $qemuBuilt = & (Join-Path $PSScriptRoot 'build-qemu-windows.ps1') -DependencyCache $DependencyCache -UseFingerprintCache
     Invoke-BuildTool $node @('scripts/bundle-cloud-kit.mjs', '--prefetch')
     if (-not $SkipUI) {
-        Invoke-BuildTool $tools['npm'] @('--prefix', 'ui', 'ci', '--no-audit', '--no-fund')
+        Invoke-BuildTool $tools['npm'] @('--prefix', 'ui', 'ci', '--include=dev', '--no-audit', '--no-fund')
         Invoke-BuildTool $tools['npm'] @('run', '--prefix', 'ui', 'build')
     } else {
         Invoke-BuildTool $node @('ui/scripts/verify-build.mjs')

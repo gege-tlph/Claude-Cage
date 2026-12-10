@@ -368,6 +368,39 @@ func TestSetupSessionVariablesAreNotExported(t *testing.T) {
 	}
 }
 
+// #1653: a build the Intel package began on Apple Silicon (QEMU, a qcow2
+// disk) is built again by the Apple Silicon package, whose vz cannot start
+// it; one whose disk fits the driver is still resumed.
+func TestCageSetupRebuildsBuildWhoseDiskTheDriverCannotUse(t *testing.T) {
+	for _, c := range []struct {
+		vmType, format string
+		rebuilt        bool
+	}{
+		{"vz", "qcow2", true},
+		{"qemu", "raw", true},
+		{"vz", "raw", false},
+		{"vz", "asif", false},
+		{"qemu", "qcow2", false},
+		{"vz", "", false},
+	} {
+		t.Run(c.vmType+"-"+c.format, func(t *testing.T) {
+			t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+			te := newTestEnv(t, vmtest.New())
+			te.fake.VMs[building] = &vm.Instance{Name: building, Status: vm.Stopped, VMType: c.vmType, DiskFormat: c.format, CPUs: 2, Memory: 4 << 30, Disk: 24 << 30}
+			if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+				t.Fatalf("setup failed: %s", te.out())
+			}
+			log := te.fake.CallLog()
+			if !strings.Contains(log, "clone base-building base") {
+				t.Fatalf("no base was made: %s", log)
+			}
+			if rebuilt := strings.Contains(log, "delete base-building\ncreate base-building"); rebuilt != c.rebuilt {
+				t.Fatalf("rebuilt=%v, want %v: %s\n%s", rebuilt, c.rebuilt, log, te.out())
+			}
+		})
+	}
+}
+
 func TestSetupCleansPartialReadOnlyBuildState(t *testing.T) {
 	te := newTestEnv(t, vmtest.New())
 	host.CPUs = func() int { return 64 }

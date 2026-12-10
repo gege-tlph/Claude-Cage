@@ -196,7 +196,10 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if code != http.StatusOK || !gone.Missing || gone.Directory != moved.Directory || gone.HasEnvironment || !strings.Contains(gone.Error, "已不存在") {
 		t.Fatal("deleted storage hid the location from settings", code, raw)
 	}
-	next := filepath.Join(t.TempDir(), "New CageData")
+	// Under a folder of its own: removing that folder later leaves an empty
+	// directory behind, as an unplugged disk leaves its mount point (#1665
+	// counts a missing parent under a non-empty folder as deleted storage).
+	next := filepath.Join(t.TempDir(), "disk", "New CageData")
 	if job := write(map[string]any{"directory": next, "previous": gone.Directory, "migrate": false}); job.Error == "" {
 		t.Fatal("a request unaware of the deleted directory was accepted")
 	}

@@ -7361,5 +7361,19 @@
   "浏览器连接中断": "Browser connection lost",
   "正在安装 Claude Desktop": "Installing Claude Desktop",
   "正在更新 Claude Desktop": "Updating Claude Desktop",
-  "网络放行后未能刷新停在错误页的标签：{0}": "Couldn't reload the tabs left on error pages after the network opened: {0}"
+  "网络放行后未能刷新停在错误页的标签：{0}": "Couldn't reload the tabs left on error pages after the network opened: {0}",
+  "读取环境存储": "Reading environment storage",
+  "读取环境存储失败": "Reading environment storage failed",
+  "环境目录链接无法解析": "Environment folder link cannot be resolved",
+  "原因是环境目录链接 {0} 无法解析到 {1}（{2}），环境存储仍在原处": "because the environment folder link {0} cannot be resolved to {1} ({2}); the environment storage is still in place",
+  "用创建该环境的同一系统用户打开 Cage lite，或检查这条链接及其路径上各级链接的访问权限；不要重新选择存储位置": "Open Cage lite as the same system user who created the environment, or check access to this link and every link on its path. Do not choose a new storage location",
+  "--cage-close-on-disconnect 只能用于 cage claude": "--cage-close-on-disconnect works only with cage claude",
+  "安装目录中的 {0} 仍被占用": "{0} in the installation folder is still in use",
+  "安装目录中的程序文件仍被占用": "A program file in the installation folder is still in use",
+  "停止环境后重试更新；环境已停止时，关闭正在使用此文件的其他程序后重试": "Stop the environment and retry the update; if it is already stopped, close the other program using this file and retry",
+  "停止环境后重试更新；环境已停止时，关闭正在使用安装目录文件的其他程序后重试": "Stop the environment and retry the update; if it is already stopped, close the other program using files in the installation folder and retry",
+  "原因是安装目录中的 {0} 仍被占用，仍在用 {1}": "{0} in the installation folder is still in use, still using {1}",
+  "原因是安装目录中的 {0} 仍被占用，已恢复 {1}": "{0} in the installation folder is still in use, restored {1}",
+  "原因是安装目录中的程序文件仍被占用，仍在用 {0}": "a program file in the installation folder is still in use, still using {0}",
+  "原因是安装目录中的程序文件仍被占用，已恢复 {0}": "a program file in the installation folder is still in use, restored {0}"
 }

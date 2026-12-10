@@ -18,6 +18,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/store"
 )
@@ -38,6 +39,13 @@ type StorageLocation struct {
 // ErrStorageMissing lets a new, empty location replace one whose directory
 // was deleted. A disconnected disk keeps the ordinary reconnect error.
 var ErrStorageMissing = errors.New("环境存储目录已不存在")
+
+// ErrStorageAnchorUnresolved reports registered storage that is intact while
+// the profile's state link cannot be followed by this process, for example a
+// junction hop missing or inaccessible to this user (upstream #1691, #1565).
+// It is neither a disconnected disk nor deleted storage, so it never allows
+// replacing the location.
+var ErrStorageAnchorUnresolved = errors.New("环境目录链接无法解析")
 
 type storageRecord struct {
 	Directory string   `json:"directory"`
@@ -215,6 +223,14 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 				loc.Missing = true
 				return loc, fmt.Errorf("%w：%s", ErrStorageMissing, r.Directory)
 			}
+			// The registered storage itself is present, owned and local; only
+			// the profile link cannot be followed from this process.
+			if te == nil && me == nil && string(marker) == r.ID && storageAnchorUnresolvable(anchor, err) && localStorageVolume(target) == nil {
+				return loc, usererror.Fail("读取环境存储",
+					fmt.Sprintf("原因是环境目录链接 %s 无法解析到 %s（%v），环境存储仍在原处", anchor, filepath.Join(r.Directory, "state"), err),
+					"用创建该环境的同一系统用户打开 Cage lite，或检查这条链接及其路径上各级链接的访问权限；不要重新选择存储位置",
+					ErrStorageAnchorUnresolved)
+			}
 			return loc, fmt.Errorf("环境存储不可用，请重新连接原磁盘：%s", r.Directory)
 		}
 		if err = localStorageVolume(target); err != nil {
@@ -273,15 +289,73 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 	return loc, nil
 }
 
-// storageDeleted requires the recorded directory to be gone while an ancestor
-// remains, and the profile anchor to be only a link or absent. An unplugged
-// volume is not deleted data, and a real directory left behind the anchor is
-// not discarded.
+// storageDeleted requires the recorded directory to be gone while its volume
+// is still online (storageVolumeOnline: its parent, or a farther ancestor
+// that is not an empty mount point), and the profile anchor to be only a
+// link or absent. An unplugged volume is not deleted data, and a real
+// directory left behind the anchor is not discarded.
 func storageDeleted(anchor, directory string) bool {
-	if !removedPathWithExistingParent(directory) {
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	return storageAnchorDetached(anchor)
+	return storageVolumeOnline(directory, storageVolumeContainers(runtime.GOOS)) && storageAnchorDetached(anchor)
+}
+
+// storageVolumeContainers lists the folders under which removable volumes are
+// mounted and whose mount point disappears with the volume. On Windows a
+// drive letter volume goes offline as a whole, so no ancestor of the missing
+// directory exists and no container is needed.
+func storageVolumeContainers(goos string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"/Volumes"}
+	case "linux":
+		return []string{"/media", "/run/media", "/mnt"}
+	}
+	return nil
+}
+
+// storageVolumeOnline reports whether the volume holding a missing directory
+// is still present, with folders on the way to it deleted (upstream #1649).
+// An existing parent is taken as before. A farther ancestor must be the root
+// of a mounted volume or hold entries, since an empty folder may be the mount
+// point an unplugged volume left behind; inside a container the volume
+// itself must still be mounted there.
+func storageVolumeOnline(directory string, containers []string) bool {
+	existing := filepath.Dir(directory)
+	for {
+		info, err := os.Stat(existing)
+		if err == nil {
+			if !info.IsDir() {
+				return false
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(existing) == existing {
+			return false
+		}
+		existing = filepath.Dir(existing)
+	}
+	if sameStoragePath(existing, filepath.Dir(directory)) {
+		return true
+	}
+	for _, container := range containers {
+		if StorageContains(container, existing) {
+			mount := existing
+			for root, err := storageMountRoot(mount); !root; root, err = storageMountRoot(mount) {
+				if err != nil || filepath.Dir(mount) == mount {
+					return false
+				}
+				mount = filepath.Dir(mount)
+			}
+			return !sameStoragePath(mount, container) && StorageContains(container, mount)
+		}
+	}
+	if root, err := storageMountRoot(existing); err != nil || root {
+		return err == nil
+	}
+	entries, err := os.ReadDir(existing)
+	return err == nil && len(entries) > 0
 }
 
 // storageEmptied reports a directory that exists again after the storage was
@@ -344,6 +418,23 @@ func removedPathWithExistingParent(path string) bool {
 	}
 	info, err := os.Stat(parent)
 	return err == nil && info.IsDir()
+}
+
+// storageAnchorUnresolvable reports an anchor that exists as a link (or
+// cannot even be inspected by this caller) but whose resolution failed.
+// A real directory at the anchor resolves and is handled by the equality check.
+func storageAnchorUnresolvable(anchor string, resolveErr error) bool {
+	if resolveErr == nil {
+		return false
+	}
+	if _, err := os.Readlink(anchor); err == nil {
+		return true
+	}
+	info, err := os.Lstat(anchor)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
 }
 
 func GetStorageLocation(profile string) (StorageLocation, error) {
