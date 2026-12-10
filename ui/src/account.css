@@ -549,7 +549,14 @@
 /* 忘记密码 and the recovery key, one question a step in the manner of an
    Apple account sign-in (user 12-11): an icon tile, a title, the account as
    a pill, one field with its arrow inside; steps slide in. */
-.account-steps { position: relative; width: min(100%, 360px); }
+.account-steps {
+  position: relative;
+  width: min(100%, 432px);
+  padding: 22px 36px 34px;
+  border-radius: 22px;
+  background: var(--paper);
+  box-shadow: var(--shadow-lg, 0 24px 64px rgb(0 0 0 / 0.16)), 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
 .account-step { width: 100%; display: flex; flex-direction: column; align-items: center; animation: account-step-in 280ms var(--ease-out, ease-out) both; }
 .account-step.backwards { animation-name: account-step-back; }
 @keyframes account-step-in { from { opacity: 0; transform: translateX(18px); } }
@@ -572,11 +579,9 @@
   color: var(--muted);
 }
 .account-step-back:hover:not(:disabled) { color: var(--ink); background: none; }
-/* Solid ground under the steps (user 12-11, 「很虚」): the blurred workbench
-   showed through as smudges beside the fields, and glows softened every
-   edge. A plain page, solid tile, clear field edges, no halos. */
-.account-gate:has(.account-steps) { background: var(--paper); }
-.account-gate.account-veil:has(.account-steps) { background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The steps sit on a card floating over the blurred workbench (user 12-11:
+   「底框，浮在虚化的页面上」); bare on the veil they read as smudged
+   (「很虚」). Solid tile, clear field edges, no halos inside it. */
 .account-step-icon {
   width: 60px;
   height: 60px;
