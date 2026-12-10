@@ -673,7 +673,6 @@
   "应用端口并重启核心": "Apply port and restart core",
   "应用设置并重启环境？": "Apply settings and restart the environment?",
   "应用资源配置": "Apply resources",
-  "延迟 —": "Latency —",
   "延迟不可用": "Latency unavailable",
   "建议先检测出口，再使用检测到的国家／地区填写。": "Check the exit first, then fill in the detected country/region.",
   "开发": "Development",

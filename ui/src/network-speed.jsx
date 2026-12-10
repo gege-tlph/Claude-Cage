@@ -110,9 +110,10 @@ export function NetworkSpeed({ enabled, rates, watch = true }) {
 
   // One drawn up/down icon, lined up with the latency icon above it, then
   // upload and download side by side; without a rate the same icon and one
-  // muted state (12-08).
+  // muted state (12-08), greyed on the bar as the latency item (12-10).
+  const empty = !(enabled && rates);
   return (
-    <span className="status-network-speed" role="group" aria-label={tr("代理实时速度")}>
+    <span className={`status-network-speed${empty ? " is-empty" : ""}`} role="group" aria-label={tr("代理实时速度")}>
       <SpeedIcon />
       {enabled && rates ? <>
         <span className="status-network-speed-up" title={tr("上行速度")} aria-label={`${tr("上行速度")} ${speedLabel(rates.up)}`}>{speedLabel(rates.up)}</span>

@@ -45,7 +45,7 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
         const proxy = await api("/proxy");
         if (cancelled) return;
         if (!proxy.active || !proxy.running || !proxy.selected) {
-          setSample({ label: "延迟 —", detail: "当前代理未连接" });
+          setSample({ label: "暂无数据", detail: "当前代理未连接" });
         } else {
           const result = await api("/proxy/delay", { node_id: proxy.selected });
           if (cancelled) return;
@@ -98,18 +98,20 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
   return { sample, remeasure };
 }
 
-// inMenu: the popup's row already says 延迟, so idle and measuring states
-// drop the word (暂无数据 / 检测中…, as the speed row). watch: false for a
-// bar slot folded into 「⋯」, which stays mounted but is not on screen.
+// Without a sample (no environment, no proxy) it says 暂无数据, as the speed
+// item, and greys out with it (user 12-10; was 延迟 — on the bar). inMenu:
+// the popup's row already says 延迟, so measuring drops the word (检测中…).
+// watch: false for a bar slot folded into 「⋯」, which stays mounted but is
+// not on screen.
 export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false, watch = true }) {
   const tr = useTranslation();
   useLatencyViewer(watch);
   // In the popup, 检测中… and 暂无数据 are states, not values: muted, as the
   // speed row's 暂无数据 (12-08).
-  const text = enabled ? (inMenu && sample?.label === "延迟 —" ? "暂无数据" : sample?.label) || (inMenu ? "检测中…" : "测延迟…") : (inMenu ? "暂无数据" : "延迟 —");
+  const text = enabled ? sample?.label || (inMenu ? "检测中…" : "测延迟…") : "暂无数据";
   return (
     <button
-      className="status-latency"
+      className={`status-latency${text === "暂无数据" ? " is-empty" : ""}`}
       aria-label={tr("网络延迟：{0}", tr(enabled ? sample?.label || "检测中" : "未连接"))}
       title={
         enabled

@@ -971,6 +971,16 @@ button.large {
 .status-network-speed-empty {
   color: var(--muted);
 }
+/* No data on the bar: latency and speed grey out alike, icon and text, as a
+   disabled button (user 12-10). */
+.status-slot .status-latency.is-empty,
+.status-slot .status-network-speed.is-empty {
+  opacity: 0.42;
+}
+.status-slot .status-latency.is-empty:hover:not(:disabled) { opacity: 1; }
+.status-slot .status-network-speed-empty {
+  color: inherit;
+}
 .status-feedback {
   max-width: 48vw;
   overflow: hidden;
