@@ -7331,5 +7331,10 @@
   "账户未能删除，请重试": "Account not deleted. Try again",
   "重新打开 Cage lite 后再删除一次": "Reopen Cage lite and delete again",
   "系统账户验证操作无效": "Invalid system account verification action",
-  "当前应用启动器需要更新，请重新安装完整的 Cage lite 应用": "This app launcher needs an update. Reinstall the full Cage lite app"
+  "当前应用启动器需要更新，请重新安装完整的 Cage lite 应用": "This app launcher needs an update. Reinstall the full Cage lite app",
+  "读取环境存储": "Reading environment storage",
+  "读取环境存储失败": "Reading environment storage failed",
+  "环境目录链接无法解析": "Environment folder link cannot be resolved",
+  "原因是环境目录链接 {0} 无法解析到 {1}（{2}），环境存储仍在原处": "because the environment folder link {0} cannot be resolved to {1} ({2}); the environment storage is still in place",
+  "用创建该环境的同一系统用户打开 Cage lite，或检查这条链接及其路径上各级链接的访问权限；不要重新选择存储位置": "Open Cage lite as the same system user who created the environment, or check access to this link and every link on its path. Do not choose a new storage location"
 }

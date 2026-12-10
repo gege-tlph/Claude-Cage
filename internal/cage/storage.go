@@ -18,6 +18,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/store"
 )
@@ -38,6 +39,13 @@ type StorageLocation struct {
 // ErrStorageMissing lets a new, empty location replace one whose directory
 // was deleted. A disconnected disk keeps the ordinary reconnect error.
 var ErrStorageMissing = errors.New("环境存储目录已不存在")
+
+// ErrStorageAnchorUnresolved reports registered storage that is intact while
+// the profile's state link cannot be followed by this process, for example a
+// junction hop missing or inaccessible to this user (upstream #1691, #1565).
+// It is neither a disconnected disk nor deleted storage, so it never allows
+// replacing the location.
+var ErrStorageAnchorUnresolved = errors.New("环境目录链接无法解析")
 
 type storageRecord struct {
 	Directory string   `json:"directory"`
@@ -214,6 +222,14 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 			if storageDeleted(anchor, r.Directory) || storageEmptied(anchor, r.Directory) {
 				loc.Missing = true
 				return loc, fmt.Errorf("%w：%s", ErrStorageMissing, r.Directory)
+			}
+			// The registered storage itself is present, owned and local; only
+			// the profile link cannot be followed from this process.
+			if te == nil && me == nil && string(marker) == r.ID && storageAnchorUnresolvable(anchor, err) && localStorageVolume(target) == nil {
+				return loc, usererror.Fail("读取环境存储",
+					fmt.Sprintf("原因是环境目录链接 %s 无法解析到 %s（%v），环境存储仍在原处", anchor, filepath.Join(r.Directory, "state"), err),
+					"用创建该环境的同一系统用户打开 Cage lite，或检查这条链接及其路径上各级链接的访问权限；不要重新选择存储位置",
+					ErrStorageAnchorUnresolved)
 			}
 			return loc, fmt.Errorf("环境存储不可用，请重新连接原磁盘：%s", r.Directory)
 		}
@@ -402,6 +418,23 @@ func removedPathWithExistingParent(path string) bool {
 	}
 	info, err := os.Stat(parent)
 	return err == nil && info.IsDir()
+}
+
+// storageAnchorUnresolvable reports an anchor that exists as a link (or
+// cannot even be inspected by this caller) but whose resolution failed.
+// A real directory at the anchor resolves and is handled by the equality check.
+func storageAnchorUnresolvable(anchor string, resolveErr error) bool {
+	if resolveErr == nil {
+		return false
+	}
+	if _, err := os.Readlink(anchor); err == nil {
+		return true
+	}
+	info, err := os.Lstat(anchor)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
 }
 
 func GetStorageLocation(profile string) (StorageLocation, error) {
