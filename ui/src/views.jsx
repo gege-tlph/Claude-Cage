@@ -33,6 +33,7 @@ import { followDisplaySize } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
+import { useAfterUnlock } from "./account-lock.js";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
@@ -56,6 +57,7 @@ export const RemoteView = forwardRef(function RemoteView(
     [attempt, setAttempt] = useState(0),
     [sizeError, setSizeError] = useState(false);
   const [warm, setWarm] = useState(false);
+  useAfterUnlock(() => { failures.current = 0; setAttempt((value) => value + 1); });
   const retain = retainWhileHidden && windowVisible && connection === "connected";
   const streamWanted = screenVisible || (retain && warm);
   useEffect(() => {
@@ -314,6 +316,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
   const revealStartup = useRef();
   const reconnectNow = useRef();
+  useAfterUnlock(() => reconnectNow.current?.());
   const hostInput = useRef(false);
   hostInput.current = Boolean(session.host_input);
   const paused = useRef(false);

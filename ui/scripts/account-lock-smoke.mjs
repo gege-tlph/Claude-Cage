@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { createWorkbench } from "./workbench-fixture.mjs";
+
+// The lock covers the workbench (user 12-10): the workbench stays on the page
+// beneath a veil, reads nothing and takes no command while locked, and is
+// the same workbench after unlocking. Signing out closes it. With CAGE_SHOTS
+// set to a folder, the lock is saved there as images.
+const shots = process.env.CAGE_SHOTS || "";
+const theme = process.env.CAGE_SHOTS_THEME || "light";
+const { browser, page, state, errors } = await createWorkbench({
+  viewport: { width: 1280, height: 800 },
+  nativeRequest: async () => null,
+  beforeNavigate: async (page, state) => {
+    Object.assign(state.status, { ready: true, vm_running: true });
+    await page.emulateMedia({ colorScheme: theme });
+  },
+});
+const shot = async (name) => {
+  if (!shots) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}/lock-${theme}-${name}.png` });
+};
+const accountMenu = () => page.getByRole("button", { name: /^账户菜单，/ });
+const lock = page.getByRole("region", { name: "解锁 Cage lite", exact: true });
+const statusReads = () => state.requests.filter((request) => request.path === "/status").length;
+try {
+  await accountMenu().waitFor();
+  await page.getByRole("button", { name: /^在 .* 新建终端$/ }).click();
+  await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
+  await page.locator(".terminal-view").first().waitFor();
+  // A mark on the workbench: a new workbench would not carry it.
+  await page.evaluate(() => { document.querySelector(".app").dataset.lockProbe = "kept"; });
+
+  await accountMenu().click();
+  const lockItem = page.getByRole("menuitem", { name: /锁定 Cage/ });
+  assert.equal((await lockItem.innerText()).trim(), "锁定 Cage lite");
+  await lockItem.click();
+  await lock.waitFor();
+  assert.equal(await page.locator(".account-veil").count(), 1);
+  assert.equal(await page.locator('.account-workbench[inert] .app[data-lock-probe="kept"]').count(), 1);
+  await page.getByText("环境运行中", { exact: true }).waitFor();
+  assert.equal(await page.getByText("后台环境仍在运行，任务没有停止").count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "password");
+  // No workbench commands while locked: the native quit goes straight out.
+  assert.equal(await page.evaluate(() => typeof window.cageWorkbenchAction), "undefined");
+  const reads = statusReads();
+  await page.waitForTimeout(4000);
+  assert.equal(statusReads(), reads, "the workbench reads nothing while locked");
+  await shot("veil");
+
+  await page.getByLabel("账户密码", { exact: true }).fill("wrong-password");
+  await page.getByRole("button", { name: "解锁 Cage lite", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "密码不正确" }).waitFor();
+  await shot("error");
+  await page.getByLabel("账户密码", { exact: true }).fill("fixture-password");
+  await page.keyboard.press("Enter");
+  await page.locator(".account-veil").waitFor({ state: "detached" });
+  assert.equal(await page.locator('.account-workbench:not([inert]) .app[data-lock-probe="kept"]').count(), 1, "the same workbench after unlocking");
+  await page.waitForFunction(() => typeof window.cageWorkbenchAction === "function");
+  await page.waitForTimeout(1500);
+  assert.ok(statusReads() > reads, "reads again after unlocking");
+
+  await accountMenu().click();
+  await page.getByRole("menuitem", { name: "退出账户", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
+  await lock.waitFor();
+  await page.waitForFunction(() => !document.querySelector(".account-workbench"));
+  assert.equal(await page.locator(".startup-brand").count(), 1);
+  await shot("signed-out");
+  assert.deepEqual(errors, []);
+  console.log("PASS: lock over the kept workbench, nothing read while locked, same workbench after unlock, sign-out closes it");
+} finally {
+  await browser.close();
+}

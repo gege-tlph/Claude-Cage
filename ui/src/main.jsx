@@ -71,6 +71,7 @@ import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./claude-accounts";
 import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
+import { useAccountLocked } from "./account-lock.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
@@ -302,6 +303,12 @@ function App() {
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
+  // Locked, the workbench stays beneath the lock's veil (account.jsx): it
+  // reads nothing and holds no connection until unlocked.
+  const locked = useAccountLocked();
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const liveReady = Boolean(status?.ready) && !locked;
   const storageRecovery = status?.storage_recovery?.required;
   const current = tabs.find((t) => t.id === active),
     terminal = !desktopOpen && current?.kind === "terminal",
@@ -324,7 +331,7 @@ function App() {
   const visibleTerminalTree = !split && terminal && !showHome
     ? terminalGroups.find(tree => containsPane(tree, active)) : null;
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
-  const passwordVault = usePasswordVault(Boolean(status?.ready), browser.active);
+  const passwordVault = usePasswordVault(liveReady, browser.active);
   const dualBrowser = split && webPanes.length === 2;
   const leftId = dualBrowser ? panes[0].id : "";
   const rightId = dualBrowser ? panes[1].id : "";
@@ -563,7 +570,7 @@ function App() {
   // Guest audio is shared by every Desktop: a numbered one in front keeps it (upstream #1290).
   const audioEnabled = workbenchAudioEnabled({
     running,
-    ready: Boolean(status?.ready),
+    ready: liveReady,
     storageRecovery,
     environmentUpdateRequired: status?.environment_update_required,
     connectionError,
@@ -621,7 +628,8 @@ function App() {
   // Until everything below is loaded, and on the page that says loading it
   // failed, there is no workbench to take the tray's commands.
   const workbenchUp = Boolean(status && settings && !fatal);
-  useTrayState({
+  // Locked, the lock holds the tray (已锁定) and takes no commands.
+  useTrayState(locked ? null : {
     ...runtime,
     ...(fatal && { status: "连接失败" }),
     network: runtime.environment === "running" && status.ready ? network.label : "",
@@ -644,7 +652,7 @@ function App() {
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
   useEffect(() => {
-    if (!status?.ready || viewingAccountDesktop || !nativeAvailable()) return;
+    if (!liveReady || viewingAccountDesktop || !nativeAvailable()) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
       onStatus: setToast,
@@ -655,11 +663,11 @@ function App() {
     clipboardRef.current = clipboard;
     window.cageSyncClipboard = () => clipboard.sync();
     return () => { clipboardRef.current = null; clipboard.dispose(); delete window.cageSyncClipboard; };
-  }, [status?.ready, viewingAccountDesktop, clipboardConnection]);
+  }, [liveReady, viewingAccountDesktop, clipboardConnection]);
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
-  const desktopFiles = useDesktopFiles(Boolean(status?.ready), notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
+  const desktopFiles = useDesktopFiles(liveReady, notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
   const downloads = [...(browser.downloads || []), ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
   const refreshSettings = async () => {
@@ -1259,6 +1267,8 @@ function App() {
     const poll = async () => {
       if (!live || polling) return;
       clearTimeout(timer);
+      // Every read is refused while locked; unlocking polls at once.
+      if (lockedRef.current) return;
       polling = true;
       let jobRunning = false, refreshTerminals = false;
       try {
@@ -1518,7 +1528,7 @@ function App() {
     // Notifications come only from this computer's own environment. A remote
     // host's terminals never raise banners on the client.
     const context = getClientContext();
-    if (!status?.ready || context.mode !== "local" || context.client_only) return;
+    if (!liveReady || context.mode !== "local" || context.client_only) return;
     const stream = new EventSource(runtimeURL("/notifications/events"));
     stream.addEventListener("notification", (event) => {
       let detail;
@@ -1556,9 +1566,9 @@ function App() {
     return () => {
       stream.close();
     };
-  }, [status?.ready, clipboardConnection]);
+  }, [liveReady, clipboardConnection]);
   useEffect(() => {
-    if (!status?.ready) return;
+    if (!liveReady) return;
     const stream = new EventSource(runtimeURL("/browser/events"));
     stream.addEventListener("clipboard", (event) => {
       remote.current?.receiveCopy?.(JSON.parse(event.data));
@@ -1651,7 +1661,10 @@ function App() {
       browserStreamReady.current = false;
       stream.close();
     };
-  }, [status?.ready]);
+  }, [liveReady]);
+  useEffect(() => {
+    if (!locked) refreshStatus.current?.();
+  }, [locked]);
   useEffect(() => {
     if (current && current.kind !== "terminal")
       lastBrowserTab.current = current.id;
@@ -1696,6 +1709,9 @@ function App() {
     return () => document.removeEventListener("cage-close-modal", close);
   }, [managementPage]);
   useEffect(() => {
+    // Locked: no shortcuts, and the native menu and tray find no workbench
+    // (desktop-entry.jsx quits at once, as before the workbench opened).
+    if (locked) return;
     const key = (event) => {
       // Workbench shortcuts can stop the event before remote input sees it.
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -1956,6 +1972,7 @@ function App() {
     account,
     startRequest,
     workbenchUp,
+    locked,
   ]);
   const project = tr(projectName(contentWorkspace, groups, tr("新项目")));
   const tabLayoutKey = status?.environment_identity_directory || status?.environment_directory || status?.workspace;

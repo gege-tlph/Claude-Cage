@@ -105,11 +105,13 @@
 .password-input input {
   padding-right: 42px;
 }
+/* Centred without a transform: the press nudge (button:active) replaces the
+   transform, and the button left the pointer before the click landed. */
 .password-input > button {
   position: absolute;
   right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset-block: 0;
+  margin-block: auto;
 }
 .account-submit {
   width: 100%;
@@ -152,22 +154,6 @@
   font-size: 13px;
   line-height: 1.6;
   margin: 0;
-}
-.account-background {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin: 0 0 24px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.account-background i {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
 .account-exit-app {
   margin-top: 12px;
@@ -387,3 +373,155 @@
 /* The ring takes the button's own fill while hovered or open. */
 .account-trigger:hover .account-status-dot,
 .account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }
+
+/* The lock (user 12-10). Before the workbench has opened it is a page; after,
+   a veil over the workbench, which stays as it was beneath it. */
+.account-workbench { display: contents; }
+.account-gate.account-veil {
+  position: fixed;
+  inset: var(--titlebar-height, 0px) 0 0;
+  z-index: 100;
+  height: auto;
+  /* Thicker behind the panel, thinner towards the edges: the workbench's
+     shape shows through, none of its text can be read. */
+  background: radial-gradient(ellipse 34% 52% at 50% 46%,
+    color-mix(in srgb, var(--paper) 82%, transparent),
+    color-mix(in srgb, var(--paper) 40%, transparent));
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  animation: account-veil-in 240ms var(--ease-out, ease-out) both;
+}
+.account-gate.account-veil.lifting {
+  pointer-events: none;
+  animation: account-veil-out 220ms var(--ease-out, ease-out) both;
+}
+@keyframes account-veil-in { from { opacity: 0; } }
+@keyframes account-veil-out { to { opacity: 0; } }
+:root[data-preset="high-contrast"] .account-gate.account-veil { background: var(--paper); }
+@media (prefers-reduced-transparency: reduce) {
+  .account-gate.account-veil { background: color-mix(in srgb, var(--paper) 94%, transparent); }
+}
+.account-veil > .account-entry { box-shadow: var(--shadow-lg, var(--shadow-md)); }
+
+.account-lock {
+  width: min(100%, 320px);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: surface-enter 220ms var(--ease-out, ease-out) both;
+}
+.account-lock > .account-avatar.large {
+  width: 84px;
+  height: 84px;
+  font-size: 34px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14), 0 0 0 4px color-mix(in srgb, var(--paper) 72%, transparent);
+}
+.account-lock h1 {
+  margin: 18px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.2px;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+/* The environment's state, as a small tag under the name. */
+.account-lock-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 2px 11px 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.account-lock-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: account-lock-breathe 2.4s ease-in-out infinite;
+}
+@keyframes account-lock-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 0%, transparent); }
+}
+.account-lock form { width: 100%; margin-top: 28px; }
+.account-lock fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.account-lock .account-field { gap: 0; }
+.account-lock .password-input input {
+  height: 44px;
+  padding: 0 84px 0 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--input) 86%, transparent);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-lock .password-input input::placeholder { color: var(--muted); }
+/* Show/hide, then unlock, inside the field's right end. */
+.password-input.with-action > .icon-button { right: 46px; }
+.password-input > .account-lock-go {
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  color: var(--button-ink);
+  background: var(--button);
+  cursor: var(--control-cursor);
+  transition: background-color var(--duration-fast, 130ms) var(--ease-out, ease), opacity var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+.password-input > .account-lock-go:hover:not(:disabled) { background: var(--accent); }
+.password-input > .account-lock-go:disabled { color: var(--muted); background: var(--hover); cursor: default; }
+.password-input > .account-lock-go:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+.account-lock .account-error,
+.account-lock .field-help { margin: 0; text-align: center; }
+.account-lock-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.account-lock-options:has(> :only-child) { justify-content: center; }
+.account-lock-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  cursor: var(--control-cursor);
+}
+.account-lock-options .text-button { font-size: 13px; }
+.account-lock-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 26px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-lock-note > svg { flex: none; }
+.account-lock-note > span[title] { cursor: help; }
+@media (prefers-reduced-motion: reduce) {
+  .account-gate.account-veil,
+  .account-gate.account-veil.lifting,
+  .account-lock,
+  .account-lock-state i { animation: none; }
+}
+@media (max-height: 600px) {
+  .account-lock > .account-avatar.large { width: 56px; height: 56px; font-size: 24px; }
+  .account-lock h1 { margin-top: 10px; font-size: 20px; }
+  .account-lock form { margin-top: 18px; }
+  .account-lock-note { margin-top: 16px; }
+}

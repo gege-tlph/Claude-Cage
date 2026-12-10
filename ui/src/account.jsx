@@ -7,12 +7,14 @@ import React, {
   useState,
 } from "react";
 import {
+  ArrowRight,
   Pencil,
   Check,
   ChevronDown,
   Eye,
   EyeOff,
   Fingerprint,
+  LoaderCircle,
   LockKeyhole,
   LogOut,
   Settings,
@@ -31,6 +33,7 @@ import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
+import { AccountLockContext } from "./account-lock.js";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
@@ -48,6 +51,10 @@ export function AccountProvider({ children }) {
   const deviceSupport = deviceCheck?.key === deviceKey ? deviceCheck.value : null;
   const [deviceNotice, setDeviceNotice] = useState("");
   const [recovery, setRecovery] = useState(null);
+  // Counts sign-outs: the workbench kept under the lock closes with one.
+  const [signOuts, setSignOuts] = useState(0);
+  const unlockedRef = useRef(false);
+  useEffect(() => { unlockedRef.current = Boolean(account?.unlocked); }, [account?.unlocked]);
   const sequence = useRef(0);
   const refresh = async () => {
     const current = ++sequence.current;
@@ -66,6 +73,7 @@ export function AccountProvider({ children }) {
   const act = async (action, input = {}) => {
     const current = ++sequence.current;
     const value = await api(`/account/${action}`, input);
+    if (action === "logout") setSignOuts((count) => count + 1);
     const { recovery_key: recoveryKey, ...view } = value;
     if (recoveryKey) {
       // A status read started during this write must not replace its result or
@@ -123,6 +131,9 @@ export function AccountProvider({ children }) {
       }
     };
     const locked = () => {
+      // The workbench stays under the lock and its reads are refused until
+      // unlock: only the first refusal is news.
+      if (!unlockedRef.current) return;
       // A 423 can follow a controller restart or directory change. Do not
       // auto-unlock using the previous account's cached Keychain status.
       setDeviceCheck(null);
@@ -141,7 +152,7 @@ export function AccountProvider({ children }) {
     };
   }, []);
   return (
-    <AccountContext.Provider value={{ account, error, refresh, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error, refresh, act, signOuts, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );
@@ -166,20 +177,25 @@ function PasswordField({
   value,
   onChange,
   autoComplete = "current-password",
+  // The lock names the field inside it and carries its submit button there.
+  inline = false,
+  action = null,
 }) {
   const tr = useTranslation();
   const [visible, setVisible] = useState(false);
   const id = useId();
   return (
     <div className="account-field">
-      <label htmlFor={id}>{label}</label>
-      <span className="password-input">
+      <label htmlFor={id} className={inline ? "sr-only" : undefined}>{label}</label>
+      <span className={`password-input${action ? " with-action" : ""}`}>
         <input
           id={id}
           type={visible ? "text" : "password"}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           autoComplete={autoComplete}
+          autoFocus={inline || undefined}
+          placeholder={inline ? label : undefined}
           required
           maxLength={1024}
         />
@@ -191,6 +207,7 @@ function PasswordField({
         >
           {visible ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
+        {action}
       </span>
     </div>
   );
@@ -198,7 +215,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, act, signOuts, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -216,6 +233,25 @@ export function AccountGate({ children }) {
   // "done" (Ferry finished or left). Then the official first run continues:
   // the recovery key of the account just made, then initialization.
   const [setupMode, setSetupMode] = useState(null);
+  const unlocked = Boolean(account?.unlocked);
+  // Once open, the workbench stays on the page under the lock (user 12-10):
+  // locking lays a veil over it and unlocking lifts the veil. Signing out
+  // closes it; the next sign-in opens a new one.
+  const [kept, setKept] = useState(false);
+  useEffect(() => { setKept(false); }, [signOuts]);
+  useEffect(() => { if (unlocked) setKept(true); }, [unlocked]);
+  const covering = !unlocked && kept && Boolean(account?.exists);
+  // The veil fades out over the workbench after unlocking.
+  const [lifting, setLifting] = useState(false);
+  const wasCovering = useRef(false);
+  useEffect(() => {
+    const lifted = wasCovering.current && !covering && unlocked;
+    wasCovering.current = covering;
+    if (!lifted) return;
+    setLifting(true);
+    const timer = setTimeout(() => setLifting(false), 220);
+    return () => clearTimeout(timer);
+  }, [covering, unlocked]);
   useTrayState(gateState({ account, disconnected: Boolean(connectionError), ferrySetup: setupMode === "ferry", recoveryKey: Boolean(recovery) }));
   const automaticAttempt = useRef("");
   const gateAcknowledged = useRef(false);
@@ -289,8 +325,18 @@ export function AccountGate({ children }) {
     </main>
   );
   if (recovery) return <RecoveryKeyScreen />;
-  if (account?.unlocked) return children;
-  if (recovering) return <AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />;
+  // The same two places whether locked or not, so the workbench keeps its
+  // state: first the workbench, then the veil over it.
+  const workbench = (unlocked || covering) && (
+    <div key="workbench" className="account-workbench" inert={covering || undefined}>
+      <AccountLockContext.Provider value={covering}>{children}</AccountLockContext.Provider>
+    </div>
+  );
+  const lockFrame = (content) => covering
+    ? <>{workbench}<main key="veil" className="account-gate account-veil">{content}{quitButton}</main></>
+    : <main className="account-gate"><StartupBrand label="" />{content}{quitButton}</main>;
+  if (unlocked) return <>{workbench}{lifting && <div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />}</>;
+  if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
   const creating = account && !account.exists;
   if (creating && !account.trusted_local && setupMode === null) return (
     <main className="account-gate">
@@ -324,128 +370,161 @@ export function AccountGate({ children }) {
       setBusy(false);
     }
   };
+  if (!creating) return lockFrame(<AccountLock
+    account={account} connectionError={connectionError} busy={busy} error={error}
+    password={password} setPassword={setPassword} submit={submit} refresh={refresh}
+    remember={localDesktop() ? rememberThisDevice : null} setRemember={setRememberLogin}
+    deviceSupport={deviceSupport} enterTrusted={enterTrusted}
+    unlockBiometric={async () => {
+      setBusy(true); setError("");
+      try { await deviceAction("unlock", "biometric"); }
+      catch (e) { setError(e.message); }
+      finally { setBusy(false); }
+    }}
+    onForgot={() => { setPassword(""); setError(""); setRecovering(true); }}
+  />);
+  const createLabel = isRemoteClient() ? tr("创建云端账户") : tr("创建本地账户");
   return (
     <main className="account-gate">
-      <StartupBrand label={creating ? tr("首次设置") : ""} />
-      {/* Shown once the account is read, at its final size (no jump). */}
-      {(account || connectionError) ? <section
-        className="account-entry"
-        aria-label={creating ? isRemoteClient() ? tr("创建云端账户") : tr("创建本地账户") : tr("解锁 Cage lite")}
-      >
-        {creating && !account.trusted_local && <SetupBack disabled={busy} onClick={() => { setError(""); setSetupMode(null); }} />}
-        {creating ? (
-          <CageLogo className="account-welcome-logo" />
-        ) : (
-          account && <AccountAvatar account={account} large />
-        )}
-        <h1>
-          {creating
-            ? isRemoteClient() ? tr("创建云端账户") : tr("创建本地账户")
-            : account
-              ? tr("欢迎回来，{0}", (account.username))
-              : tr("正在连接 Cage lite")}
-        </h1>
-        {account?.background_running && (
-          <div className="account-background">
-            <i />
-            {tr("后台环境仍在运行，任务没有停止")}
-          </div>
-        )}
-        {account?.trusted_local && <div className="account-trust-choice">
+      <StartupBrand label={tr("首次设置")} />
+      <section className="account-entry" aria-label={createLabel}>
+        {!account.trusted_local && <SetupBack disabled={busy} onClick={() => { setError(""); setSetupMode(null); }} />}
+        <CageLogo className="account-welcome-logo" />
+        <h1>{createLabel}</h1>
+        {account.trusted_local && <div className="account-trust-choice">
           <p>{!localDesktop() && tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>
           {localDesktop() && <button className="quiet-button" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
         </div>}
-        {account?.trusted_local && error && <p className="account-error" role="alert">{tr(error)}</p>}
-        {account && !account.trusted_local && (
+        {account.trusted_local && error && <p className="account-error" role="alert">{tr(error)}</p>}
+        {!account.trusted_local && (
           <form onSubmit={submit}>
             <fieldset disabled={busy}>
-              {creating && (
-                <label className="account-field">
-                  {tr("用户名")}
-                  <input
-                    autoFocus
-                    autoComplete="username"
-                    maxLength={40}
-                    required
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder={tr("你希望怎样被称呼")}
-                  />
-                </label>
-              )}
-              <PasswordField
-                label={creating ? tr("设置密码") : tr("账户密码")}
-                value={password}
-                onChange={setPassword}
-                autoComplete={creating ? "new-password" : "current-password"}
-              />
-              {creating && (
-                <PasswordField
-                  label={tr("确认密码")}
-                  value={confirmation}
-                  onChange={setConfirmation}
-                  autoComplete="new-password"
+              <label className="account-field">
+                {tr("用户名")}
+                <input
+                  autoFocus
+                  autoComplete="username"
+                  maxLength={40}
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={tr("你希望怎样被称呼")}
                 />
-              )}
+              </label>
+              <PasswordField label={tr("设置密码")} value={password} onChange={setPassword} autoComplete="new-password" />
+              <PasswordField label={tr("确认密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" />
               {(error || connectionError) && (
                 <p className="account-error" role="alert">
                   {localizeBackendMessage(error || connectionError, tr)}
                 </p>
               )}
-              {!creating && Object.values(deviceSupport?.device_status || {}).includes("missing") && (
-                <p className="field-help" role="status">{tr("当前目录的快捷登录凭据缺失或已失效。请用密码解锁，再到「设置 → 账户 → 登录与解锁」重新开启。")}</p>
-              )}
-              {!creating && Object.values(deviceSupport?.device_status || {}).includes("unavailable") && (
-                <p className="field-help" role="status">{tr("暂时无法检查系统钥匙串，请先用密码解锁。快捷登录授权记录已保留。")}</p>
-              )}
               {deviceSupport?.supported && !deviceSupport.device_status && (
                 <p className="field-help" role="status">{tr("当前应用启动器需要更新，暂时无法检查快捷登录状态。请先用密码进入，并重新安装完整的 Cage lite 应用。")}</p>
               )}
-              {(localDesktop() || (creating && deviceSupport?.supported && deviceSupport.device_status)) && (
+              {(localDesktop() || (deviceSupport?.supported && deviceSupport.device_status)) && (
                 <label className="account-device-option check-line">
                   <span><strong>{localDesktop() ? tr("记住我") : tr("记住登录")}</strong></span>
                   <input type="checkbox" role="switch" checked={rememberThisDevice} onChange={(e) => setRememberLogin(e.target.checked)} />
                 </label>
               )}
-              {!creating && deviceSupport?.supported && credentialPresent(deviceSupport.device_status?.biometric) && account.devices?.biometric && (
-                <button type="button" className="quiet-button account-submit" disabled={busy}
-                  onClick={async () => {
-                    setBusy(true); setError("");
-                    try { await deviceAction("unlock", "biometric"); }
-                    catch (e) { setError(e.message); }
-                    finally { setBusy(false); }
-                  }}>
-                  <Fingerprint size={18} />{tr("使用 Touch ID 解锁")}
-                </button>
-              )}
               <button
                 className="primary account-submit"
-                disabled={busy || !password || (creating && (!username.trim() || (!localDesktop() && nativeAvailable() && deviceSupport === null)))}
+                disabled={busy || !password || !username.trim() || (!localDesktop() && nativeAvailable() && deviceSupport === null)}
               >
-                {busy ? tr("正在解锁…") : creating ? isRemoteClient() ? tr("创建云端账户") : tr("创建本地账户") : tr("解锁 Cage lite")}
+                {busy ? tr("正在解锁…") : createLabel}
               </button>
-              {!creating && <button type="button" className="text-button" onClick={() => { setPassword(""); setError(""); setRecovering(true); }}>{tr("忘记密码？")}</button>}
             </fieldset>
           </form>
-        )}
-        {!account && connectionError && (
-          <>
-            <p role="alert" className="account-error">
-              {tr(connectionError)}
-            </p>
-            <button onClick={() => refresh().catch(() => {})}>{tr("重新连接")}</button>
-          </>
         )}
         <p className="account-local-note">
           <LockKeyhole size={14} />
           {isRemoteClient() ? tr("存于云端主机") : tr("仅存于本机")}
         </p>
-        {account && !account.trusted_local && <p className="account-recovery-note">
-          {!creating && !account?.recovery_ready && tr("此账户尚未设置恢复密钥。登录后前往「设置 → 账户」设置。")}
-        </p>}
-      </section> : <div className="account-entry-pending"><p className="sr-only" role="status">{tr("正在连接 Cage lite")}</p></div>}
-      {!creating && quitButton}
+      </section>
     </main>
+  );
+}
+
+// AccountLock unlocks an account that exists: the page at start, and the veil
+// over the workbench once it has been open (user 12-10). Names and states
+// only: the account, whether its environment runs, the password.
+function AccountLock({
+  account, connectionError, busy, error, password, setPassword, submit, refresh,
+  remember, setRemember, deviceSupport, enterTrusted, unlockBiometric, onForgot,
+}) {
+  const tr = useTranslation();
+  // Shown once the account is read, at its final size (no jump).
+  if (!account && !connectionError) return <div className="account-entry-pending"><p className="sr-only" role="status">{tr("正在连接 Cage lite")}</p></div>;
+  const status = deviceSupport?.device_status || {};
+  const stored = isRemoteClient() ? tr("存于云端主机") : tr("仅存于本机");
+  return (
+    <section className="account-lock" aria-label={tr("解锁 Cage lite")}>
+      {account ? <>
+        <AccountAvatar account={account} large />
+        <h1>{account.username}</h1>
+        {account.background_running && <p className="account-lock-state"><i aria-hidden="true" />{tr("环境运行中")}</p>}
+      </> : <h1>{tr("正在连接 Cage lite")}</h1>}
+      {account?.trusted_local && <div className="account-trust-choice">
+        <p>{!localDesktop() && tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>
+        {localDesktop() && <button className="quiet-button" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
+        {error && <p className="account-error" role="alert">{tr(error)}</p>}
+      </div>}
+      {account && !account.trusted_local && (
+        <form onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <PasswordField
+              label={tr("账户密码")}
+              value={password}
+              onChange={setPassword}
+              inline
+              action={<button className="account-lock-go" aria-label={tr("解锁 Cage lite")} title={tr("解锁 Cage lite")} disabled={busy || !password}>
+                {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
+              </button>}
+            />
+            {(error || connectionError) && (
+              <p className="account-error" role="alert">
+                {localizeBackendMessage(error || connectionError, tr)}
+              </p>
+            )}
+            {Object.values(status).includes("missing") && (
+              <p className="field-help" role="status">{tr("当前目录的快捷登录凭据缺失或已失效。请用密码解锁，再到「设置 → 账户 → 登录与解锁」重新开启。")}</p>
+            )}
+            {Object.values(status).includes("unavailable") && (
+              <p className="field-help" role="status">{tr("暂时无法检查系统钥匙串，请先用密码解锁。快捷登录授权记录已保留。")}</p>
+            )}
+            {deviceSupport?.supported && !deviceSupport.device_status && (
+              <p className="field-help" role="status">{tr("当前应用启动器需要更新，暂时无法检查快捷登录状态。请先用密码进入，并重新安装完整的 Cage lite 应用。")}</p>
+            )}
+            {deviceSupport?.supported && credentialPresent(status.biometric) && account.devices?.biometric && (
+              <button type="button" className="quiet-button account-submit" disabled={busy} onClick={unlockBiometric}>
+                <Fingerprint size={18} />{tr("使用 Touch ID 解锁")}
+              </button>
+            )}
+            <div className="account-lock-options">
+              {remember !== null && <label className="account-lock-remember">
+                <input type="checkbox" role="switch" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                {tr("记住我")}
+              </label>}
+              <button type="button" className="text-button" onClick={onForgot}>{tr("忘记密码？")}</button>
+            </div>
+          </fieldset>
+        </form>
+      )}
+      {!account && connectionError && (
+        <>
+          <p role="alert" className="account-error">{tr(connectionError)}</p>
+          <button onClick={() => refresh().catch(() => {})}>{tr("重新连接")}</button>
+        </>
+      )}
+      <p className="account-lock-note">
+        <LockKeyhole size={13} aria-hidden="true" />
+        <span>{stored}</span>
+        {account && !account.trusted_local && !account.recovery_ready && <>
+          <span aria-hidden="true">·</span>
+          <span title={tr("此账户尚未设置恢复密钥。登录后前往「设置 → 账户」设置。")}>{tr("未设置恢复密钥")}</span>
+        </>}
+      </p>
+    </section>
   );
 }
 
@@ -552,7 +631,7 @@ function AccountRecovery({ onBack, onReset }) {
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <main className="account-gate">
+  return <>
     <section className="account-entry account-recovery" aria-label={tr("恢复账户")}>
       <h1>{tr("使用恢复密钥重置密码")}</h1>
       {account.recovery_ready ? <form onSubmit={async (event) => {
@@ -573,7 +652,7 @@ function AccountRecovery({ onBack, onReset }) {
       </fieldset></form> : <p className="field-help" role="status">{tr("此账户尚未设置恢复密钥。请使用原密码或已开启的快捷登录进入，再到「设置 → 账户」补设。若所有解锁方式均不可用，当前无法恢复加密资料；现有数据会保留。")}</p>}
       <button className="text-button account-submit" disabled={busy} onClick={onBack}>{tr("返回密码登录")}</button>
     </section>
-  </main>;
+  </>;
 }
 
 function AccountRecoveryRow({ disabled, onDirty }) {
@@ -732,7 +811,7 @@ export function AccountMenu({ onSettings, onConfirm, onStatus, busy, environment
           <div className="account-menu-divider" />
           <button role="menuitem" onClick={() => perform("lock")}>
             <LockKeyhole size={16} />
-            {tr("锁定 Cage lite")}<small>{tr("任务继续运行")}</small>
+            {tr("锁定 Cage lite")}
           </button>
           <button
             role="menuitem"

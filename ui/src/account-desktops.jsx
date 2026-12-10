@@ -44,6 +44,7 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { useAfterUnlock } from "./account-lock.js";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
@@ -664,6 +665,7 @@ function DesktopPane({
   const [connected, setConnected] = useState(false);
   const [attempt, retry] = useState(0);
   const failures = useRef(0);
+  useAfterUnlock(() => { failures.current = 0; retry((value) => value + 1); });
   const sizingRef = useRef(null);
   useEffect(() => {
     if (!focused) input.current?.deactivate();

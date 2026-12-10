@@ -117,7 +117,10 @@ try {
   await page.getByRole('region',{name:'解锁 Cage lite',exact:true}).waitFor();
   assert.equal(state.status.vm_running,true);
   assert.deepEqual(state.terminals.map(x=>x.id),ids);
-  await page.getByText('后台环境仍在运行，任务没有停止',{exact:true}).waitFor();
+  await page.getByText('环境运行中',{exact:true}).waitFor();
+  // The lock covers the workbench, which stays on the page beneath it.
+  assert.equal(await page.locator('.account-workbench[inert] .app').count(),1);
+  assert.equal(await page.getByRole('menuitem',{name:/锁定 Cage/}).count(),0);
   await page.screenshot({path:output+'locked.png'});
   await page.getByLabel('账户密码',{exact:true}).fill('fixture-password');
   await page.getByRole('button',{name:'解锁 Cage lite',exact:true}).click();
