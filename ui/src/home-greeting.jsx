@@ -73,32 +73,46 @@ function timeGreeting(hour) {
   return "夜深了";
 }
 
+// After the line: slow blinks, then the caret fades (home-greeting.css).
+// Two quick blinks and gone felt hurried (user 12-10).
+export const CARET_BLINK_MS = 1100, CARET_BLINKS = 3, CARET_FADE_MS = 600;
+
 // Typed out a character at a time behind a caret (user 12-08). The rest of
 // the line holds its place unseen, so centred text does not drift while it
-// types; the caret blinks a little after the end, then goes. Reduced motion
-// (the system setting or 外观's own switch) shows the whole line at once. Screen readers get the whole line.
+// types. The caret stays solid while it types, as an editor's does, blinks
+// slowly a few times after the end, then fades. Reduced motion (the system
+// setting or 外观's own switch) shows the whole line at once. Screen readers
+// get the whole line.
 function Typed({ text }) {
   const characters = useMemo(() => Array.from(text), [text]);
   const reduce = reducedMotion();
   const [count, setCount] = useState(reduce ? characters.length : 0);
-  const [caret, setCaret] = useState(!reduce);
+  // "typing", "blink", "fade", or false once gone.
+  const [caret, setCaret] = useState(reduce ? false : "typing");
   useEffect(() => {
     if (reduce) { setCount(characters.length); setCaret(false); return undefined; }
     setCount(0);
-    setCaret(true);
+    setCaret("typing");
     let shown = 0, timer;
     const step = () => {
       shown += 1;
       setCount(shown);
-      if (shown < characters.length) timer = setTimeout(step, /[，。？！、,.?!]/.test(characters[shown - 1]) ? 220 : 55 + Math.random() * 45);
-      else timer = setTimeout(() => setCaret(false), 1600);
+      if (shown < characters.length) {
+        timer = setTimeout(step, /[，。？！、,.?!]/.test(characters[shown - 1]) ? 220 : 55 + Math.random() * 45);
+        return;
+      }
+      setCaret("blink");
+      timer = setTimeout(() => {
+        setCaret("fade");
+        timer = setTimeout(() => setCaret(false), CARET_FADE_MS);
+      }, CARET_BLINK_MS * CARET_BLINKS);
     };
     timer = setTimeout(step, 380);
     return () => clearTimeout(timer);
   }, [characters, reduce]);
   return <span className="typed" aria-label={text} role="text">
     <span aria-hidden="true">{characters.slice(0, count).join("")}</span>
-    {caret && <span className="typed-caret" aria-hidden="true" />}
+    {caret && <span className={`typed-caret ${caret}`} aria-hidden="true" />}
     <span className="typed-rest" aria-hidden="true">{characters.slice(count).join("")}</span>
   </span>;
 }

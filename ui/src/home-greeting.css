@@ -16,9 +16,17 @@
   margin-right: -2px;
   vertical-align: -0.15em;
   background: currentColor;
-  animation: typed-blink 1s steps(1) infinite;
 }
-@keyframes typed-blink { 50% { opacity: 0; } }
+/* Solid while typing; after the line, three slow eased blinks
+   (CARET_BLINK_MS × CARET_BLINKS in home-greeting.jsx), then a fade (12-10). */
+.typed-caret.blink { animation: typed-blink 1100ms ease-in-out 3 both; }
+.typed-caret.fade { animation: typed-fade 600ms ease-out forwards; }
+@keyframes typed-blink {
+  0%, 50% { opacity: 1; }
+  62%, 88% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes typed-fade { from { opacity: 1; } to { opacity: 0; } }
 
 .home-recent { margin-top: 26px; text-align: start; }
 .home-recent-head {
