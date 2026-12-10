@@ -463,25 +463,27 @@
   box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
 }
 .account-lock .password-input input::placeholder { color: var(--muted); }
-/* Show/hide, then unlock, inside the field's right end. */
-.password-input.with-action > .icon-button { right: 46px; }
+/* Show/hide, then unlock, inside the field's right end. The arrow is a
+   ring while there is nothing to send and solid once there is, on the lock
+   and the reset steps alike (user 12-11). */
+.password-input.with-action > .icon-button { right: 44px; }
 .password-input > .account-lock-go {
-  right: 6px;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
+  right: 7px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   display: inline-grid;
   place-items: center;
   border: 0;
-  border-radius: 9px;
+  border-radius: 50%;
   color: var(--button-ink);
   background: var(--button);
   cursor: var(--control-cursor);
   transition: background-color var(--duration-fast, 130ms) var(--ease-out, ease), opacity var(--duration-fast, 130ms) var(--ease-out, ease);
 }
 .password-input > .account-lock-go:hover:not(:disabled) { background: var(--accent); }
-.password-input > .account-lock-go:disabled { color: var(--muted); background: var(--hover); cursor: default; }
+.password-input > .account-lock-go:disabled { color: color-mix(in srgb, var(--ink) 38%, var(--paper)); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; cursor: default; }
 .password-input > .account-lock-go:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 .account-lock .account-error,
 .account-lock .field-help { margin: 0; text-align: center; }
@@ -630,8 +632,7 @@
 .account-step .password-input.wrong input,
 .account-step .account-key-input.wrong input { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 /* The arrow: a ring while there is nothing to send, solid once there is. */
-.account-step .password-input > .account-lock-go { width: 30px; height: 30px; min-height: 30px; right: 9px; border-radius: 50%; }
-.account-step .password-input > .account-lock-go:disabled { color: color-mix(in srgb, var(--ink) 38%, var(--paper)); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.account-step .password-input > .account-lock-go { right: 9px; }
 .account-step .password-input.with-action > .icon-button { right: 46px; }
 /* The recovery key, one line (user 12-11). */
 .account-key-input input {
