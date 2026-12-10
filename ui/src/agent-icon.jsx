@@ -33,7 +33,10 @@ export function AgentIcon({ accountNumber, size = 20 }) {
         </mask>
         <mask id={`${id}-badge`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
           <circle cx={c} cy={c} r={r} fill="#fff" />
-          <text x={c} y={c + 0.4} dominantBaseline="central" textAnchor="middle" fill="#000" fontWeight="700"
+          {/* Nudged so the digits' ink, not their em box, sits in the middle
+              (measured 12-11: the em box left them 1 unit low, a lone digit
+              a little left). */}
+          <text x={c + (number.length === 1 ? 0.25 : -0.1)} y={c - (number.length === 1 ? 0.6 : 0.45)} dominantBaseline="central" textAnchor="middle" fill="#000" fontWeight="700"
             fontSize={number.length === 1 ? 10.5 : number.length === 2 ? 9 : 6.5}
             style={{ fontFamily: "var(--ui-font-family, system-ui, sans-serif)" }}>{number}</text>
         </mask>
