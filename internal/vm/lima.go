@@ -29,6 +29,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/lima-vm/lima/v2/pkg/imgutil/nativeimgutil"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
@@ -221,7 +222,21 @@ func (l *Lima) Get(ctx context.Context, name string) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fromLima(inst), nil
+	out := fromLima(inst)
+	if out.Status != Running {
+		out.DiskFormat = diskFormat(inst.Dir)
+	}
+	return out, nil
+}
+
+// diskFormat is the format of the disk in the instance folder dir, empty
+// when there is none yet or it cannot be read.
+func diskFormat(dir string) string {
+	format, err := nativeimgutil.DetectFormat(filepath.Join(dir, filenames.Disk))
+	if err != nil {
+		return ""
+	}
+	return format
 }
 
 func (l *Lima) inspect(ctx context.Context, name string) (*limatype.Instance, error) {

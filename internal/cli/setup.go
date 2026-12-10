@@ -426,6 +426,12 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	if os.Getenv("CLAUDE_CAGE_CONFIG") != "" {
 		previous, err := b.Get(ctx, building)
 		resume = err == nil && previous != nil
+		// Begun by another build of agent-vm (#1653): its driver would not
+		// start this disk. Built again, as when not resuming.
+		if resume && previous.DiskFromOtherDriver() {
+			fmt.Fprintf(e.io.Stderr, "The unfinished base VM has a %s disk the %s driver cannot start: building it again.\n", previous.DiskFormat, previous.VMType)
+			resume = false
+		}
 	}
 	if !resume && !e.deleteVM(ctx, building) {
 		return 1
