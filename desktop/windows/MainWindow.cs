@@ -1027,6 +1027,17 @@ internal sealed class MainWindow : Form
                 case "accountDevice":
                     if (request.Text("operation") != "status") throw new InvalidDataException("此平台暂不支持快捷登录");
                     result = new { supported = false }; break;
+                case "verifySystemAccount":
+                    if (request.Text("operation") == "status") { result = SystemAccount.Status(); break; }
+                    if (request.Text("operation") != "verify") throw new InvalidDataException("系统账户验证操作无效");
+                    if (controllerNeedsUpdate) throw new IOException("当前应用启动器需要更新，请重新安装完整的 Cage lite 应用");
+                    result = await SystemAccount.Verify(Handle, request.Text("reason"), async () =>
+                    {
+                        var (proofExit, proofData) = await Backend.Json(["account-proof", "--json"], lifetime.Token, TimeSpan.FromSeconds(30));
+                        if (proofExit != 0) throw new IOException(proofData.Text("message"));
+                        return proofData.Text("proof");
+                    });
+                    break;
                 case "notificationStatus":
                 case "requestNotificationPermission":
                     // Balloon sounds follow Windows' own notification settings.
