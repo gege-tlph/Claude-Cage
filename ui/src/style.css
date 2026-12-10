@@ -1696,6 +1696,12 @@ button.large {
 }
 .remote-pair-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 24px 0 0; }
 .remote-pair-actions button { min-height: 44px; padding: 10px 20px; font-size: 1rem; }
+/* Same as the Claude Desktop page: a faint fill so it reads as tall as the primary (12-11). */
+.remote-pair-actions button:not(.primary) {
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+}
+.remote-pair-actions button:not(.primary):hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
 .remote-pair-privacy { margin: 16px 0 0; color: var(--muted); font-size: 0.8571rem; line-height: 1.7; }
 .remote-pair-card [role="status"] { margin: 16px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
 .remote-relay-settings { margin-top: 32px; }
