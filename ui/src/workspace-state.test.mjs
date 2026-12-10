@@ -4,6 +4,8 @@ import {
   isClientProjectPath,
   mergeBrowserTabs,
   splitTab,
+  paneDropSide,
+  halfDropSide,
   mergeTabs,
   orderedProjects,
   persistProjectAppearance,
@@ -149,4 +151,27 @@ test("a tab goes beside what the screen shows, never a hidden tab", () => {
   // A split on screen: the side dropped on is replaced, the other stays.
   assert.deepEqual(splitTab({ active: "web:1", other: "terminal:2", side: "left" }, ["web:1", "terminal:2"], "terminal:3", "left"),
     { active: "terminal:3", other: "terminal:2", side: "left" });
+});
+
+test("the drop hint keeps its side in the middle and where two edges meet", () => {
+  // Plainly near an edge: that edge.
+  assert.equal(paneDropSide(0.9, 0.5), "right");
+  assert.equal(paneDropSide(0.5, 0.1), "top");
+  // The middle changes nothing: the side shown stays; none shown, none.
+  assert.equal(paneDropSide(0.5, 0.5, "right"), "right");
+  assert.equal(paneDropSide(0.62, 0.38, "left"), "left");
+  assert.equal(paneDropSide(0.5, 0.5), null);
+  // Where right and top meet, the side shown stays until the other edge is
+  // clearly nearer.
+  assert.equal(paneDropSide(0.86, 0.13, "right"), "right");
+  assert.equal(paneDropSide(0.87, 0.14, "top"), "top");
+  assert.equal(paneDropSide(0.95, 0.25, "top"), "right");
+  assert.equal(paneDropSide(0.75, 0.05, "right"), "top");
+  // Halves: near the line the side shown stays.
+  assert.equal(halfDropSide(0.2), "left");
+  assert.equal(halfDropSide(0.8), "right");
+  assert.equal(halfDropSide(0.53, 0.5, "left"), "left");
+  assert.equal(halfDropSide(0.47, 0.5, "right"), "right");
+  assert.equal(halfDropSide(0.5, 0.5), null);
+  assert.equal(halfDropSide(0.62, 0.5, "left"), "right");
 });

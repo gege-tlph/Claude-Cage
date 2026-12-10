@@ -83,6 +83,8 @@ import {
   readLocal,
   orderedTabs,
   splitTab,
+  paneDropSide,
+  halfDropSide,
   projectName,
   projectGroups,
   orderedProjects,
@@ -732,7 +734,9 @@ function App() {
       }
     }
   };
-  const destination = (id, x, y) => {
+  // shown: the hint on screen now, so the middle and the meeting of two
+  // edges keep it instead of flickering (user 12-11).
+  const destination = (id, x, y, shown = null) => {
     const box = workspaceBox.current?.getBoundingClientRect();
     const dragged = tabs.find(tab => tab.id === id);
     if (!box || !dragged || busy || !running || desktopOpen || tabs.length < 2 ||
@@ -745,10 +749,9 @@ function App() {
     if (dragged.kind === "terminal" && target) {
       if (target.dataset.terminalPane === id) return null;
       const pane = target.getBoundingClientRect();
-      const across = (x - pane.left) / pane.width;
-      const down = (y - pane.top) / pane.height;
-      const edges = [["left", across], ["right", 1 - across], ["top", down], ["bottom", 1 - down]];
-      const [side] = edges.reduce((closest, edge) => edge[1] < closest[1] ? edge : closest);
+      const side = paneDropSide((x - pane.left) / pane.width, (y - pane.top) / pane.height,
+        shown?.pane === target.dataset.terminalPane ? shown.side : null);
+      if (!side) return null;
       const horizontal = side === "left" || side === "right";
       const width = horizontal ? pane.width / 2 : pane.width;
       const height = horizontal ? pane.height : pane.height / 2;
@@ -761,8 +764,9 @@ function App() {
     // Beside what the screen shows: with only the dragged tab on screen there
     // is nothing to put it beside, so no drop and no hint (12-11).
     if (!panes.some(tab => tab.id !== id)) return null;
-    const side = x < box.left + box.width * (dualBrowser && nativeSplit?.fraction || 0.5) ? "left" : "right";
-    return { side };
+    const side = halfDropSide((x - box.left) / box.width, dualBrowser && nativeSplit?.fraction || 0.5,
+      shown && !shown.pane ? shown.side : null);
+    return side ? { side } : null;
   };
   // The drop does what the last hint showed; no hint, no drop. It used to
   // measure again on release and could split where no hint had been.
@@ -779,7 +783,7 @@ function App() {
   const splitDrag = {
     clear: () => setDropTarget(null),
     hover(id, x, y) {
-      const target = destination(id, x, y);
+      const target = destination(id, x, y, shownDrop.current?.id === id ? shownDrop.current.target : null);
       shownDrop.current = target && { id, target };
       setDropTarget(target);
       return target?.side;

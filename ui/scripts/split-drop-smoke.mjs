@@ -4,6 +4,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // A tab dropped beside another goes beside what the screen shows (12-11):
 // dragging the only terminal on screen offers no drop and pulls in no hidden
 // browser tab; a terminal still splits beside a terminal or the browser.
+// The hint holds in a pane's middle and where two edges meet (12-11).
 const { browser, page } = await createWorkbench({ viewport: { width: 1280, height: 760 }, nativeRequest: async () => null,
   beforeNavigate: async (page, state) => {
     Object.assign(state.status, { ready: true, vm_running: true });
@@ -42,9 +43,12 @@ try {
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   await page.waitForTimeout(1200);
   const pane = await page.locator("[data-terminal-pane]:visible").first().boundingBox();
-  const h2 = await drag(page.locator(".sidebar-tabs [data-tab-id]").first(), [[pane.x + pane.width * 0.92, pane.y + pane.height * 0.5]]);
+  // The middle and the meeting of two edges keep the hint (user 12-11).
+  const at = (u, v) => [pane.x + pane.width * u, pane.y + pane.height * v];
+  const h2 = await drag(page.locator(".sidebar-tabs [data-tab-id]").first(), [at(0.92, 0.5), at(0.5, 0.5), at(0.86, 0.13), at(0.5, 0.06)]);
   const v2 = await view();
-  assert.equal(h2[0], "向右拆分"); assert.equal(v2.terminals, 2, "two terminals did not split");
+  assert.deepEqual(h2, ["向右拆分", "向右拆分", "向右拆分", "向上拆分"], "the hint did not hold in the middle or where two edges meet");
+  assert.equal(v2.terminals, 2, "two terminals did not split");
   console.log("2 terminal beside terminal:", JSON.stringify(v2));
 
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();

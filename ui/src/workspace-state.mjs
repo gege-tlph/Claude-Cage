@@ -169,6 +169,27 @@ export function focusTab(layout, id) {
   return { ...layout, active: id };
 }
 
+// Where a dragged tab goes on a terminal pane (user 12-11). The middle of
+// the pane changes nothing: the side already shown stays, and with none shown
+// there is none. Elsewhere the nearest edge wins, but the side shown stays
+// until another edge is nearer by a clear margin, so the hint does not
+// flicker where two edges' areas meet. across/down: 0..1 within the pane.
+export const DROP_MIDDLE = 0.2;
+export const DROP_MARGIN = 0.08;
+export function paneDropSide(across, down, shown = null) {
+  if (Math.abs(across - 0.5) < DROP_MIDDLE && Math.abs(down - 0.5) < DROP_MIDDLE) return shown;
+  const distance = { left: across, right: 1 - across, top: down, bottom: 1 - down };
+  const nearest = Object.keys(distance).reduce((a, b) => distance[b] < distance[a] ? b : a);
+  return shown in distance && distance[shown] - distance[nearest] < DROP_MARGIN ? shown : nearest;
+}
+
+// Left or right half of the workbench; near the line between them the side
+// shown stays, and with none shown there is none. line: 0..1 across.
+export function halfDropSide(across, line = 0.5, shown = null) {
+  if (Math.abs(across - line) < DROP_MARGIN) return shown === "left" || shown === "right" ? shown : null;
+  return across < line ? "left" : "right";
+}
+
 // shown: the tab ids on screen now. The other half is one of them, never a
 // tab the screen does not show: dragging the only terminal beside itself
 // pulled the hidden browser tab in (user, 12-11).
