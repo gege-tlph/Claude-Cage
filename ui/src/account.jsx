@@ -208,6 +208,7 @@ function PasswordField({
   focus = inline,
   // What the emptied field says after a wrong entry.
   wrongText = "密码不正确",
+  onKeyDown,
 }) {
   const tr = useTranslation();
   const [visible, setVisible] = useState(false);
@@ -230,6 +231,7 @@ function PasswordField({
           value={value}
           aria-invalid={shaking || undefined}
           onChange={(e) => { setShaking(false); onChange(e.target.value); }}
+          onKeyDown={onKeyDown}
           autoComplete={autoComplete}
           autoFocus={focus || undefined}
           placeholder={inline ? shaking ? tr(wrongText) : label : undefined}
@@ -620,7 +622,7 @@ function RecoveryKeyScreen({ ferry = false }) {
         <p className="account-step-who"><AccountAvatar account={account || { username: recovery.username }} />{recovery.username}</p>
         {recovery.cleared && <p className="account-step-cleared">{tr("已清除")}{tr("：")}{FORGOT_CLEARED.map(([, name]) => tr(name)).join(tr("、"))}</p>}
         <div className="account-key-card">
-          <code aria-label={tr("恢复密钥")}>{shapeRecoveryKey(recovery.key)}</code>
+          <code aria-label={tr("恢复密钥")}>{recoveryKeyLines(recovery.key)}</code>
           <div className="account-key-actions">
             <button type="button" onClick={async () => setNotice(await copyRecoveryKey(recovery.key))}><Copy size={15} />{tr("复制")}</button>
             <button type="button" onClick={async () => { const said = await saveRecoveryKey(recovery.key); if (said) setNotice(said); }}><Download size={15} />{tr("下载")}</button>
@@ -684,7 +686,8 @@ function FerryWelcome() {
 
 // 忘记密码 (user 12-11), one question a step in the manner of an Apple
 // account sign-in: the account, a title, one field with its arrow inside.
-// With a recovery key: the key, a new password, the same again. Without
+// With a recovery key: the key, then the new password and its confirmation
+// on one page (user 12-11). Without
 // one, what the password encrypts cannot come back: those four are cleared,
 // the rest stays, once the system's own account is verified, so a passer-by
 // at the screen cannot (who passes that reads the disk already). Then the
@@ -693,12 +696,14 @@ const FORGOT_CLEARED = [
   [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Monitor, "Claude Desktop 登录"], [Fingerprint, "快捷解锁"],
 ];
 const FORGOT_KEPT = ["环境", "项目", "Claude Code", "浏览器", "设置"];
-const FORGOT_BACK = { key: null, clear: "key", password: null, confirm: "password" };
-// A recovery key as it is shown: 64 hex digits in groups of 8, upper case,
-// four groups a line. Typing or pasting is shaped the same way; only a whole
-// key moves on.
+const FORGOT_BACK = { key: null, clear: "key", password: null };
+// A recovery key: 64 hex digits in groups of 8, upper case. Typing or
+// pasting is shaped so (one line, user 12-11); only a whole key moves on.
+// Shown on its own, four groups a line.
 const recoveryKeyDigits = (value) => value.replace(/[^0-9a-f]/gi, "").slice(0, 64).toUpperCase();
-const shapeRecoveryKey = (value) => (recoveryKeyDigits(value).match(/.{1,8}/g) ?? [])
+const recoveryKeyGroups = (value) => recoveryKeyDigits(value).match(/.{1,8}/g) ?? [];
+const shapeRecoveryKey = (value) => recoveryKeyGroups(value).join("-");
+const recoveryKeyLines = (value) => recoveryKeyGroups(value)
   .reduce((text, group, i) => text + (i === 0 ? "" : i === 4 ? "\n" : "-") + group, "");
 function AccountRecovery({ onBack, onReset }) {
   const tr = useTranslation();
@@ -713,18 +718,17 @@ function AccountRecovery({ onBack, onReset }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A wrong entry shakes its field, emptied, saying why where its name stood.
-  const [wrong, setWrong] = useState({ count: 0, text: "" });
+  const [wrong, setWrong] = useState({ count: 0, text: "", field: "" });
   const [keyShake, setKeyShake] = useState(false);
   const [keyMiss, setKeyMiss] = useState(0);
   const mac = getClientContext().client_platform === "darwin";
-  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "" }); setKeyShake(false); };
+  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "", field: "" }); setKeyShake(false); };
   const back = () => {
     const to = step === "password" ? way : FORGOT_BACK[step];
     if (step === "password") { setPassword(""); setConfirmation(""); }
-    if (step === "confirm") setConfirmation("");
     if (to && (to !== "key" || account.recovery_ready)) go(to, true); else onBack();
   };
-  const miss = (text) => setWrong((previous) => ({ count: previous.count + 1, text }));
+  const miss = (field, text) => setWrong((previous) => ({ count: previous.count + 1, text, field }));
   const verify = async () => {
     setBusy(true); setError("");
     try {
@@ -747,11 +751,8 @@ function AccountRecovery({ onBack, onReset }) {
       finally { setBusy(false); }
       return;
     }
-    if (step === "password") {
-      if (Array.from(password).length < 8) { setPassword(""); miss("至少 8 个字符"); return; }
-      go("confirm"); return;
-    }
-    if (confirmation !== password) { setConfirmation(""); miss("两次密码不一致"); return; }
+    if (Array.from(password).length < 8) { setPassword(""); setConfirmation(""); miss("password", "至少 8 个字符"); return; }
+    if (confirmation !== password) { setConfirmation(""); miss("confirm", "两次密码不一致"); return; }
     setBusy(true); setError("");
     try {
       await act(way === "key" ? "recovery-reset" : "forgot-reset",
@@ -782,9 +783,8 @@ function AccountRecovery({ onBack, onReset }) {
           <div className="account-field">
             <label htmlFor="account-recovery-code" className="sr-only">{tr("恢复密钥")}</label>
             <span key={keyMiss} className={`password-input with-action account-key-input${keyShake ? " wrong" : ""}`}>
-              <textarea id="account-recovery-code" value={code} autoFocus autoComplete="off" spellCheck={false} rows={2}
+              <input id="account-recovery-code" value={code} autoFocus autoComplete="off" spellCheck={false}
                 aria-invalid={keyShake || undefined} placeholder={tr("恢复密钥")}
-                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 onChange={(event) => { setKeyShake(false); setCode(shapeRecoveryKey(event.target.value)); }} />
               {arrow(recoveryKeyDigits(code).length === 64, tr("继续"))}
             </span>
@@ -809,15 +809,20 @@ function AccountRecovery({ onBack, onReset }) {
         {step === "password" && <form onSubmit={submit}>
           {head(LockKeyhole, tr("设置新密码"))}
           {verifiedTag}
-          <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" inline
-            wrong={wrong.count} wrongText={wrong.text || "至少 8 个字符"} action={arrow(password, tr("继续"))} />
-          {wrong.count > 0 && <p key={wrong.count} className="sr-only" role="alert">{tr(wrong.text)}</p>}
-        </form>}
-        {step === "confirm" && <form onSubmit={submit}>
-          {head(LockKeyhole, tr("确认新密码"))}
-          {verifiedTag}
-          <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" inline
-            wrong={wrong.count} wrongText={wrong.text || "两次密码不一致"} action={arrow(confirmation, way === "clear" ? tr("清除并重置密码") : tr("重置密码"))} />
+          <div className="account-step-pair">
+            {/* Enter here goes on to the confirmation (its arrow waits for both). */}
+            <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" inline
+              wrong={wrong.field === "password" ? wrong.count : 0} wrongText={wrong.text || "至少 8 个字符"}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (Array.from(password).length < 8) { setPassword(""); miss("password", "至少 8 个字符"); return; }
+                event.currentTarget.form?.querySelectorAll("input")[1]?.focus();
+              }} />
+            <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" inline focus={false}
+              wrong={wrong.field === "confirm" ? wrong.count : 0} wrongText={wrong.text || "两次密码不一致"}
+              action={arrow(password && confirmation, way === "clear" ? tr("清除并重置密码") : tr("重置密码"))} />
+          </div>
           {wrong.count > 0 && <p key={wrong.count} className="sr-only" role="alert">{tr(wrong.text)}</p>}
           {way === "clear" && <p className="account-step-warn">{tr("将清除")}{tr("：")}{FORGOT_CLEARED.map(([, name]) => tr(name)).join(tr("、"))}</p>}
           {failure}
