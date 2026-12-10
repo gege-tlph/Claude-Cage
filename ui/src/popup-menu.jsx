@@ -30,14 +30,20 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
     const outside = (event) => {
       if (!element.contains(event.target) && !anchor.contains(event.target)) dismiss(false);
     };
+    // Escape closes this popup and nothing under it. Taken on the way down
+    // (window, capture), before settings' or a dialog's own Escape listener
+    // on document, whichever of them was registered first.
+    const escape = (event) => {
+      // Escape may end a composition in a field of the popup.
+      if (event.key !== "Escape" || event.defaultPrevented || composingKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss(true);
+    };
     const keydown = (event) => {
-      // Escape or Enter may end a composition in a field of the popup.
+      // Enter may end a composition in a field of the popup.
       if (event.defaultPrevented || composingKey(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        dismiss(true);
-      } else if (event.key === "Tab" && element.contains(document.activeElement)) {
+      if (event.key === "Tab" && element.contains(document.activeElement)) {
         // Focus goes back to the button first, so Tab continues from there.
         dismiss(true);
       } else if (element.contains(document.activeElement)) {
@@ -53,6 +59,7 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
     document.addEventListener("click", outside, true);
     // A right click, which is no click, can open another menu.
     document.addEventListener("contextmenu", outside, true);
+    window.addEventListener("keydown", escape, true);
     document.addEventListener("keydown", keydown);
     document.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", close);
@@ -63,6 +70,7 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
       stopCommand();
       document.removeEventListener("click", outside, true);
       document.removeEventListener("contextmenu", outside, true);
+      window.removeEventListener("keydown", escape, true);
       document.removeEventListener("keydown", keydown);
       document.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", close);

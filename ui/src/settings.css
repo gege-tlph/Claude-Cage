@@ -953,17 +953,11 @@
 }
 .settings-page .settings-content .token-usage button.token-cell { min-height: 0; padding: 0; border-radius: 4px; }
 .settings-page .token-page-heading h2 { font-size: var(--s-lg); }
-.settings-page .settings-content .token-usage label:not(.check-line):not(.choice):not(.toggle-row) { margin-bottom: 0; font-weight: 400; color: var(--muted); }
 @container (max-width: 600px) {
   .settings-page .account-settings .token-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 8px; }
   .settings-page .account-settings .token-totals > div:nth-child(odd)::before { display: none; }
   .settings-page .account-settings .token-page-heading,
   .settings-page .account-settings .token-section-heading { flex-wrap: wrap; }
-  .settings-page .account-settings .token-controls-bar { flex-direction: column; align-items: stretch; }
-  .settings-page .account-settings .token-refresh { align-self: flex-start; }
-  .settings-page .account-settings .token-filters { flex-basis: auto; }
-  .settings-page .account-settings .token-filters label { flex: 1 1 118px; min-width: 0; }
-  .settings-page .account-settings .token-filters .inline-select-trigger { min-width: 0; width: 100%; max-width: none; }
   .settings-page .account-settings .token-breakdown th:first-child { width: auto; padding-right: 8px; }
 }
 @media (hover: none) {
