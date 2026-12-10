@@ -16,6 +16,8 @@ import { DESKTOP_MIN_WIDTH } from "./remote-display.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
 import { desktopFlow } from "./failure-flows.mjs";
+import { Veil } from "./environment-veil.jsx";
+import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
 
 export function ClaudeDesktop({
   uploads = [],
@@ -55,6 +57,17 @@ export function ClaudeDesktop({
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
   const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
+  // Installing, updating or opening the app is a wait like the
+  // environment's: the startup animation, the step, and for the install a
+  // bar (environment-veil.jsx, user 12-11). Before its state is first read
+  // the page waits under its name.
+  const ownWait = busy && ownJob && status.job.kind !== "claude-desktop-stop" ? status.job.kind : "";
+  const waitTitle = {
+    "claude-desktop-install": "正在安装 Claude Desktop",
+    "claude-desktop-update": "正在更新 Claude Desktop",
+    "claude-desktop-start": "正在打开 Claude Desktop",
+  }[ownWait] || (!desktop && !statusError && status.vm_running ? "Claude Desktop" : "");
+  const installBar = desktopInstallProgress(status.job);
   const refresh = async (valid = () => true) => {
     const revision = statusRevision.current;
     const request = statusRequest.current ??= api("/claude-desktop");
@@ -181,13 +194,16 @@ export function ClaudeDesktop({
         </div>
       )}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入账户解锁。请先保存并关闭应用，再重新打开。")}</div>}
-      {busy && ownJob && (
+      {busy && ownJob && !waitTitle && (
         <div className="desktop-progress" role="status">
           <RefreshCw size={16} className="spin" />
           {localizeBackendMessage(status.job.message, tr)}
         </div>
       )}
       <div className="desktop-screen">
+        {waitTitle && <Veil waiting title={waitTitle === "Claude Desktop" ? waitTitle : tr(waitTitle)}
+          detail={installBar ? tr(installBar.label) : ownWait ? veilDetail(tr(waitTitle), localizeBackendMessage(status.job.message, tr)) : ""}
+          progress={installBar} />}
         {desktop?.running && status.vm_running ? (
           <RemoteView
             ref={remoteRef}
