@@ -1,7 +1,7 @@
 import { InlineSelect } from "./inline-select";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
+  Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
   Keyboard, LoaderCircle, Monitor, PanelLeft, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
@@ -557,7 +557,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
       data-open={visible} inert={!visible} tabIndex={-1}>
       <div className="sidebar-top">
         <span className="plugin-sidebar-title">
-          <button className="icon-button" onClick={onBack} aria-label={tr("返回")} title={tr("返回（Esc）")}><ArrowLeft size={16} /></button>
+          <button className="icon-button" onClick={onBack} aria-label={tr("返回")} title={tr("返回（Esc）")}><ChevronLeft size={16} /></button>
           {tr("插件")}
         </span>
         <span className="plugin-sidebar-tools">
@@ -975,7 +975,7 @@ function Detail({ model, name, onConfirm, onPage }) {
   };
   return (
     <article className={`plugin-page ${plugin && !on ? "off" : ""}`}>
-      {!plugin && <button type="button" className="plugin-breadcrumb" onClick={() => onPage({ kind: "market" })}><ArrowLeft size={14} />{tr("插件市场")}</button>}
+      {!plugin && <button type="button" className="plugin-breadcrumb" onClick={() => onPage({ kind: "market" })}><ChevronLeft size={14} />{tr("插件市场")}</button>}
       <header className="plugin-hero">
         <PluginIcon name={name} src={entry.icon} builtIn={entry.source === "builtin"} size={96} />
         <div className="plugin-hero-text">

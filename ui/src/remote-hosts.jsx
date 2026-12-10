@@ -8,7 +8,7 @@ import React, {
   useState,
 } from "react";
 import {
-  ArrowLeft,
+  ChevronLeft,
   Check,
   Computer,
   LoaderCircle,
@@ -638,8 +638,9 @@ function Environment({ context, refresh, unreachable, children }) {
                   disabled={Boolean(busy) || verifying}
                   onClick={closeSidebar}
                   aria-label={tr("返回")}
+                  title={tr("返回")}
                 >
-                  <ArrowLeft size={16} />
+                  <ChevronLeft size={16} />
                 </button>
               )}
             </div>

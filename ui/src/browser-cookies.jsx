@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
@@ -96,7 +96,7 @@ export function BrowserCookies({ tab, onClose }) {
     if (event.key === "Escape") { event.stopPropagation(); if (editor) setEditor(null); else onClose(); }
   }}>
     <div className="cookie-heading">
-      <button className="icon-button" aria-label={tr("关闭 Cookie 管理")} onClick={onClose}><ArrowLeft size={15} /></button>
+      <button className="icon-button" aria-label={tr("关闭 Cookie 管理")} onClick={onClose}><ChevronLeft size={16} /></button>
       <strong>{tr("Cookie 管理")}</strong><span>{tab.incognito ? tr("无痕会话") : tr("普通会话")}</span>
       <button className="icon-button" aria-label={tr("刷新 Cookie")} disabled={busy || loading}
         onClick={() => { setSelected(new Set()); setRevision(revision + 1); }}><RefreshCw size={15} /></button>
