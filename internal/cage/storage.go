@@ -273,15 +273,73 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 	return loc, nil
 }
 
-// storageDeleted requires the recorded directory to be gone while an ancestor
-// remains, and the profile anchor to be only a link or absent. An unplugged
-// volume is not deleted data, and a real directory left behind the anchor is
-// not discarded.
+// storageDeleted requires the recorded directory to be gone while its volume
+// is still online (storageVolumeOnline: its parent, or a farther ancestor
+// that is not an empty mount point), and the profile anchor to be only a
+// link or absent. An unplugged volume is not deleted data, and a real
+// directory left behind the anchor is not discarded.
 func storageDeleted(anchor, directory string) bool {
-	if !removedPathWithExistingParent(directory) {
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	return storageAnchorDetached(anchor)
+	return storageVolumeOnline(directory, storageVolumeContainers(runtime.GOOS)) && storageAnchorDetached(anchor)
+}
+
+// storageVolumeContainers lists the folders under which removable volumes are
+// mounted and whose mount point disappears with the volume. On Windows a
+// drive letter volume goes offline as a whole, so no ancestor of the missing
+// directory exists and no container is needed.
+func storageVolumeContainers(goos string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"/Volumes"}
+	case "linux":
+		return []string{"/media", "/run/media", "/mnt"}
+	}
+	return nil
+}
+
+// storageVolumeOnline reports whether the volume holding a missing directory
+// is still present, with folders on the way to it deleted (upstream #1649).
+// An existing parent is taken as before. A farther ancestor must be the root
+// of a mounted volume or hold entries, since an empty folder may be the mount
+// point an unplugged volume left behind; inside a container the volume
+// itself must still be mounted there.
+func storageVolumeOnline(directory string, containers []string) bool {
+	existing := filepath.Dir(directory)
+	for {
+		info, err := os.Stat(existing)
+		if err == nil {
+			if !info.IsDir() {
+				return false
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(existing) == existing {
+			return false
+		}
+		existing = filepath.Dir(existing)
+	}
+	if sameStoragePath(existing, filepath.Dir(directory)) {
+		return true
+	}
+	for _, container := range containers {
+		if StorageContains(container, existing) {
+			mount := existing
+			for root, err := storageMountRoot(mount); !root; root, err = storageMountRoot(mount) {
+				if err != nil || filepath.Dir(mount) == mount {
+					return false
+				}
+				mount = filepath.Dir(mount)
+			}
+			return !sameStoragePath(mount, container) && StorageContains(container, mount)
+		}
+	}
+	if root, err := storageMountRoot(existing); err != nil || root {
+		return err == nil
+	}
+	entries, err := os.ReadDir(existing)
+	return err == nil && len(entries) > 0
 }
 
 // storageEmptied reports a directory that exists again after the storage was
