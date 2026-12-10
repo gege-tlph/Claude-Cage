@@ -42,26 +42,52 @@ try {
   const breakdown=main.locator(".token-breakdown");
   const breakdownOffset=async()=>(await breakdown.boundingBox()).y-(await main.boundingBox()).y;
   const breakdownY=await breakdownOffset();
-  const model=main.getByRole("combobox",{name:"筛选模型",exact:true});
-  await model.click();
-  assert.ok(await breakdownOffset()>breakdownY+30,"inline list must push content below down");
-  assert.equal(await main.getByRole("listbox").evaluate(el=>getComputedStyle(el).position),"relative");
-  await page.keyboard.press("End");
+  // A popup closes when the page scrolls under its button, so the button is
+  // scrolled into view (and the scroll event has passed) before it is pressed.
+  const press=async button=>{await button.scrollIntoViewIfNeeded();await page.waitForTimeout(100);await button.click();};
+  // 筛选 holds model, log source and entry point, one group each.
+  const filter=main.getByRole("button",{name:/^筛选/});
+  await press(filter);
+  // The popup floats under its button, each chosen row marked with a dot.
+  const filterMenu=page.getByRole("menu",{name:"筛选",exact:true});
+  assert.equal(await filterMenu.evaluate(el=>getComputedStyle(el).position),"fixed");
+  assert.ok(Math.abs(await breakdownOffset()-breakdownY)<=1,"an open popup must not move the content below");
+  assert.deepEqual(await filterMenu.getByRole("menuitemradio",{checked:true}).allTextContents(),["全部模型","全部来源","全部入口"]);
+  assert.ok((await filterMenu.boundingBox()).y>=(await filter.boundingBox()).y+(await filter.boundingBox()).height);
+  // Keyboard: the first chosen row has the focus; ArrowDown, Enter chooses.
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  assert.equal(await model.getAttribute("aria-expanded"),"false");
-  assert.ok(Math.abs(await breakdownOffset()-breakdownY)<=1,"closing list restores layout");
-  await model.click();
-  await main.getByRole("option",{name:"全部模型",exact:true}).click();
-  const origin=main.getByRole("combobox",{name:"筛选运行入口",exact:true});
-  await main.getByRole("table",{name:"运行入口用量"}).getByRole("button",{name:"只看Claude Desktop · Code",exact:true}).click();
-  assert.equal(await origin.textContent(),"Claude Desktop · Code");
+  assert.equal(await filterMenu.getByRole("menuitemradio",{name:"claude-opus-4-6",exact:true}).getAttribute("aria-checked"),"true");
+  assert.equal(await filter.textContent(),"筛选1");
+  assert.equal(await filter.getAttribute("title"),"claude-opus-4-6");
+  await filterMenu.getByRole("menuitemradio",{name:"全部模型",exact:true}).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await filter.getAttribute("aria-expanded"),"false");
+  assert.equal(await filter.textContent(),"筛选");
+  // Escape closed the popup only: settings is still open.
+  assert.ok(await main.isVisible(),"Escape in a settings popup must not close settings");
+  // The entry names are labels (no button, no underline); the entry is chosen under 筛选.
+  assert.equal(await main.getByRole("table",{name:"运行入口用量"}).getByRole("button").count(),0);
+  await press(filter);
+  await filterMenu.getByRole("menuitemradio",{name:"Claude Desktop · Code",exact:true}).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await filter.getAttribute("title"),"Claude Desktop · Code");
   assert.equal(await main.getByRole("table",{name:"运行入口用量"}).locator("tbody tr").count(),1);
   const desktopCount=rows.filter(row=>row.client==="desktop_code").reduce((sum,row)=>sum+row.requests,0);
   assert.equal(await totals.locator("dd").nth(2).textContent(),desktopCount.toLocaleString());
-  await origin.click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Enter");
-  assert.equal(await origin.textContent(),"全部入口");
+  await press(filter);
+  assert.equal(await filterMenu.getByRole("menuitemradio",{name:"Claude Desktop · Code",exact:true}).getAttribute("aria-checked"),"true");
+  await filterMenu.getByRole("menuitemradio",{name:"全部入口",exact:true}).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await filter.textContent(),"筛选");
+  // 口径 and the year are the calendar's heading.
+  const metricButton=main.getByRole("button",{name:"统计口径",exact:true});
+  await press(metricButton);
+  await page.getByRole("menuitemradio",{name:"输出",exact:true}).click();
+  assert.equal(await metricButton.textContent(),"输出");
+  await press(metricButton);
+  await page.getByRole("menuitemradio",{name:"全部 Token",exact:true}).click();
+  assert.equal(await main.getByRole("button",{name:"2026 年活动",exact:true}).getAttribute("title"),"统计年份");
   const classificationRows=main.getByRole("table",{name:"运行入口用量"}).locator("tbody tr");
   assert.equal(await classificationRows.count(),6);
   const day=main.getByRole("button",{name:/^2026-11-16，/});
@@ -106,9 +132,9 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   assert.ok(await main.locator(".token-curve-scroll").evaluate(el=>el.scrollWidth>el.clientWidth));
   assert.ok(await main.getByRole("table",{name:"运行入口用量"}).evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
-  const filtersBox=await main.locator(".token-filters").boundingBox();
+  const toolsBox=await main.locator(".token-heading-tools").boundingBox();
   const refreshBox=await main.locator(".token-refresh").boundingBox();
-  assert.ok(refreshBox.y>=filtersBox.y+filtersBox.height-1,"refresh button must not overlap filters on narrow screens");
+  assert.ok(toolsBox.x+toolsBox.width<=375+1 && refreshBox.x+refreshBox.width<=375+1,"the heading's choices and 刷新统计 must stay on screen on narrow screens");
   if(output)await page.screenshot({path:output+"/narrow.png",animations:"disabled"});
   if(output)await main.locator(".token-breakdown").screenshot({path:output+"/clients-narrow.png",animations:"disabled"});
   await page.setViewportSize({width:1280,height:850});
@@ -117,19 +143,20 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   if(output)await page.screenshot({path:output+"/zoom-200.png",animations:"disabled"});
   await page.evaluate(()=>document.documentElement.style.zoom="");
-  await main.locator(".token-settings summary").click();
+  const status=main.locator(".token-summary-status");
   const enable=main.getByRole("switch",{name:"启用本地统计",exact:true});
   await enable.click();
-  await main.getByText("统计已暂停，已保存的计数继续保留。",{exact:true}).waitFor();
+  await status.getByText("已暂停",{exact:true}).waitFor();
+  assert.equal(await status.getByText("已暂停",{exact:true}).getAttribute("title"),"统计已暂停，已保存的计数继续保留。");
   assert.equal(await main.getByRole("button",{name:"刷新统计",exact:true}).isDisabled(),true);
   await page.getByRole("button",{name: "返回",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"Token 用量",exact:true}).count(),0);
   await page.getByRole("button",{name:/^账户菜单，/}).click();
   await page.getByRole("menuitem",{name:"设置",exact:true}).click();
-  await main.getByText("统计已暂停，已保存的计数继续保留。",{exact:true}).waitFor();
-  await main.locator(".token-settings summary").click();
+  await status.getByText("已暂停",{exact:true}).waitFor();
   assert.equal(await enable.isChecked(),false);
   await enable.click();
+  await status.getByText("已启用",{exact:true}).waitFor();
   await main.getByRole("button",{name:"刷新统计",exact:true}).waitFor();
   fail=true;
   await main.getByRole("button",{name:"刷新统计",exact:true}).click();
@@ -155,9 +182,9 @@ try {
   assert.equal(operations.filter(op=>op.action==="clear").length,0);
   await main.getByRole("button",{name:"清除统计",exact:true}).click();
   await page.getByRole("dialog").getByRole("button",{name:"清除统计",exact:true}).click();
-  await main.getByText(/^尚无可统计的 Token 记录/).waitFor();
+  await status.getByText("无记录",{exact:true}).waitFor();
   assert.equal(operations.filter(op=>op.action==="clear").length,1);
   assert.equal(await totals.locator("dd").first().textContent(),"0");
   assert.deepEqual(errors,[]);
-  console.log("PASS: heatmap and curves, entrypoint distribution and filtering, matching request totals, model filter, inline keyboard selection, day navigation, 375px/200% layout, pause persistence, retry, removal of a hovered point on refresh, clear/cancel and empty state.");
+  console.log("PASS: heatmap and curves, entrypoint distribution and filtering, matching request totals, model filter, floating keyboard selection, day navigation, 375px/200% layout, pause persistence, retry, removal of a hovered point on refresh, clear/cancel and empty state.");
 }finally{await browser.close();}
