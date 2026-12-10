@@ -563,6 +563,7 @@ function App() {
   // Guest audio is shared by every Desktop: a numbered one in front keeps it (upstream #1290).
   const audioEnabled = workbenchAudioEnabled({
     running,
+    ready: Boolean(status?.ready),
     storageRecovery,
     environmentUpdateRequired: status?.environment_update_required,
     connectionError,

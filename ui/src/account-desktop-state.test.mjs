@@ -44,6 +44,7 @@ test("catalog refresh keeps the mixed split, but merging accounts never shows th
 test("shared audio and microphone stay enabled while viewing numbered account desktops (#1290)", () => {
   const active = {
     running: true,
+    ready: true,
     storageRecovery: false,
     environmentUpdateRequired: false,
     connectionError: "",
@@ -51,6 +52,8 @@ test("shared audio and microphone stay enabled while viewing numbered account de
   assert.equal(workbenchAudioEnabled(active), true);
   assert.equal(workbenchAudioEnabled({ ...active, accountDesktopShown: true }), true);
   assert.equal(workbenchAudioEnabled({ ...active, running: false }), false);
+  // Starting: QEMU runs, the guest does not answer yet (12-10).
+  assert.equal(workbenchAudioEnabled({ ...active, ready: false }), false);
   assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
   assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);

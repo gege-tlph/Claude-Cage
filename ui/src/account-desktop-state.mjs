@@ -105,14 +105,18 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
 // whole environment (default Desktop, numbered account Desktops, account
 // browsers, and plugin desktop apps), so viewing an isolated Desktop pane
 // keeps the workbench speaker and microphone bridges active (#1290).
+// vm_running is true as soon as QEMU starts, a minute before the guest
+// answers SSH: connecting then failed four times and gave up with an error
+// toast while the environment was still starting (12-10). Wait for ready.
 export function workbenchAudioEnabled({
   running,
+  ready,
   storageRecovery,
   environmentUpdateRequired,
   connectionError,
 }) {
   return Boolean(
-    running && !storageRecovery && !environmentUpdateRequired && !connectionError,
+    running && ready && !storageRecovery && !environmentUpdateRequired && !connectionError,
   );
 }
 
