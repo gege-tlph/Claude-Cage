@@ -7,10 +7,25 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // set to a folder, the lock is saved there as images.
 const shots = process.env.CAGE_SHOTS || "";
 const theme = process.env.CAGE_SHOTS_THEME || "light";
+// A session read is still out when the lock comes, and the lock ends it with
+// an error, as the backend ends the requests it let in.
+let fixture, armed = false, hanging = false, cutShort = false, sessionReads = 0;
 const { browser, page, state, errors } = await createWorkbench({
   viewport: { width: 1280, height: 800 },
   nativeRequest: async () => null,
+  cliRequest: async (route, path) => {
+    if (path === "/cli/sessions") sessionReads++;
+    if (path === "/cli/sessions" && armed) {
+      armed = false;
+      hanging = true;
+      while (fixture.account.unlocked) await new Promise((resolve) => setTimeout(resolve, 50));
+      cutShort = true;
+      return route.fulfill({ status: 500, body: "context canceled" });
+    }
+    return route.fulfill({ json: { sessions: [], notice: "" } });
+  },
   beforeNavigate: async (page, state) => {
+    fixture = state;
     Object.assign(state.status, { ready: true, vm_running: true });
     await page.emulateMedia({ colorScheme: theme });
   },
@@ -31,6 +46,10 @@ try {
   // A mark on the workbench: a new workbench would not carry it.
   await page.evaluate(() => { document.querySelector(".app").dataset.lockProbe = "kept"; });
 
+  armed = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("cage-cli-sessions-changed")));
+  for (let wait = 0; !hanging && wait < 100; wait++) await page.waitForTimeout(50);
+  assert.equal(hanging, true, "no session read out before locking");
   await accountMenu().click();
   const lockItem = page.getByRole("menuitem", { name: /锁定 Cage/ });
   assert.equal((await lockItem.innerText()).trim(), "锁定 Cage lite");
@@ -43,9 +62,20 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "password");
   // No workbench commands while locked: the native quit goes straight out.
   assert.equal(await page.evaluate(() => typeof window.cageWorkbenchAction), "undefined");
+  // Nothing of the workbench reaches the backend while locked: its requests
+  // wait (api.js), so no list turns into an error under the lock (the
+  // session list said 会话列表暂未更新 until a poll after unlocking).
   const reads = statusReads();
-  await page.waitForTimeout(4000);
-  assert.equal(statusReads(), reads, "the workbench reads nothing while locked");
+  await page.waitForTimeout(1000);
+  const lockedAt = state.requests.length;
+  await page.waitForTimeout(6000);
+  const sent = state.requests.slice(lockedAt).map((request) => request.path)
+    .filter((path) => !/^\/(account(\/|$)|client\/|session$|appearance)/.test(path));
+  assert.deepEqual(sent, [], "the workbench sent requests while locked");
+  assert.equal(statusReads(), reads, "the workbench reads its status while locked");
+  assert.equal(cutShort, true, "the lock did not cut a session read short");
+  assert.equal(await page.locator(".sidebar-session-error").count(), 0, "the session list shows an error under the lock");
+  const readsBeforeUnlock = sessionReads;
   await shot("veil");
 
   // A wrong password shakes the field, cleared and reddened, instead of a
@@ -67,6 +97,10 @@ try {
   await page.getByLabel("账户密码", { exact: true }).fill("fixture-password");
   await page.keyboard.press("Enter");
   await page.locator(".account-veil").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".sidebar-session-error").count(), 0, "the session list shows an error after unlocking");
+  for (let wait = 0; sessionReads === readsBeforeUnlock && wait < 40; wait++) await page.waitForTimeout(50);
+  assert.ok(sessionReads > readsBeforeUnlock, "the session list was not read again at unlock");
+  assert.equal(await page.locator(".sidebar-session-error").count(), 0, "the session list shows an error after reading again");
   assert.equal(await page.locator('.account-workbench:not([inert]) .app[data-lock-probe="kept"]').count(), 1, "the same workbench after unlocking");
   await page.waitForFunction(() => typeof window.cageWorkbenchAction === "function");
   await page.waitForTimeout(1500);

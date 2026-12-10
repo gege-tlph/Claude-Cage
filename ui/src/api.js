@@ -56,6 +56,24 @@ async function renewSession() {
   }
   return sessionRenewal;
 }
+// The lock covers the workbench and keeps it on the page (account.jsx). Its
+// requests wait meanwhile instead of being refused, and go out at unlock: a
+// list or a status does not turn into an error under the lock, nor stay one
+// until its next poll after it (user 12-10). Requests the backend answers
+// while locked (account, session, appearance, diagnostics) do not wait.
+let workbenchKept = false, lockHold = null, releaseLockHold = null;
+export function holdWorkbenchRequests({ kept, locked }) {
+  workbenchKept = kept;
+  if (locked && !lockHold) lockHold = new Promise((resolve) => { releaseLockHold = resolve; });
+  else if (!locked && lockHold) { releaseLockHold(); lockHold = releaseLockHold = null; }
+}
+const waitsWhileLocked = (path) => !/^\/(account(\/|$)|client\/|session$|launch$|handoff$|remote\/manifest$|appearance|diagnostics)/.test(path);
+const untilUnlocked = (signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason); return; }
+  const abort = () => reject(signal.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  lockHold.then(() => { signal?.removeEventListener("abort", abort); resolve(); });
+});
 export async function api(path, body, method, headers = {}, { signal } = {}) {
   const connection = getClientContext().connection_id;
   const options = {
@@ -74,6 +92,8 @@ export async function api(path, body, method, headers = {}, { signal } = {}) {
       throw new Error(message, { cause: error });
     }
   };
+  const held = waitsWhileLocked(path);
+  if (lockHold && held) await untilUnlocked(signal);
   let response = await send();
   // Authentication fails before a handler runs, so retrying this rejected
   // request once does not repeat an accepted mutation.
@@ -81,7 +101,22 @@ export async function api(path, body, method, headers = {}, { signal } = {}) {
     await renewSession();
     response = await send();
   }
-  if (response.status === 423 && !path.startsWith("/client/")) window.dispatchEvent(new Event("cage-account-locked"));
+  if (response.status === 423 && !path.startsWith("/client/")) {
+    window.dispatchEvent(new Event("cage-account-locked"));
+    // Refused as the lock came in, before a handler ran: sent again, once,
+    // after unlocking. The gate lets go at its next account read if the
+    // account was not locked (another 423 then stays an error).
+    if (workbenchKept && held) {
+      holdWorkbenchRequests({ kept: true, locked: true });
+      await untilUnlocked(signal);
+      response = await send();
+    }
+  } else if (!response.ok && lockHold && held && options.method === "GET") {
+    // The lock ends the requests it had let in: a read cut short by it is
+    // read again after unlocking.
+    await untilUnlocked(signal);
+    response = await send();
+  }
   if (!response.ok) throw await responseError(response, path, options.method);
   let value;
   try { value = await response.json(); }

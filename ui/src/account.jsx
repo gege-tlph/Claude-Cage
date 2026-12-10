@@ -19,7 +19,7 @@ import {
   LogOut,
   Settings,
 } from "lucide-react";
-import { api, native, nativeAvailable, writeClipboard } from "./api";
+import { api, holdWorkbenchRequests, native, nativeAvailable, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { StartupBrand } from "./startup-brand.jsx";
@@ -75,7 +75,16 @@ export function AccountProvider({ children }) {
   };
   const act = async (action, input = {}) => {
     const current = ++sequence.current;
-    const value = await api(`/account/${action}`, input);
+    // The workbench's requests wait from now, so the ones the lock cuts short
+    // are read again after unlocking (api.js).
+    if (action === "lock") holdWorkbenchRequests({ kept: true, locked: true });
+    let value;
+    try {
+      value = await api(`/account/${action}`, input);
+    } catch (e) {
+      if (action === "lock") holdWorkbenchRequests({ kept: true, locked: false });
+      throw e;
+    }
     if (action === "logout") setSignOuts((count) => count + 1);
     const { recovery_key: recoveryKey, ...view } = value;
     if (recoveryKey) {
@@ -257,6 +266,10 @@ export function AccountGate({ children }) {
   useEffect(() => { setKept(false); }, [signOuts]);
   useEffect(() => { if (unlocked) setKept(true); }, [unlocked]);
   const covering = !unlocked && kept && Boolean(account?.exists);
+  // The workbench's requests wait under the lock (api.js). Checked again at
+  // every account read, so a hold from a stale refusal ends with it.
+  useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: covering }); }, [unlocked, covering, account]);
+  useEffect(() => () => holdWorkbenchRequests({ kept: false, locked: false }), []);
   // The veil fades out over the workbench after unlocking.
   const [lifting, setLifting] = useState(false);
   const wasCovering = useRef(false);
