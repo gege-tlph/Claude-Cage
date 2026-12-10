@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 func TestProxyImportAPIReportsPartialSuccessAndProtectsRefresh(t *testing.T) {
@@ -329,5 +330,37 @@ dns:
 	after, _ = managedproxy.Load(s.profile)
 	if len(after.Sources[len(after.Sources)-1].NodeDNS) != 0 {
 		t.Fatal("refresh did not remove old source DNS")
+	}
+}
+
+// Upstream 9edd7f52 (#1656): a download through the node with none chosen
+// or applied names the import or update, not 「启动环境前需要代理节点」.
+func TestSubscriptionThroughAMissingNodeNamesTheDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, source string
+		err                  error
+		want                 string
+		tools                int
+	}{
+		{"first import", "import", "", managedproxy.ErrNoNodeSelected, "导入订阅失败，原因是还没有选择代理节点。解决建议：通过主机网络更新。", 0},
+		{"update, node not applied", "refresh", "src-1", managedproxy.ErrNodeNotApplied, "更新订阅失败，原因是所选节点尚未应用。解决建议：通过主机网络更新。", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := proxyActionFailure(tc.action, subscriptionNeedsNode(tc.action, tc.err, tc.source))
+			f, ok := usererror.AsFailure(err)
+			if !ok {
+				t.Fatalf("not a failure: %v", err)
+			}
+			if got := f.Lead + "，" + f.Reason + "。解决建议：" + f.Next + "。"; got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if len(f.Tools) != tc.tools || tc.tools == 1 && f.Tools[0] != usererror.ToolRefreshHost {
+				t.Fatalf("tools = %v", f.Tools)
+			}
+		})
+	}
+	other := errors.New("other")
+	if subscriptionNeedsNode("import", other, "") != other {
+		t.Fatal("an unrelated error was renamed")
 	}
 }

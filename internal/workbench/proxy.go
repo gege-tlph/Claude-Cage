@@ -855,6 +855,9 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			if !viaRelay {
 				viaHost = !in.ViaNode && (in.HostDownload || !s.subscriptionsViaNode(cfg))
 				client, e = s.subscriptionClient(viaHost)
+				if e != nil && !viaHost {
+					e = subscriptionNeedsNode(action, e, in.ID)
+				}
 			}
 			if e != nil {
 				s.proxySourceFailure(in.ID, e)
