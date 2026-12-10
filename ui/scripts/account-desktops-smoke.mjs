@@ -215,7 +215,7 @@ try {
   assert.ok(restoreBox.y >= openBox.y + openBox.height, "恢复默认 Desktop sits on its own row under 打开 Desktop");
   await restoreButton.click();
   const restore = page.getByRole("dialog", { name: "恢复默认 Desktop？", exact: true });
-  await restore.getByText("旧应用资料会归档。", { exact: true }).waitFor();
+  await restore.getByText("默认 Desktop 将重新创建，并且需要重新登录，旧的应用资料将移到归档文件夹。", { exact: true }).waitFor();
   await restore.getByRole("button", { name: "取消", exact: true }).click();
   await restore.waitFor({ state: "hidden" });
   assert.equal(defaultRemoved, true);

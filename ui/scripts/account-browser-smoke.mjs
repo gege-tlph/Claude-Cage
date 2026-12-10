@@ -293,7 +293,7 @@ try {
   const asked = created_with.length;
   await workCard.getByRole("button", { name: "账号浏览器", exact: true }).click();
   await browserDialog.waitFor();
-  assert.match(await browserDialog.textContent(), /以后 Code 授权用该账号的浏览器。/);
+  assert.match(await browserDialog.textContent(), /此账号的 Claude Code 授权将在它自己的浏览器里打开。/);
   await shot("to-browser-account");
   await browserDialog.getByRole("button", { name: "取消", exact: true }).click();
   await browserDialog.waitFor({ state: "hidden" });

@@ -70,7 +70,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
   const reset = async () => {
     if (busy || !(await onConfirm({
       title: "重建环境？",
-      body: "原存储移到归档文件夹，不会删除。",
+      body: "环境将重新创建，环境内的软件、登录状态和浏览器资料将随原存储移到归档文件夹。",
       confirm: "重建环境",
       danger: true,
     }))) return;

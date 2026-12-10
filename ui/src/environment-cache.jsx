@@ -49,7 +49,7 @@ export function EnvironmentCache({ status, onConfirm }) {
     try {
       if (await onConfirm({
         title: "清理 APT 安装包缓存",
-        body: "APT 安装包缓存可重新下载",
+        body: "已下载的 APT 安装包将删除，需要时会重新下载。",
         confirm: "清理",
       })) await readDisk({ action: "clean-packages", plan_id: disk.plan_id });
     } finally { setWorking(false); }

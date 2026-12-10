@@ -254,7 +254,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     if (lock.current) return false;
     const confirmed = await confirm({
       title: translate("恢复默认 Desktop？"),
-      body: translate("旧应用资料会归档。"),
+      body: translate("默认 Desktop 将重新创建，并且需要重新登录，旧的应用资料将移到归档文件夹。"),
       confirm: translate("恢复"),
       pendingLabel: translate("正在恢复…"),
       anchor,

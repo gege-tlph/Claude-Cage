@@ -303,7 +303,7 @@ export const accountRouteDialog = (recovery = "account-route-confirm") => ({
 // account that has one open it at once (cage-7d, 2026-12-03).
 export const browserAccountDialog = () => ({
   title: translate("改成浏览器账号？"),
-  body: translate("以后 Code 授权用该账号的浏览器。"),
+  body: translate("此账号的 Claude Code 授权将在它自己的浏览器里打开。"),
   confirm: translate("改成浏览器账号"),
 });
 

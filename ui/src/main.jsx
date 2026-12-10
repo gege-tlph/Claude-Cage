@@ -1105,7 +1105,7 @@ function App() {
         tab.kind === "editor" &&
         !(await confirm({
           title: "关闭文件编辑器？",
-          body: "请先保存未完成的修改。文件仍保留在共享项目中。",
+          body: "编辑器里未保存的修改将丢失，请确认你的工作已保存。",
           confirm: "关闭编辑器",
         }))
       )
@@ -2152,7 +2152,7 @@ function App() {
       menu={terminalMenuAt(location) || terminalMenuAt(location + "-right") || terminalMenuAt(location + "-bottom")} onClose={() => closeTab(tab)} />;
   };
   const recoverEditor = async tab => {
-    if (!(await confirm({ title: "重启编辑器？", body: "请先保存文件。浏览器、终端和环境会继续运行。", confirm: "重启编辑器" }))) return;
+    if (!(await confirm({ title: "重启编辑器？", body: "编辑器里未保存的修改将丢失，请确认你的工作已保存。", confirm: "重启编辑器" }))) return;
     setRecoveringEditor(true);
     try { await api("/browser/editor-restart", { workspace: tab.workspace || workspace }); notify("编辑器已恢复"); }
     catch (error) { notify(error.message, "error"); }
