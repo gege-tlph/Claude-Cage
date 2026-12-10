@@ -14,7 +14,7 @@ import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
 import { BrowserHistory } from "./browser-history.mjs";
 import { BrowserClipboard } from "./browser-clipboard.mjs";
-import { BrowserVisibility, openedInNewWindow, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
+import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { nativeInput } from "./native-input.mjs";
 import { createDisplaySettings, displayDensity } from "./display-density.mjs";
@@ -1072,6 +1072,10 @@ const server = http.createServer(async (req, res) => {
         return { ok: true };
       }
       if (req.url === "/split") return setSplit(input);
+      // The workbench opened the network (gate grant): tabs that loaded while
+      // it was closed leave their error pages. Editor tabs wait for the editor.
+      if (req.url === "/reload-unreachable")
+        return reloadUnreachableTabs({ tabs: [...targets.values()], cdp, session, skip: isEditorTab });
       if (req.url === "/settings") return browserSettings(input.mode || "general");
       if (req.url === "/info") {
         const { product, protocolVersion } = await cdp("Browser.getVersion");
