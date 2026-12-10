@@ -140,7 +140,7 @@ internal static class SystemAccount
             {
                 using var signedIn = new WindowsIdentity(token);
                 // Another account's password does not stand for this one's.
-                return signedIn.User != null && signedIn.User.Equals(current.User) ? Outcome.Verified : Outcome.Failed;
+                return signedIn.User is { } who && current.User is { } me && who.Equals(me) ? Outcome.Verified : Outcome.Failed;
             }
             finally { CloseHandle(token); }
         }
