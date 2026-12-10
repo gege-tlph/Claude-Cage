@@ -673,7 +673,10 @@ func (s *Server) hostMarketStatsEntries(ctx context.Context, refresh bool) (map[
 	cache.inFlight = call
 	cache.mu.Unlock()
 
-	counts, err := hostbridge.CommunityMarket.FetchStats(ctx, hostMarketClient())
+	// Every caller shares this read and its cached result: the request that
+	// happened to start it going away must not end it. FetchStats has its
+	// own timeout.
+	counts, err := hostbridge.CommunityMarket.FetchStats(context.WithoutCancel(ctx), hostMarketClient())
 
 	cache.mu.Lock()
 	if err == nil {

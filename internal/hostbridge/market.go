@@ -41,6 +41,10 @@ type Market struct {
 	IconPrefix string
 }
 
+// How long the release mirror of an archive may take before the list's own
+// archive is used instead.
+var marketReleaseTimeout = 20 * time.Second
+
 // CommunityMarket is the public plugin repository.
 var CommunityMarket = Market{
 	IndexURL:             "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/index.json",
@@ -426,7 +430,12 @@ func (m Market) fetchArchive(ctx context.Context, client *http.Client, entry Mar
 	want := strings.ToLower(entry.SHA256)
 	if m.ReleaseArchivePrefix != "" {
 		file := strings.TrimPrefix(entry.Archive, m.ArchivePrefix)
-		if data, err := fetchLimited(ctx, client, m.ReleaseArchivePrefix+file, entry.Bytes); err == nil {
+		// The mirror only adds a download count. Where it does not answer,
+		// it must not hold the install for the client's whole timeout.
+		releaseCtx, cancel := context.WithTimeout(ctx, marketReleaseTimeout)
+		data, err := fetchLimited(releaseCtx, client, m.ReleaseArchivePrefix+file, entry.Bytes)
+		cancel()
+		if err == nil {
 			if digest := sha256.Sum256(data); hex.EncodeToString(digest[:]) == want {
 				return data, nil
 			}

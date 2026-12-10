@@ -574,3 +574,49 @@ func TestMarketStatsDecoupledFromMarketList(t *testing.T) {
 		t.Fatalf("stats refresh failure status=%d, want 200", errRec.Code)
 	}
 }
+
+// A page that asks for the download counts and goes away must not leave the
+// shared cache holding its cancellation for the next five minutes.
+func TestHostMarketStatsSurviveACanceledRequest(t *testing.T) {
+	started, gate := make(chan struct{}), make(chan struct{})
+	first := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			close(started)
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"version":1,"downloads":{"clock":77}}`))
+	}))
+	defer server.Close()
+	previous := hostbridge.CommunityMarket
+	hostbridge.CommunityMarket = hostbridge.Market{StatsURL: server.URL + "/stats.json"}
+	defer func() { hostbridge.CommunityMarket = previous }()
+
+	s := &Server{profile: t.TempDir()}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.getHostMarketStats(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/host-tools/market/stats", nil).WithContext(ctx))
+	}()
+	<-started
+	cancel()
+	// Give a cancellation that reaches the download time to end it.
+	time.Sleep(100 * time.Millisecond)
+	close(gate)
+	<-done
+
+	rec := httptest.NewRecorder()
+	s.getHostMarketStats(rec, httptest.NewRequest(http.MethodGet, "/api/host-tools/market/stats", nil))
+	var view struct {
+		Downloads map[string]int64 `json:"downloads"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.Downloads["clock"] != 77 {
+		t.Fatalf("download counts after a canceled request: %s (%v)", rec.Body.String(), err)
+	}
+}

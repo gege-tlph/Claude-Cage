@@ -354,6 +354,8 @@ func TestMarketInstallsFromReleaseAndFallsBackToRaw(t *testing.T) {
 			http.Redirect(w, r, "/cdn/notes-1.2.0.tar.gz", http.StatusFound)
 		case "corrupt":
 			_, _ = w.Write(bad)
+		case "hung":
+			<-r.Context().Done()
 		default:
 			http.NotFound(w, r)
 		}
@@ -398,6 +400,21 @@ func TestMarketInstallsFromReleaseAndFallsBackToRaw(t *testing.T) {
 	}
 	if releaseHits != 3 || rawHits != 2 {
 		t.Fatalf("hits after corrupt fallback: release=%d raw=%d, want 3/2", releaseHits, rawHits)
+	}
+
+	// 4. Release never answers: the install does not wait out the client's
+	// timeout before it uses the raw archive.
+	previous := marketReleaseTimeout
+	marketReleaseTimeout = 50 * time.Millisecond
+	defer func() { marketReleaseTimeout = previous }()
+	releaseMode = "hung"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := market.Install(ctx, server.Client(), entry, t.TempDir()); err != nil {
+		t.Fatalf("install fallback on a hung release: %v", err)
+	}
+	if rawHits != 3 {
+		t.Fatalf("raw hits after hung release = %d, want 3", rawHits)
 	}
 }
 
