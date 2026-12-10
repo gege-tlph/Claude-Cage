@@ -64,6 +64,8 @@ type Server struct {
 	claudeDesktopHooks                               *claudeDesktopTestHooks
 	desktopViews                                     displayViewDemand
 	desktopDisplayUpdate                             func(bool) error
+	browserTabReload                                 func(context.Context) error
+	browserReloads                                   int // error-page tab reloads still running after a grant (browser_reload.go)
 	browserViews                                     displayViewDemand
 	desktopStatus                                    desktopStatusCache
 	agentNativeQueue                                 agentNativeQueue
@@ -966,6 +968,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// the page says so once.
 		"ferry_revoked": s.ferryRevokedAt.Load(),
 	}
+	// The veil over the browser waits for the reload after a grant.
+	view["browser_reloading"] = s.browserReloads > 0
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
 	}

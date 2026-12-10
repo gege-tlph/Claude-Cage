@@ -126,3 +126,38 @@ export class BrowserVisibility {
     }
   }
 }
+
+// Restored tabs load as the browser starts, before the workbench opens the
+// network: each lands on Chromium's error page, whose frame names the address
+// it could not reach (frame.unreachableUrl). When the network opens, reload
+// those tabs, then wait until each has left the error page or the time is up,
+// so the page under the workbench's veil is the site, not the error.
+export async function reloadUnreachableTabs({ tabs, cdp, session, skip = () => false, timeout = 4000,
+  now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  const unreachable = async id => {
+    const { frameTree } = await cdp("Page.getFrameTree", {}, await session(id));
+    return Boolean(frameTree?.frame?.unreachableUrl);
+  };
+  const reloaded = [];
+  for (const tab of tabs) {
+    if (skip(tab)) continue;
+    try {
+      if (!await unreachable(tab.targetId)) continue;
+      await cdp("Page.reload", {}, await session(tab.targetId));
+      reloaded.push(tab.targetId);
+    } catch {
+      // Closed meanwhile: nothing left to reload.
+    }
+  }
+  const deadline = now() + timeout;
+  let pending = reloaded;
+  while (pending.length && now() < deadline) {
+    await wait(200);
+    const left = [];
+    for (const id of pending) {
+      try { if (await unreachable(id)) left.push(id); } catch { /* closed */ }
+    }
+    pending = left;
+  }
+  return { reloaded: reloaded.length, unreachable: pending.length };
+}

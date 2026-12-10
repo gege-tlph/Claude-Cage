@@ -17,6 +17,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
+import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
@@ -281,15 +282,17 @@ export const RemoteView = forwardRef(function RemoteView(
           <button onClick={() => displayResize.current?.retry()}>{translate("重试调整")}</button>
         </div>
       )}
-      {connection !== "connected" && (
+      {connection === "connecting" && failures.current === 0 ? (
+        // The first connection is a wait like the environment's: the same
+        // veil and animation (environment-veil.jsx).
+        <Veil waiting title={translate("正在连接画面")} />
+      ) : connection !== "connected" && (
         // Once an attempt has failed, retries (automatic or from the button)
         // only spin the icon: the title and button stay put instead of
         // swapping with "connecting" on every attempt.
         <div className="view-overlay">
           <RefreshCw className={connection === "connecting" ? "spin" : ""} />
-          <h3>
-            {connection === "connecting" && failures.current === 0 ? translate("正在连接画面") : translate("画面连接已断开")}
-          </h3>
+          <h3>{translate("画面连接已断开")}</h3>
           {(connection === "disconnected" || failures.current > 0) && (
             <button
               className="primary"

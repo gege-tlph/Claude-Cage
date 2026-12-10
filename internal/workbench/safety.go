@@ -1359,6 +1359,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		return err
 	}
 	granted = true
+	// Counted before the open gate is published, so no status shows the
+	// network open while error-page tabs still wait for their reload.
+	s.beginBrowserTabReload()
 	s.publishGate(state)
 	s.mu.Lock()
 	s.safety.VerifiedAt = time.Now()

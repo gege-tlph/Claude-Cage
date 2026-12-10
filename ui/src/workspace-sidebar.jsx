@@ -381,7 +381,6 @@ export function WorkspaceSidebar({
           <button
             className="sidebar-link"
             onClick={onBrowser}
-            disabled={!ready || busy}
             aria-label={tr("打开浏览器")}
             title={tr("打开浏览器")}
           >
@@ -402,6 +401,7 @@ export function WorkspaceSidebar({
           <DesktopList
             model={accountDesktops}
             disabled={!running || busy}
+            openable={!running}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
             onDefault={onClaudeDesktop}
@@ -413,7 +413,7 @@ export function WorkspaceSidebar({
             <button
               className="sidebar-link"
               onClick={onClaudeDesktop}
-              disabled={!running || busy}
+              disabled={running && busy}
             >
               <Monitor size={17} />
               Claude Desktop
