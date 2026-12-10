@@ -832,8 +832,10 @@
 .settings-page .account-inline-error {
   color: var(--danger);
 }
-/* Account forms space their children with flex gap, so field margins reset. */
-.settings-page .settings-content .account-field > label:not(.check-line):not(.choice):not(.toggle-row) {
+/* Account forms space their children with flex gap, so field margins reset.
+   As many :not()s as the label rule above, or that one wins (the 修改密码
+   dialog had 28px between a label and its field). */
+.settings-page .settings-content .account-field > label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) {
   margin: 0;
 }
 .settings-page .settings-content .account-settings fieldset > .field-help {

@@ -18,6 +18,9 @@ import {
   Copy,
   Download,
   Fingerprint,
+  Folder,
+  Globe2,
+  HardDrive,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
@@ -26,6 +29,8 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SquareTerminal,
+  UserRound,
 } from "lucide-react";
 import { api, holdWorkbenchRequests, native, nativeAvailable, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
@@ -368,17 +373,19 @@ export function AccountGate({ children }) {
       </div>
     </main>
   );
-  if (recovery) return <RecoveryKeyScreen />;
   // The same two places whether locked or not, so the workbench keeps its
   // state: first the workbench, then the veil over it.
   const workbench = (unlocked || covering) && (
-    <div key="workbench" className="account-workbench" inert={covering || undefined}>
+    <div key="workbench" className="account-workbench" inert={covering || Boolean(recovery) || undefined}>
       <AccountLockContext.Provider value={covering}>{children}</AccountLockContext.Provider>
     </div>
   );
   const lockFrame = (content) => covering
     ? <>{workbench}<main key="veil" className="account-gate account-veil">{content}{quitButton}</main></>
     : <main className="account-gate"><StartupBrand label="" />{content}{quitButton}</main>;
+  // A new recovery key over the workbench, which keeps its place (设置 →
+  // 账户 stays open under it, user 12-11); with no workbench, on its own.
+  if (recovery) return workbench ? <>{workbench}<RecoveryKeyScreen key="veil" veil /></> : <RecoveryKeyScreen />;
   if (unlocked) return <>{workbench}{lifting && <div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />}</>;
   if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
   const creating = account && !account.exists;
@@ -608,13 +615,13 @@ function RecoveryKeyBlock({ recovery, rows = 4 }) {
 
 // RecoveryKeyScreen shows a new recovery key once. The Ferry first run shows
 // it in its welcome instead (FerryWelcome).
-function RecoveryKeyScreen({ ferry = false }) {
+function RecoveryKeyScreen({ ferry = false, veil = false }) {
   const tr = useTranslation();
   const { account, recovery, dismissRecovery } = useAccount();
   const [saved, setSaved] = useState(false);
   const [notice, setNotice] = useState("");
   if (ferry) return <FerryWelcome />;
-  return <main className="account-gate">
+  return <main className={`account-gate${veil ? " account-veil" : ""}`}>
     <section className="account-lock account-steps" aria-label={tr("保存恢复密钥")}>
       <div className="account-step">
         <span className="account-step-icon" aria-hidden="true"><KeyRound size={30} strokeWidth={1.8} /></span>
@@ -697,6 +704,20 @@ const FORGOT_CLEARED = [
 ];
 const FORGOT_KEPT = ["环境", "项目", "Claude Code", "浏览器", "设置"];
 const FORGOT_BACK = { key: null, clear: "key", password: null };
+// 删除账户 (user 12-11): the account alone, back to creating one, or the
+// account and everything Cage lite keeps, back to a first run. The user's own
+// project folders and the downloaded setup files stay either way.
+const DELETE_ACCOUNT = [[UserRound, "账户资料"], ...FORGOT_CLEARED];
+const DELETE_ALL = [
+  [LockKeyhole, "账户与加密资料"], [HardDrive, "环境"], [SquareTerminal, "Claude Code 登录与会话"],
+  [Globe2, "浏览器数据"], [Folder, "项目列表"], [Settings, "设置与代理"],
+];
+const DELETE_KEPT = { account: FORGOT_KEPT, all: ["项目文件夹", "已下载的安装文件"] };
+// The keyless reset and deleting the account only in the Cage lite app on
+// this computer: from a browser or another computer, whoever reaches the
+// screen could wipe the account and take the environment. The backend must
+// refuse them there as well.
+const onThisComputer = () => nativeAvailable() && !isRemoteClient();
 // A recovery key: 64 hex digits in groups of 8, upper case. Typing or
 // pasting is shaped so (one line, user 12-11); only a whole key moves on.
 // Shown on its own, four groups a line.
@@ -721,8 +742,23 @@ function AccountRecovery({ onBack, onReset }) {
   const [wrong, setWrong] = useState({ count: 0, text: "", field: "" });
   const [keyShake, setKeyShake] = useState(false);
   const [keyMiss, setKeyMiss] = useState(0);
+  // Without a key: the system's own sign-in confirms it; on a computer with
+  // none, typing the account name does (user 12-11); away from this
+  // computer, nothing does.
+  const [system, setSystem] = useState(() => onThisComputer() ? "verify" : "elsewhere");
+  const [name, setName] = useState("");
+  const [nameShake, setNameShake] = useState(false);
+  const [nameMiss, setNameMiss] = useState(0);
+  useEffect(() => {
+    if (system !== "verify") return;
+    let live = true;
+    native("verifySystemAccount", { operation: "status" })
+      .then((result) => { if (live && result?.available === false) setSystem("name"); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
   const mac = getClientContext().client_platform === "darwin";
-  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "", field: "" }); setKeyShake(false); };
+  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "", field: "" }); setKeyShake(false); setNameShake(false); };
   const back = () => {
     const to = step === "password" ? way : FORGOT_BACK[step];
     if (step === "password") { setPassword(""); setConfirmation(""); }
@@ -732,11 +768,16 @@ function AccountRecovery({ onBack, onReset }) {
   const verify = async () => {
     setBusy(true); setError("");
     try {
-      const result = nativeAvailable() ? await native("verifySystemAccount", { reason: tr("重置 Cage lite 密码") }) : null;
+      const result = await native("verifySystemAccount", { operation: "verify", reason: tr("重置 Cage lite 密码") });
       if (result?.verified) { setWay("clear"); go("password"); }
       else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
     } catch { setError("系统账户验证未通过"); }
     finally { setBusy(false); }
+  };
+  const confirmName = (event) => {
+    event.preventDefault();
+    if (name.trim() === account.username) { setWay("clear"); go("password"); return; }
+    setName(""); setNameShake(true); setNameMiss((count) => count + 1);
   };
   const submit = async (event) => {
     event.preventDefault();
@@ -799,11 +840,24 @@ function AccountRecovery({ onBack, onReset }) {
           </div>
           <p className="account-step-kept"><span>{tr("保留")}</span>{FORGOT_KEPT.map((name) => tr(name)).join(tr("、"))}</p>
           {failure}
-          <button className="primary account-step-submit" disabled={busy} onClick={verify}
-            title={mac ? tr("Touch ID 或登录密码") : tr("Windows Hello 或 Windows 密码")}>
-            {busy ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
-            {mac ? tr("验证 Mac 账户") : tr("验证 Windows 账户")}
-          </button>
+          {system === "elsewhere" ? <p className="account-step-local"><Monitor size={15} aria-hidden="true" />{tr("仅限在本机操作")}</p>
+            : system === "name" ? <form className="account-step-name" onSubmit={confirmName}>
+              <div className="account-field">
+                <label htmlFor="account-forgot-name" className="sr-only">{tr("账户名")}</label>
+                <span key={nameMiss} className={`password-input with-action account-key-input account-name-input${nameShake ? " wrong" : ""}`}>
+                  <input id="account-forgot-name" value={name} autoComplete="off" spellCheck={false}
+                    aria-invalid={nameShake || undefined} placeholder={tr("输入账户名")}
+                    onChange={(event) => { setNameShake(false); setName(event.target.value); }} />
+                  {arrow(name.trim(), tr("继续"))}
+                </span>
+              </div>
+              {nameShake && <p className="account-step-miss" role="alert">{tr("账户名不一致")}</p>}
+            </form>
+            : <button className="primary account-step-submit" disabled={busy} onClick={verify}
+              title={mac ? tr("Touch ID 或登录密码") : tr("Windows Hello 或 Windows 密码")}>
+              {busy ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
+              {mac ? tr("验证 Mac 账户") : tr("验证 Windows 账户")}
+            </button>}
         </div>}
         {step === "password" && <form onSubmit={submit}>
           {/* What is cleared and the verification were on the step before (user 12-11). */}
@@ -830,60 +884,120 @@ function AccountRecovery({ onBack, onReset }) {
   );
 }
 
-function AccountRecoveryRow({ disabled, onDirty }) {
+// The recovery key in 设置 → 账户: a button, the password in a dialog (user
+// 12-11: the field opening inside the row looked bad); the new key then
+// shows on its own screen, once.
+function AccountRecoveryRow({ disabled }) {
   const tr = useTranslation();
   const { account, act } = useAccount();
-  const [password, setPassword] = useState("");
   const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { onDirty(Boolean(password)); }, [password, onDirty]);
-  useEffect(() => () => onDirty(false), []);
-  const showForm = !account.recovery_ready || open;
+  const ready = Boolean(account.recovery_ready);
+  const close = () => { if (busy) return; setOpen(false); setPassword(""); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
     if (busy || !password) return;
     setBusy(true); setError("");
     try {
       await act("recovery-generate", { password });
-      setPassword("");
-      setOpen(false);
+      setOpen(false); setPassword("");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
   return (
-    <section className="settings-row account-security-row" aria-label={tr("账户恢复")}>
+    <div className="settings-row" aria-label={tr("账户恢复")}>
       <div className="settings-row-copy">
         <strong>{tr("恢复密钥")}</strong>
-        {error && <small className="account-inline-error" role="alert">{tr(error)}</small>}
+        {!ready && <small className="account-row-warn">{tr("未生成")}</small>}
       </div>
-      {showForm ? (
-        <form className="account-inline-form" onSubmit={submit}>
-          <input
-            type="password"
-            aria-label={tr("生成密钥前验证账户密码")}
-            placeholder={tr("账户密码")}
-            value={password}
-            disabled={disabled || busy}
-            autoComplete="current-password"
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button className="quiet-button" disabled={disabled || busy || !password}>
-            {busy ? tr("正在生成…") : account.recovery_ready ? tr("重新生成恢复密钥") : tr("生成恢复密钥")}
-          </button>
-          {account.recovery_ready && (
-            <button type="button" className="text-button" disabled={busy} onClick={() => { setOpen(false); setPassword(""); setError(""); }}>
-              {tr("取消")}
-            </button>
-          )}
+      <div className="settings-row-control">
+        <button type="button" className="quiet-button" disabled={disabled} onClick={() => setOpen(true)}>
+          {ready ? tr("重新生成") : tr("生成")}
+        </button>
+      </div>
+      {open && <Modal title={ready ? tr("重新生成恢复密钥") : tr("生成恢复密钥")} onClose={close}>
+        <form className="account-password-dialog" onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <PasswordField label={tr("账户密码")} value={password} onChange={setPassword} />
+            {ready && <p className="account-dialog-note">{tr("旧恢复密钥将失效")}</p>}
+            {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
+            <div className="account-password-actions">
+              <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
+              <button className="primary" disabled={!password}>
+                {busy ? tr("正在生成…") : ready ? tr("重新生成") : tr("生成")}
+              </button>
+            </div>
+          </fieldset>
         </form>
-      ) : (
-        <div className="settings-row-control">
-          <button type="button" className="quiet-button" disabled={disabled} onClick={() => setOpen(true)}>
-            {tr("重新生成恢复密钥")}
-          </button>
+      </Modal>}
+    </div>
+  );
+}
+
+// 删除账户 (user 12-11), on this computer only: the account alone or with
+// everything (a first run again). The password confirms it; an account
+// without one (受信任的本机) types its name.
+function AccountDeleteSettings({ disabled }) {
+  const tr = useTranslation();
+  const { account, act } = useAccount();
+  const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState("account");
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const byName = Boolean(account.trusted_local);
+  const ready = byName ? value.trim() === account.username : Boolean(value);
+  const close = () => { if (busy) return; setOpen(false); setScope("account"); setValue(""); setError(""); };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (busy || !ready) return;
+    setBusy(true); setError("");
+    try { await act("delete", { scope, ...(byName ? { username: value.trim() } : { password: value }) }); }
+    catch (e) { setError(e.message); setBusy(false); }
+  };
+  return (
+    <section className="account-delete-settings" aria-label={tr("删除账户")}>
+      <div className="settings-card">
+        <div className="settings-row">
+          <div className="settings-row-copy"><strong>{tr("删除账户")}</strong></div>
+          <div className="settings-row-control">
+            <button type="button" className="quiet-button account-danger-text" disabled={disabled} onClick={() => setOpen(true)}>{tr("删除")}</button>
+          </div>
         </div>
-      )}
+      </div>
+      {open && <Modal title={tr("删除账户")} onClose={close}>
+        <form className="account-password-dialog account-delete-dialog" onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <p className="account-step-who"><AccountAvatar account={account} />{account.username}</p>
+            <div className="account-delete-scope" role="radiogroup" aria-label={tr("删除范围")}>
+              {[["account", "仅账户"], ["all", "账户和全部数据"]].map(([key, label]) => (
+                <button key={key} type="button" role="radio" aria-checked={scope === key} onClick={() => setScope(key)}>{tr(label)}</button>
+              ))}
+            </div>
+            <div className="account-step-group" role="group" aria-label={tr("将删除")}>
+              <h2>{tr("将删除")}</h2>
+              <ul>{(scope === "all" ? DELETE_ALL : DELETE_ACCOUNT).map(([Icon, label]) => <li key={label}><Icon size={16} aria-hidden="true" />{tr(label)}</li>)}</ul>
+            </div>
+            <p className="account-step-kept"><span>{tr("保留")}</span>{DELETE_KEPT[scope].map((label) => tr(label)).join(tr("、"))}</p>
+            {byName
+              ? <div className="account-field">
+                <label htmlFor="account-delete-name">{tr("账户名")}</label>
+                <input id="account-delete-name" value={value} autoComplete="off" spellCheck={false} placeholder={account.username}
+                  onChange={(event) => setValue(event.target.value)} />
+              </div>
+              : <PasswordField label={tr("账户密码")} value={value} onChange={setValue} />}
+            {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
+            <div className="account-password-actions">
+              <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
+              <button className="primary danger" disabled={!ready}>
+                {busy ? tr("正在删除…") : scope === "all" ? tr("删除账户和全部数据") : tr("删除账户")}
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      </Modal>}
     </section>
   );
 }
@@ -1014,7 +1128,6 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [feedbackTarget, setFeedbackTarget] = useState("profile");
-  const [recoveryDirty, setRecoveryDirty] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const closePassword = async () => {
     if (busy) return;
@@ -1027,8 +1140,8 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
   const changed =
     name !== account.username || avatar !== (account.avatar || "");
   useEffect(() => {
-    onDirty?.(changed || Boolean(oldPassword || password || confirmation) || recoveryDirty);
-  }, [changed, oldPassword, password, confirmation, recoveryDirty]);
+    onDirty?.(changed || Boolean(oldPassword || password || confirmation));
+  }, [changed, oldPassword, password, confirmation]);
   useEffect(() => () => onDirty?.(false), []);
   const upload = async (event) => {
     setFeedbackTarget("profile");
@@ -1159,8 +1272,8 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
         }}
         passwordDisabled={busy || environmentBusy}
         recoveryDisabled={busy || environmentBusy}
-        onRecoveryDirty={setRecoveryDirty}
       />
+      {onThisComputer() && <AccountDeleteSettings disabled={busy || environmentBusy} />}
     </div>
   );
 }
@@ -1208,7 +1321,7 @@ function TrustedDeviceRow() {
   );
 }
 
-function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisabled, onRecoveryDirty }) {
+function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisabled }) {
   const tr = useTranslation();
   const { account, deviceSupport, deviceAction, recheckDevices } = useAccount();
   const [busy, setBusy] = useState(false);
@@ -1275,7 +1388,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
           </button>
         </div>
       </div>
-      {!account.trusted_local && <AccountRecoveryRow disabled={recoveryDisabled} onDirty={onRecoveryDirty} />}
+      {!account.trusted_local && <AccountRecoveryRow disabled={recoveryDisabled} />}
     </div>
     {legacyLauncher && (
       <p className="field-help" role="status">{tr("当前应用启动器需要更新，无法检查快捷登录状态。请重新安装完整的 Cage lite 应用后再设置；现有授权已保留。")}</p>

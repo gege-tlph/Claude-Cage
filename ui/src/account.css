@@ -342,7 +342,8 @@
   }
 }
 
-.account-device-settings {
+.account-device-settings,
+.account-delete-settings {
   border-top: 1px solid var(--line);
   margin-top: 32px;
   padding-top: 24px;
@@ -687,3 +688,38 @@
 .account-key-actions > button:hover:not(:disabled) { background: var(--hover); }
 .account-step-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
 .account-step-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font-size: 13px; color: var(--ink); cursor: var(--control-cursor); }
+
+/* 设置 → 账户 dialogs (user 12-11). */
+.account-dialog-note { margin: -6px 0 0; font-size: 12px; color: var(--muted); }
+.account-row-warn { color: var(--warning, #b7791f); }
+.account-danger-text { color: var(--danger); }
+.account-delete-dialog .account-step-who { align-self: center; margin: 0; }
+.account-delete-scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+}
+.account-delete-scope button {
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 13px;
+  cursor: var(--control-cursor);
+}
+.account-delete-scope button[aria-checked="true"] {
+  color: var(--strong);
+  font-weight: 600;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.account-delete-dialog .account-step-group { margin-top: 0; }
+.account-delete-dialog .account-step-group li { min-height: 38px; }
+.account-delete-dialog .account-step-kept { margin: -8px 0 0; }
+/* 忘记密码 without a key: away from this computer; or typing the name. */
+.account-step-local { display: flex; align-items: center; gap: 7px; margin: 24px 0 0; font-size: 13px; color: var(--muted); }
+.account-step-name { width: 100%; }
+.account-name-input input { font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
