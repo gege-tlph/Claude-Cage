@@ -581,6 +581,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/start", s.start)
 	mux.HandleFunc("POST /api/stop", s.stop)
 	mux.HandleFunc("POST /api/environment/restart", s.restartEnvironment)
+	mux.HandleFunc("POST /api/environment/restart/discard", s.discardRestartPending)
 	mux.HandleFunc("POST /api/safety/check", s.safetyCheck)
 	mux.HandleFunc("POST /api/safety/close", s.pauseNetwork)
 	mux.HandleFunc("GET /api/safety/report", s.safetyExport)

@@ -92,6 +92,78 @@ func (s *Server) restartPendingLocked(running bool, now appliedSettings) []strin
 	return pending
 }
 
+// restoreAppliedSettings saves back, for each setting the running environment
+// does not use yet (restart_pending), the value it started with: 放弃修改 in
+// the status bar's 待重启 (user 12-10). Nothing restarts. It returns what is
+// still pending, which is nothing unless a save failed.
+func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
+	saved := s.savedRestartSettings()
+	s.mu.Lock()
+	pending := s.restartPendingLocked(running, saved)
+	var applied appliedSettings
+	if s.applied != nil {
+		applied = *s.applied
+	}
+	next := s.preferences
+	s.mu.Unlock()
+	if len(pending) == 0 {
+		return pending, nil
+	}
+	preferences, resources := false, false
+	for _, id := range pending {
+		switch id {
+		case "balanced_display":
+			next.BalancedDisplay, preferences = applied.BalancedDisplay, true
+		case "project_file_cache":
+			next.ProjectFileCache, preferences = applied.ProjectFileCache, true
+		default:
+			resources = true
+		}
+	}
+	if resources {
+		// The allocation it started with: memory, CPUs, 启动时分配全部内存
+		// and the disk size it set then (the disk only grows at a start).
+		allocation := applied.Resources
+		if !applied.resourcesKnown {
+			return pending, fmt.Errorf("无法读取环境启动时的资源配置")
+		}
+		if !s.op.TryLock() {
+			return pending, fmt.Errorf("另一个操作仍在进行，请稍候")
+		}
+		err := writePrivate(cage.ResourceAllocationPath(s.configPath), allocation)
+		s.op.Unlock()
+		if err != nil {
+			return pending, err
+		}
+	}
+	if preferences {
+		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+			return pending, err
+		}
+		s.mu.Lock()
+		s.preferences.BalancedDisplay = next.BalancedDisplay
+		s.preferences.ProjectFileCache = next.ProjectFileCache
+		s.mu.Unlock()
+	}
+	saved = s.savedRestartSettings()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.restartPendingLocked(running, saved), nil
+}
+
+func (s *Server) discardRestartPending(w http.ResponseWriter, r *http.Request) {
+	if !s.vmRunning() {
+		http.Error(w, "环境未运行", http.StatusConflict)
+		return
+	}
+	pending, err := s.restoreAppliedSettings(true)
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	jsonReply(w, map[string]any{"restart_pending": pending})
+}
+
 // environmentSettingsChanged reports whether saving v changes what the
 // environment was started with, so applying it restarts the environment.
 // Preferences such as balanced display apply at the next start instead

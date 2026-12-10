@@ -3,6 +3,7 @@ import { api } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
+import { resourceRestart } from "./settings-pending.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
 function resourceNames(draft, data, preallocate) {
@@ -18,6 +19,7 @@ function resourceNames(draft, data, preallocate) {
 }
 
 const gib = (bytes) => `${(bytes / 1073741824).toFixed(1)} GiB`;
+
 const allocationFrom = (data) => ({
   automatic: data.automatic,
   memory_gib: data.memory_gib,
@@ -49,9 +51,16 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const [readError, setReadError] = useState("");
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
+  const shown = useRef(null);
   useEffect(() => {
     if (data && data.runtime !== "container") {
-      setDraft((current) => !current || (current.automatic && data.automatic) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
+      const previous = shown.current;
+      shown.current = data;
+      // A draft nobody edited follows the saved allocation, also when it
+      // changed elsewhere (放弃修改 in the status bar's 待重启).
+      const untouched = (current) => previous && current.preallocate === undefined &&
+        ["automatic", "memory_gib", "cpus", "disk_gib"].every((key) => current[key] === previous[key]);
+      setDraft((current) => !current || (current.automatic && data.automatic) || untouched(current) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
     }
   }, [data]);
   const form = useRef(null);
@@ -123,10 +132,13 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const saveRef = useRef(save);
   saveRef.current = save;
   const names = dirty ? resourceNames(draft, data, preallocate) : [];
+  // Whether the draft differs from what the running environment uses: set
+  // back to that, it is saved without a restart (user 12-10).
+  const restart = Boolean(dirty && data.running && resourceRestart(draft, data, preallocate));
   useEffect(() => {
     if (!onPending) return;
-    onPending(dirty ? { names, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
-  }, [onPending, dirty, names.join(), data]);
+    onPending(dirty ? { names, restart, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
+  }, [onPending, dirty, restart, names.join(), data]);
   useEffect(() => () => onPending?.(null), [onPending]);
   const edit = (key, value) => {
     setDraft((current) => ({ ...current, automatic: false, [key]: value === "" ? "" : Number(value) }));

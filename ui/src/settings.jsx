@@ -39,7 +39,7 @@ import { OutboundInterfaceRow } from "./outbound-interface";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
-import { RESTART_TIME_SETTINGS, followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
+import { followSaved, pendingSummary, restartTimeChanges, settingChanged, settingsChanged } from "./settings-pending.mjs";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
@@ -320,9 +320,10 @@ export function SettingsPanel({
   const restartNeeded = running && (environmentChanged || Boolean(proxyPending?.restart));
   const carrying = carryOn === "start" && !running;
   // Only settings read at the next start changed: 应用并重启 now, or
-  // 下次启动生效, which leaves 待重启 in the status bar.
+  // 下次启动生效, which leaves 待重启 in the status bar. Set back to what the
+  // environment runs with, they are saved without a restart (user 12-10).
   const deferrable = running && !carrying && !restartNeeded &&
-    (Boolean(resourcePending) || RESTART_TIME_SETTINGS.some((key) => settingChanged(key, draft, current)));
+    (Boolean(resourcePending?.restart) || restartTimeChanges(draft, current, status.restart_pending ?? []).length > 0);
   const submitLabel = carrying ? tr("保存并启动环境") : restartNeeded || deferrable ? tr("应用并重启") : running ? tr("应用") : tr("保存");
   const submitBusy = carrying ? tr("启动中") : restartNeeded || deferrable ? tr("应用中") : tr("保存中");
   const submitSummary = pendingSummary(draft, current, proxyPending, tr, resourcePending?.names ?? []);

@@ -79,3 +79,30 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
 // (restart_pending.go): with only these changed, the page may apply them
 // now with a restart or leave them for the next start.
 export const RESTART_TIME_SETTINGS = ["balanced_display", "project_file_cache"];
+
+// restartTimeChanges names those the draft sets to something other than what
+// the running environment uses. pending is the status's restart_pending: a
+// setting in it runs with the other value of its saved one (both are on or
+// off), so changing it back needs no restart (user 12-10).
+export function restartTimeChanges(draft, current, pending = []) {
+  return RESTART_TIME_SETTINGS.filter((key) => {
+    if (!settingChanged(key, draft, current)) return false;
+    const inUse = pending.includes(key) ? !current?.[key] : Boolean(current?.[key]);
+    return Boolean(draft?.[key]) !== inUse;
+  });
+}
+
+// resourceRestart tells whether a draft differs from what the running
+// environment started with (configured_*, the disk as it is, and whether it
+// took all its memory at start). The disk changes only at a start; automatic
+// leaves it as it is.
+export function resourceRestart(draft, data, preallocate) {
+  const GiB = 1073741824;
+  if (Number(draft.memory_gib) * GiB !== data.configured_memory_bytes) return true;
+  if (Number(draft.cpus) !== data.configured_cpus) return true;
+  if (data.preallocate_available) {
+    const inUse = data.observation ? Boolean(data.observation.preallocated) : Boolean(data.preallocate);
+    if (Boolean(preallocate) !== inUse) return true;
+  }
+  return !draft.automatic && data.configured_disk_bytes > 0 && Number(draft.disk_gib) * GiB !== data.configured_disk_bytes;
+}

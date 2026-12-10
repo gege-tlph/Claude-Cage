@@ -687,6 +687,13 @@ function App() {
     try { await api("/environment/restart", {}); }
     catch (error) { notify(error.message, "error"); }
   };
+  // 放弃修改: the saved settings go back to what the environment runs with.
+  const discardRestart = async () => {
+    try {
+      await api("/environment/restart/discard", {});
+      await Promise.all([refreshStatus.current?.(), refreshSettings()]);
+    } catch (error) { notify(error.message, "error"); }
+  };
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
     // Here, not in the page: by then the buttons behind it take no focus.
@@ -2819,7 +2826,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, stop, startRequest, orphaned }} />
+          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, startRequest, orphaned }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3123,7 +3130,7 @@ function StatusBar(p) {
     <span className="status-dynamic">
       {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}
       <MicrophoneIndicator mic={p.mic} />
-      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} busy={p.busy} onRestart={() => p.askRestart(p.restartPending)} />}
+      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} busy={p.busy} onRestart={() => p.askRestart(p.restartPending)} onDiscard={p.discardRestart} />}
       {p.pluginsAvailable && p.hostModeOn && (
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />

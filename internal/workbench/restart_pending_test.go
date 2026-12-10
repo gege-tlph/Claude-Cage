@@ -137,3 +137,57 @@ func TestPreferenceSaveDoesNotRestartEnvironment(t *testing.T) {
 		t.Fatal("a time zone change went unnoticed")
 	}
 }
+
+// 放弃修改 in the status bar's 待重启 saves back what the running environment
+// started with, so nothing waits for a restart any more (user 12-10).
+func TestDiscardRestartPendingRestoresAppliedSettings(t *testing.T) {
+	s := testServer(t)
+	if err := os.MkdirAll(s.instanceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.instanceDir(), "lima.yaml"), []byte("disk: 24GiB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := cage.ResourceAllocation{MemoryGiB: 2, CPUs: 1, DiskGiB: 24}
+	if err := writePrivate(cage.ResourceAllocationPath(s.configPath), started); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(cage.ResourceAllocationPath(s.configPath)) })
+	s.markApplied()
+	// Saved while it runs: smoother display, more memory and a larger disk.
+	s.preferences.BalancedDisplay = true
+	if err := writePrivate(cage.ResourceAllocationPath(s.configPath), cage.ResourceAllocation{MemoryGiB: 4, CPUs: 1, DiskGiB: 40}); err != nil {
+		t.Fatal(err)
+	}
+	saved := s.savedRestartSettings()
+	s.mu.Lock()
+	before := s.restartPendingLocked(true, saved)
+	s.mu.Unlock()
+	if len(before) != 3 {
+		t.Fatalf("pending before discarding: %v", before)
+	}
+	left, err := s.restoreAppliedSettings(true)
+	if err != nil || len(left) != 0 {
+		t.Fatalf("still pending after discarding: %v %v", left, err)
+	}
+	if s.preferences.BalancedDisplay {
+		t.Fatal("display preference not put back")
+	}
+	var stored struct {
+		BalancedDisplay bool `json:"balanced_display"`
+	}
+	if b, err := os.ReadFile(filepath.Join(s.profile, "workbench.json")); err != nil || json.Unmarshal(b, &stored) != nil || stored.BalancedDisplay {
+		t.Fatalf("stored preference not put back: %v %+v", err, stored)
+	}
+	if allocation, err := cage.LoadResourceAllocation(s.configPath); err != nil || allocation != started {
+		t.Fatalf("allocation not put back: %+v %v", allocation, err)
+	}
+	// Nothing pending: nothing to do.
+	if left, err := s.restoreAppliedSettings(true); err != nil || len(left) != 0 {
+		t.Fatalf("second discard: %v %v", left, err)
+	}
+	// It needs a running environment.
+	if w := desktopRequestForTest(s, http.MethodPost, "/api/environment/restart/discard", []byte(`{}`)); w.Code != http.StatusConflict {
+		t.Fatalf("discard with a stopped environment: %d", w.Code)
+	}
+}
