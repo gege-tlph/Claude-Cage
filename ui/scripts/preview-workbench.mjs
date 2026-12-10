@@ -24,6 +24,8 @@ const { browser, page } = await createWorkbench({
     // Internet open, as after a start: without it the home page names that
     // state (外网状态待确认) in place of the greeting's typed line (12-10).
     Object.assign(state.status, { ready: true, vm_running: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 3600000).toISOString() } } });
+    // 设置 › 通用 shows these switches only when the backend sends them.
+    Object.assign(state.settings, { reuse_claude_login: false, balanced_display: false, project_file_cache: true });
     await page.route("**/api/client/language", async (route) => {
       const request = route.request();
       if (request.method() === "POST") {

@@ -4,10 +4,13 @@
    page has no --accent or --ease-out: the fallbacks stand in. */
 
 /* A checkbox with role="switch": the settings page's switch. */
+/* Sizes are multiples of 4 CSS px, so the knob lands on whole screen pixels at
+   100–200% display scale. A 3px inset is 4.5px at 150%: the knob rounded to
+   4 on one side and 5 on the other, differently when on and off (12-10). */
 :where(input[type="checkbox"][role="switch"]) {
   appearance: none;
-  width: 38px;
-  height: 22px;
+  width: 40px;
+  height: 24px;
   margin: 0;
   border: 0;
   border-radius: 999px;
@@ -22,8 +25,8 @@
   position: absolute;
   width: 16px;
   height: 16px;
-  top: 3px;
-  left: 3px;
+  top: 4px;
+  left: 4px;
   border-radius: 50%;
   background: var(--paper);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
