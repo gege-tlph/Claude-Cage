@@ -529,7 +529,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, profile, accounts
           {applying ? <div className="claude-config-pending" role="status"><span>{tr("正在应用…")}</span></div>
             : choosing !== null && choosing !== boundNode ? <div className="claude-config-pending">
               <span role="status">{tr("未保存")}</span>
-              <button type="button" disabled={busy} onClick={() => setChoosing(null)}>{tr("撤销修改")}</button>
+              <button type="button" disabled={busy} onClick={() => setChoosing(null)}>{tr("放弃修改")}</button>
             </div>
             : profile.route_pending && choosing === null && <div className="claude-config-pending">
               <span role="status">{tr("线路未应用")}</span>

@@ -873,7 +873,6 @@
   "搜索设置": "Search settings",
   "撤销": "Revoke",
   "撤销 {0} 的授权": "Revoke authorization for {0}",
-  "撤销修改": "Undo changes",
   "撤销全部项目的授权？": "Revoke authorization for all projects?",
   "撤销原安装选择，改用 Debian 13": "Revoke the original install choice and use Debian 13",
   "撤销添加": "Undo add",

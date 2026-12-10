@@ -91,7 +91,7 @@ try {
  // Remove, undo, single node.
  await hops.nth(1).getByRole('button',{name:'移除前置',exact:true}).click();
  assert.equal(await hops.count(),2);
- await bar.getByRole('button',{name:'撤销修改',exact:true}).click();
+ await bar.getByRole('button',{name:'放弃修改',exact:true}).click();
  assert.equal(await hops.count(),3);
  await page.getByRole('button',{name:'单节点',exact:true}).click();
  // 单节点 keeps one 出口 slot (user 12-08); the chain's rows are gone.

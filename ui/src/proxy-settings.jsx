@@ -921,7 +921,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                       disabled={busy}
                       onClick={() => editRoute({ route: savedRoute, active: -1 })}
                     >
-                      {tr("撤销修改")}
+                      {tr("放弃修改")}
                     </button>
                   )}
                   <ActionButton

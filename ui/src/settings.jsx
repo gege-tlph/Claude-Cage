@@ -184,7 +184,7 @@ export function SettingsPanel({
       return;
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
-    // leaves after 撤销修改 or the apply (user, 2026-11-28: no dialog).
+    // leaves after 放弃修改 or the apply (user, 2026-11-28: no dialog).
     if (changed || proxyPending || resourcePending) {
       setAttention((n) => n + 1);
       return;

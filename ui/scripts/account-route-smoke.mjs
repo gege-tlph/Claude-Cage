@@ -157,12 +157,12 @@ try {
   assert.deepEqual(changes.filter((c) => !c.confirm_apply).at(-1), { action: "update", id: account.id, proxy_node_id: "vps2" });
 
   // The 前置 itself as the exit: chosen again before anything is saved, and
-  // shown as not saved. Three ways lead back to the saved route: 「撤销修改」,
+  // shown as not saved. Three ways lead back to the saved route: 「放弃修改」,
   // the switch, and the saved exit.
   const before = changes.length;
   const unsaved = card.getByText("未保存", { exact: true });
   for (const back of [
-    () => card.getByRole("button", { name: "撤销修改", exact: true }).click(),
+    () => card.getByRole("button", { name: "放弃修改", exact: true }).click(),
     () => toggle.click(),
     () => chooseInline(exit, "vps2"),
   ]) {
