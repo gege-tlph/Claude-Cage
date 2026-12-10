@@ -165,12 +165,16 @@ try {
   ]);
   assert.deepEqual(actions, ["browser"]);
 
-  // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code, 关闭.
+  // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code, 关闭, and
+  // the icon that folds the toolbar (#1533), read by its accessible name.
   const header = pane.locator("header");
   assert.equal(await header.locator(".account-desktop-label").textContent(), "#02");
   assert.equal(await header.locator(".account-browser-route").textContent(), "香港 01 → VPS 日本");
-  const buttons = await header.evaluate((el) => [...el.querySelectorAll(":scope > .account-browser-actions > button, :scope > button")].map((b) => b.textContent.trim()));
-  assert.deepEqual(buttons, ["打开", "授权 Code", "关闭"]);
+  const buttons = await header.evaluate((el) => [...el.querySelectorAll(":scope > .account-browser-actions > button, :scope > button")]
+    .map((b) => b.getAttribute("aria-label") || b.textContent.trim()));
+  assert.deepEqual(buttons.slice(0, 3), ["打开", "授权 Code", "关闭"]);
+  assert.equal(buttons.length, 4, `unexpected header buttons: ${buttons}`);
+  assert.match(buttons[3], /^收起 .+ 的工具栏$/);
   await shot("pane");
 
   // 打开 ▾ floats under its button and does not make the page longer.
