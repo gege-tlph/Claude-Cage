@@ -129,6 +129,13 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 		}
 	}, func(line string) bool {
 		if m.state.ID == execution.id {
+			if previous := m.state.SetupProgress; previous != nil && previous.Phase == desktopInstallPhase {
+				if p := parseDesktopInstallProgress(line, previous); p != nil {
+					m.state.SetupProgress = p
+					execution.progressUpdated = time.Now()
+				}
+				return desktopInstallStatusLine(line)
+			}
 			if m.state.SetupProgress != nil {
 				if p := parseSetupProgress(line); p != nil {
 					previous := m.state.SetupProgress

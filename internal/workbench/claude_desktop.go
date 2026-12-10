@@ -114,6 +114,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			stopMonitor := s.keepNetworkAliveDuringInstall(s.operationContext())
 			defer stopMonitor()
 			s.setMessage("正在下载并安装 Claude Desktop…")
+			s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
 			s.mu.Lock()
 			tls12Compat := s.preferences.InstallTLS12Compat
 			s.mu.Unlock()
@@ -275,6 +276,7 @@ func (s *Server) updateClaudeDesktop() error {
 		observed[id] = window
 	}
 	s.setMessage("正在下载并更新 Claude Desktop…")
+	s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
 	script := "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
