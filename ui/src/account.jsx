@@ -24,7 +24,6 @@ import {
   KeyRound,
   LoaderCircle,
   LockKeyhole,
-  LogOut,
   Monitor,
   Settings,
   ShieldAlert,
@@ -68,7 +67,6 @@ export function AccountProvider({ children }) {
   const [deviceNotice, setDeviceNotice] = useState("");
   const [recovery, setRecovery] = useState(null);
   // Counts sign-outs: the workbench kept under the lock closes with one.
-  const [signOuts, setSignOuts] = useState(0);
   const unlockedRef = useRef(false);
   useEffect(() => { unlockedRef.current = Boolean(account?.unlocked); }, [account?.unlocked]);
   const sequence = useRef(0);
@@ -98,7 +96,6 @@ export function AccountProvider({ children }) {
       if (action === "lock") holdWorkbenchRequests({ kept: true, locked: false });
       throw e;
     }
-    if (action === "logout") setSignOuts((count) => count + 1);
     const { recovery_key: recoveryKey, ...view } = value;
     if (recoveryKey) {
       // A status read started during this write must not replace its result or
@@ -107,7 +104,7 @@ export function AccountProvider({ children }) {
       setRecovery({ key: recoveryKey, binding: view.device_binding, username: view.username,
         reset: action === "recovery-reset" || action === "forgot-reset", cleared: action === "forgot-reset" });
       setAccount(view);
-    } else if (action !== "logout" && sequence.current === current) setAccount(view);
+    } else if (sequence.current === current) setAccount(view);
     return value;
   };
   useEffect(() => {
@@ -178,7 +175,7 @@ export function AccountProvider({ children }) {
     };
   }, []);
   return (
-    <AccountContext.Provider value={{ account, error, refresh, act, signOuts, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error, refresh, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );
@@ -259,7 +256,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, act, signOuts, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -283,7 +280,6 @@ export function AccountGate({ children }) {
   // locking lays a veil over it and unlocking lifts the veil. Signing out
   // closes it; the next sign-in opens a new one.
   const [kept, setKept] = useState(false);
-  useEffect(() => { setKept(false); }, [signOuts]);
   useEffect(() => { if (unlocked) setKept(true); }, [unlocked]);
   const covering = !unlocked && kept && Boolean(account?.exists);
   // The workbench's requests wait under the lock (api.js). Checked again at
@@ -884,6 +880,63 @@ function AccountRecovery({ onBack, onReset }) {
   );
 }
 
+// The account password in 设置 → 账户, or on this computer the system's
+// own sign-in in its place (user 12-11: signed in by 记住我 or Touch ID
+// with the password forgotten, 删除账户 and the rest asked for a password
+// nobody knew). Signed in, the data key is already open, so even a new
+// password loses nothing. On a computer without a sign-in of its own, the
+// account name. value: { password } | { system_proof } | { username }.
+const proofReady = (value, account) => Boolean(value.password || value.system_proof) || value.username?.trim() === account.username;
+const proofInput = (value) => value.username ? { username: value.username.trim() } : value;
+function AccountProof({ label, value, onChange }) {
+  const tr = useTranslation();
+  const { account } = useAccount();
+  const [forgot, setForgot] = useState(false);
+  const [system, setSystem] = useState("verify");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const mac = getClientContext().client_platform === "darwin";
+  useEffect(() => {
+    if (!forgot) return;
+    let live = true;
+    native("verifySystemAccount", { operation: "status" })
+      .then((result) => { if (live && result?.available === false) setSystem("name"); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [forgot]);
+  const verify = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await native("verifySystemAccount", { operation: "verify", reason: tr("验证 Cage lite 账户") });
+      if (result?.verified) onChange({ system_proof: result.proof || "verified" });
+      else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
+    } catch { setError("系统账户验证未通过"); }
+    finally { setBusy(false); }
+  };
+  const swap = (next) => { setForgot(next); setError(""); onChange({}); };
+  if (!forgot) return <div className="account-proof">
+    <PasswordField label={label} value={value.password || ""} onChange={(password) => onChange({ password })} />
+    {onThisComputer() && <button type="button" className="text-button account-proof-switch" onClick={() => swap(true)}>{tr("忘记密码？")}</button>}
+  </div>;
+  return <div className="account-proof">
+    {value.system_proof
+      ? <p className="account-proof-done"><ShieldCheck size={16} aria-hidden="true" />{mac ? tr("已验证 Mac 账户") : tr("已验证 Windows 账户")}</p>
+      : system === "name"
+        ? <div className="account-field">
+          <label htmlFor="account-proof-name">{tr("账户名")}</label>
+          <input id="account-proof-name" value={value.username || ""} autoFocus autoComplete="off" spellCheck={false}
+            placeholder={account.username} onChange={(event) => onChange({ username: event.target.value })} />
+        </div>
+        : <button type="button" className="quiet-button account-proof-verify" disabled={busy} onClick={verify}
+          title={mac ? tr("Touch ID 或登录密码") : tr("Windows Hello 或 Windows 密码")}>
+          {busy ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
+          {mac ? tr("验证 Mac 账户") : tr("验证 Windows 账户")}
+        </button>}
+    {error && <p className="account-error" role="alert">{tr(error)}</p>}
+    <button type="button" className="text-button account-proof-switch" onClick={() => swap(false)}>{tr("使用密码")}</button>
+  </div>;
+}
+
 // The recovery key in 设置 → 账户: a button, the password in a dialog (user
 // 12-11: the field opening inside the row looked bad); the new key then
 // shows on its own screen, once.
@@ -891,18 +944,18 @@ function AccountRecoveryRow({ disabled }) {
   const tr = useTranslation();
   const { account, act } = useAccount();
   const [open, setOpen] = useState(false);
-  const [password, setPassword] = useState("");
+  const [proof, setProof] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ready = Boolean(account.recovery_ready);
-  const close = () => { if (busy) return; setOpen(false); setPassword(""); setError(""); };
+  const close = () => { if (busy) return; setOpen(false); setProof({}); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
-    if (busy || !password) return;
+    if (busy || !proofReady(proof, account)) return;
     setBusy(true); setError("");
     try {
-      await act("recovery-generate", { password });
-      setOpen(false); setPassword("");
+      await act("recovery-generate", proofInput(proof));
+      setOpen(false); setProof({});
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -920,12 +973,12 @@ function AccountRecoveryRow({ disabled }) {
       {open && <Modal title={ready ? tr("重新生成恢复密钥") : tr("生成恢复密钥")} onClose={close}>
         <form className="account-password-dialog" onSubmit={submit}>
           <fieldset disabled={busy}>
-            <PasswordField label={tr("账户密码")} value={password} onChange={setPassword} />
+            <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} />
             {ready && <p className="account-dialog-note">{tr("旧恢复密钥将失效")}</p>}
             {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
-              <button className="primary" disabled={!password}>
+              <button className="primary" disabled={!proofReady(proof, account)}>
                 {busy ? tr("正在生成…") : ready ? tr("重新生成") : tr("生成")}
               </button>
             </div>
@@ -937,24 +990,25 @@ function AccountRecoveryRow({ disabled }) {
 }
 
 // 删除账户 (user 12-11), on this computer only: the account alone or with
-// everything (a first run again). The password confirms it; an account
-// without one (受信任的本机) types its name.
+// everything (a first run again). The password or the system's sign-in
+// confirms it (AccountProof); an account without one (受信任的本机) types
+// its name.
 function AccountDeleteSettings({ disabled }) {
   const tr = useTranslation();
   const { account, act } = useAccount();
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState("account");
-  const [value, setValue] = useState("");
+  const [proof, setProof] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const byName = Boolean(account.trusted_local);
-  const ready = byName ? value.trim() === account.username : Boolean(value);
-  const close = () => { if (busy) return; setOpen(false); setScope("account"); setValue(""); setError(""); };
+  const ready = byName ? proof.username?.trim() === account.username : proofReady(proof, account);
+  const close = () => { if (busy) return; setOpen(false); setScope("account"); setProof({}); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
     if (busy || !ready) return;
     setBusy(true); setError("");
-    try { await act("delete", { scope, ...(byName ? { username: value.trim() } : { password: value }) }); }
+    try { await act("delete", { scope, ...proofInput(proof) }); }
     catch (e) { setError(e.message); setBusy(false); }
   };
   return (
@@ -984,10 +1038,10 @@ function AccountDeleteSettings({ disabled }) {
             {byName
               ? <div className="account-field">
                 <label htmlFor="account-delete-name">{tr("账户名")}</label>
-                <input id="account-delete-name" value={value} autoComplete="off" spellCheck={false} placeholder={account.username}
-                  onChange={(event) => setValue(event.target.value)} />
+                <input id="account-delete-name" value={proof.username || ""} autoComplete="off" spellCheck={false} placeholder={account.username}
+                  onChange={(event) => setProof({ username: event.target.value })} />
               </div>
-              : <PasswordField label={tr("账户密码")} value={value} onChange={setValue} />}
+              : <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} />}
             {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
@@ -1005,7 +1059,10 @@ function AccountDeleteSettings({ disabled }) {
 // environment: { mode, label } of the environment's network, shown as a dot
 // on the avatar (user 12-08, option B: the sidebar's own status row is gone;
 // the status bar's network item opens the checklist).
-export function AccountMenu({ onSettings, onConfirm, onStatus, busy, environment }) {
+// No 退出账户 (user 12-11): one account per install, so it only locked and
+// stopped the environment; 锁定 and stopping the environment are each
+// elsewhere already.
+export function AccountMenu({ onSettings, onStatus, environment }) {
   const tr = useTranslation();
   const { account, act, deviceNotice, setDeviceNotice } = useAccount();
   useEffect(() => {
@@ -1036,15 +1093,6 @@ export function AccountMenu({ onSettings, onConfirm, onStatus, busy, environment
   }, [open]);
   const perform = async (action) => {
     setOpen(false);
-    if (
-      action === "logout" &&
-      !(await onConfirm({
-        title: isRemoteClient() ? "退出云端账户？" : "退出本地账户？",
-        body: "这会停止环境与后台任务，并锁定登录凭据。请先保存文件。",
-        confirm: "停止环境并退出账户",
-      }))
-    )
-      return;
     try {
       await act(action);
     } catch (e) {
@@ -1101,14 +1149,6 @@ export function AccountMenu({ onSettings, onConfirm, onStatus, busy, environment
           <button role="menuitem" onClick={() => perform("lock")}>
             <LockKeyhole size={16} />
             {tr("锁定 Cage lite")}
-          </button>
-          <button
-            role="menuitem"
-            disabled={busy}
-            onClick={() => perform("logout")}
-          >
-            <LogOut size={16} />
-            {tr("退出账户")}
           </button></>}
         </div>
       )}
@@ -1121,7 +1161,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
   const { account, act, refresh } = useAccount();
   const [name, setName] = useState(account.username),
     [avatar, setAvatar] = useState(account.avatar || "");
-  const [oldPassword, setOldPassword] = useState(""),
+  const [proof, setProof] = useState({}),
     [password, setPassword] = useState(""),
     [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false),
@@ -1131,17 +1171,17 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const closePassword = async () => {
     if (busy) return;
-    if ((oldPassword || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
+    if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
     setPasswordOpen(false);
-    setOldPassword(""); setPassword(""); setConfirmation("");
+    setProof({}); setPassword(""); setConfirmation("");
     if (feedbackTarget === "password") { setError(""); setMessage(""); }
   };
   const file = useRef();
   const changed =
     name !== account.username || avatar !== (account.avatar || "");
   useEffect(() => {
-    onDirty?.(changed || Boolean(oldPassword || password || confirmation));
-  }, [changed, oldPassword, password, confirmation]);
+    onDirty?.(changed || Boolean(proof.password || password || confirmation));
+  }, [changed, proof, password, confirmation]);
   useEffect(() => () => onDirty?.(false), []);
   const upload = async (event) => {
     setFeedbackTarget("profile");
@@ -1187,7 +1227,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
         changingPassword ? "password" : "profile",
         changingPassword
           ? {
-              old_password: oldPassword,
+              ...(proof.password ? { old_password: proof.password } : proofInput(proof)),
               password,
               confirm_password: confirmation,
             }
@@ -1195,7 +1235,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
       );
       if (changingPassword) {
         setPasswordOpen(false);
-        setOldPassword("");
+        setProof({});
         setPassword("");
         setConfirmation("");
         setMessage("密码已修改，应用登录状态保持不变");
@@ -1236,8 +1276,16 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
           </button>
           <input ref={file} type="file" accept="image/png,image/jpeg" hidden
             onChange={upload} aria-label={tr("选择头像图片")} />
-          <input className="account-profile-name" aria-label={tr("用户名")} value={name} maxLength={40}
-            autoComplete="username" onChange={(e) => setName(e.target.value)} required />
+          {/* The name is edited in place; a pencil after it says so (user
+              12-11: it read as plain text). The hidden copy sizes the box
+              to the name, so the pencil follows it. */}
+          <span className="account-profile-name-field" title={tr("编辑用户名")}
+            onClick={(event) => { if (event.target.tagName !== "INPUT") event.currentTarget.querySelector("input").focus(); }}>
+            <span className="account-profile-name-size" aria-hidden="true">{name || " "}</span>
+            <input className="account-profile-name" aria-label={tr("用户名")} value={name} maxLength={40} size={1}
+              autoComplete="username" onChange={(e) => setName(e.target.value)} required />
+            <Pencil className="account-profile-name-pencil" size={16} aria-hidden="true" />
+          </span>
           {changed && (
             <div className="account-profile-actions">
               <button className="primary" disabled={!name.trim() || busy}><Check size={16} />{tr("保存资料")}</button>
@@ -1250,13 +1298,13 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
         <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
           <fieldset disabled={busy || environmentBusy}>
-            {!account.trusted_local && <PasswordField label={tr("当前密码")} value={oldPassword} onChange={setOldPassword} />}
+            {!account.trusted_local && <AccountProof label={tr("当前密码")} value={proof} onChange={setProof} />}
             <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" />
             <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" />
             {feedbackTarget === "password" && feedback}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={closePassword}>{tr("取消")}</button>
-              <button className="primary" disabled={busy || (!account.trusted_local && !oldPassword) || !password || !confirmation}>
+              <button className="primary" disabled={busy || (!account.trusted_local && !proofReady(proof, account)) || !password || !confirmation}>
                 {busy ? tr("正在保存…") : account.trusted_local ? tr("设置密码并关闭免账号登录") : tr("保存密码")}
               </button>
             </div>

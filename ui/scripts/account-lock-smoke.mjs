@@ -106,15 +106,13 @@ try {
   await page.waitForTimeout(1500);
   assert.ok(statusReads() > reads, "reads again after unlocking");
 
+  // One account per install: the menu locks, it does not sign out (user 12-11).
   await accountMenu().click();
-  await page.getByRole("menuitem", { name: "退出账户", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-  await lock.waitFor();
-  await page.waitForFunction(() => !document.querySelector(".account-workbench"));
-  assert.equal(await page.locator(".startup-brand").count(), 1);
-  await shot("signed-out");
+  await page.getByRole("menuitem", { name: "锁定 Cage lite", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "退出账户", exact: true }).count(), 0, "the account menu still offers 退出账户");
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
-  console.log("PASS: lock over the kept workbench, nothing read while locked, same workbench after unlock, sign-out closes it");
+  console.log("PASS: lock over the kept workbench, nothing read while locked, same workbench after unlock, no 退出账户");
 } finally {
   await browser.close();
 }

@@ -139,12 +139,6 @@ try {
   await page.screenshot({path:output+'settings-small.png'});
   await page.getByRole('button',{name: '返回',exact:true}).click();
   await checkMenuLayout();
-  await accountMenu().click();
-  await page.getByRole('menuitem',{name:'退出账户',exact:true}).click();
-  await page.getByRole('dialog').getByRole('button',{name:'停止环境并退出账户',exact:true}).click();
-  await page.getByRole('region',{name:'解锁 Cage lite',exact:true}).waitFor();
-  assert.equal(state.status.vm_running,false);
-  assert.equal(state.terminals.length,0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: account creation, avatar/profile persistence, save failure, password change, lock with live terminals, unlock and stop-on-logout');
+  console.log('PASS: account creation, avatar/profile persistence, save failure, password change, lock with live terminals and unlock');
 } finally {await browser.close();}

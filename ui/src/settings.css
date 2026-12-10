@@ -884,10 +884,13 @@
 .account-avatar-edit:hover .account-avatar-overlay,
 .account-avatar-edit:focus-visible .account-avatar-overlay { opacity: 1; }
 .account-avatar-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-.settings-page .settings-content input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
-  width: min(100%, 420px);
+/* More specific than the settings input rule (seven :not()s), which had
+   left the name at the size of any field. */
+.settings-page .settings-content .account-settings .account-profile .account-profile-name-field > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+  width: 100%;
+  min-width: 3em;
   height: auto;
-  padding: 2px 10px;
+  padding: 2px 30px;
   border-color: transparent;
   border-radius: 8px;
   background: transparent;
@@ -897,7 +900,42 @@
   line-height: 1.35;
   letter-spacing: -0.02em;
 }
-.account-profile-name:not([readonly]):hover { border-color: var(--line); }
+/* The name box is as wide as the name (its hidden copy sizes it; the
+   input's own size is 1). The pencil sits right after the last character,
+   inside the box, and fades in on hover or while editing (user 12-11); the
+   same padding on both sides keeps the name centred. */
+.account-profile-name-field {
+  position: relative;
+  display: inline-grid;
+  max-width: min(100%, 440px);
+  cursor: text;
+}
+.account-profile-name-field > * { grid-area: 1 / 1; min-width: 0; }
+.account-profile-name-size {
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+  min-width: 3em;
+  padding: 2px 30px;
+  border: 1px solid transparent;
+  font-size: 1.643rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.account-profile-name-pencil {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  translate: 0 -50%;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base, 180ms) var(--ease-out, ease);
+}
+.account-profile-name-field:hover .account-profile-name-pencil,
+.account-profile-name-field:focus-within .account-profile-name-pencil { opacity: 1; }
+.settings-page .settings-content .account-settings .account-profile .account-profile-name-field:hover > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([readonly]) { border-color: var(--line); }
 .account-profile .field-help { max-width: 440px; text-align: center; }
 .account-profile-actions, .account-password-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .account-password-actions { justify-content: flex-end; margin-top: 8px; }
@@ -938,10 +976,11 @@
 @media (max-width: 520px) {
   .settings-page .account-settings > .token-usage { padding: 12px; }
   .account-avatar-edit .account-avatar.large { width: 80px; height: 80px; font-size: 32px; }
-  .settings-page .settings-content input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) { font-size: 1.5rem; }
+  .settings-page .settings-content .account-settings .account-profile .account-profile-name-field > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) { font-size: 1.5rem; }
+  .account-profile-name-size { font-size: 1.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .account-avatar-overlay { transition: none; }
+  .account-avatar-overlay, .account-profile-name-pencil { transition: none; }
 }
 
 /* ── Password vault ──────────────────────────────────────── */

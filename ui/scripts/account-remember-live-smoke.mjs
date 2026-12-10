@@ -91,15 +91,10 @@ try {
   assert.equal(await remember().isChecked(), false);
   assert.equal((await account()).unlocked, false);
   await unlock(true);
-  await menu().click();
-  await page.getByRole("menuitem", { name: "退出账户", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-  await page.getByRole("region", { name: "解锁 Cage lite", exact: true }).waitFor();
-  assert.equal(Boolean((await account()).trusted_login), false);
   const final = JSON.parse(await fs.readFile(path.join(root, "profile", "account.json"), "utf8"));
   assert.equal(final.sealed_key, record.sealed_key, "workspace password-wrapped key changed");
   assert.deepEqual(errors, []);
-  console.log("PASS: real production UI/controller, isolated OS trust, create opt-out, password opt-in, controller restart, remembered login, persistent manual lock, opt-out restart, logout revocation and unchanged workspace key");
+  console.log("PASS: real production UI/controller, isolated OS trust, create opt-out, password opt-in, controller restart, remembered login, persistent manual lock, opt-out restart and unchanged workspace key");
 } finally {
   await browser.close();
   await command("prepare-update", "--json");

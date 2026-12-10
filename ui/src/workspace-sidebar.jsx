@@ -278,7 +278,6 @@ export function WorkspaceSidebar({
   desktopOpen,
   onEditor,
   onSettings,
-  onAccountConfirm,
   onAccountStatus,
   onCollapse,
   updateAction,
@@ -705,7 +704,7 @@ export function WorkspaceSidebar({
       </div>
       <div className="sidebar-bottom">
         <div className="sidebar-footer-actions">
-          <AccountMenu onSettings={onSettings} onConfirm={onAccountConfirm} onStatus={onAccountStatus} busy={busy}
+          <AccountMenu onSettings={onSettings} onStatus={onAccountStatus}
             environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
           <button className="icon-button" aria-label={tr("设置")} title={`${tr("设置")} ${shortcut("⌘,")}`} onClick={() => onSettings("keyboard")}><Settings size={17} /></button>
           {updateAction}

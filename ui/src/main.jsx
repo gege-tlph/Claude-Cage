@@ -2452,7 +2452,6 @@ function App() {
             }}
             onEditor={openEditor}
             onSettings={openSettings}
-            onAccountConfirm={confirm}
             onAccountStatus={notify}
             onCollapse={() =>
               persist("cage-sidebar-collapsed", true, setSidebarCollapsed)

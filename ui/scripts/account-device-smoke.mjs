@@ -132,11 +132,6 @@ try {
  assert.equal(calls.filter(x=>x.operation==='unlock').length,beforeRestart,'locked response reused old availability');
  await page.getByLabel('账户密码',{exact:true}).fill('fixture-password');
  await page.getByRole('button',{name:'解锁 Cage lite',exact:true}).click();await menu().waitFor();
- await menu().click();await page.getByRole('menuitem',{name:'退出账户',exact:true}).click();
- await page.getByRole('dialog').getByRole('button',{name:'停止环境并退出账户',exact:true}).click();
- await page.getByRole('region',{name:'解锁 Cage lite',exact:true}).waitFor();await page.reload();
- await page.getByLabel('账户密码',{exact:true}).waitFor();assert.deepEqual(state.account.devices,{});
- assert.equal(await page.getByRole('button',{name:'使用 Touch ID 解锁',exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  console.log('PASS: enrollment, reopen, manual lock, cancellation, migration, repair, failed save, temporary Keychain failure, unsupported platforms and logout');
 }finally{await browser.close();}

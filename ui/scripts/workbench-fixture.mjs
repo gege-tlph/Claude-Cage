@@ -91,7 +91,7 @@ export async function createWorkbench({
   // The system account check of 忘记密码: there is one, and it passes,
   // unless a test answers it.
   await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body)
-    : body?.action === "verifySystemAccount" ? (body.operation === "status" ? { available: true } : { verified: true }) : null);
+    : body?.action === "verifySystemAccount" ? (body.operation === "status" ? { available: true } : { verified: true, proof: "fixture-system-proof" }) : null);
   await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
@@ -133,6 +133,10 @@ export async function createWorkbench({
       return route.fulfill({ json: state.initialization });
     }
     const newRecoveryKey = () => Array.from({ length: 8 }, () => Math.floor(Math.random() * 2 ** 32).toString(16).toUpperCase().padStart(8, "0")).join("-");
+    // The account password, or the system's sign-in in its place, or on a
+    // computer without one the account name (AccountProof).
+    const proven = (body) => body.password === state.accountPassword
+      || body.system_proof === "fixture-system-proof" || (body.username !== undefined && body.username === state.account.username);
     const accountView = () => ({ ...state.account, background_running: state.status.vm_running });
     if (path === "/account") return route.fulfill({ json: accountView() });
     if (path.startsWith("/account/")) {
@@ -161,16 +165,14 @@ export async function createWorkbench({
         state.account.device_binding ??= "fixture";
         return route.fulfill({ json: { ...accountView(), recovery_key: state.recoveryKey } });
       } else if (action === "recovery-generate") {
-        if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        if (!proven(body)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         state.recoveryKey = newRecoveryKey();
         state.account.recovery_ready = true;
         state.account.device_binding ??= "fixture";
         return route.fulfill({ json: { ...accountView(), recovery_key: state.recoveryKey } });
       } else if (action === "delete") {
         // The account alone, or with everything (scope "all"): a first run.
-        const trusted = state.account.trusted_local;
-        if (trusted ? body.username !== state.account.username : body.password !== state.accountPassword)
-          return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: trusted ? "账户名不一致" : "密码不正确" });
+        if (!proven(body)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: body.username !== undefined ? "账户名不一致" : "密码不正确" });
         if (body.scope === "all") { Object.assign(state.status, { ready: false, vm_running: false }); state.terminals = []; }
         state.account = { exists: false, unlocked: false, username: "", avatar: "" };
         delete state.accountPassword;
@@ -178,7 +180,7 @@ export async function createWorkbench({
         if (state.failAccountSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资料未能保存，请重试" });
         Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
       } else if (action === "password") {
-        if (body.old_password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        if (!proven({ ...body, password: body.old_password })) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "新密码无效" });
         state.accountPassword = body.password;
       } else if (action === "lock") { state.account.unlocked = false; state.account.require_authentication = true; }

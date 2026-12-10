@@ -216,19 +216,19 @@ await run("停止环境 and 启动环境 leave an open dialog alone", {
   prepare: (page, state) => { Object.assign(state.status, ready); },
 }, async ({ page, state, shows, command, requested }) => {
   await shows(runningState);
-  // Signing out waits for this answer.
-  await page.getByRole("button", { name: /^账户菜单，/ }).click();
-  await page.getByRole("menuitem", { name: /退出/ }).click();
-  const signOut = page.getByRole("dialog", { name: "退出本地账户？", exact: true });
-  await signOut.waitFor();
+  // Stopping from the status bar waits for this answer (the account menu's
+  // 退出账户 did, until it went: user 12-11).
+  await page.getByTitle("停止当前环境", { exact: true }).click();
+  const asking = page.getByRole("dialog", { name: "停止当前环境？", exact: true });
+  await asking.waitFor();
   await command("stopEnvironment");
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("dialog").count(), 1);
-  assert.ok(await signOut.isVisible(), "停止环境 replaced the open confirmation");
-  await signOut.getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-  await page.getByRole("button", { name: "解锁 Cage lite", exact: true }).waitFor();
-  assert.equal(requested("/account/logout"), 1, "the answer never reached what waited for it");
-  assert.equal(requested("/stop"), 0);
+  assert.ok(await asking.isVisible(), "停止环境 replaced the open confirmation");
+  assert.equal(requested("/stop"), 0, "停止环境 stopped under a dialog");
+  await asking.getByRole("button", { name: "停止环境", exact: true }).click();
+  for (let wait = 0; requested("/stop") === 0 && wait < 40; wait++) await page.waitForTimeout(50);
+  assert.equal(requested("/stop"), 1, "the answer never reached what waited for it");
   // 启动环境 neither.
   Object.assign(state.account, { unlocked: true, require_authentication: false });
   await shows(stoppedState);
@@ -256,12 +256,12 @@ await run("退出 asks above an open dialog, which still gets its answer", {
   prepare: (page, state) => { Object.assign(state.status, ready); },
 }, async ({ page, shows, actions, command, requested }) => {
   await shows(runningState);
-  // Signing out waits for this answer.
-  await page.getByRole("button", { name: /^账户菜单，/ }).click();
-  await page.getByRole("menuitem", { name: /退出/ }).click();
-  const signOut = page.getByRole("dialog", { name: "退出本地账户？", exact: true });
+  // Stopping from the status bar waits for this answer (the account menu's
+  // 退出账户 did, until it went: user 12-11).
+  await page.getByTitle("停止当前环境", { exact: true }).click();
+  const asking = page.getByRole("dialog", { name: "停止当前环境？", exact: true });
   const quit = page.getByRole("dialog", { name: quitName, exact: true });
-  await signOut.waitFor();
+  await asking.waitFor();
   const closes = {
     "取消": () => quit.getByRole("button", { name: "取消", exact: true }).click(),
     "Escape": () => page.keyboard.press("Escape"),
@@ -275,20 +275,19 @@ await run("退出 asks above an open dialog, which still gets its answer", {
     await command("quit");
     await page.waitForTimeout(300);
     assert.equal(await quit.count(), 1);
-    assert.equal(await signOut.count(), 1, "退出 replaced the open confirmation");
+    assert.equal(await asking.count(), 1, "退出 replaced the open confirmation");
     assert.ok(await onTop(quit.getByRole("button", { name: "停止环境并退出", exact: true })), "the open confirmation covers the question");
     await focused(page, quitName).catch(() => assert.fail("the focus is not in the question"));
     await close();
     await quit.waitFor({ state: "detached" });
     await page.waitForTimeout(300);
-    assert.equal(await signOut.count(), 1, name + " closed both");
-    await focused(page, "退出本地账户？").catch(() => assert.fail(name + ": the focus did not go back to the open confirmation"));
+    assert.equal(await asking.count(), 1, name + " closed both");
+    await focused(page, "停止当前环境？").catch(() => assert.fail(name + ": the focus did not go back to the open confirmation"));
   }
   assert.ok(!actions.includes("quitNow"));
-  await signOut.getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-  await page.getByRole("button", { name: "解锁 Cage lite", exact: true }).waitFor();
-  assert.equal(requested("/account/logout"), 1, "the answer never reached what waited for it");
-  assert.equal(requested("/stop"), 0);
+  await asking.getByRole("button", { name: "停止环境", exact: true }).click();
+  for (let wait = 0; requested("/stop") === 0 && wait < 40; wait++) await page.waitForTimeout(50);
+  assert.equal(requested("/stop"), 1, "the answer never reached what waited for it");
 });
 
 await run("a dialog that opens under the question waits for the focus", {

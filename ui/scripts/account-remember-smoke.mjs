@@ -128,16 +128,8 @@ for (const platform of ["windows", "darwin", "linux"]) {
     await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
     await (await createdTrust).finished();
     assert.equal(state.account.trusted_login, true);
-    await menu().click();
-    await page.getByRole("menuitem", { name: "退出账户", exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-    // The real backend revokes the grant after a successful environment stop.
-    state.account.trusted_login = false;
-    await page.reload();
-    await remember().waitFor();
-    assert.equal(await remember().isChecked(), false);
     assert.deepEqual(errors, []);
-    console.log(`PASS ${platform}: create, password login, remember, reopen, manual lock, opt-out, legacy migration, settings, storage failure and logout`);
+    console.log(`PASS ${platform}: create, password login, remember, reopen, manual lock, opt-out, legacy migration, settings and storage failure`);
   } catch (error) {
     await page.screenshot({ path: fileURLToPath(new URL(`${platform}-failure.png`, output)) });
     console.error(await page.locator("body").innerText());

@@ -62,7 +62,7 @@ Cage 账户用于解锁当前环境。在云端工作台修改的是服务器账
 
 此功能不依赖在线找回服务。若此前未设置恢复密钥，且密码和所有快捷解锁方式均不可用，当前无法恢复加密资料。请保留原目录和完整备份，不要删除账户文件或重建环境。
 
-“锁定 Cage”保留后台任务，“退出账户”会停止环境。账户密码不等于项目磁盘加密密码。不要为了处理更新或目录问题重新创建账户。
+“锁定 Cage”保留后台任务，“停止环境”会结束它们。账户密码不等于项目磁盘加密密码。不要为了处理更新或目录问题重新创建账户。
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/password-add.jpg" target="_blank" rel="noopener" aria-label="查看原图：手动添加网站密码的表单"><img src="../../www/public/docs/screenshots/password-add.jpg" alt="手动添加网站密码的表单" width="2560" height="1764" loading="lazy" decoding="async" /></a>
