@@ -52,6 +52,7 @@ if (args is ["update-window-demo", var demoScenario, var demoTarget])
 #endif
 
 await AppUpdaterTests.Run();
+InstallerDiagnosticTests.Run();
 if (args is ["--app-updater-only"]) return;
 TrayStateTests.Run();
 
