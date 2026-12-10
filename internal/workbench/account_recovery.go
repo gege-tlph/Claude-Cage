@@ -69,14 +69,12 @@ func (a *localAccount) generateRecovery(password string) (string, error) {
 	return code, nil
 }
 
-func (a *localAccount) resetPassword(code, password string) (string, error) {
-	if err := validAccountPassword(password); err != nil {
-		return "", err
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// openRecoveryLocked opens the data key with a recovery key, a second later
+// after a wrong one, as unlocking is. Caller holds mu; the caller clears the
+// key it receives.
+func (a *localAccount) openRecoveryLocked(code string) ([]byte, error) {
 	if time.Now().Before(a.nextAttempt) {
-		return "", errors.New("请稍后再试")
+		return nil, errors.New("请稍后再试")
 	}
 	var key []byte
 	// Accept formatting whitespace, hyphens and either case, without accepting
@@ -92,7 +90,33 @@ func (a *localAccount) resetPassword(code, password string) (string, error) {
 	}
 	if len(key) != 32 {
 		a.nextAttempt = time.Now().Add(time.Second)
-		return "", errors.New("恢复密钥不正确或已失效，请核对保存的最新密钥")
+		return nil, errRecoveryKeyWrong
+	}
+	a.nextAttempt = time.Time{}
+	return key, nil
+}
+
+var errRecoveryKeyWrong = errors.New("恢复密钥不正确或已失效，请核对保存的最新密钥")
+
+// checkRecovery is recovery-check: the key on its own, before the new
+// password is asked for (user 12-11). Nothing changes.
+func (a *localAccount) checkRecovery(code string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.openRecoveryLocked(code)
+	clear(key)
+	return err
+}
+
+func (a *localAccount) resetPassword(code, password string) (string, error) {
+	if err := validAccountPassword(password); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.openRecoveryLocked(code)
+	if err != nil {
+		return "", err
 	}
 	defer clear(key)
 	record, err := a.passwordRecord(key, password)
@@ -113,7 +137,12 @@ func (a *localAccount) resetPassword(code, password string) (string, error) {
 		return "", errors.New("新密码未能保存，原密码与恢复密钥仍然有效")
 	}
 	a.record = record
-	a.nextAttempt = time.Time{}
+	a.lockLocked()
+	return next, nil
+}
+
+// lockLocked ends the unlocked session. Caller holds mu.
+func (a *localAccount) lockLocked() {
 	if a.cancel != nil {
 		a.cancel()
 		a.cancel = nil
@@ -121,5 +150,4 @@ func (a *localAccount) resetPassword(code, password string) (string, error) {
 	clear(a.key)
 	a.key = nil
 	a.trustedSession = false
-	return next, nil
 }

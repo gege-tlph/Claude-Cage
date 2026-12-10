@@ -85,6 +85,11 @@ func AgentRequest(ctx context.Context, configPath string, target AgentTarget, me
 	if u.Path == "/api/agent/native/window" || u.Path == "/api/account/device-enroll" || u.Path == "/api/account/device-unlock" || u.Path == "/api/account/device-revoke" || u.Path == "/api/session" || u.Path == "/api/launch" || u.Path == "/api/handoff" || u.Path == "/api/desktop-owner" || strings.HasPrefix(u.Path, "/api/desktop-local/") {
 		return result, &AgentError{Code: "native_transport_required", Message: "Use native.submit with the same accountDevice or desktop action. Transport credentials are not exported.", NextAction: "native.submit"}
 	}
+	// A keyless reset and deleting the account are the user's own, in this
+	// computer's Cage lite window (user 12-11).
+	if u.Path == "/api/account/forgot-reset" || u.Path == "/api/account/delete" {
+		return result, &AgentError{Code: "user_action_required", Message: "Only the user can reset the password without a recovery key or delete the account, in the Cage lite window on this computer.", NextAction: "ask_user"}
+	}
 	// Client-only operations must address the desktop explicitly. Ordinary
 	// business routes on that listener require the selected target's generation.
 	clientPath := strings.HasPrefix(u.Path, "/api/client/") || strings.HasPrefix(u.Path, "/api/agent/native") || u.Path == "/api/agent/routes"
