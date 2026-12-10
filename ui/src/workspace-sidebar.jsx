@@ -281,6 +281,7 @@ export function WorkspaceSidebar({
   onAccountStatus,
   onCollapse,
   updateAction,
+  screenTerminals = [],
 }) {
   const tr = useTranslation();
   const ssh = useSSHNavigation();
@@ -505,6 +506,15 @@ export function WorkspaceSidebar({
           const expanded = !collapsed[path];
           const showAllSessions = Boolean(allSessionsShown[path]);
           const visibleRows = previewSessionRows(rows, active, showAllSessions);
+          // The project the home page works on. Only the home page shows it:
+          // elsewhere the highlight belongs to what the main area shows.
+          const current = home && folders.includes(workspace);
+          // A collapsed project still marks the terminal on screen.
+          const holdsScreen = !expanded && tabs.some(tab => screenTerminals.includes(tab.id) && folders.includes(tab.workspace));
+          const setExpanded = open => {
+            setCollapsed((previous) => ({ ...previous, [path]: !open }));
+            if (!open) setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
+          };
           return (
             <section
               className="sidebar-project"
@@ -518,12 +528,13 @@ export function WorkspaceSidebar({
               data-project-dragging={projectDrag?.from === path || undefined}
             >
               <div
-                className={`project-heading ${folders.includes(workspace) ? "current-project" : ""}`}
+                className={`project-heading ${current ? "current-project" : ""}`}
               >
                 <button
                   className="project-disclosure"
                   title={folders.join("\n")}
                   aria-expanded={expanded}
+                  aria-current={current || undefined}
                   aria-keyshortcuts={projects.length > 1 ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                   onContextMenu={event => {
                     if (busy) return;
@@ -557,6 +568,12 @@ export function WorkspaceSidebar({
                       openProjectMenu(path, more);
                       return;
                     }
+                    if (!event.altKey && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+                      if ((event.key === "ArrowRight") === expanded) return;
+                      event.preventDefault();
+                      setExpanded(event.key === "ArrowRight");
+                      return;
+                    }
                     if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
                     event.preventDefault();
                     const after = event.key === "ArrowDown";
@@ -572,16 +589,19 @@ export function WorkspaceSidebar({
                       suppressProjectClick.current = false;
                       return;
                     }
-                    setCollapsed((previous) => ({
-                      ...previous,
-                      [path]: expanded,
-                    }));
-                    setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
-                    onProjectSelect(path);
+                    // Home: another project becomes the one home works on;
+                    // the current one opens or closes. Elsewhere a project
+                    // only opens or closes.
+                    if (home && !current) {
+                      onProjectSelect(path);
+                      return;
+                    }
+                    setExpanded(!expanded);
                   }}
                 >
                   <ProjectIcon icon={appearance.icon} expanded={expanded} />
                   <span>{project}</span>
+                  {holdsScreen && <i className="project-screen-dot" aria-hidden="true" />}
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
                 <button

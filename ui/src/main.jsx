@@ -1,6 +1,6 @@
 import { StartupStage } from "./startup-splash.jsx";
 import { TerminalSplitView } from "./terminal-split-view";
-import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
+import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut } from "./platform.mjs";
@@ -224,6 +224,7 @@ function App() {
     [toast, setToastText] = useState(""),
     [toastCount, setToastCount] = useState(0),
     [toastTone, setToastTone] = useState(""),
+    [toastAction, setToastAction] = useState(null),
     [projectRefreshing, setProjectRefreshing] = useState(false),
     [fatal, setFatal] = useState(""),
     [connectionError, setConnectionError] = useState(""),
@@ -238,9 +239,10 @@ function App() {
     [quitting, setQuitting] = useState(null);
   // Each notification counts: one said twice in a row shows and is heard again.
   // tone is "error", "success", "busy" or "info"; without one the text decides.
-  const setToast = (text, tone = "") => {
+  const setToast = (text, tone = "", action = null) => {
     setToastText(text);
     setToastTone(tone);
+    setToastAction(text ? action : null);
     if (text) setToastCount((count) => count + 1);
   };
   // The state keeps the width the user chose. A narrow window only limits
@@ -332,6 +334,11 @@ function App() {
     : layout.side === "left" ? [current, other] : [other, current];
   const visibleTerminalTree = !split && terminal && !showHome
     ? terminalGroups.find(tree => containsPane(tree, active)) : null;
+  // Terminals the main area shows; the sidebar marks a collapsed project
+  // holding one of them.
+  const screenTerminals = showHome || desktopOpen || managementPage ? []
+    : visibleTerminalTree ? treePanes(visibleTerminalTree)
+      : panes.filter(tab => tab.kind === "terminal").map(tab => tab.id);
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
   const passwordVault = usePasswordVault(liveReady, browser.active);
   const dualBrowser = split && webPanes.length === 2;
@@ -1080,7 +1087,50 @@ function App() {
       setActive(result.id);
     }
   };
-  const closeTab = async (tab, anchor) => {
+  // 关闭其他/左侧/右侧标签 (browser tab menu): browser pages only, never the
+  // pinned ones (WorkspaceTabs picks them) and never the tab the menu is on,
+  // so the browser keeps a page. Editors in the batch share ONE save
+  // confirm. Afterwards 已关闭 N 个标签 with 恢复, which opens the same pages
+  // again (their back/forward history is not kept).
+  const closeTabs = async (list, keep) => {
+    const closing = list.filter(tab => tab.kind !== "terminal" && tab.id !== keep.id);
+    if (!closing.length) return;
+    if (closing.some(tab => tab.kind === "editor") && !(await confirm({
+      title: tr("关闭 {0} 个标签？", closing.length),
+      body: "编辑器里未保存的修改将丢失，请确认你的工作已保存。",
+      confirm: "关闭标签",
+    }))) return;
+    const gone = new Set(closing.map(tab => tab.id));
+    if (split && (gone.has(active) || gone.has(other.id))) {
+      setLayout({ active: keep.id });
+      await select(keep.id);
+    } else if (gone.has(active)) await select(keep.id);
+    for (const tab of closing) await closeTab(tab, undefined, true);
+    const reopen = closing.map(tab => ({ kind: tab.kind, url: tab.url, workspace: tab.workspace, incognito: Boolean(tab.incognito) }));
+    notify(tr("已关闭 {0} 个标签", closing.length), "", { label: "恢复", run: () => void reopenTabs(reopen) });
+  };
+  const reopenTabs = async (list) => {
+    let last = "";
+    for (const item of list) {
+      let result = null, tab = null;
+      if (item.kind === "editor" && item.workspace) {
+        result = await action("/browser/editor", { workspace: item.workspace });
+        tab = { kind: "editor", workspace: item.workspace, url: item.url, title: "文件编辑器" };
+      } else if (item.kind === "browser-settings") {
+        await openBrowserSettings();
+        continue;
+      } else if (item.url) {
+        result = await action("/browser/new", { url: item.url, incognito: item.incognito });
+        tab = { kind: "web", incognito: item.incognito, url: item.url, title: "新标签页" };
+      }
+      if (!result?.id) continue;
+      last = result.id;
+      setTabs(previous => previous.some(t => t.id === result.id) ? previous : [...previous, { ...tab, id: result.id }]);
+    }
+    // Each open made its page the browser's; the bar follows the last one.
+    if (last) await select(last);
+  };
+  const closeTab = async (tab, anchor, batch = false) => {
     // An ended conversation terminal only holds its output; closing it keeps the conversation.
     if (tab.cli_session_id && !tab.closed) return archiveSession({id:tab.cli_session_id, title:tab.title}, anchor);
     if (tab.kind === "terminal") {
@@ -1102,7 +1152,7 @@ function App() {
       }
     } else {
       if (
-        tab.kind === "editor" &&
+        tab.kind === "editor" && !batch &&
         !(await confirm({
           title: "关闭文件编辑器？",
           body: "编辑器里未保存的修改将丢失，请确认你的工作已保存。",
@@ -1150,6 +1200,8 @@ function App() {
     // The browser visibility effect restores the previous view for an empty
     // browser. Do not overwrite it when a close response follows its event.
     if (tab.kind !== "terminal" && !tabs.some(item => item.id !== tab.id && item.kind !== "terminal")) return;
+    // A batch chose the page to stay on before closing (closeTabs).
+    if (batch) return;
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
@@ -2168,7 +2220,7 @@ function App() {
     location={split ? `heading-${tab.id}` : "heading"} menu={terminalMenuAt(split ? `heading-${tab.id}` : "heading")}
     back={tab.kind !== "browser-settings" && (browser.split?.history?.[tab.id]?.back ?? (tab.id === browser.active && browser.back))}
     forward={tab.kind !== "browser-settings" && (browser.split?.history?.[tab.id]?.forward ?? (tab.id === browser.active && browser.forward))}
-    action={action} onSelect={select} onClose={closeTab} onRename={renameTab} onPin={pinTab} onReorder={reorder}
+    action={action} onSelect={select} onClose={closeTab} onCloseMany={closeTabs} onRename={renameTab} onPin={pinTab} onReorder={reorder}
     onNew={newPage} onNavigate={address => navigate(tab.id, address)} onOpen={openBrowserPage}
     onNewPrivate={() => openBrowserPage(undefined, true)} onNewRegular={() => openBrowserPage(undefined, false)}
     onSettings={openBrowserSettings}
@@ -2211,7 +2263,7 @@ function App() {
           </div>
         </Modal>
       )}
-      {toast && <Notice text={toast} tone={toastTone} count={toastCount} onClose={() => setToast("")} />}
+      {toast && <Notice text={toast} tone={toastTone} count={toastCount} action={toastAction} onClose={() => setToast("")} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
         // there. As a browser dialog, the question takes Ctrl+W and no other
@@ -2424,6 +2476,7 @@ function App() {
             onSessionReorder={(path, order) => changeTabMetadata({ ...metadata,
               sessionOrder: { ...metadata.sessionOrder, [path]: order } })}
             onProjectSelect={setSelectedProject}
+            screenTerminals={screenTerminals}
             onNewTerminal={newTerminal}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}
@@ -2577,7 +2630,7 @@ function App() {
                     {browserTabLayout === "vertical" && <BrowserTabRail tabs={browserTabs} metadata={metadata}
                       active={liveBrowser?.id} ready={status.ready} busy={busy} splitDrag={splitDrag}
                       sidebarButton={sidebarButton(paneSide(webPanes[0]?.id))}
-                      onSelect={select} onClose={closeTab} onRename={renameTab} onPin={pinTab} onReorder={reorder}
+                      onSelect={select} onClose={closeTab} onCloseMany={closeTabs} onRename={renameTab} onPin={pinTab} onReorder={reorder}
                       onNew={newPage} />}
                     <div className="browser-headers">{webPanes.map(tab =>
                       <div key={paneSide(tab.id) || "single"} className="browser-header-cell" data-focused={active === tab.id}

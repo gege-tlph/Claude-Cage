@@ -372,7 +372,6 @@ export function TokenUsagePanel({ onConfirm }) {
         <div className="settings-row">
           <div className="settings-row-copy">
             <strong className="token-local-title">{tr("本地统计")}<PrivacyInfo snapshot={snapshot}/></strong>
-            <small>{collected}</small>
           </div>
           <div className="settings-row-control token-local-controls">
             <button type="button" className="quiet-button" disabled={busy || !data.available} onClick={clear}>{tr("清除统计")}</button>
