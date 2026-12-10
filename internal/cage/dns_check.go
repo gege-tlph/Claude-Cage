@@ -38,9 +38,12 @@ type DNSEndpointCheck struct {
 	Interface bool `json:"interface,omitempty"`
 	// TLS names a "connection" result whose TLS handshake started and never
 	// completed: "interrupted" when the connection was cut off (EOF or a
-	// reset), as an exit that blocks the endpoint does, or "failed" for any
-	// other handshake error. When every endpoint was interrupted and the node
-	// itself answered, the workbench offers Quad9 (upstream 9920f8b8).
+	// reset), as an exit that blocks the endpoint does; "timeout" when it
+	// stalled until the attempt ran out of time, as an exit that drops the
+	// endpoint's packets does (upstream a1d7a093, #1662); or "failed" for any
+	// other handshake error. When every endpoint was interrupted or timed out
+	// and the node itself answered, the workbench offers Quad9 (upstream
+	// 9920f8b8).
 	TLS string `json:"tls,omitempty"`
 }
 
@@ -55,6 +58,16 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, host string) []DNSEndpoi
 		cancel()
 	}
 	return checks
+}
+
+// handshakeTimedOut: the attempt's own deadline or a network timeout ended
+// the handshake. A check the user cancelled is not a timeout.
+func handshakeTimedOut(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr interface{ Timeout() bool }
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (e *Egress) checkDNSEndpoint(ctx context.Context, endpoint, host string) DNSEndpointCheck {
@@ -97,6 +110,8 @@ func (e *Egress) checkDNSEndpoint(ctx context.Context, endpoint, host string) DN
 			check.TLS = "failed"
 			if connectionInterrupted(err) {
 				check.TLS = "interrupted"
+			} else if handshakeTimedOut(err) {
+				check.TLS = "timeout"
 			}
 		}
 		check.Interface = check.TLS == "interrupted" && coreInterfaceDialRefused(started)

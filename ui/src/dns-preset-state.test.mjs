@@ -30,9 +30,16 @@ test("Quad9 is offered only when every handshake was cut off and the node answer
   assert.equal(dnsTLSFailure({ endpoints, node_failure: { lead: "检查加密 DNS 失败" } }, zh), null);
   // Windows refused the core's own connection: not the endpoints' fault.
   assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], { ...endpoints[1], interface: true }] }, zh), null);
-  // One answered, timed out, or failed the handshake otherwise.
+  // A stalled handshake counts too (upstream a1d7a093, #1662): the default
+  // is a single endpoint.
+  const stalled = (endpoint) => ({ endpoint, result: "connection", tls: "timeout", detail: "context deadline exceeded" });
+  assert.equal(dnsTLSFailure({ endpoints: [stalled("https://1.1.1.1/dns-query")] }, zh).reason, "原因是 1.1.1.1 的 TLS 握手超时");
+  assert.equal(dnsTLSFailure({ endpoints: [stalled("https://1.1.1.1/dns-query"), stalled("https://8.8.8.8/dns-query")] }, zh).reason, "原因是 1.1.1.1、8.8.8.8 的 TLS 握手都超时（2/2）");
+  assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], stalled("https://8.8.8.8/dns-query")] }, zh).reason, "原因是 1.1.1.1、8.8.8.8 的 TLS 握手都没有完成（2/2）");
+  // One answered, timed out before the handshake, or failed the handshake otherwise.
   assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], { endpoint: "https://8.8.8.8/dns-query", result: "ok", address: "1.2.3.4" }] }, zh), null);
   assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], { endpoint: "https://8.8.8.8/dns-query", result: "connection", detail: "timeout" }] }, zh), null);
+  assert.equal(dnsTLSFailure({ endpoints: [stalled("https://1.1.1.1/dns-query")], node_failure: { lead: "检查加密 DNS 失败" } }, zh), null);
   assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], { ...endpoints[1], tls: "failed" }] }, zh), null);
   // Quad9 was cut off too.
   assert.equal(dnsTLSFailure({ endpoints: [endpoints[0], cut("https://149.112.112.112/dns-query")] }, zh), null);
@@ -48,6 +55,10 @@ test("the failure reads in English through the catalog", () => {
     assert.equal(localizeBackendMessage(failure.lead, translate), "Couldn't check encrypted DNS");
     assert.equal(localizeBackendMessage(failure.reason, translate), "the TLS handshakes with 1.1.1.1, 8.8.8.8 were all cut off (2/2)");
     assert.equal(localizeBackendMessage(failure.next, translate), "Switch to Quad9 and check again");
+    const stalled = { endpoint: "https://1.1.1.1/dns-query", result: "connection", tls: "timeout" };
+    assert.equal(localizeBackendMessage(dnsTLSFailure({ endpoints: [stalled] }, translate).reason, translate), "the TLS handshake with 1.1.1.1 timed out");
+    assert.equal(localizeBackendMessage(dnsTLSFailure({ endpoints: [stalled, { ...stalled, endpoint: "https://8.8.8.8/dns-query" }] }, translate).reason, translate), "the TLS handshakes with 1.1.1.1, 8.8.8.8 all timed out (2/2)");
+    assert.equal(localizeBackendMessage(dnsTLSFailure({ endpoints: [stalled, cut("https://8.8.8.8/dns-query")] }, translate).reason, translate), "none of the TLS handshakes with 1.1.1.1, 8.8.8.8 completed (2/2)");
   } finally {
     setMessages({});
   }
@@ -60,6 +71,7 @@ test("each row names its result; a handshake failure says so", () => {
   assert.equal(dnsOutcome({ result: "connection", tls: "interrupted", interface: true }, zh), "本机网卡无法连接节点");
   assert.equal(dnsOutcome({ result: "connection", tls: "interrupted" }, zh), "TLS 握手失败");
   assert.equal(dnsOutcome({ result: "connection", tls: "failed" }, zh), "TLS 握手失败");
+  assert.equal(dnsOutcome({ result: "connection", tls: "timeout" }, zh), "TLS 握手超时");
   assert.equal(dnsOutcome({ result: "connection", detail: "dial tcp: timeout" }, zh), "连接失败");
 });
 

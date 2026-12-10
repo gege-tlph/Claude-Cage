@@ -7325,5 +7325,8 @@
   "正在检查网络": "Checking the network",
   "浏览器连接中断": "Browser connection lost",
   "正在安装 Claude Desktop": "Installing Claude Desktop",
-  "正在更新 Claude Desktop": "Updating Claude Desktop"
+  "正在更新 Claude Desktop": "Updating Claude Desktop",
+  "原因是 {0} 的 TLS 握手超时": "the TLS handshake with {0} timed out",
+  "原因是 {0} 的 TLS 握手都超时（{1}/{2}）": "the TLS handshakes with {0} all timed out ({1}/{2})",
+  "原因是 {0} 的 TLS 握手都没有完成（{1}/{2}）": "none of the TLS handshakes with {0} completed ({1}/{2})"
 }
