@@ -72,6 +72,40 @@ using (var preview = new System.Drawing.Bitmap(2, 2))
     if (SharedClipboard.RichText(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
     data.SetData(DataFormats.UnicodeText, false, "");
     if (SharedClipboard.RichText(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
+    if (!SharedClipboard.IsHostEcho(data, "")) throw new Exception("Empty echo replaced an empty formatted cell");
+}
+{
+    var cells = new DataObject();
+    cells.SetData("Biff12", false, new MemoryStream());
+    cells.SetText("A\tB\r\n1\t2");
+    if (!SharedClipboard.IsHostEcho(cells, "A\tB\n1\t2")) throw new Exception("LF echo replaced the host spreadsheet cells");
+    if (SharedClipboard.IsHostEcho(cells, "new guest text")) throw new Exception("New guest text could not replace spreadsheet cells");
+}
+{
+    // Figma: CF_HTML plus UnicodeText. An echo of that text must keep the layers.
+    var figma = new DataObject();
+    figma.SetData(DataFormats.Html, false, "Version:0.9\r\nStartHTML:0\r\n<html><body><!--StartFragment--><span data-metadata=\"figma\">Layer</span><!--EndFragment--></body></html>");
+    figma.SetText("Title\r\nBody");
+    if (SharedClipboard.RichText(figma) != null) throw new Exception("HTML changed the read-side rich-text rule");
+    if (!SharedClipboard.IsHostEcho(figma, "Title\r\nBody")) throw new Exception("Same-text echo replaced host HTML");
+    if (!SharedClipboard.IsHostEcho(figma, "Title\nBody")) throw new Exception("LF echo replaced host HTML");
+    if (SharedClipboard.IsHostEcho(figma, "Other text")) throw new Exception("New guest text could not replace host HTML");
+    var htmlOnly = new DataObject();
+    htmlOnly.SetData(DataFormats.Html, false, "<b>x</b>");
+    if (SharedClipboard.IsHostEcho(htmlOnly, "")) throw new Exception("Empty guest text could not clear HTML without text");
+    var plain = new DataObject();
+    plain.SetText("Title");
+    if (SharedClipboard.PreservedText(plain) != null) throw new Exception("Plain text was treated as native host data");
+}
+using (var picture = new System.Drawing.Bitmap(2, 2))
+{
+    // Browsers copy an image as PNG/DIB, HTML and its URL; the image keeps priority.
+    var browser = new DataObject();
+    browser.SetImage(picture);
+    browser.SetData("PNG", false, new MemoryStream([0x89, 0x50, 0x4E, 0x47]));
+    browser.SetData(DataFormats.Html, false, "<img src=\"https://example.com/image.png\">");
+    browser.SetText("https://example.com/image.png");
+    if (SharedClipboard.RichText(browser) != null) throw new Exception("Browser image with HTML and a URL lost its image priority");
 }
 foreach (var (error, cause) in new (Exception, string?)[]
 {
