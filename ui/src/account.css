@@ -545,3 +545,128 @@
   .account-lock form { margin-top: 18px; }
   .account-lock-note { margin-top: 16px; }
 }
+
+/* 忘记密码 and the recovery key, one question a step in the manner of an
+   Apple account sign-in (user 12-11): an icon tile, a title, the account as
+   a pill, one field with its arrow inside; steps slide in. */
+.account-steps { position: relative; width: min(100%, 360px); }
+.account-step { width: 100%; display: flex; flex-direction: column; align-items: center; animation: account-step-in 280ms var(--ease-out, ease-out) both; }
+.account-step.backwards { animation-name: account-step-back; }
+@keyframes account-step-in { from { opacity: 0; transform: translateX(18px); } }
+@keyframes account-step-back { from { opacity: 0; transform: translateX(-18px); } }
+@media (prefers-reduced-motion: reduce) { .account-step { animation: none; } }
+.account-step > form,
+.account-step-body { width: 100%; display: flex; flex-direction: column; align-items: center; }
+.account-step-back { position: absolute; top: 14px; left: -6px; z-index: 1; color: var(--muted); }
+.account-step-back:hover:not(:disabled) { color: var(--ink); }
+.account-step-icon {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  color: var(--accent);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, var(--paper)), color-mix(in srgb, var(--accent) 6%, var(--paper)));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.account-step-icon.danger {
+  color: var(--danger);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--danger) 15%, var(--paper)), color-mix(in srgb, var(--danger) 5%, var(--paper)));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--danger) 12%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--danger) 14%, transparent);
+}
+.account-steps h1 { margin: 20px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }
+.account-step-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 12px 0 0;
+  padding: 3px 12px 3px 3px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.account-step-who > .account-avatar { width: 22px; height: 22px; font-size: 11px; }
+.account-step-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--success);
+}
+.account-step .account-field { width: 100%; margin-top: 28px; gap: 0; }
+.account-step .password-input input { height: 48px; border-radius: 14px; font-size: 15px; }
+.account-step .password-input > .account-lock-go { width: 34px; height: 34px; min-height: 34px; border-radius: 10px; }
+.account-key-input textarea {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 12px 52px 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  letter-spacing: 0;
+  white-space: pre;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--input) 86%, transparent);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  transition: border-color var(--duration-fast, 130ms) var(--ease-out, ease), box-shadow var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+.account-key-input textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.account-key-input textarea::placeholder { color: var(--muted); font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
+.account-key-input.wrong textarea { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.account-step-miss { margin: 10px 0 0; font-size: 13px; color: var(--danger); }
+.account-step-link { margin-top: 18px; font-size: 13px; }
+.account-step-group { width: 100%; margin-top: 26px; text-align: left; }
+.account-step-group h2 { margin: 0 0 7px 14px; font-size: 12px; font-weight: 600; color: var(--danger); }
+.account-step-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-step-group li { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 0 14px; font-size: 14px; color: var(--ink); }
+.account-step-group li + li { box-shadow: inset 0 1px 0 var(--line); }
+.account-step-group li > svg { flex: none; color: color-mix(in srgb, var(--danger) 72%, var(--muted)); }
+.account-step-kept { width: 100%; margin: 12px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.account-step-kept > span { margin-right: 8px; font-weight: 600; color: var(--success); }
+.account-step-submit { width: 100%; min-height: 48px; margin-top: 24px; border-radius: 14px; font-size: 15px; }
+.account-step-warn { margin: 14px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
+.account-step .account-error { margin: 14px 0 0; text-align: center; }
+.account-step-cleared { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
+.account-key-card {
+  width: 100%;
+  margin-top: 26px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-key-card > code {
+  display: block;
+  padding: 18px 16px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.7;
+  letter-spacing: 0.2px;
+  white-space: pre;
+  text-align: center;
+  color: var(--strong);
+  user-select: all;
+}
+.account-key-actions { display: grid; grid-template-columns: 1fr 1fr; box-shadow: inset 0 1px 0 var(--line); }
+.account-key-actions > button { min-height: 42px; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: 13px; }
+.account-key-actions > button + button { box-shadow: inset 1px 0 0 var(--line); }
+.account-key-actions > button:hover:not(:disabled) { background: var(--hover); }
+.account-step-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.account-step-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font-size: 13px; color: var(--ink); cursor: var(--control-cursor); }

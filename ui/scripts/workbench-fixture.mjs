@@ -58,6 +58,7 @@ export async function createWorkbench({
     initialization: structuredClone(initialization),
     account: { exists: true, unlocked: true, username: "林间工作室", avatar: "" },
     accountPassword: "fixture-password",
+    recoveryKey: "8F3A2C1D-4B7E9F60-A1D2C3B4-E5F60718-293A4B5C-6D7E8F90-0A1B2C3D-4E5F6071",
     failAccountSave: false,
     settings: {
       workspace: "/Users/shihao/.claude-cage-workspace",
@@ -87,7 +88,9 @@ export async function createWorkbench({
     sequence: 0,
   };
   await context.exposeFunction("chooseTestFolder", () => state.chosenFolder);
-  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
+  // The system account check of 忘记密码 passes unless a test answers it.
+  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body)
+    : body?.action === "verifySystemAccount" ? { verified: true } : null);
   await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
@@ -132,7 +135,7 @@ export async function createWorkbench({
     if (path === "/account") return route.fulfill({ json: accountView() });
     if (path.startsWith("/account/")) {
       const action = path.split("/").at(-1);
-      if (!["create", "unlock"].includes(action) && !state.account.unlocked) return route.fulfill({ status: 423, body: "请先解锁 Cage lite" });
+      if (!["create", "unlock", "recovery-check", "recovery-reset", "forgot-reset"].includes(action) && !state.account.unlocked) return route.fulfill({ status: 423, body: "请先解锁 Cage lite" });
       if (action === "create") {
         if (state.account.exists || !body.username?.trim() || body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "账户信息无效" });
         Object.assign(state.account, { exists: true, unlocked: true, username: body.username.trim(), avatar: body.avatar || "" });
@@ -141,6 +144,20 @@ export async function createWorkbench({
         if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         state.account.unlocked = true;
         state.account.require_authentication = false;
+      } else if (action === "recovery-check") {
+        // The mock's recovery key; any spacing, hyphens or case.
+        if (body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
+      } else if (action === "recovery-reset" || action === "forgot-reset") {
+        if (action === "recovery-reset" && body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
+        if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "新密码至少 8 位，且两次一致" });
+        state.accountPassword = body.password;
+        state.account.recovery_ready = true;
+        state.account.devices = {};
+        state.recoveryKey = Array.from({ length: 8 }, () => Math.floor(Math.random() * 2 ** 32).toString(16).toUpperCase().padStart(8, "0")).join("-");
+        // The binding stays the same on later reads, as the backend's does:
+        // a different one drops the new key's screen.
+        state.account.device_binding ??= "fixture";
+        return route.fulfill({ json: { ...accountView(), recovery_key: state.recoveryKey } });
       } else if (action === "profile") {
         if (state.failAccountSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资料未能保存，请重试" });
         Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
