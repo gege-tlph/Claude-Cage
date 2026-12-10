@@ -7331,5 +7331,8 @@
   "账户未能删除，请重试": "Account not deleted. Try again",
   "重新打开 Cage lite 后再删除一次": "Reopen Cage lite and delete again",
   "系统账户验证操作无效": "Invalid system account verification action",
-  "当前应用启动器需要更新，请重新安装完整的 Cage lite 应用": "This app launcher needs an update. Reinstall the full Cage lite app"
+  "当前应用启动器需要更新，请重新安装完整的 Cage lite 应用": "This app launcher needs an update. Reinstall the full Cage lite app",
+  "终端里正在运行的 Claude Code 会话、浏览器、Claude Desktop 将结束运行，请确认你的工作已保存。": "Claude Code sessions running in terminals, the browser and Claude Desktop will be ended. Make sure your work is saved.",
+  "清除登录": "Clearing sign-ins",
+  "删除环境": "Deleting environment"
 }

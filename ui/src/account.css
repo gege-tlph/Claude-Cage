@@ -728,3 +728,6 @@
 .account-proof-switch { align-self: flex-start; font-size: 12px; }
 .account-proof .account-proof-verify { width: 100%; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; gap: 7px; }
 .account-proof-done { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; margin: 0; border-radius: 9px; font-size: 13px; color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); }
+/* What clearing sign-ins in a running environment ends (M-71-2). */
+.account-step-ends { width: 100%; margin: 8px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--warning, #b7791f); }
+.account-delete-dialog .account-step-ends { margin: -8px 0 0; }
