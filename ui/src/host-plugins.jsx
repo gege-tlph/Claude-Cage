@@ -10,7 +10,7 @@ import { useWindowVisibility } from "./window-visibility";
 import { sameState } from "./workspace-state.mjs";
 import "./host-plugins.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
+import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
@@ -122,13 +122,14 @@ export function useHostPlugins(active) {
   const windowVisible = useWindowVisibility();
   const [view, setView] = useState(null), [loadError, setLoadError] = useState(""), [actionError, setActionError] = useState(""), [busy, setBusy] = useState("");
   const [market, setMarket] = useState({ loading: false, loaded: false });
+  const [marketStats, setMarketStats] = useState(null);
   const [drafts, setDrafts] = useState({ loading: false, loaded: false, ready: false, items: [], error: "" });
   const [syncStatus, setSyncStatus] = useState(null);
   const [bridgeStatus, setBridgeStatus] = useState(null);
   // clientGrants are the remote hosts' use of this computer's plugins, which
   // this computer keeps, while a remote host is selected: { grants, error }.
   const [clientGrants, setClientGrants] = useState(null);
-  const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
+  const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), marketStatsRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
     setBusy(key);
@@ -178,9 +179,19 @@ export function useHostPlugins(active) {
     void refresh();
     setTimeout(() => { if (mounted.current) void refresh(); }, 1000);
   }, [refresh]);
+  const loadMarketStats = useCallback(async (fresh = false) => {
+    const current = ++marketStatsRevision.current;
+    try {
+      const value = await api(`/host-tools/market/stats${fresh ? "?refresh=1" : ""}`);
+      if (mounted.current && current === marketStatsRevision.current && value?.downloads && typeof value.downloads === "object") {
+        setMarketStats(previous => (sameState(previous, value.downloads) ? previous : value.downloads));
+      }
+    } catch { /* Stats are optional and must never delay or break loading the market list. */ }
+  }, []);
   const loadMarket = useCallback(async (fresh = false) => {
     const current = ++marketRevision.current;
     setMarket(previous => ({ ...previous, loading: true }));
+    void loadMarketStats(fresh);
     try {
       const value = await api(`/host-tools/market${fresh ? "?refresh=1" : ""}`);
       if (mounted.current && current === marketRevision.current) setMarket({ ...value, loading: false, loaded: true });
@@ -188,7 +199,7 @@ export function useHostPlugins(active) {
       if (mounted.current && current === marketRevision.current)
         setMarket(previous => ({ ...previous, loading: false, loaded: true, missing: e.status === 404, error: e.status === 404 ? "" : e.message }));
     }
-  }, []);
+  }, [loadMarketStats]);
   const loadDrafts = useCallback(async () => {
     const current = ++draftsRevision.current;
     setDrafts(previous => ({ ...previous, loading: true }));
@@ -296,7 +307,7 @@ export function useHostPlugins(active) {
     finally { endBusy(); }
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
-  return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
+  return { view, error, busy, change, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
     clientGrants, revokeClientGrant, refreshAfterGrant };
 }
 
@@ -305,11 +316,14 @@ export function useHostPlugins(active) {
 export function pluginEntries(model) {
   const view = model.view;
   if (!view) return { installed: [], available: [] };
+  const stats = model.marketStats;
   const offers = new Map();
   for (const item of view.catalog || []) offers.set(item.name, { ...item, source: "catalog" });
   for (const item of model.market?.entries || []) {
     const bundled = offers.get(item.name);
-    if (!bundled || item.update || !bundled.supported) offers.set(item.name, { ...item, source: "market" });
+    const downloads = entryDownloadCount(item.name, item.downloads, stats);
+    const next = downloads > 0 ? { ...item, downloads, source: "market" } : { ...item, source: "market" };
+    if (!bundled || item.update || !bundled.supported) offers.set(item.name, next);
   }
   const installed = view.plugins.map(plugin => {
     const offer = offers.get(plugin.name);
@@ -625,7 +639,14 @@ function MarketCard({ entry, view, busy, onOpen, onInstall }) {
         <PluginIcon name={entry.name} src={entry.icon} size={44} />
         <span className="plugin-card-text">
           <span className="plugin-row-title"><strong>{info.title}</strong><small>{update ? `${entry.plugin.version || "?"} → ${offer.version}` : offer.version}</small></span>
-          <span className="plugin-byline" id={`market-author-${entry.name}`}>{marketByline(offer)}</span>
+          <span className="plugin-byline-row">
+            <span className="plugin-byline" id={`market-author-${entry.name}`}>{marketByline(offer)}</span>
+            {offer.downloads > 0 && <span className="plugin-downloads"
+              title={`${tr("下载次数")} ${offer.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}
+              aria-label={`${tr("下载次数")} ${offer.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}>
+              <Download size={12} aria-hidden="true" />{formatDownloadCount(offer.downloads, activeInterfaceLanguage())}
+            </span>}
+          </span>
           <span className="plugin-card-description">{pluginText(offer)}</span>
           <PurposeTags item={offer} />
         </span>
@@ -985,6 +1006,11 @@ function Detail({ model, name, onConfirm, onPage }) {
             {entry.listing ? <span className="plugin-byline">{tr("市场署名：{0}", marketByline(entry.listing))}</span>
               : offer?.source === "market" && <span className="plugin-byline">{marketByline(offer)}</span>}
             {info.version && <span>{tr("版本") + " "}{info.version}</span>}
+            {listing?.downloads > 0 && <span className="plugin-downloads"
+              title={`${tr("下载次数")} ${listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}
+              aria-label={`${tr("下载次数")} ${listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}>
+              <Download size={13} aria-hidden="true" />{formatDownloadCount(listing.downloads, activeInterfaceLanguage())}
+            </span>}
             {!plugin && offer?.bytes > 0 && <span>{size(offer.bytes)}</span>}
             {plugin && <StateChip state={info.state} />}
             <PurposeTags item={plugin || offer} />
@@ -1070,6 +1096,7 @@ function Detail({ model, name, onConfirm, onPage }) {
             {runtimeLabel && <div><dt>{tr("运行环境")}</dt><dd>{runtimeLabel}</dd></div>}
             {platformList && <div><dt>{tr("支持系统")}</dt><dd>{platformList}</dd></div>}
             <div><dt>{tr("状态")}</dt><dd>{plugin ? tr(info.state.label) : offer.supported ? tr("未安装") : unsupportedLabel(offer)}</dd></div>
+            {listing?.downloads > 0 && <div><dt>{tr("下载次数")}</dt><dd>{listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}</dd></div>}
             {!plugin && offer?.bytes > 0 && <div><dt>{tr("大小")}</dt><dd>{size(offer.bytes)}</dd></div>}
           </dl>
           {upstream && <>

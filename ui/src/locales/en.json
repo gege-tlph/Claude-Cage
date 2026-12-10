@@ -7321,5 +7321,6 @@
   "默认 Desktop 将重新创建，并且需要重新登录，旧的应用资料将移到归档文件夹。": "The default Desktop will be created again and needs a new sign-in. The old app data moves to an archive folder.",
   "此账号的 Claude Code 授权将在它自己的浏览器里打开。": "This account's Claude Code authorization will open in its own browser.",
   "手机配对将通过 Cage 官方中继（{0}），从本机网络直接连接。": "Phone pairing will go through the Cage relay ({0}), connecting directly from this computer's network.",
-  "编辑器里未保存的修改将丢失，请确认你的工作已保存。": "Unsaved changes in the editor will be lost. Make sure your work is saved."
+  "编辑器里未保存的修改将丢失，请确认你的工作已保存。": "Unsaved changes in the editor will be lost. Make sure your work is saved.",
+  "下载次数": "Downloads"
 }
