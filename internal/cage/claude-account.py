@@ -3124,6 +3124,9 @@ def entrypoint(args):
         print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
+    except _runtime["LauncherNotExecutable"]:
+        # Upstream c85276bc (#1652); only a container environment gets here.
+        print("打开授权页失败，原因是环境的临时目录和主目录缓存都不允许执行程序。解决建议：去掉容器里 /tmp 的 noexec 挂载后重试。", file=sys.stderr)
     except (OSError, ValueError, subprocess.SubprocessError, TypeError) as error:
         # Record only the exception class and OS error name. The raw exception
         # can contain user paths, credentials, CLI arguments or callback URLs.

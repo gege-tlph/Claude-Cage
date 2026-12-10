@@ -65,6 +65,32 @@ func proxyRequirementFailure(err error) *usererror.Failure {
 	return nil
 }
 
+// subscriptionNeedsNode: a download through the selected node (via_node)
+// with no node chosen or applied. Not 「启动环境前需要代理节点」: the user is
+// importing or updating a source, often the one that brings the node
+// (upstream 9edd7f52, #1656). The fork's default already downloads over this
+// computer's network when no node is applied (subscriptionsViaNode).
+func subscriptionNeedsNode(action string, err error, source string) error {
+	reason := ""
+	switch {
+	case errors.Is(err, managedproxy.ErrNoNodeSelected):
+		reason = "原因是还没有选择代理节点"
+	case errors.Is(err, managedproxy.ErrNodeNotApplied), err.Error() == errProxyNotApplied.Error():
+		reason = "原因是所选节点尚未应用"
+	default:
+		return err
+	}
+	lead := proxyActionLeads[action]
+	if lead == "" {
+		lead = "更新订阅"
+	}
+	var tools []string
+	if source != "" {
+		tools = []string{usererror.ToolRefreshHost}
+	}
+	return usererror.Fail(lead, reason, "通过主机网络更新", err, tools...)
+}
+
 // relayFailure: an auto 前置 (#1063) the backend refuses, or a saved one it
 // can no longer use. Outside a proxy action the environment was starting.
 func relayFailure(kind string, err error) *usererror.Failure {

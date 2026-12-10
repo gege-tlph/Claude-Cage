@@ -4,6 +4,7 @@ package managedproxy
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -404,6 +405,19 @@ func unsafeField(key string, value any) bool {
 		return true
 	}
 	return unsafeOption(value)
+}
+
+// inlineWireGuardPrivateKey: exactly 32 bytes of canonical standard Base64,
+// which the bundled core decodes and never reads as a file (upstream
+// 4e70fa12). unsafeField still treats every private-key as a file reference;
+// import removes a checked top-level WireGuard key before that walk.
+func inlineWireGuardPrivateKey(value any) bool {
+	key, ok := value.(string)
+	if !ok {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(key)
+	return err == nil && len(raw) == 32 && base64.StdEncoding.EncodeToString(raw) == key
 }
 
 // Route returns the actual hops from entry to exit. Explicit UI chains override

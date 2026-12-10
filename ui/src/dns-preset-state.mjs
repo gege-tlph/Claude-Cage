@@ -41,6 +41,7 @@ export function dnsOutcome(check, tr) {
   if (check.result === "no_address") return tr("没有地址");
   if (check.result === "response") return tr("返回错误 · {0}", check.detail);
   if (check.interface) return tr("本机网卡无法连接节点");
+  if (check.tls === "timeout") return tr("TLS 握手超时");
   if (check.tls) return tr("TLS 握手失败");
   return tr("连接失败");
 }
@@ -50,22 +51,30 @@ const isQuad9 = (endpoint) => {
   return QUAD9_HOSTS.has(host) || host === "quad9.net" || host.endsWith(".quad9.net");
 };
 
-// Every endpoint's TLS handshake was cut off while the node itself answered
-// (no node failure, no refused interface): the exit blocks these providers.
+// Every endpoint's TLS handshake was cut off or stalled until it timed out
+// while the node itself answered (no node failure, no refused interface):
+// the exit blocks these providers. A timeout counts since upstream a1d7a093
+// (#1662): the default single endpoint mostly stalls rather than breaks.
 // Upstream's hint sentence becomes a failure in three parts whose tool
-// switches to Quad9. Not when Quad9 is among them: it was cut off as well.
+// switches to Quad9. Not when Quad9 is among them: it failed as well.
+const BLOCKED_HANDSHAKES = new Set(["interrupted", "timeout"]);
+
 export function dnsTLSFailure(result, tr) {
   const checks = result?.endpoints || [];
   if (!checks.length || result.node_failure) return null;
-  if (!checks.every((check) => check.result === "connection" && check.tls === "interrupted" && !check.interface)) return null;
+  if (!checks.every((check) => check.result === "connection" && BLOCKED_HANDSHAKES.has(check.tls) && !check.interface)) return null;
   if (checks.some((check) => isQuad9(check.endpoint))) return null;
   const hosts = checks.map((check) => hostOf(check.endpoint)).join(tr("、"));
+  const kinds = new Set(checks.map((check) => check.tls));
+  const n = checks.length;
+  let reason;
+  if (kinds.size > 1) reason = `原因是 ${hosts} 的 TLS 握手都没有完成（${n}/${n}）`;
+  else if (kinds.has("timeout")) reason = n === 1 ? `原因是 ${hosts} 的 TLS 握手超时` : `原因是 ${hosts} 的 TLS 握手都超时（${n}/${n}）`;
+  else reason = n === 1 ? `原因是 ${hosts} 的 TLS 握手被中断` : `原因是 ${hosts} 的 TLS 握手都被中断（${n}/${n}）`;
   return {
     level: "error",
     lead: "检查加密 DNS 失败",
-    reason: checks.length === 1
-      ? `原因是 ${hosts} 的 TLS 握手被中断`
-      : `原因是 ${hosts} 的 TLS 握手都被中断（${checks.length}/${checks.length}）`,
+    reason,
     next: "改用 Quad9 后重新检查",
     tools: ["dns-quad9"],
   };

@@ -88,7 +88,9 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		return nil, nil, errors.New("配置需要包含 1–3000 个 proxies 节点；仅含远程 provider 的配置请改为导入节点订阅链接")
 	}
 	types := map[string]bool{}
-	for _, k := range strings.Fields("http socks5 ss ssr vmess vless trojan hysteria hysteria2 tuic anytls mieru ssh") {
+	// wireguard (with amnezia-wg-option) is parsed by the bundled core
+	// (upstream #1629). Surge's [WireGuard] section stays unsupported.
+	for _, k := range strings.Fields("http socks5 ss ssr vmess vless trojan hysteria hysteria2 tuic anytls mieru ssh wireguard") {
 		types[k] = true
 	}
 	counts := map[string]int{}
@@ -150,7 +152,9 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 				issue.Reason = err.Error()
 			} else if typ == "ssh" && sshPrivateKeyPath(p) {
 				issue.Reason = "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件"
-			} else if unsafeOption(withoutSSHPrivateKey(p)) {
+			} else if err := normalizeWireGuardPrivateKey(typ, p); err != nil {
+				issue.Reason = err.Error()
+			} else if unsafeOption(withoutProtocolPrivateKey(typ, p)) {
 				issue.Reason = "节点不能引用本机文件、网络接口或额外路由"
 			} else if err := checkECHOptions(p); err != nil {
 				issue.Reason = err.Error()
@@ -440,10 +444,29 @@ func sshPrivateKeyPath(p map[string]any) bool {
 	return !ok || !strings.Contains(key, "PRIVATE KEY")
 }
 
-// withoutSSHPrivateKey exempts only an SSH node's inline top-level key from the
-// file checks; nested options and every other protocol keep the full checks.
-func withoutSSHPrivateKey(p map[string]any) map[string]any {
-	if p["type"] != "ssh" {
+// normalizeWireGuardPrivateKey requires an inline 32-byte key and collapses
+// case and underscore spellings of private-key (upstream 4e70fa12). The key
+// stays in the node's config in the store only: proxy status shows server and
+// port, and the reason here never quotes the value.
+func normalizeWireGuardPrivateKey(typ string, p map[string]any) error {
+	if typ != "wireguard" {
+		return nil
+	}
+	if err := normalizeImportKeys(p, "private-key"); err != nil {
+		return err
+	}
+	if !inlineWireGuardPrivateKey(p["private-key"]) {
+		return errors.New("WireGuard 节点的 private-key 必须直接填写 32 字节的 Base64 私钥，不能引用本机文件")
+	}
+	return nil
+}
+
+// withoutProtocolPrivateKey exempts only the one inline key a protocol may
+// carry, at the top level: an SSH PEM, or a checked WireGuard key. Nested
+// keys and every other protocol keep the full file checks; the core's TLS
+// loader reads a non-PEM private-key as a path.
+func withoutProtocolPrivateKey(typ string, p map[string]any) map[string]any {
+	if typ != "ssh" && typ != "wireguard" {
 		return p
 	}
 	if _, exists := p["private-key"]; !exists {
