@@ -423,11 +423,11 @@ button.primary:hover:not(:disabled) {
   gap: 16px !important;
   margin: 0 !important;
 }
-/* The settings switch size (controls.css). */
+/* Sizes: controls.css. */
 .appearance-switch input {
   appearance: none;
-  width: 40px;
-  height: 24px;
+  width: var(--switch-width);
+  height: var(--switch-height);
   margin: 0;
   border-radius: 12px;
   background: color-mix(in srgb, var(--muted) 32%, var(--line));
@@ -439,10 +439,10 @@ button.primary:hover:not(:disabled) {
 .appearance-switch input:after {
   content: "";
   position: absolute;
-  width: 16px;
-  height: 16px;
-  top: 4px;
-  left: 4px;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  top: var(--switch-inset);
+  left: var(--switch-inset);
   background: var(--paper);
   border-radius: 50%;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
@@ -452,7 +452,7 @@ button.primary:hover:not(:disabled) {
   background: var(--accent);
 }
 .appearance-switch input:checked:after {
-  transform: translateX(16px);
+  transform: translateX(var(--switch-travel));
 }
 .font-size-control {
   display: flex;

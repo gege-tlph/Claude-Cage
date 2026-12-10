@@ -1347,11 +1347,12 @@ button.large {
   color: var(--ink);
   margin-top: 5px;
 }
+/* Sizes: controls.css. */
 .toggle-row input {
   appearance: none;
-  width: 33px;
-  height: 19px;
-  border-radius: 20px;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--muted) 32%, var(--line));
   position: relative;
   cursor: var(--control-cursor, default);
@@ -1361,11 +1362,11 @@ button.large {
 .toggle-row input:after {
   content: "";
   position: absolute;
-  width: 13px;
-  height: 13px;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
   border-radius: 50%;
-  top: 3px;
-  left: 3px;
+  top: var(--switch-inset);
+  left: var(--switch-inset);
   background: var(--paper);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
   transition: transform 160ms var(--ease-out);
@@ -1375,7 +1376,7 @@ button.large {
 }
 .toggle-row input:checked:after {
   background: var(--accent-ink, var(--paper));
-  transform: translateX(14px);
+  transform: translateX(var(--switch-travel));
 }
 .inline-info {
   display: flex;

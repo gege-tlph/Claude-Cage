@@ -366,14 +366,15 @@
   cursor: pointer;
 }
 .claude-participation input { position: absolute; inset: 0; margin: 0; opacity: 0; width: 100%; height: 100%; cursor: inherit; }
-.claude-switch-track { width: 32px; height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 35%, var(--line)); padding: 2px; transition: background-color 160ms var(--ease-out); }
+/* Sizes: controls.css. */
+.claude-switch-track { flex: none; width: var(--switch-width); height: var(--switch-height); border-radius: 999px; background: color-mix(in srgb, var(--muted) 35%, var(--line)); padding: var(--switch-inset); transition: background-color 160ms var(--ease-out); }
 .claude-switch-track::before {
-  content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--paper);
+  content: ""; display: block; width: var(--switch-knob); height: var(--switch-knob); border-radius: 50%; background: var(--paper);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.22);
   transition: transform 160ms var(--ease-out);
 }
 .claude-participation input:checked + .claude-switch-track { background: var(--quota-seven); }
-.claude-participation input:checked + .claude-switch-track::before { transform: translateX(14px); }
+.claude-participation input:checked + .claude-switch-track::before { transform: translateX(var(--switch-travel)); }
 .claude-participation input:focus-visible + .claude-switch-track { outline: 2px solid var(--focus); outline-offset: 3px; }
 .claude-participation:has(:disabled) { opacity: 0.6; cursor: default; }
 .claude-quota-grid {
@@ -538,15 +539,15 @@
 .claude-config-route .claude-config-field > label { justify-self: start; }
 /* The select with its switch inside, at the right end. */
 .claude-config-via { display: grid; position: relative; min-width: 0; }
-.claude-config-via .inline-select-trigger { padding-inline-end: 62px; }
+.claude-config-via .inline-select-trigger { padding-inline-end: calc(var(--switch-width) + 32px); }
 .claude-config-via::after {
   content: "";
   position: absolute;
   inset-block: 9px;
-  inset-inline-end: 52px;
+  inset-inline-end: calc(var(--switch-width) + 22px);
   border-inline-start: 1px solid var(--line);
 }
-.claude-config-route .claude-config-via > input { position: absolute; inset-block-start: 8px; inset-inline-end: 12px; }
+.claude-config-route .claude-config-via > input { position: absolute; inset-block: 0; margin-block: auto; inset-inline-end: 12px; }
 /* At the right end of the 账号出口 label, so the fields keep their places. */
 .claude-config-route { position: relative; }
 .claude-config-pending { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: flex; align-items: center; gap: 8px; height: 1.25rem; color: var(--muted); font-size: 0.8571rem; }

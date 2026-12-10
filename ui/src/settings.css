@@ -301,11 +301,11 @@
   white-space: nowrap;
 }
 /* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs).
-   Every other role="switch" checkbox: controls.css. Same sizes (see there). */
+   Every other role="switch" checkbox: controls.css, which sets the sizes. */
 .settings-page .settings-switch-row input[type="checkbox"] {
   appearance: none;
-  width: 40px;
-  height: 24px;
+  width: var(--switch-width);
+  height: var(--switch-height);
   margin: 0;
   border: 0;
   border-radius: 999px;
@@ -318,10 +318,10 @@
 .settings-page .settings-switch-row input[type="checkbox"]::after {
   content: "";
   position: absolute;
-  width: 16px;
-  height: 16px;
-  top: 4px;
-  left: 4px;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  top: var(--switch-inset);
+  left: var(--switch-inset);
   border-radius: 50%;
   background: var(--paper);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
@@ -332,7 +332,7 @@
 }
 .settings-page .settings-switch-row input[type="checkbox"]:checked::after {
   background: var(--accent-ink, var(--paper));
-  transform: translateX(16px);
+  transform: translateX(var(--switch-travel));
 }
 .settings-page .settings-switch-row input[type="checkbox"]:disabled {
   opacity: 0.5;
@@ -552,24 +552,6 @@
   line-height: 1.65;
   color: var(--muted);
 }
-.settings-page .toggle-row input,
-.settings-page .appearance-row input[role="switch"] {
-  width: 40px;
-  height: 24px;
-}
-/* The settings switch size (controls.css). */
-.settings-page .toggle-row input:after,
-.settings-page .appearance-row input[role="switch"]:after {
-  width: 16px;
-  height: 16px;
-  top: 4px;
-  left: 4px;
-}
-.settings-page .toggle-row input:checked:after,
-.settings-page .appearance-row input[role="switch"]:checked:after {
-  transform: translateX(16px);
-}
-
 /* 启动时分配全部内存, under the sizes it applies to. */
 .settings-page .settings-content .toggle-row.resource-preallocate {
   margin: 20px 0 0;
