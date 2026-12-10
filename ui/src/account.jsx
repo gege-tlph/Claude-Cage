@@ -752,6 +752,9 @@ function AccountRecovery({ onBack, onReset }) {
   // computer, nothing does.
   const [system, setSystem] = useState(() => onThisComputer() ? "verify" : "elsewhere");
   const [name, setName] = useState("");
+  // What confirmed it, sent with the reset: the proof the launcher got from
+  // the system's sign-in, or the account name typed in its place.
+  const [confirmed, setConfirmed] = useState({});
   const [nameShake, setNameShake] = useState(false);
   const [nameMiss, setNameMiss] = useState(0);
   useEffect(() => {
@@ -774,14 +777,14 @@ function AccountRecovery({ onBack, onReset }) {
     setBusy(true); setError("");
     try {
       const result = await native("verifySystemAccount", { operation: "verify", reason: tr("重置 Cage lite 密码") });
-      if (result?.verified) { setWay("clear"); go("password"); }
+      if (result?.verified && result.proof) { setConfirmed({ system_proof: result.proof }); setWay("clear"); go("password"); }
       else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
     } catch { setError("系统账户验证未通过"); }
     finally { setBusy(false); }
   };
   const confirmName = (event) => {
     event.preventDefault();
-    if (name.trim() === account.username) { setWay("clear"); go("password"); return; }
+    if (name.trim() === account.username) { setConfirmed({ username: name.trim() }); setWay("clear"); go("password"); return; }
     setName(""); setNameShake(true); setNameMiss((count) => count + 1);
   };
   const submit = async (event) => {
@@ -802,11 +805,14 @@ function AccountRecovery({ onBack, onReset }) {
     setBusy(true); setError("");
     try {
       await act(way === "key" ? "recovery-reset" : "forgot-reset",
-        { ...(way === "key" ? { recovery_key: code } : {}), password, confirm_password: confirmation });
+        { ...(way === "key" ? { recovery_key: code } : confirmed), password, confirm_password: confirmation });
       onReset();
     } catch (e) {
       if (way === "key" && /恢复密钥/.test(e.message)) {
         setPassword(""); setConfirmation(""); go("key", true); setKeyShake(true); setKeyMiss((count) => count + 1);
+      } else if (way === "clear" && /系统账户验证|账户名/.test(e.message)) {
+        // The proof is good once, for two minutes: verify again.
+        setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true); setError(e.message);
       } else setError(e.message);
     } finally { setBusy(false); }
   };
@@ -917,7 +923,7 @@ function AccountProof({ label, value, onChange }) {
     setBusy(true); setError("");
     try {
       const result = await native("verifySystemAccount", { operation: "verify", reason: tr("验证 Cage lite 账户") });
-      if (result?.verified) onChange({ system_proof: result.proof || "verified" });
+      if (result?.verified && result.proof) onChange({ system_proof: result.proof });
       else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
     } catch { setError("系统账户验证未通过"); }
     finally { setBusy(false); }
