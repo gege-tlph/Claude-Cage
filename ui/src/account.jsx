@@ -42,6 +42,9 @@ const trustedLogin = (action, password) => api("/client/trusted-login", {
   action, password, connection_id: getClientContext().connection_id,
 });
 const credentialPresent = (status) => status === "available" || status === "authentication_required";
+// The backend's answer to a wrong password (account_store.go).
+const wrongPassword = (error) => error?.status === 400 &&
+  ["密码不正确", translate("密码不正确")].some((text) => String(error.message).includes(text));
 
 export function AccountProvider({ children }) {
   const [account, setAccount] = useState(null);
@@ -180,19 +183,33 @@ function PasswordField({
   // The lock names the field inside it and carries its submit button there.
   inline = false,
   action = null,
+  // Counts wrong passwords: each one shakes the field and reddens it until
+  // typing starts again, instead of a message (user 12-10).
+  wrong = 0,
 }) {
   const tr = useTranslation();
   const [visible, setVisible] = useState(false);
+  const [shaking, setShaking] = useState(false);
+  const input = useRef(null);
   const id = useId();
+  useEffect(() => {
+    if (!wrong) return;
+    setShaking(true);
+    input.current?.focus();
+    const timer = setTimeout(() => setShaking(false), 1500);
+    return () => clearTimeout(timer);
+  }, [wrong]);
   return (
     <div className="account-field">
       <label htmlFor={id} className={inline ? "sr-only" : undefined}>{label}</label>
-      <span className={`password-input${action ? " with-action" : ""}`}>
+      <span className={`password-input${action ? " with-action" : ""}${shaking ? " wrong" : ""}`}>
         <input
+          ref={input}
           id={id}
           type={visible ? "text" : "password"}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={shaking || undefined}
+          onChange={(e) => { setShaking(false); onChange(e.target.value); }}
           autoComplete={autoComplete}
           autoFocus={inline || undefined}
           placeholder={inline ? label : undefined}
@@ -233,6 +250,7 @@ export function AccountGate({ children }) {
   // "done" (Ferry finished or left). Then the official first run continues:
   // the recovery key of the account just made, then initialization.
   const [setupMode, setSetupMode] = useState(null);
+  const [wrong, setWrong] = useState(0);
   const unlocked = Boolean(account?.unlocked);
   // Once open, the workbench stays on the page under the lock (user 12-10):
   // locking lays a veil over it and unlocking lifts the veil. Signing out
@@ -365,14 +383,16 @@ export function AccountGate({ children }) {
       setPassword("");
       setConfirmation("");
     } catch (e) {
-      setError(e.message);
+      // A wrong password shakes the field, cleared for the next try.
+      if (!creating && wrongPassword(e)) { setPassword(""); setWrong((count) => count + 1); }
+      else setError(e.message);
     } finally {
       setBusy(false);
     }
   };
   if (!creating) return lockFrame(<AccountLock
     account={account} connectionError={connectionError} busy={busy} error={error}
-    password={password} setPassword={setPassword} submit={submit} refresh={refresh}
+    password={password} setPassword={setPassword} submit={submit} refresh={refresh} wrong={wrong}
     remember={localDesktop() ? rememberThisDevice : null} setRemember={setRememberLogin}
     deviceSupport={deviceSupport} enterTrusted={enterTrusted}
     unlockBiometric={async () => {
@@ -449,7 +469,7 @@ export function AccountGate({ children }) {
 // over the workbench once it has been open (user 12-10). Names and states
 // only: the account, whether its environment runs, the password.
 function AccountLock({
-  account, connectionError, busy, error, password, setPassword, submit, refresh,
+  account, connectionError, busy, error, password, setPassword, submit, refresh, wrong,
   remember, setRemember, deviceSupport, enterTrusted, unlockBiometric, onForgot,
 }) {
   const tr = useTranslation();
@@ -477,10 +497,13 @@ function AccountLock({
               value={password}
               onChange={setPassword}
               inline
+              wrong={wrong}
               action={<button className="account-lock-go" aria-label={tr("解锁 Cage lite")} title={tr("解锁 Cage lite")} disabled={busy || !password}>
                 {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
               </button>}
             />
+            {/* Said to screen readers only; the field shows it. */}
+            {wrong > 0 && <p key={wrong} className="sr-only" role="alert">{tr("密码不正确")}</p>}
             {(error || connectionError) && (
               <p className="account-error" role="alert">
                 {localizeBackendMessage(error || connectionError, tr)}

@@ -48,10 +48,18 @@ try {
   assert.equal(statusReads(), reads, "the workbench reads nothing while locked");
   await shot("veil");
 
+  // A wrong password shakes the field, cleared and reddened, instead of a
+  // message; screen readers still hear it.
   await page.getByLabel("账户密码", { exact: true }).fill("wrong-password");
   await page.getByRole("button", { name: "解锁 Cage lite", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "密码不正确" }).waitFor();
+  await page.locator(".password-input.wrong").waitFor();
+  await page.getByRole("alert").filter({ hasText: "密码不正确" }).waitFor({ state: "attached" });
+  assert.equal(await page.locator(".account-lock .account-error").count(), 0, "a wrong password shows a message");
+  assert.equal(await page.getByLabel("账户密码", { exact: true }).inputValue(), "");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "password");
   await shot("error");
+  await page.keyboard.type("x");
+  assert.equal(await page.locator(".password-input.wrong").count(), 0, "typing keeps the field red");
   await page.getByLabel("账户密码", { exact: true }).fill("fixture-password");
   await page.keyboard.press("Enter");
   await page.locator(".account-veil").waitFor({ state: "detached" });

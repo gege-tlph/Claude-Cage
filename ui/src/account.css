@@ -513,7 +513,25 @@
 }
 .account-lock-note > svg { flex: none; }
 .account-lock-note > span[title] { cursor: help; }
+/* A wrong password: the field shakes and its border reddens until typing
+   starts again (user 12-10), instead of a message. */
+.password-input.wrong { animation: account-wrong-shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.password-input.wrong input,
+.password-input.wrong input:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+@keyframes account-wrong-shake {
+  0%, 100% { transform: translateX(0); }
+  14% { transform: translateX(-10px); }
+  28% { transform: translateX(9px); }
+  42% { transform: translateX(-7px); }
+  56% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  84% { transform: translateX(1px); }
+}
 @media (prefers-reduced-motion: reduce) {
+  .password-input.wrong,
   .account-gate.account-veil,
   .account-gate.account-veil.lifting,
   .account-lock,
