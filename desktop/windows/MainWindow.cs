@@ -317,7 +317,7 @@ internal sealed class MainWindow : Form
     }
 
     private bool ConfirmStop() => MessageBox.Show(this,
-        InterfaceLanguage.Text("环境会停止，终端任务会结束。"),
+        InterfaceLanguage.Text("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。"),
         InterfaceLanguage.Text("完成更新"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
 
     // A start of this App made by the update helper finds this one running

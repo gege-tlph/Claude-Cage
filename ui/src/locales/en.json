@@ -3339,7 +3339,6 @@
   "安装 {0}": "Install {0}",
   "安装更新": "Install update",
   "停止环境并安装": "Stop environment and install",
-  "环境会停止，终端任务会结束。": "The environment stops and terminal tasks end.",
   "将切换为官方签名版，本地源码改动不保留。": "Switches to the official signed release; local source changes aren't kept.",
   "从 Cage 配置": "Set up in Cage",
   "从 Ferry 配置": "Set up from Ferry",
@@ -7315,5 +7314,7 @@
   "原文件、会话历史": "Files, conversation history",
   "重新添加后恢复": "back when added again",
   "需先关闭": "Close first",
-  "终端、运行中会话、编辑器": "Terminals, running sessions, editors"
+  "终端、运行中会话、编辑器": "Terminals, running sessions, editors",
+  "终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。": "Commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop will stop. Make sure your work is saved.",
+  "无法读取环境启动时的资源配置": "Can't read the resources the environment started with"
 }

@@ -151,7 +151,8 @@ export function AppUpdateDialog({ updates, onStatus }) {
     <button className="primary" disabled={stopping} onClick={install}>{error ? tr("重试") : tr("停止环境并安装")}</button>
   </>}>
     <div className="modal-body">
-      <p>{tr("环境会停止，终端任务会结束。")}</p>
+      {/* One sentence naming what ends (user 12-11). */}
+      <p>{tr("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。")}</p>
       {state.officialUpgrade && <p>{tr("将切换为官方签名版，本地源码改动不保留。")}</p>}
       {stopping && <p role="status"><LoaderCircle size={16} className="spin" />{" " + tr("正在停止环境…")}</p>}
       {error && (updateFailure(error, "failed")
