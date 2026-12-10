@@ -105,6 +105,7 @@
 .account-desktop-pane + .account-desktop-pane {border-inline-start:1px solid var(--line);}
 .account-desktop-pane > header {align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);}
 .split-default-pane > .claude-desktop-view {flex:1;min-height:0;height:auto;}
+.split-default-pane.desktop-toolbar-collapsed > .claude-desktop-view {min-width:0;width:auto;height:100%;}
 .account-desktop-row > .desktop-split-action {flex:none;margin-inline-end:3px;}
 .account-desktop-title {display:flex;align-items:center;gap:10px;min-width:0;}
 .account-desktop-screen {min-height:0;flex:1;overflow:hidden;}

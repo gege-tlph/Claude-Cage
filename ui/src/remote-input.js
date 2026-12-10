@@ -564,8 +564,9 @@ export function installRemoteInput(
     chord(key);
     waitForCopy();
   };
+  // paste answers whether the text was handed on (upstream #1682).
   const paste = (text) => {
-    if (disposed) return;
+    if (disposed) return false;
     flushText();
     pending++;
     say("正在粘贴…");
@@ -580,6 +581,7 @@ export function installRemoteInput(
         say("粘贴连接未就绪，请重新连接画面后重试");
       },
     );
+    return true;
   };
   const receive = (content, preparation = preparePaste?.()) => {
     if (disposed || !isActive()) { preparation?.dispose(); return; }

@@ -81,7 +81,7 @@ export const RemoteView = forwardRef(function RemoteView(
     copy: () => screenVisible && input.current?.copy(),
     receiveCopy: (value) => screenVisible && input.current?.receiveCopy(value),
     paste: () => screenVisible && input.current?.readAndPaste(),
-    pasteText: (text) => screenVisible && input.current?.paste(text),
+    pasteText: (text) => Boolean(screenVisible && input.current?.paste(text)),
     transfer: () =>
       screenVisible && onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
   }));

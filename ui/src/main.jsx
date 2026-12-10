@@ -3038,8 +3038,11 @@ function App() {
               <button
                 className="primary"
                 onClick={() => {
-                  (desktopOpen ? accountDesktopControl.current : remote.current)?.pasteText(transfer.text);
-                  setTransfer(null);
+                  // The dialog stays with the text when nothing could take it
+                  // (upstream #1682); the account Desktop panes say why themselves.
+                  const controller = desktopOpen ? accountDesktopControl.current : remote.current;
+                  if (controller?.pasteText(transfer.text)) setTransfer(null);
+                  else if (!desktopOpen || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"));
                 }}
               >
                 {tr("粘贴到 Cage lite")}

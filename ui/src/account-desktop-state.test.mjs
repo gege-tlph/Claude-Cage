@@ -21,6 +21,8 @@ import {
   soleDesktopInstance,
   visibleDesktopCount,
   workbenchAudioEnabled,
+  pasteActiveDesktopPane,
+  removeDesktopPane,
 } from "./account-desktop-state.mjs";
 import { setMessages } from "./message-catalog.mjs";
 
@@ -36,11 +38,12 @@ test("default and independent Desktop split left/right from either entry without
   assert.deepEqual(addDesktopBeside([], instanceA, null), [instanceA]);
 });
 
-test("catalog refresh keeps the mixed split, but merging accounts never shows the same guest twice", () => {
+test("catalog refresh keeps the mixed split, drops a removed default, and merging accounts never shows the same guest twice", () => {
   const mixed = [defaultDesktop, instanceA];
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop, instanceA] }), mixed);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA] }), mixed);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], redirects: { default: instanceA.id } }), [instanceA]);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], default_removed: true }), [instanceA]);
   assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop] }), [defaultDesktop]);
 });
 
@@ -265,4 +268,72 @@ test("claudeDesktopUpdateEventAction deduplicates prompts and respects active jo
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-update" }, dialogOpen: false, prompting: false }), "ignore");
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-install" }, dialogOpen: false, prompting: false }), "ignore");
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "environment-tools" }, dialogOpen: false, prompting: false }), "busy");
+});
+
+test("removeDesktopPane exits split from either pane and normalizes sole default back to []", () => {
+  assert.deepEqual(removeDesktopPane([defaultDesktop, instanceA], "default"), [instanceA]);
+  assert.deepEqual(removeDesktopPane([defaultDesktop, instanceA], instanceA.id), []);
+  assert.deepEqual(removeDesktopPane([instanceA, instanceB], instanceA.id), [instanceB]);
+  assert.deepEqual(removeDesktopPane([instanceA, instanceB], instanceB.id), [instanceA]);
+  assert.deepEqual(removeDesktopPane([instanceA], instanceA.id), []);
+});
+
+test("pasteActiveDesktopPane reports unavailable focused pane without falling back to the other split pane", () => {
+  const pasted = [];
+  const defaultControl = { pasteText: (text) => { pasted.push(["default", text]); return true; } };
+  const connectingA = { pasteText: () => false };
+  const readyB = { pasteText: (text) => { pasted.push(["b", text]); return true; } };
+  const controls = new Map([[instanceA.id, connectingA], [instanceB.id, readyB]]);
+
+  let unavailable = 0;
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: instanceA.id,
+      defaultControl,
+      controls,
+      text: "hello",
+      onUnavailable: () => { unavailable++; },
+    }),
+    false,
+  );
+  assert.equal(unavailable, 1);
+  assert.deepEqual(pasted, []);
+
+  // Missing control entry (pane still mounting) also notifies instead of falling back.
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: "missing-pane",
+      defaultControl,
+      controls,
+      text: "hello",
+      onUnavailable: () => { unavailable++; },
+    }),
+    false,
+  );
+  assert.equal(unavailable, 2);
+  assert.deepEqual(pasted, []);
+
+  // Ready focused pane receives text without triggering unavailable notice.
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: "default",
+      defaultControl,
+      controls,
+      text: "for-default",
+      onUnavailable: () => { unavailable++; },
+    }),
+    true,
+  );
+  assert.equal(
+    pasteActiveDesktopPane({
+      activePaneID: instanceB.id,
+      defaultControl,
+      controls,
+      text: "for-b",
+      onUnavailable: () => { unavailable++; },
+    }),
+    true,
+  );
+  assert.equal(unavailable, 2);
+  assert.deepEqual(pasted, [["default", "for-default"], ["b", "for-b"]]);
 });
