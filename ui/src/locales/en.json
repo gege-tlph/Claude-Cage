@@ -7325,5 +7325,6 @@
   "正在检查网络": "Checking the network",
   "浏览器连接中断": "Browser connection lost",
   "正在安装 Claude Desktop": "Installing Claude Desktop",
-  "正在更新 Claude Desktop": "Updating Claude Desktop"
+  "正在更新 Claude Desktop": "Updating Claude Desktop",
+  "网络放行后未能刷新停在错误页的标签：{0}": "Couldn't reload the tabs left on error pages after the network opened: {0}"
 }
