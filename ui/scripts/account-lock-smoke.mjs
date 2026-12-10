@@ -56,10 +56,14 @@ try {
   await page.getByRole("alert").filter({ hasText: "密码不正确" }).waitFor({ state: "attached" });
   assert.equal(await page.locator(".account-lock .account-error").count(), 0, "a wrong password shows a message");
   assert.equal(await page.getByLabel("账户密码", { exact: true }).inputValue(), "");
+  assert.equal(await page.getByLabel("账户密码", { exact: true }).getAttribute("placeholder"), "密码不正确");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "password");
   await shot("error");
+  await page.waitForTimeout(2000);
+  assert.equal(await page.locator(".password-input.wrong").count(), 1, "the message left before typing");
   await page.keyboard.type("x");
   assert.equal(await page.locator(".password-input.wrong").count(), 0, "typing keeps the field red");
+  assert.equal(await page.getByLabel("账户密码", { exact: true }).getAttribute("placeholder"), "账户密码");
   await page.getByLabel("账户密码", { exact: true }).fill("fixture-password");
   await page.keyboard.press("Enter");
   await page.locator(".account-veil").waitFor({ state: "detached" });

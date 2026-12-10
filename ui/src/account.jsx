@@ -183,8 +183,8 @@ function PasswordField({
   // The lock names the field inside it and carries its submit button there.
   inline = false,
   action = null,
-  // Counts wrong passwords: each one shakes the field and reddens it until
-  // typing starts again, instead of a message (user 12-10).
+  // Counts wrong passwords: each one shakes the field, emptied, and says so
+  // where the name stood, in red until typing starts again (user 12-10).
   wrong = 0,
 }) {
   const tr = useTranslation();
@@ -196,8 +196,6 @@ function PasswordField({
     if (!wrong) return;
     setShaking(true);
     input.current?.focus();
-    const timer = setTimeout(() => setShaking(false), 1500);
-    return () => clearTimeout(timer);
   }, [wrong]);
   return (
     <div className="account-field">
@@ -212,7 +210,7 @@ function PasswordField({
           onChange={(e) => { setShaking(false); onChange(e.target.value); }}
           autoComplete={autoComplete}
           autoFocus={inline || undefined}
-          placeholder={inline ? label : undefined}
+          placeholder={inline ? shaking ? tr("密码不正确") : label : undefined}
           required
           maxLength={1024}
         />
