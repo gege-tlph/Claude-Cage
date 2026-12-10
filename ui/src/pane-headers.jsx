@@ -80,7 +80,7 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
 // The selected title is primary; tab actions and the add button use the existing
 // muted/hover tokens, 8px spacing and browser-tab typography in either layout.
 export function BrowserTabRail({ tabs, metadata, active, ready, busy, splitDrag, sidebarButton,
-  onSelect, onClose, onRename, onPin, onReorder, onNew }) {
+  onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew }) {
   const tr = useTranslation();
   return <aside className="chrome browser-tab-rail" aria-label={tr("竖排标签栏")}>
     <div className="browser-tab-rail-heading">
@@ -89,13 +89,13 @@ export function BrowserTabRail({ tabs, metadata, active, ready, busy, splitDrag,
         disabled={!ready || busy} onClick={onNew}><Plus size={17} /></button>
     </div>
     <WorkspaceTabs tabs={tabs} saved={metadata} active={active} label={tr("浏览器标签页")} vertical
-      ready={ready} busy={busy} splitDrag={splitDrag} onSelect={onSelect} onClose={onClose}
+      ready={ready} busy={busy} splitDrag={splitDrag} onSelect={onSelect} onClose={onClose} onCloseMany={onCloseMany}
       onRename={onRename} onPin={onPin} onReorder={onReorder} />
   </aside>;
 }
 
 export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready, busy, focused, compact, triggerRef, vertical,
-  sidebarButton, exitButton, splitDrag, onSelect, onClose, onRename, onPin, onReorder, onNew,
+  sidebarButton, exitButton, splitDrag, onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew,
   location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor }) {
   const tr = useTranslation();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -148,6 +148,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         ready={ready}
         onSelect={onSelect}
         onClose={onClose}
+        onCloseMany={onCloseMany}
         onRename={onRename}
         onPin={onPin}
         splitDrag={splitDrag}

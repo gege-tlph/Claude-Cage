@@ -287,3 +287,19 @@ export function shouldShowBrowserError({
     browserError && browserVisible && !managementPage && running && !connectionError,
   );
 }
+
+// The browser tab menu's batch rows: 其他, and the tabs before or after this
+// one (左侧/右侧; 上方/下方 when the tabs stand in a column). Pinned tabs are
+// never closed by them, nor the tab the menu is on; a row with nothing to
+// close stays, greyed. [key, label, tabs to close].
+export function batchCloseRows(tabs, tab, saved, vertical = false) {
+  const at = tabs.findIndex(item => item.id === tab.id);
+  const open = (list) => list.filter(item => item.id !== tab.id && !saved?.[item.id]?.pinned);
+  return [
+    ["others", "关闭其他标签", open(tabs)],
+    vertical ? ["above", "关闭上方标签", at < 0 ? [] : open(tabs.slice(0, at))]
+      : ["before", "关闭左侧标签", at < 0 ? [] : open(tabs.slice(0, at))],
+    vertical ? ["below", "关闭下方标签", at < 0 ? [] : open(tabs.slice(at + 1))]
+      : ["after", "关闭右侧标签", at < 0 ? [] : open(tabs.slice(at + 1))],
+  ];
+}

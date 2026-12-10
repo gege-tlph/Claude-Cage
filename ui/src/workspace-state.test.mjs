@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  batchCloseRows,
   isClientProjectPath,
   mergeBrowserTabs,
   splitTab,
@@ -175,3 +176,21 @@ test("the drop hint keeps its side in the middle and where two edges meet", () =
   assert.equal(halfDropSide(0.5, 0.5), null);
   assert.equal(halfDropSide(0.62, 0.5, "left"), "right");
 });
+
+test("batch close rows skip pinned tabs and the tab the menu is on", () => {
+  const tabs = ["a", "b", "c", "d", "e"].map(id => ({ id }));
+  const saved = { a: { pinned: true } };
+  const ids = rows => rows.map(([key, label, list]) => [key, label, list.map(tab => tab.id)]);
+  assert.deepEqual(ids(batchCloseRows(tabs, tabs[2], saved)), [
+    ["others", "关闭其他标签", ["b", "d", "e"]],
+    ["before", "关闭左侧标签", ["b"]],
+    ["after", "关闭右侧标签", ["d", "e"]],
+  ]);
+  assert.deepEqual(ids(batchCloseRows(tabs, tabs[1], saved, true)), [
+    ["others", "关闭其他标签", ["c", "d", "e"]],
+    ["above", "关闭上方标签", []],
+    ["below", "关闭下方标签", ["c", "d", "e"]],
+  ]);
+  assert.deepEqual(ids(batchCloseRows([tabs[0]], tabs[0], saved)).map(([, , list]) => list), [[], [], []]);
+});
+

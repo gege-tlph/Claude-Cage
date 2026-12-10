@@ -2,6 +2,11 @@ import { shortcut } from "./platform.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowDownToLine,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ArrowUpToLine,
+  ListX,
   FileCode2,
   Archive,
   LoaderCircle,
@@ -16,12 +21,20 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { dropAfter, tabName } from "./workspace-state.mjs";
+import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
+
+const batchIcons = {
+  others: ListX,
+  before: ArrowLeftToLine,
+  after: ArrowRightToLine,
+  above: ArrowUpToLine,
+  below: ArrowDownToLine,
+};
 
 export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
   const [failed, setFailed] = useState("");
@@ -57,6 +70,7 @@ export function WorkspaceTabs({
   ready,
   onSelect,
   onClose,
+  onCloseMany,
   onRename,
   onPin,
   onReorder,
@@ -232,10 +246,12 @@ export function WorkspaceTabs({
     }
     trigger.current = event.currentTarget;
     const rect = event.currentTarget.getBoundingClientRect();
+    // Room for the three batch rows and their divider below the first three.
+    const height = onCloseMany ? 272 : 152;
     setMenu({
       tab,
       left: Math.max(8, Math.min(rect.left, window.innerWidth - 224)),
-      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 152)),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height)),
     });
   };
   useEffect(() => {
@@ -294,6 +310,17 @@ export function WorkspaceTabs({
                 <X size={15} />
                 {tr("关闭标签")}<kbd>{shortcut("⌘W")}</kbd>
               </button>
+              {onCloseMany && <>
+                <div className="popup-menu-separator" role="separator" />
+                {batchCloseRows(tabs, menu.tab, saved, vertical).map(([key, text, list]) => {
+                  const Icon = batchIcons[key];
+                  return <button key={key} role="menuitem" disabled={!list.length || busy}
+                    onClick={() => { setMenu(null); onCloseMany(list, menu.tab); }}>
+                    <Icon size={14} />
+                    {tr(text)}
+                  </button>;
+                })}
+              </>}
     </div>
   );
   const tabList = (
