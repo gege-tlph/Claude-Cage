@@ -28,6 +28,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   SquareTerminal,
   UserRound,
 } from "lucide-react";
@@ -695,18 +696,23 @@ function FerryWelcome() {
 // the rest stays, once the system's own account is verified, so a passer-by
 // at the screen cannot (who passes that reads the disk already). Then the
 // new recovery key, as after any reset.
+// Every sign-in goes, not only what the password encrypts (user 12-11): the
+// one who resets is the system's user, not necessarily whoever signed in to
+// Claude, the sites and the phone. The network (proxies, Ferry) stays, to
+// sign in again with.
 const FORGOT_CLEARED = [
-  [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Monitor, "Claude Desktop 登录"], [Fingerprint, "快捷解锁"],
+  [SquareTerminal, "Claude Code 登录"], [Monitor, "Claude Desktop 登录"], [Globe2, "浏览器网站登录"],
+  [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Smartphone, "手机配对"], [Fingerprint, "快捷解锁"],
 ];
-const FORGOT_KEPT = ["环境", "项目", "Claude Code", "浏览器", "设置"];
+const FORGOT_KEPT = ["环境", "项目", "会话记录", "浏览器书签与历史", "设置与代理"];
 const FORGOT_BACK = { key: null, clear: "key", password: null };
 // 删除账户 (user 12-11): the account alone, back to creating one, or the
 // account and everything Cage lite keeps, back to a first run. The user's own
 // project folders and the downloaded setup files stay either way.
 const DELETE_ACCOUNT = [[UserRound, "账户资料"], ...FORGOT_CLEARED];
 const DELETE_ALL = [
-  [LockKeyhole, "账户与加密资料"], [HardDrive, "环境"], [SquareTerminal, "Claude Code 登录与会话"],
-  [Globe2, "浏览器数据"], [Folder, "项目列表"], [Settings, "设置与代理"],
+  [LockKeyhole, "账户与全部登录"], [HardDrive, "环境"], [SquareTerminal, "Claude Code 会话记录"],
+  [Monitor, "Claude Desktop 数据"], [Globe2, "浏览器数据"], [Folder, "项目列表"], [Settings, "设置与代理"],
 ];
 const DELETE_KEPT = { account: FORGOT_KEPT, all: ["项目文件夹", "已下载的安装文件"] };
 // The keyless reset and deleting the account only in the Cage lite app on

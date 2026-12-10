@@ -654,7 +654,7 @@
   background: color-mix(in srgb, var(--paper) 80%, transparent);
   box-shadow: inset 0 0 0 1px var(--line), var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
 }
-.account-step-group li { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 0 14px; font-size: 14px; color: var(--ink); }
+.account-step-group li { display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 14px; font-size: 14px; color: var(--ink); }
 .account-step-group li + li { box-shadow: inset 0 1px 0 var(--line); }
 .account-step-group li > svg { flex: none; color: color-mix(in srgb, var(--danger) 72%, var(--muted)); }
 .account-step-kept { width: 100%; margin: 12px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--muted); }
@@ -717,7 +717,7 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
 }
 .account-delete-dialog .account-step-group { margin-top: 0; }
-.account-delete-dialog .account-step-group li { min-height: 38px; }
+.account-delete-dialog .account-step-group li { min-height: 36px; }
 .account-delete-dialog .account-step-kept { margin: -8px 0 0; }
 /* 忘记密码 without a key: away from this computer; or typing the name. */
 .account-step-local { display: flex; align-items: center; gap: 7px; margin: 24px 0 0; font-size: 13px; color: var(--muted); }

@@ -7300,5 +7300,12 @@
   "使用密码": "Use password",
   "验证 Cage lite 账户": "Verify the Cage lite account",
   "已验证 Windows 账户": "Windows account verified",
-  "已验证 Mac 账户": "Mac account verified"
+  "已验证 Mac 账户": "Mac account verified",
+  "Claude Code 登录": "Claude Code sign-ins",
+  "浏览器网站登录": "Website sign-ins in the browser",
+  "会话记录": "Conversation history",
+  "浏览器书签与历史": "Browser bookmarks and history",
+  "账户与全部登录": "Account and all sign-ins",
+  "Claude Code 会话记录": "Claude Code conversation history",
+  "Claude Desktop 数据": "Claude Desktop data"
 }
