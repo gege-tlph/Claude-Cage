@@ -7309,5 +7309,11 @@
   "Claude Code 会话记录": "Claude Code conversation history",
   "Claude Desktop 数据": "Claude Desktop data",
   "Tailscale 登录": "Tailscale sign-in",
-  "SSH 主机凭据": "SSH host credentials"
+  "SSH 主机凭据": "SSH host credentials",
+  "详情": "Details",
+  "将解除共享": "No longer shared",
+  "原文件、会话历史": "Files, conversation history",
+  "重新添加后恢复": "back when added again",
+  "需先关闭": "Close first",
+  "终端、运行中会话、编辑器": "Terminals, running sessions, editors"
 }

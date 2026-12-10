@@ -1205,6 +1205,17 @@
 .resource-tile small { font-size: .7857rem; color: var(--muted); }
 .resource-tile-bar { display: block; height: 5px; border-radius: 3px; background: var(--chrome-dark, var(--line)); overflow: hidden; }
 .resource-tile-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+/* No reading: a dash and an empty bar; waiting for one, the bar breathes. */
+.resource-tile strong.resource-tile-none { color: var(--muted); }
+.resource-tile-bar.waiting { animation: resource-bar-wait 1.6s ease-in-out infinite; }
+@keyframes resource-bar-wait { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .resource-tile-bar.waiting { animation: none; } }
+/* 当前运行 comes first now (user 12-11): no rule above it; 计算资源 below
+   takes the divider. */
+.settings-page .resource-settings > .resource-runtime { margin-top: 28px; padding-top: 0; border-top: 0; }
+.settings-page .resource-settings > .resource-runtime + .resource-heading { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+.settings-page .resource-settings .resource-runtime-heading { justify-content: flex-start; align-items: baseline; gap: 8px; }
+.resource-runtime-heading > small { font-size: var(--s-xs); color: var(--muted); }
 /* The first block of a 环境 tab sits right under the tabs: no rule of its own. */
 .settings-fields > [role="tabpanel"] > :first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .settings-fields > [role="tabpanel"] > :first-child > .env-block-head:first-child { margin-top: 0; }

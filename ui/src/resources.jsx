@@ -4,6 +4,7 @@ import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { resourceRestart } from "./settings-pending.mjs";
+import { keepReading, lastReading } from "./last-reading.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
 function resourceNames(draft, data, preallocate) {
@@ -32,13 +33,17 @@ const allocationFrom = (data) => ({
 // The settings page commits these through its one submit bar (onPending):
 // while the environment runs, 应用并重启 or 下次启动生效 (design 2026-12-07).
 // One measure of the running environment: its name, the value, the limit
-// this start runs with, and a bar when the value is a share.
-function ResourceTile({ name, value, limit, ratio }) {
+// this start runs with, and a bar when the value is a share. With no
+// reading (stopped, or no sample yet) the tile stays, a dash and an empty
+// bar, so nothing moves when one comes (user 12-11); waiting, the bar
+// breathes.
+function ResourceTile({ name, value, limit, ratio, bar = false, waiting = false }) {
   const share = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
   return <div className="resource-tile">
     <span className="resource-tile-name">{name}</span>
-    <strong>{value}</strong>
-    {share !== null && <span className="resource-tile-bar" role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><span style={{ width: `${share * 100}%` }} /></span>}
+    {value == null ? <strong className="resource-tile-none" aria-label={waiting ? undefined : name}>—</strong> : <strong>{value}</strong>}
+    {share !== null ? <span className="resource-tile-bar" role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><span style={{ width: `${share * 100}%` }} /></span>
+      : bar && <span className={`resource-tile-bar${waiting ? " waiting" : ""}`} aria-hidden="true" />}
     {limit && <small>{limit}</small>}
   </div>;
 }
@@ -115,7 +120,12 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   };
   const observation = data?.observation;
   const guest = observation?.guest;
-  const fresh = observation && Date.now() - Date.parse(observation.observed_at) < 10000;
+  const fresh = Boolean(data?.running && observation && Date.now() - Date.parse(observation.observed_at) < 10000);
+  // The environment's disk keeps its contents while stopped: its last
+  // reading still holds then (user 12-11).
+  const freshDisk = fresh && guest?.disk_total_bytes ? { used: guest.disk_used_bytes, total: guest.disk_total_bytes } : null;
+  useEffect(() => { if (freshDisk) keepReading("environment-disk", freshDisk); }, [freshDisk?.used, freshDisk?.total]);
+  const disk = freshDisk || (!data?.running && lastReading("environment-disk")) || null;
   const resourceError = error || readError || data?.resource_error;
   const resourcesVerified = data?.resources_verified === true && !resourceError;
   const busy = starting || status.job?.running;
@@ -166,6 +176,29 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
+    {/* 当前运行 first and always (user 12-11): the same four tiles stopped
+        or running, the limits it starts with. */}
+    {/* Stopped, the limits are what it starts with next: the saved ones. */}
+    {data && <div className="resource-runtime">
+      <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5>{!data.running && <small>{tr("环境未运行")}</small>}</div>
+      {/* Four tiles instead of eight rows (user 12-08): what is used, of what,
+          and the limit this start runs with. CPU first, as in the form (user 12-10). */}
+      <div className="resource-tiles">
+        <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.running ? data.configured_cpus : data.cpus))}
+          value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : null}
+          ratio={fresh && Number.isFinite(observation.cpu_percent) ? observation.cpu_percent / 100 : null} bar waiting={data.running && !fresh} />
+        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.running ? data.configured_memory_bytes : data.memory_gib * 1073741824))}
+          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : null}
+          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} bar waiting={data.running && !fresh} />
+        {(data.configured_disk_bytes > 0 || data.disk_gib > 0) && <ResourceTile name={tr("环境硬盘")} limit={tr("上限 {0}", gib(data.running || !data.disk_gib ? data.configured_disk_bytes : data.disk_gib * 1073741824))}
+          value={disk ? `${gib(disk.used)} / ${gib(disk.total)}` : null}
+          ratio={disk ? disk.used / disk.total : null} bar waiting={data.running && !fresh} />}
+        <ResourceTile name={tr("本机占用")} value={data.host_disk_allocated_bytes > 0 ? gib(data.host_disk_allocated_bytes) : null} />
+      </div>
+      {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
+      {fresh && observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
+      {fresh && !observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
+    </div>}
     {/* 恢复默认 sits on the heading: one row less (user, 2026-12-07). */}
     <div className="resource-heading">
       <h4>{tr("计算资源")}</h4>
@@ -200,26 +233,6 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
         </div>
       )}
     </form> : !resourceError && <p role="status" className="field-help">{tr("正在读取资源配置…")}</p>}
-    {data?.running && <div className="resource-runtime">
-      <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5></div>
-      {/* Four tiles instead of eight rows (user 12-08): what is used, of what,
-          and the limit this start runs with. CPU first, as in the form (user 12-10). */}
-      <div className="resource-tiles">
-        <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.configured_cpus))}
-          value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : tr("等待采样")}
-          ratio={fresh && Number.isFinite(observation.cpu_percent) ? observation.cpu_percent / 100 : null} />
-        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.configured_memory_bytes))}
-          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : tr("等待采样")}
-          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} />
-        {data.configured_disk_bytes > 0 && <ResourceTile name={tr("环境硬盘")} limit={tr("上限 {0}", gib(data.configured_disk_bytes))}
-          value={fresh && guest?.disk_total_bytes ? `${gib(guest.disk_used_bytes)} / ${gib(guest.disk_total_bytes)}` : tr("等待采样")}
-          ratio={fresh && guest?.disk_total_bytes ? guest.disk_used_bytes / guest.disk_total_bytes : null} />}
-        {data.host_disk_allocated_bytes > 0 && <ResourceTile name={tr("本机占用")} value={gib(data.host_disk_allocated_bytes)} />}
-      </div>
-      {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
-      {observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
-      {!observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
-    </div>}
     {(resourceError || observation?.error) && <p role="alert" className="error-message"><SafetyMessage message={resourceError || observation.error} /></p>}
   </section>;
 }
