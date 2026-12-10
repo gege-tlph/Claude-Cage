@@ -21,9 +21,11 @@ try {
     await page.getByRole("button", { name: "添加项目", exact: true }).isDisabled(),
     false,
   );
+  // The browser opens while stopped too, under the environment's veil
+  // (10a, environment-veil-smoke.mjs).
   assert.equal(
     await page.getByRole("button", { name: /^打开浏览器/ }).isDisabled(),
-    true,
+    false,
   );
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   assert.equal(await page.locator(".recent-projects").count(), 0);

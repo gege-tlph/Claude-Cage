@@ -100,6 +100,8 @@ import {
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
+import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
+import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
@@ -314,8 +316,19 @@ function App() {
   const storageRecovery = status?.storage_recovery?.required;
   const current = tabs.find((t) => t.id === active),
     terminal = !desktopOpen && current?.kind === "terminal",
-    busy = Boolean(status?.job?.running),
-    showHome = storageRecovery || !desktopOpen && (home || !status?.vm_running || !current);
+    busy = Boolean(status?.job?.running);
+  // The browser and Claude Desktop pages keep their place while the
+  // environment stops, starts or checks the network: a veil names that state
+  // instead of a jump to the home page (environment-veil.mjs, 10a). The
+  // browser page holds on while it has no tab to show: the page that was on
+  // screen, or the one the sidebar opened, until the user goes elsewhere.
+  const veilNetwork = connectionError ? { mode: "unknown" } : networkState(status);
+  const browserVeil = environmentVeil(status, veilNetwork, { browser: true, disconnected: Boolean(connectionError) });
+  const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError) });
+  const browserPageRef = useRef(false);
+  const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
+    browserPageRef.current && current?.kind !== "terminal";
+  const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
   const setupProgress = status?.job?.setup_progress && (busy || status.job.error);
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
@@ -351,12 +364,13 @@ function App() {
   useEffect(() => {
     // Preserve the return destination until the last tab's removal is handled,
     // including removals received through events or fallback polling.
-    if (browserWasVisible.current && !tabs.some(tab => tab.kind !== "terminal")) closeBrowser();
+    if (browserWasVisible.current && !tabs.some(tab => tab.kind !== "terminal") && !browserVeil) closeBrowser();
     else if (!browserVisible) viewBeforeBrowser.current = {
       layout, home: showHome, desktopOpen, selectedProject,
     };
     browserWasVisible.current = browserVisible;
-  }, [browserVisible, layout, showHome, desktopOpen, selectedProject, tabs]);
+  }, [browserVisible, layout, showHome, desktopOpen, selectedProject, tabs, browserVeil]);
+  useEffect(() => { browserPageRef.current = browserVisible || browserPage; });
   const closeBrowser = () => {
     const previous = viewBeforeBrowser.current;
     browserDismissed.current = true;
@@ -896,6 +910,15 @@ function App() {
       ) ||
       tabs.find((t) => t.id === browser.active && t.kind !== "terminal") ||
       tabs.find((t) => t.kind !== "terminal");
+    if (browserVeil) {
+      // Stopped, starting or checking: the page opens with its veil, and
+      // shows the browser's own tabs once the environment is up.
+      browserPageRef.current = true;
+      if (!tab || !status?.ready) {
+        setManagementPage(""); setDesktopOpen(false); setHome(false);
+        return undefined;
+      }
+    }
     return tab ? select(tab.id) : newPage();
   };
   const newTerminal = (path = workspace, anchor = terminalTrigger.current) => {
@@ -2121,6 +2144,16 @@ function App() {
     setQuitDialog(null);
     void quitDialog.resolve(value);
   };
+  // One veil for the browser and the Desktop page (environment-veil.jsx):
+  // the job's step under the state, the start and recover buttons.
+  const environmentVeilFor = page => {
+    const state = page === "browser" ? browserVeil : desktopVeil;
+    const step = busy && status.job.message ? localizeBackendMessage(status.job.message, tr) : "";
+    return <EnvironmentVeil key={page} state={state} busy={busy || Boolean(connectionError)}
+      className={page === "desktop" ? "desktop-veil" : ""}
+      detail={state === "stopped" ? "" : veilDetail(tr(VEIL_TITLES[state]), step)}
+      onStart={() => startEnvironment(startOptions())} onRecover={() => startEnvironment({})} />;
+  };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
     <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
@@ -2438,6 +2471,11 @@ function App() {
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
             onDesktopRename={(desktop) => setRename({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true })}
             onClaudeDesktop={async () => {
+              // Stopped or starting: the page opens under its veil (10a).
+              if (!running || desktopVeil === "starting" || desktopVeil === "stopping") {
+                setManagementPage(""); setHome(false); setDesktopOpen(true);
+                return;
+              }
               const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
               const target = fallbackDesktopInstance(catalog);
               if (target) {
@@ -2564,6 +2602,14 @@ function App() {
                 onTool={failureTool}
               />}
             />}
+            {/* The browser page without a tab while the environment is not up. */}
+            {browserPage && !(status.vm_running && browserVisible) && (
+              <section className="pane-lane browser-lane browser-held">
+                <header className="chrome management-header">{sidebarButton()}<h1>{tr("浏览器")}</h1></header>
+                <div className="pane-body">{environmentVeilFor("browser")}</div>
+              </section>
+            )}
+            {!storageRecovery && desktopOpen && desktopVeil && environmentVeilFor("desktop")}
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">
                 <span>{status.environment_update_error || tr("环境组件需要更新。请先保存编辑器中的文件。")}</span>
@@ -2596,15 +2642,12 @@ function App() {
                         onInternal={openInternalPage} onOpenPage={openSettingsPageResult} onConfirm={confirm} />}
                       {status.ready && <RemoteView ref={remote} retainWhileHidden={retainBrowser} visible={Boolean(liveBrowserVisible && !settingsOpen && liveBrowser?.kind !== "browser-settings")}
                         copyScope={webPanes.map(tab => `${tab.id}:${tab.document || ""}`).join("|")}
-                        focused={dualBrowser || liveBrowser?.id === active} keyboard={status.keyboard}
+                        focused={!browserVeil && (dualBrowser || liveBrowser?.id === active)} keyboard={status.keyboard}
                         systemClipboard={browser.capabilities?.systemClipboard !== false}
                         tabId={liveBrowser?.id} onStatus={notify}
                         onFallback={(text, message) => setTransfer({ text, message })} />}
-                      {!status.ready && <div className="view-overlay">
-                        <RefreshCw /><h3>{tr("浏览器连接暂时不可用")}</h3>
-                        <button className="primary" disabled={busy} onClick={() => startEnvironment({})}>{tr("恢复浏览器")}</button>
-                      </div>}
-                      {status.ready && !splitReady && <div className="view-overlay">{tr("正在调整浏览器布局…")}</div>}
+                      {browserVeil ? environmentVeilFor("browser")
+                        : status.ready && !splitReady && <div className="view-overlay">{tr("正在调整浏览器布局…")}</div>}
                     </div>
                   </section>
                 )}

@@ -7320,5 +7320,10 @@
   "正在安装依赖": "Installing dependencies",
   "正在验证安装源": "Verifying the package source",
   "正在下载并安装 Claude Desktop": "Downloading and installing Claude Desktop",
-  "正在配置 Claude Desktop": "Setting up Claude Desktop"
+  "正在配置 Claude Desktop": "Setting up Claude Desktop",
+  "正在启动环境": "Starting the environment",
+  "正在检查网络": "Checking the network",
+  "浏览器连接中断": "Browser connection lost",
+  "正在安装 Claude Desktop": "Installing Claude Desktop",
+  "正在更新 Claude Desktop": "Updating Claude Desktop"
 }

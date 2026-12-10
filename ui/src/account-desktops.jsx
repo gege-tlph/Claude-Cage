@@ -329,7 +329,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   };
 }
 
-export function DesktopList({ model, disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+// openable: the default Desktop opens even when the rest is disabled, the
+// environment stopped or starting; its page then shows the veil (10a).
+export function DesktopList({ model, disabled, openable = false, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   usePrivacyMask();
   const { catalog, expanded, panes, pending } = model;
@@ -404,7 +406,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
             className="sidebar-link"
             title={flatDesktopTooltip(sole, tr("默认 Desktop"))}
             aria-current={flatSelected ? "page" : undefined}
-            disabled={Boolean(pending) || disabled}
+            disabled={Boolean(pending) || (disabled && !(openable && isDefaultSole))}
             onClick={openSole}
             onContextMenu={focusRowActions}
             onKeyDown={(event) => {
@@ -482,7 +484,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 className="sidebar-link"
                 title={title(defaultEntry)}
                 aria-pressed={defaultSelected}
-                disabled={Boolean(pending) || disabled}
+                disabled={Boolean(pending) || (disabled && !openable)}
                 onClick={onDefault}
                 onContextMenu={focusRowActions}
                 onKeyDown={(event) => {

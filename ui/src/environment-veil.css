@@ -1,0 +1,81 @@
+/* The veil over the browser and Claude Desktop pages (environment-veil.jsx).
+   It covers its page; the startup animation comes from startup-splash.css. */
+.environment-veil {
+  /* The splash's own colours for its glow and dots (startup-splash.css). */
+  --splash-crab: #ee6e45;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--paper);
+  color: var(--muted);
+  text-align: center;
+}
+.environment-veil-stage {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  display: grid;
+  place-items: center;
+}
+.environment-veil .startup-splash-glow { inset: -24px; }
+.environment-veil .cage-mark {
+  --cage-mark-tile: transparent;
+  position: relative;
+  width: 88px;
+  height: 88px;
+  overflow: visible;
+}
+/* Following another veil, the cage is already shut. */
+.environment-veil.continued .cage-mark-frame { animation: none; stroke-dashoffset: 0; }
+.environment-veil.continued .cage-mark-bar { animation: none; transform: none; }
+.environment-veil.continued h2 { animation: none; }
+/* At rest the crab sleeps: eyes shut, nothing moves. */
+.environment-veil.resting .cage-mark-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scaleY(0.15);
+}
+.environment-veil h2 {
+  margin: 22px 0 0;
+  font-size: 1.1429rem;
+  font-weight: 550;
+  color: var(--strong);
+  animation: splash-status-in 260ms ease-out;
+}
+.environment-veil-detail {
+  height: 1.5em;
+  margin: 6px 0 0;
+  font-size: 0.9286rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.environment-veil-detail > span { display: inline-block; animation: splash-status-in 260ms ease-out; }
+/* The dots, the bar and the button share one slot, so none moves the text. */
+.environment-veil-foot {
+  height: 36px;
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.environment-veil-bar {
+  inline-size: min(240px, 60vw);
+  block-size: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  overflow: hidden;
+}
+.environment-veil-bar > i {
+  display: block;
+  block-size: 100%;
+  background: var(--splash-crab);
+  border-radius: inherit;
+  transition: inline-size 600ms ease;
+}

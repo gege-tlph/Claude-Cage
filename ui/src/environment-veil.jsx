@@ -1,0 +1,58 @@
+import React, { useEffect, useState } from "react";
+import { Power, RefreshCw } from "lucide-react";
+import { CageLogo } from "./cage-logo.jsx";
+import { useTranslation } from "./interface-language.mjs";
+import { VEIL_TITLES, veilWaits } from "./environment-veil.mjs";
+import "./startup-splash.css";
+import "./environment-veil.css";
+
+// The veil over a page that waits: the workbench's startup animation, a
+// title naming the state, one line under it (the step, or nothing) and a
+// bar or the dots. A state that waits for the user (stopped) shows the
+// finished logo at rest and its button instead. Every element keeps its
+// place, so a change of state or step moves nothing.
+// One veil often follows another: the environment's, then the screen's
+// connection, or the same state in another page. The cage then stays shut
+// instead of drawing itself again.
+let lastVeilGone = 0;
+const CONTINUE_WITHIN = 800;
+
+export function Veil({ waiting, title, detail = "", progress = null, action = null, className = "" }) {
+  const [continued] = useState(() => Date.now() - lastVeilGone < CONTINUE_WITHIN);
+  useEffect(() => () => { lastVeilGone = Date.now(); }, []);
+  return (
+    <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
+      <div className="environment-veil-stage">
+        {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
+        <CageLogo />
+      </div>
+      <h2 key={title}>{title}</h2>
+      <p className="environment-veil-detail"><span key={detail}>{detail}</span></p>
+      <div className="environment-veil-foot">
+        {progress ? (
+          <div className="environment-veil-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={Math.round(progress.fraction * 100)}>
+            <i style={{ inlineSize: `${progress.fraction * 100}%` }} />
+          </div>
+        ) : waiting ? (
+          <div className="startup-splash-dots" aria-hidden="true"><i /><i /><i /></div>
+        ) : action}
+      </div>
+    </div>
+  );
+}
+
+// The environment's state over the browser or the Claude Desktop page
+// (environment-veil.mjs). onStart starts the environment, onRecover brings
+// a lost browser connection back; busy disables both.
+export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onRecover, className = "" }) {
+  const tr = useTranslation();
+  if (!state) return null;
+  const action = state === "stopped" && onStart
+    ? <button className="primary" disabled={busy} onClick={onStart}><Power size={16} />{tr("启动环境")}</button>
+    : state === "lost" && onRecover
+      ? <button className="primary" disabled={busy} onClick={onRecover}><RefreshCw size={16} />{tr("恢复浏览器")}</button>
+      : null;
+  return <Veil waiting={veilWaits(state)} title={tr(VEIL_TITLES[state])} detail={detail} action={action}
+    className={`environment-veil-${state} ${className}`} />;
+}

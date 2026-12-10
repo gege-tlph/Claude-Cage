@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { desktopInstallProgress, environmentVeil, veilWaits } from "./environment-veil.mjs";
+import { networkState } from "./safety-state.mjs";
+
+const open = { gate: { mode: "open", until: new Date(Date.now() + 60000).toISOString() } };
+const checking = { gate: { mode: "checking", until: new Date(Date.now() + 60000).toISOString() } };
+const veil = (status, options) => environmentVeil(status, networkState(status), options);
+
+test("a running environment with the network open shows the page", () => {
+  assert.equal(veil({ vm_running: true, ready: true, safety: open }), "");
+  assert.equal(veil({ vm_running: true, ready: true, safety: open }, { browser: true }), "");
+});
+
+test("the four states of the environment", () => {
+  assert.equal(veil({ vm_running: true, ready: true, safety: open, job: { kind: "stop", running: true } }), "stopping");
+  assert.equal(veil({ vm_running: false, ready: false }), "stopped");
+  assert.equal(veil({ vm_running: false, ready: false, job: { kind: "start", running: true } }), "starting");
+  assert.equal(veil({ vm_running: true, ready: false, job: { kind: "start", running: true } }), "starting");
+  assert.equal(veil({ vm_running: true, ready: true, safety: checking, job: { kind: "start", running: true } }), "checking");
+  // The start goes on after the grant (the tabs reload): still checking.
+  assert.equal(veil({ vm_running: true, ready: true, safety: open, job: { kind: "start", running: true } }), "checking");
+  assert.equal(veil({ vm_running: true, ready: true, safety: checking, job: { kind: "safety", running: true } }), "checking");
+  assert.equal(veil({ vm_running: true, ready: true, safety: checking }), "checking");
+});
+
+test("a restart says starting from the stop on", () => {
+  assert.equal(veil({ vm_running: true, ready: true, safety: open, job: { kind: "restart", running: true } }), "starting");
+  assert.equal(veil({ vm_running: false, ready: false, job: { kind: "resources", running: true } }), "starting");
+});
+
+test("jobs that leave the environment as it is show the page", () => {
+  for (const kind of ["proxy-update", "claude-desktop-install", "environment-tools", "settings"])
+    assert.equal(veil({ vm_running: true, ready: true, safety: open, job: { kind, running: true } }, { browser: true }), "", kind);
+  // A stopped environment stays stopped under such a job.
+  assert.equal(veil({ vm_running: false, ready: false, job: { kind: "proxy-update", running: true } }), "stopped");
+});
+
+test("the browser waits for its tabs and its connection; the Desktop does not", () => {
+  const reloading = { vm_running: true, ready: true, safety: open, browser_reloading: true };
+  assert.equal(veil(reloading, { browser: true }), "checking");
+  assert.equal(veil(reloading), "");
+  assert.equal(veil({ vm_running: true, ready: false }, { browser: true }), "lost");
+  assert.equal(veil({ vm_running: true, ready: false }), "");
+});
+
+test("no veil without a status, while disconnected or with storage to recover", () => {
+  assert.equal(veil(null), "");
+  assert.equal(veil({ vm_running: false }, { disconnected: true }), "");
+  assert.equal(veil({ vm_running: false, storage_recovery: { required: true } }), "");
+});
+
+test("only the waits play the animation", () => {
+  assert.deepEqual(["stopping", "stopped", "starting", "checking", "lost"].filter(veilWaits), ["stopping", "starting", "checking"]);
+});
+
+test("the Desktop install bar reads the job's thousandths", () => {
+  const job = { kind: "claude-desktop-install", running: true, setup_progress: { phase: "desktop", label: "正在安装依赖", received: 250, total: 1000 } };
+  assert.deepEqual(desktopInstallProgress(job), { fraction: 0.25, label: "正在安装依赖" });
+  assert.equal(desktopInstallProgress({ ...job, running: false }), null);
+  assert.equal(desktopInstallProgress({ ...job, kind: "start" }), null);
+  assert.equal(desktopInstallProgress({ ...job, setup_progress: { phase: "image", received: 1, total: 2 } }), null);
+  assert.equal(desktopInstallProgress({ kind: "claude-desktop-install", running: true }), null);
+});
