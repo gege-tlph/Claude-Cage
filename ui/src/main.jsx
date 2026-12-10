@@ -1,6 +1,6 @@
 import { StartupStage } from "./startup-splash.jsx";
 import { TerminalSplitView } from "./terminal-split-view";
-import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
+import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut } from "./platform.mjs";
@@ -332,6 +332,11 @@ function App() {
     : layout.side === "left" ? [current, other] : [other, current];
   const visibleTerminalTree = !split && terminal && !showHome
     ? terminalGroups.find(tree => containsPane(tree, active)) : null;
+  // Terminals the main area shows; the sidebar marks a collapsed project
+  // holding one of them.
+  const screenTerminals = showHome || desktopOpen || managementPage ? []
+    : visibleTerminalTree ? treePanes(visibleTerminalTree)
+      : panes.filter(tab => tab.kind === "terminal").map(tab => tab.id);
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
   const passwordVault = usePasswordVault(liveReady, browser.active);
   const dualBrowser = split && webPanes.length === 2;
@@ -2424,6 +2429,7 @@ function App() {
             onSessionReorder={(path, order) => changeTabMetadata({ ...metadata,
               sessionOrder: { ...metadata.sessionOrder, [path]: order } })}
             onProjectSelect={setSelectedProject}
+            screenTerminals={screenTerminals}
             onNewTerminal={newTerminal}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}

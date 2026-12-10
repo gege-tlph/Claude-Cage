@@ -3904,3 +3904,14 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .terminal-divider-y::after { height: 1px; width: 100%; }
 .terminal-divider:hover, .terminal-divider:focus-visible, .terminal-divider:active { background: var(--accent); }
 .terminal-divider:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+/* A collapsed project holding the terminal on screen: a marker, not a selection. */
+.project-disclosure > .project-screen-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.project-disclosure > .project-screen-dot + .project-pin { margin-left: 0; }
+.project-disclosure > span + .project-screen-dot { margin-left: -4px; }

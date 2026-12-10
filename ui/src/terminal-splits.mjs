@@ -7,6 +7,11 @@ export function containsPane(tree, pane) {
     : containsPane(tree.first, pane) || containsPane(tree.second, pane);
 }
 
+// Every pane of a tree, in order.
+export function treePanes(tree) {
+  return typeof tree === "string" ? [tree] : [...treePanes(tree.first), ...treePanes(tree.second)];
+}
+
 function keepPanes(tree, keep) {
   if (typeof tree === "string") return keep(tree) ? tree : null;
   const first = keepPanes(tree.first, keep);
