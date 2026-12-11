@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -544,7 +545,7 @@ func readFerryState(profile string) (ferryState, error) {
 	if profile == "" {
 		return state, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(profile, "ferry.json"))
+	raw, err := ferryFileRetry(func() ([]byte, error) { return os.ReadFile(filepath.Join(profile, "ferry.json")) })
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
@@ -570,7 +571,38 @@ func saveFerryState(profile string, state ferryState) error {
 	if profile == "" {
 		return nil
 	}
-	return writePrivate(filepath.Join(profile, "ferry.json"), state)
+	_, err := ferryFileRetry(func() ([]byte, error) { return nil, writePrivate(filepath.Join(profile, "ferry.json"), state) })
+	return err
+}
+
+// ferryFileRetry runs a read or write of ferry.json again for a moment while
+// Windows says the file is busy. Replacing it fails with "Access is denied"
+// while any other read has it open (the card reads it every few seconds,
+// the long poll, the heartbeat and the watcher too), and a read during that
+// replace fails the same way: the change was lost (the long poll's next
+// state, review 12-12), or the state read as missing.
+func ferryFileRetry(op func() ([]byte, error)) ([]byte, error) {
+	raw, err := op()
+	for try := 0; err != nil && ferryFileBusy(err) && try < ferryFileRetries; try++ {
+		time.Sleep(ferryFileWait)
+		raw, err = op()
+	}
+	return raw, err
+}
+
+// How often and how long a busy ferry.json is tried again (about a second
+// in all; a read of it takes well under a millisecond).
+const (
+	ferryFileRetries = 40
+	ferryFileWait    = 25 * time.Millisecond
+)
+
+// ferryFileBusy: Windows refused the file for another open handle.
+func ferryFileBusy(err error) bool {
+	if runtime.GOOS != "windows" || errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "used by another process")
 }
 
 // ferryUpdateState reads ferry.json, lets change edit it, and saves it when

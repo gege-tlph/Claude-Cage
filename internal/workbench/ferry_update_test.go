@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -552,5 +553,32 @@ func TestFerrySignInChecksTheRelayThePageWillUse(t *testing.T) {
 	s.ferryLogin(rec, req)
 	if rec.Code != http.StatusConflict || rec.Header().Get("X-Cage-Recovery") != ferryRelayIsFerryRecovery {
 		t.Fatalf("%d %q %s", rec.Code, rec.Header().Get("X-Cage-Recovery"), rec.Body.String())
+	}
+}
+
+// On Windows, ferry.json cannot be replaced while another read has it open
+// (the card's, the long poll's): the write waits for it instead of losing
+// the change (review 12-12: the long poll's next state was lost).
+func TestFerryStateWriteWaitsForAReadThatHoldsTheFile(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to replace an open file")
+	}
+	profile := t.TempDir()
+	if err := saveFerryState(profile, ferryState{Events: "state-1"}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(filepath.Join(profile, "ferry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_ = held.Close()
+	}()
+	if err := saveFerryState(profile, ferryState{Events: "state-2"}); err != nil {
+		t.Fatal("the write was lost while a read held the file:", err)
+	}
+	if got := loadFerryState(profile); got.Events != "state-2" {
+		t.Fatalf("events %q", got.Events)
 	}
 }
