@@ -3,6 +3,7 @@ import {
   Download,
   Monitor,
   RefreshCw,
+  Square,
 } from "lucide-react";
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
@@ -47,6 +48,8 @@ export function ClaudeDesktop({
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
+  // The install 停止安装 was asked for: its id until the job ends.
+  const [stopping, setStopping] = useState("");
   // The job the status showed when ours was submitted: any other id there
   // later means ours is over (#1613).
   const priorJob = useRef("");
@@ -62,7 +65,12 @@ export function ClaudeDesktop({
   // bar (environment-veil.jsx, user 12-11). Before its state is first read
   // the page waits under its name.
   const ownWait = busy && ownJob && status.job.kind !== "claude-desktop-stop" ? status.job.kind : "";
-  const waitTitle = {
+  // The install alone can be stopped (停止安装): nothing of the user's is
+  // lost, and the environment and its terminals run on. Not an update,
+  // whose closed windows would stay closed.
+  const installing = Boolean(status.job?.running && status.job.kind === "claude-desktop-install");
+  const stoppingInstall = installing && stopping === status.job.id;
+  const waitTitle = stoppingInstall ? "正在停止安装" : {
     "claude-desktop-install": "正在安装 Claude Desktop",
     "claude-desktop-update": "正在更新 Claude Desktop",
     "claude-desktop-start": "正在打开 Claude Desktop",
@@ -113,6 +121,25 @@ export function ClaudeDesktop({
       setSubmitting(false);
     }
   };
+  // The backend cancels the install only while it runs, and only that job
+  // (POST /claude-desktop/cancel): one that ended meanwhile answers 409, and
+  // its own end shows as usual.
+  const stopInstall = async () => {
+    const id = status.job?.id || "";
+    setStopping(id);
+    setError("");
+    try {
+      await api("/claude-desktop/cancel", { id });
+    } catch (e) {
+      if (e.status !== 409) {
+        setStopping("");
+        setError(e.message);
+      }
+    }
+  };
+  useEffect(() => {
+    if (stopping && !(status.job?.running && status.job.id === stopping)) setStopping("");
+  }, [stopping, status.job?.id, status.job?.running]);
   useEffect(() => {
     if (!desktop) return;
     const running = Boolean(desktop.running);
@@ -164,7 +191,9 @@ export function ClaudeDesktop({
       setFailure(status.job.failure || null);
       return;
     }
-    if (status.job.kind === "claude-desktop-install") run("start");
+    // A stopped install is no failure: the page shows the state it left
+    // (下载并安装, or the installed Desktop after 修复安装).
+    if (status.job.kind === "claude-desktop-install" && !status.job.canceled) run("start");
     else refresh();
   }, [status.job, jobID]);
   return (
@@ -202,8 +231,11 @@ export function ClaudeDesktop({
       )}
       <div className="desktop-screen">
         {waitTitle && <Veil waiting title={waitTitle === "Claude Desktop" ? waitTitle : tr(waitTitle)}
-          detail={installBar ? tr(installBar.label) : ownWait ? veilDetail(tr(waitTitle), localizeBackendMessage(status.job.message, tr)) : ""}
-          progress={installBar} />}
+          detail={stoppingInstall ? "" : installBar ? tr(installBar.label) : ownWait ? veilDetail(tr(waitTitle), localizeBackendMessage(status.job.message, tr)) : ""}
+          progress={installBar}
+          control={installing && <button type="button" className="quiet-button desktop-stop-install" disabled={stoppingInstall} onClick={stopInstall}>
+            <Square size={13} aria-hidden="true" />{tr("停止安装")}
+          </button>} />}
         {desktop?.running && status.vm_running ? (
           <RemoteView
             ref={remoteRef}

@@ -14,10 +14,12 @@ import "./environment-veil.css";
 // One veil often follows another: the environment's, then the screen's
 // connection, or the same state in another page. The cage then stays shut
 // instead of drawing itself again.
+// control: a button that ends the wait (停止安装), under the bar or the dots
+// and out of the flow, so it moves neither.
 let lastVeilGone = 0;
 const CONTINUE_WITHIN = 800;
 
-export function Veil({ waiting, title, detail = "", progress = null, action = null, className = "" }) {
+export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "" }) {
   const [continued] = useState(() => Date.now() - lastVeilGone < CONTINUE_WITHIN);
   useEffect(() => () => { lastVeilGone = Date.now(); }, []);
   return (
@@ -37,6 +39,7 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
         ) : waiting ? (
           <div className="startup-splash-dots" aria-hidden="true"><i /><i /><i /></div>
         ) : action}
+        {control && <div className="environment-veil-control">{control}</div>}
       </div>
     </div>
   );
