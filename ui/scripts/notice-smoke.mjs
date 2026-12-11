@@ -21,7 +21,15 @@ for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]])
       await page.emulateMedia({ colorScheme: theme });
       Object.assign(state.status, { ready: true, vm_running: true, network_open: true });
       await page.routeWebSocket("**/api/**", (socket) => {
-        if (!new URL(socket.url()).pathname.endsWith("/api/clipboard")) return socket.close();
+        const path = new URL(socket.url()).pathname;
+        // The sound stream is taken and stays quiet, as in workbench-fixture: a refused one
+        // retries with backoff and then shows its own failure notice (7bf6195f), which
+        // would replace the clipboard's in the middle of this test.
+        if (path.endsWith("/api/audio")) {
+          socket.send(JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }));
+          return;
+        }
+        if (!path.endsWith("/api/clipboard")) return socket.close();
         guest = socket;
         socket.onMessage((data) => {
           const message = JSON.parse(data);
