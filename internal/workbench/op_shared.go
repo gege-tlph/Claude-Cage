@@ -16,8 +16,9 @@ import (
 //     one at a time (opShared): 新建终端 (POST /api/terminals, but no sign-in
 //     of an account with its own browser, which rewrites the Desktop's files),
 //     添加项目, 编辑项目 and 重命名 (projects/save, projects/open), 移除项目,
-//     打开文件 and 恢复编辑器 (browser editor, editor-restart), and closing a
-//     Claude Code terminal (setSessionArchived).
+//     打开文件 and 恢复编辑器 (browser editor, editor-restart), closing a
+//     Claude Code terminal (setSessionArchived), and a session's 置顶 and
+//     重命名 (updateSessionMetadata; button audit, cage-6d 12-12).
 //
 // So a shared operation still excludes every other operation and job, and
 // every other shared operation, but runs beside the install. Shared holders

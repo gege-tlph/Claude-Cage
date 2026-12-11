@@ -41,6 +41,9 @@ const { browser, page, state, errors } = await createWorkbench({
       fixtureState.terminals = fixtureState.terminals.filter(terminal => terminal.cli_session_id !== id);
       return route.fulfill({ json: { ok: true } });
     }
+    // A Claude Code terminal's header reads its session's account.
+    const account = path.match(/^\/cli\/sessions\/([^/]+)\/account$/);
+    if (account) return route.fulfill({ json: { session: { id: account[1] }, supported: false, candidates: [] } });
     return route.fulfill({ json: { sessions: [], notice: "" } });
   },
   beforeNavigate: async (page, fixture) => {
@@ -139,15 +142,12 @@ const assertLockRuns = async (where) => {
   await page.keyboard.press("Escape");
   await projectMenu.waitFor({ state: "detached" });
 };
-// ...and waits during any other job. menuOpens: the project menu itself is
-// usable (not during an environment job).
-const assertLockWaits = async (where, { menuOpens = true } = {}) => {
+// ...and waits during any other job. The project menu itself opens always
+// (button audit B2, cage-6d 12-12): 置顶 and 外观 stay on this computer.
+const assertLockWaits = async (where) => {
   assert.ok(await addProject.isDisabled(), `${where}: 添加项目 waits`);
   assert.ok(await newTerminal.isDisabled(), `${where}: 新建终端 waits`);
-  if (!menuOpens) {
-    assert.ok(await environmentMore.isDisabled(), `${where}: the project menu waits`);
-    return;
-  }
+  assert.ok(await environmentMore.isEnabled(), `${where}: the project menu opens`);
   await environmentMore.click();
   for (const name of ["置顶", "外观"]) assert.ok(await projectMenu.getByRole("menuitem", { name, exact: true }).isEnabled(), `${where}: ${name} is kept on this computer`);
   for (const name of LOCK_MENU) assert.ok(await projectMenu.getByRole("menuitem", { name, exact: true }).isDisabled(), `${where}: ${name} waits`);
@@ -214,7 +214,7 @@ try {
   await statusText.filter({ hasText: "准备环境" }).waitFor();
   assert.ok(await claudeWeb.isDisabled(), "an environment job still holds claude.ai");
   assert.ok(await desktopEntry.isDisabled(), "an environment job still holds the Desktop entry");
-  await assertLockWaits("an environment job", { menuOpens: false });
+  await assertLockWaits("an environment job");
 
   // 停止安装 (user 12-12): the install alone stops, nothing of the user's is
   // lost, so no confirmation; the page is back where it was, and nothing
@@ -373,39 +373,66 @@ try {
   assert.ok(state.status.job.id === install.id && state.status.job.running, "the install runs on");
   assert.deepEqual(posts.slice(postsMark), [], "nothing reached the install or the Desktop");
 
+  // A Claude Code session's 置顶 runs beside the install too (button audit
+  // B5): its record only, under the shared lock.
+  const cliSession2 = "7a1d3e64-2b5f-4d6c-8e7a-1f3b5c7d9e02";
+  state.terminals.push({ id: "cli-kept", kind: "claude", workspace: state.settings.workspace, title: "评审记录", cli_session_id: cliSession2 });
+  await page.getByRole("tab", { name: "评审记录", exact: true }).waitFor();
+  const claudeActions = page.getByRole("group", { name: "评审记录 的操作", exact: true, includeHidden: true });
+  await page.locator(".sidebar-tab").filter({ has: claudeActions }).hover();
+  await claudeActions.getByRole("button", { name: "置顶", exact: true }).click();
+  await awaitSent("/terminals/cli-kept/metadata");
+
   // During the update, the Desktop's opening and another job they all wait:
-  // the sidebar, a terminal's close (its header and row) and 恢复编辑器.
+  // the sidebar, a Claude Code terminal's close (its header and row) and
+  // 恢复编辑器. A plain terminal's close is only its removal and stays
+  // (button audit B3).
+  const terminalsBefore = state.terminals.length;
   await newTerminal.click();
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
-  const kept = await (async () => { for (let i = 0; i < 80 && state.terminals.length === 0; i++) await page.waitForTimeout(50); return state.terminals.at(-1); })();
+  for (let i = 0; i < 80 && state.terminals.length === terminalsBefore; i++) await page.waitForTimeout(50);
+  const kept = state.terminals.at(-1);
   await page.getByRole("tab", { name: kept.title, exact: true }).waitFor();
   const keptActions = page.getByRole("group", { name: `${kept.title} 的操作`, exact: true, includeHidden: true });
   const editorTab = page.getByRole("tab", { name: /^文件 · / }).first();
-  for (const [where, job, menuOpens] of [
-    ["the update", updating, true],
-    ["the Desktop's opening", { id: "open-2", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" }, true],
-    ["another job", { id: "settings-2", kind: "settings", running: true, stage: "应用设置", message: "正在应用设置…" }, false],
-  ]) {
-    // The page has read the new job once two more status reads went out.
-    const reads = () => state.requests.filter(r => r.path === "/status").length;
+  // The page has read a new job once two more status reads went out.
+  const reads = () => state.requests.filter(r => r.path === "/status").length;
+  const setJob = async (job) => {
     const before = reads();
     state.status.job = job;
     for (let i = 0; i < 200 && reads() < before + 2; i++) await page.waitForTimeout(50);
     await page.waitForTimeout(200);
-    await assertLockWaits(where, { menuOpens });
-    assert.ok(await keptActions.getByRole("button", { name: "关闭终端", exact: true, includeHidden: true }).isDisabled(), `${where}: a terminal row's close waits`);
-    if (!menuOpens) continue;
-    await page.getByRole("tab", { name: kept.title, exact: true }).click();
-    assert.ok(await page.getByRole("button", { name: "关闭当前标签", exact: true }).isDisabled(), `${where}: a terminal's close waits`);
+  };
+  for (const [where, job] of [
+    ["the update", updating],
+    ["the Desktop's opening", { id: "open-2", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" }],
+    ["another job", { id: "settings-2", kind: "settings", running: true, stage: "应用设置", message: "正在应用设置…" }],
+  ]) {
+    // The editor is shown before the job: a job that restarts the browser
+    // holds switching to a page (B1).
+    await setJob(install);
     await sidebar.getByRole("button", { name: "打开浏览器", exact: true }).click();
     await editorTab.click();
+    await setJob(job);
+    await assertLockWaits(where);
+    assert.ok(await claudeActions.getByRole("button", { name: "归档", exact: true, includeHidden: true }).isDisabled(), `${where}: a Claude Code row's 归档 waits`);
+    assert.ok(await claudeActions.getByRole("button", { name: "置顶", exact: true, includeHidden: true }).isDisabled(), `${where}: a Claude Code row's 置顶 waits`);
+    assert.ok(await keptActions.getByRole("button", { name: "关闭终端", exact: true, includeHidden: true }).isEnabled(), `${where}: a plain terminal row's close stays`);
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
     assert.ok(await page.getByRole("menuitem", { name: "恢复编辑器", exact: true }).isDisabled(), `${where}: 恢复编辑器 waits`);
     await page.keyboard.press("Escape");
+    // The browser's own buttons wait only for a job that restarts it (B1).
+    const restarts = job.kind === "settings";
+    assert.equal(await page.locator(".browser-chrome .browser-new-tab").first().isDisabled(), restarts, `${where}: 新建网页 ${restarts ? "waits" : "stays"}`);
+    assert.equal(await claudeWeb.isDisabled(), restarts, `${where}: claude.ai ${restarts ? "waits" : "stays"}`);
+    await page.getByRole("tab", { name: "评审记录", exact: true }).click();
+    assert.ok(await page.getByRole("button", { name: "归档当前会话", exact: true }).isDisabled(), `${where}: a Claude Code terminal's close waits`);
+    await page.getByRole("tab", { name: kept.title, exact: true }).click();
+    assert.ok(await page.getByRole("button", { name: "关闭当前标签", exact: true }).isEnabled(), `${where}: a plain terminal's close stays`);
   }
   state.status.job = { ...install, running: false, message: "已完成", stage: "已完成" };
   assert.deepEqual(errors, []);
-  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; during the install 新建终端, closing a terminal (header and row), 添加项目, 打开文件, 恢复编辑器, 重命名, 编辑项目 and 移除项目 run and send their requests, while during the update, the Desktop's opening and another job they wait; environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
+  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; during the install 新建终端, closing a terminal (header and row), 添加项目, 打开文件, 恢复编辑器, 重命名, 编辑项目, 移除项目 and a session's 置顶 run and send their requests, while during the update, the Desktop's opening and another job they wait (a plain terminal's close stays, the project menu opens; the browser's buttons wait only for a job that restarts it); environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
 } finally {
   await browser.close();
 }

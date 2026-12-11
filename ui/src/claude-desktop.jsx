@@ -38,6 +38,9 @@ export function ClaudeDesktop({
   onTool,
   // Asks before an install or repair starts (desktop-install-confirm.mjs).
   onConfirm,
+  // The workbench cannot reach the backend: the page's buttons wait
+  // (button audit A7).
+  offline = false,
 }) {
   const tr = useTranslation();
   const [closedChooser, setClosedChooser] = useState("");
@@ -63,6 +66,7 @@ export function ClaudeDesktop({
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
   const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
+  const held = busy || offline;
   // Installing, updating or opening the app is a wait like the
   // environment's: the startup animation, the step, and for the install a
   // bar (environment-veil.jsx, user 12-11). Before its state is first read
@@ -179,6 +183,21 @@ export function ClaudeDesktop({
       clearTimeout(timer);
     };
   }, [screenVisible, status.vm_running, status.job?.running]);
+  // The status shows no job at all while ours is awaited (a backend that
+  // restarted, or the start the workbench sent, which has no id yet): read
+  // it afresh, since the status right after the submission may be the one
+  // before it. With still no job there ours is gone: the buttons come back
+  // with the state it left (button audit A9).
+  useEffect(() => {
+    if (!jobID || status.job?.id) return;
+    let live = true;
+    api("/status").then((current) => {
+      if (!live || current?.job?.id) return;
+      setJobID("");
+      refresh();
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [status.job, jobID]);
   useEffect(() => {
     if (!jobID || !status.job?.id) return;
     if (status.job.id !== jobID) {
@@ -220,7 +239,7 @@ export function ClaudeDesktop({
           await onProjectOpened(workspace);
         }}
       />}
-      {error && failure && <div className="desktop-failure"><FailureCard compact failure={failure} onTool={desktopTool} /></div>}
+      {error && failure && <div className="desktop-failure"><FailureCard compact failure={failure} onTool={desktopTool} busy={held} /></div>}
       {!failure && (error || statusError || desktop?.failed) && (
         <div className="connection-banner" role="alert">
           <SafetyMessage message={error || statusError || (desktop?.failure_reason === "oom-kill"
@@ -273,7 +292,7 @@ export function ClaudeDesktop({
               {desktop && (
                 <button
                   className="primary"
-                  disabled={busy || !status.vm_running}
+                  disabled={held || !status.vm_running}
                   onClick={() => run(desktop.installed ? "start" : "install")}
                 >
                   {desktop.installed ? (
@@ -287,7 +306,7 @@ export function ClaudeDesktop({
               {desktop?.installed && (
                 <button
                   className="quiet-button"
-                  disabled={busy}
+                  disabled={held || !status.vm_running}
                   onClick={() => run("install")}
                 >
                   {tr("更新 / 修复安装")}
@@ -296,7 +315,7 @@ export function ClaudeDesktop({
               {!desktop && (
                 <button
                   className="quiet-button"
-                  disabled={busy}
+                  disabled={held}
                   onClick={() => refresh()}
                 >
                   {tr("重新读取状态")}

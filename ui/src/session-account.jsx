@@ -18,7 +18,11 @@ export const SWITCH_POLICIES = [["ask", "每次询问"], ["allow", "自动换账
 // the terminal (2026-11-30: a row above the terminal pushed it down and
 // unfolded in place). onConfirm, when given, asks before the conversation is
 // handed to another account; without it a check box gives that consent.
-export function SessionAccount({ id, request, onChanged, onConfirm, compact = false, defaultOpen = false, paused = false, header = false, label = "", hint = "" }) {
+// held: the workbench's own state keeps the account's changes waiting (a job
+// holds the backend's lock, or it is out of reach; action-availability.mjs
+// canSwitchSessionAccount): the policy, 换账号继续 and the hand-over's retry
+// and cancel. 换成 only chooses.
+export function SessionAccount({ id, request, onChanged, onConfirm, compact = false, defaultOpen = false, paused = false, header = false, label = "", hint = "", held = false }) {
   const tr = useTranslation();
   const [open,setOpen]=useState(defaultOpen), [view,setView]=useState(null), [busy,setBusy]=useState(false), [error,setError]=useState("");
   const [target,setTarget]=useState(""), [confirmed,setConfirmed]=useState(false), [continueTask,setContinueTask]=useState(false);
@@ -105,7 +109,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
     {session.account_failure && <p role="status">{failures[session.account_failure] || tr("本轮发生错误，原会话已保留")}</p>}
     {sessionPaused && <p role="status">{tr("Claude 已暂停")}</p>}
     {sw && <p role="status">{sw.phase==="completed"?tr("已接续至"):tr("接续目标：")}{sw.target_label}{sw.error && ` · ${sw.error}`}</p>}
-    <label className="session-account-field">{tr("额度用完时")}<InlineSelect inline={header} aria-label={tr("额度用完时")} disabled={busy || switching} value={view.switch_policy} onValueChange={policy=>change({action:"policy",policy})}>
+    <label className="session-account-field">{tr("额度用完时")}<InlineSelect inline={header} aria-label={tr("额度用完时")} disabled={busy || held || switching} value={view.switch_policy} onValueChange={policy=>change({action:"policy",policy})}>
       {SWITCH_POLICIES.map(([value,name])=><option key={value} value={value}>{tr(name)}</option>)}
     </InlineSelect></label>
     {!switching && view.candidates.length>0 && <div className="session-account-switch">
@@ -114,10 +118,10 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
       </InlineSelect></label>
       {!onConfirm && <label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} />{tr("允许将此会话历史交给所选账号")}</label>}
       <label className="check-line">{tr("换好后继续未完成的任务")}<input type="checkbox" role="switch" checked={continueTask} onChange={e=>{setContinueTask(e.target.checked);pending.current=null;}} /></label>
-      <button type="button" className="primary" disabled={busy || occupied || !target || !onConfirm && !confirmed} onClick={()=>void handOver()}>{busy?tr("正在交接…"):tr("换账号继续")}</button>
+      <button type="button" className="primary" disabled={busy || held || occupied || !target || !onConfirm && !confirmed} onClick={()=>void handOver()}>{busy?tr("正在交接…"):tr("换账号继续")}</button>
     </div>}
-    {switching && sw.phase!=="starting" && <button disabled={busy || occupied} onClick={()=>change({action:"switch",request_id:sw.id,source_id:view.source_id,target,confirm:true})}>{tr("重试账号交接")}</button>}
-    {switching && sw.phase==="preparing" && <button disabled={busy} onClick={()=>change({action:"cancel",request_id:sw.id})}>{tr("取消交接，保留原账号")}</button>}
+    {switching && sw.phase!=="starting" && <button disabled={busy || held || occupied} onClick={()=>change({action:"switch",request_id:sw.id,source_id:view.source_id,target,confirm:true})}>{tr("重试账号交接")}</button>}
+    {switching && sw.phase==="preparing" && <button disabled={busy || held} onClick={()=>change({action:"cancel",request_id:sw.id})}>{tr("取消交接，保留原账号")}</button>}
     {switching && sw.phase==="starting" && <p>{tr("正在等待目标账号连接。请保留当前页面，或从会话列表重新打开。")}</p>}
     {error && <p role="alert">{tr(error)}</p>}
   </>;

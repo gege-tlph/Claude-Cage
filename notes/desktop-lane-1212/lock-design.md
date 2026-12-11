@@ -53,6 +53,7 @@ route or preference. `browser-control.json` is written only by guest-start.sh (s
 | 重命名 | `saveProject` renameOnly | `projects.json` only | **Safe.** |
 | 编辑项目 | `saveProject` (+ `GET /api/projects/directories`, no lock) | `checkProjectFoldersIdle` project_remove.go:108 (terminals snapshot, `discoverTerminalConversations`, `browserAction(ctx,"tabs")` — no lock for "tabs"), `ensureProjectShare`, `detachProjectFolders` :180, `projects.json`, `workbench.json` | **Safe.** `browserAction("tabs")` takes no lock, so no nested shared lock. |
 | 移除项目 | `POST /api/projects/remove` → `removeProject` project_remove.go:13 (TryLock :20, `busy()` :28) | `checkProjectFoldersIdle`, `projects.json`, `workbench.json`, `s.preferences.Workspace`, `detachProjectFolders` | **Safe.** Removing the environment dir's project detaches no share (none exists for it). |
+| 会话 置顶 / 重命名 (added by the button audit, cage-6d 12-12, B5) | `POST /api/cli/sessions/{id}/metadata` (`mobileSessionMetadata`) and `POST /api/terminals/{id}/metadata` (`terminalSessionMetadata`) → `updateSessionMetadata` session_metadata.go:21 (TryLock, no `busy()`, no `vmRunning`) | `conversationMu`; with a request ctx `account.mu` + `mobileAuthorized`; under `mobileCLI.mu` the session record (`writePrivate`) and its catalog entry | **Safe.** Same files as `setSessionArchived` minus the terminal removal; nothing the install writes. |
 
 Guest-level side effects (not lock issues, for the record): while apt runs, a user's own `apt` in a new terminal fails on the dpkg lock;
 apt may upgrade `openssh-client`/`socat`/`python3-*` libs while terminals start (terminals use the guest's sshd, not in the list).
@@ -113,7 +114,7 @@ install ends (§5 R1). `d.op` (desktop_visibility.go) and `state.op` (mobile_bro
 | resources.go:204/209, restart_pending.go:130/134 | applyResources, restoreAppliedSettings | TryLock X | |
 | runtime.go:308/325 | runEnvironmentMonitorTick (attach/health) | TryLock X | + `busy()` :310; skipped during the install, as today |
 | runtime.go:1023/1033 | withNetworkMonitorLock | TryLock X | hand-rolled: publishes `networkMonitorDone` under `s.mu`; skipped during the install, as today |
-| session_metadata.go:18/21, 210/213 | updateSessionMetadata, purgeSession | TryLock X | |
+| session_metadata.go:18/21, 210/213 | updateSessionMetadata, purgeSession | TryLock X; updateSessionMetadata → **S** (button audit B5, 12-12) | purgeSession stays X |
 | session_metadata.go:77/78 | setSessionArchived (also `closeTerminal` of a CLI terminal) | Lock **W** → poll **S** (built) | every caller; §6.4 |
 | terminal_login_link.go:70/74 | terminalLoginLink (BrowserProfile only) | TryLock X | |
 | terminal_service.go:308/311 | createTerminal | TryLock → **S** only via `POST /api/terminals` | `busy()` :388 → `busyForShared` only when `input.sharedOp`; not for `claude-login` or a BrowserProfile sign-in (§6.1) |
@@ -222,7 +223,8 @@ in §1? — no.
 
 Shared entry points: `newTerminal` → `createTerminal` / `createTerminalLocked` / `startCodeLogin`; `openProject` and
 `saveProject` (`lockProjectOperationShared`); `removeProject`; `browserAction` editor and editor-restart;
-`setSessionArchived` / `archiveSessionWaiting` (every caller). The `busy()` exception (`busyForShared`) applies only on these
+`setSessionArchived` / `archiveSessionWaiting` (every caller); `updateSessionMetadata` (a session's 置顶 and 重命名, button
+audit B5, 12-12: `tryLockShared`, no busy check before or after). The `busy()` exception (`busyForShared`) applies only on these
 paths (`lockProjectOperationWith` via `opLock.busy`, `createTerminalLocked`, `removeProject`, `openProject`, `saveProject`).
 Everything else in §2 marked X is unchanged.
 
@@ -291,6 +293,12 @@ not reachable in shared mode.
 | Workspace tabs | live terminal close/归档 `closeBusy = lockBusy`; history rows `busy` |
 | Unchanged | `environmentBusy` (置顶/外观, progress), `busy` everywhere else |
 
+Button audit (cage-6d 12-12): the main surface now asks one rule per action, ui/src/action-availability.mjs, instead of
+`busy` / `lockBusy` / `environmentBusy` per control. For this design: a session's or a Claude Code terminal's 置顶 and 重命名
+(sidebar row, rename dialog's 保存名称) follow `lockBusy` (`canEditSession`), a history row's open keeps any job
+(`canOpenSession`), a plain shell's close needs no job gate (`canCloseTerminal`), a project's 置顶/外观 are always offered and
+the project menu always opens.
+
 ### 6.6 Tests added
 
 Go (op_shared_test.go): `TestSharedOperationsRunBesideTheInstallOnly` (install vs update / opening / settings: rename 200 vs 409,
@@ -301,7 +309,8 @@ BrowserProfile sign-in always `errTerminalBusy`, `tryLockShared` vs exclusive `T
 the install's; a settings job's execution is still reached), `TestPollingWaiterDoesNotShutSharedOperations` (`releaseCLIProcess`
 and an exclusive `waitOpLock` issued during the install leave `tryLockShared` working; neither finishes before the release; a
 60 ms ctx gives up), `TestClosingClaudeTerminalRunsBesideTheInstall` (archive completes during the install, waits during an
-update). Teeth: a blocking `Lock()` in place of the poll fails the polling test; `execution()` returning the shared execution
+update), `TestSessionMetadataRunsBesideTheInstallOnly` (button audit B5: 置顶 + 重命名 saved during the install, `errTerminalBusy`
+during an update or settings job and while another shared op holds its turn). Teeth: a blocking `Lock()` in place of the poll fails the polling test; `execution()` returning the shared execution
 fails the context/log test. `desktop_install_progress_test.go` uses `ownExecution()`.
 
 UI: desktop-install-job.test.mjs (`lockBusy`, `sharedLockJob`), terminal-menu-state.test.mjs (`browserSignIn`);
