@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { InlineSelect } from "./inline-select";
@@ -87,6 +88,16 @@ function useToolbarCollapse(id, enabled) {
     (collapsed ? restoreButton : collapseButton).current?.focus();
   }, [collapsed]);
   return { collapsed, setCollapsed, collapseButton, restoreButton };
+}
+
+// 退出分屏 on either half of a Desktop split: an X with the name as its
+// tooltip, as upstream #1682 has it (user 12-12, D-e5-4). It only changes this
+// window's layout (button audit B4).
+function ExitSplitButton({ onClick }) {
+  const tr = useTranslation();
+  return <button type="button" className="icon-button desktop-exit-split" aria-label={tr("退出分屏")} title={tr("退出分屏")} onClick={onClick}>
+    <X size={16} aria-hidden="true" />
+  </button>;
 }
 
 function ToolbarCollapseButton({ toolbar, name }) {
@@ -969,12 +980,11 @@ function DesktopPane({
           {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
         {headerActions}
-        {/* 退出分屏 only changes this window's layout (button audit B4). */}
-        {onExitSplit && <button onClick={onExitSplit}>{tr("退出分屏")}</button>}
         {/* A stopped instance has nothing to close. */}
         {running && <button disabled={busy} onClick={close}>
           {tr(closeLabel)}
         </button>}
+        {onExitSplit && <ExitSplitButton onClick={onExitSplit} />}
         {toolbarCollapsible && <ToolbarCollapseButton toolbar={toolbar} name={title(account)} />}
       </header>}
       {/* The screen keeps its place among the children, so collapsing never
@@ -1164,8 +1174,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
             {panes.length > 1 && !defaultToolbar.collapsed && <header className="split-default-header desktop-toolbar-collapsible">
               <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
-              {/* A text button like the instance pane's, so both title bars are one height. */}
-              <button onClick={() => model.hidePane(a.id)}>{tr("退出分屏")}</button>
+              <ExitSplitButton onClick={() => model.hidePane(a.id)} />
               <ToolbarCollapseButton toolbar={defaultToolbar} name={title(a)} />
             </header>}
             {renderDefault?.(activePaneID === a.id, panes.length > 1)}
