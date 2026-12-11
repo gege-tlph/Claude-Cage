@@ -665,14 +665,20 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	defer cancel()
 	state := loadFerryState(s.profile)
 	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, s.ferryDevice(), ferryDeviceName())
-	if err != nil {
-		// An answer Cage cannot use still took a place: give it back (best
-		// effort; signing in again here gets the same place anyway).
-		if reply.Session != "" {
-			if logout, e := ferryEndpoint(server, "cage/v1/logout"); e == nil {
-				_, _, _ = ferryRequest(ctx, client, logout, reply.Session, []byte("{}"))
-			}
+	if err != nil && reply.Session != "" {
+		if ferryHeldSeat(state, server, username) {
+			// Ferry gave this computer's own place a new session: the old one
+			// is gone. Signing it out would end the place its exits run on
+			// (audit 12-12 M1), so the new session is kept and nothing is
+			// imported; the card shows why.
+			s.ferryKeepSession(state.Session, reply)
+		} else if logout, e := ferryEndpoint(server, "cage/v1/logout"); e == nil {
+			// A place this sign-in took for an answer Cage cannot use goes
+			// back (best effort; signing in again gets the same place anyway).
+			_, _, _ = ferryRequest(ctx, client, logout, reply.Session, []byte("{}"))
 		}
+	}
+	if err != nil {
 		return ferryLoginReply{}, err
 	}
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
@@ -692,6 +698,35 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	s.ferryRevokedAt.Store(0) // A page opened from now on has nothing to say.
 	s.ferryEventsSync()
 	return reply, nil
+}
+
+// ferryHeldSeat says this computer already had its place on the account it
+// signs in to: Ferry then gives that place a new session rather than a new
+// place. Signed in before (or its session ended, the place stays), or its
+// exits are imported and it was not signed out of a limited account since.
+func ferryHeldSeat(state ferryState, server, username string) bool {
+	if !strings.EqualFold(strings.TrimSpace(state.Server), strings.TrimSpace(server)) || !strings.EqualFold(state.User, strings.TrimSpace(username)) {
+		return false
+	}
+	return state.Session != "" || state.SessionEnded || state.Source != "" && state.Revoked == 0 && !state.Cleanup
+}
+
+// ferryKeepSession keeps the session Ferry gave a sign-in it could not
+// finish, in place of the one it replaced.
+func (s *Server) ferryKeepSession(old string, reply ferryLoginReply) {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if state.Session != old {
+			return false
+		}
+		state.Session, state.SessionEnded, state.Events = reply.Session, false, reply.State
+		if reply.MaxDevices > 0 {
+			state.MaxDevices = reply.MaxDevices
+		}
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
+	s.ferryEventsSync()
 }
 
 // ferryPostLogin signs in with this computer's ID, its name for the Ferry
@@ -725,8 +760,9 @@ func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username
 	}
 	if err := reply.check(); err != nil {
 		// Ferry signed the computer in all the same (a place of a limited
-		// account): the session goes back with the error, to be signed out.
-		return ferryLoginReply{Session: reply.Session}, err
+		// account): the session goes back with the error, to be signed out
+		// or kept (ferrySignIn).
+		return ferryLoginReply{Session: reply.Session, MaxDevices: reply.MaxDevices, State: reply.State}, err
 	}
 	return reply, nil
 }

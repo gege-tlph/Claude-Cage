@@ -25,6 +25,8 @@ type sessionFerry struct {
 	beat      map[string]any
 	beatReply func(w http.ResponseWriter)
 	logouts   int
+	// noExits: the account has no exit now (the admin disabled its node).
+	noExits bool
 }
 
 func newSessionFerry(t *testing.T) *sessionFerry {
@@ -38,6 +40,9 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 		case "/cage/v1/login":
 			_ = json.NewDecoder(r.Body).Decode(&f.login)
 			reply := map[string]any{"user": "张三", "sub_url": ferryTestSub, "exits": ferryTestExits}
+			if f.noExits {
+				reply["exits"] = []any{}
+			}
 			if _, ok := f.login["device"]; ok {
 				reply["session"] = "session-2"
 			}
@@ -378,5 +383,37 @@ func TestFerryRestoreIsOfferedForNetworkFailuresOnAFerryRoute(t *testing.T) {
 	s.ferryFailureTools(f)
 	if f.Tools[0] != usererror.ToolReapply {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// Signing in again while the account has no exit (a node disabled for
+// maintenance) gets this computer's own place with a new session. Cage keeps
+// that session instead of signing it out, which would end the place its
+// exits run on (audit 12-12 M1). A first sign-in still gives its place back.
+func TestFerrySignInWithoutExitsKeepsThisComputersPlace(t *testing.T) {
+	f := newSessionFerry(t)
+	f.noExits = true
+	s := &Server{profile: t.TempDir()}
+	state := ferryState{Server: f.URL, User: "张三", Session: "session-1", Source: "ferry", MaxDevices: 2}
+	if err := saveFerryState(s.profile, state); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.ferryEventsStop)
+	if _, err := s.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil || !strings.Contains(err.Error(), "没有可用出口") {
+		t.Fatal(err)
+	}
+	if f.logouts != 0 {
+		t.Fatal("this computer's own place was signed out")
+	}
+	if got := loadFerryState(s.profile); got.Session != "session-2" || got.SessionEnded || got.Source != "ferry" {
+		t.Fatalf("the new session was not kept: %+v", got)
+	}
+
+	first := &Server{profile: t.TempDir()}
+	if _, err := first.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 1 || loadFerryState(first.profile).Session != "" {
+		t.Fatal("a first sign-in kept a place it cannot use")
 	}
 }
