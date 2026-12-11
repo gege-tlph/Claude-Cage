@@ -47,10 +47,16 @@ page.setDefaultTimeout(10000);
 const shot = async (name) => {
   if (!shots) return;
   await fs.mkdir(shots, { recursive: true });
+  // The fixture has no sound; its 声音连接未能建立 is not part of the picture.
+  const hide = visibility => page.evaluate(visibility => document.querySelectorAll(".notice").forEach(node => {
+    if (node.textContent.includes("声音")) node.style.visibility = visibility;
+  }), visibility);
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForTimeout(120);
+    await hide("hidden");
     await page.screenshot({ path: path.join(shots, `${name}-${scheme}.png`) });
+    await hide("");
   }
   await page.emulateMedia({ colorScheme: "light" });
 };
@@ -136,7 +142,9 @@ try {
   await jump(10_000);
   await page.waitForFunction(() => !document.querySelector(".browser-lane .screen-veil button svg.spin"));
   assert.ok(await title("画面连接已断开").isVisible());
-  assert.equal(await page.locator(".notice").count(), 0, "no message for a failed retry");
+  // (The fixture has no sound: 声音连接未能建立 may show, and is not the screen's.)
+  assert.deepEqual((await page.locator(".notice").allInnerTexts()).filter(text => text.includes("画面")), [],
+    "no message for a failed retry");
   display.mode("serve");
   await reconnect.click();
   await live();
@@ -161,6 +169,7 @@ try {
   assert.equal(await frozen.locator("canvas").count(), 1, "the last frame stays");
   assert.equal(await frozen.evaluate(node => getComputedStyle(node).cursor), "wait");
   assert.ok(await frozen.evaluate(node => node === document.activeElement), "the keyboard waits on the frozen frame");
+  await shot("frozen-frame");
   await page.mouse.up();
   await page.keyboard.press("a");
   assert.ok(await label.evaluate(node => node.classList.contains("pulse")), "a key makes the label pulse");
@@ -174,7 +183,6 @@ try {
     node.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
   });
   await page.locator(".notice").getByText("正在重新连接画面", { exact: true }).waitFor();
-  await shot("frozen-frame");
   await settle(800);
   display.mode("serve");
   await page.waitForFunction(() => !document.querySelector(".browser-lane .remote-reconnecting"));
