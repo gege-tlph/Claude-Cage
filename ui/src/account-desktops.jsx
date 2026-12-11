@@ -50,7 +50,7 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
-import { useAfterUnlock } from "./account-lock.js";
+import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
@@ -723,26 +723,21 @@ function DesktopPane({
   clipboardVisibleRef.current = clipboardState.pollingVisible;
   const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback });
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
-  const [message, setMessage] = useState("");
   const [sizeError, setSizeError] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [attempt, retry] = useState(0);
-  const failures = useRef(0);
-  useAfterUnlock(() => { failures.current = 0; retry((value) => value + 1); });
+  // The screen's connection, frozen frame and veils are the Desktop page's
+  // (remote-screen.jsx), so all three places look and behave alike (user
+  // 12-12). Another app session (a restarted instance, a browser unit's
+  // Desktop) starts over with a new connection. No 重新打开 here: a panel has
+  // no reopen action of its own.
+  const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
+  const { attempt } = screen;
+  useScreenWanted(screen, screenVisible, `${account.generation}:${claudeDesktop}`);
   const sizingRef = useRef(null);
   const toolbar = useToolbarCollapse(account.id, toolbarCollapsible);
   const collapsed = toolbar.collapsed;
   useEffect(() => {
     if (!focused) input.current?.deactivate();
   }, [focused]);
-  useEffect(() => {
-    if (focused && screenVisible && connected) {
-      const timer = setTimeout(() => {
-        if (!document.activeElement?.closest(keepsFocus)) rfb.current?.focus();
-      }, 80);
-      return () => clearTimeout(timer);
-    }
-  }, [focused, screenVisible, connected]);
   useEffect(() => {
     if (!clipboardState.connected) return;
     clipboardReady.current = false;
@@ -766,38 +761,26 @@ function DesktopPane({
   }, [clipboardState.pollingVisible]);
   useEffect(() => {
     onControl(account.id, {
-      focus: () => rfb.current?.focus(),
+      focus: () => screen.focus(),
       edit: (action) => (input.current?.focused() ? input.current.edit(action) : false),
       pasteText: (text) => Boolean(input.current?.paste(text)),
     });
     return () => onControl(account.id, null);
   }, [account.id, onControl]);
   useEffect(() => {
-    if (!screenVisible) return;
+    if (!screenVisible || !screen.wants(attempt)) return;
     const container = box.current;
     if (!container) return;
+    const link = screen.link(attempt, container);
     let live = true,
       client,
       stopMotion,
       keys,
       channel,
-      sizing,
-      reconnectTimer;
+      sizing;
     const valid = () => live && current.current.visible;
-    setConnected(false);
-    setMessage("正在连接…");
     setSizeError(false);
     const path = entry(account.id);
-    const scheduleRetry = (text) => {
-      if (!live) return;
-      setConnected(false);
-      setMessage(text);
-      clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(
-        () => retry((v) => v + 1),
-        Math.min(1000 * 2 ** failures.current++, 5000),
-      );
-    };
     const stopSizing = () => {
       sizing?.dispose();
       sizing = undefined;
@@ -828,9 +811,7 @@ function DesktopPane({
         if (!stopMotion) client.qualityLevel = STILL_QUALITY;
         client.addEventListener("connect", () => {
           if (!live) return;
-          failures.current = 0;
-          setConnected(true);
-          setMessage("");
+          link.connected(client);
           stopSizing();
           // A session started by an earlier version keeps 96 DPI and reports
           // display_scale 1: its pane is sized in CSS pixels as before.
@@ -915,29 +896,28 @@ function DesktopPane({
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
           );
-          if (valid() && !document.activeElement?.closest(keepsFocus)) {
-            client.focus();
-          }
+          if (valid() && link.focusNow()) client.focus();
         });
         client.addEventListener("disconnect", () => {
           keys?.stop();
-          stopSizing();
-          input.current?.dispose();
-          input.current = null;
-          channel?.dispose();
-          channel = undefined;
-          scheduleRetry("画面已断开");
+          if (!live) return;
+          link.drop({
+            inputFocused: Boolean(input.current?.focused()),
+            release: () => {
+              stopSizing();
+              input.current?.dispose();
+              input.current = null;
+              channel?.dispose();
+              channel = undefined;
+            },
+          });
         });
-        client.addEventListener("securityfailure", () => {
-          scheduleRetry("画面连接校验失败");
-        });
+        client.addEventListener("securityfailure", link.fail);
       })
-      .catch((e) => {
-        scheduleRetry(e.message || "画面连接失败");
-      });
+      .catch(link.fail);
     return () => {
       live = false;
-      clearTimeout(reconnectTimer);
+      link.close();
       stopSizing();
       input.current?.dispose();
       input.current = null;
@@ -947,7 +927,7 @@ function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, account.generation, screenVisible, attempt, claudeDesktop]);
+  }, [account.id, screenVisible, attempt]);
   return (
     <section
       className={`account-desktop-pane${collapsed ? " desktop-toolbar-collapsed" : ""}`}
@@ -970,20 +950,15 @@ function DesktopPane({
       </header>}
       {/* The screen keeps its place among the children, so collapsing never
           remounts it: the remote session stays connected. */}
-      <div className="account-desktop-screen" ref={box} />
+      <div className="account-desktop-screen" {...screen.rootProps}>
+        <div className="remote-canvas" ref={box} />
+        <ScreenCover screen={screen} />
+      </div>
       {collapsed && <ToolbarRail toolbar={toolbar} name={title(account)} />}
-      {sizeError && !message && (
+      {sizeError && screen.shown.shown && (
         <div className="account-desktop-message" role="alert">
           {tr("画面尺寸未能同步，显示比例可能不准确。")}{" "}
           <button onClick={() => sizingRef.current?.retry()}>{tr("重试调整")}</button>
-        </div>
-      )}
-      {message && (
-        <div className="account-desktop-message" role="status">
-          {localizeBackendMessage(message, tr)}{" "}
-          {message !== "正在连接…" && (
-            <button onClick={() => retry(attempt + 1)}>{tr("重新连接")}</button>
-          )}
         </div>
       )}
     </section>
