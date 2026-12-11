@@ -8,25 +8,15 @@ import { FerryMark, FerrySetup } from "./ferry-setup.jsx";
 import { exitRegion } from "./relay-pick.mjs";
 import { exclusiveFerryRun, ferryUsageExpired, relaySourceOf, restoreFerryChain } from "./ferry-chain.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { runFerryJob } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { hopsFromProxy, isGroup } from "./relay-group.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The subscription's expiry is past (ferryUsageExpired).
 const usageExpired = (usage) => ferryUsageExpired(usage);
 
 async function proxyJob(action, input, tr) {
-  const job = await api(`/proxy/${action}`, input);
-  if (!job?.id) throw new Error(tr("操作未返回任务编号，请核对状态后重试。"));
-  for (;;) {
-    await sleep(500);
-    const current = (await api("/status")).job;
-    if (current?.id !== job.id) throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
-    if (!current.running) {
-      if (current.error) throw Object.assign(new Error(current.error), { jobEnded: true });
-      return current;
-    }
-  }
+  return runFerryJob(api, await api(`/proxy/${action}`, input), { tr });
 }
 
 // 「从 Ferry 导入」 in the proxy settings: the Ferry steps for an account that
