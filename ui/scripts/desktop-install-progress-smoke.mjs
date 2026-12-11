@@ -259,6 +259,8 @@ try {
   await sidebar.getByRole("button", { name: "首页", exact: true }).click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
   const mark = state.requests.length;
+  // The Desktop's own requests are answered above and not logged by the fixture.
+  const postsMark = posts.length;
   const sent = (path, method = "POST") => state.requests.slice(mark).some(r => r.path === path && r.method === method);
   const awaitSent = async (path, method = "POST") => {
     for (let i = 0; i < 80 && !sent(path, method); i++) await page.waitForTimeout(50);
@@ -326,7 +328,7 @@ try {
   await removeDialog.waitFor({ state: "detached" });
   await awaitSent("/projects/remove");
   assert.ok(state.status.job.id === install.id && state.status.job.running, "the install runs on");
-  assert.equal(state.requests.slice(mark).some(r => r.path.startsWith("/claude-desktop/")), false, "nothing reached the install");
+  assert.deepEqual(posts.slice(postsMark), [], "nothing reached the install or the Desktop");
 
   // During the update, the Desktop's opening and another job they all wait:
   // the sidebar, a terminal's close (its header and row) and 恢复编辑器.
