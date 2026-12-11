@@ -20,6 +20,8 @@ import { TOOL_CANCELED, desktopFlow } from "./failure-flows.mjs";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { Veil } from "./environment-veil.jsx";
 import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
+import { DesktopNotStarted } from "./remote-screen.jsx";
+import { canDesktopAction } from "./action-availability.mjs";
 
 export function ClaudeDesktop({
   uploads = [],
@@ -33,7 +35,6 @@ export function ClaudeDesktop({
   onStatus,
   onFallback,
   refreshSignal = 0,
-  autoStart = true,
   onRunningChange,
   onTool,
   // Asks before an install or repair starts (desktop-install-confirm.mjs).
@@ -41,6 +42,9 @@ export function ClaudeDesktop({
   // The workbench cannot reach the backend: the page's buttons wait
   // (button audit A7).
   offline = false,
+  // The workbench's state (action-availability.mjs): 打开 and 更新 / 修复安装
+  // start a job of their own (canDesktopAction).
+  availability,
 }) {
   const tr = useTranslation();
   const [closedChooser, setClosedChooser] = useState("");
@@ -54,12 +58,16 @@ export function ClaudeDesktop({
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
+  // The job sent last was a start (打开, or the one after an install): until
+  // the status shows it, the page waits under 正在打开 Claude Desktop.
+  const [startSent, setStartSent] = useState(false);
   // The install 停止安装 was asked for: its id until the job ends.
   const [stopping, setStopping] = useState("");
   // The job the status showed when ours was submitted: any other id there
   // later means ours is over (#1613).
   const priorJob = useRef("");
-  const opened = useRef(false);
+  // The ended job whose state is being read (below): read once.
+  const settling = useRef("");
   const statusRequest = useRef(null);
   const statusRevision = useRef(0);
   const lastRunning = useRef(null);
@@ -83,6 +91,12 @@ export function ClaudeDesktop({
     "claude-desktop-start": "正在打开 Claude Desktop",
   }[ownWait] || (!desktop && !statusError && status.vm_running ? "Claude Desktop" : "");
   const installBar = desktopInstallProgress(status.job);
+  // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
+  // the page starts nothing; 打开 alone does (user 12-12).
+  const notStarted = Boolean(desktop?.installed && !desktop.running && status.vm_running && !waitTitle);
+  const opening = startSent && (submitting || Boolean(jobID));
+  // 打开, 下载并安装 and 更新 / 修复安装 each send a job of the page's own.
+  const canRun = !held && canDesktopAction(availability);
   const refresh = async (valid = () => true) => {
     const revision = statusRevision.current;
     const request = statusRequest.current ??= api("/claude-desktop");
@@ -120,6 +134,8 @@ export function ClaudeDesktop({
     statusRevision.current++;
     statusRequest.current = null;
     setSubmitting(true);
+    setStartSent(action === "start");
+    settling.current = "";
     setError("");
     setFailure(null);
     priorJob.current = status.job?.id || "";
@@ -168,13 +184,7 @@ export function ClaudeDesktop({
     let disposed = false;
     let timer;
     const poll = async () => {
-      const value = await refresh(() => !disposed);
-      if (disposed) return;
-      if (value && !opened.current) {
-        opened.current = true;
-        if (autoStart && value.installed && !value.running && !value.failed && !jobID)
-          await run("start");
-      }
+      await refresh(() => !disposed);
       if (!disposed) timer = setTimeout(poll, 5000);
     };
     poll();
@@ -211,16 +221,29 @@ export function ClaudeDesktop({
       return;
     }
     if (status.job.running) return;
-    setJobID("");
     if (status.job.error) {
+      setJobID("");
       setError(status.job.error);
       setFailure(status.job.failure || null);
       return;
     }
-    // A stopped install is no failure: the page shows the state it left
-    // (下载并安装, or the installed Desktop after 修复安装).
-    if (status.job.kind === "claude-desktop-install" && !status.job.canceled) run("start");
-    else refresh();
+    // A finished install goes on to open the app: 下载并安装 and 修复安装
+    // are one action with it. A stopped install is no failure: the page
+    // shows the state it left (下载并安装, or 未启动 after 修复安装).
+    if (status.job.kind === "claude-desktop-install" && !status.job.canceled) {
+      setJobID("");
+      run("start");
+      return;
+    }
+    // The wait stays until the state the job left is read, afresh (a read
+    // sent before the job ended would show the app as it was): an opened app
+    // goes from 正在打开 Claude Desktop to its screen, not by way of 未启动.
+    const done = status.job.id;
+    if (settling.current === done) return;
+    settling.current = done;
+    statusRevision.current++;
+    statusRequest.current = null;
+    refresh().finally(() => setJobID((current) => current === done ? "" : current));
   }, [status.job, jobID]);
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
@@ -277,39 +300,24 @@ export function ClaudeDesktop({
             onDisconnect={() => void refresh()}
             onReopen={() => desktopTool("reopen-desktop")}
           />
-        ) : (
+        ) : notStarted ? (
+          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")}
+            control={<button type="button" className="quiet-button" disabled={!canRun} onClick={() => run("install")}>
+              {tr("更新 / 修复安装")}
+            </button>} />
+        ) : !desktop?.installed && (
           <div className="desktop-empty">
             <Monitor size={36} />
-            <h2>
-              {desktop?.installed
-                ? "Claude Desktop"
-                : tr("在 Cage lite 中使用 Claude Desktop")}
-            </h2>
-            {!desktop?.installed && (
-              null
-            )}
+            <h2>{tr("在 Cage lite 中使用 Claude Desktop")}</h2>
             <div className="desktop-actions">
               {desktop && (
                 <button
                   className="primary"
-                  disabled={held || !status.vm_running}
-                  onClick={() => run(desktop.installed ? "start" : "install")}
-                >
-                  {desktop.installed ? (
-                    <Monitor size={16} />
-                  ) : (
-                    <Download size={16} />
-                  )}
-                  {desktop.installed ? tr("打开 Claude Desktop") : tr("下载并安装")}
-                </button>
-              )}
-              {desktop?.installed && (
-                <button
-                  className="quiet-button"
-                  disabled={held || !status.vm_running}
+                  disabled={!canRun}
                   onClick={() => run("install")}
                 >
-                  {tr("更新 / 修复安装")}
+                  <Download size={16} />
+                  {tr("下载并安装")}
                 </button>
               )}
               {!desktop && (

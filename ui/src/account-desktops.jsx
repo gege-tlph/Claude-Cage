@@ -50,7 +50,7 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
-import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
+import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction } from "./action-availability.mjs";
 
@@ -183,6 +183,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const [catalog, setCatalog] = useState(null);
   const [panes, setPanes] = useState([]);
   const [pending, setPending] = useState("");
+  // The Desktop whose start runs (its pane waits under 正在打开 Claude Desktop).
+  const [starting, setStarting] = useState("");
   const lock = useRef(false);
   const generation = useRef(0);
   const panesRef = useRef(panes);
@@ -228,6 +230,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }, [expanded, visible, preload, revision, refresh]);
   const focus = id => requestAnimationFrame(() =>
     document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
+  // action: "show" (an entry named after the Desktop: its row, 并排打开, the
+  // guest's callback) shows its pane and starts nothing, a stopped one
+  // showing 未启动 and 打开 (user 12-12); "start" (打开, 打开 Desktop, 打开 ▾ ›
+  // Claude Desktop) starts it, then shows it; "stop"; "focus" shows a running
+  // one after a refresh; "browser", "browser-ip", "browser-claude" open the
+  // account browser.
   async function act(account, action, beside = false, create = false, anchor = null) {
     if (lock.current) return;
     lock.current = true;
@@ -247,7 +255,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         account = await api("/desktop-instances", {account_id: account.id});
         setPending(account.id);
       }
-      if (action === "start" && account.id === "default") {
+      if (action === "show" && account.id === "default") {
         setPanes((old) => beside ? addDesktopBeside(old, account, account) : []);
         onShow(); focus(account.id); return true;
       }
@@ -264,7 +272,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
           : null;
         return addDesktopBeside(old, account, defaultEntry);
       };
-      if (action === "start" && beside && account.running && !account.browser_only) {
+      if (action === "show") {
         setPanes(showAccount);
         onShow(); focus(account.id); return true;
       }
@@ -272,6 +280,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       // browser-claude open its pane as start does; focus only shows it.
       const showing = action !== "stop";
       if (action !== "focus") {
+        if (action === "start") setStarting(account.id);
         let job = await api(entry(account.id) + "/" + action, {});
         while (job.running) {
           await new Promise((resolve) => setTimeout(resolve, 500));
@@ -295,6 +304,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     } finally {
       lock.current = false;
       setPending("");
+      setStarting("");
     }
   }
   async function rename(account, label) {
@@ -372,6 +382,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     catalog,
     panes,
     pending,
+    starting,
     act,
     rename,
     restoreDefault,
@@ -454,7 +465,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
     const openSole = () => {
       setCreating(false);
       if (isDefaultSole) onDefault();
-      else void model.act(sole, "start");
+      else void model.act(sole, "show");
     };
     const stopSole = (event) => {
       if (isDefaultSole) onDefaultStop(hasCustomDefault ? sole : null, event.currentTarget);
@@ -558,7 +569,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
               </button>
               {catalog?.supported && panes.length > 0 && !panes.some((p) => p.id === "default") && (
                 <DesktopRowAction label={tr("并排打开")} className="desktop-split-action" icon={Columns2}
-                  disabled={Boolean(pending) || disabled} onClick={() => model.act(defaultEntry, "start", true)} />
+                  disabled={Boolean(pending) || disabled} onClick={() => model.act(defaultEntry, "show", true)} />
               )}
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
@@ -602,7 +613,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
                     aria-pressed={active}
                     className="sidebar-link"
                     disabled={Boolean(pending) || disabled}
-                    onClick={() => model.act(a, "start")}
+                    onClick={() => model.act(a, "show")}
                     onContextMenu={focusRowActions}
                     onKeyDown={(event) => {
                       if (event.key === "F10" && event.shiftKey) focusRowActions(event);
@@ -617,7 +628,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
                         className="desktop-split-action"
                         icon={Columns2}
                         disabled={Boolean(pending) || disabled}
-                        onClick={() => model.act(a, "start", true)}
+                        onClick={() => model.act(a, "show", true)}
                       />
                   )}
                   <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
@@ -703,9 +714,16 @@ function DesktopPane({
   close,
   busy,
   split = false,
+  // A stopped instance: 未启动 and 打开 (remote-screen.jsx), no screen
+  // connection. onOpen starts it; opening: its start runs; openable: 打开
+  // can be sent now (action-availability.mjs canDesktopAction).
+  onOpen,
+  opening = false,
+  openable = true,
 }) {
   const tr = useTranslation();
   usePrivacyMask();
+  const running = Boolean(account.running);
   const box = useRef(null);
   // Read at each resize: entering or leaving a split resizes the pane.
   const splitRef = useRef(split);
@@ -716,7 +734,7 @@ function DesktopPane({
   const clipboardReady = useRef(false);
   const screenVisible = visible && windowVisible;
   const clipboardState = desktopClipboardState({
-    ready,
+    ready: ready && running,
     focused,
     visible,
     windowVisible,
@@ -734,7 +752,7 @@ function DesktopPane({
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
   const { attempt } = screen;
-  useScreenWanted(screen, screenVisible, `${account.generation}:${claudeDesktop}`);
+  useScreenWanted(screen, screenVisible && running, `${account.generation}:${claudeDesktop}`);
   const sizingRef = useRef(null);
   const toolbar = useToolbarCollapse(account.id, toolbarCollapsible);
   const collapsed = toolbar.collapsed;
@@ -771,7 +789,7 @@ function DesktopPane({
     return () => onControl(account.id, null);
   }, [account.id, onControl]);
   useEffect(() => {
-    if (!screenVisible || !screen.wants(attempt)) return;
+    if (!screenVisible || !running || !screen.wants(attempt)) return;
     const container = box.current;
     if (!container) return;
     const link = screen.link(attempt, container);
@@ -930,7 +948,7 @@ function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, screenVisible, attempt]);
+  }, [account.id, screenVisible, running, attempt]);
   return (
     <section
       className={`account-desktop-pane${collapsed ? " desktop-toolbar-collapsed" : ""}`}
@@ -947,16 +965,18 @@ function DesktopPane({
         {headerActions}
         {/* 退出分屏 only changes this window's layout (button audit B4). */}
         {onExitSplit && <button onClick={onExitSplit}>{tr("退出分屏")}</button>}
-        <button disabled={busy} onClick={close}>
+        {/* A stopped instance has nothing to close. */}
+        {running && <button disabled={busy} onClick={close}>
           {tr(closeLabel)}
-        </button>
+        </button>}
         {toolbarCollapsible && <ToolbarCollapseButton toolbar={toolbar} name={title(account)} />}
       </header>}
       {/* The screen keeps its place among the children, so collapsing never
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
         <div className="remote-canvas" ref={box} />
-        <ScreenCover screen={screen} />
+        {running ? <ScreenCover screen={screen} />
+          : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
       </div>
       {collapsed && <ToolbarRail toolbar={toolbar} name={title(account)} />}
       {sizeError && screen.shown.shown && (
@@ -1166,6 +1186,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onControl={setControl}
             busy={Boolean(model.pending) || !canDesktopAction(availability)}
             close={() => model.act(a, "stop")}
+            onOpen={() => model.act(a, "start")}
+            opening={model.starting === a.id}
+            openable={!model.pending && canDesktopAction(availability)}
           />
         ))}
       </div>

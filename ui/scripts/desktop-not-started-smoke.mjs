@@ -1,0 +1,182 @@
+// Showing a Claude Desktop never starts it (user 12-12): the Desktop page and
+// another account's panel show 未启动 and 打开 for an installed app that does
+// not run, send no start and open no screen connection; 打开 alone starts it,
+// and the screen then connects as before (a real RFB display,
+// rfb-wire-fixture.mjs). Also: 并排打开 of a stopped Desktop starts nothing,
+// and 关闭实例 / 关闭应用 behave as before. A stand-in backend; nothing here
+// reaches a running Cage. With CAGE_SHOTS set to a folder, the states are
+// saved there as images (light and dark).
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createWorkbench } from "./workbench-fixture.mjs";
+import { startDisplay } from "./rfb-wire-fixture.mjs";
+
+const shots = process.env.CAGE_SHOTS || "";
+const instance = "b".repeat(24);
+const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: false, dedicated: false }];
+const instances = [
+  { id: "default", number: 0, label: "默认 Desktop", running: false, dedicated: false },
+  { id: instance, account_id: accounts[0].id, number: 1, label: "工作账号", running: false, dedicated: false, generation: 1 },
+];
+const desktop = { installed: true, running: false, managed: true, version: "fixture" };
+// Every POST to the Desktop endpoints, and every screen connection opened.
+const posts = [];
+const sockets = [];
+// The instance's start runs until released.
+let startHeld = false;
+const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5223", { frameInterval: 200, accountScreens: true });
+const { browser, page, state, errors } = await createWorkbench({
+  url: display.url, mockWebSockets: false, viewport: { width: 1280, height: 800 },
+  beforeNavigate: async (page, state) => {
+    Object.assign(state.status, { ready: true, vm_running: true, account_desktops_supported: true, desktop_catalog_revision: 1 });
+    page.on("websocket", (socket) => sockets.push(new URL(socket.url()).pathname));
+    await page.route("**/api/claude-desktop**", (route) => {
+      const url = new URL(route.request().url()).pathname;
+      if (url.endsWith("/vnc-credentials")) return route.fulfill({ json: { password: "fixture" } });
+      if (url.endsWith("/resize")) return route.fulfill({ json: { ok: true } });
+      if (route.request().method() === "GET") return route.fulfill({ json: desktop });
+      const action = url.split("/").at(-1);
+      posts.push(url.replace("/api", ""));
+      const job = { id: "desktop-" + posts.length, kind: "claude-desktop-" + action, running: false, message: "已完成" };
+      if (action === "start" || action === "stop") desktop.running = instances[0].running = action === "start";
+      state.status = { ...state.status, job };
+      return route.fulfill({ json: job });
+    });
+    await page.route("**/api/desktop-instances**", (route) => {
+      const url = new URL(route.request().url()).pathname.replace("/api", "");
+      if (url === "/desktop-instances") return route.fulfill({ json: { supported: true, accounts, instances, redirects: {} } });
+      if (url.endsWith("/vnc-credentials")) return route.fulfill({ json: { password: "fixture", display_scale: 1 } });
+      if (url.endsWith("/resize")) return route.fulfill({ json: { ok: true } });
+      if (route.request().method() !== "POST") return route.fallback();
+      posts.push(url);
+      const action = url.split("/").at(-1);
+      if (action === "stop") {
+        instances[1].running = false;
+        return route.fulfill({ json: { id: "instance-stop", running: false } });
+      }
+      startHeld = true;
+      return route.fulfill({ json: { id: "instance-start", running: true } });
+    });
+    await page.route("**/api/agent/jobs/*", (route) => {
+      if (startHeld) return route.fulfill({ json: { id: "instance-start", running: true } });
+      instances[1].running = true;
+      return route.fulfill({ json: { id: "instance-start", running: false } });
+    });
+  },
+});
+page.setDefaultTimeout(10000);
+
+const shot = async (name) => {
+  if (!shots) return;
+  await fs.mkdir(shots, { recursive: true });
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(shots, `${name}-${scheme}.png`), animations: "disabled" });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+};
+const starts = (target) => posts.filter((post) => post === target).length;
+const screens = (target) => sockets.filter((socket) => socket === target).length;
+const sidebar = page.locator(".workspace-sidebar");
+const deskPage = page.locator(".claude-desktop-view");
+const pane = page.locator(`#desktop-pane-${instance}`);
+// Long enough for the page's first reads and for a start that used to follow them.
+const settle = () => page.waitForTimeout(2000);
+
+try {
+  // The default Desktop page: installed, not running. Opening it starts nothing.
+  await sidebar.getByRole("button", { name: "Claude Desktop", exact: true }).click();
+  await sidebar.getByRole("button", { name: "默认 Desktop", exact: true }).click();
+  const deskVeil = deskPage.locator(".desktop-not-started");
+  await deskVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  const deskOpen = deskVeil.getByRole("button", { name: "打开", exact: true });
+  await deskOpen.waitFor();
+  await settle();
+  assert.equal(starts("/claude-desktop/start"), 0, "opening the page sends no start");
+  assert.equal(screens("/api/claude-desktop/vnc"), 0, "no screen connection for a stopped app");
+  assert.ok(await deskOpen.isEnabled(), "打开 is offered");
+  assert.ok(await deskVeil.getByRole("button", { name: "更新 / 修复安装", exact: true }).isEnabled(), "更新 / 修复安装 stays under it");
+  assert.equal(await deskVeil.getByRole("button").count(), 2, "打开 and 更新 / 修复安装 only");
+  await shot("desktop-not-started");
+
+  // 打开 starts it; the screen connects.
+  await deskOpen.click();
+  await deskPage.locator(".remote-view .remote-canvas canvas").waitFor();
+  await deskVeil.waitFor({ state: "detached" });
+  assert.equal(starts("/claude-desktop/start"), 1, "打开 sends one start");
+  assert.ok(screens("/api/claude-desktop/vnc") >= 1, "the screen connects");
+
+  // Another account's Desktop, stopped: its row shows the panel, starts nothing.
+  const row = sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true });
+  await row.click();
+  await pane.waitFor();
+  const paneVeil = pane.locator(".desktop-not-started");
+  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  const paneOpen = paneVeil.getByRole("button", { name: "打开", exact: true });
+  await paneOpen.waitFor();
+  await settle();
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 0, "showing the panel sends no start");
+  assert.equal(screens(`/api/desktop-instances/${instance}/vnc`), 0, "no screen connection for a stopped instance");
+  assert.equal(await pane.locator(".screen-veil").count(), 0, "no 正在连接画面 or 画面连接已断开");
+  assert.equal(await pane.getByRole("button", { name: "关闭实例", exact: true }).count(), 0, "a stopped instance has nothing to close");
+  assert.ok(await paneOpen.isEnabled(), "打开 is offered");
+  assert.equal(await paneVeil.getByRole("button").count(), 1, "打开 only");
+  await shot("instance-not-started");
+
+  // 打开 starts it: the same veil waits under 正在打开 Claude Desktop, then
+  // the screen connects as before.
+  await paneOpen.click();
+  await paneVeil.getByRole("heading", { name: "正在打开 Claude Desktop", exact: true }).waitFor();
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "打开 sends one start");
+  assert.equal(screens(`/api/desktop-instances/${instance}/vnc`), 0, "no screen connection before it runs");
+  await shot("instance-opening");
+  startHeld = false;
+  await pane.locator(".account-desktop-screen .remote-canvas canvas").waitFor();
+  await page.waitForFunction((id) => !document.querySelector(`#desktop-pane-${id} .environment-veil`), instance);
+  await sidebar.getByRole("button", { name: "#01 工作账号 · 运行中", exact: true }).waitFor();
+  assert.ok(screens(`/api/desktop-instances/${instance}/vnc`) >= 1, "the screen connects");
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 1);
+
+  // 关闭实例 as before: it asks, stops the instance and removes its panel.
+  await pane.getByRole("button", { name: "关闭实例", exact: true }).click();
+  await page.getByRole("dialog", { name: "关闭 #01 工作账号？" }).getByRole("button", { name: "关闭实例", exact: true }).click();
+  await pane.waitFor({ state: "detached" });
+  assert.equal(starts(`/desktop-instances/${instance}/stop`), 1);
+  await sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).waitFor();
+
+  // 并排打开 of the stopped instance beside the running default Desktop:
+  // both panels show, the instance's under 未启动; nothing starts.
+  await sidebar.getByRole("button", { name: "默认 Desktop", exact: true }).click();
+  await deskPage.locator(".remote-view .remote-canvas canvas").waitFor();
+  const instanceRow = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }) });
+  await instanceRow.getByRole("button", { name: "并排打开", exact: true }).click();
+  await page.locator("#desktop-pane-default").waitFor();
+  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await settle();
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "并排打开 sends no start");
+  assert.equal(starts("/claude-desktop/start"), 1, "nor does it start the default Desktop again");
+  await shot("side-by-side-not-started");
+  await pane.getByRole("button", { name: "退出分屏", exact: true }).click();
+  await pane.waitFor({ state: "detached" });
+
+  // 关闭应用 of the default Desktop: the page stays, under 未启动 and 打开.
+  const defaultRow = sidebar.getByRole("button", { name: "默认 Desktop", exact: true });
+  await defaultRow.hover();
+  await sidebar.getByRole("group", { name: "默认 Desktop 的操作" }).getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "关闭应用", exact: true }).click();
+  await deskVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await settle();
+  assert.equal(starts("/claude-desktop/stop"), 1);
+  assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
+
+  assert.deepEqual(errors, []);
+  console.log("PASS: the Desktop page and another account's panel show 未启动 and 打开 for a stopped Desktop, with no start and no screen connection; 打开 starts it (正在打开 Claude Desktop) and the screen connects; 并排打开 starts nothing; 关闭实例 removes the panel and 关闭应用 leaves the page under 未启动.");
+} catch (error) {
+  console.error(JSON.stringify({ posts, sockets, errors, body: await page.locator("body").innerText().catch(() => "") }));
+  throw error;
+} finally {
+  await browser.close();
+  await display.close();
+}

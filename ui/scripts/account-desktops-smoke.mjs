@@ -120,10 +120,12 @@ try {
   await renameDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "主力桌面", exact: true }).waitFor();
 
-  // Start the bound instance so its pane is open, then verify sidebar collapse/expand and rename.
+  // Show the bound instance (its row starts nothing: 未启动 and 打开, user
+  // 12-12), start it with 打开, then verify sidebar collapse/expand and rename.
   await page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).click();
   const pane = page.locator(`#desktop-pane-${instanceA}`);
   await pane.waitFor();
+  await pane.locator(".desktop-not-started").getByRole("button", { name: "打开", exact: true }).click();
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   const runningRowButton = page.getByRole("button", { name: "#01 工作账号 · 运行中", exact: true });
@@ -182,10 +184,13 @@ try {
   assert.equal(await flatDesktopButton.getAttribute("aria-expanded"), null);
   assert.equal(await flatDesktopButton.getAttribute("title"), "Claude Desktop · 待登录 Desktop");
 
-  // Clicking the flat row opens the sole remaining instance directly.
+  // Clicking the flat row shows the sole remaining instance directly; 打开
+  // starts it.
   await flatDesktopButton.click();
   const pendingPane = page.locator(`#desktop-pane-${pendingB}`);
   await pendingPane.waitFor();
+  await pendingPane.locator(".desktop-not-started").getByRole("button", { name: "打开", exact: true }).click();
+  await pendingPane.locator(".desktop-not-started").waitFor({ state: "detached" });
 
   // Hovering the flat row shows stop + create actions (no delete/rename).
   await flatDesktopButton.hover();
