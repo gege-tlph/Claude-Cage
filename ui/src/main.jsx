@@ -101,7 +101,11 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { desktopPageJob, lockBusy as jobLockBusy, sharedLockJob } from "./desktop-install-job.mjs";
+import { desktopPageJob, sharedLockJob } from "./desktop-install-job.mjs";
+import {
+  canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
+  canStop, canSwitchSessionAccount, canUseBrowser, homeAction, startRoute, tabActions,
+} from "./action-availability.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
@@ -321,15 +325,13 @@ function App() {
   const current = tabs.find((t) => t.id === active),
     terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running);
-  // busy: a job holds the backend's one slot, so what starts a job waits.
-  // lockBusy: what the backend refuses while a job runs (terminals, closing
-  // one, projects, the editor), except during a Claude Desktop install, which
-  // lets them run (desktop-install-job.mjs, op_shared.go; cage-6d 12-12).
-  // environmentBusy: busy, except for a Claude Desktop install, update or
-  // opening, whose progress the Desktop page alone shows
-  // (desktop-install-job.mjs, user 12-12). What the workbench shows as busy, and what needs no job,
-  // follow it.
-  const lockBusy = jobLockBusy(status?.job);
+  // busy: a job holds the backend's one slot. Whether an action is offered
+  // is its rule in action-availability.mjs (availability, below), which also
+  // knows what a Claude Desktop install lets run (op_shared.go; cage-6d
+  // 12-12). environmentBusy: busy, except for a Claude Desktop install,
+  // update or opening, whose progress the Desktop page alone shows
+  // (desktop-install-job.mjs, user 12-12): the progress line, the veil's step
+  // and the home page's 正在处理 follow it.
   const installRunning = sharedLockJob(status?.job);
   const desktopPageBusy = busy && desktopPageJob(status.job);
   const environmentBusy = busy && !desktopPageBusy;
@@ -624,6 +626,15 @@ function App() {
   const contentWorkspace =
     terminal && !showHome ? current.workspace : workspace;
   const setupProxy = needsProxySetup(settings, status, proxy);
+  // What each action may do now (action-availability.mjs): one rule per
+  // action, which every entry point of it asks (button audit, cage-6d 12-12).
+  // guestChoiceReady: a guest system still to choose is chosen, and validly.
+  const guestChoiceReady = !((!account?.guest_system && status?.local_vm_storage && !isRemoteClient() && guestSystem === undefined) ||
+    !validGuestChoice(guestSystem));
+  const availability = {
+    job: status?.job, running, orphaned, ready: Boolean(status?.ready), connectionLost: Boolean(connectionError),
+    storageRecovery: Boolean(storageRecovery), setupProxy: Boolean(setupProxy), guestChoiceReady, startRequest: Boolean(startRequest),
+  };
   const network = connectionError
     ? { mode: "unknown", label: "外网状态待确认" }
     : networkState(status);
@@ -1088,7 +1099,7 @@ function App() {
   const startMenuProjects = () => orderedProjects(projects, savedProjectOrder[tabLayoutKey], savedProjectPins[tabLayoutKey] || [])
     .map(path => ({ path, name: tr(projectName(path, groups, tr("新项目"))) }));
   const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
-    <TerminalMenu choice={terminalChoice} busy={lockBusy} installRunning={installRunning} profiles={claudeProfiles}
+    <TerminalMenu choice={terminalChoice} busy={!canNewTerminal(availability)} installRunning={installRunning} profiles={claudeProfiles}
       {...(location === "start" ? {
         projects: startMenuProjects(),
         onProject: path => { setSelectedProject(path); setTerminalChoice(previous => previous && { ...previous, path }); },
@@ -1204,6 +1215,7 @@ function App() {
       // The last page stays until browser state drops it: leaving the bar
       // empty exits the browser, which a failed close could not undo.
       const last = !tabs.some(item => item.id !== tab.id && item.kind !== "terminal");
+      const at = tabs.findIndex(item => item.id === tab.id);
       const closing = { answered: false, gone: false, keep: last };
       closingTabs.current.set(tab.id, closing);
       // Only this close's entry: a later close of the same id has its own.
@@ -1227,6 +1239,14 @@ function App() {
         settle();
         const current = await api("/browser/tabs").catch(() => null);
         if (current?.tabs) setTabs((previous) => mergeBrowserTabs(previous, current.tabs.filter(item => !closingHidden(item.id))));
+        // The browser cannot say what it holds (not ready, or out of reach):
+        // the refused close leaves the page where it was (button audit A5).
+        else setTabs(previous => {
+          if (previous.some(item => item.id === tab.id)) return previous;
+          const next = [...previous];
+          next.splice(Math.min(at < 0 ? next.length : at, next.length), 0, tab);
+          return next;
+        });
       });
     }
     if (!closingTabs.current.get(tab.id)?.keep) setTabs((list) => list.filter((t) => t.id !== tab.id));
@@ -1285,6 +1305,14 @@ function App() {
   // Starting as the main button does: with the chosen system while it is not
   // yet installed.
   const startOptions = () => (!running && guestSystem ? { guest_system: guestSystem.guest_system } : {});
+  // 启动环境 from home, the veil and the tray: one path (startRoute). With no
+  // proxy yet it opens 设置 › 网络与代理, while the storage needs recovering
+  // 设置 › 环境与恢复; a guest system still to choose is not started.
+  const startHere = () => {
+    const route = startRoute(availability);
+    if (route === "project" || route === "network") openSettings(route);
+    else if (route === "start") return startEnvironment(startOptions());
+  };
   // The tool buttons of a failure card (failure-card.jsx). Each carries the
   // whole flow through: a start runs every stage to a ready environment, and
   // 重启环境 stops, waits for the stop to end, then starts.
@@ -1883,16 +1911,18 @@ function App() {
       if (intent.type === "open-project") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!lockBusy && running) setProjectDialog({ path: "" });
+        if (canOpenProject(availability)) setProjectDialog({ path: "" });
         return;
       }
-      let handle;
+      let handle, allowed = canUseBrowser(availability);
       if (intent.type === "new-page") handle = newPage;
       else if (intent.type === "new-incognito") handle = () => openBrowserPage(undefined, true);
       else if (intent.type === "add-favorite") handle = () => document.dispatchEvent(new Event("cage-add-favorite"));
       else if (intent.type === "show-history") handle = () => document.dispatchEvent(new Event("cage-show-history"));
-      else if (intent.type === "new-terminal") handle = newTerminalHere;
-      else if (intent.type === "focus-address") {
+      else if (intent.type === "new-terminal") {
+        handle = newTerminalHere;
+        allowed = canNewTerminal(availability);
+      } else if (intent.type === "focus-address") {
         handle = () => {
           const input = [...document.querySelectorAll("[data-browser-tab]")].find(node => node.dataset.browserTab === active)?.querySelector(".address-bar input");
           input?.focus();
@@ -1900,28 +1930,22 @@ function App() {
         };
       } else if (intent.type === "close-tab") {
         handle = () => closeTab(current);
-      } else if (intent.type === "switch-index") {
-        const tab = intent.digit === 9 ? switchTabs.at(-1) : switchTabs[intent.digit - 1];
-        if (tab) handle = () => select(tab.id);
-      } else if (intent.type === "switch-relative") {
+        allowed = Boolean(current) && tabActions(availability, current).close;
+      } else if (intent.type === "switch-index" || intent.type === "switch-relative") {
         const at = switchTabs.findIndex((t) => t.id === active);
-        const tab = switchTabs[(at + intent.direction + switchTabs.length) % switchTabs.length];
+        const tab = intent.type === "switch-index"
+          ? intent.digit === 9 ? switchTabs.at(-1) : switchTabs[intent.digit - 1]
+          : switchTabs[(at + intent.direction + switchTabs.length) % switchTabs.length];
         if (tab) handle = () => select(tab.id);
+        allowed = Boolean(tab) && tabActions(availability, tab).select;
       }
       if (handle) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        // A new terminal, or closing one, waits for a job other than a
-        // Claude Desktop install (lockBusy); the browser's own keys for one
-        // other than a Claude Desktop install, update or opening.
-        const terminalKey = intent.type === "new-terminal" || (intent.type === "close-tab" && terminal);
-        if (
-          !(terminalKey ? lockBusy : environmentBusy) &&
-          (status?.ready ||
-            (running && intent.type === "new-terminal") ||
-            (intent.type === "close-tab" && terminal))
-        )
-          void handle();
+        // Each key asks its action's rule, as its buttons do
+        // (action-availability.mjs): the browser's keys the browser's,
+        // 新建终端 and closing or switching to a terminal theirs.
+        if (allowed) void handle();
       }
     };
     window.addEventListener("keydown", key, true);
@@ -1965,15 +1989,11 @@ function App() {
       // would wait forever.
       if (["startEnvironment", "stopEnvironment"].includes(command) && (!workbenchUp || connectionError || modalOpen())) return;
       if (command === "startEnvironment") {
-        if (busy || running || startRequest) return;
-        if (storageRecovery) openSettings("project");
-        else if (setupProxy) openSettings("network");
-        else if (validGuestChoice(guestSystem) && !(!account?.guest_system && status?.local_vm_storage && !isRemoteClient() && guestSystem === undefined))
-          void startEnvironment(guestSystem ? { guest_system: guestSystem.guest_system } : {});
+        void startHere();
         return;
       }
       if (command === "stopEnvironment") {
-        if ((running || orphaned) && !startRequest && !(status?.job?.kind === "stop" && busy)) void stop();
+        if (canStop(availability)) void stop();
         return;
       }
       if (storageRecovery && ["openProject", "newTab", "newTerminal"].includes(command)) {
@@ -1982,8 +2002,7 @@ function App() {
       }
       if (command === "openProject") {
         if (
-          !busy &&
-          running &&
+          canOpenProject(availability) &&
           !settingsOpen &&
           !managementPage &&
           !dialog &&
@@ -1999,8 +2018,8 @@ function App() {
         ["newTab", "newTerminal"].includes(command)
       )
         return;
-      if (command === "newTab" && status?.ready) await newPage();
-      if (command === "newTerminal" && status?.vm_running)
+      if (command === "newTab" && canUseBrowser(availability)) await newPage();
+      if (command === "newTerminal" && canNewTerminal(availability))
         await newTerminalHere();
       if (command === "closeTab") {
         if (document.querySelector("[data-browser-dialog]")) {
@@ -2021,7 +2040,7 @@ function App() {
         )
           document.dispatchEvent(new Event("cage-close-modal"));
         else if (desktopOpen) setDesktopOpen(false);
-        else if (current) await closeTab(current);
+        else if (current && tabActions(availability, current).close) await closeTab(current);
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
@@ -2122,6 +2141,11 @@ function App() {
       : dualBrowser ? browserTabs.filter(tab => current.id === rightId ? tab.id === rightId : tab.id !== rightId) : browserTabs;
   const renameTab = (tab) =>
     setRename({ id: tab.id, title: tabName({ ...tab, incognito: false }, metadata, project, tr) });
+  // 保存名称 asks the rule of what it renames (button audit A4, B4, B5).
+  const renameSavable = Boolean(rename) && canSaveName(availability, {
+    project: rename.project, desktop: rename.desktop, session: rename.session,
+    shared: Boolean(tabs.find(tab => tab.id === rename.id)?.cli_session_id),
+  });
   const updateSharedMetadata = async (tab, changes) => {
     const updated = await api("/terminals/" + tab.sessionId + "/metadata", changes);
     terminalListRevision.current++;
@@ -2225,10 +2249,12 @@ function App() {
   const environmentVeilFor = page => {
     const state = page === "browser" ? browserVeil : desktopVeil;
     const step = environmentBusy && status.job.message ? localizeBackendMessage(status.job.message, tr) : "";
-    return <EnvironmentVeil key={page} state={state} busy={busy || Boolean(connectionError)}
+    // 启动环境 here goes the way home and the tray go (startHere, button audit A3).
+    return <EnvironmentVeil key={page} state={state}
+      busy={state === "stopped" ? !canStart(availability) : !canRecoverBrowser(availability)}
       className={page === "desktop" ? "desktop-veil" : ""}
       detail={state === "stopped" ? "" : veilDetail(tr(VEIL_TITLES[state]), step)}
-      onStart={() => startEnvironment(startOptions())} onRecover={() => startEnvironment({})} />;
+      onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
     <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
@@ -2252,8 +2278,9 @@ function App() {
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={hint}
       account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <SessionAccount header id={tab.cli_session_id}
         label={detail || tr("Claude 账号")} hint={tr(hint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
+        held={!canSwitchSessionAccount(availability)}
         onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />}
-      busy={lockBusy} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
+      availability={availability} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
       onSplit={(side, anchor) => newSplit(tab, side, anchor)}
       sidebarButton={(!firstSplitPane || tab.id === firstSplitPane) && sidebarButton(paneSide(tab.id))}
       exitButton={expandButton(tab)}
@@ -2271,7 +2298,7 @@ function App() {
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
   const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
     vertical={browserTabLayout === "vertical"}
-    ready={status.ready} busy={environmentBusy} jobBusy={lockBusy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
+    availability={availability} progress={environmentBusy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
     triggerRef={tab.id === active ? terminalTrigger : undefined}
     location={split ? `heading-${tab.id}` : "heading"} menu={terminalMenuAt(split ? `heading-${tab.id}` : "heading")}
@@ -2509,9 +2536,7 @@ function App() {
             saved={metadata}
             active={managementPage ? "" : active}
             home={!managementPage && showHome}
-            busy={busy || storageRecovery}
-            lockBusy={Boolean(lockBusy || storageRecovery)}
-            environmentBusy={Boolean(environmentBusy || storageRecovery)}
+            availability={availability}
             ready={status.ready}
             running={running}
             runtimeLabel={runtimeLabel}
@@ -2668,6 +2693,7 @@ function App() {
               enrollmentAccountID={enrollmentAccountID}
               cancelLogin={cancelAccountLogin}
               ready={Boolean(status.ready)}
+              availability={availability}
               visible={!settingsOpen && !managementPage}
               windowVisible={windowVisible}
               keyboard={status.keyboard}
@@ -2687,6 +2713,7 @@ function App() {
                 onRunningChange={handleDefaultDesktopRunning}
                 onTool={failureTool}
                 onConfirm={confirm}
+                offline={Boolean(connectionError)}
               />}
             />}
             {/* The browser page without a tab while the environment is not up. */}
@@ -2708,7 +2735,7 @@ function App() {
                 {(browserVisible || retainBrowser) && (
                   <section hidden={!browserVisible} className={`pane-lane browser-lane ${browserTabLayout === "vertical" ? "vertical-browser" : ""} ${dualBrowser ? "" : "split-" + paneSide(webPanes[0]?.id)}`}>
                     {browserTabLayout === "vertical" && <BrowserTabRail tabs={browserTabs} metadata={metadata}
-                      active={liveBrowser?.id} ready={status.ready} busy={environmentBusy} splitDrag={splitDrag}
+                      active={liveBrowser?.id} availability={availability} splitDrag={splitDrag}
                       sidebarButton={sidebarButton(paneSide(webPanes[0]?.id))}
                       onSelect={select} onClose={closeTab} onCloseMany={closeTabs} onRename={renameTab} onPin={pinTab} onReorder={reorder}
                       onNew={newPage} />}
@@ -2783,7 +2810,8 @@ function App() {
                   </> : setupProgress ? <>
                     <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装环境")}</h1>
                     <SetupProgress job={status.job}
-                      onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
+                      onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})}
+                      onTool={failureTool} disconnected={Boolean(connectionError)} />
                   </> : status.storage_missing && status.local_vm_storage && !isRemoteClient() ? <>
                     <h1>{tr("环境目录已不存在")}</h1>
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
@@ -2867,12 +2895,10 @@ function App() {
                         className="primary"
                         ref={showHome ? terminalTrigger : undefined}
                         data-terminal-location="start"
-                        disabled={lockBusy || Boolean(connectionError) || (!running && !setupProxy &&
-                          ((!account?.guest_system && status.local_vm_storage && !isRemoteClient() && guestSystem === undefined) || !validGuestChoice(guestSystem)))}
+                        disabled={!homeAction(availability, { workspace }).enabled}
                         onClick={(event) => {
-                          if (!running && setupProxy) openSettings("network");
-                          else if (!running || !status.ready)
-                            startEnvironment(!running && guestSystem ? { guest_system: guestSystem.guest_system } : {});
+                          if (!running) void startHere();
+                          else if (!status.ready) startEnvironment({});
                           else if (!workspace)
                             setProjectDialog({ path: "" });
                           else newTerminal(workspace, event.currentTarget);
@@ -2950,7 +2976,7 @@ function App() {
                       )}
                     </div>
                   )}
-                  {failureCard && status.job.failure && <FailureCard failure={status.job.failure} onTool={failureTool} />}
+                  {failureCard && status.job.failure && <FailureCard failure={status.job.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {failureCard && !status.job.failure && (() => {
                     const heading = status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">
@@ -2967,7 +2993,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, startRequest, orphaned }} />
+          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3045,7 +3071,7 @@ function App() {
                 className="primary"
                 form="rename-tab"
                 type="submit"
-                disabled={!rename.title.trim() || rename.saving}
+                disabled={!rename.title.trim() || rename.saving || !renameSavable}
               >
                 {tr("保存名称")}
               </button>
@@ -3057,7 +3083,7 @@ function App() {
             id="rename-tab"
             onSubmit={async (event) => {
               event.preventDefault();
-              if (!rename.title.trim() || rename.saving) return;
+              if (!rename.title.trim() || rename.saving || !renameSavable) return;
               if (rename.project) {
                 const group = groups.find(item => item.workspace === rename.id) || { workspace: rename.id, folders: [rename.id] };
                 setRename((current) => current && { ...current, saving: true, error: "" });
@@ -3141,6 +3167,7 @@ function App() {
               id={sessionAccount.id}
               request={desktopSessionRequest}
               onConfirm={confirm}
+              held={!canSwitchSessionAccount(availability)}
               defaultOpen
               onChanged={async (view) => {
                 sessionsChanged();
@@ -3274,7 +3301,7 @@ function StatusBar(p) {
     <span className="status-dynamic">
       {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}
       <MicrophoneIndicator mic={p.mic} />
-      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} busy={p.busy} onRestart={() => p.askRestart(p.restartPending)} onDiscard={p.discardRestart} />}
+      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} usable={canRestartNow(p.availability)} onRestart={() => p.askRestart(p.restartPending)} onDiscard={p.discardRestart} />}
       {p.pluginsAvailable && p.hostModeOn && (
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
@@ -3283,8 +3310,9 @@ function StatusBar(p) {
     <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
     {items.clock && <span className="status-slot" data-fold="0" data-fold-key="clock">{clock}</span>}
+    {/* One rule with the tray's 停止环境 (action-availability.mjs canStop). */}
     <button onClick={p.stop}
-      disabled={Boolean(p.startRequest) || (!p.running && !p.orphaned && !p.busy) || (p.status?.job?.kind === "stop" && p.busy)}
+      disabled={!canStop(p.availability)}
       title={tr("停止当前环境")}>
       <Power size={12} />
       <span>{tr("停止环境")}</span>

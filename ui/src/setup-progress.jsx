@@ -108,7 +108,7 @@ export function SetupProgress({ job, onStop, onRetry, onTool, onEnter, disconnec
         {result.current > 0 && <span className="setup-meter-current" style={{ left: `${result.done}%`, width: `${result.current}%` }} />}
       </div>
       {failed && (job.failure
-        ? <FailureCard compact failure={job.failure} onTool={onTool} hide={["settings:project", "settings:resources"]} labels={{ "settings:network": "网络代理", "settings:dns": "网络代理" }} />
+        ? <FailureCard compact failure={job.failure} onTool={onTool} busy={disconnected} hide={["settings:project", "settings:resources"]} labels={{ "settings:network": "网络代理", "settings:dns": "网络代理" }} />
         : <p className="setup-transfer-error" role="alert"><SafetyMessage message={job.error} /></p>)}
     </div>
     <div className="setup-transfer-actions">

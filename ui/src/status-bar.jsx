@@ -164,11 +164,13 @@ export function MoreMenu({ folded, items, setItem, rows }) {
 // RestartButton: the one place that says 待重启 for the whole app. It lists
 // what waits and offers 立即重启, or 放弃修改: the settings go back to what
 // the environment runs with and nothing waits (user 12-10).
-export function RestartButton({ pending, busy, onRestart, onDiscard }) {
+// usable: 立即重启 and 放弃修改 can be sent (action-availability.mjs
+// canRestartNow: the environment runs, no job does, the backend is in reach).
+export function RestartButton({ pending, usable, onRestart, onDiscard }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   return <>
-    <button className="status-restart-pending" disabled={busy} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
+    <button className="status-restart-pending" disabled={!usable} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
       <RefreshCw size={12} />
       <span>{tr("待重启")}</span>
@@ -178,10 +180,10 @@ export function RestartButton({ pending, busy, onRestart, onDiscard }) {
         {pending.map(id => <div key={id} className="status-menu-row status-menu-strong">{tr(restartSettingNames[id] ?? id)}</div>)}
       </MenuGroup>
       <div className="status-menu-sep" />
-      <button type="button" className="popup-menu-item" onClick={() => { setAnchor(null); onRestart(); }}>
+      <button type="button" className="popup-menu-item" disabled={!usable} onClick={() => { setAnchor(null); onRestart(); }}>
         <RefreshCw size={14} /><span>{tr("立即重启")}</span>
       </button>
-      <button type="button" className="popup-menu-item" onClick={() => { setAnchor(null); onDiscard(); }}>
+      <button type="button" className="popup-menu-item" disabled={!usable} onClick={() => { setAnchor(null); onDiscard(); }}>
         <Undo2 size={14} /><span>{tr("放弃修改")}</span>
       </button>
     </PopupMenu>}

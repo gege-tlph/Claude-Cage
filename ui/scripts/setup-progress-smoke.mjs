@@ -100,5 +100,30 @@ try {
   } finally {await browser.close();}
 }
 
+// The home page's install card: its failure's tools do what they say
+// (button audit A1, cage-6d 12-12). Before, the card got no onTool and its
+// tools did nothing.
+{
+  const {browser,page,state,errors} = await createWorkbench();
+  try {
+    state.status.job = {id:"setup-tools",kind:"setup",running:false,error:"代理出口不可用",message:"环境安装未完成",
+      setup_progress:{phase:"packages",label:"正在安装系统软件",received:10,total:100},
+      failure:{level:"error",stage:"安装系统软件",reason:"代理出口不可用",tools:["continue-install","settings:network"]}};
+    const panel = page.getByRole("region",{name:"环境安装进度"});
+    await panel.getByRole("alert").waitFor();
+    // 网络代理 opens 设置 › 网络与代理.
+    await panel.getByRole("button",{name:"网络代理",exact:true}).click();
+    await page.locator(".settings-page").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".settings-page").waitFor({state:"detached"});
+    // 继续安装 starts the environment again.
+    const started = page.waitForRequest(request => new URL(request.url()).pathname === "/api/start");
+    await panel.getByRole("button",{name:"继续安装",exact:true}).click();
+    await started;
+    assert.deepEqual(errors,[]);
+    console.log("PASS: the home install card's failure tools call through: 网络代理 opens the settings, 继续安装 starts.");
+  } finally {await browser.close();}
+}
+
 // Windows 11 guests (VMConnect first-time setup) were removed upstream in #531
 // (only Debian environments remain); their section went with them.

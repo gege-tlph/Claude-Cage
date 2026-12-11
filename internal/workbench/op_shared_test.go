@@ -311,3 +311,46 @@ func TestClosingClaudeTerminalRunsBesideTheInstall(t *testing.T) {
 		})
 	}
 }
+
+// A session's 置顶 and 重命名 run beside the install (button audit, cage-6d
+// 12-12), wait for nothing else and are refused during any other job, and
+// one at a time with the other shared operations.
+func TestSessionMetadataRunsBesideTheInstallOnly(t *testing.T) {
+	for _, kind := range []string{"claude-desktop-install", "claude-desktop-update", "settings"} {
+		t.Run(kind, func(t *testing.T) {
+			s, id, _ := metadataFixture(t)
+			t.Cleanup(s.jobs.close)
+			startBlockingJob(t, s, kind)
+			title, pinned := "安装时改名", true
+			got, err := s.updateSessionMetadata(id, sessionMetadataInput{Title: &title, Pinned: &pinned}, nil)
+			if kind != "claude-desktop-install" {
+				if err != errTerminalBusy {
+					t.Fatalf("during %s: %v", kind, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.Pinned {
+				t.Fatalf("not saved: %+v", got.mobileSummary)
+			}
+			record, err := s.mobileCLI.record(s.profile, id)
+			if err != nil || record.CustomTitle != title || !record.Pinned {
+				t.Fatal("the record was not saved", record, err)
+			}
+			if !s.jobs.snapshot().Running {
+				t.Fatal("the install did not keep running")
+			}
+			// Another shared operation holds its turn: this one is refused.
+			if !s.tryLockShared() {
+				t.Fatal("no shared turn")
+			}
+			_, err = s.updateSessionMetadata(id, sessionMetadataInput{Title: &title}, nil)
+			s.unlockShared()
+			if err != errTerminalBusy {
+				t.Fatalf("beside another shared operation: %v", err)
+			}
+		})
+	}
+}

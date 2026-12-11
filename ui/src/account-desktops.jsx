@@ -52,6 +52,7 @@ import {
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
+import { canCloseTerminal, canDesktopAction } from "./action-availability.mjs";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
 // with usePrivacyMask so they redraw when it changes.
@@ -390,7 +391,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // while a Claude Desktop install or update runs: the page shows its bar, and
 // opening it starts nothing (desktop-install-job.mjs). Not while another job
 // runs on a running environment: starting it would be refused.
-export function DesktopList({ model, disabled, openable = false, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+// renamable: 重命名 changes only the Desktop's record, which needs no running
+// environment (action-availability.mjs canRenameDesktop, button audit B4).
+export function DesktopList({ model, disabled, openable = false, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   usePrivacyMask();
   const { catalog, expanded, panes, pending } = model;
@@ -571,7 +574,7 @@ export function DesktopList({ model, disabled, openable = false, selected, defau
                     <DesktopRowAction
                       label={tr("重命名")}
                       icon={Pencil}
-                      disabled={Boolean(pending) || disabled}
+                      disabled={Boolean(pending) || !renamable}
                       onClick={() => onRename(defaultEntry)}
                     />
                   )}
@@ -630,7 +633,7 @@ export function DesktopList({ model, disabled, openable = false, selected, defau
                       <DesktopRowAction
                         label={tr("重命名")}
                         icon={Pencil}
-                        disabled={Boolean(pending) || disabled}
+                        disabled={Boolean(pending) || !renamable}
                         onClick={() => onRename(a)}
                       />
                     )}
@@ -942,7 +945,8 @@ function DesktopPane({
           {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
         {headerActions}
-        {onExitSplit && <button disabled={busy} onClick={onExitSplit}>{tr("退出分屏")}</button>}
+        {/* 退出分屏 only changes this window's layout (button audit B4). */}
+        {onExitSplit && <button onClick={onExitSplit}>{tr("退出分屏")}</button>}
         <button disabled={busy} onClick={close}>
           {tr(closeLabel)}
         </button>
@@ -969,6 +973,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   {
     model,
     ready = true,
+    // availability: the workbench's state (action-availability.mjs). A
+    // Desktop's or account browser's actions start a job or take the lock.
+    availability,
     visible,
     windowVisible = true,
     keyboard,
@@ -1039,7 +1046,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const route = !a.proxy_node_id ? tr("跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
     // A route that cannot be used opens nothing on another one.
     const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
-    const run = Boolean(model.pending) || !ready || desktopUpdating;
+    const run = Boolean(model.pending) || !ready || !canDesktopAction(availability);
     const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
     const fail = (error) => onStatus?.(error.message, "error");
     const items = [
@@ -1078,7 +1085,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           </button>)}
         </PopupMenu>}
         {!a.account_bound && (enrolling
-          ? <button type="button" disabled={run} onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
+          ? <button type="button" disabled={Boolean(model.pending) || !canCloseTerminal(availability, { kind: "terminal" })}
+            onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
           : <button type="button" disabled={run || blocked || Boolean(enrollmentID)}
             onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch(fail)}>{tr("授权 Code")}</button>)}
       </span>,
@@ -1156,7 +1164,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onStatus={onStatus}
             onFallback={onFallback}
             onControl={setControl}
-            busy={Boolean(model.pending) || desktopUpdating}
+            busy={Boolean(model.pending) || !canDesktopAction(availability)}
             close={() => model.act(a, "stop")}
           />
         ))}
