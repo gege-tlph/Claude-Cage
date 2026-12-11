@@ -24,6 +24,9 @@ import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canDesktopAction } from "./action-availability.mjs";
 import { desktopPageJob } from "./desktop-install-job.mjs";
 
+// The Desktop job whose failure the user closed on the Desktop page.
+let closedDesktopFailure = "";
+
 export function ClaudeDesktop({
   uploads = [],
   status,
@@ -62,7 +65,13 @@ export function ClaudeDesktop({
   // A Desktop job that failed while this page was not open (from home's
   // failure tools, 关于, another page): its failure shows here, as one that
   // failed on the page does, and nowhere else (user 12-12).
-  const [closedFailure, setClosedFailure] = useState("");
+  // Closed stays closed for that job when the page is left and opened again
+  // (live test L41, 12-12): kept outside the page, for this window.
+  const [closedFailure, setClosedFailureState] = useState(() => closedDesktopFailure);
+  const setClosedFailure = (id) => {
+    closedDesktopFailure = id;
+    setClosedFailureState(id);
+  };
   const jobFailed = !jobID && !error && desktopPageJob(status.job) && !status.job.running && Boolean(status.job.error) &&
     !status.job.canceled && status.job.id !== closedFailure;
   const shownError = error || (jobFailed ? status.job.error : "");
@@ -271,7 +280,7 @@ export function ClaudeDesktop({
           await onProjectOpened(workspace);
         }}
       />}
-      {shownError && shownFailure && <div className="desktop-failure"><FailureCard compact failure={shownFailure} onTool={desktopTool} busy={held} /></div>}
+      {shownError && shownFailure && <div className="desktop-failure"><FailureCard compact failure={shownFailure} onTool={desktopTool} busy={held} onClose={() => { setError(""); setClosedFailure(status.job?.id || ""); }} /></div>}
       {!shownFailure && (shownError || statusError || desktop?.failed) && (
         <div className="connection-banner" role="alert">
           <SafetyMessage message={shownError || statusError || (desktop?.failure_reason === "oom-kill"
