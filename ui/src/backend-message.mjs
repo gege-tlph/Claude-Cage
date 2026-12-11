@@ -624,10 +624,10 @@ function localizeComposed(trimmed, localize) {
   if ((m = trimmed.match(/^另一个操作仍在进行，请稍候：当前正在([^。]+)。请等待完成，或先停止当前操作。$/))) {
     return translateTemplate(localize, "另一个操作仍在进行，请稍候：当前正在{0}。请等待完成，或先停止当前操作。", localize(m[1])) ?? trimmed;
   }
-  if ((m = trimmed.match(/^已取消：已被(.+)替换$/))) {
+  if ((m = trimmed.match(/^已取消：已被(.+?) ?替换$/))) {
     return translateTemplate(localize, "已取消：已被{0}替换", localize(m[1])) ?? trimmed;
   }
-  if ((m = trimmed.match(/^设置已保存，后续操作已被(.+)取消$/))) {
+  if ((m = trimmed.match(/^设置已保存，后续操作已被(.+?) ?取消$/))) {
     return translateTemplate(localize, "设置已保存，后续操作已被{0}取消", localize(m[1])) ?? trimmed;
   }
   if ((m = trimmed.match(/^设置已保存，([\s\S]+)$/))) {
@@ -656,7 +656,7 @@ function localizeComposed(trimmed, localize) {
   if (templated !== null && !/\p{Script=Han}/u.test(templated)) return templated;
   const joined = localizeJoinedFailure(trimmed, localize);
   if (joined !== null) return joined;
-  if ((m = trimmed.match(/^(.+)失败$/)) && JOB_NAMES.has(m[1])) {
+  if ((m = trimmed.match(/^(.+?) ?失败$/)) && JOB_NAMES.has(m[1])) {
     return translateTemplate(localize, "{0}失败", localize(m[1])) ?? trimmed;
   }
   if ((m = trimmed.match(/^([^：。]+)失败：([^。]+)。([\s\S]*)$/))) {

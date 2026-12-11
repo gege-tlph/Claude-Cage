@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -272,7 +274,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		if m.state.Recovery == "" && errors.As(original, &recoveryFailure) {
 			m.state.Recovery = recoveryFailure.Recovery
 		}
-		m.state.Message = jobName(m.state.Kind) + "失败"
+		m.state.Message = jobNameBefore(m.state.Kind) + "失败"
 		var networkFailure networkCheckError
 		var draftPending staticDraftPendingError
 		if (m.state.Kind == "start" || m.state.Kind == "rebuild") && errors.As(original, &networkFailure) {
@@ -309,6 +311,17 @@ func jobName(kind string) string {
 	return "本次操作"
 }
 
+// jobNameBefore is jobName with Chinese text to follow: a name ending in a
+// Latin letter or digit (安装 Claude Desktop) keeps a space before it, as the
+// rest of the interface writes 「Claude Desktop 已…」.
+func jobNameBefore(kind string) string {
+	name := jobName(kind)
+	if last := name[len(name)-1]; last < utf8.RuneSelf && (unicode.IsLetter(rune(last)) || unicode.IsDigit(rune(last))) {
+		return name + " "
+	}
+	return name
+}
+
 // supersededJob keeps the replaced job queryable, so a caller polling its own
 // job learns that another submission replaced it instead of losing the record.
 func supersededJob(previous, next Job) Job {
@@ -323,9 +336,9 @@ func supersededJob(previous, next Job) Job {
 		if previous.CanceledBy == "" && next.Initiator != "" {
 			previous.CanceledBy = next.Initiator
 		}
-		previous.Message = "已取消：已被" + jobName(next.Kind) + "替换"
+		previous.Message = "已取消：已被" + jobNameBefore(next.Kind) + "替换"
 		if previous.SettingsSaved {
-			previous.Message = "设置已保存，后续操作已被" + jobName(next.Kind) + "取消"
+			previous.Message = "设置已保存，后续操作已被" + jobNameBefore(next.Kind) + "取消"
 		}
 		logMsg := previous.Kind + " canceled; superseded by " + next.Kind
 		if previous.CanceledBy != "" {
