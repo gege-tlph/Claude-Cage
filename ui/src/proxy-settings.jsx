@@ -94,7 +94,7 @@ const emptyManual = {
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
-export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false }) {
+export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -555,6 +555,18 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
   // card carries it on (user's call, 2026-11-30).
   const [ferryResume, setFerryResume] = useState(false);
   const tabClicked = useRef(false);
+  // Asked for from an account whose Ferry exit stopped: 外部导入, with the
+  // Ferry sign-in open.
+  useEffect(() => {
+    if (!ferrySignIn) return;
+    tabChosen.current = true;
+    tabClicked.current = true;
+    setTab("import");
+    setFerryResume(true);
+    // Handled: a later mount of this section (back from another) opens
+    // nothing by itself.
+    onFerrySignInOpened?.();
+  }, [ferrySignIn]);
   useEffect(() => {
     if (!proxy || tabChosen.current) return;
     tabChosen.current = true;
@@ -833,7 +845,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
         <div className="proxy-import-tab">
           {getClientContext().mode === "local" && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
-          <FerryImport proxy={proxy} busy={busy} resume={ferryResume} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
+          <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
       )}
       {tab === "nodes" && (

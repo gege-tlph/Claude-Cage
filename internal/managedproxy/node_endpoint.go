@@ -29,7 +29,7 @@ func (s Store) NodeEndpoint(id string) (string, error) {
 		return fmt.Sprintf("socks5://%s@127.0.0.1:%d", url.UserPassword(nodeUser(id), s.nodePassword(id)), s.Port), nil
 	}
 	if _, ok := s.Find(id); !ok {
-		return "", errAccountExitGone
+		return "", ErrAccountExitGone
 	}
 	// An account always exits through a remote node, never a local relay.
 	if s.BlockedNodes()[id] != "" || s.LocalRelay(id) {
@@ -44,6 +44,17 @@ func (s Store) NodeEndpoint(id string) (string, error) {
 // its first candidate while the core does not say. ok is false for a route
 // of one node, which has no 前置.
 func (s Store) RelayEndpoint(active func(group string) string) (endpoint string, ok bool, err error) {
+	id, ok, err := s.RelayNode(active)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	endpoint, err = s.NodeEndpoint(id)
+	return endpoint, err == nil, err
+}
+
+// RelayNode is the node RelayEndpoint goes through: the hop before the
+// exit, an auto 前置's live member. ok is false for a route of one node.
+func (s Store) RelayNode(active func(group string) string) (id string, ok bool, err error) {
 	if len(s.RouteHops) >= 2 {
 		hops, err := s.ResolveRoute()
 		if err != nil {
@@ -57,14 +68,12 @@ func (s Store) RelayEndpoint(active func(group string) string) (endpoint string,
 				id = now
 			}
 		}
-		endpoint, err = s.NodeEndpoint(id)
-		return endpoint, err == nil, err
+		return id, true, nil
 	}
 	if len(s.Chain) < 2 {
 		return "", false, nil
 	}
-	endpoint, err = s.NodeEndpoint(s.Chain[len(s.Chain)-2])
-	return endpoint, err == nil, err
+	return s.Chain[len(s.Chain)-2], true, nil
 }
 
 // ActiveMember names the node a group of the running core uses now, or ""

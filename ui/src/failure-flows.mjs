@@ -1,5 +1,5 @@
 import { hopsFromProxy, routeBody } from "./relay-group.mjs";
-import { ferryChainInUse, restoreFerryChain } from "./ferry-chain.mjs";
+import { exclusiveFerryRun, ferryChainInUse, restoreFerryChain } from "./ferry-chain.mjs";
 
 // The flows the failure card's tools run (failure-card.jsx). Each carries
 // what the user started through to its end, never only the step that failed:
@@ -75,7 +75,7 @@ export const ROUTE_REMOVED_CONFIRM = {
 // does, so the network is off only meanwhile.
 export const FERRY_ROUTE_REMOVED_CONFIRM = {
   title: "更新订阅并重新配对 Ferry 代理链？",
-  body: "当前前置或出口不在更新后的订阅里，更新后用新节点重新配对，期间断网。",
+  body: "代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。",
   confirm: "更新并重新配对",
   danger: true,
 };
@@ -104,7 +104,7 @@ export async function repairAfterRouteDropped(api, ferry, job, { recheck = true 
   if (!ferry) return job && { ...job, routeDropped: true };
   try {
     if (recheck) await restoreFerry(api);
-    else await restoreFerryChain(api, async (action, input) => ended(await waitForJob(api, (await api(`/proxy/${action}`, input)).id)));
+    else await exclusiveFerryRun(() => restoreFerryChain(api, async (action, input) => ended(await waitForJob(api, (await api(`/proxy/${action}`, input)).id))));
   } catch (error) {
     throw Object.assign(error, { routeDropped: true });
   }
@@ -198,7 +198,8 @@ export async function desktopFlow(api, ...actions) {
 // running, else start() starts it.
 export async function restoreFerry(api, start) {
   const runJob = async (action, input) => ended(await waitForJob(api, (await api(`/proxy/${action}`, input)).id));
-  await restoreFerryChain(api, runJob);
+  // One Ferry run at a time, with the card's (review 12-12 #10).
+  await exclusiveFerryRun(() => restoreFerryChain(api, runJob));
   if ((await api("/status")).vm_running) return recheckNetwork(api);
   if (start) return start();
 }

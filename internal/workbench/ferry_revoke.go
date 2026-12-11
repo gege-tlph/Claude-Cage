@@ -143,6 +143,15 @@ func (s *Server) ferryRevokedAs(sent string, notify, own bool) bool {
 // Ferry does not know it is there. Signing in again gives it a place and its
 // own subscription; the card says 需要重新登录 Ferry. nil for any other failure.
 func (s *Server) ferryCageOnlyFailure(lead string, err error, p managedproxy.Store, index int) *usererror.Failure {
+	// The Ferry source's link is gone (HTTP 404): this computer's place was
+	// given back or replaced (a sign-out, a new link while signed out). A
+	// new link from the provider is not the way back: signing in to Ferry is
+	// (audit 12-12 I1).
+	if !errors.Is(err, managedproxy.ErrSubscriptionCageOnly) && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index {
+		if m := subscriptionHTTPStatus.FindStringSubmatch(err.Error()); m != nil && m[1] == "404" {
+			return usererror.Fail(lead, "原因是 Ferry 已不再提供这台电脑的订阅（HTTP 404）", "登录 Ferry", err, usererror.ToolSettingsNetwork).WithLevel(usererror.LevelWarn)
+		}
+	}
 	// Signed in: this computer has its own link, which the long poll brings.
 	if !errors.Is(err, managedproxy.ErrSubscriptionCageOnly) || loadFerryState(s.profile).Session != "" {
 		return nil
@@ -258,7 +267,7 @@ func ferryCleanupPlan(p managedproxy.Store, state ferryState, active func(group 
 	if index < 0 || !p.UsesSource(p.Sources[index].ID) && !sourceHasNode(p.Sources[index], p.Selected) {
 		return ferryCleanup{index: index}
 	}
-	node := ferryFallbackNode(p, p.Sources[index], active)
+	node := ferryFallbackNode(p, p.Sources[index], state.RelaySource, active)
 	return ferryCleanup{index: index, node: node, wait: node == ""}
 }
 
@@ -267,7 +276,7 @@ func ferryCleanupPlan(p managedproxy.Store, state ferryState, active func(group 
 // exit, for an auto 前置 the node it uses now (else its first candidate) —
 // or, for a route without one, the first node of the relay subscription
 // that can be an exit. "" when there is none.
-func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, active func(group string) string) string {
+func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, relayID string, active func(group string) string) string {
 	blocked := p.BlockedNodes()
 	usable := func(id string) bool {
 		if id == "" || blocked[id] != "" || sourceHasNode(ferry, id) {
@@ -308,8 +317,18 @@ func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, active f
 			}
 		}
 	}
-	for _, src := range p.Sources {
-		if src.Name != ferryRelaySourceName {
+	// The relay subscription recorded at the sign-in first (found by ID
+	// after a rename), then any by its name.
+	relays := make([]managedproxy.Source, 0, len(p.Sources))
+	for _, recorded := range []bool{true, false} {
+		for _, src := range p.Sources {
+			if (relayID != "" && src.ID == relayID) == recorded {
+				relays = append(relays, src)
+			}
+		}
+	}
+	for _, src := range relays {
+		if src.Name != ferryRelaySourceName && (relayID == "" || src.ID != relayID) {
 			continue
 		}
 		for _, n := range src.Nodes {
@@ -358,6 +377,11 @@ func (s *Server) ferryCleanUp() (err error) {
 		return nil
 	}
 	if index := ferrySourceIndex(p, state); index >= 0 {
+		// Accounts on its exits keep them (user, 2026-12-12): their card
+		// says the Ferry exit stopped, and a sign-in brings them back.
+		if err := ferryNoteStopped(s, p.Sources[index]); err != nil {
+			return err
+		}
 		if err := s.changeProxy("delete", proxyInput{ID: p.Sources[index].ID}, nil); err != nil {
 			return err
 		}

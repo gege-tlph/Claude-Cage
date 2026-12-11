@@ -3,15 +3,19 @@ package workbench
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +27,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // Ferry is a sing-box panel an organisation runs for its exits. In the
@@ -35,6 +40,7 @@ import (
 const (
 	ferryMaxReply = 1 << 20
 	ferryMaxExits = 300
+	ferryMaxState = 4 << 20
 )
 
 var ferryRegionCode = regexp.MustCompile(`^[A-Z]{2}$`)
@@ -74,21 +80,25 @@ func (s *Server) ferrySaveExits(input proxyInput, pauseVersion *uint64) error {
 		}
 		err := s.changeProxy("refresh", proxyInput{ID: src.ID, viaFerry: true}, pauseVersion)
 		s.ferryRememberSource(src.ID)
+		s.ferryResumeStoppedExits(src.ID)
 		return err
 	}
 	input.viaFerry = true
-	if err := s.changeProxy("import", input, pauseVersion); err != nil {
-		return err
-	}
-	if p, err := managedproxy.Load(s.profile); err == nil {
+	err = s.changeProxy("import", input, pauseVersion)
+	// An import can fail after the store was saved (the network check after
+	// the apply): the source is there all the same, and recorded, or the
+	// exit watcher, the follow and the revoke cleanup would ignore it until
+	// the next sign-in (audit 12-12 M3).
+	if p, e := managedproxy.Load(s.profile); e == nil {
 		for i := len(p.Sources) - 1; i >= 0; i-- {
 			if p.Sources[i].Name == input.Name && p.Sources[i].URL == input.URL {
 				s.ferryRememberSource(p.Sources[i].ID)
+				s.ferryResumeStoppedExits(p.Sources[i].ID)
 				break
 			}
 		}
 	}
-	return nil
+	return err
 }
 
 // ferryKnownSource is the source a sign-in updates in place, or -1: the one
@@ -285,6 +295,168 @@ func (s *Server) ferryFollowAccounts(sourceID string, before []managedproxy.Node
 	}
 }
 
+// errFerryExitStopped: an account's Ferry exit stopped when this computer was
+// signed out of Ferry (StoppedExits).
+var errFerryExitStopped = errors.New("使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。")
+
+// ferryExitStopped says the account exit is a Ferry exit that stopped at a
+// sign-out and is gone from the store.
+func (s *Server) ferryExitStopped(p managedproxy.Store, exit string) bool {
+	if exit == "" {
+		return false
+	}
+	if _, stopped := loadFerryState(s.profile).StoppedExits[exit]; !stopped {
+		return false
+	}
+	_, found := p.Find(exit)
+	return !found
+}
+
+// ferryStoppedExit is a Ferry exit an account was on when this computer was
+// signed out, with the Ferry and the user it was theirs on.
+type ferryStoppedExit struct {
+	Name   string `json:"name"`
+	Server string `json:"server,omitempty"`
+	User   string `json:"user,omitempty"`
+}
+
+// ferryNoteStoppedExits records the Ferry exits of source that accounts use,
+// before a cleanup removes it. An error stops the cleanup, which is tried
+// again later: removing the source unrecorded would leave the accounts
+// without their reason and without the way back (review 12-12).
+func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) error {
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	ids := []string{list.PendingProxyNode}
+	for _, a := range list.Accounts {
+		ids = append(ids, a.ProxyNodeID)
+	}
+	used := map[string]string{}
+	for _, id := range ids {
+		for _, n := range src.Nodes {
+			if n.ID == id {
+				used[id] = n.Name
+			}
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	_, err = s.ferryUpdateState(func(state *ferryState) bool {
+		if state.StoppedExits == nil {
+			state.StoppedExits = map[string]ferryStoppedExit{}
+		}
+		for id, name := range used {
+			state.StoppedExits[id] = ferryStoppedExit{Name: name, Server: state.Server, User: state.User}
+		}
+		return true
+	})
+	return err
+}
+
+// ferryNoteStopped records them for the cleanup. Tests replace it.
+var ferryNoteStopped = func(s *Server, src managedproxy.Source) error { return s.ferryNoteStoppedExits(src) }
+
+// ferryResumeStoppedExits puts the accounts on stopped Ferry exits on the
+// Ferry source imported again, only when it is clearly the same exit (the
+// user's reason for keeping them was the region, 2026-12-12): a sign-in to
+// the same Ferry as the same user, and the exit of the same name, else one
+// of the same region. Otherwise the account stays on 「Ferry 出口已停用」
+// until the user picks; records of another Ferry or user wait for theirs.
+// The route is applied as any account change is.
+func (s *Server) ferryResumeStoppedExits(sourceID string) {
+	state := loadFerryState(s.profile)
+	stopped := state.StoppedExits
+	if len(stopped) == 0 {
+		return
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return
+	}
+	index := slices.IndexFunc(p.Sources, func(src managedproxy.Source) bool { return src.ID == sourceID })
+	if index < 0 || len(p.Sources[index].Nodes) == 0 {
+		return
+	}
+	nodes, blocked := p.Sources[index].Nodes, p.BlockedNodes()
+	mine := func(e ferryStoppedExit) bool {
+		return ferryServerKey(e.Server) == ferryServerKey(state.Server) && strings.EqualFold(strings.TrimSpace(e.User), strings.TrimSpace(state.User))
+	}
+	resumed := map[string]bool{}
+	replace := func(id string) (string, bool) {
+		e, ok := stopped[id]
+		if !ok || !mine(e) {
+			return "", false
+		}
+		if _, still := p.Find(id); still {
+			return "", false
+		}
+		for _, n := range nodes {
+			if n.Name == e.Name && blocked[n.ID] == "" {
+				resumed[id] = true
+				return n.ID, true
+			}
+		}
+		if region := flagRegion(e.Name); region != "" {
+			for _, n := range nodes {
+				if flagRegion(n.Name) == region && blocked[n.ID] == "" {
+					resumed[id] = true
+					return n.ID, true
+				}
+			}
+		}
+		return "", false
+	}
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	inUse := map[string]bool{}
+	if err == nil {
+		moved := 0
+		for i := range list.Accounts {
+			if next, ok := replace(list.Accounts[i].ProxyNodeID); ok {
+				list.Accounts[i].ProxyNodeID, list.Accounts[i].ProxyViaID = next, ""
+				moved++
+			}
+			inUse[list.Accounts[i].ProxyNodeID] = true
+		}
+		if next, ok := replace(list.PendingProxyNode); ok {
+			list.PendingProxyNode, list.PendingProxyVia = next, ""
+			moved++
+		}
+		inUse[list.PendingProxyNode] = true
+		if moved > 0 {
+			err = s.saveClaudeAccounts(list)
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return
+	}
+	// Records an account came back from, or no account is on any more (the
+	// user chose another exit), go; the others stay.
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		changed := false
+		for id := range state.StoppedExits {
+			if resumed[id] || !inUse[id] {
+				delete(state.StoppedExits, id)
+				changed = true
+			}
+		}
+		if len(state.StoppedExits) == 0 {
+			state.StoppedExits = nil
+		}
+		return changed
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
+}
+
 // copyRouteHops copies hops deep enough to change a hop's node or a group's
 // chosen nodes without touching the store they came from.
 func copyRouteHops(hops []managedproxy.RouteHop) []managedproxy.RouteHop {
@@ -319,6 +491,9 @@ type ferryState struct {
 	User   string      `json:"user,omitempty"`
 	Exits  []ferryExit `json:"exits,omitempty"`
 	Source string      `json:"source,omitempty"`
+	// RelaySource is the relay subscription (前置订阅) the sign-in went
+	// through, by ID: one the user renamed is still found (audit 12-12 I3).
+	RelaySource string `json:"relay_source,omitempty"`
 	// Session is this computer's Ferry session (ferry_session.go), a
 	// credential: it never leaves the backend. SessionEnded: Ferry ended it.
 	Session      string `json:"session,omitempty"`
@@ -351,6 +526,11 @@ type ferryState struct {
 	// longer serves them (the account got a limit of computers, 2026-11-30):
 	// signing in again gives this computer its own.
 	SubscriptionOff bool `json:"subscription_off,omitempty"`
+	// StoppedExits are the Ferry exits Claude accounts were on when this
+	// computer was signed out (node ID → name). The accounts keep them, not
+	// moved to a relay in another region (user, 2026-12-12): their card says
+	// so, and the next sign-in puts them on Ferry's exits again.
+	StoppedExits map[string]ferryStoppedExit `json:"stopped_ferry_exits,omitempty"`
 }
 
 func loadFerryState(profile string) ferryState {
@@ -365,24 +545,64 @@ func readFerryState(profile string) (ferryState, error) {
 	if profile == "" {
 		return state, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(profile, "ferry.json"))
+	raw, err := ferryFileRetry(func() ([]byte, error) { return os.ReadFile(filepath.Join(profile, "ferry.json")) })
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
-	if err == nil && len(raw) >= 64<<10 {
-		err = errors.New("ferry.json is too large")
+	if err != nil {
+		return state, err
 	}
-	if err == nil {
-		err = json.Unmarshal(raw, &state)
+	// Room for what a sign-in may keep: up to 300 exits with long names,
+	// escaped (review 12-12 #3: 64 KiB called a valid file damaged).
+	if len(raw) > ferryMaxState {
+		return state, fmt.Errorf("%w: too large", errFerryStateDamaged)
 	}
-	return state, err
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return ferryState{}, fmt.Errorf("%w: %v", errFerryStateDamaged, err)
+	}
+	return state, nil
 }
+
+// errFerryStateDamaged: ferry.json is there and was read, but is not Ferry's
+// state (cut off, damaged), unlike a file that cannot be read now.
+var errFerryStateDamaged = errors.New("ferry.json is damaged")
 
 func saveFerryState(profile string, state ferryState) error {
 	if profile == "" {
 		return nil
 	}
-	return writePrivate(filepath.Join(profile, "ferry.json"), state)
+	_, err := ferryFileRetry(func() ([]byte, error) { return nil, writePrivate(filepath.Join(profile, "ferry.json"), state) })
+	return err
+}
+
+// ferryFileRetry runs a read or write of ferry.json again for a moment while
+// Windows says the file is busy. Replacing it fails with "Access is denied"
+// while any other read has it open (the card reads it every few seconds,
+// the long poll, the heartbeat and the watcher too), and a read during that
+// replace fails the same way: the change was lost (the long poll's next
+// state, review 12-12), or the state read as missing.
+func ferryFileRetry(op func() ([]byte, error)) ([]byte, error) {
+	raw, err := op()
+	for try := 0; err != nil && ferryFileBusy(err) && try < ferryFileRetries; try++ {
+		time.Sleep(ferryFileWait)
+		raw, err = op()
+	}
+	return raw, err
+}
+
+// How often and how long a busy ferry.json is tried again (about a second
+// in all; a read of it takes well under a millisecond).
+const (
+	ferryFileRetries = 40
+	ferryFileWait    = 25 * time.Millisecond
+)
+
+// ferryFileBusy: Windows refused the file for another open handle.
+func ferryFileBusy(err error) bool {
+	if runtime.GOOS != "windows" || errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "used by another process")
 }
 
 // ferryUpdateState reads ferry.json, lets change edit it, and saves it when
@@ -391,7 +611,24 @@ func saveFerryState(profile string, state ferryState) error {
 func (s *Server) ferryUpdateState(change func(*ferryState) bool) (ferryState, error) {
 	s.ferryStateMu.Lock()
 	defer s.ferryStateMu.Unlock()
-	state := loadFerryState(s.profile)
+	// A damaged ferry.json (cut off, not JSON) is kept aside as
+	// ferry.json.bad-<time> and the state starts afresh: refusing every
+	// write would leave a sign-in without its session for good. One that
+	// cannot be read now (in use, no access) is not written over (audit
+	// 12-12 L8, review #6).
+	state, err := readFerryState(s.profile)
+	if errors.Is(err, errFerryStateDamaged) {
+		path := filepath.Join(s.profile, "ferry.json")
+		bad := fmt.Sprintf("%s.bad-%d", path, time.Now().Unix())
+		if e := os.Rename(path, bad); e != nil {
+			return state, err
+		}
+		diagnostics.Log("warn", "ferry", "ferry.json 已损坏，另存为 "+filepath.Base(bad)+" 后重新记录")
+		state, err = ferryState{}, nil
+	}
+	if err != nil {
+		return state, err
+	}
 	if !change(&state) {
 		return state, nil
 	}
@@ -414,7 +651,7 @@ func (s *Server) ferryStatus(w http.ResponseWriter, r *http.Request) {
 	if lastUser == "" {
 		lastUser = state.User
 	}
-	jsonReply(w, map[string]any{"server": state.Server, "user": state.User, "exits": exits, "source": state.Source,
+	jsonReply(w, map[string]any{"server": state.Server, "user": state.User, "exits": exits, "source": state.Source, "relay_source": state.RelaySource,
 		"last_server": lastServer, "last_user": lastUser,
 		"signed_in": state.Session != "", "session_ended": state.SessionEnded, "account_off": state.AccountOff, "device": s.ferryDevice(),
 		"device_name": ferryDeviceName(), "max_devices": state.MaxDevices,
@@ -437,6 +674,10 @@ type ferryLoginReply struct {
 	// the long poll waits on first.
 	MaxDevices int    `json:"max_devices"`
 	State      string `json:"state"`
+	// SeatReused: Ferry gave this computer its own place back (same device
+	// or old session), with the same link and credentials; false for a new
+	// place or an account without a limit. Older Ferry servers leave it out.
+	SeatReused *bool `json:"seat_reused"`
 }
 
 // ferryDeviceLimit is Ferry's 409 device_limit: the account is signed in on
@@ -519,6 +760,54 @@ type ferryError struct {
 
 func (e *ferryError) Error() string { return e.message }
 
+// ferryUnreachable: the request got no answer from Ferry, or could not go out
+// (no route applied). The sign-in answers it with X-Cage-Recovery
+// ferry-unreachable, so the page can try the relay it measured instead of the
+// route in use.
+type ferryUnreachable struct {
+	status   int
+	message  string
+	timedOut bool
+	cause    error
+}
+
+func (e *ferryUnreachable) Error() string { return e.message }
+func (e *ferryUnreachable) Unwrap() error { return e.cause }
+
+// ferryReachFailure says why a request did not reach Ferry: the certificate,
+// the local core, the 前置 (hop, its name when known) that could not reach
+// Ferry or resolve its name, a dropped connection, or a timeout.
+func ferryReachFailure(err error, timedOut bool, hop string) *ferryUnreachable {
+	via := "经前置"
+	if hop != "" {
+		via = "经前置 " + hop + " "
+	}
+	var dial *net.OpError
+	var dns *net.DNSError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var verify *tls.CertificateVerificationError
+	text := "无法连接 Ferry"
+	switch {
+	case errors.As(err, &authority), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verify):
+		text = "无法连接 Ferry：Ferry 的证书验证未通过"
+	case errors.As(err, &dial) && dial.Op == "dial":
+		text = "无法连接 Ferry：连不上本机代理核心"
+	case timedOut || usererror.TimedOut(err):
+		text = "无法连接 Ferry：" + via + "连接 Ferry 超时"
+	case errors.As(err, &dns) || strings.Contains(err.Error(), "no such host"):
+		text = "无法连接 Ferry：" + via + "解析不了 Ferry 的域名"
+	case errors.As(err, &dial) && strings.HasPrefix(dial.Op, "socks"):
+		// The core answered the CONNECT with a failure: the 前置 could not
+		// reach Ferry.
+		text = "无法连接 Ferry：" + via + "连不上 Ferry 服务器"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), usererror.ConnReset(err):
+		text = "无法连接 Ferry：Ferry 中途断开了连接"
+	}
+	return &ferryUnreachable{status: http.StatusBadGateway, message: text, timedOut: timedOut, cause: err}
+}
+
 // ferryEndpoint joins an API path onto the server address the user entered.
 func ferryEndpoint(server, path string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(server))
@@ -533,6 +822,9 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 		Server   string `json:"server"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// RelaySource: the relay subscription the page will chain with,
+		// checked as well as the one the sign-in went through.
+		RelaySource string `json:"relay_source"`
 	}
 	if !readJSON(w, r, &in, 64<<10) {
 		return
@@ -556,6 +848,12 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": "device_limit", "message": full.Error(), "limit": full.Limit, "devices": full.Devices})
 			return
 		}
+		var unreachable *ferryUnreachable
+		if errors.As(err, &unreachable) {
+			w.Header().Set("X-Cage-Recovery", ferryUnreachableRecovery)
+			http.Error(w, unreachable.message, unreachable.status)
+			return
+		}
 		if errors.As(err, &fe) {
 			http.Error(w, fe.message, fe.status)
 			return
@@ -565,9 +863,21 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ferry's own subscription is the exits, not a relay: a 前置订阅 that is
 	// Ferry's (same host and port as the subscription it sends) is refused.
-	if p, err := managedproxy.Load(s.profile); err == nil && ferryRelayIsFerry(p, reply.SubURL) {
+	// Only the relay this sign-in went through counts: a wrong link the
+	// user is replacing may still be there (it goes once nothing uses it),
+	// and must not refuse the corrected one (review 12-12 #3).
+	p, err := managedproxy.Load(s.profile)
+	relayID := ""
+	if err == nil {
+		relayID = ferryRelaySourceID(p, loadFerryState(s.profile).RelaySource, s.ferryActiveMember)
+	}
+	if err == nil && (ferryRelayIsFerry(p, reply.SubURL, relayID) || ferryRelayIsFerry(p, reply.SubURL, in.RelaySource)) {
+		w.Header().Set("X-Cage-Recovery", ferryRelayIsFerryRecovery)
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
+	}
+	if relayID != "" {
+		s.ferryRememberRelay(relayID)
 	}
 	// The subscription link is a credential: like every saved source it stays
 	// in the backend (proxy status shows only its host). The exits are
@@ -584,7 +894,14 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	pauseVersion := s.safety.pauseVersion
 	s.mu.Unlock()
+	// Signed in already: a job that started meanwhile (a monitor round's
+	// update) is waited for a little, so the session does not stay without
+	// its exits (audit 12-12 L2).
 	job, err := s.submitJobWithInitiator(requestInitiator(r), "proxy", func() error { return ferryImport(s, input, &pauseVersion) })
+	for wait := time.Now().Add(ferryImportWait); errors.Is(err, errJobBusy) && time.Now().Before(wait) && r.Context().Err() == nil; {
+		time.Sleep(250 * time.Millisecond)
+		job, err = s.submitJobWithInitiator(requestInitiator(r), "proxy", func() error { return ferryImport(s, input, &pauseVersion) })
+	}
 	switch {
 	case errors.Is(err, errJobsClosed):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -621,15 +938,22 @@ const ferryRelaySourceName = managedproxy.RelaySourceName
 
 var errFerryRelayIsFerry = errors.New("前置订阅不能用 Ferry 的订阅链接")
 
-// ferryRelayIsFerry: the relay subscription is served from the host and port
-// Ferry sends its own subscription from.
-func ferryRelayIsFerry(p managedproxy.Store, subURL string) bool {
+// The sign-in's X-Cage-Recovery codes: the page matches these, not the
+// message, which it shows translated.
+const (
+	ferryRelayIsFerryRecovery = "ferry-relay-is-ferry"
+	ferryUnreachableRecovery  = "ferry-unreachable"
+)
+
+// ferryRelayIsFerry: the relay subscription relayID (ferryRelaySourceID) is
+// served from the host and port Ferry sends its own subscription from.
+func ferryRelayIsFerry(p managedproxy.Store, subURL, relayID string) bool {
 	sub, err := url.Parse(subURL)
-	if err != nil || sub.Host == "" {
+	if err != nil || sub.Host == "" || relayID == "" {
 		return false
 	}
 	for _, src := range p.Sources {
-		if !src.IsRelaySubscription() {
+		if src.ID != relayID {
 			continue
 		}
 		if relay, err := url.Parse(src.URL); err == nil && strings.EqualFold(relay.Host, sub.Host) {
@@ -638,6 +962,55 @@ func ferryRelayIsFerry(p managedproxy.Store, subURL string) bool {
 	}
 	return false
 }
+
+// ferryActiveMember is the node an auto 前置 of the running core uses now.
+func (s *Server) ferryActiveMember(group string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return readRelayGroupActive(ctx, s.profile, group)
+}
+
+// ferryRememberRelay records the relay subscription of this sign-in by ID.
+func (s *Server) ferryRememberRelay(id string) {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if state.RelaySource == id {
+			return false
+		}
+		state.RelaySource = id
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
+}
+
+// ferryRelaySourceID is the relay subscription the route reaches Ferry
+// through (its 前置, or the lone node), else the last one imported; "" when
+// there is none. A relay subscription is one named 前置订阅, or the one
+// recorded at the last sign-in (renamed since).
+func ferryRelaySourceID(p managedproxy.Store, recorded string, active func(group string) string) string {
+	relay := func(src managedproxy.Source) bool {
+		return src.IsRelaySubscription() || recorded != "" && src.ID == recorded && src.URL != ""
+	}
+	node, ok, err := p.RelayNode(active)
+	if err != nil || !ok {
+		node = p.Selected
+	}
+	for _, src := range p.Sources {
+		if relay(src) && sourceHasNode(src, node) {
+			return src.ID
+		}
+	}
+	for i := len(p.Sources) - 1; i >= 0; i-- {
+		if relay(p.Sources[i]) {
+			return p.Sources[i].ID
+		}
+	}
+	return ""
+}
+
+// ferryImportWait is how long a sign-in waits for a job that started after
+// it was checked. Tests replace it.
+var ferryImportWait = 15 * time.Second
 
 // The source the exits are imported as, and how often it is refreshed
 // (Ferry answers with Profile-Update-Interval: 12).
@@ -658,20 +1031,42 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	}
 	client, err := ferryClientFor(s)
 	if err != nil {
-		return ferryLoginReply{}, &ferryError{http.StatusConflict, err.Error()}
+		return ferryLoginReply{}, &ferryUnreachable{status: http.StatusConflict, message: err.Error(), cause: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	state := loadFerryState(s.profile)
-	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, s.ferryDevice(), ferryDeviceName())
-	if err != nil {
-		// An answer Cage cannot use still took a place: give it back (best
-		// effort; signing in again here gets the same place anyway).
-		if reply.Session != "" {
-			if logout, e := ferryEndpoint(server, "cage/v1/logout"); e == nil {
-				_, _, _ = ferryRequest(ctx, client, logout, reply.Session, []byte("{}"))
-			}
+	// Whether this computer held its place on the account: unknown when
+	// ferry.json cannot be read now, and then taken as held, so an older
+	// Ferry (no seat_reused) is never told to free it (review 12-12 #1).
+	state, readErr := readFerryState(s.profile)
+	held := readErr != nil || ferryHeldSeat(state, server, username)
+	device := s.ferryDevice()
+	if device == "" {
+		// No ID of its own to sign in with: never one shared with others.
+		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
+	}
+	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, device, ferryDeviceName())
+	if unreachable := (*ferryUnreachable)(nil); errors.As(err, &unreachable) && unreachable.cause != nil {
+		// Name the 前置 the sign-in went through.
+		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())
+	}
+	if reply.SeatReused != nil {
+		held = *reply.SeatReused
+	}
+	if err != nil && reply.Session != "" {
+		if held {
+			// Ferry gave this computer's own place a new session: the old one
+			// is gone. Signing it out would end the place its exits run on
+			// (audit 12-12 M1), so the new session is kept and nothing is
+			// imported; the card shows why.
+			s.ferryKeepSession(state.Session, reply)
+		} else {
+			// A place this sign-in took for an answer Cage cannot use goes
+			// back (best effort; signing in again gets the same place anyway).
+			ferryGiveBack(ctx, client, server, reply.Session)
 		}
+	}
+	if err != nil {
 		return ferryLoginReply{}, err
 	}
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
@@ -686,11 +1081,74 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		state.Revoked, state.Cleanup, state.Fallback, state.SubscriptionOff = 0, false, "", false
 		return true
 	}); err != nil {
+		// The session cannot be kept: the sign-in did not happen here. A
+		// place it newly took goes back; this computer's own stays.
 		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+		if !held && reply.Session != "" {
+			ferryGiveBack(ctx, client, server, reply.Session)
+		}
+		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
 	}
 	s.ferryRevokedAt.Store(0) // A page opened from now on has nothing to say.
 	s.ferryEventsSync()
 	return reply, nil
+}
+
+// ferryHeldSeat says this computer already had its place on the account it
+// signs in to: Ferry then gives that place a new session rather than a new
+// place. Signed in before (or its session ended, the place stays), or its
+// exits are imported and it was not signed out of a limited account since.
+// Only for a Ferry that does not say so itself (seat_reused).
+func ferryHeldSeat(state ferryState, server, username string) bool {
+	if ferryServerKey(state.Server) != ferryServerKey(server) || !strings.EqualFold(strings.TrimSpace(state.User), strings.TrimSpace(username)) {
+		return false
+	}
+	return state.Session != "" || state.SessionEnded || state.Source != "" && state.Revoked == 0 && !state.Cleanup
+}
+
+// ferryGiveBack signs out a session Cage cannot keep, with an empty body:
+// Ferry keeps a place it just gave back, and frees a new one.
+func ferryGiveBack(ctx context.Context, client *http.Client, server, session string) {
+	if logout, err := ferryEndpoint(server, "cage/v1/logout"); err == nil {
+		_, _, _ = ferryRequest(ctx, client, logout, session, []byte("{}"))
+	}
+}
+
+// ferryServerKey is a Ferry address as the same server: the host in lower
+// case, the port, the path without a trailing slash. A different spelling of
+// the same address must not read as another account's place.
+func ferryServerKey(server string) string {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(server), "/"))
+	}
+	port := u.Port()
+	if port == "" || port == "443" && strings.EqualFold(u.Scheme, "https") {
+		port = ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Hostname()) + ":" + port + strings.TrimRight(u.Path, "/")
+}
+
+// ferryKeepSession keeps the session Ferry gave a sign-in it could not
+// finish, in place of the one it replaced. Ferry ends the old one at this
+// very sign-in, and its long poll may hear that first (401 session_ended):
+// the new session is kept then too, or the place would be left with no
+// session here to sign it out.
+func (s *Server) ferryKeepSession(old string, reply ferryLoginReply) {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		ended := old != "" && state.Session == "" && state.SessionEnded
+		if state.Session != old && !ended {
+			return false
+		}
+		state.Session, state.SessionEnded, state.Events = reply.Session, false, reply.State
+		if reply.MaxDevices > 0 {
+			state.MaxDevices = reply.MaxDevices
+		}
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
+	s.ferryEventsSync()
 }
 
 // ferryPostLogin signs in with this computer's ID, its name for the Ferry
@@ -724,8 +1182,9 @@ func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username
 	}
 	if err := reply.check(); err != nil {
 		// Ferry signed the computer in all the same (a place of a limited
-		// account): the session goes back with the error, to be signed out.
-		return ferryLoginReply{Session: reply.Session}, err
+		// account): the session goes back with the error, to be signed out
+		// or kept (ferrySignIn).
+		return ferryLoginReply{Session: reply.Session, MaxDevices: reply.MaxDevices, State: reply.State, SeatReused: reply.SeatReused}, err
 	}
 	return reply, nil
 }
@@ -779,10 +1238,7 @@ func ferryPost(ctx context.Context, client *http.Client, endpoint string, body [
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, nil, errors.New("连接 Ferry 超时")
-		}
-		return 0, nil, errors.New("无法连接 Ferry")
+		return 0, nil, ferryReachFailure(err, ctx.Err() != nil, "")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, ferryMaxReply+1))
@@ -836,11 +1292,89 @@ func (s *Server) ferryHopClient() (*http.Client, error) {
 	if cfg.ProxyURL, err = ferryHopEndpoint(p, cfg.ProxyURL, active); err != nil {
 		return nil, err
 	}
-	e, err := cage.NewEgress(cfg)
+	key := cfg.ProxyURL + "|" + strconv.FormatBool(cfg.TLSClientHelloSplit)
+	transport, err := s.ferryHop.transportFor(key, func() (ferryDial, error) {
+		e, err := cage.NewEgress(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return e.DialContext, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: e.DialContext}, Timeout: 30 * time.Second, CheckRedirect: managedproxy.SubscriptionRedirect}, nil
+	// A client of its own each time (callers set its timeout and redirects);
+	// the transport, and so its connections, are shared.
+	return &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: managedproxy.SubscriptionRedirect}, nil
+}
+
+type ferryDial = func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// ferryHopIdle is how long a connection to Ferry may wait for the next
+// request: the long poll comes again at once, so its connection lives on.
+// Well below Ferry's own idle close (120 s): a POST (the heartbeat, a
+// sign-in) sent on a connection Ferry is closing just then fails, and Go
+// does not send a POST again.
+const ferryHopIdle = 60 * time.Second
+
+// ferryHopCache is the one transport Ferry requests use for the relay hop
+// in use. A transport per request left every connection open, held by its
+// goroutines with no idle timeout, through the relay and on Ferry: one more
+// each long poll, all day (audit 12-12 H2). A new hop closes the old
+// transport's idle connections; any still busy close after ferryHopIdle.
+type ferryHopCache struct {
+	mu        sync.Mutex
+	key       string
+	transport *http.Transport
+}
+
+func (c *ferryHopCache) transportFor(key string, dial func() (ferryDial, error)) (*http.Transport, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.transport != nil && c.key == key {
+		return c.transport, nil
+	}
+	d, err := dial()
+	if err != nil {
+		return nil, err
+	}
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	c.key = key
+	c.transport = &http.Transport{
+		Proxy:               nil,
+		DialContext:         d,
+		TLSHandshakeTimeout: 20 * time.Second,
+		IdleConnTimeout:     ferryHopIdle,
+		MaxIdleConnsPerHost: 2,
+	}
+	return c.transport, nil
+}
+
+// ferryHopName is the name of the 前置 Ferry requests go through, for
+// failure text; "" when the route has none, or it cannot be read.
+func (s *Server) ferryHopName() string {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return ""
+	}
+	p, err := managedproxy.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision)
+	if err != nil {
+		return ""
+	}
+	id, ok, err := p.RelayNode(func(group string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return readRelayGroupActive(ctx, s.profile, group)
+	})
+	if err != nil || !ok {
+		return ""
+	}
+	if n, found := p.Find(id); found {
+		return n.Name
+	}
+	return ""
 }
 
 // ferryHopEndpoint is the core endpoint of the route without its exit
@@ -853,22 +1387,76 @@ func ferryHopEndpoint(p managedproxy.Store, route string, active func(group stri
 	return endpoint, nil
 }
 
+// ferryOwnEndpoints are the "host:port"s Cage itself talks to for Ferry: the
+// panel it signed in to (the long poll, the heartbeat) and the Ferry
+// source's subscription.
+func ferryOwnEndpoints(profile string) map[string]bool {
+	state := loadFerryState(profile)
+	own := map[string]bool{}
+	add := func(raw string) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return
+		}
+		port := u.Port()
+		if port == "" {
+			port = "443"
+		}
+		own[strings.ToLower(u.Hostname())+":"+port] = true
+	}
+	if state.Server == "" && state.Source == "" {
+		return own
+	}
+	add(state.Server)
+	if p, err := managedproxy.Load(profile); err == nil {
+		if i := ferrySourceIndex(p, state); i >= 0 {
+			add(p.Sources[i].URL)
+		}
+	}
+	return own
+}
+
 // ferrySourceClient is the client for the Ferry source: its import and
 // updates at a sign-in (viaFerry) and its later updates. host_download
 // (the 「通过主机网络更新」 tool) still uses this computer's network.
-func (s *Server) ferrySourceClient(action string, p managedproxy.Store, index int, in proxyInput) (*http.Client, bool) {
+// Without a relay hop to go through (no route applied, its 前置 blocked)
+// the download fails with why, rather than going out over this computer's
+// network, which Ferry is not reached over from China and which would show
+// Ferry's address to it (audit 12-12 L4).
+func (s *Server) ferrySourceClient(action string, p managedproxy.Store, index int, in proxyInput) (*http.Client, bool, error) {
 	if in.HostDownload {
-		return nil, false
+		return nil, false, nil
 	}
 	known := action == "refresh" && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index
 	if !in.viaFerry && !known {
-		return nil, false
+		return nil, false, nil
 	}
 	client, err := s.ferryHopClient()
-	if err != nil {
-		return nil, false
+	if errors.Is(err, managedproxy.ErrLocalProxyNode) {
+		// A 前置 on a local proxy port (the user's own proxy app) has no
+		// node credential of its own: the download goes the ordinary way,
+		// which reaches that proxy, as before.
+		return nil, false, nil
 	}
-	return client, true
+	if err != nil {
+		return nil, false, err
+	}
+	return client, true, nil
+}
+
+// ferryServedAgain: the Ferry source downloaded, so Ferry serves this
+// computer's link again; a 「需要重新登录 Ferry」 from an earlier cage_only
+// answer no longer holds (audit 12-12 L3).
+func (s *Server) ferryServedAgain() {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if !state.SubscriptionOff {
+			return false
+		}
+		state.SubscriptionOff = false
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
 }
 
 // The Ferry exit in use is probed through its whole route every few minutes.
@@ -896,8 +1484,17 @@ var (
 		}
 		return managedproxy.Running(ctx, s.profile, p)
 	}
-	ferryUpdateNow = func(s *Server, sourceID string) bool {
-		_, err := s.submitJob("proxy-update", func() error { return s.changeProxy("refresh", proxyInput{ID: sourceID}, nil) })
+	// ferryUpdateNow updates the Ferry source in a job. urgent: the exit in
+	// use already failed, so the update goes in at once. Otherwise it keeps
+	// the scheduled update's rules (user, 2026-12-01: an update must not cut
+	// off what runs): it applies at once only when the exit in use or a fixed
+	// hop changed, else it waits until the core is idle. Ferry's exits_rev
+	// changes with any node of the department, most of them not this
+	// computer's exit.
+	ferryUpdateNow = func(s *Server, sourceID string, urgent bool) bool {
+		_, err := s.submitJob("proxy-update", func() error {
+			return s.changeProxy("refresh", proxyInput{ID: sourceID, scheduled: !urgent}, nil)
+		})
 		return err == nil
 	}
 )
@@ -980,7 +1577,8 @@ func (s *Server) ferryWatchOnce() time.Duration {
 		w.mu.Lock()
 		due := time.Since(w.expiredUpdate) >= ferryExpiredUpdateEvery
 		w.mu.Unlock()
-		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID) {
+		// At once: the card says 已到期或停用 until the usage is saved.
+		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID, true) {
 			w.mu.Lock()
 			w.expiredUpdate = time.Now()
 			w.mu.Unlock()
@@ -997,7 +1595,7 @@ func (s *Server) ferryWatchOnce() time.Duration {
 	w.failures++
 	failures := w.failures
 	w.mu.Unlock()
-	if failures < 2 || s.busy() || !ferryUpdateNow(s, p.Sources[index].ID) {
+	if failures < 2 || s.busy() || !ferryUpdateNow(s, p.Sources[index].ID, true) {
 		return ferryWatchRetry
 	}
 	failed(0)

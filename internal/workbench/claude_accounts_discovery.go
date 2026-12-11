@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 const claudeDefaultProbeTimeout = 8 * time.Second
@@ -31,6 +32,9 @@ type claudePanelAccount struct {
 	Notices []claudeAccountNotice `json:"notices,omitempty"`
 	// RoutePending: the running core lacks the account's route.
 	RoutePending bool `json:"route_pending,omitempty"`
+	// FerryExitOff: its exit is a Ferry exit that stopped when this computer
+	// was signed out of Ferry.
+	FerryExitOff bool `json:"ferry_exit_off,omitempty"`
 }
 
 type claudePanel struct {
@@ -218,6 +222,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		_ = s.recoverClaudePending(ctx, list.PendingLogin, false)
 	}
 	pending := s.pendingAccountRoutes(list.Accounts) // asks the core: not under the lock
+	store, storeErr := managedproxy.Load(s.profile)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list, err = s.loadClaudeAccounts()
@@ -233,6 +238,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		a.UsageChecking = !a.CodeUnlinked && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
 		a.Notices = notices[a.guestID()]
 		a.RoutePending = a.ProxyNodeID != "" && pending[a.route()]
+		a.FerryExitOff = storeErr == nil && s.ferryExitStopped(store, a.ProxyNodeID)
 	}
 	return view, list, nil
 }

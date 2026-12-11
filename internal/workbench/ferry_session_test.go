@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,6 +26,12 @@ type sessionFerry struct {
 	beat      map[string]any
 	beatReply func(w http.ResponseWriter)
 	logouts   int
+	// logoutBodies: what each sign-out sent, with its Content-Type.
+	logoutBodies []string
+	// noExits: the account has no exit now (the admin disabled its node).
+	noExits bool
+	// seatReused: the login's seat_reused, absent when nil (an older Ferry).
+	seatReused *bool
 }
 
 func newSessionFerry(t *testing.T) *sessionFerry {
@@ -38,6 +45,12 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 		case "/cage/v1/login":
 			_ = json.NewDecoder(r.Body).Decode(&f.login)
 			reply := map[string]any{"user": "张三", "sub_url": ferryTestSub, "exits": ferryTestExits}
+			if f.noExits {
+				reply["exits"] = []any{}
+			}
+			if f.seatReused != nil {
+				reply["seat_reused"] = *f.seatReused
+			}
 			if _, ok := f.login["device"]; ok {
 				reply["session"] = "session-2"
 			}
@@ -47,6 +60,8 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 			f.beatReply(w)
 		case "/cage/v1/logout":
 			f.logouts++
+			raw, _ := io.ReadAll(r.Body)
+			f.logoutBodies = append(f.logoutBodies, r.Header.Get("Content-Type")+" "+string(raw))
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		default:
 			http.NotFound(w, r)
@@ -130,7 +145,7 @@ func TestFerryReportsAndItsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := []string{}
-	ferryUpdateNow = func(_ *Server, id string) bool { updated = append(updated, id); return true }
+	ferryUpdateNow = func(_ *Server, id string, _ bool) bool { updated = append(updated, id); return true }
 
 	f.beatReply = func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"user":"张三","exits_rev":"aaaa"}`)) }
 	s.ferryNoteExit("🇦🇺 AU · SS", true)
@@ -162,7 +177,7 @@ func TestFerryReportsAndItsAnswers(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"session_ended"}`))
 	}
 	s.ferryReportIfDue()
-	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded {
+	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.AccountOff != "" {
 		t.Fatalf("ended: %+v", got)
 	}
 	if status := ferryStatusOf(t, s); status["signed_in"] != false || status["session_ended"] != true {
@@ -276,25 +291,62 @@ func TestFerryLogoutForgetsTheSession(t *testing.T) {
 	if rec.Code != http.StatusOK || f.logouts != 1 || f.bearer[0] != "Bearer session-2" || got.Session != "" || got.SessionEnded || len(got.Exits) != 1 {
 		t.Fatalf("%d %d %v %+v", rec.Code, f.logouts, f.bearer, got)
 	}
+	// The person signs out: Ferry frees the place even right after a
+	// sign-in that got it back.
+	if f.logoutBodies[0] != `application/json {"free":true}` {
+		t.Fatalf("sign-out sent %q", f.logoutBodies[0])
+	}
 }
 
 // Ferry's own subscription is the exits: as the 前置订阅 it is refused. Other
 // sources on that host (a user's own import) are not the relay.
 func TestFerryRelayCannotBeFerrysOwnSubscription(t *testing.T) {
 	p := managedproxy.Store{Sources: []managedproxy.Source{
-		{Name: "AU", URL: "https://kova.example.com:8443/sub/a?f=clash"},
-		{Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
+		{ID: "au", Name: "AU", URL: "https://kova.example.com:8443/sub/a?f=clash"},
+		{ID: "relay", Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
 	}}
 	sub := "https://kova.example.com:8443/sub/b?f=cage"
-	if ferryRelayIsFerry(p, sub) {
+	if ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("an airport relay was refused")
 	}
 	p.Sources[1].URL = "https://KOVA.example.com:8443/sub/c?f=cage"
-	if !ferryRelayIsFerry(p, sub) {
+	if !ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("Ferry's own subscription was taken as the relay")
 	}
-	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage") {
+	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage", "relay") {
 		t.Fatal("another port is another server")
+	}
+	// Renamed, the relay is still known by the ID the sign-in recorded.
+	p.Sources[1].Name = "我的机场"
+	none := func(string) string { return "" }
+	if id := ferryRelaySourceID(p, "relay", none); !ferryRelayIsFerry(p, sub, id) {
+		t.Fatal("a renamed relay was not recognised by its ID")
+	}
+}
+
+// The wrong link stays a source until nothing uses it; the corrected link,
+// the one the route now goes through, is not refused for it (review 12-12
+// #3: it was, so the sign-in looped and imported a copy each time).
+func TestFerryRelayIsFerryLooksOnlyAtTheRelayInUse(t *testing.T) {
+	p, err := managedproxy.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import("前置订阅", "https://kova.example.com:8443/sub/c?f=cage", []byte(`proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`), "wrong", 24, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import("前置订阅", "https://airport.example.net/link/x", []byte(`proxies: [{name: "HK 01", type: socks5, server: 192.0.2.10, port: 1}]`), "right", 24, ""); err != nil {
+		t.Fatal(err)
+	}
+	none := func(string) string { return "" }
+	sub := "https://kova.example.com:8443/sub/b?f=cage"
+	p.Selected = p.Sources[1].Nodes[0].ID
+	if ferryRelayIsFerry(p, sub, ferryRelaySourceID(p, "", none)) {
+		t.Fatal("the corrected relay was refused for the wrong one still there")
+	}
+	p.Selected = p.Sources[0].Nodes[0].ID
+	if !ferryRelayIsFerry(p, sub, ferryRelaySourceID(p, "", none)) {
+		t.Fatal("the wrong relay in use was not refused")
 	}
 }
 
@@ -378,5 +430,65 @@ func TestFerryRestoreIsOfferedForNetworkFailuresOnAFerryRoute(t *testing.T) {
 	s.ferryFailureTools(f)
 	if f.Tools[0] != usererror.ToolReapply {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// Signing in again while the account has no exit (a node disabled for
+// maintenance) gets this computer's own place with a new session. Cage keeps
+// that session instead of signing it out, which would end the place its
+// exits run on (audit 12-12 M1). A first sign-in still gives its place back.
+func TestFerrySignInWithoutExitsKeepsThisComputersPlace(t *testing.T) {
+	f := newSessionFerry(t)
+	f.noExits = true
+	s := &Server{profile: t.TempDir()}
+	state := ferryState{Server: f.URL, User: "张三", Session: "session-1", Source: "ferry", MaxDevices: 2}
+	if err := saveFerryState(s.profile, state); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.ferryEventsStop)
+	if _, err := s.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil || !strings.Contains(err.Error(), "没有可用出口") {
+		t.Fatal(err)
+	}
+	if f.logouts != 0 {
+		t.Fatal("this computer's own place was signed out")
+	}
+	if got := loadFerryState(s.profile); got.Session != "session-2" || got.SessionEnded || got.Source != "ferry" {
+		t.Fatalf("the new session was not kept: %+v", got)
+	}
+
+	first := &Server{profile: t.TempDir()}
+	if _, err := first.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 1 || loadFerryState(first.profile).Session != "" {
+		t.Fatal("a first sign-in kept a place it cannot use")
+	}
+	// Cage's own sign-out never asks Ferry to free a place it kept.
+	if f.logoutBodies[0] != "application/json {}" {
+		t.Fatalf("automatic sign-out sent %q", f.logoutBodies[0])
+	}
+
+	// A Ferry that says so (seat_reused) is believed over this computer's
+	// own record: its place given back is kept, a new one is returned.
+	reused, fresh := true, false
+	f.seatReused = &reused
+	other := &Server{profile: t.TempDir()}
+	t.Cleanup(other.ferryEventsStop)
+	if _, err := other.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 1 || loadFerryState(other.profile).Session != "session-2" {
+		t.Fatal("a place Ferry gave back was signed out")
+	}
+	f.seatReused = &fresh
+	held := &Server{profile: t.TempDir()}
+	if err := saveFerryState(held.profile, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 2 {
+		t.Fatal("a new place Ferry gave was kept")
 	}
 }

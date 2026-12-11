@@ -375,29 +375,29 @@ func TestFerryIsReachedThroughTheRelayHop(t *testing.T) {
 		t.Fatal(err)
 	}
 	ferry, relay := 1, 0
-	if _, ok := s.ferrySourceClient("refresh", p, ferry, proxyInput{}); !ok {
+	if _, ok, _ := s.ferrySourceClient("refresh", p, ferry, proxyInput{}); !ok {
 		t.Fatal("the Ferry source is not updated through the relay hop")
 	}
 	// The sign-in's own import (and an update of a source found by its name
 	// and link) goes through the relay too: China does not reach Ferry
 	// directly, and subscriptions now default to this computer's network.
-	if _, ok := s.ferrySourceClient("import", p, -1, proxyInput{viaFerry: true}); !ok {
+	if _, ok, _ := s.ferrySourceClient("import", p, -1, proxyInput{viaFerry: true}); !ok {
 		t.Fatal("the sign-in's import of the exits does not go through the relay hop")
 	}
-	if _, ok := s.ferrySourceClient("refresh", p, relay, proxyInput{viaFerry: true}); !ok {
+	if _, ok, _ := s.ferrySourceClient("refresh", p, relay, proxyInput{viaFerry: true}); !ok {
 		t.Fatal("the sign-in's update of the exits does not go through the relay hop")
 	}
 	for name, ok := range map[string]bool{
-		"import": func() bool { _, ok := s.ferrySourceClient("import", p, ferry, proxyInput{}); return ok }(),
+		"import": func() bool { _, ok, _ := s.ferrySourceClient("import", p, ferry, proxyInput{}); return ok }(),
 		"host download": func() bool {
-			_, ok := s.ferrySourceClient("refresh", p, ferry, proxyInput{HostDownload: true})
+			_, ok, _ := s.ferrySourceClient("refresh", p, ferry, proxyInput{HostDownload: true})
 			return ok
 		}(),
 		"sign-in, host": func() bool {
-			_, ok := s.ferrySourceClient("import", p, -1, proxyInput{HostDownload: true, viaFerry: true})
+			_, ok, _ := s.ferrySourceClient("import", p, -1, proxyInput{HostDownload: true, viaFerry: true})
 			return ok
 		}(),
-		"other source": func() bool { _, ok := s.ferrySourceClient("refresh", p, relay, proxyInput{}); return ok }(),
+		"other source": func() bool { _, ok, _ := s.ferrySourceClient("refresh", p, relay, proxyInput{}); return ok }(),
 	} {
 		if ok {
 			t.Error(name, "uses the Ferry client")
@@ -415,7 +415,7 @@ func TestFerryWithdrawnExitUpdatesTheFerrySourceAtOnce(t *testing.T) {
 	var probeErr error
 	probed, updated := []string{}, []string{}
 	ferryProbe = func(_ context.Context, _ string, id string) error { probed = append(probed, id); return probeErr }
-	ferryUpdateNow = func(_ *Server, id string) bool { updated = append(updated, id); return true }
+	ferryUpdateNow = func(_ *Server, id string, _ bool) bool { updated = append(updated, id); return true }
 
 	if wait := s.ferryWatchOnce(); wait != ferryWatchEvery || len(updated) != 0 || len(probed) != 1 || probed[0] != p.Selected {
 		t.Fatal("working exit", wait, probed, updated)
@@ -465,7 +465,7 @@ func TestFerryExpiredUserIsNotUpdatedAgainAndAgain(t *testing.T) {
 	probeErr := errors.New("connect error")
 	updated := 0
 	ferryProbe = func(context.Context, string, string) error { return probeErr }
-	ferryUpdateNow = func(*Server, string) bool { updated++; return true }
+	ferryUpdateNow = func(*Server, string, bool) bool { updated++; return true }
 	for range 4 {
 		s.ferryWatchOnce()
 	}

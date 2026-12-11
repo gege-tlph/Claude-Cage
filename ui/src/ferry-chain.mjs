@@ -1,6 +1,8 @@
 import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
 import { hopsFromProxy } from "./relay-group.mjs";
+import { translate } from "./message-catalog.mjs";
+import { localizeBackendMessage } from "./backend-message.mjs";
 
 // ferryUsageExpired: the subscription's Subscription-Userinfo expire is past.
 // Ferry still serves the subscription of an expired or disabled user
@@ -39,8 +41,12 @@ export function orderedExits(nodes, exits = [], first = null) {
 // the nearest region's, see pickRelay), then each with its second best, and
 // so on. Relays outside the exit's region spread over regions, nearest first.
 // At most maxRelays relays per exit and maxTries pairs in all, since each try
-// applies a route.
-export function chainCandidates({ exits, candidates, results, maxRelays = 3, maxTries = 8 }) {
+// applies a route. A relay goes in at most perRelay pairs while others are
+// left: with many exits in one region the budget would otherwise go to one
+// relay, which may not carry the exits at all (audit 12-12 M5). keep, the
+// pair of a working chain in use ({ relayId, exitId }), is always among them,
+// last at worst: a search that fails can still end on it.
+export function chainCandidates({ exits, candidates, results, maxRelays = 3, maxTries = 8, perRelay = 2, keep = null }) {
   const lists = (exits || []).map(({ node, info }) => {
     const region = exitRegion(info || { name: node.name });
     const picks = [];
@@ -53,13 +59,37 @@ export function chainCandidates({ exits, candidates, results, maxRelays = 3, max
     return { exit: node, region, picks };
   });
   const pairs = [];
-  for (let round = 0; round < maxRelays; round++) {
-    for (const { exit, region, picks } of lists) {
-      if (picks[round] && pairs.length < maxTries) pairs.push({ relay: picks[round], exit, region });
+  const taken = new Set();
+  const uses = new Map();
+  const add = (relay, exit, region) => {
+    pairs.push({ relay, exit, region });
+    taken.add(`${relay.node.id}>${exit.id}`);
+    uses.set(relay.node.id, (uses.get(relay.node.id) || 0) + 1);
+  };
+  for (const cap of [perRelay, Infinity]) {
+    for (let round = 0; round < maxRelays; round++) {
+      for (const { exit, region, picks } of lists) {
+        if (pairs.length >= maxTries) break;
+        const pick = picks.slice(round).find((p) => !taken.has(`${p.node.id}>${exit.id}`) && (uses.get(p.node.id) || 0) < cap);
+        if (pick && pick === picks[round] || pick && cap !== Infinity) add(pick, exit, region);
+      }
+    }
+  }
+  if (keep && !pairs.some((p) => p.relay.node.id === keep.relayId && p.exit.id === keep.exitId)) {
+    const entry = lists.find((list) => list.exit.id === keep.exitId);
+    const node = (candidates || []).find((n) => n.id === keep.relayId);
+    if (entry && node) {
+      const relay = pickRelay({ region: entry.region, candidates: [node], results: [{ node_id: node.id, delay: delayOf(results, node.id) || 1 }] });
+      if (relay) {
+        if (pairs.length >= maxTries) pairs.pop();
+        pairs.push({ relay, exit: entry.exit, region: entry.region });
+      }
     }
   }
   return pairs;
 }
+
+const delayOf = (results, id) => (results || []).find((r) => r.node_id === id && r.delay > 0)?.delay || 0;
 
 const exitRegions = (exits) => exits.map(({ node, info }) => exitRegion(info || { name: node.name }));
 
@@ -67,13 +97,65 @@ const exitRegions = (exits) => exits.map(({ node, info }) => exitRegion(info || 
 // after one works. measureNearExits then measures the others for at most this
 // long, the ones nearest to the exits first, and returns all the results.
 const NEAR_LIMIT_MS = 10_000;
-export async function measureNearExits(api, { exits, candidates, results }) {
+export async function measureNearExits(api, { exits, candidates, results, alive = () => true }) {
   const measured = new Set(results.map((result) => result.node_id));
   const others = (candidates || []).filter((node) => !node.blocked_reason && !measured.has(node.id));
   if (!others.length) return results;
   const ids = nearestFirst(exitRegions(exits), others).map((node) => node.id);
-  const more = await measureNodes(api, ids, { limit: NEAR_LIMIT_MS });
+  const more = await measureNodes(api, ids, { limit: NEAR_LIMIT_MS, alive });
   return [...results, ...more.results];
+}
+
+// pageLeft is the error a run ends with once its page was left.
+export const pageLeft = () => new DOMException("The page was left", "AbortError");
+
+// savedRoute is the applied route as a proxy job puts it back: the saved
+// hops (an auto 前置 among them), the node IDs, or the one node; null
+// without one.
+export function savedRoute(proxy) {
+  if (!proxy?.selected) return null;
+  const hops = proxy.route_hops;
+  if (Array.isArray(hops) && hops.some((hop) => hop?.relay)) return { action: "route", input: { hops } };
+  const route = proxy.route || [];
+  if (route.length > 1) return { action: "route", input: { node_ids: route } };
+  return { action: "select", input: { node_id: proxy.selected } };
+}
+
+// routeNodes are the node IDs of the applied route (the saved hops, where an
+// auto 前置 counts all its chosen nodes).
+export function routeNodes(proxy) {
+  const hops = proxy?.route_hops;
+  if (Array.isArray(hops) && hops.length) return hops.flatMap((hop) => (hop?.relay ? hop.relay.node_ids || [] : [hop?.node_id || ""])).filter(Boolean);
+  const route = proxy?.route || [];
+  return route.length ? route : proxy?.selected ? [proxy.selected] : [];
+}
+
+// chainFailure says no pair reached a Ferry exit, how many were tried, and
+// the last one with why (failures: applyWorkingChain's).
+export function chainFailure(pairs, failures = []) {
+  const head = translate("前置节点都连不上 Ferry 出口（试了 {0} 个组合）", pairs.length);
+  const last = failures.at(-1);
+  if (!last) return head;
+  const why = last.error?.message ? localizeBackendMessage(last.error.message, translate) : translate("出口没有回应");
+  return `${head}${translate("；最后一次 {0} → {1}：{2}", last.pair.relay.node.name, last.pair.exit.name, why)}`;
+}
+
+// One Ferry run at a time, across the cards that start them: a run whose
+// card was left finishes the job it is in and stops, and a new run waits for
+// it rather than interleave (audit 12-12 M2). onWait: the new run waits.
+let ferryRunning = null;
+export async function exclusiveFerryRun(task, onWait) {
+  while (ferryRunning) {
+    onWait?.();
+    await ferryRunning.catch(() => {});
+  }
+  const run = Promise.resolve().then(task);
+  ferryRunning = run;
+  try {
+    return await run;
+  } finally {
+    if (ferryRunning === run) ferryRunning = null;
+  }
 }
 
 // routeIs: the applied route is exactly relay → exit.
@@ -94,19 +176,23 @@ export function routeIs(proxy, { relay, exit }) {
 // probed only when inEffect says the route is the pair's: a job refused
 // before applying, or rolled back, leaves the previous route, whose exit
 // may answer and would be taken for this pair.
-export async function applyWorkingChain({ pairs, apply, probe, inEffect = async () => true, compare = 3 }) {
-  // tryPair: the chain's delay through to the exit, or null.
+export async function applyWorkingChain({ pairs, apply, probe, inEffect = async () => true, compare = 3, alive = () => true, failures = [] }) {
+  // tryPair: the chain's delay through to the exit, or null. A page left
+  // applies no more pairs.
   const tryPair = async (pair) => {
+    if (!alive()) throw pageLeft();
     try {
       await apply(pair);
     } catch (e) {
       if (!e?.jobEnded) throw e;
+      failures.push({ pair, error: e });
       if (!(await inEffect(pair).catch(() => false))) return null;
     }
     try {
       const answer = await probe(pair);
       return Number.isFinite(answer?.delay) && answer.delay > 0 ? answer.delay : Infinity;
-    } catch {
+    } catch (e) {
+      failures.push({ pair, error: e });
       return null;
     }
   };
@@ -126,7 +212,10 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
     }
     const best = answered.reduce((a, b) => (b.delay < a.delay ? b : a));
     // The route now is the last one tried: the fastest goes back on.
-    if (best.pair !== lastTried) await apply(best.pair);
+    if (best.pair !== lastTried) {
+      if (!alive()) throw pageLeft();
+      await apply(best.pair);
+    }
     return { ...best.pair, chainDelay: Number.isFinite(best.delay) ? best.delay : undefined };
   }
   return null;
@@ -142,7 +231,7 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
 export async function restoreFerryChain(api, runJob, { alive = () => true } = {}) {
   const [proxy, known] = await Promise.all([api("/proxy"), api("/ferry")]);
   const sources = proxy?.sources || [];
-  const relaySource = sources.find((source) => source.name === RELAY_SOURCE && source.remote) || null;
+  const relaySource = relaySourceOf(sources, known);
   const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
   if (!ferrySource) throw new Error("Ferry 账号没有可用出口");
   const relays = (relaySource?.nodes || []).filter((node) => !node.blocked_reason);
@@ -150,27 +239,60 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
   const exitNode = ferrySource.nodes.find((node) => node.id === proxy.selected) || null;
   const exits = orderedExits(ferrySource.nodes, known?.exits || [], exitNode);
   if (!exits.length) throw new Error("Ferry 账号没有可用出口");
+  // A working Ferry chain (重新选择前置) is put back when no pair works, and
+  // its relay stays a candidate (audit 12-12 M3); otherwise the network goes
+  // on through the best relay alone, as before.
+  // So is the Ferry exit used alone once the watcher found it working: a
+  // lone relay would lose it. Not known to work, the relay keeps the network.
+  const exitAlone = Boolean(proxy.selected && ferrySource.nodes.some((node) => node.id === proxy.selected) && routeNodes(proxy).length === 1);
+  const working = ferryChainInUse(proxy, known) ? known?.exit_ok !== false : exitAlone && known?.exit_ok === true;
+  const before = working ? savedRoute(proxy) : null;
+  const route = routeNodes(proxy);
+  const keep = working && route.length > 1 ? { relayId: route[route.length - 2], exitId: proxy.selected } : null;
   const ids = nearestFirst(exitRegions(exits), relays).map((node) => node.id).slice(0, 300);
   // Measuring needs the core: apply a relay node first when it is stopped.
   if (!proxy.running) await loadNodes(api, runJob, ids[0]);
   const measured = await measureNodes(api, ids, { alive });
-  if (!alive()) throw new DOMException("The page was left", "AbortError");
-  const pairs = chainCandidates({ exits, candidates: relaySource.nodes, results: measured.results });
+  if (!alive()) throw pageLeft();
+  const pairs = chainCandidates({ exits, candidates: relaySource.nodes, results: measured.results, keep });
   if (!pairs.length) throw new Error(noWorkingNode(measured.results.length, ids.length));
-  const chosen = await applyWorkingChain({
-    pairs,
-    apply: ({ relay, exit }) => runJob("route", { node_ids: [relay.node.id, exit.id] }),
-    probe: ({ exit }) => api("/proxy/delay", { node_id: exit.id }),
-    inEffect: async (pair) => routeIs(await api("/proxy"), pair),
-  });
-  if (!chosen) {
-    // Keep the network working through the best relay alone.
+  const failures = [];
+  // The route before goes back; when that fails too (its nodes gone
+  // meanwhile), the best relay alone keeps the network (review 12-12 #5).
+  const settle = async () => {
+    if (before && (await runJob(before.action, before.input).then(() => true, () => false))) return;
     await runJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
-    throw new Error(`前置节点都连不上 Ferry 出口（试了 ${pairs.length} 个组合）`);
+  };
+  let chosen;
+  try {
+    chosen = await applyWorkingChain({
+      pairs,
+      apply: ({ relay, exit }) => runJob("route", { node_ids: [relay.node.id, exit.id] }),
+      probe: ({ exit }) => api("/proxy/delay", { node_id: exit.id }),
+      inEffect: async (pair) => routeIs(await api("/proxy"), pair),
+      alive,
+      failures,
+    });
+  } catch (e) {
+    // Left part way: the route goes back to what it was, if it worked.
+    if (before && e?.name === "AbortError") await settle();
+    throw e;
+  }
+  if (!chosen) {
+    await settle();
+    throw new Error(chainFailure(pairs, failures));
   }
   // A Ferry chain again: a 手动配置 chosen before is forgotten.
   chooseFerryManual(false);
   return chosen;
+}
+
+// relaySourceOf is the relay subscription: the one ferry.json names
+// (known.relay_source, kept by ID so a renamed one is still found), else the
+// one with its name.
+export function relaySourceOf(sources, known) {
+  return (sources || []).find((source) => source.id && source.id === known?.relay_source && source.remote)
+    || (sources || []).find((source) => source.name === RELAY_SOURCE && source.remote) || null;
 }
 
 // ferryChainInUse: the applied route is a Ferry chain, a 前置 and then an

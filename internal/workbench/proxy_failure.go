@@ -212,9 +212,9 @@ func subscriptionFailureVia(lead string, err error, viaHost, viaRelay, nodeReady
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), usererror.ConnReset(err):
 		reason = "原因是订阅服务器中途断开了连接"
 	case !viaHost && strings.Contains(causeText(err), "SOCKS5"):
-		// The core answered the CONNECT with a failure: the node could not
-		// reach the subscription server.
-		reason = "原因是经所选节点连不上订阅服务器"
+		// The core answered the CONNECT with a failure: the node (the 前置,
+		// for the Ferry source) could not reach the subscription server.
+		reason = "原因是" + path + "连不上订阅服务器"
 	default:
 		why := usererror.Reason(errors.Unwrap(err))
 		if why == "" {
