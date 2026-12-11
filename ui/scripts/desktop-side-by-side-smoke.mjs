@@ -101,8 +101,14 @@ try {
   assert.equal((await defaultName.textContent()).trim(), en ? "Default Desktop" : "默认 Desktop");
 
   // Upstream #1682: both halves fold their title bars, and both screens then
-  // start at the top on one line; nothing reconnects.
-  const connections = sockets.length;
+  // start at the top on one line; nothing reconnects. A remount would put
+  // new screen containers in place (and connect them anew); the sockets are
+  // not counted here, as these never-answering screens retry on a timer
+  // (screen-connection.mjs's attempt timeout).
+  const screens = [
+    await defaultPane.locator(".remote-canvas").elementHandle(),
+    await instancePane.locator(".account-desktop-screen > .remote-canvas").elementHandle(),
+  ];
   await defaultPane.getByTitle(t.fold, { exact: true }).click();
   await instancePane.getByTitle(t.fold, { exact: true }).click();
   assert.equal(await defaultPane.locator(":scope > header").count(), 0);
@@ -114,7 +120,7 @@ try {
   await instancePane.getByTitle(t.unfold, { exact: true }).click();
   await assertSideBySide("unfolded");
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split.png` });
-  assert.equal(sockets.length, connections, "folding a title bar reconnected a screen");
+  for (const screen of screens) assert.ok(await screen.evaluate(node => node.isConnected), "folding a title bar remounted a screen");
 
   // The instance pane has its own 退出分屏: the default Desktop is then shown
   // the usual way, without the split's title bar.
