@@ -12,13 +12,18 @@ const gate = mode => ({ gate: { mode, until: new Date(Date.now() + 3600000).toIS
 const desktop = { installed: true, running: false };
 const starts = [];
 let guestView = { fresh: false, available: false };
+let guestDelay = 0;
 const { browser, page, state, errors } = await createWorkbench({
   beforeNavigate: async (page, state) => {
     Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true, safety: gate("open") });
     delete state.account.guest_system;
     state.tabs = [{ id: "web-1", kind: "web", title: "Example", url: "https://example.com/" }];
     state.active = "web-1";
-    await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: guestView }));
+    await page.route("**/api/environment/guest-systems", async route => {
+      const json = guestView;
+      if (guestDelay) await new Promise(resolve => setTimeout(resolve, guestDelay));
+      return route.fulfill({ json });
+    });
     await page.route("**/api/claude-desktop", route => route.fulfill({ json: desktop }));
     await page.route("**/api/desktop-instances", route => route.fulfill({ json: { supported: false, instances: [] } }));
     await page.route("**/api/start", route => {
@@ -94,6 +99,19 @@ try {
     await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
     await runAgain();
   }
+  // On home, a new environment clicked before the picker has answered
+  // starts as the picker would start it (Debian 13), on the first click.
+  guestView = { fresh: true, available: false };
+  await stopHere();
+  guestDelay = 1500;
+  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await home.waitFor();
+  const before = starts.length;
+  await home.getByRole("button", { name: "启动环境", exact: true }).click();
+  await page.waitForTimeout(3500);
+  assert.deepEqual(starts.slice(before), [{ guest_system: "debian-13" }], "the first click on home starts the new environment");
+  guestDelay = 0;
+
   assert.deepEqual(errors, []);
   console.log("The veil's 启动环境 works after a stop on the browser and Desktop pages; it reads the guest system choice first and goes home without a valid one.");
 } finally {
