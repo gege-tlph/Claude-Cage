@@ -90,6 +90,37 @@ const addProject = sidebar.getByRole("button", { name: "添加项目", exact: tr
 const newTerminal = sidebar.getByRole("button", { name: /^在 .+ 新建终端$/ }).first();
 const statusText = page.locator(".status-bar .status-message");
 const installVeil = page.locator(".claude-desktop-view .environment-veil");
+// Every install and repair starts behind one sentence (user 12-12): the
+// dialog's title, the sentence alone, and 取消 beside the action's button.
+// cancel: 取消 first, which sends nothing; the action's button sends one
+// install. The update has none of it (claude-desktop-update-smoke.mjs).
+const NOTICE = "安装过程中部分功能将暂时不可用。";
+const installDialog = page.getByRole("dialog");
+const confirmInstall = async (button, { title, confirm, cancel = false, shotName = "" }) => {
+  const check = async () => {
+    await installDialog.waitFor();
+    assert.equal(await installDialog.getAttribute("aria-label"), title, `${confirm}: the dialog's title`);
+    assert.equal((await installDialog.locator(".modal-body").innerText()).trim(), NOTICE, `${confirm}: the one sentence and nothing more`);
+    assert.deepEqual(await installDialog.locator(".modal-footer button").allInnerTexts(), ["取消", confirm], `${confirm}: 取消 and the action's button`);
+  };
+  const before = posts.length;
+  if (cancel) {
+    await button.click();
+    await check();
+    await installDialog.getByRole("button", { name: "取消", exact: true }).click();
+    await installDialog.waitFor({ state: "detached" });
+    await page.waitForTimeout(500);
+    assert.deepEqual(posts.slice(before), [], `${confirm}: 取消 sends nothing`);
+  }
+  await button.click();
+  await check();
+  if (shotName) await shot(shotName);
+  await installDialog.getByRole("button", { name: confirm, exact: true }).click();
+  await installDialog.waitFor({ state: "detached" });
+  for (let i = 0; i < 80 && posts.length === before; i++) await page.waitForTimeout(50);
+  await page.waitForTimeout(300);
+  assert.deepEqual(posts.slice(before), ["/claude-desktop/install"], `${confirm}: one install goes out`);
+};
 const assertQuietElsewhere = async (where) => {
   assert.equal(await page.locator(".progress-line").count(), 0, `${where}: no progress line`);
   assert.equal(await page.locator(".setup-progress").count(), 0, `${where}: no install card`);
@@ -126,7 +157,7 @@ const assertLockWaits = async (where, { menuOpens = true } = {}) => {
 try {
   // Install from the Desktop page.
   await desktopEntry.click();
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(page.getByRole("button", { name: "下载并安装", exact: true }), { title: "安装 Claude Desktop？", confirm: "下载并安装", cancel: true, shotName: "install-confirm" });
   await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector(".claude-desktop-view .environment-veil [role=progressbar]")?.getAttribute("aria-valuenow") === "42");
   assert.equal(await installVeil.locator(".environment-veil-detail").innerText(), "正在下载并安装 Claude Desktop");
@@ -224,7 +255,7 @@ try {
   };
 
   // A first install, stopped: 下载并安装 again.
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(page.getByRole("button", { name: "下载并安装", exact: true }), { title: "安装 Claude Desktop？", confirm: "下载并安装" });
   await stopAndCheck("install", { slow: true });
   await page.getByRole("button", { name: "下载并安装", exact: true }).waitFor();
   assert.ok(await page.getByRole("button", { name: "下载并安装", exact: true }).isEnabled(), "下载并安装 is usable again");
@@ -238,11 +269,23 @@ try {
   await desktopEntry.click();
   const repair = page.getByRole("button", { name: "更新 / 修复安装", exact: true });
   await repair.waitFor({ timeout: 8000 });
-  await repair.click();
+  await confirmInstall(repair, { title: "修复安装 Claude Desktop？", confirm: "修复安装", cancel: true, shotName: "repair-confirm" });
   await stopAndCheck("repair");
   await page.getByRole("button", { name: "打开 Claude Desktop", exact: true }).waitFor();
   assert.ok(await repair.isEnabled(), "更新 / 修复安装 is usable again");
   await shot("repair-stopped");
+  // The failure card's install tool asks the same: 取消 sends nothing, then
+  // 修复安装 goes on to the opened Desktop (it is installed here).
+  await confirmInstall(repair, { title: "修复安装 Claude Desktop？", confirm: "修复安装" });
+  state.status.job = { ...state.status.job, running: false, error: "测试：下载超时", message: "测试：下载超时",
+    failure: { level: "error", stage: "下载并安装 Claude Desktop", reason: "测试：下载超时", tools: ["install-desktop"] } };
+  const installTool = page.locator(".claude-desktop-view .failure-card").getByRole("button", { name: "安装 Claude Desktop", exact: true });
+  await installTool.waitFor();
+  await confirmInstall(installTool, { title: "修复安装 Claude Desktop？", confirm: "修复安装", cancel: true });
+  const toolPosts = posts.length;
+  state.status.job = { ...state.status.job, running: false, message: "已完成", stage: "已完成" };
+  for (let i = 0; i < 80 && posts.length === toolPosts; i++) await page.waitForTimeout(50);
+  assert.deepEqual(posts.slice(toolPosts), ["/claude-desktop/start"], "the tool's flow opens the Desktop after the install");
 
   // An update cannot be stopped there: its closed windows would stay closed.
   const updating = { id: "update-1", kind: "claude-desktop-update", running: true, stage: "更新 Claude Desktop", message: "正在下载并更新 Claude Desktop…",

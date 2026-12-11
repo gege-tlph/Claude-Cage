@@ -108,6 +108,7 @@ import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
+import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
@@ -1331,7 +1332,13 @@ function App() {
     if (name === "tls12-retry") return enableInstallTLS12(api, () => startEnvironment(startOptions()));
     if (name === "open-desktop") return desktopFlow(api, "start");
     if (name === "reopen-desktop") return desktopFlow(api, "stop", "start");
-    if (name === "install-desktop") return desktopFlow(api, "install", "start");
+    if (name === "install-desktop") {
+      // A repair when the guest has the Desktop already; 继续 when that
+      // cannot be read.
+      const installed = await api("/claude-desktop").then(value => Boolean(value?.installed), () => undefined);
+      if (!(await confirm(desktopInstallConfirm(installed)))) return TOOL_CANCELED;
+      return desktopFlow(api, "install", "start");
+    }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
   };
   const cancelAutomaticExit = () => {
@@ -2679,6 +2686,7 @@ function App() {
                 autoStart={!defaultDesktopStopped}
                 onRunningChange={handleDefaultDesktopRunning}
                 onTool={failureTool}
+                onConfirm={confirm}
               />}
             />}
             {/* The browser page without a tab while the environment is not up. */}
