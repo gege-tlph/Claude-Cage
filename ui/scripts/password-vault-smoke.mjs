@@ -12,7 +12,7 @@ const { browser, page, state, errors } = await createWorkbench({ nativeRequest: 
 let entries = [], blocked = [], candidate = null, filled = null, sequence = 0;
 await page.route("**/api/vault**", async route => {
   const req = route.request(), input = req.method() === "POST" ? req.postDataJSON() : {};
-  if (!state.account.unlocked) return route.fulfill({ status: 423, body: "Cage lite 已锁定" });
+  if (!state.account.unlocked) return route.fulfill({ status: 423, contentType: "text/plain; charset=utf-8", body: "Cage lite 已锁定" });
   const redacted = value => { const { password, ...rest } = value; return rest; };
   if (new URL(req.url()).pathname === "/api/vault/browser") {
     if (input.action === "status") return route.fulfill({ json: {
@@ -39,7 +39,7 @@ await page.route("**/api/vault**", async route => {
     else entries.push({ ...entry, id: `saved-${++sequence}` });
   }
   if (input.action === "reveal") {
-    if (input.account_password !== state.accountPassword) return route.fulfill({ status: 400, body: "密码不正确" });
+    if (input.account_password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
     return route.fulfill({ json: { password: entries.find(e => e.id === input.id).password } });
   }
   if (input.action === "delete") entries = entries.filter(e => e.id !== input.id);
@@ -97,22 +97,29 @@ try {
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menuitem", { name: /密码 · 1 个账号/ }).waitFor();
   const trigger = page.getByRole("menuitem", { name: /密码 · 1 个账号/ });
-  const before = await page.locator(".browser-chrome").boundingBox();
+  // The vault lives in the browser's ⋯ menu, which floats over the page: the picker opens inside
+  // the menu and grows it, never the browser header (popup menus float, user 12-01).
+  const chrome = page.locator(".browser-chrome");
+  const menu = page.locator(".browser-more-menu").filter({ has: trigger });
+  // The menu scrolls past 70vh, so its content height is read, not its box.
+  const contentHeight = () => menu.evaluate(el => el.scrollHeight);
+  const before = await chrome.boundingBox(), menuBefore = await contentHeight();
   await trigger.press("Enter");
   const picker = page.getByRole("region", { name: "当前网站的密码" });
   await picker.waitFor();
-  const after = await page.locator(".browser-chrome").boundingBox();
-  assert.ok(after.height > before.height + 60, "password picker did not occupy layout space");
+  assert.deepEqual(await chrome.boundingBox(), before, "the password picker pushed the browser header");
+  assert.ok(await contentHeight() > menuBefore + 60, "password picker did not open inside the menu");
   await picker.getByRole("button", { name: /work@example.test/ }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("status").filter({ hasText: "已填写" }).waitFor();
   assert.equal(filled, entries[0].id);
-  const filledHeight = (await page.locator(".browser-chrome").boundingBox()).height;
+  const filledHeight = await contentHeight();
   const pickerHeight = (await picker.boundingBox()).height;
   await trigger.press("Escape");
   await picker.waitFor({ state: "hidden" });
-  assert.equal(Math.round((await page.locator(".browser-chrome").boundingBox()).height), Math.round(filledHeight - pickerHeight),
+  assert.equal(Math.round(await contentHeight()), Math.round(filledHeight - pickerHeight),
     "closing the password picker releases its space while preserving the fill confirmation");
+  assert.deepEqual(await chrome.boundingBox(), before);
   candidate = { id: "pending", tab: "web-vault", origin: "https://mail.example.test", username: "work@example.test", password: "new-fixture-secret" };
   await page.getByText("更新此账号的密码？", { exact: true }).waitFor();
   await page.screenshot({ path: output + "vault-save-prompt.png" });
@@ -133,7 +140,10 @@ try {
   await page.getByRole("button", { name: /^账户菜单，/ }).click();
   await page.getByRole("menuitem", { name: /锁定 Cage/ }).click();
   await page.getByRole("region", { name: "解锁 Cage lite", exact: true }).waitFor();
-  assert.equal(await page.locator(".vault-browser").count(), 0);
+  // The lock is a veil over the workbench, which stays on the page beneath it, inert (2cea4ddd):
+  // no vault control is reachable outside it.
+  assert.equal(await page.locator(".account-workbench[inert] .app").count(), 1);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll(".vault-browser")].filter(el => !el.closest("[inert]")).length), 0);
   assert.deepEqual(errors, []);
   console.log("PASS: vault UI CRUD, search, reauthentication, clipboard, inline keyboard picker, save/update/never, lock and small viewport");
 } finally { await browser.close(); }
