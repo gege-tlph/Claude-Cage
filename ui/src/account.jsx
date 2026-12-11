@@ -44,6 +44,7 @@ import { TokenUsagePanel } from "./token-usage.jsx";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { FerryCard, FerrySetup, SetupBack, SetupChooser } from "./ferry-setup.jsx";
+import { chooseFerryManual } from "./ferry-chain.mjs";
 import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { useTrayState } from "./tray-page";
@@ -391,7 +392,7 @@ export function AccountGate({ children }) {
   if (creating && !account.trusted_local && setupMode === null) return (
     <main className="account-gate">
       <StartupBrand label={tr("首次设置")} />
-      <SetupChooser onCage={() => setSetupMode("cage")} onFerry={() => setSetupMode("ferry")} />
+      <SetupChooser onCage={() => { chooseFerryManual(true); setSetupMode("cage"); }} onFerry={() => setSetupMode("ferry")} />
     </main>
   );
   const rememberThisDevice = rememberLogin ?? Boolean(creating || account?.trusted_login || account?.devices?.automatic);
