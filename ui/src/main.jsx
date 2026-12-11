@@ -37,7 +37,7 @@ import { RemoteView, TerminalView, Modal, terminalAccountRequest } from "./views
 import { usePasswordVault } from "./password-vault";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
-import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
+import { GuestSystemPicker, readGuestChoice, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
 import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
@@ -622,9 +622,10 @@ function App() {
   const setupProxy = needsProxySetup(settings, status, proxy);
   // What each action may do now (action-availability.mjs): one rule per
   // action, which every entry point of it asks (button audit, cage-6d 12-12).
-  // guestChoiceReady: a guest system still to choose is chosen, and validly.
-  const guestChoiceReady = !((!account?.guest_system && status?.local_vm_storage && !isRemoteClient() && guestSystem === undefined) ||
-    !validGuestChoice(guestSystem));
+  // guestChoiceReady: the choice read for the next start is a valid one. Not
+  // read yet (the home page's picker reads it, and forgets it while the
+  // environment runs) is not a refusal: startHere reads it then (P0 12-12).
+  const guestChoiceReady = validGuestChoice(guestSystem);
   const availability = {
     job: status?.job, running, orphaned, ready: Boolean(status?.ready), connectionLost: Boolean(connectionError),
     storageRecovery: Boolean(storageRecovery), setupProxy: Boolean(setupProxy), guestChoiceReady, startRequest: Boolean(startRequest),
@@ -1306,10 +1307,31 @@ function App() {
   // 启动环境 from home, the veil and the tray: one path (startRoute). With no
   // proxy yet it opens 设置 › 网络与代理, while the storage needs recovering
   // 设置 › 环境与恢复; a guest system still to choose is not started.
-  const startHere = () => {
+  // The choice is read here when no picker has: an installation that cannot
+  // go on, or nothing installed yet, goes home, where the picker or the first
+  // steps show it.
+  const readingGuestChoice = useRef(false);
+  const startHere = async () => {
     const route = startRoute(availability);
-    if (route === "project" || route === "network") openSettings(route);
-    else if (route === "start") return startEnvironment(startOptions());
+    if (route === "project" || route === "network") return openSettings(route);
+    if (route !== "start") return;
+    if (guestSystem !== undefined || !status?.local_vm_storage || isRemoteClient()) return startEnvironment(startOptions());
+    if (readingGuestChoice.current) return;
+    readingGuestChoice.current = true;
+    let read;
+    try {
+      read = await readGuestChoice();
+    } catch (e) {
+      notify(e.message, "error");
+      return;
+    } finally {
+      readingGuestChoice.current = false;
+    }
+    if (read.fresh || !validGuestChoice(read.choice)) {
+      setManagementPage(""); setDesktopOpen(false); setHome(true);
+      return;
+    }
+    return startEnvironment(read.choice ? { guest_system: read.choice.guest_system } : {});
   };
   // The tool buttons of a failure card (failure-card.jsx). Each carries the
   // whole flow through: a start runs every stage to a ready environment, and

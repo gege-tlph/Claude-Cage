@@ -230,6 +230,8 @@ try {
     look();
   });
   const veilMoods = page.waitForFunction(() => window.veilMoods.at(-1) === "work" && window.veilMoods);
+  // Awaited below; if a step before fails, its error is the one reported.
+  veilMoods.catch(() => {});
   await veil.getByRole("button", { name: "启动环境", exact: true }).click();
   await veil.getByRole("heading", { name: "正在启动环境", exact: true }).waitFor();
   assert.deepEqual(await (await veilMoods).jsonValue(), ["sleep", "wake", "work"]);
