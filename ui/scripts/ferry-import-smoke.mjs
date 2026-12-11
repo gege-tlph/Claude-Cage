@@ -139,7 +139,7 @@ try {
     const { card } = await setup({ signedIn: true, maxDevices: 2 });
     await card.getByRole("button", { name: "退出 Ferry", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByText("这台电脑的 Ferry 出口将停用，代理将改用前置节点，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
+    await dialog.getByText("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
   }
   // The route to put back is gone (its node removed meanwhile) when no pair

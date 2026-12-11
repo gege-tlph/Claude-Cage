@@ -75,7 +75,7 @@ export const ROUTE_REMOVED_CONFIRM = {
 // does, so the network is off only meanwhile.
 export const FERRY_ROUTE_REMOVED_CONFIRM = {
   title: "更新订阅并重新配对 Ferry 代理链？",
-  body: "当前前置或出口已不在更新后的订阅里，代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。",
+  body: "代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。",
   confirm: "更新并重新配对",
   danger: true,
 };
