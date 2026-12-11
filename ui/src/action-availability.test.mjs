@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canEditSession, canNewTerminal, canOpenBrowserPage,
   canOpenDesktopPage, canShowDesktop, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
-  canRestartNow, canSaveName, canStart, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
+  canChangeSettings, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
   tabActions,
 } from "./action-availability.mjs";
 
@@ -189,4 +189,13 @@ test("the home button names one action and asks its rule", () => {
   assert.deepEqual(homeAction({ ...BASE, job: job("claude-desktop-install") }, { workspace: "/w" }), { kind: "terminal", enabled: true });
   assert.deepEqual(homeAction({ ...BASE, job: job("settings") }, { workspace: "/w" }), { kind: "terminal", enabled: false });
   assert.deepEqual(homeAction({ ...BASE, connectionLost: true }, { workspace: "/w" }), { kind: "terminal", enabled: false });
+});
+
+test("settings: what 设置 sends waits for any job, the Desktop install too, and for the backend", () => {
+  // idle stopped starting checking not-ready stopping desk-install desk-update desk-open desk-close
+  // inst-open settings env-tools project failed gate-closed conn-lost storage
+  row(canChangeSettings, "✓✓··✓·········✓✓··");
+  row(canProbeExit, "✓···✓·········✓✓··");
+  row((s) => canTestLatency(s, true), "✓✓··✓·········✓✓··");
+  row((s) => canTestLatency(s, false), "··················");
 });

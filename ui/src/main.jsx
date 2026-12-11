@@ -105,7 +105,7 @@ import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs
 import { desktopPageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
-  canStop, canSwitchSessionAccount, canUseBrowser, homeAction, startRoute, tabActions,
+  canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
@@ -2758,7 +2758,8 @@ function App() {
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">
                 <span>{status.environment_update_error || tr("环境组件需要更新。请先保存编辑器中的文件。")}</span>
-                <button onClick={() => openSettings("project")}>{tr("查看并更新")}</button>
+                {/* 更新环境组件 is in 关于 (environment-versions.jsx), not in 环境与恢复 (audit A4). */}
+                <button onClick={() => openSettings("about")}>{tr("查看并更新")}</button>
               </div>
             )}
             {!storageRecovery && (status.vm_running || terminal) && (
@@ -3055,8 +3056,10 @@ function App() {
           onConfirm={confirm}
           appUpdates={appUpdates}
           carryOn={settingsCarryOn}
-          onCarryOn={() => startEnvironment(startOptions())}
+          // As home's 启动环境: the guest system's choice is read first (audit C4).
+          onCarryOn={startHere}
           onTool={failureTool}
+          availability={availability}
         />
       )}
       {projectDialog && (
@@ -3294,7 +3297,9 @@ function StatusBar(p) {
   const tr = useTranslation();
   const bar = useRef(null);
   const [items, setItem] = useStatusItems();
-  const live = p.running && !p.busy && !p.connectionError;
+  // The latency test asks the settings page's rule (canTestLatency): the
+  // running environment runs the core (audit C5).
+  const live = p.running && canTestLatency(p.availability, p.running);
   const liveKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${p.busy}:${Boolean(p.connectionError)}`;
   // Speed only reads the core's counters, so it stays on while a job runs
   // (setup, Claude Desktop downloads); latency probes and waits for the job.

@@ -48,7 +48,10 @@ function ResourceTile({ name, value, limit, ratio, bar = false, waiting = false 
   </div>;
 }
 
-export function ResourceSettings({ status, onConfirm, onPending }) {
+// startWay: what a start does now (startRoute, settings.jsx): the apply below
+// starts the environment, so it goes only when that is "start"; "network"
+// (no proxy yet) leads there by onStartRoute, as home's 启动环境 does.
+export function ResourceSettings({ status, onConfirm, onPending, startWay = "start", onStartRoute }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const [data, setData] = useState(null);
@@ -227,7 +230,8 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
       </label>}
       {!data.running && data.disk_change_pending && !dirty && (
         <div className="resource-actions">
-          <button className="text-button" type="button" disabled={busy} onClick={apply}>
+          <button className="text-button" type="button" disabled={busy || !["start", "network"].includes(startWay)}
+            onClick={startWay === "start" ? apply : () => onStartRoute?.(startWay)}>
             {shrinkingDisk ? tr("立即应用并缩小硬盘") : tr("立即应用并启动环境")}
           </button>
         </div>

@@ -65,7 +65,10 @@ export function useCLISessions(enabled, visible) {
   return { sessions, error, loading, loaded, refresh, continued };
 }
 
-export function ArchivedSessions({ request = desktopSessionRequest, ready, onRestored }) {
+// canRestore: 取消归档 is offered (canArchiveSession: the lock, shared
+// beside the Desktop install, and the backend in reach); the restore
+// otherwise waits on the lock, or is refused.
+export function ArchivedSessions({ request = desktopSessionRequest, ready, canRestore = true, onRestored }) {
   const tr = useTranslation();
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState("");
@@ -164,7 +167,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
       <span className="archive-note">{tr("已选择") + " "}{selectedItems.length}{" " + tr("个会话")}</span>
       <div className="archived-session-actions">
         <button className="archive-button" disabled={busy || !selectedItems.length} onClick={() => resetSelection(setSelected, new Set())}>{tr("清空选择")}</button>
-        <button className="archive-restore" disabled={busy || !selectedItems.length || hasDeleting} onClick={() => change(selectedItems, "restore")}>{tr("批量取消归档")}</button>
+        <button className="archive-restore" disabled={busy || !canRestore || !selectedItems.length || hasDeleting} onClick={() => change(selectedItems, "restore")}>{tr("批量取消归档")}</button>
         <button className="archive-button archive-delete" disabled={busy || !ready || !selectedItems.length} onClick={() => { setConfirming(""); setBulkConfirm(selectedItems); }}>{tr("批量删除")}</button>
       </div>
       {hasDeleting && <p className="archive-note archive-bulk-note">{tr("所选会话包含删除未完成项，请取消选择这些会话后再取消归档。")}</p>}
@@ -198,7 +201,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
               <button className="archive-icon-button" aria-label={session.deleting ? tr("重试删除") : tr("删除会话")} title={session.deleting ? tr("重试删除") : tr("删除会话")}
                 disabled={busy || !ready} onClick={() => { setBulkConfirm(null); session.deleting ? change([session], "purge") : setConfirming(session.id); }}>
                 {session.deleting ? <RefreshCw size={16}/> : <Trash2 size={16}/>}</button>
-              <button className="archive-restore" disabled={busy || session.deleting} onClick={() => change([session], "restore")}>{tr("取消归档")}</button>
+              <button className="archive-restore" disabled={busy || !canRestore || session.deleting} onClick={() => change([session], "restore")}>{tr("取消归档")}</button>
             </div>
           </div>
           {session.deleting && <p className="archive-note">{tr("永久删除尚未完成，连接恢复后可重试。")}</p>}

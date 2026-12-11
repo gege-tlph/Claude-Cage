@@ -1235,3 +1235,7 @@ details[open] > .fold-summary > .fold-chevron { transform: none; }
    and a heading row is as tall with its 「?」 as without. */
 .settings-fields > [role="tabpanel"] > :first-child > :first-child { margin-top: 0; }
 .env-block-head { min-height: 30px; }
+
+/* A section that waits while the backend is out of reach: its fieldset only
+   disables, and lays nothing out (settings.jsx). */
+.settings-page .settings-reach { display: contents; }

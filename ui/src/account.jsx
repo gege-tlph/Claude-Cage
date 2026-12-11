@@ -1026,7 +1026,7 @@ function AccountDeleteSettings({ disabled }) {
   const close = () => { if (busy) return; setOpen(false); setScope("account"); setProof({}); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
-    if (busy || !ready) return;
+    if (busy || !ready || disabled) return;
     setBusy(true); setError("");
     try { await act("delete", { scope, ...proofInput(proof) }); }
     catch (e) { setError(e.message); setBusy(false); }
@@ -1066,7 +1066,9 @@ function AccountDeleteSettings({ disabled }) {
             {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
-              <button className="primary danger" disabled={!ready}>
+              {/* disabled: a job runs (the delete takes the lock alone, account.go),
+                  as for 删除 itself; a job may start with the dialog open (audit A8). */}
+              <button className="primary danger" disabled={!ready || disabled}>
                 {busy ? tr("正在删除…") : scope === "all" ? tr("删除账户和全部数据") : tr("删除账户")}
               </button>
             </div>
@@ -1177,7 +1179,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   );
 }
 
-export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
+export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDirty, onConfirm }) {
   const tr = useTranslation();
   const { account, act, refresh } = useAccount();
   const [name, setName] = useState(account.username),
@@ -1315,7 +1317,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
         </fieldset>
       </form>
       {(feedbackTarget === "profile" || !passwordOpen) && feedback}
-      <TokenUsagePanel onConfirm={onConfirm} />
+      <TokenUsagePanel onConfirm={onConfirm} held={usageHeld} />
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
         <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
           <fieldset disabled={busy || environmentBusy}>

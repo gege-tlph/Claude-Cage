@@ -158,7 +158,9 @@ function PrivacyInfo({ snapshot }) {
   </InfoButton>;
 }
 
-export function TokenUsagePanel({ onConfirm }) {
+// held: the backend does not take its requests now (out of reach, or the
+// storage recovery, which refuses them).
+export function TokenUsagePanel({ onConfirm, held = false }) {
   const tr = useTranslation();
   const [data,setData] = useState(null), [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -288,7 +290,7 @@ export function TokenUsagePanel({ onConfirm }) {
     if (await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
   };
   return <section className="token-usage" aria-label={tr("Claude 本地用量")}>
-    {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
+    {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy || held} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
     {!data && <p className="token-loading" role="status">{tr("正在读取本地统计…")}</p>}
     {data && <>
       {/* Option C: each control sits on what it changes. The totals card
@@ -303,11 +305,11 @@ export function TokenUsagePanel({ onConfirm }) {
         </dl>
         <div className="token-summary-status">
           <StatusIcon state={error ? "fail" : level} size={14}/>
-          {error ? <span className="token-status-text token-status-failed" role="alert">{tr(error)}<button type="button" className="text-button" disabled={busy} onClick={()=>load(data.enabled && data.available?{action:"refresh"}:undefined)}>{tr("重试")}</button></span>
+          {error ? <span className="token-status-text token-status-failed" role="alert">{tr(error)}<button type="button" className="text-button" disabled={busy || held} onClick={()=>load(data.enabled && data.available?{action:"refresh"}:undefined)}>{tr("重试")}</button></span>
             : <span className="token-status-text" role="status">{states.length ? states.map((state,index)=><React.Fragment key={state.text}>{index>0 && <span aria-hidden="true">{" · "}</span>}<span title={state.tip}>{state.text}</span></React.Fragment>) : tr("已启用")}</span>}
           <span className="token-status-time">{collected}</span>
           <button type="button" className="icon-button token-icon-button token-refresh" aria-label={tr("刷新统计")} title={busy?tr("正在读取…"):tr("刷新统计")}
-            disabled={busy || !data.enabled || !data.available} onClick={()=>load({action:"refresh"})}><RefreshCw size={14} aria-hidden="true" className={busy?"token-spinning":""}/></button>
+            disabled={busy || held || !data.enabled || !data.available} onClick={()=>load({action:"refresh"})}><RefreshCw size={14} aria-hidden="true" className={busy?"token-spinning":""}/></button>
         </div>
       </div>
       <section className="token-activity" ref={activityRef} aria-labelledby="token-heatmap-title">
@@ -374,8 +376,8 @@ export function TokenUsagePanel({ onConfirm }) {
             <strong className="token-local-title">{tr("本地统计")}<PrivacyInfo snapshot={snapshot}/></strong>
           </div>
           <div className="settings-row-control token-local-controls">
-            <button type="button" className="quiet-button" disabled={busy || !data.available} onClick={clear}>{tr("清除统计")}</button>
-            <input type="checkbox" role="switch" aria-label={tr("启用本地统计")} title={tr("启用本地统计")} checked={data.enabled} disabled={busy}
+            <button type="button" className="quiet-button" disabled={busy || held || !data.available} onClick={clear}>{tr("清除统计")}</button>
+            <input type="checkbox" role="switch" aria-label={tr("启用本地统计")} title={tr("启用本地统计")} checked={data.enabled} disabled={busy || held}
               onChange={event=>load({action:"configure",enabled:event.target.checked})}/>
           </div>
         </div>

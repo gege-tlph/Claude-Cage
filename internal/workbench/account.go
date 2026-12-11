@@ -74,14 +74,14 @@ func (s *Server) accountAction(w http.ResponseWriter, r *http.Request) {
 	s.account.mu.Unlock()
 	var err error
 	var recoveryKey string
-	if action == "password" || action == "recovery-reset" || action == "forgot-reset" || action == "delete" {
+	if busy, ok := accountBusyText[action]; ok {
 		if !s.op.TryLock() {
-			http.Error(w, "环境操作仍在进行，请等待完成后设置密码", http.StatusConflict)
+			http.Error(w, busy, http.StatusConflict)
 			return
 		}
 		defer s.op.Unlock()
 		if s.busy() {
-			http.Error(w, "环境操作仍在进行，请等待完成后设置密码", http.StatusConflict)
+			http.Error(w, busy, http.StatusConflict)
 			return
 		}
 	}
@@ -203,4 +203,15 @@ func (s *Server) accountAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.accountStatus(w, r)
+}
+
+// accountBusyText: the account actions that take the operation lock alone,
+// and what each says while another operation holds it (any job, the Claude
+// Desktop install too). Each names its own action: 「…请等待完成后设置密码」
+// was said for deleting and resetting too (button audit A8).
+var accountBusyText = map[string]string{
+	"password":       "保存密码失败，原因是另一个操作仍在进行。解决建议：等它结束后重试。",
+	"recovery-reset": "重置密码失败，原因是另一个操作仍在进行。解决建议：等它结束后重试。",
+	"forgot-reset":   "清除并重置密码失败，原因是另一个操作仍在进行。解决建议：等它结束后重试。",
+	"delete":         "删除账户失败，原因是另一个操作仍在进行。解决建议：等它结束后重试。",
 }

@@ -3,6 +3,7 @@ import { KeyRound, Plus, Search, ShieldCheck } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import "./password-vault.css";
 import { useTranslation } from "./interface-language.mjs";
+import { useAccount } from "./account";
 
 const emptyBrowser = { available: false, entries: [], candidates: [] };
 export function usePasswordVault(ready, tab) {
@@ -86,6 +87,11 @@ export function BrowserVaultBar({ tab, vault, onManage, ready, menu = false }) {
 const newEntry = () => ({ origin: "", username: "", password: "" });
 export function PasswordVaultSettings({ onConfirm, onDirty }) {
   const tr = useTranslation();
+  // A trusted-local account (no password) is always refused a reveal
+  // (vault_store.go verifyVaultPassword): 查看密码 and 复制密码 wait for a
+  // password, and say where to set it (audit A7).
+  const { account } = useAccount();
+  const noPassword = Boolean(account?.trusted_local);
   const [store, setStore] = useState({ entries: [], blocked: [] });
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [search, setSearch] = useState(""), [draft, setDraft] = useState(null);
@@ -153,8 +159,8 @@ export function PasswordVaultSettings({ onConfirm, onDirty }) {
         <div><strong>{entry.origin}</strong><span>{entry.username || tr("未填写用户名")}</span></div>
         {revealed?.id === entry.id && <div className="vault-revealed"><output aria-label={tr("已保存的网站密码")}>{revealed.password}</output><button onClick={() => setRevealed(null)}>{tr("隐藏密码")}</button></div>}
         <div className="vault-actions">
-          <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "view")}>{tr("查看密码")}</button>
-          <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "copy")}>{tr("复制密码")}</button>
+          <button disabled={busy || Boolean(draft) || noPassword} title={noPassword ? tr("请先在本机的「设置 → 账户」设置密码") : undefined} onClick={() => askReveal(entry, "view")}>{tr("查看密码")}</button>
+          <button disabled={busy || Boolean(draft) || noPassword} title={noPassword ? tr("请先在本机的「设置 → 账户」设置密码") : undefined} onClick={() => askReveal(entry, "copy")}>{tr("复制密码")}</button>
           <button disabled={busy || Boolean(draft)} onClick={() => { setDraft({ ...entry, password: "" }); setVerify(null); setRevealed(null); }}>{tr("编辑")}</button>
           <button disabled={busy || Boolean(draft)} onClick={async () => { if (await onConfirm({ title: tr("删除此密码？"), body: tr("{0} · {1}。删除后无法恢复。", entry.origin, entry.username || tr("未填写用户名")), confirm: tr("删除密码") })) await run({ action: "delete", id: entry.id }, tr("密码记录已删除")); }}>{tr("删除")}</button>
         </div>

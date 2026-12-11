@@ -294,3 +294,30 @@ export function homeAction(s, { workspace = "" } = {}) {
   if (!workspace) return { kind: "project", enabled: canAddProject(s) };
   return { kind: "terminal", enabled: canNewTerminal(s) };
 }
+
+// ---- Settings (button audit batch 2, cage-ec 12-13,
+// notes/button-audit-settings-1213.md)
+
+// What 设置 sends as a job of its own or under the lock alone: 保存 / 应用,
+// 恢复并重启, a failure card's tools, 资源, 换机, 修改密码, 删除账户. Jobs run
+// one at a time (jobs.go), and the Claude Desktop install's worker holds the
+// lock shared, which an exclusive TryLock still fails: refused during any
+// job, the install included, while the storage needs recovering, and out of
+// reach. The controls the backend would take during a job (界面语言, 测速,
+// drafts…) wait with them for now: the user decides (audit B).
+export function canChangeSettings(s) {
+  return !jobRunning(s) && reachable(s);
+}
+
+// 检测出口, 现在检测 (POST /settings/probe): a stopped environment has no
+// core to probe the exit through (server.go settingsProbe: 「请先启动环境」).
+export function canProbeExit(s) {
+  return Boolean(s.running) && canChangeSettings(s);
+}
+
+// A latency test (/proxy/delay): the core answers it (coreRunning), and the
+// page waits for jobs, which may restart the core. The status bar's
+// latency asks it with the environment running, which runs the core.
+export function canTestLatency(s, coreRunning) {
+  return Boolean(coreRunning) && canChangeSettings(s);
+}

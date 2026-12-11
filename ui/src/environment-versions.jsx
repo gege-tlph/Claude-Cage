@@ -7,6 +7,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { isRemoteClient } from "./client-context.mjs";
 import { toolRowsFrom } from "./environment-tool-versions.mjs";
 import { keepReading, lastReading } from "./last-reading.mjs";
+import { canDesktopAction } from "./action-availability.mjs";
 
 // 设置 › 关于 › 环境组件: the environment's components, its tools and
 // Claude Desktop, each with its own update. A tool shows 可更新 only where
@@ -14,7 +15,9 @@ import { keepReading, lastReading } from "./last-reading.mjs";
 // Reading is silent (user 12-11: no 刷新版本, no 正在读取…): it happens on
 // opening and as the environment starts, stops or finishes a job; with no
 // live answer the last one shows, and only an update's own failure is said.
-export function EnvironmentVersions({ status, onConfirm }) {
+// availability: the workbench's state (action-availability.mjs), for the
+// Claude Desktop's 更新, which asks the Desktop page's rule.
+export function EnvironmentVersions({ status, onConfirm, availability = { job: status?.job, running: Boolean(status?.vm_running) } }) {
   const tr = useTranslation();
   const [data, setData] = useState(null), [desktop, setDesktop] = useState(null), [readFailed, setReadFailed] = useState(false), [error, setError] = useState(""), [starting, setStarting] = useState(false), [showAll, setShowAll] = useState(false);
   const readDesktop = () => status.vm_running ? api("/claude-desktop").catch(() => null) : Promise.resolve(null);
@@ -53,7 +56,10 @@ export function EnvironmentVersions({ status, onConfirm }) {
     if (wasRunning && !(await onConfirm(CLAUDE_DESKTOP_UPDATE_CONFIRM))) return;
     setStarting(true); setError("");
     try {
-      let job = await api("/claude-desktop/update", {});
+      // With a Desktop running, the update stops it and opens it again (an
+      // exclusive job); with none, it is the Desktop page's 更新 / 修复安装,
+      // an install beside which the workbench goes on (audit C3).
+      let job = await api(wasRunning ? "/claude-desktop/update" : "/claude-desktop/install", {});
       while (job?.running) {
         await new Promise((resolve) => setTimeout(resolve, 500));
         job = await api("/agent/jobs/" + job.id);
@@ -135,7 +141,7 @@ export function EnvironmentVersions({ status, onConfirm }) {
           <small><span className="about-tool-version">{shownDesktop.version ? `v${shownDesktop.version}` : "—"}</span>{" · "}{tr("官方软件源")}</small>
         </div>
         <div className="settings-row-control">
-          <button aria-label={tr("更新 Claude Desktop")} disabled={busy || !running} onClick={updateDesktop}>{tr("更新")}</button>
+          <button aria-label={tr("更新 Claude Desktop")} disabled={starting || !canDesktopAction(availability)} onClick={updateDesktop}>{tr("更新")}</button>
         </div>
       </div>}
       {failure && <p role="alert" className="error-message about-environment-error"><SafetyMessage message={failure} /></p>}
