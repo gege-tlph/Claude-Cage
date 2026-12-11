@@ -81,7 +81,11 @@ cage run COMMAND   Execute a command in the shared environment: from the current
                    from the environment directory (with a notice on stderr).
                    --here requires the current directory (asks before sharing
                    it on a terminal, fails otherwise); --workdir DIR runs from
-                   DIR in the environment
+                   DIR in the environment. If the environment is already
+                   running and its project share is not mounted, a terminal
+                   asks before stopping it to remount the share. --repair does
+                   so without asking. With no terminal and without --repair,
+                   the command fails and the environment keeps running
 cage stop          Stop the local environment, its tasks, proxy and background service
 cage list          List this cage profile's VMs
 cage doctor        Diagnose the VM
@@ -775,7 +779,10 @@ func run() int {
 		})
 	}
 	if args[0] == "update-tools" {
-		if result := cli.Main([]string{"run", "true"}, cli.Stdio()); result != 0 {
+		// The interface asked first (更新环境工具) and has no terminal: a
+		// running environment whose project share fell off is restarted to
+		// remount it, as before #1636 (user D34, 12-12).
+		if result := cli.Main([]string{"--repair", "run", "true"}, cli.Stdio()); result != 0 {
 			return result
 		}
 		if err := workbench.RunMaintenanceScript(context.Background(), path, cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1"), os.Stdout, os.Stderr); err != nil {

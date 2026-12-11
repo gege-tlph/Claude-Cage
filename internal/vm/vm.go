@@ -26,6 +26,11 @@ var ErrUnmountable = errors.New("a share the backend cannot take as written")
 // consumed by the workbench.
 const DirectoryProbeFailure = "could not verify directory access in VM"
 
+// LostShareKept identifies, in CLI output the workbench reads, a running VM
+// whose project share is not mounted and that was left running: no terminal
+// to ask and no --repair (#1636).
+const LostShareKept = "The VM is still running. Pass --repair"
+
 // ErrLimaOverrides is returned while the backend's own config would add to
 // what agent-vm sets for every VM (Lima's _config/default.yaml and
 // override.yaml).
