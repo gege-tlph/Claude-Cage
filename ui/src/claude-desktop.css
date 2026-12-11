@@ -111,8 +111,9 @@
 .split-default-pane.desktop-toolbar-collapsed > .claude-desktop-view {min-width:0;width:auto;height:100%;}
 .account-desktop-row > .desktop-split-action {flex:none;margin-inline-end:3px;}
 .account-desktop-title {display:flex;align-items:center;gap:10px;min-width:0;}
-.account-desktop-screen {min-height:0;flex:1;overflow:hidden;}
-.account-desktop-screen > div {overflow:hidden !important;}
+/* The panel's screen holds noVNC's (.remote-canvas, as on the Desktop page)
+   and its cover: the frozen frame and the veils (remote-screen.jsx). */
+.account-desktop-screen {position:relative;min-height:0;flex:1;overflow:hidden;}
 .account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
 /* #1529: a numbered Desktop's account toolbar collapses into a narrow rail at
    the pane's inline end. The rail sits beside the display, never over it, so

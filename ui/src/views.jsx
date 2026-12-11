@@ -2,7 +2,6 @@ import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
 import { terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useImperativeHandle,
@@ -17,12 +16,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
-import { releaseCapture } from "../.generated/novnc/core/util/events.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
-import { Veil, veilContinues } from "./environment-veil.jsx";
-import { screenConnection } from "./screen-connection.mjs";
-import { freezeFrame, heldPointer, onFirstFrame, releasePointer } from "./screen-frame.mjs";
-import "./screen-connection.css";
+import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
@@ -37,7 +32,7 @@ import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
-import { RefreshCw, Clipboard, ArrowUpRight, AppWindow } from "lucide-react";
+import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
 import { useAfterUnlock } from "./account-lock.js";
 import "@xterm/xterm/css/xterm.css";
@@ -59,32 +54,19 @@ export const RemoteView = forwardRef(function RemoteView(
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const screenVisible = visible && windowVisible;
-  const view = useRef(),
-    box = useRef(),
-    frozen = useRef(),
-    frozenFrame = useRef(),
+  const box = useRef(),
     rfb = useRef(),
     input = useRef(),
     current = useRef({ visible, keyboard, onStatus, onFallback }),
     displayResize = useRef();
-  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, onDisconnect, zoom, minWidth };
-  const [attempt, setAttempt] = useState(0),
-    [screen, setScreen] = useState(null),
-    [sizeError, setSizeError] = useState(false),
-    [nudged, setNudged] = useState(false),
-    [reopening, setReopening] = useState(false);
-  const machine = useRef(null);
-  if (!machine.current) machine.current = screenConnection({ onChange: setScreen, onAttempt: setAttempt });
-  const shown = screen || machine.current.state();
-  const latest = useRef(shown);
-  latest.current = shown;
-  // A drop since the picture last showed (focus goes back only if it stayed),
-  // and the mouse button held at the drop (released on the next connection).
-  const afterDrop = useRef(false), heldAtDrop = useRef(null);
+  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom, minWidth };
+  const [sizeError, setSizeError] = useState(false);
+  const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, onStatus, onDisconnect });
+  const { attempt, shown } = screen;
   const [warm, setWarm] = useState(false);
-  useAfterUnlock(() => machine.current.retryNow({ quiet: true }));
   const retain = retainWhileHidden && windowVisible && shown.connected;
   const streamWanted = screenVisible || (retain && warm);
+  useScreenWanted(screen, streamWanted);
   useEffect(() => {
     if (!retain) { setWarm(false); return; }
     if (screenVisible) { setWarm(true); return; }
@@ -97,22 +79,8 @@ export const RemoteView = forwardRef(function RemoteView(
   }, [screenVisible]);
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
-  useEffect(() => () => machine.current.dispose(), []);
-  // A layout effect: it runs after a veil removed in the same commit is gone,
-  // so veilContinues() sees it (environment-veil.jsx).
-  useLayoutEffect(() => {
-    if (streamWanted) machine.current.resume({ immediate: veilContinues() });
-    else machine.current.pause();
-  }, [streamWanted]);
-  // The last frame leaves with the frozen layer; the label's pulse with the label.
-  useEffect(() => {
-    if (!shown.frozen && shown.leaving !== "frozen") frozenFrame.current?.replaceChildren();
-  }, [shown.frozen, shown.leaving]);
-  useEffect(() => { if (!shown.label) setNudged(false); }, [shown.label]);
   useImperativeHandle(ref, () => ({
-    // Without a picture the keyboard waits on the frozen layer, and goes to
-    // the screen when it shows.
-    focus: () => screenVisible && (latest.current.shown ? rfb.current?.focus() : frozen.current?.focus({ preventScroll: true })),
+    focus: () => screenVisible && screen.focus(),
     edit: (action) =>
       screenVisible && input.current?.focused()
         ? input.current?.edit(action)
@@ -125,21 +93,16 @@ export const RemoteView = forwardRef(function RemoteView(
       screenVisible && onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
   }));
   useEffect(() => {
-    if (!streamWanted || !attempt || !machine.current.current(attempt)) return;
+    if (!streamWanted || !screen.wants(attempt)) return;
     const container = box.current;
     if (!container) return;
-    const id = attempt, connection = machine.current;
+    const link = screen.link(attempt, container);
     let disposed = false,
       client,
-      canvas,
-      connected = false,
       sizing,
       keys,
-      pointer,
-      stopFrame,
       stopMotion;
     setSizeError(false);
-    const fail = () => { if (!disposed) connection.failed(id); };
     const desktopPrefix = desktop ? "/claude-desktop" : "";
     api(`${desktopPrefix}/vnc-credentials`)
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
@@ -173,14 +136,7 @@ export const RemoteView = forwardRef(function RemoteView(
         if (!stopMotion) client.qualityLevel = STILL_QUALITY;
         client.addEventListener("connect", () => {
           if (disposed) return;
-          connected = true;
-          canvas = container.querySelector("canvas");
-          connection.connected(id);
-          stopFrame = onFirstFrame(client, () => { if (!disposed) connection.framed(id); });
-          // A drag cut off by the last drop ends where it was (screen-frame.mjs).
-          releasePointer(client, heldAtDrop.current, RFB.messages);
-          heldAtDrop.current = null;
-          pointer = heldPointer(container);
+          link.connected(client);
           sizing = followDisplaySize({
             client, container, desktop, density: display_scale, follow: dynamic_scale === true,
             zoom: () => current.current.zoom,
@@ -275,43 +231,27 @@ export const RemoteView = forwardRef(function RemoteView(
             onStatus: (text, tone) => current.current.onStatus(text, tone),
             onFallback: (...args) => current.current.onFallback(...args),
           });
-          // A first picture shows at once, and the keyboard goes to it; one
-          // that waits for its first frame gets it then (below).
-          if (connection.state().shown && !afterDrop.current && current.current.visible &&
-              !document.activeElement?.closest(".chrome")) client.focus();
+          if (current.current.visible && link.focusNow()) client.focus();
         });
         client.addEventListener("disconnect", () => {
           keys?.stop();
           if (disposed) return;
-          stopFrame?.();
-          // Everything held is let go here: keys and their repeat (guest-keys,
-          // remote-input), and a drag noVNC still captures. Nothing typed or
-          // clicked meanwhile is kept for the next connection.
-          const hadFocus = Boolean(input.current?.focused()) || container.contains(document.activeElement);
-          if (connected) heldAtDrop.current = pointer?.held() || null;
-          pointer?.dispose();
-          pointer = null;
-          if (document.captureElement && !document.captureElement.isConnected) releaseCapture();
-          input.current?.dispose();
-          input.current = null;
-          sizing?.dispose();
-          displayResize.current = null;
-          if (connected) {
-            afterDrop.current = true;
-            // The picture that showed stays as the frozen frame.
-            if (connection.state().shown) freezeFrame(canvas, frozenFrame.current);
-          }
-          connection.failed(id);
-          if (hadFocus) frozen.current?.focus({ preventScroll: true });
-          if (connected) current.current.onDisconnect?.();
+          link.drop({
+            inputFocused: Boolean(input.current?.focused()),
+            release: () => {
+              input.current?.dispose();
+              input.current = null;
+              sizing?.dispose();
+              displayResize.current = null;
+            },
+          });
         });
-        client.addEventListener("securityfailure", fail);
+        client.addEventListener("securityfailure", link.fail);
       })
-      .catch(fail);
+      .catch(link.fail);
     return () => {
       disposed = true;
-      stopFrame?.();
-      pointer?.dispose();
+      link.close();
       sizing?.dispose();
       displayResize.current = null;
       input.current?.dispose();
@@ -322,48 +262,8 @@ export const RemoteView = forwardRef(function RemoteView(
       rfb.current = null;
     };
   }, [attempt, streamWanted, desktop]);
-  useEffect(() => {
-    if (!shown.shown) return;
-    const reconnected = afterDrop.current;
-    afterDrop.current = false;
-    if (!focused || !screenVisible) return;
-    const t = setTimeout(() => {
-      const active = document.activeElement;
-      // After a drop the keyboard goes back to the screen only if it stayed
-      // with it (on the frozen frame or the veil's button), not from the
-      // address bar or wherever else the user went meanwhile.
-      if (reconnected ? view.current?.contains(active) : !active?.closest(".chrome")) rfb.current?.focus();
-    }, 80);
-    return () => clearTimeout(t);
-  }, [focused, screenVisible, shown.shown]);
-  // While the screen is away nothing reaches the guest, and nothing waits to
-  // be sent later. A key on the frozen frame makes its label pulse once; a
-  // paste or a dropped file is told the state, not a reason that is not so.
-  const nudge = () => {
-    if (latest.current.label && !nudged) setNudged(true);
-  };
-  const away = () => {
-    const state = machine.current.state();
-    return state.phase === "lost" ? "画面连接已断开" : state.frozen ? "正在重新连接画面" : "正在连接画面";
-  };
-  const refuse = (event) => {
-    if (latest.current.shown) return;
-    event.preventDefault();
-    event.stopPropagation();
-    nudge();
-    current.current.onStatus?.(away());
-  };
-  const reopen = () => {
-    if (reopening || !onReopen) return;
-    setReopening(true);
-    Promise.resolve().then(onReopen).catch(() => {}).finally(() => setReopening(false));
-  };
-  const veil = shown.veil || (shown.leaving === "waiting" || shown.leaving === "resting" ? shown.leaving : "");
-  const leaving = shown.veil ? "" : " screen-leaving";
   return (
-    <div ref={view} className={`remote-view ${visible ? "" : "concealed"}`}
-      onDragOver={event => { if (!latest.current.shown && hasFiles(event.dataTransfer)) event.preventDefault(); }}
-      onDrop={refuse} onPaste={refuse}>
+    <div {...screen.rootProps} className={`remote-view ${visible ? "" : "concealed"}`}>
       <div className="remote-canvas" ref={box} />
       {sizeError && shown.shown && (
         <div className="remote-size-warning connection-banner" role="alert">
@@ -371,32 +271,7 @@ export const RemoteView = forwardRef(function RemoteView(
           <button onClick={() => displayResize.current?.retry()}>{tr("重试调整")}</button>
         </div>
       )}
-      <div ref={frozen} tabIndex={-1}
-        className={`remote-frozen${shown.frozen ? " shown" : ""}${shown.leaving === "frozen" ? " leaving" : ""}`}
-        onKeyDown={event => { if (!["Shift", "Control", "Alt", "Meta"].includes(event.key) && !event.repeat) nudge(); }}>
-        <div ref={frozenFrame} className="remote-frozen-frame" />
-        {shown.label && <div className={`remote-reconnecting${nudged ? " pulse" : ""}`} role="status">{tr("正在重新连接")}</div>}
-      </div>
-      {veil === "waiting" && (
-        // The first connection is a wait like the environment's: the same
-        // veil and animation (environment-veil.jsx), shown only when the
-        // connection takes longer than a moment.
-        <Veil key="waiting" waiting title={tr("正在连接画面")}
-          className={`screen-veil${shown.pending ? " screen-pending" : ""}${leaving}`} />
-      )}
-      {veil === "resting" && (
-        // Retries, automatic or from the button, only spin its icon: the
-        // title and the button stay as they are.
-        <Veil key="resting" title={tr("画面连接已断开")} className={`screen-veil${leaving}`}
-          action={<button type="button" className="primary" aria-busy={shown.retrying || undefined}
-            onClick={() => machine.current.retryNow()}>
-            <RefreshCw size={16} className={shown.retrying ? "spin" : undefined} aria-hidden="true" />{tr("重新连接画面")}
-          </button>}
-          control={shown.reopen && onReopen && <button type="button" className="quiet-button" aria-busy={reopening || undefined} onClick={reopen}>
-            {reopening ? <RefreshCw size={14} className="spin" aria-hidden="true" /> : <AppWindow size={14} aria-hidden="true" />}
-            {tr("重新打开 Claude Desktop")}
-          </button>} />
-      )}
+      <ScreenCover screen={screen} onReopen={onReopen} />
     </div>
   );
 });
