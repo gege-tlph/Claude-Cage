@@ -169,7 +169,7 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 		if endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout"); err == nil {
 			if client, err := ferryClientFor(s); err == nil {
 				ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-				status, _, err := ferryRequest(ctx, client, endpoint, state.Session, []byte("{}"))
+				status, _, err := ferryRequest(ctx, client, endpoint, state.Session, ferryLogoutFree)
 				cancel()
 				// Ferry answers 200, or 401 for a session it ended already.
 				reached = err == nil && (status == http.StatusOK || status == http.StatusUnauthorized)
@@ -220,10 +220,17 @@ func (s *Server) ferrySignOutQuietly(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, _, err := ferryRequest(ctx, client, endpoint, state.Session, []byte("{}")); err != nil {
+	if _, _, err := ferryRequest(ctx, client, endpoint, state.Session, ferryLogoutFree); err != nil {
 		diagnostics.Log("warn", "ferry", "Ferry 未能退出："+err.Error())
 	}
 }
+
+// ferryLogoutFree is the body of a sign-out the person asked for (退出 Ferry,
+// 删除全部数据): Ferry frees the place even within the few minutes after a
+// sign-in that got it back. Cage's own sign-outs (an answer it cannot use)
+// send {}, and Ferry keeps a place it just gave back. Older Ferry servers
+// ignore the body.
+var ferryLogoutFree = []byte(`{"free":true}`)
 
 // ferryFailureTools: a failure of the route itself (usererror.Failure.Route:
 // the exit probe, the terminal channel) while the route ends at a Ferry exit

@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,6 +26,8 @@ type sessionFerry struct {
 	beat      map[string]any
 	beatReply func(w http.ResponseWriter)
 	logouts   int
+	// logoutBodies: what each sign-out sent, with its Content-Type.
+	logoutBodies []string
 	// noExits: the account has no exit now (the admin disabled its node).
 	noExits bool
 	// seatReused: the login's seat_reused, absent when nil (an older Ferry).
@@ -57,6 +60,8 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 			f.beatReply(w)
 		case "/cage/v1/logout":
 			f.logouts++
+			raw, _ := io.ReadAll(r.Body)
+			f.logoutBodies = append(f.logoutBodies, r.Header.Get("Content-Type")+" "+string(raw))
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		default:
 			http.NotFound(w, r)
@@ -286,6 +291,11 @@ func TestFerryLogoutForgetsTheSession(t *testing.T) {
 	if rec.Code != http.StatusOK || f.logouts != 1 || f.bearer[0] != "Bearer session-2" || got.Session != "" || got.SessionEnded || len(got.Exits) != 1 {
 		t.Fatalf("%d %d %v %+v", rec.Code, f.logouts, f.bearer, got)
 	}
+	// The person signs out: Ferry frees the place even right after a
+	// sign-in that got it back.
+	if f.logoutBodies[0] != `application/json {"free":true}` {
+		t.Fatalf("sign-out sent %q", f.logoutBodies[0])
+	}
 }
 
 // Ferry's own subscription is the exits: as the 前置订阅 it is refused. Other
@@ -425,6 +435,10 @@ func TestFerrySignInWithoutExitsKeepsThisComputersPlace(t *testing.T) {
 	}
 	if f.logouts != 1 || loadFerryState(first.profile).Session != "" {
 		t.Fatal("a first sign-in kept a place it cannot use")
+	}
+	// Cage's own sign-out never asks Ferry to free a place it kept.
+	if f.logoutBodies[0] != "application/json {}" {
+		t.Fatalf("automatic sign-out sent %q", f.logoutBodies[0])
 	}
 
 	// A Ferry that says so (seat_reused) is believed over this computer's
