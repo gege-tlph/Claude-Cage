@@ -17,15 +17,17 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	if !s.op.TryLock() {
+	// Beside the Claude Desktop install too (op_shared.go).
+	lock := s.opLock(true)
+	if !lock.tryLock() {
 		http.Error(w, "另一个操作仍在进行，请稍候", http.StatusConflict)
 		return
 	}
-	defer s.op.Unlock()
+	defer lock.unlock()
 	s.mu.Lock()
 	closing, ready, preferences := s.closing, s.ready, s.preferences
 	s.mu.Unlock()
-	if closing || s.busy() {
+	if closing || lock.busy() {
 		http.Error(w, "环境正在处理其他操作，请稍后重试", http.StatusConflict)
 		return
 	}

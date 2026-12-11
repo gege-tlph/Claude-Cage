@@ -67,7 +67,11 @@ func (s *Server) watchDesktopLogins() {
 			if scanner.Text() != "changed" {
 				continue
 			}
-			s.op.Lock()
+			// Polling, not a blocking Lock() (op_shared.go); a watch that is
+			// ending skips the event, as it did once it had the lock.
+			if s.waitOpLock(ctx, false) != nil {
+				continue
+			}
 			if ctx.Err() == nil {
 				check, cancel := context.WithTimeout(ctx, 90*time.Second)
 				if seen, err := s.inspectDesktops(check); err == nil {

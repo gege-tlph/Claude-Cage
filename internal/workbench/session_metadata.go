@@ -68,14 +68,33 @@ func (s *Server) updateSessionMetadata(id string, input sessionMetadataInput, re
 }
 
 // Archive state belongs to the shared catalog and survives terminal exits.
+// requestContext: a phone's or the page's request (its client must still be
+// allowed in); it also bounds the wait for the lock, else the lifetime does.
 func (s *Server) setSessionArchived(id string, archived bool, requestContext context.Context) error {
+	wait := requestContext
+	if wait == nil {
+		wait = s.lifetimeContext()
+	}
+	return s.archiveSessionWaiting(wait, id, archived, requestContext)
+}
+
+// archiveSessionWaiting is setSessionArchived waiting for the lock while wait
+// lasts. Closing a Claude Code terminal comes here, and may run beside the
+// Claude Desktop install (op_shared.go): it holds the lock shared. It touches
+// the session's record and catalog entry, its phone run and its terminal,
+// none of which the install touches.
+func (s *Server) archiveSessionWaiting(wait context.Context, id string, archived bool, requestContext context.Context) error {
 	if requestContext != nil && requestContext.Err() != nil {
 		return requestContext.Err()
 	}
 	// Serialize with terminal creation and teardown, but let an explicit archive
 	// wait for background network probes instead of rejecting the user's click.
-	s.op.Lock()
-	defer s.op.Unlock()
+	// It polls (op_shared.go): behind any other job it waits as before, without
+	// queuing as a writer. It has no busy() check, so none to except.
+	if err := s.waitOpLock(wait, true); err != nil {
+		return err
+	}
+	defer s.unlockShared()
 	if requestContext != nil && requestContext.Err() != nil {
 		return requestContext.Err()
 	}

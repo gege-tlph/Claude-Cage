@@ -67,7 +67,19 @@ try {
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-install.png", output)),
   });
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  // An install starts behind one sentence (user 12-12): 取消 sends nothing,
+  // 下载并安装 there sends the install.
+  const installDialog = page.getByRole("dialog", { name: "安装 Claude Desktop？", exact: true });
+  const confirmInstall = async (cancel) => {
+    await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+    assert.equal((await installDialog.locator(".modal-body").innerText()).trim(), "安装过程中部分功能将暂时不可用。");
+    await installDialog.getByRole("button", { name: cancel ? "取消" : "下载并安装", exact: true }).click();
+    await installDialog.waitFor({ state: "detached" });
+  };
+  await confirmInstall(true);
+  await page.waitForTimeout(500);
+  assert.deepEqual(actions, [], "取消 starts no install");
+  await confirmInstall(false);
   await page
     .getByRole("alert")
     .filter({ hasText: "安装源暂时不可用" })
@@ -80,7 +92,7 @@ try {
   assert.deepEqual(actions, ["install"]);
   assert.equal(desktop.installed, false);
   failInstall = false;
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(false);
   const desktopButton = page.getByRole("button", { name: "Claude Desktop", exact: true });
   const desktopView = page.locator(".claude-desktop-view");
   const desktopCanvas = page.locator(".claude-desktop-view .remote-canvas");

@@ -101,13 +101,14 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { desktopPageJob } from "./desktop-install-job.mjs";
+import { desktopPageJob, lockBusy as jobLockBusy, sharedLockJob } from "./desktop-install-job.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
+import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
@@ -320,12 +321,16 @@ function App() {
   const current = tabs.find((t) => t.id === active),
     terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running);
-  // busy: a job holds the backend's one slot, so what starts a job, and what
-  // the backend refuses meanwhile (terminals, projects, the editor), waits.
-  // environmentBusy: the same, except for a Claude Desktop install, update or
+  // busy: a job holds the backend's one slot, so what starts a job waits.
+  // lockBusy: what the backend refuses while a job runs (terminals, closing
+  // one, projects, the editor), except during a Claude Desktop install, which
+  // lets them run (desktop-install-job.mjs, op_shared.go; cage-6d 12-12).
+  // environmentBusy: busy, except for a Claude Desktop install, update or
   // opening, whose progress the Desktop page alone shows
   // (desktop-install-job.mjs, user 12-12). What the workbench shows as busy, and what needs no job,
   // follow it.
+  const lockBusy = jobLockBusy(status?.job);
+  const installRunning = sharedLockJob(status?.job);
   const desktopPageBusy = busy && desktopPageJob(status.job);
   const environmentBusy = busy && !desktopPageBusy;
   // The browser and Claude Desktop pages keep their place while the
@@ -1083,7 +1088,7 @@ function App() {
   const startMenuProjects = () => orderedProjects(projects, savedProjectOrder[tabLayoutKey], savedProjectPins[tabLayoutKey] || [])
     .map(path => ({ path, name: tr(projectName(path, groups, tr("新项目"))) }));
   const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
-    <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
+    <TerminalMenu choice={terminalChoice} busy={lockBusy} installRunning={installRunning} profiles={claudeProfiles}
       {...(location === "start" ? {
         projects: startMenuProjects(),
         onProject: path => { setSelectedProject(path); setTerminalChoice(previous => previous && { ...previous, path }); },
@@ -1327,7 +1332,13 @@ function App() {
     if (name === "tls12-retry") return enableInstallTLS12(api, () => startEnvironment(startOptions()));
     if (name === "open-desktop") return desktopFlow(api, "start");
     if (name === "reopen-desktop") return desktopFlow(api, "stop", "start");
-    if (name === "install-desktop") return desktopFlow(api, "install", "start");
+    if (name === "install-desktop") {
+      // A repair when the guest has the Desktop already; 继续 when that
+      // cannot be read.
+      const installed = await api("/claude-desktop").then(value => Boolean(value?.installed), () => undefined);
+      if (!(await confirm(desktopInstallConfirm(installed)))) return TOOL_CANCELED;
+      return desktopFlow(api, "install", "start");
+    }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
   };
   const cancelAutomaticExit = () => {
@@ -1872,7 +1883,7 @@ function App() {
       if (intent.type === "open-project") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!busy && running) setProjectDialog({ path: "" });
+        if (!lockBusy && running) setProjectDialog({ path: "" });
         return;
       }
       let handle;
@@ -1900,11 +1911,12 @@ function App() {
       if (handle) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        // A new terminal, or closing one, waits for any job; the browser's
-        // own keys only for one other than a Claude Desktop install.
+        // A new terminal, or closing one, waits for a job other than a
+        // Claude Desktop install (lockBusy); the browser's own keys for one
+        // other than a Claude Desktop install, update or opening.
         const terminalKey = intent.type === "new-terminal" || (intent.type === "close-tab" && terminal);
         if (
-          !(terminalKey ? busy : environmentBusy) &&
+          !(terminalKey ? lockBusy : environmentBusy) &&
           (status?.ready ||
             (running && intent.type === "new-terminal") ||
             (intent.type === "close-tab" && terminal))
@@ -2241,7 +2253,7 @@ function App() {
       account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <SessionAccount header id={tab.cli_session_id}
         label={detail || tr("Claude 账号")} hint={tr(hint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
         onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />}
-      busy={busy} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
+      busy={lockBusy} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
       onSplit={(side, anchor) => newSplit(tab, side, anchor)}
       sidebarButton={(!firstSplitPane || tab.id === firstSplitPane) && sidebarButton(paneSide(tab.id))}
       exitButton={expandButton(tab)}
@@ -2259,7 +2271,7 @@ function App() {
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
   const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
     vertical={browserTabLayout === "vertical"}
-    ready={status.ready} busy={environmentBusy} jobBusy={busy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
+    ready={status.ready} busy={environmentBusy} jobBusy={lockBusy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
     triggerRef={tab.id === active ? terminalTrigger : undefined}
     location={split ? `heading-${tab.id}` : "heading"} menu={terminalMenuAt(split ? `heading-${tab.id}` : "heading")}
@@ -2498,6 +2510,7 @@ function App() {
             active={managementPage ? "" : active}
             home={!managementPage && showHome}
             busy={busy || storageRecovery}
+            lockBusy={Boolean(lockBusy || storageRecovery)}
             environmentBusy={Boolean(environmentBusy || storageRecovery)}
             ready={status.ready}
             running={running}
@@ -2673,6 +2686,7 @@ function App() {
                 autoStart={!defaultDesktopStopped}
                 onRunningChange={handleDefaultDesktopRunning}
                 onTool={failureTool}
+                onConfirm={confirm}
               />}
             />}
             {/* The browser page without a tab while the environment is not up. */}
@@ -2853,7 +2867,7 @@ function App() {
                         className="primary"
                         ref={showHome ? terminalTrigger : undefined}
                         data-terminal-location="start"
-                        disabled={busy || Boolean(connectionError) || (!running && !setupProxy &&
+                        disabled={lockBusy || Boolean(connectionError) || (!running && !setupProxy &&
                           ((!account?.guest_system && status.local_vm_storage && !isRemoteClient() && guestSystem === undefined) || !validGuestChoice(guestSystem)))}
                         onClick={(event) => {
                           if (!running && setupProxy) openSettings("network");

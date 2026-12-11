@@ -46,7 +46,12 @@ try {
   const versions = page.getByRole("region", { name: "环境组件" });
   await versions.getByText("v4.4212.0", { exact: true }).waitFor();
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
+  // The update keeps its own confirmation, without the install's sentence
+  // (user 12-12).
+  const updateDialog = page.getByRole("dialog");
+  assert.equal(await updateDialog.getAttribute("aria-label"), "更新 Claude Desktop？");
+  assert.equal((await updateDialog.innerText()).includes("安装过程中部分功能将暂时不可用"), false, "no install notice before an update");
+  await updateDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.deepEqual(actions, [], "cancelling must preserve the running application");
   assert.equal(desktop.running, true);
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
@@ -57,6 +62,7 @@ try {
   failUpdate = false;
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
   await versions.getByText("v4.4213.0", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0, "a closed Desktop updates without a dialog");
   assert.deepEqual(actions, ["update", "update"]);
   assert.equal(desktop.installed, true);
   assert.equal(desktop.running, true);

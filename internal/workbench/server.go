@@ -111,7 +111,8 @@ type Server struct {
 	browserTabOpenSince                              time.Time // when the first of them began; s.mu
 	browserTabOpenUntil                              time.Time // grace after the last one ended; s.mu
 	guestLink                                        guestLink
-	op                                               sync.Mutex
+	op                                               sync.RWMutex // shared only by the Claude Desktop install and the short operations beside it (op_shared.go)
+	opShared                                         sync.Mutex   // one shared short operation at a time (op_shared.go)
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
 	preferences                                      Preferences

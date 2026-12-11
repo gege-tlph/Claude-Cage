@@ -16,7 +16,8 @@ import { useTranslation } from "./interface-language.mjs";
 import { DESKTOP_MIN_WIDTH } from "./remote-display.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
-import { desktopFlow } from "./failure-flows.mjs";
+import { TOOL_CANCELED, desktopFlow } from "./failure-flows.mjs";
+import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { Veil } from "./environment-veil.jsx";
 import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
 
@@ -35,6 +36,8 @@ export function ClaudeDesktop({
   autoStart = true,
   onRunningChange,
   onTool,
+  // Asks before an install or repair starts (desktop-install-confirm.mjs).
+  onConfirm,
 }) {
   const tr = useTranslation();
   const [closedChooser, setClosedChooser] = useState("");
@@ -97,6 +100,8 @@ export function ClaudeDesktop({
   const desktopTool = async (name) => {
     const flows = { "open-desktop": ["start"], "reopen-desktop": ["stop", "start"], "install-desktop": ["install", "start"], "update-desktop": ["update", "start"] };
     if (!flows[name]) return onTool?.(name);
+    if (name === "install-desktop" && onConfirm
+      && !(await onConfirm(desktopInstallConfirm(desktop ? Boolean(desktop.installed) : undefined)))) return TOOL_CANCELED;
     setError("");
     setFailure(null);
     try {
@@ -106,6 +111,8 @@ export function ClaudeDesktop({
     }
   };
   const run = async (action) => {
+    // 取消 starts nothing.
+    if (action === "install" && onConfirm && !(await onConfirm(desktopInstallConfirm(Boolean(desktop?.installed))))) return;
     statusRevision.current++;
     statusRequest.current = null;
     setSubmitting(true);

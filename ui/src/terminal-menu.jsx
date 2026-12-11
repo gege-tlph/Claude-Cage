@@ -8,6 +8,7 @@ import { focusChecked, MenuGroup, moveFocus, RadioItem, SwitchItem } from "./pop
 import { TERMINAL_LIMIT } from "./session-order.mjs";
 import {
   autoSelectionUnavailable,
+  browserSignIn,
   defaultTerminalAccount,
   eligibleAutoAccounts,
   reconcileTerminalAccount,
@@ -17,7 +18,10 @@ import { composingKey } from "./ime-key.mjs";
 // projects/onProject: only where the button does not belong to a project
 // (the start card). The menu then lists the projects, the current one marked,
 // so it is clear where the terminal opens, and the choice can change here.
-export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, projects, onProject, onClose, onSelect }) {
+// installRunning: a Claude Desktop install runs; terminals open beside it,
+// but an account whose choice starts its own browser's sign-in waits
+// (browserSignIn).
+export function TerminalMenu({ choice, busy, installRunning = false, atLimit = false, profiles, usesOfficialCLI, projects, onProject, onClose, onSelect }) {
   const tr = useTranslation();
   // An account browser not yet signed in has no Code login to start with
   // (upstream 3fef1ebc).
@@ -134,13 +138,15 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       : hasBackup ? "使用同一接续分组内的可用账号。"
       : "目前没有同组备用账号。在账号管理中设置接续分组并启用备用账号后生效。";
     const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${a.label}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
+    const signInWaits = (a) => installRunning && browserSignIn(a);
+    const chosenWaits = signInWaits(accounts.find(a => a.id === account));
     return float(<div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
       role="group" aria-label={tr("新建 Claude Code 终端")}>
       <div className="popup-menu-scroll">
         <MenuGroup role="radiogroup" label={tr("启动账号")}>
           <RadioItem role="radio" value="auto" checked={account === "auto"} disabled={busy || autoDisabled}
             onSelect={() => selectAccount("auto")}>{tr("自动选择账号")}</RadioItem>
-          {accounts.map(a => <RadioItem role="radio" key={a.id} value={a.id} checked={account === a.id} disabled={busy}
+          {accounts.map(a => <RadioItem role="radio" key={a.id} value={a.id} checked={account === a.id} disabled={busy || signInWaits(a)}
             title={accountLabel(a)} onSelect={() => selectAccount(a.id)}>{accountLabel(a)}</RadioItem>)}
           <RadioItem role="radio" value="login" checked={account === "login"} disabled={busy}
             onSelect={() => selectAccount("login")}>{tr("在此终端登录")}</RadioItem>
@@ -151,7 +157,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
         onChange={checked => { manualHandoff.current = true; setHandoff(checked); }} />
       {handoff && <p className="popup-menu-note">{tr(handoffNote)}</p>}
       <div className="popup-menu-footer">
-        <button type="button" className="primary" disabled={busy || (autoDisabled && account === "auto")}
+        <button type="button" className="primary" disabled={busy || chosenWaits || (autoDisabled && account === "auto")}
           onClick={() => onSelect("claude", account, handoff)}>{tr("创建 Claude Code 终端")}</button>
       </div>
     </div>);

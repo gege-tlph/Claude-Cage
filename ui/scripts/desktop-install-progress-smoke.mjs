@@ -2,8 +2,11 @@
 // (user 12-12): the page's veil with the bar. The home page shows no install
 // card and no progress line, the browser no progress line, the status bar no
 // step; claude.ai, the browser, the Desktop entry and the project menu stay
-// usable, while what the backend refuses during a job (a terminal, a project,
-// the editor) waits. Any other job still shows as before. A stand-in for the
+// usable. The install holds the backend's lock shared (方案 2, cage-6d
+// 12-12): 新建终端 and closing a terminal, 添加项目, 打开文件, 恢复编辑器,
+// 重命名, 编辑项目 and 移除项目 run during it, and their requests go out;
+// during the update, the Desktop's opening and any other job they wait. Any
+// other job still shows as before. A stand-in for the
 // backend; nothing here reaches a running Cage. 停止安装 under the bar stops
 // the install alone (POST /claude-desktop/cancel with its id): the page is
 // back at 下载并安装, or at the installed Desktop after 修复安装, with no
@@ -28,8 +31,20 @@ const installing = {
   id: "install-1", kind: "claude-desktop-install", running: true, stage: "安装 Claude Desktop", message: "正在下载并安装 Claude Desktop…",
   setup_progress: { phase: "desktop", label: "正在下载并安装 Claude Desktop", received: 420, total: 1000 },
 };
+const cliSession = "5f0c8a52-1d4e-4c43-9a51-0d2f8a6b7c31";
+let fixtureState;
 const { browser, page, state, errors } = await createWorkbench({
+  // Archiving a Claude Code session closes its terminal.
+  cliRequest: (route, path) => {
+    if (path.endsWith("/archive")) {
+      const id = path.split("/").at(-2);
+      fixtureState.terminals = fixtureState.terminals.filter(terminal => terminal.cli_session_id !== id);
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: { sessions: [], notice: "" } });
+  },
   beforeNavigate: async (page, fixture) => {
+    fixtureState = fixture;
     Object.assign(fixture.status, { ready: true, vm_running: true, safety: open, account_desktops_supported: true, desktop_catalog_revision: 1 });
     fixture.tabs = [{ id: "web-1", kind: "web", title: "Example", url: "https://example.com/" }];
     fixture.active = "web-1";
@@ -73,24 +88,79 @@ const desktopEntry = sidebar.getByRole("button", { name: /^Claude Desktop/ }).fi
 const claudeWeb = sidebar.getByRole("button", { name: "claude.ai", exact: true });
 const addProject = sidebar.getByRole("button", { name: "添加项目", exact: true });
 const newTerminal = sidebar.getByRole("button", { name: /^在 .+ 新建终端$/ }).first();
-const projectMore = sidebar.locator(".project-more-button").first();
 const statusText = page.locator(".status-bar .status-message");
 const installVeil = page.locator(".claude-desktop-view .environment-veil");
+// Every install and repair starts behind one sentence (user 12-12): the
+// dialog's title, the sentence alone, and 取消 beside the action's button.
+// cancel: 取消 first, which sends nothing; the action's button sends one
+// install. The update has none of it (claude-desktop-update-smoke.mjs).
+const NOTICE = "安装过程中部分功能将暂时不可用。";
+const installDialog = page.getByRole("dialog");
+const confirmInstall = async (button, { title, confirm, cancel = false, shotName = "" }) => {
+  const check = async () => {
+    await installDialog.waitFor();
+    assert.equal(await installDialog.getAttribute("aria-label"), title, `${confirm}: the dialog's title`);
+    assert.equal((await installDialog.locator(".modal-body").innerText()).trim(), NOTICE, `${confirm}: the one sentence and nothing more`);
+    assert.deepEqual(await installDialog.locator(".modal-footer button").allInnerTexts(), ["取消", confirm], `${confirm}: 取消 and the action's button`);
+  };
+  const before = posts.length;
+  if (cancel) {
+    await button.click();
+    await check();
+    await installDialog.getByRole("button", { name: "取消", exact: true }).click();
+    await installDialog.waitFor({ state: "detached" });
+    await page.waitForTimeout(500);
+    assert.deepEqual(posts.slice(before), [], `${confirm}: 取消 sends nothing`);
+  }
+  await button.click();
+  await check();
+  if (shotName) await shot(shotName);
+  await installDialog.getByRole("button", { name: confirm, exact: true }).click();
+  await installDialog.waitFor({ state: "detached" });
+  for (let i = 0; i < 80 && posts.length === before; i++) await page.waitForTimeout(50);
+  await page.waitForTimeout(300);
+  assert.deepEqual(posts.slice(before), ["/claude-desktop/install"], `${confirm}: one install goes out`);
+};
 const assertQuietElsewhere = async (where) => {
   assert.equal(await page.locator(".progress-line").count(), 0, `${where}: no progress line`);
   assert.equal(await page.locator(".setup-progress").count(), 0, `${where}: no install card`);
   assert.equal(await page.getByText("正在安装环境").count(), 0, `${where}: no 正在安装环境`);
   assert.equal(await statusText.filter({ hasText: "Claude Desktop" }).count(), 0, `${where}: the status bar says nothing of the install`);
 };
+const environmentMore = sidebar.getByRole("button", { name: ".claude-cage-workspace 的操作", exact: true });
+const projectMenu = page.locator("#project-action-menu");
+const LOCK_MENU = ["打开文件", "重命名", "编辑项目", "移除项目"];
+// What runs beside the install (op_shared.go) is usable during it.
+const assertLockRuns = async (where) => {
+  assert.ok(await addProject.isEnabled(), `${where}: 添加项目 runs during the install`);
+  assert.ok(await newTerminal.isEnabled(), `${where}: 新建终端 runs during the install`);
+  await environmentMore.click();
+  for (const name of ["置顶", "外观", ...LOCK_MENU]) assert.ok(await projectMenu.getByRole("menuitem", { name, exact: true }).isEnabled(), `${where}: ${name} runs during the install`);
+  await page.keyboard.press("Escape");
+  await projectMenu.waitFor({ state: "detached" });
+};
+// ...and waits during any other job. menuOpens: the project menu itself is
+// usable (not during an environment job).
+const assertLockWaits = async (where, { menuOpens = true } = {}) => {
+  assert.ok(await addProject.isDisabled(), `${where}: 添加项目 waits`);
+  assert.ok(await newTerminal.isDisabled(), `${where}: 新建终端 waits`);
+  if (!menuOpens) {
+    assert.ok(await environmentMore.isDisabled(), `${where}: the project menu waits`);
+    return;
+  }
+  await environmentMore.click();
+  for (const name of ["置顶", "外观"]) assert.ok(await projectMenu.getByRole("menuitem", { name, exact: true }).isEnabled(), `${where}: ${name} is kept on this computer`);
+  for (const name of LOCK_MENU) assert.ok(await projectMenu.getByRole("menuitem", { name, exact: true }).isDisabled(), `${where}: ${name} waits`);
+  await page.keyboard.press("Escape");
+  await projectMenu.waitFor({ state: "detached" });
+};
 try {
   // Install from the Desktop page.
   await desktopEntry.click();
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(page.getByRole("button", { name: "下载并安装", exact: true }), { title: "安装 Claude Desktop？", confirm: "下载并安装", cancel: true, shotName: "install-confirm" });
   await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector(".claude-desktop-view .environment-veil [role=progressbar]")?.getAttribute("aria-valuenow") === "42");
   assert.equal(await installVeil.locator(".environment-veil-detail").innerText(), "正在下载并安装 Claude Desktop");
-  // The job is seen everywhere once 添加项目 waits for it.
-  await page.waitForFunction(() => document.querySelector('.workspace-sidebar [aria-label="添加项目"]')?.disabled);
   await assertQuietElsewhere("Desktop page");
   await shot("desktop-page");
 
@@ -101,20 +171,12 @@ try {
   assert.equal(await page.locator(".welcome .home-greeting").count(), 1, "the greeting stays");
   assert.equal(await page.locator(".home-greeting-state").count(), 0, "no state line under the greeting");
   await shot("home");
-  // What needs no job stays usable; what the backend refuses meanwhile waits.
+  // What needs no job stays usable, and so does what runs beside the install.
   assert.ok(await claudeWeb.isEnabled(), "claude.ai stays usable");
   assert.ok(await desktopEntry.isEnabled(), "the Desktop entry stays usable");
-  assert.ok(await addProject.isDisabled(), "添加项目 waits: the backend refuses projects during a job");
-  assert.ok(await newTerminal.isDisabled(), "新建终端 waits: the backend refuses terminals during a job");
-  assert.ok(await projectMore.isEnabled(), "the project menu opens");
-  await projectMore.click();
-  const menu = page.locator("#project-action-menu");
-  for (const name of ["置顶", "外观"]) assert.ok(await menu.getByRole("menuitem", { name, exact: true }).isEnabled(), name + " is kept on this computer");
-  for (const name of ["打开文件", "重命名", "编辑项目", "移除项目"]) assert.ok(await menu.getByRole("menuitem", { name, exact: true }).isDisabled(), name + " waits");
-  await page.keyboard.press("Escape");
-  await menu.waitFor({ state: "detached" });
+  await assertLockRuns("home");
   const start = page.locator(".start-project-box button.primary");
-  assert.ok(await start.isDisabled(), "the home button waits (a terminal or a start)");
+  assert.ok(await start.isEnabled(), "the home button opens a terminal during the install");
   assert.equal((await start.innerText()).includes("正在处理"), false, "the home button names its action, not a wait");
 
   // The browser: no line, its own buttons usable.
@@ -141,6 +203,7 @@ try {
   await page.locator('.welcome[data-environment="ready"]').waitFor();
   await assertQuietElsewhere("home while the Desktop opens");
   assert.ok(await claudeWeb.isEnabled(), "claude.ai stays usable while the Desktop opens");
+  await assertLockWaits("the Desktop's opening");
 
   // Any other job shows as before: the install card, the line, the step.
   state.status.job = { id: "setup-1", kind: "setup", running: true, stage: "准备环境", message: "正在安装系统软件…",
@@ -151,6 +214,7 @@ try {
   await statusText.filter({ hasText: "准备环境" }).waitFor();
   assert.ok(await claudeWeb.isDisabled(), "an environment job still holds claude.ai");
   assert.ok(await desktopEntry.isDisabled(), "an environment job still holds the Desktop entry");
+  await assertLockWaits("an environment job", { menuOpens: false });
 
   // 停止安装 (user 12-12): the install alone stops, nothing of the user's is
   // lost, so no confirmation; the page is back where it was, and nothing
@@ -191,7 +255,7 @@ try {
   };
 
   // A first install, stopped: 下载并安装 again.
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(page.getByRole("button", { name: "下载并安装", exact: true }), { title: "安装 Claude Desktop？", confirm: "下载并安装" });
   await stopAndCheck("install", { slow: true });
   await page.getByRole("button", { name: "下载并安装", exact: true }).waitFor();
   assert.ok(await page.getByRole("button", { name: "下载并安装", exact: true }).isEnabled(), "下载并安装 is usable again");
@@ -205,19 +269,143 @@ try {
   await desktopEntry.click();
   const repair = page.getByRole("button", { name: "更新 / 修复安装", exact: true });
   await repair.waitFor({ timeout: 8000 });
-  await repair.click();
+  await confirmInstall(repair, { title: "修复安装 Claude Desktop？", confirm: "修复安装", cancel: true, shotName: "repair-confirm" });
   await stopAndCheck("repair");
   await page.getByRole("button", { name: "打开 Claude Desktop", exact: true }).waitFor();
   assert.ok(await repair.isEnabled(), "更新 / 修复安装 is usable again");
   await shot("repair-stopped");
+  // The failure card's install tool asks the same: 取消 sends nothing, then
+  // 修复安装 goes on to the opened Desktop (it is installed here).
+  await confirmInstall(repair, { title: "修复安装 Claude Desktop？", confirm: "修复安装" });
+  state.status.job = { ...state.status.job, running: false, error: "测试：下载超时", message: "测试：下载超时",
+    failure: { level: "error", stage: "下载并安装 Claude Desktop", reason: "测试：下载超时", tools: ["install-desktop"] } };
+  const installTool = page.locator(".claude-desktop-view .failure-card").getByRole("button", { name: "安装 Claude Desktop", exact: true });
+  await installTool.waitFor();
+  await confirmInstall(installTool, { title: "修复安装 Claude Desktop？", confirm: "修复安装", cancel: true });
+  const toolPosts = posts.length;
+  state.status.job = { ...state.status.job, running: false, message: "已完成", stage: "已完成" };
+  for (let i = 0; i < 80 && posts.length === toolPosts; i++) await page.waitForTimeout(50);
+  assert.deepEqual(posts.slice(toolPosts), ["/claude-desktop/start"], "the tool's flow opens the Desktop after the install");
 
   // An update cannot be stopped there: its closed windows would stay closed.
-  state.status.job = { id: "update-1", kind: "claude-desktop-update", running: true, stage: "更新 Claude Desktop", message: "正在下载并更新 Claude Desktop…",
+  const updating = { id: "update-1", kind: "claude-desktop-update", running: true, stage: "更新 Claude Desktop", message: "正在下载并更新 Claude Desktop…",
     setup_progress: { phase: "desktop", label: "正在下载并更新 Claude Desktop", received: 100, total: 1000 } };
+  state.status.job = updating;
   await installVeil.getByRole("heading", { name: "正在更新 Claude Desktop", exact: true }).waitFor();
   assert.equal(await stopInstall.count(), 0, "no 停止安装 during an update");
+
+  // During the install the short operations run, and their requests go out
+  // (方案 2, cage-6d 12-12); the install runs on.
+  const install = { ...installing, id: `install-${++installs}` };
+  state.status.job = install;
+  await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
+  await sidebar.getByRole("button", { name: "首页", exact: true }).click();
+  await page.locator('.welcome[data-environment="ready"]').waitFor();
+  const mark = state.requests.length;
+  // The Desktop's own requests are answered above and not logged by the fixture.
+  const postsMark = posts.length;
+  const sent = (path, method = "POST") => state.requests.slice(mark).some(r => r.path === path && r.method === method);
+  const awaitSent = async (path, method = "POST") => {
+    for (let i = 0; i < 80 && !sent(path, method); i++) await page.waitForTimeout(50);
+    assert.ok(sent(path, method), `${method} ${path} goes out during the install`);
+  };
+  const confirmDialog = (name, button) => page.getByRole("dialog", { name, exact: true }).getByRole("button", { name: button, exact: true }).click();
+  // 新建终端, then closing it from its header.
+  await newTerminal.click();
+  await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
+  await awaitSent("/terminals");
+  const shell = state.terminals.at(-1);
+  await page.getByRole("tab", { name: shell.title, exact: true }).waitFor();
+  await shot("install-terminal");
+  await page.getByRole("button", { name: "关闭当前标签", exact: true }).click();
+  await confirmDialog("关闭这个终端会话？", "关闭终端");
+  await awaitSent("/terminals/" + shell.id, "DELETE");
+  // A Claude Code terminal is closed by archiving its session (the sidebar row).
+  state.terminals.push({ id: "cli-live", kind: "claude", workspace: state.settings.workspace, title: "设计讨论", cli_session_id: cliSession });
+  const cliActions = page.getByRole("group", { name: "设计讨论 的操作", exact: true, includeHidden: true });
+  await page.getByRole("tab", { name: "设计讨论", exact: true }).waitFor();
+  await page.locator(".sidebar-tab").filter({ has: cliActions }).hover();
+  await cliActions.getByRole("button", { name: "归档", exact: true }).click();
+  await confirmDialog("归档这段会话？", "归档会话");
+  await awaitSent(`/cli/sessions/${cliSession}/archive`);
+  // 打开文件 and 恢复编辑器.
+  await environmentMore.click();
+  await projectMenu.getByRole("menuitem", { name: "打开文件", exact: true }).click();
+  await awaitSent("/browser/editor");
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  await page.getByRole("menuitem", { name: "恢复编辑器", exact: true }).click();
+  await confirmDialog("重启编辑器？", "重启编辑器");
+  await awaitSent("/browser/editor-restart");
+  // 编辑项目 and 重命名 save the project.
+  await environmentMore.click();
+  await projectMenu.getByRole("menuitem", { name: "编辑项目", exact: true }).click();
+  const editDialog = page.getByRole("dialog", { name: "编辑项目", exact: true });
+  await editDialog.getByRole("button", { name: "保存项目", exact: true }).click();
+  await editDialog.waitFor({ state: "detached" });
+  await awaitSent("/projects/save");
+  const saves = () => state.requests.slice(mark).filter(r => r.path === "/projects/save").length;
+  const savedBefore = saves();
+  await environmentMore.click();
+  await projectMenu.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const renameDialog = page.getByRole("dialog", { name: "重命名项目", exact: true });
+  await renameDialog.getByLabel("项目名称", { exact: true }).fill(".claude-cage-workspace");
+  await renameDialog.getByRole("button", { name: "保存名称", exact: true }).click();
+  await renameDialog.waitFor({ state: "detached" });
+  for (let i = 0; i < 80 && saves() === savedBefore; i++) await page.waitForTimeout(50);
+  assert.ok(saves() > savedBefore, "重命名 saves during the install");
+  // 添加项目 (the folder chooser), then 移除项目 of that project.
+  const added = "/Users/shihao/Projects/design-lab";
+  state.chosenFolder = added;
+  await addProject.click();
+  await page.getByRole("button", { name: "添加本机项目…", exact: true }).click();
+  const createDialog = page.getByRole("dialog", { name: "创建项目", exact: true });
+  await createDialog.getByText(added, { exact: true }).waitFor();
+  await createDialog.getByRole("button", { name: "创建项目", exact: true }).click();
+  await createDialog.waitFor({ state: "detached" });
+  assert.ok(state.requests.slice(mark).some(r => r.path === "/projects/save" && r.body?.folders?.includes(added)), "添加项目 saves during the install");
+  await awaitSent("/projects/open");
+  await sidebar.getByRole("button", { name: "design-lab 的操作", exact: true }).click();
+  await projectMenu.getByRole("menuitem", { name: "移除项目", exact: true }).click();
+  const removeDialog = page.getByRole("dialog", { name: "移除项目", exact: true });
+  await removeDialog.getByRole("button", { name: "移除项目", exact: true }).click();
+  await removeDialog.waitFor({ state: "detached" });
+  await awaitSent("/projects/remove");
+  assert.ok(state.status.job.id === install.id && state.status.job.running, "the install runs on");
+  assert.deepEqual(posts.slice(postsMark), [], "nothing reached the install or the Desktop");
+
+  // During the update, the Desktop's opening and another job they all wait:
+  // the sidebar, a terminal's close (its header and row) and 恢复编辑器.
+  await newTerminal.click();
+  await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
+  const kept = await (async () => { for (let i = 0; i < 80 && state.terminals.length === 0; i++) await page.waitForTimeout(50); return state.terminals.at(-1); })();
+  await page.getByRole("tab", { name: kept.title, exact: true }).waitFor();
+  const keptActions = page.getByRole("group", { name: `${kept.title} 的操作`, exact: true, includeHidden: true });
+  const editorTab = page.getByRole("tab", { name: /^文件 · / }).first();
+  for (const [where, job, menuOpens] of [
+    ["the update", updating, true],
+    ["the Desktop's opening", { id: "open-2", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" }, true],
+    ["another job", { id: "settings-2", kind: "settings", running: true, stage: "应用设置", message: "正在应用设置…" }, false],
+  ]) {
+    // The page has read the new job once two more status reads went out.
+    const reads = () => state.requests.filter(r => r.path === "/status").length;
+    const before = reads();
+    state.status.job = job;
+    for (let i = 0; i < 200 && reads() < before + 2; i++) await page.waitForTimeout(50);
+    await page.waitForTimeout(200);
+    await assertLockWaits(where, { menuOpens });
+    assert.ok(await keptActions.getByRole("button", { name: "关闭终端", exact: true, includeHidden: true }).isDisabled(), `${where}: a terminal row's close waits`);
+    if (!menuOpens) continue;
+    await page.getByRole("tab", { name: kept.title, exact: true }).click();
+    assert.ok(await page.getByRole("button", { name: "关闭当前标签", exact: true }).isDisabled(), `${where}: a terminal's close waits`);
+    await sidebar.getByRole("button", { name: "打开浏览器", exact: true }).click();
+    await editorTab.click();
+    await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+    assert.ok(await page.getByRole("menuitem", { name: "恢复编辑器", exact: true }).isDisabled(), `${where}: 恢复编辑器 waits`);
+    await page.keyboard.press("Escape");
+  }
+  state.status.job = { ...install, running: false, message: "已完成", stage: "已完成" };
   assert.deepEqual(errors, []);
-  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; terminals and projects wait; environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
+  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; during the install 新建终端, closing a terminal (header and row), 添加项目, 打开文件, 恢复编辑器, 重命名, 编辑项目 and 移除项目 run and send their requests, while during the update, the Desktop's opening and another job they wait; environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
 } finally {
   await browser.close();
 }

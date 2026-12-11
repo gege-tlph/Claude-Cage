@@ -7,6 +7,7 @@ import { Modal } from "./views";
 import { ProjectRecovery } from "./project-recovery";
 import { projectGroups, projectName, projectSaveOpens, rememberClientProjectName } from "./workspace-state.mjs";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
+import { lockBusy } from "./desktop-install-job.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
 // What removing a project does, as names and states (user 12-11: the
@@ -113,7 +114,12 @@ export function ProjectDialog({
     setFolders(targetGroup.folders); setPath(""); setAdding(true); setError("");
   };
   const selectedShare = shares.find((item) => item.guest_path === path);
-  const busy = submitting || Boolean(status.job?.running);
+  // Saving, opening and removing a project run during a Claude Desktop
+  // install (lockBusy, desktop-install-job.mjs); its progress is the Desktop
+  // page's, so its step is not shown here. 共享本机项目 waits for any job.
+  const jobBusy = lockBusy(status.job);
+  const busy = submitting || jobBusy;
+  const shareBusy = submitting || Boolean(status.job?.running);
   const remove = async () => {
     if (busy || !removeTarget) return;
     setSubmitting(true); setError("");
@@ -258,10 +264,10 @@ export function ProjectDialog({
         onSubmit={open}
       >
         {canShare && <>
-          <button type="button" className="quiet-button project-picker-add" onClick={() => { setSharing(!sharing); setWriteAccess(false); }} disabled={busy} aria-expanded={sharing}>
+          <button type="button" className="quiet-button project-picker-add" onClick={() => { setSharing(!sharing); setWriteAccess(false); }} disabled={shareBusy} aria-expanded={sharing}>
             <FolderOpen size={16} />{tr("共享本机项目…")}
           </button>
-          {sharing && <fieldset className="project-picker-list project-permissions" disabled={busy}>
+          {sharing && <fieldset className="project-picker-list project-permissions" disabled={shareBusy}>
             <legend>{tr("共享给")}{context.name || tr("当前云端 Cage lite")}</legend>
             <label>{tr("允许云端修改和删除本机项目文件")}<input type="checkbox" role="switch" checked={writeAccess} onChange={(e) => setWriteAccess(e.target.checked)} /></label>
             <button type="button" onClick={share}>{tr("选择本机文件夹…")}</button>

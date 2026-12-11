@@ -122,7 +122,12 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		err = s.refreshClaudeUsage(r.Context(), input)
 	case "update", "scheduling":
 		if input.ProxyNodeID != nil {
-			s.op.Lock()
+			// Polling, not a blocking Lock() (op_shared.go): it still waits,
+			// without holding off what runs beside the install. A client that
+			// has gone gets no reply, as below.
+			if s.waitOpLock(r.Context(), false) != nil {
+				return
+			}
 			defer s.op.Unlock()
 		}
 		var restart bool

@@ -124,8 +124,13 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 // runs it too). It can be stopped alone (claudeDesktopCancel): the canceled
 // context stops the guest's maintenance unit (runMaintenanceScript), and a
 // package transaction cut off there is finished by the next maintenance run
-// (apt-bootstrap.sh).
+// (apt-bootstrap.sh). Its job holds the operation lock shared
+// (sharedJobKind), so short operations run beside it; they cannot reach its
+// execution, and it uses its own: its context, message, progress and log
+// (e), never s.operationContext, s.setMessage or s.jobs.execution(). Nothing
+// it calls reaches those either (lock-design.md §0).
 func (s *Server) installClaudeDesktop() error {
+	e := s.jobs.ownExecution()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
 	tls12Compat := s.preferences.InstallTLS12Compat
@@ -133,17 +138,17 @@ func (s *Server) installClaudeDesktop() error {
 	if !allowed {
 		return errors.New("工作台正在退出，请稍后重试安装")
 	}
-	ctx := s.operationContext()
+	ctx := e.ctx
 	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
 	defer stopMonitor()
-	s.setMessage("正在下载并安装 Claude Desktop…")
-	s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
+	e.message("正在下载并安装 Claude Desktop…")
+	e.setSetupProgress(newDesktopInstallProgress())
 	script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
 	} else {
-		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
+		err = RunMaintenanceScript(ctx, s.configPath, script, e, e)
 	}
 	if err != nil {
 		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)

@@ -288,7 +288,11 @@ func (s *Server) newAccountDesktop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "此环境尚未支持独立 Desktop", 501)
 		return
 	}
-	s.op.Lock()
+	// Polling, not a blocking Lock() (op_shared.go). A client that has gone
+	// gets no reply, and nothing is created.
+	if s.waitOpLock(r.Context(), false) != nil {
+		return
+	}
 	defer s.op.Unlock()
 	m := &s.claudeAccounts
 	m.mu.Lock()
