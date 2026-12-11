@@ -6,7 +6,10 @@ const output = fileURLToPath(
   new URL("../../docs/test-reports/2026-10-31-appearance/", import.meta.url),
 );
 await fs.mkdir(output, { recursive: true });
-const { browser, page, state, errors } = await createWorkbench();
+// Since 09c03f2a the terminal draws with WebGL when it can, and then xterm keeps no
+// .xterm-char-measure-element; without WebGL it falls back to the DOM renderer, whose
+// measured font size is read below.
+const { browser, page, state, errors } = await createWorkbench({ launchOptions: { args: ["--disable-webgl", "--disable-3d-apis"] } });
 const checks = [];
 const showAppearance = async () => {
   await page.getByRole("button", { name: /^设置/ }).click();
