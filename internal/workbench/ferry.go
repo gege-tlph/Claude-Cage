@@ -656,14 +656,21 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ferry's own subscription is the exits, not a relay: a 前置订阅 that is
 	// Ferry's (same host and port as the subscription it sends) is refused.
+	// Only the relay this sign-in went through counts: a wrong link the
+	// user is replacing may still be there (it goes once nothing uses it),
+	// and must not refuse the corrected one (review 12-12 #3).
 	p, err := managedproxy.Load(s.profile)
-	if err == nil && ferryRelayIsFerry(p, reply.SubURL, loadFerryState(s.profile).RelaySource) {
+	relayID := ""
+	if err == nil {
+		relayID = ferryRelaySourceID(p, loadFerryState(s.profile).RelaySource, s.ferryActiveMember)
+	}
+	if err == nil && ferryRelayIsFerry(p, reply.SubURL, relayID) {
 		w.Header().Set("X-Cage-Recovery", ferryRelayIsFerryRecovery)
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
 	}
-	if err == nil {
-		s.ferryRememberRelay(p)
+	if relayID != "" {
+		s.ferryRememberRelay(relayID)
 	}
 	// The subscription link is a credential: like every saved source it stays
 	// in the backend (proxy status shows only its host). The exits are
@@ -731,15 +738,15 @@ const (
 	ferryUnreachableRecovery  = "ferry-unreachable"
 )
 
-// ferryRelayIsFerry: the relay subscription is served from the host and port
-// Ferry sends its own subscription from.
+// ferryRelayIsFerry: the relay subscription relayID (ferryRelaySourceID) is
+// served from the host and port Ferry sends its own subscription from.
 func ferryRelayIsFerry(p managedproxy.Store, subURL, relayID string) bool {
 	sub, err := url.Parse(subURL)
-	if err != nil || sub.Host == "" {
+	if err != nil || sub.Host == "" || relayID == "" {
 		return false
 	}
 	for _, src := range p.Sources {
-		if !src.IsRelaySubscription() && (relayID == "" || src.ID != relayID) {
+		if src.ID != relayID {
 			continue
 		}
 		if relay, err := url.Parse(src.URL); err == nil && strings.EqualFold(relay.Host, sub.Host) {
@@ -749,16 +756,15 @@ func ferryRelayIsFerry(p managedproxy.Store, subURL, relayID string) bool {
 	return false
 }
 
+// ferryActiveMember is the node an auto 前置 of the running core uses now.
+func (s *Server) ferryActiveMember(group string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return readRelayGroupActive(ctx, s.profile, group)
+}
+
 // ferryRememberRelay records the relay subscription of this sign-in by ID.
-func (s *Server) ferryRememberRelay(p managedproxy.Store) {
-	id := ferryRelaySourceID(p, func(group string) string {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		return readRelayGroupActive(ctx, s.profile, group)
-	})
-	if id == "" {
-		return
-	}
+func (s *Server) ferryRememberRelay(id string) {
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
 		if state.RelaySource == id {
 			return false
@@ -772,19 +778,23 @@ func (s *Server) ferryRememberRelay(p managedproxy.Store) {
 
 // ferryRelaySourceID is the relay subscription the route reaches Ferry
 // through (its 前置, or the lone node), else the last one imported; "" when
-// there is none.
-func ferryRelaySourceID(p managedproxy.Store, active func(group string) string) string {
+// there is none. A relay subscription is one named 前置订阅, or the one
+// recorded at the last sign-in (renamed since).
+func ferryRelaySourceID(p managedproxy.Store, recorded string, active func(group string) string) string {
+	relay := func(src managedproxy.Source) bool {
+		return src.IsRelaySubscription() || recorded != "" && src.ID == recorded && src.URL != ""
+	}
 	node, ok, err := p.RelayNode(active)
 	if err != nil || !ok {
 		node = p.Selected
 	}
 	for _, src := range p.Sources {
-		if src.IsRelaySubscription() && sourceHasNode(src, node) {
+		if relay(src) && sourceHasNode(src, node) {
 			return src.ID
 		}
 	}
 	for i := len(p.Sources) - 1; i >= 0; i-- {
-		if p.Sources[i].IsRelaySubscription() {
+		if relay(p.Sources[i]) {
 			return p.Sources[i].ID
 		}
 	}

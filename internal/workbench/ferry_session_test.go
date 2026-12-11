@@ -302,24 +302,51 @@ func TestFerryLogoutForgetsTheSession(t *testing.T) {
 // sources on that host (a user's own import) are not the relay.
 func TestFerryRelayCannotBeFerrysOwnSubscription(t *testing.T) {
 	p := managedproxy.Store{Sources: []managedproxy.Source{
-		{Name: "AU", URL: "https://kova.example.com:8443/sub/a?f=clash"},
-		{Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
+		{ID: "au", Name: "AU", URL: "https://kova.example.com:8443/sub/a?f=clash"},
+		{ID: "relay", Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
 	}}
 	sub := "https://kova.example.com:8443/sub/b?f=cage"
-	if ferryRelayIsFerry(p, sub, "") {
+	if ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("an airport relay was refused")
 	}
 	p.Sources[1].URL = "https://KOVA.example.com:8443/sub/c?f=cage"
-	if !ferryRelayIsFerry(p, sub, "") {
+	if !ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("Ferry's own subscription was taken as the relay")
 	}
-	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage", "") {
+	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage", "relay") {
 		t.Fatal("another port is another server")
 	}
 	// Renamed, the relay is still known by the ID the sign-in recorded.
-	p.Sources[1].ID, p.Sources[1].Name = "relay", "我的机场"
-	if !ferryRelayIsFerry(p, sub, "relay") {
+	p.Sources[1].Name = "我的机场"
+	none := func(string) string { return "" }
+	if id := ferryRelaySourceID(p, "relay", none); !ferryRelayIsFerry(p, sub, id) {
 		t.Fatal("a renamed relay was not recognised by its ID")
+	}
+}
+
+// The wrong link stays a source until nothing uses it; the corrected link,
+// the one the route now goes through, is not refused for it (review 12-12
+// #3: it was, so the sign-in looped and imported a copy each time).
+func TestFerryRelayIsFerryLooksOnlyAtTheRelayInUse(t *testing.T) {
+	p, err := managedproxy.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import("前置订阅", "https://kova.example.com:8443/sub/c?f=cage", []byte(`proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`), "wrong", 24, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import("前置订阅", "https://airport.example.net/link/x", []byte(`proxies: [{name: "HK 01", type: socks5, server: 192.0.2.10, port: 1}]`), "right", 24, ""); err != nil {
+		t.Fatal(err)
+	}
+	none := func(string) string { return "" }
+	sub := "https://kova.example.com:8443/sub/b?f=cage"
+	p.Selected = p.Sources[1].Nodes[0].ID
+	if ferryRelayIsFerry(p, sub, ferryRelaySourceID(p, "", none)) {
+		t.Fatal("the corrected relay was refused for the wrong one still there")
+	}
+	p.Selected = p.Sources[0].Nodes[0].ID
+	if !ferryRelayIsFerry(p, sub, ferryRelaySourceID(p, "", none)) {
+		t.Fatal("the wrong relay in use was not refused")
 	}
 }
 

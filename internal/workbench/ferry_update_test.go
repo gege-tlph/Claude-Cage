@@ -361,10 +361,10 @@ func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
 	s, p := ferryChainProfile(t)
 	p.Sources[0].URL = "https://airport.example.net/link/x"
 	none := func(string) string { return "" }
-	if got := ferryRelaySourceID(p, none); got != "relay" {
+	if got := ferryRelaySourceID(p, "", none); got != "relay" {
 		t.Fatalf("relay source %q", got)
 	}
-	s.ferryRememberRelay(p)
+	s.ferryRememberRelay("relay")
 	if status := ferryStatusOf(t, s); status["relay_source"] != "relay" {
 		t.Fatalf("%v", status)
 	}
