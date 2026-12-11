@@ -9,7 +9,9 @@ import { createHash } from "node:crypto";
 // silent) or "flap" (served, then closed flapMs after the server init).
 // drop() closes every display connection. stats.events lists the key and
 // pointer messages with the number of the connection that sent them.
-export async function startDisplay(upstream, { frameInterval = 50, sharedClipboard = false } = {}) {
+// accountScreens: also serve the other accounts' Desktop panels
+// (/api/desktop-instances/<id>/vnc) as displays.
+export async function startDisplay(upstream, { frameInterval = 50, sharedClipboard = false, accountScreens = false } = {}) {
   const stats = { connections: 0, closed: 0, frames: 0, clipboardConnections: 0, clipboardUpdates: [], keys: [], refused: 0, events: [] };
   let mode = "serve", flapMs = 300;
   const displaySockets = new Set();
@@ -34,7 +36,9 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
   server.on("upgrade", (req, socket) => {
     const shared = sharedClipboard && new URL(req.url,upstream).pathname === "/api/clipboard";
     const terminal = sharedClipboard && /^\/api\/terminals\/[^/]+\/stream$/.test(new URL(req.url, upstream).pathname);
-    if (!shared && !terminal && !["/api/vnc", "/api/claude-desktop/vnc"].includes(new URL(req.url, upstream).pathname)) { socket.destroy(); return; }
+    const pathname = new URL(req.url, upstream).pathname;
+    const accountScreen = accountScreens && /^\/api\/desktop-instances\/[^/]+\/vnc$/.test(pathname);
+    if (!shared && !terminal && !accountScreen && !["/api/vnc", "/api/claude-desktop/vnc"].includes(pathname)) { socket.destroy(); return; }
     const served = shared || terminal ? "serve" : mode;
     if (served === "refuse") { stats.refused++; socket.destroy(); return; }
     sockets.add(socket);
