@@ -6636,8 +6636,6 @@
   "需要重新登录 Ferry": "Sign in to Ferry again",
   "已改用前置 · {0}": "Now on the relay · {0}",
   "这台电脑已被 Ferry 注销": "Ferry signed this computer out",
-  "这台电脑的 Ferry 出口将停用": "This computer's Ferry exits will stop",
-  "代理改用前置节点": "The proxy moves to the relay node",
   "退出": "Sign out",
   "这个 Ferry 账号同时登录的电脑数有上限，现在已经登满，这台电脑不在其中。": "This Ferry account may be signed in on a limited number of computers at once. They are all signed in, and this computer is not one of them.",
   "注销其中一台后，这台电脑会自动登录。被注销的电脑立即断开 Ferry 出口，改用它的前置节点；之后可以在那台电脑上重新登录。": "Sign one of them out and this computer signs in. The computer signed out loses its Ferry exits at once and moves to its relay node; it can sign in again later.",
@@ -6728,7 +6726,6 @@
   "检查加密 DNS 失败": "Couldn't check encrypted DNS",
   "环境检测返回格式无效": "The environment check returned an invalid format",
   "更新订阅并重新配对 Ferry 代理链？": "Update the subscription and pair the Ferry chain again?",
-  "当前前置或出口不在更新后的订阅里，更新后用新节点重新配对，期间断网。": "The current relay or exit isn't in the updated subscription. After the update the chain is paired again with the new nodes; the network is off meanwhile.",
   "更新并重新配对": "Update and pair again",
   "恢复这批恢复前的数据？": "Restore this batch of pre-restore data?",
   "资料放回原位置，原位置现有的数据另存为一批恢复前资料；环境里运行的 Claude 会先结束。": "The data goes back to its original locations, and what is there now is kept as a batch of pre-restore data. Claude running in the environment is ended first.",
@@ -7402,5 +7399,13 @@
   "无法连接 Ferry：经前置 {0} 解析不了 Ferry 的域名": "Cannot reach Ferry: relay {0} couldn't resolve Ferry's domain",
   "无法连接 Ferry：经前置连不上 Ferry 服务器": "Cannot reach Ferry: the relay can't reach the Ferry server",
   "无法连接 Ferry：经前置 {0} 连不上 Ferry 服务器": "Cannot reach Ferry: relay {0} can't reach the Ferry server",
-  "无法连接 Ferry：Ferry 中途断开了连接": "Cannot reach Ferry: Ferry dropped the connection"
+  "无法连接 Ferry：Ferry 中途断开了连接": "Cannot reach Ferry: Ferry dropped the connection",
+  "出口没有回应": "the exit didn't answer",
+  "；最后一次 {0} → {1}：{2}": "; last tried {0} → {1}: {2}",
+  "未导入 Ferry 出口": "Ferry exits not imported",
+  "这台电脑的 Ferry 出口将停用，代理将改用前置节点，正在进行的连接将断开，请确认你的工作已保存。": "This computer's Ferry exits will stop, the proxy will switch to the relay node, and open connections will drop. Make sure your work is saved.",
+  "当前前置或出口将从订阅中移除，代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。": "The current relay or exit will be removed from the subscription and the chain will be paired again with the new nodes; the network will be off meanwhile. Make sure your work is saved.",
+  "需要 HTTPS 订阅链接": "Needs an HTTPS subscription link",
+  "密码至少 8 个字符": "At least 8 characters",
+  "正在结束上一次操作…": "Finishing the previous run…"
 }
