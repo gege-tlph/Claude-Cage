@@ -110,6 +110,35 @@ try {
   assert.equal(state.appearance.lightTheme.colors.chrome, originalChrome);
   await customize();
   checks.push("自定义弹窗：分组切换、即时生效、终端和 ANSI 独立覆盖、无效 HEX 不提交、Esc 关闭、我的主题位置不变");
+  // The head drags the dialog (user 12-12): it stays inside the window, a
+  // double-click on the head puts it back, the close button still closes.
+  {
+    const head = editor().locator(".modal-head");
+    const box = () => editor().boundingBox();
+    // Measured after the opening animation, which scales it.
+    await editor().evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const from = await box();
+    const grip = await head.boundingBox();
+    const gx = grip.x + 60, gy = grip.y + grip.height / 2;
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(gx - 300, gy + 40, { steps: 6 });
+    await page.mouse.up();
+    const moved = await box();
+    assert.ok(Math.abs(moved.x - (from.x - 300)) <= 1 && Math.abs(moved.y - (from.y + 40)) <= 1, JSON.stringify([from, moved]));
+    await page.mouse.move(gx - 300, gy + 40);
+    await page.mouse.down();
+    await page.mouse.move(-500, 5000, { steps: 6 });
+    await page.mouse.up();
+    const kept = await box();
+    const view = page.viewportSize();
+    assert.ok(kept.x >= 7 && kept.y + kept.height <= view.height - 7, JSON.stringify(kept));
+    await head.dblclick({ position: { x: 60, y: grip.height / 2 } });
+    const back = await box();
+    assert.ok(Math.abs(back.x - from.x) <= 1 && Math.abs(back.y - from.y) <= 1, JSON.stringify([from, back]));
+    await editor().waitFor();
+  }
+  checks.push("自定义弹窗：按住标题栏可拖动，不出窗口，双击标题栏归位");
   // Escape in the name field only leaves naming: the dialog stays, the
   // focus returns to 另存为我的主题.
   await editor().getByRole("button", { name: "另存为我的主题", exact: true }).click();

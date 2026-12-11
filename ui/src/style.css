@@ -1087,6 +1087,15 @@ button.large {
   border-bottom: 1px solid var(--line);
   flex: none;
 }
+/* A movable dialog (Modal movable): its head is the handle. */
+.modal.movable .modal-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.modal.movable .modal-head.dragging {
+  cursor: grabbing;
+}
 .modal h2 {
   font-size: 1.2143rem;
   font-weight: 620;
