@@ -348,7 +348,12 @@ function App() {
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
   const setupProgress = status?.job?.setup_progress && !desktopPageJob(status.job) && (busy || status.job.error);
-  const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error);
+  // A failed Claude Desktop install, update or opening is the Desktop page's
+  // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
+  // the red dot on 操作日志 as for any failure, and home stays quiet (user
+  // 12-12).
+  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && desktopPageJob(status.job));
+  const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
