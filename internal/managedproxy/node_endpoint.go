@@ -29,7 +29,7 @@ func (s Store) NodeEndpoint(id string) (string, error) {
 		return fmt.Sprintf("socks5://%s@127.0.0.1:%d", url.UserPassword(nodeUser(id), s.nodePassword(id)), s.Port), nil
 	}
 	if _, ok := s.Find(id); !ok {
-		return "", errAccountExitGone
+		return "", ErrAccountExitGone
 	}
 	// An account always exits through a remote node, never a local relay.
 	if s.BlockedNodes()[id] != "" || s.LocalRelay(id) {

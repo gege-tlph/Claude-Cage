@@ -7409,5 +7409,7 @@
   "密码至少 8 个字符": "At least 8 characters",
   "正在结束上一次操作…": "Finishing the previous run…",
   "Ferry 登录未能保存：ferry.json 无法写入": "The Ferry sign-in couldn't be saved: ferry.json can't be written",
-  "未启动": "Not started"
+  "未启动": "Not started",
+  "Ferry 出口已停用": "Ferry exit stopped",
+  "使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。": "Couldn't use the account: its Ferry exit has stopped. Sign in to Ferry, or choose another exit for the account."
 }

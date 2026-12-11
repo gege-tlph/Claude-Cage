@@ -377,6 +377,9 @@ func (s *Server) ferryCleanUp() (err error) {
 		return nil
 	}
 	if index := ferrySourceIndex(p, state); index >= 0 {
+		// Accounts on its exits keep them (user, 2026-12-12): their card
+		// says the Ferry exit stopped, and a sign-in brings them back.
+		s.ferryNoteStoppedExits(p.Sources[index])
 		if err := s.changeProxy("delete", proxyInput{ID: p.Sources[index].ID}, nil); err != nil {
 			return err
 		}

@@ -2665,7 +2665,8 @@ function App() {
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
                   runningBrowsers={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running && item.browser_running).map(item => item.id))}
-                  onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen} />}
+                  onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
+                  onFerrySignIn={() => openSettings("network:ferry")} />}
               </div>
             </main>
           )}

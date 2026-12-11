@@ -689,7 +689,11 @@ func (s *Server) validateAccountNode(exit, via string) error {
 		return errors.New("代理节点无效，请重新选择")
 	}
 	store.ViaRelaySources = s.ferryRelaySources(store)
-	return store.CheckAccountRoute(exit, via)
+	err = store.CheckAccountRoute(exit, via)
+	if errors.Is(err, managedproxy.ErrAccountExitGone) && s.ferryExitStopped(store, exit) {
+		return errFerryExitStopped
+	}
+	return err
 }
 
 // accountRoutes are what the store needs to render every account's route:
