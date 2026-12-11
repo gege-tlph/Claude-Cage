@@ -177,7 +177,12 @@ func (s *Server) connectTerminal(w http.ResponseWriter, r *http.Request, automat
 // process group. Serialize with close/archive and bind to the host record
 // again after admission; a phone never supplies a PID or terminal identity.
 func (s *Server) continuePausedTerminal(w http.ResponseWriter, r *http.Request, id string) {
-	s.op.Lock()
+	// Polling, not a blocking Lock() (op_shared.go). A request that ends while
+	// waiting gets 503, as one that ended later does (runCLIChannel).
+	if err := s.waitOpLock(r.Context(), false); err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	defer s.op.Unlock()
 	s.account.mu.Lock()
 	authorized := s.mobileAuthorized(r.Context())

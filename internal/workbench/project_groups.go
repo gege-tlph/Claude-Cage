@@ -129,15 +129,18 @@ func (s *Server) saveProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请填写项目名称，并添加 1–32 个文件夹", http.StatusBadRequest)
 		return
 	}
-	if !s.lockProjectOperation(r.Context()) {
+	// 添加项目, 编辑项目, 重命名: beside the Claude Desktop install too
+	// (op_shared.go).
+	lock, ok := s.lockProjectOperationShared(r.Context())
+	if !ok {
 		http.Error(w, "另一个操作仍在进行，请稍候", http.StatusConflict)
 		return
 	}
-	defer s.op.Unlock()
+	defer lock.unlock()
 	s.mu.Lock()
 	ready, closing := s.ready, s.closing
 	s.mu.Unlock()
-	if closing || s.busy() {
+	if closing || lock.busy() {
 		http.Error(w, "环境尚未就绪或正在处理其他操作，请稍后重试", http.StatusConflict)
 		return
 	}

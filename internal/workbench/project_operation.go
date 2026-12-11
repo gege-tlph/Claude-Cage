@@ -13,21 +13,32 @@ const (
 // Permit a project request to wait out a periodic network check. Other
 // operation conflicts keep their immediate busy response.
 func (s *Server) lockProjectOperation(ctx context.Context) bool {
+	return s.lockProjectOperationWith(ctx, s.opLock(false))
+}
+
+// lockProjectOperationShared: the same, holding the lock shared, beside the
+// Claude Desktop install (op_shared.go); release with lock.unlock().
+func (s *Server) lockProjectOperationShared(ctx context.Context) (opLock, bool) {
+	lock := s.opLock(true)
+	return lock, s.lockProjectOperationWith(ctx, lock)
+}
+
+func (s *Server) lockProjectOperationWith(ctx context.Context, lock opLock) bool {
 	epoch, _ := ctx.Value(accountEpochKey{}).(context.Context)
 	if ctx.Err() != nil || (epoch != nil && epoch.Err() != nil) {
 		return false
 	}
 	s.mu.Lock()
-	if s.op.TryLock() {
+	if lock.tryLock() {
 		s.mu.Unlock()
 		if ctx.Err() != nil || (epoch != nil && epoch.Err() != nil) {
-			s.op.Unlock()
+			lock.unlock()
 			return false
 		}
 		return true
 	}
 	done := s.networkMonitorDone
-	if done == nil || !s.ready || s.closing || s.busy() {
+	if done == nil || !s.ready || s.closing || lock.busy() {
 		s.mu.Unlock()
 		return false
 	}
@@ -61,15 +72,15 @@ func (s *Server) lockProjectOperation(ctx context.Context) bool {
 			return false
 		}
 		s.mu.Lock()
-		eligible := s.ready && !s.closing && !s.busy()
-		acquired := eligible && s.op.TryLock()
+		eligible := s.ready && !s.closing && !lock.busy()
+		acquired := eligible && lock.tryLock()
 		s.mu.Unlock()
 		if !eligible {
 			return false
 		}
 		if acquired {
 			if wait.Err() != nil || (epoch != nil && epoch.Err() != nil) {
-				s.op.Unlock()
+				lock.unlock()
 				return false
 			}
 			return true

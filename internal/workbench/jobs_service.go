@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -52,7 +53,13 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 	}
 	var afterSuccess func() error
 	intentFailed := false
-	job, err := s.jobs.submitWithInitiator(&s.op, kind, initiator, s.safety.pauseVersion, func() error {
+	// The Claude Desktop install holds the operation lock shared, so the short
+	// operations of op_shared.go run beside it; every other job exclusively.
+	operation := sync.Locker(&s.op)
+	if sharedJobKind(kind) {
+		operation = s.op.RLocker()
+	}
+	job, err := s.jobs.submitWithInitiator(operation, kind, initiator, s.safety.pauseVersion, func() error {
 		if kind == "safety" || (kind == "start" || kind == "restore") {
 			if err := s.saveNetworkIntentLocked(false); err != nil {
 				intentFailed = true
@@ -76,6 +83,12 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 	return job, err
 }
 
+// setMessage, operationContext and jobs.execution() reach the running job
+// from any goroutine, which is right while the job holds the lock
+// exclusively: nothing else runs then. The shared install's execution is not
+// reached this way (execution()): a short operation beside it gets the
+// lifetime context and writes into no job; the install uses its own
+// execution (installClaudeDesktop).
 func (s *Server) setMessage(message string) { s.jobs.execution().message(message) }
 
 func (s *Server) operationContext() context.Context {

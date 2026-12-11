@@ -15,7 +15,8 @@ func TestDesktopInstallProgressFollowsStepsAndAPT(t *testing.T) {
 	var op sync.Mutex
 	var seen []int64
 	_, err := m.submit(&op, "claude-desktop-install", 0, nil, nil, func() error {
-		e := m.execution()
+		// The install's own execution: a shared job's is not execution()'s.
+		e := m.ownExecution()
 		e.setSetupProgress(newDesktopInstallProgress())
 		read := func(text string) {
 			_, _ = e.Write([]byte(text))

@@ -136,6 +136,8 @@ func (s *Server) closeService() error {
 		s.clientBridge.close()
 		s.closeBackground()
 		s.activities.Wait()
+		// A blocking Lock() on purpose: at shutdown, shutting every shared
+		// operation out while it waits (op_shared.go) is what it wants.
 		s.op.Lock()
 		defer s.op.Unlock()
 		s.closeProjectShares()

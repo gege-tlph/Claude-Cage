@@ -39,6 +39,9 @@ type terminalRequest struct {
 	sharedID        string
 	requestContext  context.Context
 	hostInput       bool
+	// sharedOp: admitted with the operation lock shared, beside the Claude
+	// Desktop install (op_shared.go); set only by newTerminal.
+	sharedOp bool
 }
 
 // terminalManager owns host PTYs; subscriptions only borrow their output. The
@@ -305,10 +308,11 @@ func (m *terminalManager) close() {
 }
 
 func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error) {
-	if !s.op.TryLock() {
+	lock := s.opLock(input.sharedOp)
+	if !lock.tryLock() {
 		return nil, errTerminalBusy
 	}
-	defer s.op.Unlock()
+	defer lock.unlock()
 	if input.BackgroundLogin && input.Kind != "claude-login" {
 		return nil, errors.New("后台授权只能用于 Claude 登录")
 	}
@@ -385,7 +389,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	if sharedRecord != nil && (!sharedCLILauncher(command) || sharedRecord.Launcher != "" && sharedRecord.Launcher != command) {
 		return nil, errors.New("主机启动命令与原会话不一致，请恢复原配置后重试")
 	}
-	if !s.vmRunning() || s.busy() {
+	if !s.vmRunning() || s.opLock(input.sharedOp).busy() {
 		return nil, errTerminalNotReady
 	}
 	// Reject a full manager before opening project shares. start checks again
@@ -485,6 +489,12 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 						return nil, err
 					}
 					if a.BrowserProfile {
+						// It rewrites the Desktop's files the install writes:
+						// never beside it. newTerminal admits such a sign-in
+						// exclusively; this only guards that rule.
+						if input.sharedOp {
+							return nil, errTerminalBusy
+						}
 						if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
 							return nil, err
 						}

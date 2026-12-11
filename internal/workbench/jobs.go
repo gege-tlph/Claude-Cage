@@ -119,7 +119,7 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 	m.state = Job{ID: randomToken()[:12], Kind: kind, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind)}
 	m.previous = supersededJob(previous, m.state)
 	m.log.begin(m.previous, m.state)
-	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion}
+	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion, shared: sharedJobKind(kind)}
 	execution.log = diagnostics.NewStreamWithConsumer(diagnostics.Default(), "task/"+kind, "info", func(line string) {
 		if m.state.ID == execution.id {
 			m.state.Log += line
@@ -357,8 +357,24 @@ func (m *jobManager) snapshot() Job {
 }
 
 // execution returns the operation that is actually running, including an old
-// operation that has been cancelled by a stop but has not returned yet.
+// operation that has been cancelled by a stop but has not returned yet. Not a
+// shared job's (sharedJobKind): short operations run beside it, and must
+// neither end with its context nor write into its log and progress; they get
+// the empty execution, as when no job runs. The shared job itself uses
+// ownExecution.
 func (m *jobManager) execution() *jobExecution {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && !m.active.shared {
+		return m.active
+	}
+	return &jobExecution{owner: m, ctx: context.Background()}
+}
+
+// ownExecution is execution() for the running job's own code, shared or not:
+// while its run function runs, the active execution is its own (another job's
+// worker becomes active only after this one has returned).
+func (m *jobManager) ownExecution() *jobExecution {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != nil {
@@ -423,6 +439,7 @@ type jobExecution struct {
 	id              string
 	ctx             context.Context
 	pauseVersion    uint64
+	shared          bool // holds the operation lock shared (sharedJobKind)
 	log             *diagnostics.Stream
 	progressUpdated time.Time
 	// savedAnnounced: the first progress after the settings were saved said

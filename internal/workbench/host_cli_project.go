@@ -101,8 +101,12 @@ func (s *Server) releaseCLIUse(use *hostCLIUse) {
 	s.detachProjectFolders(slices.DeleteFunc(unused, func(p string) bool { return slices.Contains(grants, p) }))
 }
 
+// releaseCLIProcess polls for the lock (op_shared.go), and is skipped at
+// shutdown, which closes every share anyway (closeService).
 func (s *Server) releaseCLIProcess(use *hostCLIUse) {
-	s.op.Lock()
+	if s.waitOpLock(s.lifetimeContext(), false) != nil {
+		return
+	}
 	defer s.op.Unlock()
 	s.releaseCLIUse(use)
 }

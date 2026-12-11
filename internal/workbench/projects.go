@@ -75,16 +75,18 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请选择项目文件夹", 400)
 		return
 	}
-	if !s.lockProjectOperation(r.Context()) {
+	// Beside the Claude Desktop install too (op_shared.go).
+	lock, ok := s.lockProjectOperationShared(r.Context())
+	if !ok {
 		w.Header().Set("X-Cage-Recovery", "project-operation-busy")
 		http.Error(w, "另一个操作仍在进行，请稍候", 409)
 		return
 	}
-	defer s.op.Unlock()
+	defer lock.unlock()
 	s.mu.Lock()
 	ready, closing, preferences := s.ready, s.closing, s.preferences
 	s.mu.Unlock()
-	if closing || !ready || s.busy() {
+	if closing || !ready || lock.busy() {
 		http.Error(w, "环境尚未就绪或正在处理其他操作，请稍后重试", 409)
 		return
 	}
