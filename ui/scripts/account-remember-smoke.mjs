@@ -111,7 +111,8 @@ for (const platform of ["windows", "darwin", "linux"]) {
     await login();
     await menu().waitFor();
     await settings();
-    await page.getByText(/已登录，记住我未能开启/).waitFor();
+    // The status bar also reads the notice aloud in a hidden live region; check the visible one.
+    await page.getByRole("paragraph").filter({ hasText: /已登录，记住我未能开启/ }).waitFor();
     assert.equal(Boolean(state.account.trusted_login), false);
     failTrust = false;
 
