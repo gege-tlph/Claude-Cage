@@ -2758,7 +2758,8 @@ function App() {
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">
                 <span>{status.environment_update_error || tr("环境组件需要更新。请先保存编辑器中的文件。")}</span>
-                <button onClick={() => openSettings("project")}>{tr("查看并更新")}</button>
+                {/* 更新环境组件 is in 关于 (environment-versions.jsx), not in 环境与恢复 (audit A4). */}
+                <button onClick={() => openSettings("about")}>{tr("查看并更新")}</button>
               </div>
             )}
             {!storageRecovery && (status.vm_running || terminal) && (
