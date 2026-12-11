@@ -92,7 +92,9 @@ const claudeWeb = sidebar.getByRole("button", { name: "claude.ai", exact: true }
 const addProject = sidebar.getByRole("button", { name: "添加项目", exact: true });
 const newTerminal = sidebar.getByRole("button", { name: /^在 .+ 新建终端$/ }).first();
 const statusText = page.locator(".status-bar .status-message");
-const installVeil = page.locator(".claude-desktop-view .environment-veil");
+// The page's waits; an installed app that does not run shows 未启动 and 打开
+// in a veil of its own (.desktop-not-started, user 12-12).
+const installVeil = page.locator(".claude-desktop-view .environment-veil:not(.desktop-not-started)");
 // Every install and repair starts behind one sentence (user 12-12): the
 // dialog's title, the sentence alone, and 取消 beside the action's button.
 // cancel: 取消 first, which sends nothing; the action's button sends one
@@ -271,7 +273,7 @@ try {
   await repair.waitFor({ timeout: 8000 });
   await confirmInstall(repair, { title: "修复安装 Claude Desktop？", confirm: "修复安装", cancel: true, shotName: "repair-confirm" });
   await stopAndCheck("repair");
-  await page.getByRole("button", { name: "打开 Claude Desktop", exact: true }).waitFor();
+  await page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "打开", exact: true }).waitFor();
   assert.ok(await repair.isEnabled(), "更新 / 修复安装 is usable again");
   await shot("repair-stopped");
   // The failure card's install tool asks the same: 取消 sends nothing, then

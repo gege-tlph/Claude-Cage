@@ -323,7 +323,8 @@ try {
   desktop.running = false;
   display.mode("refuse");
   display.drop();
-  await page.locator(".claude-desktop-view .desktop-empty").getByRole("button", { name: "打开 Claude Desktop", exact: true }).waitFor({ timeout: 3000 });
+  // 未启动 and 打开 (user 12-12), in a veil of its own (.desktop-not-started).
+  await page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "打开", exact: true }).waitFor({ timeout: 3000 });
   {
     const entries = await log();
     assert.ok(entries.every(entry => entry.veil !== "resting"), "no 画面连接已断开 for a closed app");

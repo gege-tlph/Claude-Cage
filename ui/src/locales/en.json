@@ -7390,5 +7390,6 @@
   "打开授权页失败，原因是环境的临时目录和主目录缓存都不允许执行程序。解决建议：去掉容器里 /tmp 的 noexec 挂载后重试。": "Couldn't open the authorization page: neither the environment's temporary folder nor its home cache allows running programs. Next: remove the noexec mount option from /tmp in the container, then try again.",
   "WireGuard 节点的 private-key 必须直接填写 32 字节的 Base64 私钥，不能引用本机文件": "A WireGuard node's private-key must be the 32-byte Base64 key itself, not a local file",
   "原因是还没有选择代理节点": "no proxy node is selected yet",
-  "原因是所选节点尚未应用": "the selected node hasn't been applied"
+  "原因是所选节点尚未应用": "the selected node hasn't been applied",
+  "未启动": "Not started"
 }
