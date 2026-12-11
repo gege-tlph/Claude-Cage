@@ -266,7 +266,7 @@ for (const handoff of [false, true]) {
         assert.ok(parseFloat(await style(logo.locator(part), "animationDelay")) < -1, part + " carries on from the window's splash");
       }
     } else {
-      await strip(browser, page, logo, "splash", "启动画面（未改动）：笼子合上，之后 work", [0, 150, 300, 450, 600, 750, 900, 1200, 3050]);
+      await strip(browser, page, logo, "splash", "启动画面（未改动）：笼子合上，之后 work", [0, 250, 500, 750, 1000, 3050]);
     }
     assert.deepEqual(errors, []);
   } finally {
