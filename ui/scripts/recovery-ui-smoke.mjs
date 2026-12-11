@@ -20,7 +20,8 @@ const checks = [];
 try {
   await page.getByRole("button", { name: "下载更新", exact: true }).waitFor();
   const button = page.getByRole("button", { name: "下载更新", exact: true });
-  assert.match(await button.getAttribute("title"), /点击后将自动停止环境、安装并重启/);
+  // Since 4129aa21 the update no longer stops the environment itself: it asks first.
+  assert.match(await button.getAttribute("title"), /^更新至 0\.2\.0-alpha\.2。.*手动停止环境/);
   const bounds = await button.boundingBox();
   assert.ok(bounds.x < 248 && bounds.y > 700, "update action is not in the bottom-left sidebar");
   await page.screenshot({ path: join(output, "update-available.png") });
@@ -75,8 +76,9 @@ try {
   await page.getByRole("button", { name: "设置", exact: false }).first().click();
   await page.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("region", { name: "环境组件" }).getByText("需要更新", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "更新环境工具", exact: true }).isDisabled(), true);
-  await page.getByRole("button", { name: "更新环境工具", exact: true }).scrollIntoViewIfNeeded();
+  // One next step (096b947b): while the components need updating, the tools' update is not offered.
+  assert.equal(await page.getByRole("button", { name: "更新环境工具", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "更新环境组件", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, "environment-versions.png") });
   await page.getByRole("button", { name: "更新环境组件", exact: true }).click();
   await page.getByRole("dialog", { name: "更新环境组件？" }).getByRole("button", { name: "更新组件", exact: true }).click();
