@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 )
 
 // AbandonedSystemError reports an environment created from a Linux system this
@@ -68,7 +70,7 @@ func WriteLinuxTemplate(state string, plan Plan) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err = os.Rename(file.Name(), path); err != nil {
+	if err = durable.Replace(file.Name(), path); err != nil {
 		return err
 	}
 	return Save(dir, plan)

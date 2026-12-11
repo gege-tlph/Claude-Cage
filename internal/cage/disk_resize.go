@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -610,7 +611,7 @@ func writeAtomicFile(path string, data []byte, mode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return durable.Replace(tmp, path)
 }
 
 func findQemuImg() (string, error) {

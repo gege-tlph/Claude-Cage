@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"go.yaml.in/yaml/v3"
@@ -216,7 +217,7 @@ func Write(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return durable.Replace(f.Name(), path)
 }
 func (s Store) Save(profile string) error {
 	b, err := json.MarshalIndent(s, "", "  ")

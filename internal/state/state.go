@@ -93,7 +93,7 @@ func (d Dir) Write(name string, data []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	if err := os.Rename(tmp.Name(), d.Path(name)); err != nil {
+	if err := durable.Replace(tmp.Name(), d.Path(name)); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}
