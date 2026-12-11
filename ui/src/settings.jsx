@@ -215,24 +215,46 @@ export function SettingsPanel({
     if (carryOn === "start" && onCarryOn && !(await api("/status")).vm_running) await onCarryOn();
     onClose();
   };
-  useEffect(() => {
-    if (jobId && status.job?.id === jobId && !status.job.running) {
-      setJobId("");
-      if (status.job.error || status.job.canceled) {
-        savePhase.finish(false);
-        if (status.job.settings_saved) onSaved();
-        setStaticDraftOffer(status.job.recovery === "static-ip-draft-available");
-        setError(status.job.error || status.job.message);
-        setFailure(status.job.failure || failureOf(status.job.error));
-      } else {
-        setStaticDraftOffer(false);
-        onSaved();
-        // 完成 shows on the button; the page stays, unless a failed flow
-        // sent the user here (carryOn), which goes on and closes it.
-        const leave = () => { if (carryOn) void carryOnAfter(); };
-        if (!savePhase.finish(true, leave)) leave();
-      }
+  // jobEnded: the page's own job (a save, 恢复并重启) has ended.
+  const jobEnded = (job) => {
+    setJobId("");
+    if (job.error || job.canceled) {
+      savePhase.finish(false);
+      if (job.settings_saved) onSaved();
+      setStaticDraftOffer(job.recovery === "static-ip-draft-available");
+      setError(job.error || job.message);
+      setFailure(job.failure || failureOf(job.error));
+    } else {
+      setStaticDraftOffer(false);
+      onSaved();
+      // 完成 shows on the button; the page stays, unless a failed flow
+      // sent the user here (carryOn), which goes on and closes it.
+      const leave = () => { if (carryOn) void carryOnAfter(); };
+      if (!savePhase.finish(true, leave)) leave();
     }
+  };
+  useEffect(() => {
+    if (!jobId) return;
+    if (status.job?.id === jobId) {
+      if (!status.job.running) jobEnded(status.job);
+      return;
+    }
+    if (!status.job?.id) return;
+    // Another job shows (a stop replaced it, or the status has not caught up
+    // with it yet): the job is read by its id (GET /agent/jobs/{id} keeps
+    // the one before), and once it has ended the page lets go of it. It held
+    // the fields, the submit bar and 恢复并重启 until settings was opened
+    // again (audit A2).
+    let live = true;
+    api("/agent/jobs/" + encodeURIComponent(jobId)).then(
+      (job) => { if (live && job?.id === jobId && !job.running) jobEnded(job); },
+      () => {
+        if (!live) return;
+        setJobId("");
+        savePhase.finish(false);
+      },
+    );
+    return () => { live = false; };
   }, [status.job, jobId]);
   // check probes the exit with the draft as it is, unsaved.
   const check = () => probeWith(draft);
