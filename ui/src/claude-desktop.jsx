@@ -22,6 +22,7 @@ import { Veil } from "./environment-veil.jsx";
 import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
 import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canDesktopAction } from "./action-availability.mjs";
+import { desktopPageJob } from "./desktop-install-job.mjs";
 
 export function ClaudeDesktop({
   uploads = [],
@@ -58,6 +59,14 @@ export function ClaudeDesktop({
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
+  // A Desktop job that failed while this page was not open (from home's
+  // failure tools, 关于, another page): its failure shows here, as one that
+  // failed on the page does, and nowhere else (user 12-12).
+  const [closedFailure, setClosedFailure] = useState("");
+  const jobFailed = !jobID && !error && desktopPageJob(status.job) && !status.job.running && Boolean(status.job.error) &&
+    !status.job.canceled && status.job.id !== closedFailure;
+  const shownError = error || (jobFailed ? status.job.error : "");
+  const shownFailure = error ? failure : jobFailed ? status.job.failure || null : null;
   // The job sent last was a start (打开, or the one after an install): until
   // the status shows it, the page waits under 正在打开 Claude Desktop.
   const [startSent, setStartSent] = useState(false);
@@ -262,13 +271,13 @@ export function ClaudeDesktop({
           await onProjectOpened(workspace);
         }}
       />}
-      {error && failure && <div className="desktop-failure"><FailureCard compact failure={failure} onTool={desktopTool} busy={held} /></div>}
-      {!failure && (error || statusError || desktop?.failed) && (
+      {shownError && shownFailure && <div className="desktop-failure"><FailureCard compact failure={shownFailure} onTool={desktopTool} busy={held} /></div>}
+      {!shownFailure && (shownError || statusError || desktop?.failed) && (
         <div className="connection-banner" role="alert">
-          <SafetyMessage message={error || statusError || (desktop?.failure_reason === "oom-kill"
+          <SafetyMessage message={shownError || statusError || (desktop?.failure_reason === "oom-kill"
             ? "环境内存不足，Claude Desktop 已被系统关闭。请在设置中检查计算资源后重新打开。"
             : "Claude Desktop 未能启动，可重试打开或修复安装。")} />
-          {error && <button onClick={() => setError("")}>{tr("关闭")}</button>}
+          {shownError && <button onClick={() => { setError(""); setClosedFailure(status.job?.id || ""); }}>{tr("关闭")}</button>}
         </div>
       )}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入账户解锁。请先保存并关闭应用，再重新打开。")}</div>}

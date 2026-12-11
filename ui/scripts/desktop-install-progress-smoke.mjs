@@ -435,6 +435,28 @@ try {
     assert.ok(await page.getByRole("button", { name: "关闭当前标签", exact: true }).isEnabled(), `${where}: a plain terminal's close stays`);
   }
   state.status.job = { ...install, running: false, message: "已完成", stage: "已完成" };
+
+  // A failed install, update or opening (user 12-12): the Desktop page's
+  // own. Home shows no failure card; the status bar says 失败 with the red dot
+  // on 操作日志, as for any failure; the Desktop page shows the failure though
+  // it was not open when the job failed.
+  const failedAt = async (id, kind, error) => {
+    await page.getByRole("button", { name: "首页", exact: true }).click();
+    await page.locator(".welcome").waitFor();
+    await setJob({ id, kind, running: false, stage: "失败", message: "Claude Desktop 未完成", error });
+    await page.locator(".status-bar .status-message.is-fail").waitFor();
+    assert.ok(await page.locator(".status-bar .status-log-dot").count() === 1, `${kind}: the status bar's red dot`);
+    assert.equal(await page.locator(".welcome .start-error, .welcome .failure-card").count(), 0, `${kind}: home shows no failure`);
+    await desktopEntry.click();
+    const banner = page.locator(".claude-desktop-view .connection-banner[role=alert]");
+    await banner.waitFor();
+    assert.ok((await banner.innerText()).includes("软件源无法连接"), `${kind}: the Desktop page shows the failure`);
+    await banner.getByRole("button", { name: "关闭", exact: true }).click();
+    await banner.waitFor({ state: "detached" });
+  };
+  await failedAt("install-failed", "claude-desktop-install", "安装 Claude Desktop 失败，原因是软件源无法连接");
+  await failedAt("update-failed", "claude-desktop-update", "更新 Claude Desktop 失败，原因是软件源无法连接");
+  await failedAt("open-failed", "claude-desktop-start", "打开 Claude Desktop 失败，原因是软件源无法连接");
   assert.deepEqual(errors, []);
   console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; during the install 新建终端, closing a terminal (header and row), 添加项目, 打开文件, 恢复编辑器, 重命名, 编辑项目, 移除项目 and a session's 置顶 run and send their requests, while during the update, the Desktop's opening and another job they wait (a plain terminal's close stays, the project menu opens; the browser's buttons wait only for a job that restarts it); environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
 } finally {
