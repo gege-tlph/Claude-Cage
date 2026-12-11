@@ -105,7 +105,8 @@ export function SettingsPanel({
   // one directly; a storage that needs recovering opens 恢复.
   const [envTab, setEnvTab] = useState(() => (String(initialSection).startsWith("project:") && String(initialSection).split(":")[1]) || (status?.storage_recovery?.required ? "restore" : "resources"));
   // "network:ferry" opens 网络与代理 on the Ferry sign-in (an account's
-  // stopped Ferry exit): counted, so each request opens it again.
+  // stopped Ferry exit), once: 网络与代理 sets it back to 0 when it has
+  // opened it, so coming back to the section later does not open it again.
   const [ferrySignIn, setFerrySignIn] = useState(() => (String(initialSection) === "network:ferry" ? 1 : 0));
   useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
   const [draft, setDraft] = useState({ ...current }),
@@ -413,9 +414,10 @@ export function SettingsPanel({
   const goToSection = async (target) => {
     const [id, tab] = String(target).split(":");
     if (tab && id === "project") setEnvTab(tab);
-    if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);
     if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
     if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
+    // Only once the section is changing: a canceled one opens nothing later.
+    if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);
     setSection(id);
   };
   // A link from the status bar while settings are open.
@@ -539,6 +541,7 @@ export function SettingsPanel({
                 </div>
                 <ProxySettings
                   ferrySignIn={ferrySignIn}
+                  onFerrySignInOpened={() => setFerrySignIn(0)}
                   onTool={settingsTool}
                   onDirty={setProxyDirty}
                   onPending={setProxyPending}

@@ -94,7 +94,7 @@ const emptyManual = {
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
-export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0 }) {
+export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -563,6 +563,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
     tabClicked.current = true;
     setTab("import");
     setFerryResume(true);
+    // Handled: a later mount of this section (back from another) opens
+    // nothing by itself.
+    onFerrySignInOpened?.();
   }, [ferrySignIn]);
   useEffect(() => {
     if (!proxy || tabChosen.current) return;

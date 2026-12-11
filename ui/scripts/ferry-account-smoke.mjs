@@ -7,7 +7,7 @@ import { FERRY_SERVER, LINK_A, ferryBackend } from "./ferry-fixture.mjs";
 // A Claude account on a Ferry exit after this computer was signed out of a
 // limited Ferry account (user, 2026-12-12): the account keeps its exit, its
 // card names the state, 「Ferry 出口已停用」, and 「登录 Ferry」 opens the Ferry
-// sign-in in 网络与代理. Nothing here reaches a running Cage or Ferry.
+// sign-in in 网络与代理, once. Nothing here reaches a running Cage or Ferry.
 const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 900 } });
 const timeout = 20_000;
 
@@ -37,6 +37,15 @@ try {
   await form.locator("input[type=password]").waitFor({ timeout });
   await form.getByText(/已导入前置订阅/).waitFor({ timeout });
   assert.equal(await page.getByRole("tab", { name: "外部导入", exact: true }).getAttribute("aria-selected"), "true");
+  // Once: back in 网络与代理 from another section, the sign-in stays closed
+  // (review 12-12).
+  await form.locator("button[aria-label=关闭]").first().click();
+  await page.getByRole("button", { name: "通用", exact: true }).click();
+  await page.getByRole("button", { name: "网络与代理", exact: true }).click();
+  await page.getByRole("tab", { name: "节点", exact: true }).waitFor({ timeout });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(".ferry-setup input[type=password]").count(), 0, "the Ferry sign-in opened again");
+  assert.equal(await page.getByRole("tab", { name: "节点", exact: true }).getAttribute("aria-selected"), "true");
   assert.deepEqual(errors, []);
   console.log("PASS ferry account: a stopped Ferry exit is named on the account card, and 登录 Ferry opens the Ferry sign-in");
 } catch (error) {
