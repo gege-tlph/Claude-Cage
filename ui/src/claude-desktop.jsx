@@ -246,6 +246,10 @@ export function ClaudeDesktop({
             keyboard={status.keyboard}
             onStatus={onStatus}
             onFallback={onFallback}
+            // A dropped screen may be a closed app: read its state now, not at
+            // the next poll, so the page names it instead of the drop.
+            onDisconnect={() => void refresh()}
+            onReopen={() => desktopTool("reopen-desktop")}
           />
         ) : (
           <div className="desktop-empty">
