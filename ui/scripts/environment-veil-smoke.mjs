@@ -64,6 +64,17 @@ try {
   state.tabs = [{ id: "web-2", kind: "web", title: "Example", url: "https://example.com/" }];
   state.active = "web-2";
   await title("正在检查网络").waitFor();
+  // The veil covers the web page only: a menu the header opens floats over
+  // it (z 6 under .chrome's z 5 used to hide 浏览器菜单, 12-12).
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  const menu = page.locator(".browser-more-menu:not([hidden])");
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 12));
+  }), "浏览器菜单 floats over the veil");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" }).catch(() => menu.waitFor({ state: "hidden" }));
   Object.assign(state.status, { safety: gate("open"), browser_reloading: true });
   state.status.job = { id: "start-1", kind: "start", running: false };
   await page.waitForTimeout(2500);
