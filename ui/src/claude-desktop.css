@@ -119,6 +119,13 @@
 .account-desktop-pane header.desktop-toolbar-collapsible {justify-content:flex-start;}
 .desktop-toolbar-collapsible > .account-desktop-title {margin-inline-end:auto;}
 .account-desktop-pane header > .desktop-toolbar-toggle {width:28px;height:28px;min-height:28px;margin-inline-start:-4px;color:var(--muted);}
+.account-desktop-pane header > .desktop-exit-split {width:28px;height:28px;min-height:28px;color:var(--muted);}
+.desktop-exit-split:hover,.desktop-exit-split:focus-visible {color:var(--strong);}
+/* With 退出分屏 an icon, a half with no text button (the default Desktop, a
+   stopped instance) is as tall as one with 关闭: a text button's line, its
+   padding and border, then the header's padding and rule. 48px where lh is
+   not known. */
+.account-desktop-panes > .account-desktop-pane > header {min-height:48px;min-height:calc(1lh + 29px);}
 .account-desktop-pane.desktop-toolbar-collapsed {flex-direction:row;}
 .desktop-toolbar-collapsed > .account-desktop-screen {min-width:0;}
 .desktop-toolbar-rail {flex:none;display:flex;flex-direction:column;align-items:center;padding:4px 2px;border-inline-start:1px solid var(--line);background:var(--paper);}
