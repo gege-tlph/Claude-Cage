@@ -136,6 +136,10 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	// its sessions are kept (internal/cli/probe.go).
 	case op == "up" && strings.Contains(output, vm.DirectoryProbeFailure):
 		return fail("原因是多次检查后仍无法确认环境里的共享目录", "重试启动", usererror.ToolStart, usererror.ToolDiagnostics)
+	// A running environment whose project share came off: the start does not
+	// stop it unasked (#1636, user D34). 重启环境 asks, then remounts it.
+	case op == "up" && strings.Contains(output, vm.LostShareKept):
+		return fail("原因是环境里的项目共享目录已断开", "保存工作后重启环境", usererror.ToolRestart, usererror.ToolDiagnostics)
 	// Only `cage stop` says it (internal/cli/vms.go).
 	case op != "up" && strings.Contains(lower, "is still running, or lima cannot say"):
 		return fail("原因是无法确认虚拟机已停止", "重试停止，不要手动删除环境目录", usererror.ToolStop, usererror.ToolDiagnostics)

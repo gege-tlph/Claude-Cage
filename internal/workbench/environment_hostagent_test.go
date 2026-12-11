@@ -49,6 +49,17 @@ func TestPendingStartAsksToWait(t *testing.T) {
 	}
 }
 
+// A running environment whose project share came off is left running by the
+// start (no terminal, no --repair): the user restarts it (#1636, D34).
+func TestLostShareOffersRestart(t *testing.T) {
+	healthyHost(t)
+	output := "Warning: the project share is not mounted in VM 'proj'\nError: the project share is not mounted in VM 'proj'. " + vm.LostShareKept + " to stop it and remount the share, or stop the VM and start it again."
+	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{})
+	if f == nil || f.Error() != "启动环境失败，原因是环境里的项目共享目录已断开。解决建议：保存工作后重启环境。" || !reflect.DeepEqual(f.Tools, []string{"restart", "diagnostics"}) {
+		t.Fatalf("%+v", f)
+	}
+}
+
 // An incomplete shared-folder check keeps the VM; the start can be retried.
 func TestDirectoryProbeFailureOffersRetry(t *testing.T) {
 	healthyHost(t)
