@@ -457,6 +457,24 @@ try {
   await failedAt("install-failed", "claude-desktop-install", "安装 Claude Desktop 失败，原因是软件源无法连接");
   await failedAt("update-failed", "claude-desktop-update", "更新 Claude Desktop 失败，原因是软件源无法连接");
   await failedAt("open-failed", "claude-desktop-start", "打开 Claude Desktop 失败，原因是软件源无法连接");
+  // A failure with its card (tools) closes there too, and stays closed for
+  // that job after leaving the page and coming back (live test L41, 12-12).
+  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await setJob({ id: "install-card", kind: "claude-desktop-install", running: false, stage: "失败", message: "Claude Desktop 未完成",
+    error: "安装 Claude Desktop 失败，原因是软件源无法连接",
+    failure: { level: "error", lead: "安装 Claude Desktop 失败", reason: "软件源无法连接", tools: ["install-desktop"] } });
+  await page.locator(".status-bar .status-message.is-fail").waitFor();
+  await desktopEntry.click();
+  const card = page.locator(".claude-desktop-view .failure-card");
+  await card.waitFor();
+  await card.getByRole("button", { name: "关闭", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await page.locator(".welcome").waitFor();
+  await desktopEntry.click();
+  await page.locator(".claude-desktop-view").waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await card.count(), 0, "a closed failure card stays closed for its job");
   assert.deepEqual(errors, []);
   console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; during the install 新建终端, closing a terminal (header and row), 添加项目, 打开文件, 恢复编辑器, 重命名, 编辑项目, 移除项目 and a session's 置顶 run and send their requests, while during the update, the Desktop's opening and another job they wait (a plain terminal's close stays, the project menu opens; the browser's buttons wait only for a job that restarts it); environment jobs unchanged; 停止安装 stops the install alone (back to 下载并安装, or to the installed Desktop after 修复安装) with no failure anywhere, and is not offered during an update.");
 } finally {

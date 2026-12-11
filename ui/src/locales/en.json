@@ -7192,6 +7192,7 @@
   "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。": "Reading the account status failed: preparing the terminal failed. Suggestion: Click \"Update environment tools\" under \"Versions and components\".",
   "停止 Claude Desktop": "Stop Claude Desktop",
   "停止 Claude Desktop失败": "Stopping Claude Desktop failed",
+  "停止 Claude Desktop 失败": "Stopping Claude Desktop failed",
   "删除 Desktop 实例": "Delete Desktop instance",
   "删除 Desktop 实例失败": "Deleting the Desktop instance failed",
   "原因是 Desktop 会话仍在运行": "the Desktop session is still running",

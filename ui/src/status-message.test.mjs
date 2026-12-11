@@ -26,8 +26,8 @@ test("a Claude Desktop install, update or opening says its step on the Desktop p
     assert.equal(statusMessage({ job, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复", kind);
   }
   // Its failure stays, as any job's does.
-  assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop失败" }, running: true, ready: true }),
-    { text: "安装 Claude Desktop失败", tone: "fail", raw: "x" });
+  assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop 失败" }, running: true, ready: true }),
+    { text: "安装 Claude Desktop 失败", tone: "fail", raw: "x" });
   // Closing it, and opening a numbered Desktop, are not part of it.
   for (const [kind, stage] of [["claude-desktop-stop", "关闭 Claude Desktop"], ["desktop-instance-start", "打开 Desktop"]])
     assert.equal(statusMessage({ job: { id: "o", kind, running: true, stage } }).text, stage, kind);

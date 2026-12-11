@@ -105,5 +105,5 @@ func finishedStage(job Job) string {
 	case strings.Contains(job.Message, "联网检查未通过"):
 		return "联网检查未通过"
 	}
-	return jobName(job.Kind) + "失败"
+	return jobNameBefore(job.Kind) + "失败"
 }
