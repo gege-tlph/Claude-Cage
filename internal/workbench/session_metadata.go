@@ -14,11 +14,15 @@ type sessionMetadataInput struct {
 	Pinned *bool   `json:"pinned"`
 }
 
+// updateSessionMetadata changes a session's name or pin (置顶, 重命名). It may
+// run beside the Claude Desktop install (op_shared.go): it holds the lock
+// shared and touches only the session's record and catalog entry, none of
+// which the install touches. It has no busy() check, so none to except.
 func (s *Server) updateSessionMetadata(id string, input sessionMetadataInput, requestContext context.Context) (mobileSession, error) {
-	if !s.op.TryLock() {
+	if !s.tryLockShared() {
 		return mobileSession{}, errTerminalBusy
 	}
-	defer s.op.Unlock()
+	defer s.unlockShared()
 	if input.Title == nil && input.Pinned == nil {
 		return mobileSession{}, errors.New("请选择要修改的会话信息")
 	}
