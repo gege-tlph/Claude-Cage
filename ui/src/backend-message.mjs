@@ -58,6 +58,11 @@ const VALUE_TEMPLATES = [
   [/^候选代理核心启动失败：([\s\S]+)$/, "候选代理核心启动失败：{0}", [0]],
   [/^但重启内置代理核心失败：([\s\S]+)$/, "但重启内置代理核心失败：{0}", [0]],
   [/^宿主代理已退出但环境处于异常状态（(.+)），无法确认安全停止；请查看 hostagent 日志$/, "宿主代理已退出但环境处于异常状态（{0}），无法确认安全停止；请查看 hostagent 日志", []],
+  // A Ferry request that did not get through, and the 前置 it went through
+  // (internal/workbench ferry.go ferryReachFailure).
+  [/^无法连接 Ferry：经前置 (.+) 连接 Ferry 超时$/, "无法连接 Ferry：经前置 {0} 连接 Ferry 超时", []],
+  [/^无法连接 Ferry：经前置 (.+) 解析不了 Ferry 的域名$/, "无法连接 Ferry：经前置 {0} 解析不了 Ferry 的域名", []],
+  [/^无法连接 Ferry：经前置 (.+) 连不上 Ferry 服务器$/, "无法连接 Ferry：经前置 {0} 连不上 Ferry 服务器", []],
 ];
 
 export const backendMessageKeys = [

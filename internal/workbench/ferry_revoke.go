@@ -143,6 +143,15 @@ func (s *Server) ferryRevokedAs(sent string, notify, own bool) bool {
 // Ferry does not know it is there. Signing in again gives it a place and its
 // own subscription; the card says 需要重新登录 Ferry. nil for any other failure.
 func (s *Server) ferryCageOnlyFailure(lead string, err error, p managedproxy.Store, index int) *usererror.Failure {
+	// The Ferry source's link is gone (HTTP 404): this computer's place was
+	// given back or replaced (a sign-out, a new link while signed out). A
+	// new link from the provider is not the way back: signing in to Ferry is
+	// (audit 12-12 I1).
+	if !errors.Is(err, managedproxy.ErrSubscriptionCageOnly) && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index {
+		if m := subscriptionHTTPStatus.FindStringSubmatch(err.Error()); m != nil && m[1] == "404" {
+			return usererror.Fail(lead, "原因是 Ferry 已不再提供这台电脑的订阅（HTTP 404）", "登录 Ferry", err, usererror.ToolSettingsNetwork).WithLevel(usererror.LevelWarn)
+		}
+	}
 	// Signed in: this computer has its own link, which the long poll brings.
 	if !errors.Is(err, managedproxy.ErrSubscriptionCageOnly) || loadFerryState(s.profile).Session != "" {
 		return nil

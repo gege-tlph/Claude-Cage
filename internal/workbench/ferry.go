@@ -3,6 +3,8 @@ package workbench
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // Ferry is a sing-box panel an organisation runs for its exits. In the
@@ -522,6 +525,54 @@ type ferryError struct {
 
 func (e *ferryError) Error() string { return e.message }
 
+// ferryUnreachable: the request got no answer from Ferry, or could not go out
+// (no route applied). The sign-in answers it with X-Cage-Recovery
+// ferry-unreachable, so the page can try the relay it measured instead of the
+// route in use.
+type ferryUnreachable struct {
+	status   int
+	message  string
+	timedOut bool
+	cause    error
+}
+
+func (e *ferryUnreachable) Error() string { return e.message }
+func (e *ferryUnreachable) Unwrap() error { return e.cause }
+
+// ferryReachFailure says why a request did not reach Ferry: the certificate,
+// the local core, the 前置 (hop, its name when known) that could not reach
+// Ferry or resolve its name, a dropped connection, or a timeout.
+func ferryReachFailure(err error, timedOut bool, hop string) *ferryUnreachable {
+	via := "经前置"
+	if hop != "" {
+		via = "经前置 " + hop + " "
+	}
+	var dial *net.OpError
+	var dns *net.DNSError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var verify *tls.CertificateVerificationError
+	text := "无法连接 Ferry"
+	switch {
+	case errors.As(err, &authority), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verify):
+		text = "无法连接 Ferry：Ferry 的证书验证未通过"
+	case errors.As(err, &dial) && dial.Op == "dial":
+		text = "无法连接 Ferry：连不上本机代理核心"
+	case timedOut || usererror.TimedOut(err):
+		text = "无法连接 Ferry：" + via + "连接 Ferry 超时"
+	case errors.As(err, &dns) || strings.Contains(err.Error(), "no such host"):
+		text = "无法连接 Ferry：" + via + "解析不了 Ferry 的域名"
+	case errors.As(err, &dial) && strings.HasPrefix(dial.Op, "socks"):
+		// The core answered the CONNECT with a failure: the 前置 could not
+		// reach Ferry.
+		text = "无法连接 Ferry：" + via + "连不上 Ferry 服务器"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), usererror.ConnReset(err):
+		text = "无法连接 Ferry：Ferry 中途断开了连接"
+	}
+	return &ferryUnreachable{status: http.StatusBadGateway, message: text, timedOut: timedOut, cause: err}
+}
+
 // ferryEndpoint joins an API path onto the server address the user entered.
 func ferryEndpoint(server, path string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(server))
@@ -559,6 +610,12 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": "device_limit", "message": full.Error(), "limit": full.Limit, "devices": full.Devices})
 			return
 		}
+		var unreachable *ferryUnreachable
+		if errors.As(err, &unreachable) {
+			w.Header().Set("X-Cage-Recovery", ferryUnreachableRecovery)
+			http.Error(w, unreachable.message, unreachable.status)
+			return
+		}
 		if errors.As(err, &fe) {
 			http.Error(w, fe.message, fe.status)
 			return
@@ -569,6 +626,7 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	// Ferry's own subscription is the exits, not a relay: a 前置订阅 that is
 	// Ferry's (same host and port as the subscription it sends) is refused.
 	if p, err := managedproxy.Load(s.profile); err == nil && ferryRelayIsFerry(p, reply.SubURL) {
+		w.Header().Set("X-Cage-Recovery", ferryRelayIsFerryRecovery)
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
 	}
@@ -624,6 +682,13 @@ const ferryRelaySourceName = managedproxy.RelaySourceName
 
 var errFerryRelayIsFerry = errors.New("前置订阅不能用 Ferry 的订阅链接")
 
+// The sign-in's X-Cage-Recovery codes: the page matches these, not the
+// message, which it shows translated.
+const (
+	ferryRelayIsFerryRecovery = "ferry-relay-is-ferry"
+	ferryUnreachableRecovery  = "ferry-unreachable"
+)
+
 // ferryRelayIsFerry: the relay subscription is served from the host and port
 // Ferry sends its own subscription from.
 func ferryRelayIsFerry(p managedproxy.Store, subURL string) bool {
@@ -661,12 +726,16 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	}
 	client, err := ferryClientFor(s)
 	if err != nil {
-		return ferryLoginReply{}, &ferryError{http.StatusConflict, err.Error()}
+		return ferryLoginReply{}, &ferryUnreachable{status: http.StatusConflict, message: err.Error(), cause: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	state := loadFerryState(s.profile)
 	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, s.ferryDevice(), ferryDeviceName())
+	if unreachable := (*ferryUnreachable)(nil); errors.As(err, &unreachable) && unreachable.cause != nil {
+		// Name the 前置 the sign-in went through.
+		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())
+	}
 	if err != nil && reply.Session != "" {
 		if ferryHeldSeat(state, server, username) {
 			// Ferry gave this computer's own place a new session: the old one
@@ -818,10 +887,7 @@ func ferryPost(ctx context.Context, client *http.Client, endpoint string, body [
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, nil, errors.New("连接 Ferry 超时")
-		}
-		return 0, nil, errors.New("无法连接 Ferry")
+		return 0, nil, ferryReachFailure(err, ctx.Err() != nil, "")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, ferryMaxReply+1))
@@ -931,6 +997,31 @@ func (c *ferryHopCache) transportFor(key string, dial func() (ferryDial, error))
 		MaxIdleConnsPerHost: 2,
 	}
 	return c.transport, nil
+}
+
+// ferryHopName is the name of the 前置 Ferry requests go through, for
+// failure text; "" when the route has none, or it cannot be read.
+func (s *Server) ferryHopName() string {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return ""
+	}
+	p, err := managedproxy.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision)
+	if err != nil {
+		return ""
+	}
+	id, ok, err := p.RelayNode(func(group string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return readRelayGroupActive(ctx, s.profile, group)
+	})
+	if err != nil || !ok {
+		return ""
+	}
+	if n, found := p.Find(id); found {
+		return n.Name
+	}
+	return ""
 }
 
 // ferryHopEndpoint is the core endpoint of the route without its exit

@@ -281,7 +281,7 @@ func ferryRequest(ctx context.Context, client *http.Client, endpoint, session st
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, nil, errors.New("无法连接 Ferry")
+		return 0, nil, ferryReachFailure(err, ctx.Err() != nil, "")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, ferryMaxReply+1))

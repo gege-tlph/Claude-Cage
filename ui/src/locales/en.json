@@ -7390,5 +7390,17 @@
   "打开授权页失败，原因是环境的临时目录和主目录缓存都不允许执行程序。解决建议：去掉容器里 /tmp 的 noexec 挂载后重试。": "Couldn't open the authorization page: neither the environment's temporary folder nor its home cache allows running programs. Next: remove the noexec mount option from /tmp in the container, then try again.",
   "WireGuard 节点的 private-key 必须直接填写 32 字节的 Base64 私钥，不能引用本机文件": "A WireGuard node's private-key must be the 32-byte Base64 key itself, not a local file",
   "原因是还没有选择代理节点": "no proxy node is selected yet",
-  "原因是所选节点尚未应用": "the selected node hasn't been applied"
+  "原因是所选节点尚未应用": "the selected node hasn't been applied",
+  "原因是经前置连不上订阅服务器": "the relay can't reach the subscription server",
+  "原因是经前置连不上订阅服务器，仍在用上次的 {0} 个节点": "the relay can't reach the subscription server, still using the last {0} nodes",
+  "原因是 Ferry 已不再提供这台电脑的订阅（HTTP 404）": "Ferry no longer serves this computer's subscription (HTTP 404)",
+  "无法连接 Ferry：Ferry 的证书验证未通过": "Cannot reach Ferry: Ferry's certificate failed verification",
+  "无法连接 Ferry：连不上本机代理核心": "Cannot reach Ferry: the local proxy core doesn't answer",
+  "无法连接 Ferry：经前置连接 Ferry 超时": "Cannot reach Ferry: connecting through the relay timed out",
+  "无法连接 Ferry：经前置 {0} 连接 Ferry 超时": "Cannot reach Ferry: connecting through relay {0} timed out",
+  "无法连接 Ferry：经前置解析不了 Ferry 的域名": "Cannot reach Ferry: the relay couldn't resolve Ferry's domain",
+  "无法连接 Ferry：经前置 {0} 解析不了 Ferry 的域名": "Cannot reach Ferry: relay {0} couldn't resolve Ferry's domain",
+  "无法连接 Ferry：经前置连不上 Ferry 服务器": "Cannot reach Ferry: the relay can't reach the Ferry server",
+  "无法连接 Ferry：经前置 {0} 连不上 Ferry 服务器": "Cannot reach Ferry: relay {0} can't reach the Ferry server",
+  "无法连接 Ferry：Ferry 中途断开了连接": "Cannot reach Ferry: Ferry dropped the connection"
 }

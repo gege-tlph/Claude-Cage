@@ -2,12 +2,16 @@ package workbench
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -277,5 +281,66 @@ func TestFerryFirstImportIsRecordedWhenTheCheckAfterItFails(t *testing.T) {
 	}
 	if got := loadFerryState(s.profile).Source; got != p.Sources[index].ID {
 		t.Fatalf("the Ferry source was not recorded: %q", got)
+	}
+}
+
+// A sign-in that did not reach Ferry says why, and through which 前置:
+// the certificate, the local core, the 前置's own failure, a timeout (audit
+// 12-12 I2). The page tells these from Ferry's answers by X-Cage-Recovery.
+func TestFerryReachFailureSaysWhy(t *testing.T) {
+	socks := &net.OpError{Op: "socks connect", Net: "tcp", Err: errors.New("host unreachable")}
+	for _, tc := range []struct {
+		name     string
+		err      error
+		timedOut bool
+		hop      string
+		want     string
+	}{
+		{"certificate", &url.Error{Op: "Post", URL: "https://ferry.example", Err: x509.UnknownAuthorityError{}}, false, "香港 01", "无法连接 Ferry：Ferry 的证书验证未通过"},
+		{"core", &url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}, false, "", "无法连接 Ferry：连不上本机代理核心"},
+		{"relay", &url.Error{Op: "Post", Err: socks}, false, "香港 01", "无法连接 Ferry：经前置 香港 01 连不上 Ferry 服务器"},
+		{"relay, no name", &url.Error{Op: "Post", Err: socks}, false, "", "无法连接 Ferry：经前置连不上 Ferry 服务器"},
+		{"timeout", &url.Error{Op: "Post", Err: context.DeadlineExceeded}, true, "香港 01", "无法连接 Ferry：经前置 香港 01 连接 Ferry 超时"},
+		{"dropped", &url.Error{Op: "Post", Err: io.EOF}, false, "", "无法连接 Ferry：Ferry 中途断开了连接"},
+	} {
+		if got := ferryReachFailure(tc.err, tc.timedOut, tc.hop).Error(); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The sign-in's refusals the page acts on carry a code, not only words: the
+// English page cannot match the Chinese text (audit 12-12 UI M1).
+func TestFerrySignInRefusalsCarryACode(t *testing.T) {
+	s, _ := ferryChainProfile(t)
+	old := ferryClientFor
+	t.Cleanup(func() { ferryClientFor = old })
+	ferryClientFor = func(*Server) (*http.Client, error) { return nil, errors.New("尚未应用代理节点") }
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/ferry/login", strings.NewReader(`{"server":"https://ferry.example","username":"张三","password":"correct horse"}`))
+	req.Header.Set("Content-Type", "application/json")
+	s.ferryLogin(rec, req)
+	if rec.Code != http.StatusConflict || rec.Header().Get("X-Cage-Recovery") != ferryUnreachableRecovery {
+		t.Fatalf("no route: %d %q %s", rec.Code, rec.Header().Get("X-Cage-Recovery"), rec.Body.String())
+	}
+
+	// The 前置订阅 is Ferry's own link.
+	f := newSessionFerry(t)
+	t.Cleanup(s.ferryEventsStop)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := url.Parse(ferryTestSub)
+	p.Sources[0].URL = "https://" + sub.Host + "/relay"
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/ferry/login", strings.NewReader(`{"server":"`+f.URL+`","username":"张三","password":"correct horse"}`))
+	req.Header.Set("Content-Type", "application/json")
+	s.ferryLogin(rec, req)
+	if rec.Code != http.StatusConflict || rec.Header().Get("X-Cage-Recovery") != ferryRelayIsFerryRecovery {
+		t.Fatalf("relay is Ferry: %d %q %s", rec.Code, rec.Header().Get("X-Cage-Recovery"), rec.Body.String())
 	}
 }

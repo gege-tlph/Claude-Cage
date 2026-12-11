@@ -584,9 +584,18 @@ func TestFerryCageOnlySubscription(t *testing.T) {
 	p, _ := managedproxy.Load(s.profile)
 	_ = p.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.9, port: 1}]`), "ferry", ferryRefreshHours, "")
 	_ = saveFerryState(s.profile, ferryState{Source: "ferry"})
-	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f != nil {
-		t.Fatal("another 404 taken for cage_only")
+	// A plain 404 of the Ferry source: its link is gone (the place given
+	// back); the way back is signing in, not a new link from the provider
+	// (audit 12-12 I1). It is not cage_only.
+	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f == nil || f.Next != "登录 Ferry" || loadFerryState(s.profile).SubscriptionOff {
+		t.Fatalf("a 404 of the Ferry source: %+v %+v", f, loadFerryState(s.profile))
 	}
+	// Another source's 404 keeps its own advice.
+	_ = saveFerryState(s.profile, ferryState{Source: "other"})
+	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f != nil {
+		t.Fatal("another source's 404 taken for Ferry's")
+	}
+	_ = saveFerryState(s.profile, ferryState{Source: "ferry"})
 	f := s.ferryCageOnlyFailure("更新订阅", managedproxy.ErrSubscriptionCageOnly, p, 0)
 	if f == nil || f.Next != "登录 Ferry" || !loadFerryState(s.profile).SubscriptionOff {
 		t.Fatalf("%+v %+v", f, loadFerryState(s.profile))
