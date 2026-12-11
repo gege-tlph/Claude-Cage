@@ -171,8 +171,50 @@ try {
   assert.equal(starts("/claude-desktop/stop"), 1);
   assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
 
+  // A numbered Desktop's row and 并排打开 only show it, so they wait for
+  // nothing but the backend (canShowDesktop, user 12-12): usable while a job
+  // runs, where the panel's 打开 waits (canDesktopAction).
+  const anyRow = sidebar.getByRole("button", { name: /^#01 工作账号 · / });
+  const split = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: /^#01 工作账号 · / }) })
+    .getByRole("button", { name: "并排打开", exact: true });
+  state.status = { ...state.status, job: { id: "project-1", kind: "project", running: true, message: "正在打开项目" } };
+  await page.waitForFunction(() => document.querySelector(".claude-desktop-view .desktop-not-started button.primary")?.disabled);
+  assert.ok(await anyRow.isEnabled(), "the row shows the Desktop during a job");
+  assert.ok(await split.isEnabled(), "并排打开 too");
+  await anyRow.click();
+  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  assert.ok(await paneOpen.isDisabled(), "打开 waits for the job");
+  state.status = { ...state.status, job: { id: "project-1", kind: "project", running: false, message: "已完成" } };
+  await page.waitForFunction((id) => document.querySelector(`#desktop-pane-${id} .desktop-not-started button.primary`)?.disabled === false, instance);
+
+  // The environment stopped: the row still shows the Desktop, under the
+  // environment's veil. A list that still says it runs connects no screen.
+  instances[1].running = true;
+  const screensBefore = screens(`/api/desktop-instances/${instance}/vnc`);
+  state.status = { ...state.status, vm_running: false, ready: false, job: { id: "stop-1", kind: "stop", running: false, message: "已完成" } };
+  const environmentVeil = page.locator(".desktop-veil");
+  await environmentVeil.getByRole("heading", { name: "环境已停止", exact: true }).waitFor();
+  await sidebar.getByRole("button", { name: "首页", exact: true }).click();
+  await pane.waitFor({ state: "detached" });
+  assert.ok(await anyRow.isEnabled(), "the row shows the Desktop while the environment is stopped");
+  await anyRow.click();
+  await pane.waitFor();
+  await environmentVeil.getByRole("button", { name: "启动环境", exact: true }).waitFor();
+  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor({ state: "attached" });
+  assert.ok(await paneOpen.isDisabled(), "打开 waits for the environment");
+  const covered = await page.evaluate((id) => {
+    const box = document.querySelector(`#desktop-pane-${id}`).getBoundingClientRect();
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return Boolean(top?.closest(".desktop-veil"));
+  }, instance);
+  assert.ok(covered, "the environment's veil covers the panel");
+  await settle();
+  assert.equal(screens(`/api/desktop-instances/${instance}/vnc`), screensBefore, "no screen connection under the veil");
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "showing it started nothing");
+  await shot("instance-environment-stopped");
+
   assert.deepEqual(errors, []);
-  console.log("PASS: the Desktop page and another account's panel show 未启动 and 打开 for a stopped Desktop, with no start and no screen connection; 打开 starts it (正在打开 Claude Desktop) and the screen connects; 并排打开 starts nothing; 关闭实例 removes the panel and 关闭应用 leaves the page under 未启动.");
+  console.log("PASS: the Desktop page and another account's panel show 未启动 and 打开 for a stopped Desktop, with no start and no screen connection; 打开 starts it (正在打开 Claude Desktop) and the screen connects; 并排打开 starts nothing; 关闭实例 removes the panel and 关闭应用 leaves the page under 未启动; the row and 并排打开 show the Desktop during a job and while the environment is stopped, under its veil, with no screen connection.");
 } catch (error) {
   console.error(JSON.stringify({ posts, sockets, errors, body: await page.locator("body").innerText().catch(() => "") }));
   throw error;

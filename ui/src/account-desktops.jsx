@@ -404,7 +404,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // runs on a running environment: starting it would be refused.
 // renamable: 重命名 changes only the Desktop's record, which needs no running
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
-export function DesktopList({ model, disabled, openable = false, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+// showable: a numbered Desktop's row and its 并排打开 only show it, and wait
+// for nothing but the backend (canShowDesktop, user 12-12).
+export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   usePrivacyMask();
   const { catalog, expanded, panes, pending } = model;
@@ -479,7 +481,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
             className="sidebar-link"
             title={flatDesktopTooltip(sole, tr("默认 Desktop"))}
             aria-current={flatSelected ? "page" : undefined}
-            disabled={Boolean(pending) || (disabled && !(openable && isDefaultSole))}
+            disabled={Boolean(pending) || (isDefaultSole ? disabled && !openable : !showable)}
             onClick={openSole}
             onContextMenu={focusRowActions}
             onKeyDown={(event) => {
@@ -612,7 +614,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
                     aria-label={title(a) + (pending === a.id ? " " + tr("· 处理中") : a.running ? " " + tr("· 运行中") : " " + tr("· 未启动"))}
                     aria-pressed={active}
                     className="sidebar-link"
-                    disabled={Boolean(pending) || disabled}
+                    disabled={Boolean(pending) || !showable}
                     onClick={() => model.act(a, "show")}
                     onContextMenu={focusRowActions}
                     onKeyDown={(event) => {
@@ -627,7 +629,7 @@ export function DesktopList({ model, disabled, openable = false, renamable = !di
                         label={tr("并排打开")}
                         className="desktop-split-action"
                         icon={Columns2}
-                        disabled={Boolean(pending) || disabled}
+                        disabled={Boolean(pending) || !showable}
                         onClick={() => model.act(a, "show", true)}
                       />
                   )}
@@ -717,13 +719,17 @@ function DesktopPane({
   // A stopped instance: 未启动 and 打开 (remote-screen.jsx), no screen
   // connection. onOpen starts it; opening: its start runs; openable: 打开
   // can be sent now (action-availability.mjs canDesktopAction).
+  // environment: the environment runs. Without it no instance runs, whatever
+  // the list read before it stopped says; the environment's veil covers the
+  // panel then, and no screen connection is tried under it.
   onOpen,
   opening = false,
   openable = true,
+  environment = true,
 }) {
   const tr = useTranslation();
   usePrivacyMask();
-  const running = Boolean(account.running);
+  const running = Boolean(account.running) && environment;
   const box = useRef(null);
   // Read at each resize: entering or leaving a split resizes the pane.
   const splitRef = useRef(split);
@@ -1189,6 +1195,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onOpen={() => model.act(a, "start")}
             opening={model.starting === a.id}
             openable={!model.pending && canDesktopAction(availability)}
+            environment={availability?.running !== false}
           />
         ))}
       </div>
