@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canEditSession, canNewTerminal, canOpenBrowserPage,
-  canOpenDesktopPage, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
+  canOpenDesktopPage, canShowDesktop, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
   canRestartNow, canSaveName, canStart, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
   tabActions,
 } from "./action-availability.mjs";
@@ -122,6 +122,8 @@ test("the project menu opens always: 置顶 and 外观 stay, the rest by their r
 test("Claude Desktop: the page, its actions, and a rename while stopped (B4)", () => {
   row(canOpenDesktopPage, "✓✓✓·✓·✓✓✓·····✓✓··");
   row(canDesktopAction,   "✓···✓·········✓✓··");
+  // A numbered Desktop's row and 并排打开 only show it (user 12-12).
+  row(canShowDesktop,     "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");
   row(canRenameDesktop,   "✓✓··✓·········✓✓··");
 });
 
