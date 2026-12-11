@@ -37,7 +37,8 @@ try {
     assert.ok(Math.abs(opened.height - closed.height) < 1, "menu does not change the header height");
     const body = await page.locator(".browser-lane .pane-body").boundingBox();
     assert.ok(box.y >= body.y - 1 && box.y < body.y + 10, "menu overlays the browser content below the toolbar");
-    assert.ok(box.width <= 240 && box.x >= 0 && box.x + box.width <= width, "menu stays compact and within the viewport");
+    // 244px wide since a9832e68 (was 240).
+    assert.ok(box.width <= 244 && box.x >= 0 && box.x + box.width <= width, "menu stays compact and within the viewport");
     const items = menu.getByRole("menuitem");
     const required = ["下载", "密码"];
     assert.deepEqual((await items.allTextContents()).filter(text => required.includes(text)), required);
@@ -47,7 +48,8 @@ try {
     await page.keyboard.press("ArrowDown");
     assert.equal(await items.nth(1).evaluate(el => el === document.activeElement), true);
     await page.keyboard.press("End");
-    assert.equal(await menu.getByRole("menuitem", { name: "设置", exact: true }).evaluate(el => el === document.activeElement), true);
+    // 关闭浏览器 is the last item, after 设置 (30ce3d4a).
+    assert.equal(await menu.getByRole("menuitem", { name: "关闭浏览器", exact: true }).evaluate(el => el === document.activeElement), true);
     await menu.getByRole("menuitem", { name: "密码", exact: true }).focus();
     await page.keyboard.press("Enter");
     const picker = page.getByRole("region", { name: "当前网站的密码" });
@@ -86,11 +88,14 @@ try {
   await downloads.getByRole("button", { name: "关闭面板", exact: true }).click();
   await downloads.waitFor({ state: "hidden" });
   assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
-  await page.keyboard.press("Meta+d");
+  // The shortcuts follow the host (navigator.platform): Ctrl on Windows and Linux, ⌘ on macOS.
+  await page.keyboard.press("ControlOrMeta+d");
   await editor.waitFor();
   await editor.getByRole("button", { name: "取消", exact: true }).click();
-  await page.keyboard.press("Meta+Shift+o");
+  await page.keyboard.press("ControlOrMeta+Shift+o");
   await favorites.waitFor();
+  // The panel takes Escape once it has put the focus in its search box (the same effect).
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "搜索收藏");
   await page.keyboard.press("Escape");
   await favorites.waitFor({ state: "hidden" });
   assert.equal(await folder.evaluate(el => el === document.activeElement), true);

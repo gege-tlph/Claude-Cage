@@ -25,6 +25,10 @@ const open = async title => {
   const trigger = actions(title).getByRole("button", { name: "归档", exact: true });
   await trigger.click();
   await dialog.waitFor();
+  // The dialog eases in (modal-enter, a9832e68): measure it where it settles.
+  await dialog.evaluate(node => Promise.all(node.getAnimations({ subtree: true })
+    .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+    .map(animation => animation.finished)));
   return trigger;
 };
 try {
@@ -43,7 +47,13 @@ try {
   state.terminals = [{ id: "archive-live", kind: "claude", workspace,
     title: sessions[0].title, cli_session_id: sessions[0].id }];
   await page.getByRole("tab", { name: sessions[0].title, exact: true }).waitFor();
+  // A project shows its first five sessions; 展开显示 lists the rest (444cedf1).
+  await page.locator(".workspace-sidebar").getByRole("button", { name: "展开显示" }).click();
   await page.getByRole("button", { name: sessions.at(-1).title, exact: true }).waitFor();
+  // Let the opened list settle before hovering a row: its actions show only under the pointer.
+  await page.locator(".workspace-sidebar").evaluate(node => Promise.all(node.getAnimations({ subtree: true })
+    .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+    .map(animation => animation.finished)));
   await mkdir(output, { recursive: true });
   // A user can click the visible action text as well as its icon. Locator
   // clicks on the icon alone hid the inert text beside the old buttons.
@@ -70,6 +80,11 @@ try {
     assert.equal(await trigger.evaluate(node => node === document.activeElement), true, "cancel did not restore trigger focus");
     await trigger.press("Enter");
     await dialog.waitFor();
+    // The dialog opens on its first control after the header, 取消 (1c30f7d9); the focus
+    // stays inside and wraps both ways.
+    assert.equal(await dialog.getByRole("button", { name: "取消", exact: true }).evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await dialog.getByRole("button", { name: "关闭面板", exact: true }).evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Shift+Tab");
     assert.equal(await dialog.getByRole("button", { name: "归档会话", exact: true }).evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Tab");

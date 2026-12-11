@@ -64,7 +64,8 @@ for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], 
     await nav.getByRole("button", { name: "Claude Desktop", exact: true }).click();
     await page.locator(".claude-desktop-view").waitFor();
     await openAccounts();
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    // Each Claude account card has its own 设置 toggle (6aaa1f78); the app settings are the sidebar's.
+    await sidebar.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("navigation", { name: "设置分组" }).waitFor();
     await page.locator("#settings-back").click();
     await accountPage.waitFor();

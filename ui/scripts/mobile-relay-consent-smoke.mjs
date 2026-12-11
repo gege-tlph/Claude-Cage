@@ -19,7 +19,9 @@ const { browser, page, errors } = await createWorkbench({
         return route.fulfill({ json: { image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", expires: new Date(Date.now() + 120000).toISOString(), manual: "CAGE-test" } });
       }
       const state = { paired, status: "", device: null, official_relay: "43.142.88.90" };
-      if (paired) Object.assign(state, { relay: "43.142.88.90", link: "正在重连" });
+      // Each paired phone carries its relay and link in devices[], as the backend sends them
+      // (pairedPhoneView, mobile_pair.go) since one computer pairs several phones (f05253b1).
+      if (paired) Object.assign(state, { device: null, devices: [{ id: "phone-1", device: null, relay: "43.142.88.90", link: "正在重连" }] });
       return route.fulfill({ json: state });
     });
   },
