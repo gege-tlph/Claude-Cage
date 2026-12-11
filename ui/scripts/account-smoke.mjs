@@ -22,8 +22,13 @@ async function checkMenuLayout() {
   assert.ok(menu.y >= 0 && menu.y + menu.height <= before[0].y);
   assert.deepEqual(await trigger.boundingBox(), before[0]);
   assert.deepEqual(await settings.boundingBox(), before[1]);
-  const projectBox = await projects.boundingBox();
-  assert.ok(projectBox.y + projectBox.height <= menu.y);
+  // The menu floats over the bottom of the project list (b38a9435): the list keeps its box
+  // and the menu is the topmost layer where it opens.
+  assert.deepEqual(await projects.boundingBox(), before[2]);
+  assert.equal(await list.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), true);
   assert.equal(await page.getByRole('menuitem', {name:'设置',exact:true}).evaluate(el => el === document.activeElement), true);
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.getByRole('menuitem', {name:/锁定 Cage/}).evaluate(el => el === document.activeElement), true);
@@ -37,7 +42,7 @@ try {
   const previousAcks = launchAcks;
   await page.reload();
   await page.getByRole("button", { name: "从 Cage 配置" }).click();
-  await page.getByRole('heading',{name:'注册账户'}).waitFor();
+  await page.getByRole('heading',{name:'创建本地账户',exact:true}).waitFor();
   await page.waitForFunction(async (previous) => await window.fixtureLaunchAcks() > previous, previousAcks);
   await page.screenshot({path:output+'create.png'});
   await page.getByLabel('用户名',{exact:true}).fill('林间工作室');
@@ -49,8 +54,10 @@ try {
   await accountMenu().press('Enter');
   await page.screenshot({path:output+'menu.png'});
   await page.keyboard.press('Enter');
-  await page.getByRole('heading',{name:'账户',exact:true}).waitFor();
+  // The account page has no 账户 heading since 8ae71ede: the selected group and the name field say where we are.
   const groups = page.getByRole('navigation',{name:'设置分组'});
+  await groups.locator('[aria-current="page"]').filter({hasText:'账户'}).waitFor();
+  await page.getByLabel('用户名',{exact:true}).waitFor();
   await groups.getByRole('button',{name:'通用',exact:true}).click();
   await page.getByRole('heading',{name:'键盘习惯',exact:true}).waitFor();
   await groups.getByRole('button',{name:'账户',exact:true}).click();
@@ -80,7 +87,7 @@ try {
   await page.getByRole('button',{name:'修改密码',exact:true}).click();
   const passwordDialog=page.getByRole('dialog',{name:'修改密码',exact:true});
   assert.equal(await passwordDialog.evaluate(el=>el.contains(document.activeElement)),true);
-  await page.keyboard.press('Tab');
+  // The dialog focuses its first field itself (1c30f7d9), not the close button.
   assert.equal(await page.getByLabel('当前密码',{exact:true}).evaluate(el=>el===document.activeElement),true);
   await page.keyboard.press('Escape');
   await passwordDialog.waitFor({state:'hidden'});
