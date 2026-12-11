@@ -1,6 +1,9 @@
 // Click both link formats emitted by command-line tools in the production xterm.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 for (const [format, base] of [
   ["printed", "https://claude.ai/oauth/authorize"],
@@ -9,7 +12,7 @@ for (const [format, base] of [
 ]) {
   const url = base + "?state=" + "fixture".repeat(22);
   const opened = [];
-  const { browser, page, errors } = await createWorkbench({ mockWebSockets: false });
+  const { browser, page, errors } = await createWorkbench({ launchOptions: domRenderer, mockWebSockets: false });
   try {
     await page.route("**/api/terminals/*/login-link", route => {
       opened.push(route.request().postDataJSON());
@@ -42,7 +45,7 @@ console.log("Printed and OSC 8 authorization links open the guest login tab on c
 // A native CLI can ask for a specific existing browser tab while the
 // workbench is displaying settings. A repeated status poll must not steal
 // focus again after the user has moved on.
-const { browser, page, state, errors } = await createWorkbench();
+const { browser, page, state, errors } = await createWorkbench({ launchOptions: domRenderer });
 try {
   await page.getByRole("button", { name: "启动环境", exact: true }).click();
   const settings = page.getByRole("button", { name: "设置", exact: true });
