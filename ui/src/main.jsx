@@ -101,7 +101,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { desktopInstallJob } from "./desktop-install-job.mjs";
+import { desktopPageJob } from "./desktop-install-job.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
@@ -322,12 +322,12 @@ function App() {
     busy = Boolean(status?.job?.running);
   // busy: a job holds the backend's one slot, so what starts a job, and what
   // the backend refuses meanwhile (terminals, projects, the editor), waits.
-  // environmentBusy: the same, except for a Claude Desktop install or update,
-  // whose progress the Desktop page alone shows (desktop-install-job.mjs,
-  // user 12-12). What the workbench shows as busy, and what needs no job,
+  // environmentBusy: the same, except for a Claude Desktop install, update or
+  // opening, whose progress the Desktop page alone shows
+  // (desktop-install-job.mjs, user 12-12). What the workbench shows as busy, and what needs no job,
   // follow it.
-  const desktopInstalling = busy && desktopInstallJob(status.job);
-  const environmentBusy = busy && !desktopInstalling;
+  const desktopPageBusy = busy && desktopPageJob(status.job);
+  const environmentBusy = busy && !desktopPageBusy;
   // The browser and Claude Desktop pages keep their place while the
   // environment stops, starts or checks the network: a veil names that state
   // instead of a jump to the home page (environment-veil.mjs, 10a). The
@@ -340,7 +340,7 @@ function App() {
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
-  const setupProgress = status?.job?.setup_progress && !desktopInstallJob(status.job) && (busy || status.job.error);
+  const setupProgress = status?.job?.setup_progress && !desktopPageJob(status.job) && (busy || status.job.error);
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -2542,9 +2542,9 @@ function App() {
                 setManagementPage(""); setHome(false); setDesktopOpen(true);
                 return;
               }
-              // Installing or updating: the default page with its bar. A
-              // numbered Desktop would start a job the backend refuses now.
-              if (desktopInstalling) {
+              // Installing, updating or opening: the default page with its
+              // wait. A numbered Desktop would start a job the backend refuses now.
+              if (desktopPageBusy) {
                 accountDesktops.clear();
                 setManagementPage(""); setHome(false); setDesktopOpen(true);
                 return;

@@ -1,4 +1,4 @@
-// A Claude Desktop install shows its progress on the Claude Desktop page alone
+// A Claude Desktop install (and its opening) shows its progress on the Claude Desktop page alone
 // (user 12-12): the page's veil with the bar. The home page shows no install
 // card and no progress line, the browser no progress line, the status bar no
 // step; claude.ai, the browser, the Desktop entry and the project menu stay
@@ -111,6 +111,16 @@ try {
   await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
   assert.deepEqual(posts, ["/claude-desktop/install"], "opening the page starts no job");
 
+  // Opening the default Desktop is the page's own too (user 12-12): its
+  // wait there, nothing elsewhere.
+  state.status.job = { id: "open-1", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" };
+  await installVeil.getByRole("heading", { name: "正在打开 Claude Desktop", exact: true }).waitFor();
+  await assertQuietElsewhere("Desktop page while it opens");
+  await sidebar.getByRole("button", { name: "首页", exact: true }).click();
+  await page.locator('.welcome[data-environment="ready"]').waitFor();
+  await assertQuietElsewhere("home while the Desktop opens");
+  assert.ok(await claudeWeb.isEnabled(), "claude.ai stays usable while the Desktop opens");
+
   // Any other job shows as before: the install card, the line, the step.
   state.status.job = { id: "setup-1", kind: "setup", running: true, stage: "准备环境", message: "正在安装系统软件…",
     setup_progress: { phase: "packages", label: "正在安装系统软件", received: 10, total: 100 } };
@@ -121,7 +131,7 @@ try {
   assert.ok(await claudeWeb.isDisabled(), "an environment job still holds claude.ai");
   assert.ok(await desktopEntry.isDisabled(), "an environment job still holds the Desktop entry");
   assert.deepEqual(errors, []);
-  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; terminals and projects wait; environment jobs unchanged.");
+  console.log("PASS: a Claude Desktop install shows its bar on the Desktop page only, its opening its wait there; home, browser and status bar stay quiet; claude.ai, the browser, the Desktop entry and the project menu stay usable; terminals and projects wait; environment jobs unchanged.");
 } finally {
   await browser.close();
 }

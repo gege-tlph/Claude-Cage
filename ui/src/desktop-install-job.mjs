@@ -11,3 +11,13 @@ export const DESKTOP_INSTALL_JOBS = ["claude-desktop-install", "claude-desktop-u
 export function desktopInstallJob(job) {
   return Boolean(job?.kind) && DESKTOP_INSTALL_JOBS.includes(job.kind);
 }
+
+// Opening the default Desktop waits on the same page under the same veil,
+// without a bar, and is the page's own in the same way (user 12-12). A
+// numbered Desktop's pane appears only once it has started, so its opening
+// stays the workbench's.
+export const DESKTOP_PAGE_JOBS = [...DESKTOP_INSTALL_JOBS, "claude-desktop-start"];
+
+export function desktopPageJob(job) {
+  return Boolean(job?.kind) && DESKTOP_PAGE_JOBS.includes(job.kind);
+}
