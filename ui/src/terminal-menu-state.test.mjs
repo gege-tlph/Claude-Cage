@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   autoSelectionUnavailable,
+  browserSignIn,
   defaultTerminalAccount,
   reconcileTerminalAccount,
 } from "./terminal-menu-state.mjs";
@@ -82,4 +83,12 @@ test("reconcileTerminalAccount preserves user manual account choice across refre
     }),
     "login",
   );
+});
+
+test("browserSignIn: an account with its own browser that is not signed in for Code", () => {
+  assert.equal(browserSignIn({ browser_profile: true, status: "pending" }), true);
+  assert.equal(browserSignIn({ browser_profile: true, status: "ready", code_unlinked: true }), true);
+  assert.equal(browserSignIn({ browser_profile: true, status: "ready" }), false);
+  assert.equal(browserSignIn({ status: "pending" }), false);
+  assert.equal(browserSignIn(undefined), false);
 });

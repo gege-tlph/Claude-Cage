@@ -38,9 +38,11 @@ import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
 
-// busy holds what the backend refuses while a job runs (the editor, project
-// changes); environmentBusy only what is kept on this computer (置顶, 外观),
-// which a Claude Desktop install leaves usable (desktop-install-job.mjs).
+// lockBusy holds what the backend refuses while a job runs (the editor,
+// project changes), which a Claude Desktop install lets run;
+// environmentBusy only what is kept on this computer (置顶, 外观), which a
+// Claude Desktop install, update or opening leaves usable
+// (desktop-install-job.mjs).
 function ProjectActionMenu({
   menu,
   project,
@@ -48,6 +50,7 @@ function ProjectActionMenu({
   clientShare,
   ready,
   busy,
+  lockBusy = busy,
   environmentBusy = busy,
   onClose,
   onEditor,
@@ -163,7 +166,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         title={tr("在 code-server 中打开项目目录")}
-        disabled={!ready || busy}
+        disabled={!ready || lockBusy}
         onClick={() => act(onEditor)}
       >
         <FileCode2 size={15} aria-hidden="true" />
@@ -181,7 +184,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || clientShare || !onRename}
+        disabled={lockBusy || clientShare || !onRename}
         onClick={() => act(onRename)}
       >
         <Pencil size={15} aria-hidden="true" />
@@ -199,7 +202,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !ready || clientShare || !onEdit}
+        disabled={lockBusy || !ready || clientShare || !onEdit}
         onClick={() => act(onEdit)}
       >
         <PencilLine size={15} aria-hidden="true" />
@@ -210,7 +213,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         className="menu-item-danger"
-        disabled={busy || clientShare || !onRemove}
+        disabled={lockBusy || clientShare || !onRemove}
         onClick={() => act(onRemove)}
       >
         <Trash2 size={15} aria-hidden="true" />
@@ -245,11 +248,13 @@ export function WorkspaceSidebar({
   saved,
   active,
   home,
-  // busy: a job runs, so what starts one, and what the backend refuses
-  // meanwhile (terminals, projects, the editor), waits. environmentBusy: a
-  // job other than a Claude Desktop install or update (desktop-install-job.mjs),
+  // busy: a job runs, so what starts one waits. lockBusy: a job other than a
+  // Claude Desktop install, so what the backend refuses meanwhile (terminals,
+  // closing one, projects, the editor) waits. environmentBusy: a job other
+  // than a Claude Desktop install, update or opening (desktop-install-job.mjs),
   // which also holds what needs no job (claude.ai, the Desktop page, menus).
   busy,
+  lockBusy = busy,
   environmentBusy = busy,
   ready,
   running,
@@ -477,7 +482,7 @@ export function WorkspaceSidebar({
               onClick={() => onOpenProject()}
               aria-label={tr("添加项目")}
               title={tr("添加项目")}
-              disabled={busy}
+              disabled={lockBusy}
             >
               <Plus size={15} />
             </button>
@@ -619,7 +624,7 @@ export function WorkspaceSidebar({
                   title={tr("新建终端")}
                   aria-haspopup="menu"
                   data-terminal-location={path}
-                  disabled={!running || busy}
+                  disabled={!running || lockBusy}
                   onClick={(event) => {
                     setProjectMenu(null);
                     setCollapsed((previous) => ({
@@ -647,7 +652,7 @@ export function WorkspaceSidebar({
               </div>
               {terminalMenuAt(path)}
               {expanded && folders.length > 1 && <div className="sidebar-project-folders" aria-label={tr("{0} 的文件夹", (project))}>
-                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!ready || busy} onClick={() => onEditor(folder)} aria-label={tr("打开文件夹 {0} 的编辑器", (projectName(folder)))}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>{tr("默认")}</small>}</button>)}
+                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!ready || lockBusy} onClick={() => onEditor(folder)} aria-label={tr("打开文件夹 {0} 的编辑器", (projectName(folder)))}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>{tr("默认")}</small>}</button>)}
               </div>}
               <div
                 className={`project-children ${expanded ? "expanded" : ""}`}
@@ -664,6 +669,7 @@ export function WorkspaceSidebar({
                       active={home || desktopOpen ? "" : active}
                       label={tr("{0} 的终端", (project))}
                       busy={busy}
+                      closeBusy={lockBusy}
                       ready={ready}
                       onSelect={(id, ...args) => {
                         const row = rows.find(row => row.id === id);
@@ -718,6 +724,7 @@ export function WorkspaceSidebar({
               active={home || desktopOpen ? "" : active}
               label={tr("其他终端")}
               busy={busy}
+              closeBusy={lockBusy}
               ready={ready}
               onSelect={onSelect}
               onClose={onClose}
@@ -749,6 +756,7 @@ export function WorkspaceSidebar({
       clientShare={isClientProjectPath(projectMenu.path)}
       ready={ready}
       busy={busy}
+      lockBusy={lockBusy}
       environmentBusy={environmentBusy}
       onClose={() => setProjectMenu(null)}
       onEditor={() => onEditor(projectMenu.path)}
