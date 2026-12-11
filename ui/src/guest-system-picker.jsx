@@ -9,6 +9,27 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 const names = { "debian-12": "Debian 12", "debian-13": "Debian 13", "ubuntu-22.04": "Ubuntu 22.04", "ubuntu-24.04": "Ubuntu 24.04", macos: "macOS", "windows-11": "Windows 11" };
 const newEnvironment = { guest_system: "debian-13" };
 
+// guestChoiceFrom turns /environment/guest-systems into the choice the next
+// start uses: an installation to continue, a new Debian 13 environment, or
+// null for the existing environment.
+export function guestChoiceFrom(view) {
+  if (view.pending) return { guest_system: view.pending.system, pending: true, resumable: Boolean(view.available) };
+  return view.fresh ? newEnvironment : null;
+}
+
+// readGuestChoice reads the choice when no picker has (the picker is only on
+// home, and only while the environment is stopped). fresh: nothing installed
+// yet, which the home page's first steps set up.
+export async function readGuestChoice() {
+  try {
+    const view = await api("/environment/guest-systems");
+    return { choice: guestChoiceFrom(view), fresh: Boolean(view.fresh && !view.pending) };
+  } catch (e) {
+    if (e.status === 403 || e.status === 404) return { choice: null, fresh: false };
+    throw e;
+  }
+}
+
 // GuestSystemPicker reports the system the next start will use. It shows
 // nothing for a new environment; for an installation recorded by an earlier
 // version it shows that record and, while nothing was created for it, lets
@@ -26,8 +47,7 @@ export function GuestSystemPicker({ system, onChange, onReselect, onSettings, re
     api("/environment/guest-systems").then((next) => {
       if (!active) return;
       setView(next);
-      if (next.pending) onChange({ guest_system: next.pending.system, pending: true, resumable: Boolean(next.available) });
-      else onChange(next.fresh ? newEnvironment : null);
+      onChange(guestChoiceFrom(next));
     }).catch((e) => {
       if (!active) return;
       if (e.status === 403 || e.status === 404) onChange(null);
