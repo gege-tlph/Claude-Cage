@@ -318,3 +318,32 @@ func TestRelayRefreshKeepsOtherReasons(t *testing.T) {
 		t.Fatalf("emptied group: %v", err)
 	}
 }
+
+// The 前置 of a route is reached directly when it is a local relay: Ferry's
+// requests and app updates go through it (Ferry audit 12-12 L6), while an
+// account still never exits through it.
+func TestRelayEndpointDialsALocalRelayDirectly(t *testing.T) {
+	_, s, relay, _, direct := relayStore(t, true)
+	s.Selected, s.Chain = direct, []string{relay, direct}
+	none := func(string) string { return "" }
+	if endpoint, ok, err := s.RelayEndpoint(none); err != nil || !ok || endpoint != "socks5://127.0.0.1:7890" {
+		t.Fatalf("relay endpoint: %q %v %v", endpoint, ok, err)
+	}
+	if _, err := s.NodeEndpoint(relay); !errors.Is(err, ErrLocalProxyNode) {
+		t.Fatalf("account endpoint through relay: %v", err)
+	}
+	// With credentials, as the user's client asks for them.
+	for i := range s.Sources[0].Nodes {
+		if s.Sources[0].Nodes[i].ID == relay {
+			s.Sources[0].Nodes[i].Config["username"], s.Sources[0].Nodes[i].Config["password"] = "u", "p w"
+		}
+	}
+	if endpoint, _, _ := s.RelayEndpoint(none); endpoint != "socks5://u:p%20w@127.0.0.1:7890" {
+		t.Fatalf("relay endpoint with credentials: %q", endpoint)
+	}
+	// A revoked port is no longer a relay to dial.
+	s.RevokeLocalRelay(7890)
+	if endpoint, ok, err := s.RelayEndpoint(none); ok && err == nil {
+		t.Fatalf("revoked relay still dialed: %q", endpoint)
+	}
+}
