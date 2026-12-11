@@ -291,15 +291,20 @@ func TestFerryRelayCannotBeFerrysOwnSubscription(t *testing.T) {
 		{Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
 	}}
 	sub := "https://kova.example.com:8443/sub/b?f=cage"
-	if ferryRelayIsFerry(p, sub) {
+	if ferryRelayIsFerry(p, sub, "") {
 		t.Fatal("an airport relay was refused")
 	}
 	p.Sources[1].URL = "https://KOVA.example.com:8443/sub/c?f=cage"
-	if !ferryRelayIsFerry(p, sub) {
+	if !ferryRelayIsFerry(p, sub, "") {
 		t.Fatal("Ferry's own subscription was taken as the relay")
 	}
-	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage") {
+	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage", "") {
 		t.Fatal("another port is another server")
+	}
+	// Renamed, the relay is still known by the ID the sign-in recorded.
+	p.Sources[1].ID, p.Sources[1].Name = "relay", "我的机场"
+	if !ferryRelayIsFerry(p, sub, "relay") {
+		t.Fatal("a renamed relay was not recognised by its ID")
 	}
 }
 

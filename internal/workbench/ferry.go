@@ -325,6 +325,9 @@ type ferryState struct {
 	User   string      `json:"user,omitempty"`
 	Exits  []ferryExit `json:"exits,omitempty"`
 	Source string      `json:"source,omitempty"`
+	// RelaySource is the relay subscription (前置订阅) the sign-in went
+	// through, by ID: one the user renamed is still found (audit 12-12 I3).
+	RelaySource string `json:"relay_source,omitempty"`
 	// Session is this computer's Ferry session (ferry_session.go), a
 	// credential: it never leaves the backend. SessionEnded: Ferry ended it.
 	Session      string `json:"session,omitempty"`
@@ -420,7 +423,7 @@ func (s *Server) ferryStatus(w http.ResponseWriter, r *http.Request) {
 	if lastUser == "" {
 		lastUser = state.User
 	}
-	jsonReply(w, map[string]any{"server": state.Server, "user": state.User, "exits": exits, "source": state.Source,
+	jsonReply(w, map[string]any{"server": state.Server, "user": state.User, "exits": exits, "source": state.Source, "relay_source": state.RelaySource,
 		"last_server": lastServer, "last_user": lastUser,
 		"signed_in": state.Session != "", "session_ended": state.SessionEnded, "account_off": state.AccountOff, "device": s.ferryDevice(),
 		"device_name": ferryDeviceName(), "max_devices": state.MaxDevices,
@@ -625,10 +628,14 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ferry's own subscription is the exits, not a relay: a 前置订阅 that is
 	// Ferry's (same host and port as the subscription it sends) is refused.
-	if p, err := managedproxy.Load(s.profile); err == nil && ferryRelayIsFerry(p, reply.SubURL) {
+	p, err := managedproxy.Load(s.profile)
+	if err == nil && ferryRelayIsFerry(p, reply.SubURL, loadFerryState(s.profile).RelaySource) {
 		w.Header().Set("X-Cage-Recovery", ferryRelayIsFerryRecovery)
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
+	}
+	if err == nil {
+		s.ferryRememberRelay(p)
 	}
 	// The subscription link is a credential: like every saved source it stays
 	// in the backend (proxy status shows only its host). The exits are
@@ -691,13 +698,13 @@ const (
 
 // ferryRelayIsFerry: the relay subscription is served from the host and port
 // Ferry sends its own subscription from.
-func ferryRelayIsFerry(p managedproxy.Store, subURL string) bool {
+func ferryRelayIsFerry(p managedproxy.Store, subURL, relayID string) bool {
 	sub, err := url.Parse(subURL)
 	if err != nil || sub.Host == "" {
 		return false
 	}
 	for _, src := range p.Sources {
-		if !src.IsRelaySubscription() {
+		if !src.IsRelaySubscription() && (relayID == "" || src.ID != relayID) {
 			continue
 		}
 		if relay, err := url.Parse(src.URL); err == nil && strings.EqualFold(relay.Host, sub.Host) {
@@ -705,6 +712,48 @@ func ferryRelayIsFerry(p managedproxy.Store, subURL string) bool {
 		}
 	}
 	return false
+}
+
+// ferryRememberRelay records the relay subscription of this sign-in by ID.
+func (s *Server) ferryRememberRelay(p managedproxy.Store) {
+	id := ferryRelaySourceID(p, func(group string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return readRelayGroupActive(ctx, s.profile, group)
+	})
+	if id == "" {
+		return
+	}
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if state.RelaySource == id {
+			return false
+		}
+		state.RelaySource = id
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
+}
+
+// ferryRelaySourceID is the relay subscription the route reaches Ferry
+// through (its 前置, or the lone node), else the last one imported; "" when
+// there is none.
+func ferryRelaySourceID(p managedproxy.Store, active func(group string) string) string {
+	node, ok, err := p.RelayNode(active)
+	if err != nil || !ok {
+		node = p.Selected
+	}
+	for _, src := range p.Sources {
+		if src.IsRelaySubscription() && sourceHasNode(src, node) {
+			return src.ID
+		}
+	}
+	for i := len(p.Sources) - 1; i >= 0; i-- {
+		if p.Sources[i].IsRelaySubscription() {
+			return p.Sources[i].ID
+		}
+	}
+	return ""
 }
 
 // The source the exits are imported as, and how often it is refreshed

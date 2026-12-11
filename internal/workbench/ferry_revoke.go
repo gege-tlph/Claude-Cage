@@ -267,7 +267,7 @@ func ferryCleanupPlan(p managedproxy.Store, state ferryState, active func(group 
 	if index < 0 || !p.UsesSource(p.Sources[index].ID) && !sourceHasNode(p.Sources[index], p.Selected) {
 		return ferryCleanup{index: index}
 	}
-	node := ferryFallbackNode(p, p.Sources[index], active)
+	node := ferryFallbackNode(p, p.Sources[index], state.RelaySource, active)
 	return ferryCleanup{index: index, node: node, wait: node == ""}
 }
 
@@ -276,7 +276,7 @@ func ferryCleanupPlan(p managedproxy.Store, state ferryState, active func(group 
 // exit, for an auto 前置 the node it uses now (else its first candidate) —
 // or, for a route without one, the first node of the relay subscription
 // that can be an exit. "" when there is none.
-func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, active func(group string) string) string {
+func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, relayID string, active func(group string) string) string {
 	blocked := p.BlockedNodes()
 	usable := func(id string) bool {
 		if id == "" || blocked[id] != "" || sourceHasNode(ferry, id) {
@@ -317,8 +317,14 @@ func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, active f
 			}
 		}
 	}
-	for _, src := range p.Sources {
-		if src.Name != ferryRelaySourceName {
+	// The relay subscription recorded at the sign-in first (found by ID
+	// after a rename), then any by its name.
+	relays := slices.Clone(p.Sources)
+	if i := slices.IndexFunc(relays, func(src managedproxy.Source) bool { return relayID != "" && src.ID == relayID }); i > 0 {
+		relays = append([]managedproxy.Source{relays[i]}, slices.Delete(relays, i, i+1)...)
+	}
+	for _, src := range relays {
+		if src.Name != ferryRelaySourceName && (relayID == "" || src.ID != relayID) {
 			continue
 		}
 		for _, n := range src.Nodes {

@@ -344,3 +344,27 @@ func TestFerrySignInRefusalsCarryACode(t *testing.T) {
 		t.Fatalf("relay is Ferry: %d %q %s", rec.Code, rec.Header().Get("X-Cage-Recovery"), rec.Body.String())
 	}
 }
+
+// The relay subscription is recorded by ID at the sign-in: renamed, it is
+// still the fallback of a one-node Ferry route after a revoke (audit 12-12
+// I3), and GET /api/ferry names it for the card.
+func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
+	s, p := ferryChainProfile(t)
+	p.Sources[0].URL = "https://airport.example.net/link/x"
+	none := func(string) string { return "" }
+	if got := ferryRelaySourceID(p, none); got != "relay" {
+		t.Fatalf("relay source %q", got)
+	}
+	s.ferryRememberRelay(p)
+	if status := ferryStatusOf(t, s); status["relay_source"] != "relay" {
+		t.Fatalf("%v", status)
+	}
+	p.Sources[0].Name = "我的机场"
+	p.Chain = nil // the Ferry exit alone
+	if got := ferryFallbackNode(p, p.Sources[1], "relay", none); got != p.Sources[0].Nodes[0].ID {
+		t.Fatalf("renamed relay not used as the fallback: %q", got)
+	}
+	if got := ferryFallbackNode(p, p.Sources[1], "", none); got != "" {
+		t.Fatalf("without the ID: %q", got)
+	}
+}
