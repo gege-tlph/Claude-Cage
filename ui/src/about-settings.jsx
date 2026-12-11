@@ -166,7 +166,10 @@ export function AboutSettings({ updates, status, onConfirm }) {
       {links.map(([kind, label, href]) => <a key={kind} href={href} target="_blank" rel="noopener noreferrer" onClick={reference(kind)}>
         {tr(label)}<ExternalLink size={13} aria-hidden="true" /></a>)}
     </nav>
-    {failure && <FailureCard compact failure={failure} onTool={async (name) => {
+    {/* During the update source's cool-down 重试更新 would return without a
+        word (useAppUpdates run): it waits, named as the sidebar's button
+        names it (audit A6, C8). Its other tools send nothing. */}
+    {failure && <FailureCard compact failure={failure} busy={coolingDown} labels={coolingDown ? { "retry-update": "等待重试更新" } : {}} onTool={async (name) => {
       if (name === "retry-update") return own.run("install");
       if (name === "releases") return native("appReference", { kind: "releases" });
     }} />}
