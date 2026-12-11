@@ -1,0 +1,139 @@
+// A stand-in for the backend's proxy and Ferry endpoints, for the Ferry
+// smokes: sources, the route, jobs, delays and the Ferry sign-in follow the
+// backend's rules as far as the Ferry pages see them. Nothing reaches a
+// running Cage, a Ferry server, a node or a subscription.
+//
+//   - import adds a source with the nodes of the link (links below);
+//   - refresh of a source with a node of the applied route, without
+//     confirm_refresh, is refused with proxy-route-removed, as the backend
+//     refuses an update whose subscription has none of those nodes;
+//   - delete of a source the route uses is refused;
+//   - a Ferry exit answers /proxy/delay only when the route is relay → exit
+//     and pairWorks says the pair carries it.
+export const LINK_A = "https://airport-a.example/sub/a";
+export const LINK_B = "https://airport-b.example/sub/b";
+export const FERRY_SERVER = "https://ferry.example:8443";
+const FIRST_RUN = new Set(["GET /proxy", "GET /ferry", "POST /proxy/import", "POST /proxy/edit", "POST /proxy/refresh",
+  "POST /proxy/select", "POST /proxy/delay", "POST /ferry/login", "POST /ferry/devices/revoke"]);
+
+export function ferryBackend(page, state) {
+  const m = {
+    links: {
+      [LINK_A]: [{ id: "a1", name: "🇭🇰 香港 A1", type: "trojan" }, { id: "a2", name: "🇯🇵 日本 A2", type: "trojan" }],
+      [LINK_B]: [{ id: "b1", name: "🇯🇵 日本 B1", type: "trojan" }, { id: "b2", name: "🇸🇬 新加坡 B2", type: "trojan" }],
+    },
+    sources: [],
+    route: [],
+    running: false,
+    ferryNodes: [{ id: "fj", name: "🇯🇵 JP", type: "vless" }],
+    ferry: {
+      server: "", user: "", exits: [], source: "", relay_source: "", last_server: FERRY_SERVER, last_user: "张三",
+      signed_in: false, session_ended: false, account_off: "", device: "0123456789abcdef", device_name: "TEST-PC",
+      max_devices: 0, revoked: false, cleanup: false, cleanup_wait: false, fallback: "", subscription_off: false, exit_ok: null,
+    },
+    deadRelays: new Set(),
+    pairWorks: () => true,
+    // login(body) answers the sign-in: undefined signs in.
+    login: () => undefined,
+    // How long a route job runs, in ms.
+    routeHold: 0,
+    calls: [],
+    jobs: 0,
+  };
+  const uses = (source) => source.nodes.some((node) => m.route.includes(node.id));
+  const job = (route, { error = "", recovery = "", hold = 0 } = {}) => {
+    const id = `ferry-job-${++m.jobs}`;
+    const finish = () => { state.status = { ...state.status, job: { id, kind: "proxy", running: false, error, recovery, message: "" } }; };
+    if (hold > 0) {
+      state.status = { ...state.status, job: { id, kind: "proxy", running: true, message: "正在应用内置代理节点…" } };
+      setTimeout(finish, hold);
+    } else finish();
+    return route.fulfill({ json: { id } });
+  };
+  const refuse = (route, status, body, recovery = "") => route.fulfill({
+    status, contentType: "text/plain; charset=utf-8", headers: recovery ? { "X-Cage-Recovery": recovery } : {}, body,
+  });
+  const proxyView = () => ({
+    sources: m.sources.map((source) => ({ ...source, nodes: source.nodes.map((node) => ({ ...node })) })),
+    selected: m.route.at(-1) || "", route: [...m.route], route_hops: m.route.map((id) => ({ node_id: id })),
+    running: m.running, active: true, core_available: true, port: 17896, state: "prepared", state_label: "待启动环境",
+  });
+  const ferrySource = () => ({ id: "ferry", name: "Ferry", remote: true, host: "ferry.example", interval_hours: 12, nodes: m.ferryNodes.map((node) => ({ ...node })) });
+
+  const handler = async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace(/^\/api/, "");
+    const body = request.method() === "POST" ? request.postDataJSON() || {} : null;
+    // Before the account exists only the first run's own requests go
+    // through (the backend's firstRunRoute).
+    if (!state.account.exists && !FIRST_RUN.has(`${request.method()} ${path}`)) return route.fulfill({ status: 423, body: "Cage lite 已锁定，请先登录" });
+    if (body) m.calls.push({ path, body });
+    if (path === "/proxy" && !body) return route.fulfill({ json: proxyView() });
+    if (path === "/ferry" && !body) return route.fulfill({ json: { ...m.ferry } });
+    if (path === "/proxy/import") {
+      const nodes = m.links[body.url];
+      if (!nodes) return job(route, { error: "导入订阅失败，原因是订阅服务器返回 HTTP 404。解决建议：到服务商处重新复制订阅地址。" });
+      m.sources.push({ id: `src-${m.sources.length + 1}`, name: body.name, remote: true, host: new URL(body.url).hostname, interval_hours: body.interval_hours || 24, nodes: nodes.map((node) => ({ ...node })) });
+      return job(route);
+    }
+    if (path === "/proxy/edit") return job(route);
+    if (path === "/proxy/refresh") {
+      const source = m.sources.find((item) => item.id === body.id);
+      if (source && source.id !== "ferry" && uses(source) && !body.confirm_refresh) {
+        return job(route, { error: `订阅更新移除或跳过了当前出口或中转节点 "${source.nodes[0].name}"：更新后的订阅里没有所选节点；原配置已保留，请先应用其他节点再更新`, recovery: "proxy-route-removed" });
+      }
+      return job(route);
+    }
+    if (path === "/proxy/delete") {
+      const source = m.sources.find((item) => item.id === body.id);
+      if (!source) return job(route, { error: "订阅来源不存在" });
+      if (uses(source)) return job(route, { error: "该来源包含当前代理链中的节点，请先选择并应用其他来源的节点" });
+      m.sources = m.sources.filter((item) => item !== source);
+      return job(route);
+    }
+    if (path === "/proxy/select") {
+      m.route = [body.node_id];
+      m.running = true;
+      return job(route);
+    }
+    if (path === "/proxy/route") {
+      m.route = body.node_ids ? [...body.node_ids] : body.hops.map((hop) => hop.node_id);
+      m.running = true;
+      return job(route, { hold: m.routeHold });
+    }
+    if (path === "/proxy/delay") {
+      const id = body.node_id;
+      if (m.ferryNodes.some((node) => node.id === id)) {
+        const [relay, exit] = m.route;
+        if (m.route.length === 2 && exit === id && m.pairWorks(relay, exit)) return route.fulfill({ json: { delay: 180, target: "https://www.gstatic.com/generate_204" } });
+        return refuse(route, 400, "测速失败：连接节点或前置失败");
+      }
+      if (m.deadRelays.has(id)) return refuse(route, 400, "测速超时");
+      const index = m.sources.flatMap((source) => source.nodes).findIndex((node) => node.id === id);
+      return route.fulfill({ json: { delay: 60 + index, target: "https://www.gstatic.com/generate_204" } });
+    }
+    if (path === "/ferry/login") {
+      const answer = m.login(body);
+      if (answer) return refuse(route, answer.status, answer.body, answer.recovery);
+      const at = m.sources.findIndex((source) => source.id === "ferry");
+      if (at >= 0) m.sources[at] = ferrySource();
+      else m.sources.push(ferrySource());
+      Object.assign(m.ferry, { server: body.server, user: body.username, exits: [{ name: "🇯🇵 JP", region: "JP" }], source: "ferry", signed_in: true, session_ended: false });
+      const reply = { user: body.username, source: "Ferry", exits: m.ferry.exits };
+      const id = `ferry-job-${++m.jobs}`;
+      state.status = { ...state.status, job: { id, kind: "proxy", running: false, error: "" } };
+      return route.fulfill({ json: { ...reply, job: { id } } });
+    }
+    return route.fallback();
+  };
+  // GET /status, which the backend answers before the account exists too.
+  const status = (route) => (state.account.exists ? route.fallback() : route.fulfill({ json: { ...state.status } }));
+  return { m, install: async () => {
+    await page.route(/\/api\/(proxy|ferry)(\/|$|\?)/, handler);
+    await page.route(/\/api\/status(\?|$)/, status);
+  } };
+}
+
+// routeCalls are the route changes the page asked for, in order.
+export const routeCalls = (m) => m.calls.filter((call) => ["/proxy/select", "/proxy/route"].includes(call.path))
+  .map((call) => (call.body.node_ids || [call.body.node_id]).join(">"));
