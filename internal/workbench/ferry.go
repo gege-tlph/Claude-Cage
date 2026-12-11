@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -836,11 +837,62 @@ func (s *Server) ferryHopClient() (*http.Client, error) {
 	if cfg.ProxyURL, err = ferryHopEndpoint(p, cfg.ProxyURL, active); err != nil {
 		return nil, err
 	}
-	e, err := cage.NewEgress(cfg)
+	key := cfg.ProxyURL + "|" + strconv.FormatBool(cfg.TLSClientHelloSplit)
+	transport, err := s.ferryHop.transportFor(key, func() (ferryDial, error) {
+		e, err := cage.NewEgress(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return e.DialContext, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: e.DialContext}, Timeout: 30 * time.Second, CheckRedirect: managedproxy.SubscriptionRedirect}, nil
+	// A client of its own each time (callers set its timeout and redirects);
+	// the transport, and so its connections, are shared.
+	return &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: managedproxy.SubscriptionRedirect}, nil
+}
+
+type ferryDial = func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// ferryHopIdle is how long a connection to Ferry may wait for the next
+// request: the long poll comes again at once and the heartbeat every few
+// minutes, so one connection serves both while it lives.
+const ferryHopIdle = 90 * time.Second
+
+// ferryHopCache is the one transport Ferry requests use for the relay hop
+// in use. A transport per request left every connection open, held by its
+// goroutines with no idle timeout, through the relay and on Ferry: one more
+// each long poll, all day (audit 12-12 H2). A new hop closes the old
+// transport's idle connections; any still busy close after ferryHopIdle.
+type ferryHopCache struct {
+	mu        sync.Mutex
+	key       string
+	transport *http.Transport
+}
+
+func (c *ferryHopCache) transportFor(key string, dial func() (ferryDial, error)) (*http.Transport, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.transport != nil && c.key == key {
+		return c.transport, nil
+	}
+	d, err := dial()
+	if err != nil {
+		return nil, err
+	}
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	c.key = key
+	c.transport = &http.Transport{
+		Proxy:               nil,
+		DialContext:         d,
+		TLSHandshakeTimeout: 20 * time.Second,
+		IdleConnTimeout:     ferryHopIdle,
+		MaxIdleConnsPerHost: 2,
+	}
+	return c.transport, nil
 }
 
 // ferryHopEndpoint is the core endpoint of the route without its exit

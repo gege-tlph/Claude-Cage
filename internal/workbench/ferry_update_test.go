@@ -2,8 +2,11 @@ package workbench
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,4 +170,72 @@ func TestFerryOwnConnectionsLeaveTheCoreIdle(t *testing.T) {
 			t.Errorf("%s: carries %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+// Ferry requests share one transport per relay hop: the long poll, the
+// heartbeat and the sign-in no longer leave a connection open each, through
+// the relay and on Ferry, all day (audit 12-12 H2). A new hop closes the old
+// one's idle connections.
+func TestFerryRequestsReuseOneConnectionPerHop(t *testing.T) {
+	var mu sync.Mutex
+	opened, closed := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch state {
+		case http.StateNew:
+			opened++
+		case http.StateClosed:
+			closed++
+		}
+	}
+	t.Cleanup(server.Close)
+	counts := func() (int, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		return opened, closed
+	}
+	s, _ := ferryChainProfile(t)
+	a, err := s.ferryHopClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.ferryHopClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b || a.Transport != b.Transport {
+		t.Fatal("the same hop does not share one transport (or callers share one client)")
+	}
+	if tr, ok := a.Transport.(*http.Transport); !ok || tr.IdleConnTimeout <= 0 {
+		t.Fatal("connections to Ferry never time out when idle")
+	}
+
+	direct := func() (ferryDial, error) { return (&net.Dialer{}).DialContext, nil }
+	var cache ferryHopCache
+	for range 20 {
+		tr, err := cache.transportFor("hop-1", direct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, _, err := ferryRequest(context.Background(), &http.Client{Transport: tr}, server.URL, "s", []byte("{}"))
+		if err != nil || status != http.StatusOK {
+			t.Fatal(status, err)
+		}
+	}
+	if o, _ := counts(); o != 1 {
+		t.Fatalf("20 Ferry requests opened %d connections", o)
+	}
+	if _, err := cache.transportFor("hop-2", direct); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, c := counts(); c == 1 {
+			return
+		}
+	}
+	t.Fatal("the old hop's idle connection stayed open")
 }

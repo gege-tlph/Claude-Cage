@@ -53,6 +53,7 @@ type Server struct {
 	ferryBeat                                        ferryBeatState
 	ferryStateMu                                     sync.Mutex
 	ferryEvents                                      ferryEventsState
+	ferryHop                                         ferryHopCache
 	ferryCleanup                                     ferryCleanupState
 	ferryRevokedAt                                   atomic.Int64
 	shellLoginWatch                                  shellLoginWatchState
