@@ -39,7 +39,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
 import {
   canAddProject, canDesktopAction, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
-  canRefreshProjectFiles, canRenameDesktop, canUseBrowser, projectMenuItems,
+  canRefreshProjectFiles, canRenameDesktop, canShowDesktop, canUseBrowser, projectMenuItems,
 } from "./action-availability.mjs";
 
 // The menu opens always; each item asks its rule (action-availability.mjs
@@ -413,6 +413,7 @@ export function WorkspaceSidebar({
             model={accountDesktops}
             disabled={!canDesktopAction(availability)}
             openable={canOpenDesktopPage(availability)}
+            showable={canShowDesktop(availability)}
             renamable={canRenameDesktop(availability)}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}

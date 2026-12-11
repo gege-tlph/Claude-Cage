@@ -251,6 +251,15 @@ export function canOpenDesktopPage(s) {
   return reachable(s) && (!s.running || !environmentJob(s));
 }
 
+// A numbered Desktop's row and its 并排打开 only show its panel (user 12-12):
+// they send nothing, so they wait only for a backend out of reach, as the
+// default row does. Under a stopped environment the panel is covered by the
+// environment's veil; a stopped Desktop's panel shows 未启动 and 打开, which
+// waits by canDesktopAction.
+export function canShowDesktop(s) {
+  return reachable(s);
+}
+
 // Opening, closing, deleting or creating a Desktop, the account browser, its
 // sign-in (授权 Code), 关闭应用: a job of its own (account_desktops.go,
 // claude_desktop.go), or the lock (desktop_registry.go), refused while the
