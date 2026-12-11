@@ -2,6 +2,14 @@
    screen-connection.mjs): the last frame through a blip, and the screen's own
    veils fading in and out. */
 
+/* The cover stays within its screen: the frozen frame and the veils
+   (z-index 5, 6) never rise over the page's header (.chrome, z-index 5) or
+   the menus it opens, such as 浏览器菜单 with 恢复编辑器. */
+.remote-view,
+.account-desktop-screen {
+  isolation: isolate;
+}
+
 /* The frozen frame: the dropped connection's canvas, as it was shown, under
    the veil (z-index 6) and over the empty screen. It stays in the page, at
    rest invisible, so the keyboard can wait on it through a whole outage. */

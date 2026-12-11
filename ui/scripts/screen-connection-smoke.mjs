@@ -238,6 +238,16 @@ try {
   assert.equal(await reconnect.innerText(), "重新连接画面");
   assert.equal(await reconnect.locator("svg.spin").count(), 0, "automatic retries do not spin the button");
   await shot("resting-veil");
+  // The header's menus open over the veil (浏览器菜单, with 恢复编辑器).
+  const menuButton = page.getByRole("button", { name: "浏览器菜单", exact: true });
+  await menuButton.click();
+  const item = page.getByRole("menuitem", { name: "新建无痕标签", exact: true });
+  await item.waitFor();
+  assert.ok(await item.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), "the browser menu is over the veil");
+  await menuButton.click();
   display.mode("serve");
   await jump(5_000);
   await live();
