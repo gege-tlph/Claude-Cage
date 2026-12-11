@@ -1746,7 +1746,8 @@ function App() {
           const target = fallbackDesktopInstance(catalog);
           if (target) {
             setSettingsOpen(false);
-            void currentDesktops.act(target, "start");
+            // Shown, not started (user 12-12): a stopped one shows 未启动.
+            void currentDesktops.act(target, "show");
           } else if (!catalog?.default_removed) {
             currentDesktops?.clear();
             setDesktopOpen(true);
@@ -2574,7 +2575,7 @@ function App() {
                 return;
               }
               // Installing, updating or opening: the default page with its
-              // wait. A numbered Desktop would start a job the backend refuses now.
+              // wait.
               if (desktopPageBusy) {
                 accountDesktops.clear();
                 setManagementPage(""); setHome(false); setDesktopOpen(true);
@@ -2583,7 +2584,8 @@ function App() {
               const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
               const target = fallbackDesktopInstance(catalog);
               if (target) {
-                void accountDesktops.act(target, "start");
+                // Shown, not started (user 12-12): a stopped one shows 未启动.
+                void accountDesktops.act(target, "show");
                 return;
               }
               if (catalog?.default_removed) return;
