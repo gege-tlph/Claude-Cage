@@ -21,6 +21,9 @@ await page.route("**/api/claude-desktop**", async route => {
   const action = path.split("/").at(-1);
   actions.push(action);
   const job = { id: `desktop-${actions.length}`, kind: `claude-desktop-${action}`, running: false, message: "已完成" };
+  // A closed Desktop's 更新 is the Desktop page's install (audit C3): it
+  // leaves the app closed, as the backend's update reopens only one that ran.
+  if (action === "install" && !failUpdate) desktop.version = "4.4213.0";
   if (action === "update") {
     desktop.running = false;
     if (failUpdate) job.error = "测试：下载失败，登录资料和已安装版本保留";
@@ -63,11 +66,11 @@ try {
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
   await versions.getByText("v4.4213.0", { exact: true }).waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0, "a closed Desktop updates without a dialog");
-  assert.deepEqual(actions, ["update", "update"]);
+  assert.deepEqual(actions, ["update", "install"], "a closed Desktop updates by the Desktop page's install");
   assert.equal(desktop.installed, true);
-  assert.equal(desktop.running, true);
+  assert.equal(desktop.running, false, "a closed Desktop stays closed");
   assert.deepEqual(errors, []);
-  console.log("PASS: settings version entry, Linux update confirmation/cancel, failure preservation, retry/reopen");
+  console.log("PASS: settings version entry, Linux update confirmation/cancel, failure preservation, a closed Desktop updated by install");
 } finally {
   await browser.close();
 }

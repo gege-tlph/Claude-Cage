@@ -551,7 +551,7 @@ export function SettingsPanel({
               writes) these wait as well; they sit outside the page's fieldset. */}
           {section === "appearance" && <fieldset className="settings-reach" disabled={offline}><AppearanceSettings /></fieldset>}
           {section === "notifications" && <NotificationSettings />}
-          {section === "about" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} /></fieldset>}
+          {section === "about" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} availability={availability} /></fieldset>}
           {section === "archived-sessions" && <>
             <div className="section-title">
               <h3>{tr("已归档会话")}</h3>
