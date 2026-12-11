@@ -55,9 +55,10 @@ func (s *Server) ferryDevice() string {
 		if err != nil {
 			diagnostics.Log("warn", "ferry", "Ferry device ID not saved: "+err.Error())
 		}
-		if state.DeviceSeed == "" {
-			// Without a seed every such computer would get the same ID
-			// (review 12-12 #6): none, and nothing signs in with it.
+		if err != nil || state.DeviceSeed == "" {
+			// A seed not kept would give another ID each time, and none at
+			// all the same ID on every such computer (review 12-12 #6, #2):
+			// none, and nothing signs in with it.
 			return ""
 		}
 		raw = "seed:" + state.DeviceSeed

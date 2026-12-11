@@ -402,8 +402,10 @@ func TestFerryDamagedStateIsKeptAsideAndStartedAfresh(t *testing.T) {
 	}
 }
 
-// A sign-in whose session cannot be stored here does not say it worked: the
-// place it newly took goes back, with {} (review 12-12 #6).
+// A sign-in whose session cannot be stored here does not say it worked. A
+// place Ferry says it newly gave goes back with {}; with ferry.json not
+// readable and an older Ferry (no seat_reused) the place may be this
+// computer's own, so nothing is signed out (review 12-12 #6, #1).
 func TestFerrySignInThatCannotBeStoredFails(t *testing.T) {
 	f := newSessionFerry(t)
 	s := &Server{profile: t.TempDir()}
@@ -414,8 +416,52 @@ func TestFerrySignInThatCannotBeStoredFails(t *testing.T) {
 	if _, err := s.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil || !strings.Contains(err.Error(), "未能保存") {
 		t.Fatal("a sign-in that could not be stored reported success:", err)
 	}
+	if f.logouts != 0 {
+		t.Fatalf("an older Ferry was told to free a place this computer may hold: %v", f.logoutBodies)
+	}
+	fresh := false
+	f.seatReused = &fresh
+	if _, err := s.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("a sign-in that could not be stored reported success")
+	}
 	if f.logouts != 1 || f.logoutBodies[0] != "application/json {}" {
 		t.Fatalf("the new place was not given back: %d %v", f.logouts, f.logoutBodies)
+	}
+}
+
+// Without a machine ID, a seed that could not be kept gives no ID rather
+// than a new one each time (review 12-12 #2).
+func TestFerryDeviceWithoutAKeptSeedIsNone(t *testing.T) {
+	old := ferryDeviceRaw
+	t.Cleanup(func() { ferryDeviceRaw = old })
+	ferryDeviceRaw = func() string { return "" }
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The read finds nothing; the write cannot make the folder.
+	s := &Server{profile: filepath.Join(dir, "file", "profile")}
+	if a, b := s.ferryDevice(), s.ferryDevice(); a != "" || b != "" {
+		t.Fatalf("device IDs from a seed never kept: %q %q", a, b)
+	}
+}
+
+// What a sign-in may keep (300 exits with long names) reads back as it was
+// saved, not as a damaged file (review 12-12 #3).
+func TestFerryStateHoldsTheLargestAcceptedAnswer(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	exits := make([]ferryExit, ferryMaxExits)
+	for i := range exits {
+		exits[i] = ferryExit{Name: strings.Repeat("<&>", 80), Region: "HK"}
+	}
+	if err := (ferryLoginReply{SubURL: "https://ferry.example/sub/x?f=cage", Exits: exits}).check(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Session, st.Exits = "s1", exits; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readFerryState(s.profile); err != nil || got.Session != "s1" || len(got.Exits) != ferryMaxExits {
+		t.Fatalf("read back: %v, session %q", err, got.Session)
 	}
 }
 
@@ -480,5 +526,31 @@ func TestFerryHeldSeatReadsTheSameServerSpelledOtherwise(t *testing.T) {
 	}
 	if ferryHeldSeat(state, "https://ferry.example:9443", "张三") || ferryHeldSeat(state, "https://other.example:8443", "张三") {
 		t.Error("another server read as this one")
+	}
+}
+
+// The relay subscription the page will chain with is checked too, when the
+// sign-in itself goes through another relay (review 12-12, hardening).
+func TestFerrySignInChecksTheRelayThePageWillUse(t *testing.T) {
+	f := newSessionFerry(t)
+	s, _ := ferryChainProfile(t)
+	t.Cleanup(s.ferryEventsStop)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := url.Parse(ferryTestSub)
+	if err := p.Import("前置订阅", "https://"+sub.Host+"/pasted", []byte(`proxies: [{name: "HK 09", type: socks5, server: 192.0.2.30, port: 1}]`), "pasted", 24, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/ferry/login", strings.NewReader(`{"server":"`+f.URL+`","username":"张三","password":"correct horse","relay_source":"pasted"}`))
+	req.Header.Set("Content-Type", "application/json")
+	s.ferryLogin(rec, req)
+	if rec.Code != http.StatusConflict || rec.Header().Get("X-Cage-Recovery") != ferryRelayIsFerryRecovery {
+		t.Fatalf("%d %q %s", rec.Code, rec.Header().Get("X-Cage-Recovery"), rec.Body.String())
 	}
 }

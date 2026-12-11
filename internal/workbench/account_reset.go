@@ -515,8 +515,15 @@ func (s *Server) removeAccountData() error {
 			}
 		}
 	}
+	// Copies of a damaged ferry.json may hold a session, the user and the
+	// device seed too (review 12-12 #4).
+	paths := make([]string, 0, len(accountDataFiles))
 	for _, name := range accountDataFiles {
-		if err := os.Remove(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
+		paths = append(paths, filepath.Join(s.profile, name))
+	}
+	kept, _ := filepath.Glob(filepath.Join(s.profile, "ferry.json.bad-*"))
+	for _, path := range append(paths, kept...) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)
 		}
 	}

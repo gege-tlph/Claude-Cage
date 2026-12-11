@@ -40,6 +40,7 @@ import (
 const (
 	ferryMaxReply = 1 << 20
 	ferryMaxExits = 300
+	ferryMaxState = 4 << 20
 )
 
 var ferryRegionCode = regexp.MustCompile(`^[A-Z]{2}$`)
@@ -503,7 +504,9 @@ func readFerryState(profile string) (ferryState, error) {
 	if err != nil {
 		return state, err
 	}
-	if len(raw) >= 64<<10 {
+	// Room for what a sign-in may keep: up to 300 exits with long names,
+	// escaped (review 12-12 #3: 64 KiB called a valid file damaged).
+	if len(raw) > ferryMaxState {
 		return state, fmt.Errorf("%w: too large", errFerryStateDamaged)
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
@@ -740,6 +743,9 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 		Server   string `json:"server"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// RelaySource: the relay subscription the page will chain with,
+		// checked as well as the one the sign-in went through.
+		RelaySource string `json:"relay_source"`
 	}
 	if !readJSON(w, r, &in, 64<<10) {
 		return
@@ -786,7 +792,7 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		relayID = ferryRelaySourceID(p, loadFerryState(s.profile).RelaySource, s.ferryActiveMember)
 	}
-	if err == nil && ferryRelayIsFerry(p, reply.SubURL, relayID) {
+	if err == nil && (ferryRelayIsFerry(p, reply.SubURL, relayID) || ferryRelayIsFerry(p, reply.SubURL, in.RelaySource)) {
 		w.Header().Set("X-Cage-Recovery", ferryRelayIsFerryRecovery)
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
@@ -950,7 +956,11 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	state := loadFerryState(s.profile)
+	// Whether this computer held its place on the account: unknown when
+	// ferry.json cannot be read now, and then taken as held, so an older
+	// Ferry (no seat_reused) is never told to free it (review 12-12 #1).
+	state, readErr := readFerryState(s.profile)
+	held := readErr != nil || ferryHeldSeat(state, server, username)
 	device := s.ferryDevice()
 	if device == "" {
 		// No ID of its own to sign in with: never one shared with others.
@@ -961,11 +971,10 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		// Name the 前置 the sign-in went through.
 		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())
 	}
+	if reply.SeatReused != nil {
+		held = *reply.SeatReused
+	}
 	if err != nil && reply.Session != "" {
-		held := ferryHeldSeat(state, server, username)
-		if reply.SeatReused != nil {
-			held = *reply.SeatReused
-		}
 		if held {
 			// Ferry gave this computer's own place a new session: the old one
 			// is gone. Signing it out would end the place its exits run on
@@ -996,10 +1005,6 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		// The session cannot be kept: the sign-in did not happen here. A
 		// place it newly took goes back; this computer's own stays.
 		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
-		held := ferryHeldSeat(state, server, username)
-		if reply.SeatReused != nil {
-			held = *reply.SeatReused
-		}
 		if !held && reply.Session != "" {
 			ferryGiveBack(ctx, client, server, reply.Session)
 		}
