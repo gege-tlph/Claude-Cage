@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -366,5 +367,21 @@ func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
 	}
 	if got := ferryFallbackNode(p, p.Sources[1], "", none); got != "" {
 		t.Fatalf("without the ID: %q", got)
+	}
+}
+
+// A ferry.json that cannot be read is not written over by the next change:
+// its session, source and device seed would be lost (audit 12-12 L8).
+func TestFerryStateIsNotWrittenOverWhenUnreadable(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	path := filepath.Join(s.profile, "ferry.json")
+	if err := os.WriteFile(path, []byte(`{"session":"session-1","source":"fer`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool { state.LastUser = "张三"; return true }); err == nil {
+		t.Fatal("an unreadable ferry.json was written over")
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "session-1") {
+		t.Fatal("the damaged file was replaced")
 	}
 }

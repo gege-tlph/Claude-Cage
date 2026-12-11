@@ -202,6 +202,29 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 	s.ferryStatus(w, r)
 }
 
+// ferrySignOutQuietly ends this computer's Ferry session before its records
+// go (删除全部数据): best effort, within 10 seconds, nothing reported.
+func (s *Server) ferrySignOutQuietly(ctx context.Context) {
+	s.ferryEventsStop()
+	state := loadFerryState(s.profile)
+	if state.Session == "" || state.Server == "" {
+		return
+	}
+	endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout")
+	if err != nil {
+		return
+	}
+	client, err := ferryClientFor(s)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, _, err := ferryRequest(ctx, client, endpoint, state.Session, []byte("{}")); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 未能退出："+err.Error())
+	}
+}
+
 // ferryFailureTools: a failure of the route itself (usererror.Failure.Route:
 // the exit probe, the terminal channel) while the route ends at a Ferry exit
 // is first offered 「恢复 Ferry 代理链」, which tries the relay and exit

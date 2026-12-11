@@ -754,6 +754,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		defer func() {
 			if result == nil {
 				s.ferryFollowAccounts(sourceID, before)
+				s.ferryServedAgain()
 			}
 		}()
 	}
@@ -876,10 +877,9 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			// subscription over this computer's network unless the user chose
 			// the selected node (and one is applied). host_download forces
 			// this computer's network, as the 「通过主机网络更新」 tool does.
-			client, viaRelay := s.ferrySourceClient(action, p, index, in)
+			client, viaRelay, e := s.ferrySourceClient(action, p, index, in)
 			viaHost := false
-			var e error
-			if !viaRelay {
+			if !viaRelay && e == nil {
 				viaHost = !in.ViaNode && (in.HostDownload || !s.subscriptionsViaNode(cfg))
 				client, e = s.subscriptionClient(viaHost)
 				if e != nil && !viaHost {

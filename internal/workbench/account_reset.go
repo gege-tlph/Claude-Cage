@@ -488,6 +488,10 @@ func (s *Server) removeAccountData() error {
 	if wipe == nil || wipe.Scope != accountWipeAll || wipe.DataDone {
 		return nil
 	}
+	// Signed in to Ferry: signed out first, through the relay while the core
+	// still runs, so a limited account's place is free again (audit 12-12
+	// I4). Best effort: the data goes either way.
+	s.ferrySignOutQuietly(s.operationContext())
 	if err := s.stopEnvironment(); err != nil {
 		return err
 	}

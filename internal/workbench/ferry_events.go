@@ -74,7 +74,10 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 		case status == http.StatusUnauthorized:
 			// session_ended: signed in no more, but the exits stay: a limited
 			// account keeps this computer's place and exits too (Ferry).
-			state.Session, state.SessionEnded, state.Events = "", true, ""
+			// What Ferry said of the account was for the session: a
+			// re-enabled account would otherwise stay 「已到期或停用」 until a
+			// sign-in (audit 12-12 L3).
+			state.Session, state.SessionEnded, state.Events, state.AccountOff = "", true, "", ""
 		case state.AccountOff == answer.Error:
 			return false
 		default:

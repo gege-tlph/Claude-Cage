@@ -400,7 +400,13 @@ func saveFerryState(profile string, state ferryState) error {
 func (s *Server) ferryUpdateState(change func(*ferryState) bool) (ferryState, error) {
 	s.ferryStateMu.Lock()
 	defer s.ferryStateMu.Unlock()
-	state := loadFerryState(s.profile)
+	// A ferry.json there but unreadable (cut off, damaged) is not written
+	// over: the session, the source, a pending cleanup and the device seed
+	// would go (audit 12-12 L8).
+	state, err := readFerryState(s.profile)
+	if err != nil {
+		return state, err
+	}
 	if !change(&state) {
 		return state, nil
 	}
@@ -656,7 +662,14 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	pauseVersion := s.safety.pauseVersion
 	s.mu.Unlock()
+	// Signed in already: a job that started meanwhile (a monitor round's
+	// update) is waited for a little, so the session does not stay without
+	// its exits (audit 12-12 L2).
 	job, err := s.submitJobWithInitiator(requestInitiator(r), "proxy", func() error { return ferryImport(s, input, &pauseVersion) })
+	for wait := time.Now().Add(ferryImportWait); errors.Is(err, errJobBusy) && time.Now().Before(wait) && r.Context().Err() == nil; {
+		time.Sleep(250 * time.Millisecond)
+		job, err = s.submitJobWithInitiator(requestInitiator(r), "proxy", func() error { return ferryImport(s, input, &pauseVersion) })
+	}
 	switch {
 	case errors.Is(err, errJobsClosed):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -759,6 +772,10 @@ func ferryRelaySourceID(p managedproxy.Store, active func(group string) string) 
 	}
 	return ""
 }
+
+// ferryImportWait is how long a sign-in waits for a job that started after
+// it was checked. Tests replace it.
+var ferryImportWait = 15 * time.Second
 
 // The source the exits are imported as, and how often it is refreshed
 // (Ferry answers with Profile-Update-Interval: 12).
@@ -1018,9 +1035,11 @@ func (s *Server) ferryHopClient() (*http.Client, error) {
 type ferryDial = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // ferryHopIdle is how long a connection to Ferry may wait for the next
-// request: the long poll comes again at once and the heartbeat every few
-// minutes, so one connection serves both while it lives.
-const ferryHopIdle = 90 * time.Second
+// request: the long poll comes again at once, so its connection lives on.
+// Well below Ferry's own idle close (120 s): a POST (the heartbeat, a
+// sign-in) sent on a connection Ferry is closing just then fails, and Go
+// does not send a POST again.
+const ferryHopIdle = 60 * time.Second
 
 // ferryHopCache is the one transport Ferry requests use for the relay hop
 // in use. A transport per request left every connection open, held by its
@@ -1124,19 +1143,38 @@ func ferryOwnEndpoints(profile string) map[string]bool {
 // ferrySourceClient is the client for the Ferry source: its import and
 // updates at a sign-in (viaFerry) and its later updates. host_download
 // (the 「通过主机网络更新」 tool) still uses this computer's network.
-func (s *Server) ferrySourceClient(action string, p managedproxy.Store, index int, in proxyInput) (*http.Client, bool) {
+// Without a relay hop to go through (no route applied, its 前置 blocked)
+// the download fails with why, rather than going out over this computer's
+// network, which Ferry is not reached over from China and which would show
+// Ferry's address to it (audit 12-12 L4).
+func (s *Server) ferrySourceClient(action string, p managedproxy.Store, index int, in proxyInput) (*http.Client, bool, error) {
 	if in.HostDownload {
-		return nil, false
+		return nil, false, nil
 	}
 	known := action == "refresh" && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index
 	if !in.viaFerry && !known {
-		return nil, false
+		return nil, false, nil
 	}
 	client, err := s.ferryHopClient()
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
-	return client, true
+	return client, true, nil
+}
+
+// ferryServedAgain: the Ferry source downloaded, so Ferry serves this
+// computer's link again; a 「需要重新登录 Ferry」 from an earlier cage_only
+// answer no longer holds (audit 12-12 L3).
+func (s *Server) ferryServedAgain() {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if !state.SubscriptionOff {
+			return false
+		}
+		state.SubscriptionOff = false
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
 }
 
 // The Ferry exit in use is probed through its whole route every few minutes.

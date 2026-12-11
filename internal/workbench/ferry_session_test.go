@@ -172,7 +172,7 @@ func TestFerryReportsAndItsAnswers(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"session_ended"}`))
 	}
 	s.ferryReportIfDue()
-	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded {
+	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.AccountOff != "" {
 		t.Fatalf("ended: %+v", got)
 	}
 	if status := ferryStatusOf(t, s); status["signed_in"] != false || status["session_ended"] != true {
