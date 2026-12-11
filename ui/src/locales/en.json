@@ -7411,5 +7411,17 @@
   "Ferry 登录未能保存：ferry.json 无法写入": "The Ferry sign-in couldn't be saved: ferry.json can't be written",
   "未启动": "Not started",
   "Ferry 出口已停用": "Ferry exit stopped",
-  "使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。": "Couldn't use the account: its Ferry exit has stopped. Sign in to Ferry, or choose another exit for the account."
+  "使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。": "Couldn't use the account: its Ferry exit has stopped. Sign in to Ferry, or choose another exit for the account.",
+  "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved.",
+  "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。应用配置并调整虚拟硬盘，如果失败将自动恢复原硬盘大小。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved. The configuration will be applied and the virtual disk resized; if this fails, the original disk size will be restored automatically.",
+  "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。选择保留则继续运行，稍后可在云端工作台手动停止。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved. If you keep it, it keeps running, and you can stop it later from the cloud workbench.",
+  "此操作将结束终端里正在运行的命令。": "This will end the commands running in the terminal.",
+  "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。": "Unsaved work in Claude Desktop will be lost. Make sure your work is saved.",
+  "Claude Desktop 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。": "Claude Desktop will close and update, then reopen when done. Make sure your work in the app is saved.",
+  "即将重启浏览器和编辑器，编辑器里的终端将结束运行，请确认你的工作已保存。工作台终端继续运行。": "The browser and the editor are about to restart, and terminals in the editor will end. Make sure your work is saved. Workbench terminals keep running.",
+  "此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。": "The linked terminal will close. Archived sessions can be restored in Settings › Archived sessions.",
+  "下次可从停下的地方继续安装，确认停止当前安装吗？": "Next time the installation can continue from where it stopped. Stop the current installation?",
+  "设置项修改将被丢弃，并还原为修改前的设置项。": "Your changes to the settings will be discarded and the settings restored to what they were before.",
+  "旧 Ubuntu 环境将移到数据目录的 state/guests-removed 文件夹，Debian 环境将重新创建，旧环境里的文件和登录状态无法继承。": "The old Ubuntu environment will be moved to the state/guests-removed folder in the data directory and a Debian environment will be created. Files and sign-ins from the old environment cannot be carried over.",
+  "私网连接将断开，需要在新服务器上重新登录。本机仍留在原服务器的设备列表里，要移除请先在原服务器退出登录。": "The private network connection will drop, and you need to sign in on the new server. This computer stays in the old server's device list; to remove it, sign out on the old server first."
 }

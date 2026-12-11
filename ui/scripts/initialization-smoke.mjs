@@ -58,7 +58,7 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
     if (evidence) await page.screenshot({ path: `${evidence}/environment-restart.png`, fullPage: true });
 
     await restart().click();
-    await page.getByRole("dialog").getByText("当前终端会话会结束。检查通过前外网保持关闭。", { exact: true }).waitFor();
+    await page.getByRole("dialog").getByText("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。", { exact: true }).waitFor();
     await confirm("取消");
     assert.equal(stops + starts, 0, "cancel must not stop the environment");
 

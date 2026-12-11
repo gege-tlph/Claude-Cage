@@ -142,7 +142,7 @@ export function workbenchAudioEnabled({
 
 export const CLAUDE_DESKTOP_UPDATE_CONFIRM = {
   title: "更新 Claude Desktop？",
-  body: "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。",
+  body: "Claude Desktop 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。",
   confirm: "更新应用",
 };
 

@@ -1624,7 +1624,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   status.vm_running &&
                   !(await onConfirm({
                     title: "更换代理端口并重启环境？",
-                    body: "端口变化需要重启环境，当前终端会结束。",
+                    body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
                     confirm: "更换并重启",
                   }))
                 )

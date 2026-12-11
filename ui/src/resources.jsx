@@ -106,11 +106,11 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const apply = async () => {
     if (!(await onConfirm(shrinkingDisk ? {
       title: tr("应用配置并缩小虚拟硬盘？"),
-      body: tr("正在运行的命令会结束，环境会重启以安全检查并缩小文件系统、释放多余主机磁盘空间。项目文件、账户和登录数据都会保留，失败会自动恢复原磁盘。"),
+      body: tr("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。应用配置并调整虚拟硬盘，如果失败将自动恢复原硬盘大小。"),
       confirm: tr("确认并调整硬盘"),
     } : {
       title: "重启并应用已保存的资源配置？",
-      body: "正在运行的命令会结束，浏览器和编辑器会重启。请先保存内容；项目文件和登录数据保留。手动暂停的网络仍保持暂停。",
+      body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
       confirm: "重启并应用",
     }))) return;
     setStarting(true);
