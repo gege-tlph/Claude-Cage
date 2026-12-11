@@ -80,6 +80,14 @@ test("only a job that starts the environment is shown as starting it", () => {
   assert.deepEqual(state({ vm_running: false, job: { running: false, kind: "start", error: "失败" } }), { environment: "stopped", status: "已停止" });
 });
 
+test("a Claude Desktop install or update leaves the environment as it is", () => {
+  for (const kind of ["claude-desktop-install", "claude-desktop-update"]) {
+    assert.deepEqual(state({ vm_running: true, ready: true, job: running(kind) }, { networkMode: "open" }), { environment: "running", status: "运行中" }, kind);
+    assert.deepEqual(state({ vm_running: true, job: running(kind) }), { environment: "running", status: "浏览器待恢复" }, kind);
+  }
+  assert.deepEqual(state({ vm_running: true, ready: true, job: running("claude-desktop-start") }, { networkMode: "open" }), { environment: "busy", status: "应用中" });
+});
+
 test("a running environment is named as the sidebar names it", () => {
   const up = { vm_running: true, ready: true };
   assert.deepEqual(state(up, { networkMode: "open" }), { environment: "running", status: "运行中" });

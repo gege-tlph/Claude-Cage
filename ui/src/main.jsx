@@ -101,6 +101,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
+import { desktopInstallJob } from "./desktop-install-job.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
@@ -319,6 +320,14 @@ function App() {
   const current = tabs.find((t) => t.id === active),
     terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running);
+  // busy: a job holds the backend's one slot, so what starts a job, and what
+  // the backend refuses meanwhile (terminals, projects, the editor), waits.
+  // environmentBusy: the same, except for a Claude Desktop install or update,
+  // whose progress the Desktop page alone shows (desktop-install-job.mjs,
+  // user 12-12). What the workbench shows as busy, and what needs no job,
+  // follow it.
+  const desktopInstalling = busy && desktopInstallJob(status.job);
+  const environmentBusy = busy && !desktopInstalling;
   // The browser and Claude Desktop pages keep their place while the
   // environment stops, starts or checks the network: a veil names that state
   // instead of a jump to the home page (environment-veil.mjs, 10a). The
@@ -331,7 +340,7 @@ function App() {
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
-  const setupProgress = status?.job?.setup_progress && (busy || status.job.error);
+  const setupProgress = status?.job?.setup_progress && !desktopInstallJob(status.job) && (busy || status.job.error);
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -629,11 +638,11 @@ function App() {
   const environmentInstalled = useEnvironmentInstalled(status, localEnvironment);
   const firstUse = Boolean(setupProxy || (localEnvironment && !environmentInstalled));
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
-  const homeTransit = Boolean(status && (busy || (status.vm_running && (!status.ready || network.mode !== "open"))));
-  const homeTransitTitle = !homeTransit ? "" : busy
+  const homeTransit = Boolean(status && (environmentBusy || (status.vm_running && (!status.ready || network.mode !== "open"))));
+  const homeTransitTitle = !homeTransit ? "" : environmentBusy
     ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
-  const homeTransitDetail = homeTransit ? welcomeStatus(status, busy, network, tr) : { message: "" };
+  const homeTransitDetail = homeTransit ? welcomeStatus(status, environmentBusy, network, tr) : { message: "" };
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in (user 12-08).
@@ -1891,8 +1900,11 @@ function App() {
       if (handle) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        // A new terminal, or closing one, waits for any job; the browser's
+        // own keys only for one other than a Claude Desktop install.
+        const terminalKey = intent.type === "new-terminal" || (intent.type === "close-tab" && terminal);
         if (
-          !busy &&
+          !(terminalKey ? busy : environmentBusy) &&
           (status?.ready ||
             (running && intent.type === "new-terminal") ||
             (intent.type === "close-tab" && terminal))
@@ -2200,7 +2212,7 @@ function App() {
   // the job's step under the state, the start and recover buttons.
   const environmentVeilFor = page => {
     const state = page === "browser" ? browserVeil : desktopVeil;
-    const step = busy && status.job.message ? localizeBackendMessage(status.job.message, tr) : "";
+    const step = environmentBusy && status.job.message ? localizeBackendMessage(status.job.message, tr) : "";
     return <EnvironmentVeil key={page} state={state} busy={busy || Boolean(connectionError)}
       className={page === "desktop" ? "desktop-veil" : ""}
       detail={state === "stopped" ? "" : veilDetail(tr(VEIL_TITLES[state]), step)}
@@ -2229,7 +2241,7 @@ function App() {
       account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <SessionAccount header id={tab.cli_session_id}
         label={detail || tr("Claude 账号")} hint={tr(hint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
         onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />}
-      busy={busy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
+      busy={busy} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
       onSplit={(side, anchor) => newSplit(tab, side, anchor)}
       sidebarButton={(!firstSplitPane || tab.id === firstSplitPane) && sidebarButton(paneSide(tab.id))}
       exitButton={expandButton(tab)}
@@ -2247,7 +2259,7 @@ function App() {
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
   const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
     vertical={browserTabLayout === "vertical"}
-    ready={status.ready} busy={busy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
+    ready={status.ready} busy={environmentBusy} jobBusy={busy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
     triggerRef={tab.id === active ? terminalTrigger : undefined}
     location={split ? `heading-${tab.id}` : "heading"} menu={terminalMenuAt(split ? `heading-${tab.id}` : "heading")}
@@ -2486,6 +2498,7 @@ function App() {
             active={managementPage ? "" : active}
             home={!managementPage && showHome}
             busy={busy || storageRecovery}
+            environmentBusy={Boolean(environmentBusy || storageRecovery)}
             ready={status.ready}
             running={running}
             runtimeLabel={runtimeLabel}
@@ -2529,6 +2542,13 @@ function App() {
                 setManagementPage(""); setHome(false); setDesktopOpen(true);
                 return;
               }
+              // Installing or updating: the default page with its bar. A
+              // numbered Desktop would start a job the backend refuses now.
+              if (desktopInstalling) {
+                accountDesktops.clear();
+                setManagementPage(""); setHome(false); setDesktopOpen(true);
+                return;
+              }
               const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
               const target = fallbackDesktopInstance(catalog);
               if (target) {
@@ -2567,10 +2587,10 @@ function App() {
           </>
         )}
         <div className="workbench-main">
-          {!managementPage && showHome && (sidebarCollapsed || busy) && (
+          {!managementPage && showHome && (sidebarCollapsed || environmentBusy) && (
             <div className="home-floating-chrome">
               {sidebarButton()}
-              {busy && <div className="progress-line" />}
+              {environmentBusy && <div className="progress-line" />}
             </div>
           )}
           {shouldShowBrowserError({ browserError, browserVisible, managementPage, running, connectionError }) && <div className="connection-banner" role="status">
@@ -2674,7 +2694,7 @@ function App() {
                 {(browserVisible || retainBrowser) && (
                   <section hidden={!browserVisible} className={`pane-lane browser-lane ${browserTabLayout === "vertical" ? "vertical-browser" : ""} ${dualBrowser ? "" : "split-" + paneSide(webPanes[0]?.id)}`}>
                     {browserTabLayout === "vertical" && <BrowserTabRail tabs={browserTabs} metadata={metadata}
-                      active={liveBrowser?.id} ready={status.ready} busy={busy} splitDrag={splitDrag}
+                      active={liveBrowser?.id} ready={status.ready} busy={environmentBusy} splitDrag={splitDrag}
                       sidebarButton={sidebarButton(paneSide(webPanes[0]?.id))}
                       onSelect={select} onClose={closeTab} onCloseMany={closeTabs} onRename={renameTab} onPin={pinTab} onReorder={reorder}
                       onNew={newPage} />}
@@ -2738,7 +2758,7 @@ function App() {
               </>
             )}
             {showHome && (
-              <div className="welcome" data-environment={!status ? "" : busy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting"}>
+              <div className="welcome" data-environment={!status ? "" : environmentBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting"}>
                 <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
                   {!greeting && <CageLogo className="welcome-logo" label="Cage lite" />}
                   {storageRecovery ? <>
@@ -2761,7 +2781,7 @@ function App() {
                     {homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
                   </> : null} /> : <>
                   <h1>
-                    {busy
+                    {environmentBusy
                       ? status.job.kind === "stop"
                         ? tr("正在停止环境")
                         : status.job.kind === "storage"
@@ -2781,9 +2801,9 @@ function App() {
                       state, or else the steps while the environment is
                       stopped, so starting does not move the card. */}
                   <div className="welcome-status">
-                  {busy || (running && (!status.ready || network.mode !== "open")) ? (
+                  {environmentBusy || (running && (!status.ready || network.mode !== "open")) ? (
                     <p className="welcome-subtitle">
-                      <SafetyMessage {...welcomeStatus(status, busy, network, tr)} />
+                      <SafetyMessage {...welcomeStatus(status, environmentBusy, network, tr)} />
                     </p>
                   ) : !running && (
                     <ol className="onboarding-steps" aria-label={tr("开始使用 Cage lite")}>
@@ -2819,7 +2839,7 @@ function App() {
                           <strong>{tr("隔离环境")}</strong>
                           <small className="environment-status-line">
                             <i className={`status-dot ${network.mode}`} />
-                            {busy
+                            {environmentBusy
                               ? runtimeLabel
                               : running
                                 ? tr(network.label)
@@ -2844,7 +2864,7 @@ function App() {
                           else newTerminal(workspace, event.currentTarget);
                         }}
                       >
-                        {busy ? (
+                        {environmentBusy ? (
                           <LoaderCircle size={16} className="spin" />
                         ) : !running && setupProxy ? (
                           <Globe2 size={16} />
@@ -2857,7 +2877,7 @@ function App() {
                         ) : (
                           <TerminalSquare size={16} />
                         )}
-                        {busy
+                        {environmentBusy
                           ? tr("正在处理…")
                           : !running
                             ? setupProxy

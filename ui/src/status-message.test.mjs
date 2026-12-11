@@ -19,6 +19,19 @@ test("the status bar shows the stage, then a failure, then the resting text", ()
   assert.equal(statusMessage({ job: { id: "a" }, running: false }).text, "");
 });
 
+test("a Claude Desktop install or update says its step on the Desktop page only", () => {
+  for (const kind of ["claude-desktop-install", "claude-desktop-update"]) {
+    const job = { id: "d", kind, running: true, stage: "安装 Claude Desktop", message: "正在下载并安装 Claude Desktop…" };
+    assert.deepEqual(statusMessage({ job, running: true, ready: true }), { text: "", tone: "", raw: "" }, kind);
+    assert.equal(statusMessage({ job, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复", kind);
+  }
+  // Its failure stays, as any job's does.
+  assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop失败" }, running: true, ready: true }),
+    { text: "安装 Claude Desktop失败", tone: "fail", raw: "x" });
+  // Opening the Desktop is not part of it.
+  assert.equal(statusMessage({ job: { id: "o", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop" } }).text, "打开 Claude Desktop");
+});
+
 test("the red dot marks a failed job until the log is opened after it", () => {
   const failed = { id: "a", error: "x" };
   assert.equal(unreadFailure(failed, ""), true);
