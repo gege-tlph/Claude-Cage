@@ -427,7 +427,9 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     ferry: async (ctx) => {
       // The Ferry sign-in only: an account made before keeps its own password.
       const before = await api("/proxy");
-      const login = () => api("/ferry/login", { server: form.server.trim(), username: form.username.trim(), password: form.password });
+      // The relay subscription the chain will use goes along: Ferry's link
+      // there is refused even when the sign-in goes through another relay.
+      const login = () => api("/ferry/login", { server: form.server.trim(), username: form.username.trim(), password: form.password, relay_source: ctx.relaySource?.id || "" });
       // A route still on a relay subscription being replaced (Ferry refused
       // it as its own link, say) signs in through the new relay instead:
       // Ferry checks the relay the sign-in goes through (review 12-12 #3).

@@ -257,6 +257,12 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
   const pairs = chainCandidates({ exits, candidates: relaySource.nodes, results: measured.results, keep });
   if (!pairs.length) throw new Error(noWorkingNode(measured.results.length, ids.length));
   const failures = [];
+  // The route before goes back; when that fails too (its nodes gone
+  // meanwhile), the best relay alone keeps the network (review 12-12 #5).
+  const settle = async () => {
+    if (before && (await runJob(before.action, before.input).then(() => true, () => false))) return;
+    await runJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
+  };
   let chosen;
   try {
     chosen = await applyWorkingChain({
@@ -269,13 +275,11 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
     });
   } catch (e) {
     // Left part way: the route goes back to what it was, if it worked.
-    if (before && e?.name === "AbortError") await runJob(before.action, before.input).catch(() => {});
+    if (before && e?.name === "AbortError") await settle();
     throw e;
   }
   if (!chosen) {
-    if (before) await runJob(before.action, before.input).catch(() => {});
-    // Keep the network working through the best relay alone.
-    else await runJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
+    await settle();
     throw new Error(chainFailure(pairs, failures));
   }
   // A Ferry chain again: a 手动配置 chosen before is forgotten.
