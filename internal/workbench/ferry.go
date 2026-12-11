@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -302,22 +301,35 @@ var errFerryExitStopped = errors.New("使用账号失败，原因是它的 Ferry
 // ferryExitStopped says the account exit is a Ferry exit that stopped at a
 // sign-out and is gone from the store.
 func (s *Server) ferryExitStopped(p managedproxy.Store, exit string) bool {
-	if exit == "" || loadFerryState(s.profile).StoppedExits[exit] == "" {
+	if exit == "" {
+		return false
+	}
+	if _, stopped := loadFerryState(s.profile).StoppedExits[exit]; !stopped {
 		return false
 	}
 	_, found := p.Find(exit)
 	return !found
 }
 
+// ferryStoppedExit is a Ferry exit an account was on when this computer was
+// signed out, with the Ferry and the user it was theirs on.
+type ferryStoppedExit struct {
+	Name   string `json:"name"`
+	Server string `json:"server,omitempty"`
+	User   string `json:"user,omitempty"`
+}
+
 // ferryNoteStoppedExits records the Ferry exits of source that accounts use,
-// before a cleanup removes it.
-func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) {
+// before a cleanup removes it. An error stops the cleanup, which is tried
+// again later: removing the source unrecorded would leave the accounts
+// without their reason and without the way back (review 12-12).
+func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) error {
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	m.mu.Unlock()
 	if err != nil {
-		return
+		return err
 	}
 	ids := []string{list.PendingProxyNode}
 	for _, a := range list.Accounts {
@@ -332,24 +344,33 @@ func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) {
 		}
 	}
 	if len(used) == 0 {
-		return
+		return nil
 	}
-	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+	_, err = s.ferryUpdateState(func(state *ferryState) bool {
 		if state.StoppedExits == nil {
-			state.StoppedExits = map[string]string{}
+			state.StoppedExits = map[string]ferryStoppedExit{}
 		}
-		maps.Copy(state.StoppedExits, used)
+		for id, name := range used {
+			state.StoppedExits[id] = ferryStoppedExit{Name: name, Server: state.Server, User: state.User}
+		}
 		return true
-	}); err != nil {
-		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
-	}
+	})
+	return err
 }
 
+// ferryNoteStopped records them for the cleanup. Tests replace it.
+var ferryNoteStopped = func(s *Server, src managedproxy.Source) error { return s.ferryNoteStoppedExits(src) }
+
 // ferryResumeStoppedExits puts the accounts on stopped Ferry exits on the
-// Ferry source imported again: the exit of the same name, else the nearest
-// (ferryNearestExit). The route is applied as any account change is.
+// Ferry source imported again, only when it is clearly the same exit (the
+// user's reason for keeping them was the region, 2026-12-12): a sign-in to
+// the same Ferry as the same user, and the exit of the same name, else one
+// of the same region. Otherwise the account stays on 「Ferry 出口已停用」
+// until the user picks; records of another Ferry or user wait for theirs.
+// The route is applied as any account change is.
 func (s *Server) ferryResumeStoppedExits(sourceID string) {
-	stopped := loadFerryState(s.profile).StoppedExits
+	state := loadFerryState(s.profile)
+	stopped := state.StoppedExits
 	if len(stopped) == 0 {
 		return
 	}
@@ -362,25 +383,38 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 		return
 	}
 	nodes, blocked := p.Sources[index].Nodes, p.BlockedNodes()
+	mine := func(e ferryStoppedExit) bool {
+		return ferryServerKey(e.Server) == ferryServerKey(state.Server) && strings.EqualFold(strings.TrimSpace(e.User), strings.TrimSpace(state.User))
+	}
+	resumed := map[string]bool{}
 	replace := func(id string) (string, bool) {
-		name, ok := stopped[id]
-		if !ok {
+		e, ok := stopped[id]
+		if !ok || !mine(e) {
 			return "", false
 		}
 		if _, still := p.Find(id); still {
 			return "", false
 		}
 		for _, n := range nodes {
-			if n.Name == name && blocked[n.ID] == "" {
+			if n.Name == e.Name && blocked[n.ID] == "" {
+				resumed[id] = true
 				return n.ID, true
 			}
 		}
-		next := ferryNearestExit(managedproxy.Node{Name: name}, nodes, blocked, nil)
-		return next, next != ""
+		if region := flagRegion(e.Name); region != "" {
+			for _, n := range nodes {
+				if flagRegion(n.Name) == region && blocked[n.ID] == "" {
+					resumed[id] = true
+					return n.ID, true
+				}
+			}
+		}
+		return "", false
 	}
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
+	inUse := map[string]bool{}
 	if err == nil {
 		moved := 0
 		for i := range list.Accounts {
@@ -388,11 +422,13 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 				list.Accounts[i].ProxyNodeID, list.Accounts[i].ProxyViaID = next, ""
 				moved++
 			}
+			inUse[list.Accounts[i].ProxyNodeID] = true
 		}
 		if next, ok := replace(list.PendingProxyNode); ok {
 			list.PendingProxyNode, list.PendingProxyVia = next, ""
 			moved++
 		}
+		inUse[list.PendingProxyNode] = true
 		if moved > 0 {
 			err = s.saveClaudeAccounts(list)
 		}
@@ -401,9 +437,20 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 	if err != nil {
 		return
 	}
+	// Records an account came back from, or no account is on any more (the
+	// user chose another exit), go; the others stay.
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
-		state.StoppedExits = nil
-		return true
+		changed := false
+		for id := range state.StoppedExits {
+			if resumed[id] || !inUse[id] {
+				delete(state.StoppedExits, id)
+				changed = true
+			}
+		}
+		if len(state.StoppedExits) == 0 {
+			state.StoppedExits = nil
+		}
+		return changed
 	}); err != nil {
 		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
 	}
@@ -482,7 +529,7 @@ type ferryState struct {
 	// computer was signed out (node ID → name). The accounts keep them, not
 	// moved to a relay in another region (user, 2026-12-12): their card says
 	// so, and the next sign-in puts them on Ferry's exits again.
-	StoppedExits map[string]string `json:"stopped_exits,omitempty"`
+	StoppedExits map[string]ferryStoppedExit `json:"stopped_ferry_exits,omitempty"`
 }
 
 func loadFerryState(profile string) ferryState {
