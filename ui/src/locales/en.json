@@ -1266,6 +1266,8 @@
   "正在连接本机工作台…": "Connecting to local workbench…",
   "正在连接浏览器密码功能…": "Connecting browser password features…",
   "正在连接画面": "Connecting display",
+  "正在重新连接": "Reconnecting",
+  "正在重新连接画面": "Reconnecting display",
   "正在连接终端…": "Connecting terminal…",
   "正在连接项目…": "Connecting project…",
   "正在重置…": "Resetting…",
