@@ -1574,7 +1574,16 @@ function App() {
               setActive(tab.id);
             }
           }
-          initialized.current = true;
+          // The first list that the browser itself answered: one read from the
+          // snapshot of before a stop holds the old tab ids.
+          if (browserResult || !fetchBrowser) initialized.current = true;
+        } else {
+          // A start or restart brings the browser's tabs back under new ids:
+          // its first list is read as at launch, and opens no browser page
+          // over the page the start was asked from (live test L06, 12-12).
+          // The environment's scope stays the same across a restart, so the
+          // scope change above does not see it.
+          initialized.current = false;
         }
       } catch (e) {
         if (live) setConnectionError(e.message);
