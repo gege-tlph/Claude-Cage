@@ -27,6 +27,8 @@ type sessionFerry struct {
 	logouts   int
 	// noExits: the account has no exit now (the admin disabled its node).
 	noExits bool
+	// seatReused: the login's seat_reused, absent when nil (an older Ferry).
+	seatReused *bool
 }
 
 func newSessionFerry(t *testing.T) *sessionFerry {
@@ -42,6 +44,9 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 			reply := map[string]any{"user": "张三", "sub_url": ferryTestSub, "exits": ferryTestExits}
 			if f.noExits {
 				reply["exits"] = []any{}
+			}
+			if f.seatReused != nil {
+				reply["seat_reused"] = *f.seatReused
 			}
 			if _, ok := f.login["device"]; ok {
 				reply["session"] = "session-2"
@@ -420,5 +425,29 @@ func TestFerrySignInWithoutExitsKeepsThisComputersPlace(t *testing.T) {
 	}
 	if f.logouts != 1 || loadFerryState(first.profile).Session != "" {
 		t.Fatal("a first sign-in kept a place it cannot use")
+	}
+
+	// A Ferry that says so (seat_reused) is believed over this computer's
+	// own record: its place given back is kept, a new one is returned.
+	reused, fresh := true, false
+	f.seatReused = &reused
+	other := &Server{profile: t.TempDir()}
+	t.Cleanup(other.ferryEventsStop)
+	if _, err := other.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 1 || loadFerryState(other.profile).Session != "session-2" {
+		t.Fatal("a place Ferry gave back was signed out")
+	}
+	f.seatReused = &fresh
+	held := &Server{profile: t.TempDir()}
+	if err := saveFerryState(held.profile, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if f.logouts != 2 {
+		t.Fatal("a new place Ferry gave was kept")
 	}
 }

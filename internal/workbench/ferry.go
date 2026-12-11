@@ -446,6 +446,10 @@ type ferryLoginReply struct {
 	// the long poll waits on first.
 	MaxDevices int    `json:"max_devices"`
 	State      string `json:"state"`
+	// SeatReused: Ferry gave this computer its own place back (same device
+	// or old session), with the same link and credentials; false for a new
+	// place or an account without a limit. Older Ferry servers leave it out.
+	SeatReused *bool `json:"seat_reused"`
 }
 
 // ferryDeviceLimit is Ferry's 409 device_limit: the account is signed in on
@@ -786,7 +790,11 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())
 	}
 	if err != nil && reply.Session != "" {
-		if ferryHeldSeat(state, server, username) {
+		held := ferryHeldSeat(state, server, username)
+		if reply.SeatReused != nil {
+			held = *reply.SeatReused
+		}
+		if held {
 			// Ferry gave this computer's own place a new session: the old one
 			// is gone. Signing it out would end the place its exits run on
 			// (audit 12-12 M1), so the new session is kept and nothing is
@@ -824,6 +832,7 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 // signs in to: Ferry then gives that place a new session rather than a new
 // place. Signed in before (or its session ended, the place stays), or its
 // exits are imported and it was not signed out of a limited account since.
+// Only for a Ferry that does not say so itself (seat_reused).
 func ferryHeldSeat(state ferryState, server, username string) bool {
 	if !strings.EqualFold(strings.TrimSpace(state.Server), strings.TrimSpace(server)) || !strings.EqualFold(state.User, strings.TrimSpace(username)) {
 		return false
@@ -882,7 +891,7 @@ func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username
 		// Ferry signed the computer in all the same (a place of a limited
 		// account): the session goes back with the error, to be signed out
 		// or kept (ferrySignIn).
-		return ferryLoginReply{Session: reply.Session, MaxDevices: reply.MaxDevices, State: reply.State}, err
+		return ferryLoginReply{Session: reply.Session, MaxDevices: reply.MaxDevices, State: reply.State, SeatReused: reply.SeatReused}, err
 	}
 	return reply, nil
 }
