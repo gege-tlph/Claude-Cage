@@ -76,11 +76,10 @@ try {
   assert.equal(await repair.isDisabled(), true);
   const geometry = await panel.evaluate(element => {
     const actions = element.querySelector(".storage-actions").getBoundingClientRect();
-    const help = element.querySelector(".storage-repair-help").getBoundingClientRect();
     const progress = element.querySelector('[role="status"]').getBoundingClientRect();
-    return { actionsBottom: actions.bottom, helpTop: help.top, progressTop: progress.top };
+    return { actionsBottom: actions.bottom, progressTop: progress.top };
   });
-  assert.ok(geometry.helpTop >= geometry.actionsBottom + 8, "repair instruction overlaps its controls");
+  // The repair instruction under the buttons was removed in ddd72925 (names and states only).
   assert.ok(geometry.progressTop >= geometry.actionsBottom + 8, "recovery progress overlaps its controls");
   if (process.env.CAGE_STORAGE_SCREENSHOT) {
     await panel.scrollIntoViewIfNeeded();
@@ -91,6 +90,11 @@ try {
   location = { directory: "D:\\Cage 环境", has_environment: true, custom: true, backup: "C:\\Users\\demo\\.claude-cage\\state" };
   state.status.storage_recovery = { required: false, repair_allowed: false };
   state.status.job = { ...state.status.job, running: false, error: "", message: "环境存储已恢复，可以启动环境" };
+  // The storage recovery lives in 环境 › 恢复 only while one is required; afterwards the
+  // storage (with its directory) is back in 资源, whose tab is usable again (ee21bd4c).
+  const resources = page.getByRole("tab", { name: "资源", exact: true });
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="tab"]')].every(tab => !tab.disabled));
+  await resources.click();
   await panel.getByText(location.directory, { exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector(".environment-storage input")?.disabled);
   assert.equal(await retry.count(), 0);
