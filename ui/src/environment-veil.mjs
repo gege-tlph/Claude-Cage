@@ -3,6 +3,8 @@
 // the environment's state, in place of a jump to the home page. One veil,
 // one look, for every wait on those pages (environment-veil.jsx).
 
+import { desktopInstallJob } from "./desktop-install-job.mjs";
+
 // Jobs that end with the environment started (tray-state.mjs STARTING_JOBS),
 // and those that restart a running one.
 const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-install", "restore", "resources"]);
@@ -54,7 +56,7 @@ export function veilWaits(state) {
 // thousandths (internal/workbench desktop_install_progress.go). null while
 // the job reports none (an older backend): the veil then shows no bar.
 export function desktopInstallProgress(job) {
-  const progress = job?.running && /^claude-desktop-(install|update)$/.test(job.kind) ? job.setup_progress : null;
+  const progress = job?.running && desktopInstallJob(job) ? job.setup_progress : null;
   if (!progress || progress.phase !== "desktop" || !(progress.total > 0) || typeof progress.received !== "number") return null;
   return { fraction: Math.min(Math.max(progress.received / progress.total, 0), 1), label: progress.label || "" };
 }
