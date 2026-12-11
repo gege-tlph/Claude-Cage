@@ -2,10 +2,12 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -238,4 +240,42 @@ func TestFerryRequestsReuseOneConnectionPerHop(t *testing.T) {
 		}
 	}
 	t.Fatal("the old hop's idle connection stayed open")
+}
+
+// A first import of the exits whose apply committed but whose network check
+// failed still records the Ferry source, so the watcher, the follow and the
+// revoke cleanup know it without a new sign-in (audit 12-12 M3).
+func TestFerryFirstImportIsRecordedWhenTheCheckAfterItFails(t *testing.T) {
+	s, _, _, _ := quietRefreshServer(t, `proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.9, port: 1}]`)
+	check := safetyCheckAfterApply
+	t.Cleanup(func() { safetyCheckAfterApply = check })
+	safetyCheckAfterApply = func(*Server) error { return errors.New("出口检测失败") }
+	s.mu.Lock()
+	pauseVersion := s.safety.pauseVersion
+	s.mu.Unlock()
+	input := proxyInput{Name: ferrySourceName, URL: ferryTestSub, Interval: ferryRefreshHours}
+	before := s.jobs.snapshot().ID
+	if _, err := s.submitJob("proxy", func() error { return s.ferrySaveExits(input, &pauseVersion) }); err != nil {
+		t.Fatal(err)
+	}
+	var job Job
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if job = s.jobs.snapshot(); job.ID != before && !job.Running {
+			break
+		}
+	}
+	if job.Running || job.Error == "" {
+		t.Fatalf("the import did not fail as set up: %+v", job)
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(p.Sources, func(src managedproxy.Source) bool { return src.Name == ferrySourceName })
+	if index < 0 {
+		t.Skip("the store was not saved: nothing to record")
+	}
+	if got := loadFerryState(s.profile).Source; got != p.Sources[index].ID {
+		t.Fatalf("the Ferry source was not recorded: %q", got)
+	}
 }

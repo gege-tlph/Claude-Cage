@@ -78,10 +78,12 @@ func (s *Server) ferrySaveExits(input proxyInput, pauseVersion *uint64) error {
 		return err
 	}
 	input.viaFerry = true
-	if err := s.changeProxy("import", input, pauseVersion); err != nil {
-		return err
-	}
-	if p, err := managedproxy.Load(s.profile); err == nil {
+	err = s.changeProxy("import", input, pauseVersion)
+	// An import can fail after the store was saved (the network check after
+	// the apply): the source is there all the same, and recorded, or the
+	// exit watcher, the follow and the revoke cleanup would ignore it until
+	// the next sign-in (audit 12-12 M3).
+	if p, e := managedproxy.Load(s.profile); e == nil {
 		for i := len(p.Sources) - 1; i >= 0; i-- {
 			if p.Sources[i].Name == input.Name && p.Sources[i].URL == input.URL {
 				s.ferryRememberSource(p.Sources[i].ID)
@@ -89,7 +91,7 @@ func (s *Server) ferrySaveExits(input proxyInput, pauseVersion *uint64) error {
 			}
 		}
 	}
-	return nil
+	return err
 }
 
 // ferryKnownSource is the source a sign-in updates in place, or -1: the one
