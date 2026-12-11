@@ -378,14 +378,21 @@ func readFerryState(profile string) (ferryState, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
-	if err == nil && len(raw) >= 64<<10 {
-		err = errors.New("ferry.json is too large")
+	if err != nil {
+		return state, err
 	}
-	if err == nil {
-		err = json.Unmarshal(raw, &state)
+	if len(raw) >= 64<<10 {
+		return state, fmt.Errorf("%w: too large", errFerryStateDamaged)
 	}
-	return state, err
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return ferryState{}, fmt.Errorf("%w: %v", errFerryStateDamaged, err)
+	}
+	return state, nil
 }
+
+// errFerryStateDamaged: ferry.json is there and was read, but is not Ferry's
+// state (cut off, damaged), unlike a file that cannot be read now.
+var errFerryStateDamaged = errors.New("ferry.json is damaged")
 
 func saveFerryState(profile string, state ferryState) error {
 	if profile == "" {
@@ -400,10 +407,21 @@ func saveFerryState(profile string, state ferryState) error {
 func (s *Server) ferryUpdateState(change func(*ferryState) bool) (ferryState, error) {
 	s.ferryStateMu.Lock()
 	defer s.ferryStateMu.Unlock()
-	// A ferry.json there but unreadable (cut off, damaged) is not written
-	// over: the session, the source, a pending cleanup and the device seed
-	// would go (audit 12-12 L8).
+	// A damaged ferry.json (cut off, not JSON) is kept aside as
+	// ferry.json.bad-<time> and the state starts afresh: refusing every
+	// write would leave a sign-in without its session for good. One that
+	// cannot be read now (in use, no access) is not written over (audit
+	// 12-12 L8, review #6).
 	state, err := readFerryState(s.profile)
+	if errors.Is(err, errFerryStateDamaged) {
+		path := filepath.Join(s.profile, "ferry.json")
+		bad := fmt.Sprintf("%s.bad-%d", path, time.Now().Unix())
+		if e := os.Rename(path, bad); e != nil {
+			return state, err
+		}
+		diagnostics.Log("warn", "ferry", "ferry.json 已损坏，另存为 "+filepath.Base(bad)+" 后重新记录")
+		state, err = ferryState{}, nil
+	}
 	if err != nil {
 		return state, err
 	}
@@ -801,7 +819,12 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	state := loadFerryState(s.profile)
-	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, s.ferryDevice(), ferryDeviceName())
+	device := s.ferryDevice()
+	if device == "" {
+		// No ID of its own to sign in with: never one shared with others.
+		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
+	}
+	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, device, ferryDeviceName())
 	if unreachable := (*ferryUnreachable)(nil); errors.As(err, &unreachable) && unreachable.cause != nil {
 		// Name the 前置 the sign-in went through.
 		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())
@@ -817,10 +840,10 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 			// (audit 12-12 M1), so the new session is kept and nothing is
 			// imported; the card shows why.
 			s.ferryKeepSession(state.Session, reply)
-		} else if logout, e := ferryEndpoint(server, "cage/v1/logout"); e == nil {
+		} else {
 			// A place this sign-in took for an answer Cage cannot use goes
 			// back (best effort; signing in again gets the same place anyway).
-			_, _, _ = ferryRequest(ctx, client, logout, reply.Session, []byte("{}"))
+			ferryGiveBack(ctx, client, server, reply.Session)
 		}
 	}
 	if err != nil {
@@ -838,7 +861,17 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		state.Revoked, state.Cleanup, state.Fallback, state.SubscriptionOff = 0, false, "", false
 		return true
 	}); err != nil {
+		// The session cannot be kept: the sign-in did not happen here. A
+		// place it newly took goes back; this computer's own stays.
 		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+		held := ferryHeldSeat(state, server, username)
+		if reply.SeatReused != nil {
+			held = *reply.SeatReused
+		}
+		if !held && reply.Session != "" {
+			ferryGiveBack(ctx, client, server, reply.Session)
+		}
+		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
 	}
 	s.ferryRevokedAt.Store(0) // A page opened from now on has nothing to say.
 	s.ferryEventsSync()
@@ -855,6 +888,14 @@ func ferryHeldSeat(state ferryState, server, username string) bool {
 		return false
 	}
 	return state.Session != "" || state.SessionEnded || state.Source != "" && state.Revoked == 0 && !state.Cleanup
+}
+
+// ferryGiveBack signs out a session Cage cannot keep, with an empty body:
+// Ferry keeps a place it just gave back, and frees a new one.
+func ferryGiveBack(ctx context.Context, client *http.Client, server, session string) {
+	if logout, err := ferryEndpoint(server, "cage/v1/logout"); err == nil {
+		_, _, _ = ferryRequest(ctx, client, logout, session, []byte("{}"))
+	}
 }
 
 // ferryServerKey is a Ferry address as the same server: the host in lower

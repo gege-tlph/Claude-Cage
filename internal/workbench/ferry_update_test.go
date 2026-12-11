@@ -378,19 +378,44 @@ func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
 	}
 }
 
-// A ferry.json that cannot be read is not written over by the next change:
-// its session, source and device seed would be lost (audit 12-12 L8).
-func TestFerryStateIsNotWrittenOverWhenUnreadable(t *testing.T) {
+// A damaged ferry.json is kept aside and the state starts afresh, so a
+// sign-in can keep its session; one that cannot be read now is not written
+// over (audit 12-12 L8, review #6).
+func TestFerryDamagedStateIsKeptAsideAndStartedAfresh(t *testing.T) {
 	s := &Server{profile: t.TempDir()}
 	path := filepath.Join(s.profile, "ferry.json")
 	if err := os.WriteFile(path, []byte(`{"session":"session-1","source":"fer`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ferryUpdateState(func(state *ferryState) bool { state.LastUser = "张三"; return true }); err == nil {
-		t.Fatal("an unreadable ferry.json was written over")
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool { state.LastUser = "张三"; return true }); err != nil {
+		t.Fatal("a damaged ferry.json blocks every write:", err)
 	}
-	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "session-1") {
-		t.Fatal("the damaged file was replaced")
+	if got := loadFerryState(s.profile); got.LastUser != "张三" {
+		t.Fatalf("not started afresh: %+v", got)
+	}
+	kept, _ := filepath.Glob(path + ".bad-*")
+	if len(kept) != 1 {
+		t.Fatal("the damaged file was not kept aside:", kept)
+	}
+	if raw, _ := os.ReadFile(kept[0]); !strings.Contains(string(raw), "session-1") {
+		t.Fatal("the copy is not the damaged file")
+	}
+}
+
+// A sign-in whose session cannot be stored here does not say it worked: the
+// place it newly took goes back, with {} (review 12-12 #6).
+func TestFerrySignInThatCannotBeStoredFails(t *testing.T) {
+	f := newSessionFerry(t)
+	s := &Server{profile: t.TempDir()}
+	// A ferry.json that cannot be read at all (here a folder).
+	if err := os.Mkdir(filepath.Join(s.profile, "ferry.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil || !strings.Contains(err.Error(), "未能保存") {
+		t.Fatal("a sign-in that could not be stored reported success:", err)
+	}
+	if f.logouts != 1 || f.logoutBodies[0] != "application/json {}" {
+		t.Fatalf("the new place was not given back: %d %v", f.logouts, f.logoutBodies)
 	}
 }
 

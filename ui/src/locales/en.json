@@ -7407,5 +7407,6 @@
   "当前前置或出口将从订阅中移除，代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。": "The current relay or exit will be removed from the subscription and the chain will be paired again with the new nodes; the network will be off meanwhile. Make sure your work is saved.",
   "需要 HTTPS 订阅链接": "Needs an HTTPS subscription link",
   "密码至少 8 个字符": "At least 8 characters",
-  "正在结束上一次操作…": "Finishing the previous run…"
+  "正在结束上一次操作…": "Finishing the previous run…",
+  "Ferry 登录未能保存：ferry.json 无法写入": "The Ferry sign-in couldn't be saved: ferry.json can't be written"
 }
