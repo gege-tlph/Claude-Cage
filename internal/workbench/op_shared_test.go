@@ -354,3 +354,36 @@ func TestSessionMetadataRunsBesideTheInstallOnly(t *testing.T) {
 		})
 	}
 }
+
+// The network monitor's tick needs the lock alone and so waits out the
+// install; the Ferry watcher, heartbeat and cleanup still run meanwhile
+// (Ferry audit 12-12 L7), and not during any other job.
+func TestFerryWatcherRunsBesideTheInstall(t *testing.T) {
+	previous := physicalProxyInterface
+	physicalProxyInterface = func(context.Context) (string, error) { return "en0", nil }
+	t.Cleanup(func() { physicalProxyInterface = previous })
+	watched := func(s *Server) bool {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			s.ferryWatch.mu.Lock()
+			done := !s.ferryWatch.next.IsZero()
+			s.ferryWatch.mu.Unlock()
+			if done {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	for _, kind := range []string{"claude-desktop-install", "settings"} {
+		s := testServer(t)
+		t.Cleanup(s.jobs.close)
+		release := startBlockingJob(t, s, kind)
+		var skipped int
+		s.runNetworkMonitorTick(context.Background(), &skipped)
+		if got, want := watched(s), kind == "claude-desktop-install"; got != want {
+			t.Errorf("%s: the Ferry watcher ran %v, want %v", kind, got, want)
+		}
+		release()
+	}
+}
