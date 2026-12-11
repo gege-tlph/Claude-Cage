@@ -5,14 +5,15 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
-let available = true, activations = 0, finishHandoff;
+let available = true, activations = 0, owned = false, finishHandoff;
 const { browser, page, errors } = await createWorkbench({
   mockWebSockets: false,
   url: display.url,
   clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "linux", connection: { state: "disconnected" } },
   nativeRequest: request => {
     if (request.action === "remoteInput") {
-      if (request.operation === "activate") activations++;
+      if (request.operation === "activate") { activations++; owned = true; }
+      if (request.operation === "deactivate") owned = false;
       if (request.operation === "deactivate" && request.returnFocus)
         return new Promise(resolve => { finishHandoff = resolve; });
     }
@@ -64,9 +65,13 @@ try {
   for (const interruption of ["none", "shortcut", "native-command"]) {
     available = true;
     finishHandoff = undefined;
-    const previousActivations = activations;
+    // The previous round left the native input (the handoff, or the address bar).
+    if (interruption !== "none") await until(() => !owned);
+    // The opened screen may take the focus, and the native input with it, before the click: the
+    // click then leaves it owned instead of activating it again.
     await canvas.click({ position: { x: 50, y: 50 } });
-    await until(() => activations > previousActivations);
+    await until(() => owned);
+    const ownedActivations = activations;
     if (interruption === "shortcut") await page.keyboard.down("Control");
     available = false;
     await until(() => finishHandoff);
@@ -89,7 +94,7 @@ try {
       assert.equal(await page.getByRole("textbox", { name: "网页地址或搜索", exact: true }).evaluate(node => document.activeElement === node), true);
     if (interruption === "none") {
       available = true;
-      await until(() => activations > previousActivations + 1);
+      await until(() => activations > ownedActivations);
       await page.keyboard.press("x");
       await until(() => display.stats.keys.some(key => key.symbol === 120 && key.down));
       await page.getByRole("textbox", { name: "网页地址或搜索", exact: true }).focus();
