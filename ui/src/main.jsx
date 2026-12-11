@@ -3056,7 +3056,8 @@ function App() {
           onConfirm={confirm}
           appUpdates={appUpdates}
           carryOn={settingsCarryOn}
-          onCarryOn={() => startEnvironment(startOptions())}
+          // As home's 启动环境: the guest system's choice is read first (audit C4).
+          onCarryOn={startHere}
           onTool={failureTool}
           availability={availability}
         />

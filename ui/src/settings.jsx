@@ -1,6 +1,6 @@
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
-import { canArchiveSession, canChangeSettings, canProbeExit, reachable } from "./action-availability.mjs";
+import { canArchiveSession, canChangeSettings, canProbeExit, reachable, startRoute } from "./action-availability.mjs";
 import { Smartphone } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
 import { KeyRound } from "lucide-react";
@@ -212,7 +212,10 @@ export function SettingsPanel({
   // carryOnAfter starts the environment when a failed start sent the user
   // here and it is still stopped; the settings page then closes.
   const carryOnAfter = async () => {
-    if (carryOn === "start" && onCarryOn && !(await api("/status")).vm_running) await onCarryOn();
+    // A start goes as home's would (startRoute): with no proxy yet the page
+    // stays, on 网络与代理 (audit C4).
+    if (carryOn === "start" && startWay === "network") return setSection("network");
+    if (carryOn === "start" && startWay === "start" && onCarryOn && !(await api("/status")).vm_running) await onCarryOn();
     onClose();
   };
   // jobEnded: the page's own job (a save, 恢复并重启) has ended.
@@ -352,7 +355,11 @@ export function SettingsPanel({
   // named for what it does with the environment as it is.
   const running = Boolean(status.vm_running);
   const restartNeeded = running && (environmentChanged || Boolean(proxyPending?.restart));
-  const carrying = carryOn === "start" && !running;
+  // What 启动环境 would do once this page's own job is done (startRoute, as
+  // home, the tray and the veil ask it): 保存并启动环境 and 资源's
+  // 立即应用并启动环境 start only when it is "start" (audit C4).
+  const startWay = startRoute({ ...availability, running, job: null, startRequest: false });
+  const carrying = carryOn === "start" && !running && startWay === "start";
   // Only settings read at the next start changed: 应用并重启 now, or
   // 下次启动生效, which leaves 待重启 in the status bar. Set back to what the
   // environment runs with, they are saved without a restart (user 12-10).
@@ -1078,7 +1085,7 @@ export function SettingsPanel({
                 {/* Every tab stays mounted: an unapplied resource change, a
                     reset in progress or a listed cache keep their state. */}
                 <div role="tabpanel" aria-label={tr("资源")} hidden={envTab !== "resources"} className="env-panel">
-                  {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} />}
+                  {!status.storage_recovery?.required && <ResourceSettings status={status} onConfirm={onConfirm} onPending={setResourcePending} startWay={startWay} onStartRoute={setSection} />}
                   {status.local_vm_storage && !isRemoteClient() && !status.storage_recovery?.required && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
                 </div>
                 <div role="tabpanel" aria-label={tr("清理")} hidden={envTab !== "clean"} className="env-panel">
