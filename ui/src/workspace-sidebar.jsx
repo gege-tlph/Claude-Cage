@@ -38,6 +38,9 @@ import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
 
+// busy holds what the backend refuses while a job runs (the editor, project
+// changes); environmentBusy only what is kept on this computer (置顶, 外观),
+// which a Claude Desktop install leaves usable (desktop-install-job.mjs).
 function ProjectActionMenu({
   menu,
   project,
@@ -45,6 +48,7 @@ function ProjectActionMenu({
   clientShare,
   ready,
   busy,
+  environmentBusy = busy,
   onClose,
   onEditor,
   onPin,
@@ -168,7 +172,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !onPin}
+        disabled={environmentBusy || !onPin}
         onClick={() => act(onPin)}
       >
         {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
@@ -186,7 +190,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !onAppearance}
+        disabled={environmentBusy || !onAppearance}
         onClick={() => act(onAppearance)}
       >
         <Palette size={15} aria-hidden="true" />
@@ -241,7 +245,12 @@ export function WorkspaceSidebar({
   saved,
   active,
   home,
+  // busy: a job runs, so what starts one, and what the backend refuses
+  // meanwhile (terminals, projects, the editor), waits. environmentBusy: a
+  // job other than a Claude Desktop install or update (desktop-install-job.mjs),
+  // which also holds what needs no job (claude.ai, the Desktop page, menus).
   busy,
+  environmentBusy = busy,
   ready,
   running,
   runtimeLabel,
@@ -390,7 +399,7 @@ export function WorkspaceSidebar({
           <button
             className="icon-button sidebar-claude-shortcut"
             onClick={onClaudeWeb}
-            disabled={!ready || busy}
+            disabled={!ready || environmentBusy}
             aria-label="claude.ai"
             title={tr("打开 claude.ai")}
           >
@@ -401,7 +410,7 @@ export function WorkspaceSidebar({
           <DesktopList
             model={accountDesktops}
             disabled={!running || busy}
-            openable={!running}
+            openable={!running || !environmentBusy}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
             onDefault={onClaudeDesktop}
@@ -413,7 +422,7 @@ export function WorkspaceSidebar({
             <button
               className="sidebar-link"
               onClick={onClaudeDesktop}
-              disabled={running && busy}
+              disabled={running && environmentBusy}
             >
               <Monitor size={17} />
               Claude Desktop
@@ -458,7 +467,7 @@ export function WorkspaceSidebar({
                 onClick={onProjectRefresh}
                 aria-label={tr("刷新项目文件")}
                 title={tr("刷新项目文件：让环境立即看到在本机上所做的改动")}
-                disabled={busy || !running || projectRefreshing}
+                disabled={environmentBusy || !running || projectRefreshing}
               >
                 <RefreshCw size={14} className={projectRefreshing ? "spin" : undefined} />
               </button>
@@ -537,7 +546,7 @@ export function WorkspaceSidebar({
                   aria-current={current || undefined}
                   aria-keyshortcuts={projects.length > 1 ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                   onContextMenu={event => {
-                    if (busy) return;
+                    if (environmentBusy) return;
                     event.preventDefault();
                     const more = event.currentTarget.parentElement?.querySelector(".project-more-button") || event.currentTarget;
                     openProjectMenu(path, more, { x: event.clientX, y: event.clientY });
@@ -562,7 +571,7 @@ export function WorkspaceSidebar({
                   onLostPointerCapture={endProjectDrag}
                   onKeyDown={event => {
                     if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") {
-                      if (busy) return;
+                      if (environmentBusy) return;
                       event.preventDefault();
                       const more = event.currentTarget.parentElement?.querySelector(".project-more-button") || event.currentTarget;
                       openProjectMenu(path, more);
@@ -630,7 +639,7 @@ export function WorkspaceSidebar({
                   aria-haspopup="menu"
                   aria-expanded={projectMenu?.path === path}
                   aria-controls={projectMenu?.path === path ? "project-action-menu" : undefined}
-                  disabled={busy}
+                  disabled={environmentBusy}
                   onClick={(event) => openProjectMenu(path, event.currentTarget)}
                 >
                   <MoreHorizontal size={15} />
@@ -740,6 +749,7 @@ export function WorkspaceSidebar({
       clientShare={isClientProjectPath(projectMenu.path)}
       ready={ready}
       busy={busy}
+      environmentBusy={environmentBusy}
       onClose={() => setProjectMenu(null)}
       onEditor={() => onEditor(projectMenu.path)}
       onPin={onProjectPin ? () => onProjectPin(projectMenu.path) : undefined}

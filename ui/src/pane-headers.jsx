@@ -23,9 +23,11 @@ export const ExpandPane = ({ onClick }) => { const tr = useTranslation(); return
   aria-label={tr("退出分屏")} title={tr("在整个工作区显示此页")} onClick={onClick}><Maximize2 size={14} /></button>; };
 
 // account: the Claude terminal's account control (session-account.jsx) in
-// place of the plain terminalDetail.
+// place of the plain terminalDetail. busy holds the buttons while a job runs;
+// progress draws the line under the header (not for a Claude Desktop install,
+// desktop-install-job.mjs).
 export function TerminalHeader({ tab, contentWorkspace, project, metadata, terminalDetail, terminalDetailHint, account,
-  onHome, canSplit, onSplit, busy, onClose, sidebarButton, exitButton, location, triggerRef, menu }) {
+  onHome, canSplit, onSplit, busy, progress = busy, onClose, sidebarButton, exitButton, location, triggerRef, menu }) {
   const tr = useTranslation();
   // Matches closeTab: only a running conversation terminal is archived; an ended one is just closed.
   const archives = tab?.cli_session_id && !tab.closed;
@@ -73,7 +75,7 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
       </div>
     </div>
     {menu}
-    {busy && <div className="progress-line" />}
+    {progress && <div className="progress-line" />}
   </header>;
 }
 
@@ -94,7 +96,9 @@ export function BrowserTabRail({ tabs, metadata, active, ready, busy, splitDrag,
   </aside>;
 }
 
-export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready, busy, focused, compact, triggerRef, vertical,
+// busy: a job other than a Claude Desktop install or update runs
+// (desktop-install-job.mjs); jobBusy: any job, which 恢复编辑器 waits for.
+export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready, busy, jobBusy = busy, focused, compact, triggerRef, vertical,
   sidebarButton, exitButton, splitDrag, onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew,
   location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor }) {
   const tr = useTranslation();
@@ -231,7 +235,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         <BrowserHistory menu shortcuts={focused} ready={ready && !busy} onOpen={onOpen} returnFocusRef={toolsTrigger} />
         <BrowserDownloads menu anchorRef={toolsTrigger} downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
         {tab.kind === "editor" && <button className="browser-menu-item" role="menuitem" aria-label={tr("恢复编辑器")} title={tr("单独重启编辑器")}
-          disabled={!ready || busy || recoveringEditor} onClick={onRecover}>
+          disabled={!ready || jobBusy || recoveringEditor} onClick={onRecover}>
           <RefreshCw size={16} className={recoveringEditor ? "spin" : ""} /><span>{tr("恢复编辑器")}</span>
         </button>}
       </div>

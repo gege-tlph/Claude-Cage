@@ -386,8 +386,10 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 }
 
 // openable: the default Desktop opens even when the rest is disabled while
-// the environment is stopped; its page then shows the veil (10a). Not while
-// a job runs on a running environment: starting it would be refused.
+// the environment is stopped; its page then shows the veil (10a). So too
+// while a Claude Desktop install or update runs: the page shows its bar, and
+// opening it starts nothing (desktop-install-job.mjs). Not while another job
+// runs on a running environment: starting it would be refused.
 export function DesktopList({ model, disabled, openable = false, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   usePrivacyMask();
