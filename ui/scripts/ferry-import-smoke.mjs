@@ -10,7 +10,8 @@ import { FERRY_SERVER, LINK_A, LINK_B, ferryBackend, routeCalls } from "./ferry-
 const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 900 } });
 const timeout = 20_000;
 // CAGE_FERRY_CASE runs one case by its name (wrong-password, unreachable,
-// silent, relay-change, english, leave, sign-out).
+// silent, relay-change, english, leave, sign-out, put-back-fails,
+// relay-is-ferry, account-relay).
 const only = process.env.CAGE_FERRY_CASE || "";
 const ran = [];
 const wanted = (name) => (!only || only === name) && Boolean(ran.push(name));
@@ -140,6 +141,56 @@ try {
     const dialog = page.getByRole("dialog");
     await dialog.getByText("这台电脑的 Ferry 出口将停用，代理将改用前置节点，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  }
+  // The route to put back is gone (its node removed meanwhile) when no pair
+  // works: the best measured relay keeps the network, not the last failed
+  // pair (review 12-12 #2).
+  if (wanted("put-back-fails")) {
+    const { m, card } = await setup({ route: ["own1"], own: true });
+    m.pairWorks = () => false;
+    m.failSelect.add("own1");
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
+    assert.deepEqual(routeCalls(m).slice(-2), ["own1", "a2"], "no fallback after the put-back failed");
+    assert.deepEqual(m.route, ["a2"]);
+  }
+  // Ferry refuses the relay as its own link; the corrected link is imported
+  // once, the sign-in goes through it, and the wrong one goes (review 12-12
+  // #3: it looped, importing a copy each time).
+  if (wanted("relay-is-ferry")) {
+    const { m, card } = await setup();
+    const wrong = m.sources.find((source) => source.id === "relayA");
+    m.login = () => (m.route.some((id) => wrong.nodes.some((node) => node.id === id))
+      ? { status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" } : undefined);
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.locator("input[type=url]").waitFor({ timeout });
+    await form.locator("input[type=url]").fill(LINK_B);
+    await submit(form).click();
+    await form.locator("input[type=password]").waitFor({ timeout });
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.equal(m.calls.filter((call) => call.path === "/proxy/import").length, 1, "the corrected link was imported more than once");
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.equal(m.sources.some((source) => source.id === "relayA"), false, "the wrong relay stayed");
+  }
+  // A Claude account goes through the old relay: it stays (review 12-12 #11).
+  if (wanted("account-relay")) {
+    const { m, card } = await setup();
+    await page.route("**/api/claude-accounts*", (r) => (r.request().method() === "GET"
+      ? r.fulfill({ json: { accounts: [{ id: "a".repeat(24), proxy_node_id: "fj", proxy_via_id: "a1" }] } }) : r.fallback()));
+    const form = await signIn(card, "correct-horse");
+    await form.getByRole("button", { name: "更换", exact: true }).click();
+    await form.locator("input[type=url]").fill(LINK_B);
+    await submit(form).click();
+    await form.locator("input[type=password]").waitFor({ timeout });
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.equal(m.sources.some((source) => source.id === "relayA"), true, "the relay an account uses was removed");
   }
   assert.deepEqual(errors, []);
   console.log(`PASS ferry import (${ran.join(", ")}):`, "wrong password keeps the route, unreachable retries through the relay and puts the route back, no silent buttons, relay link change, English relay-is-Ferry, leaving mid-chain, one-sentence sign-out");

@@ -32,6 +32,8 @@ export function ferryBackend(page, state) {
       max_devices: 0, revoked: false, cleanup: false, cleanup_wait: false, fallback: "", subscription_off: false, exit_ok: null,
     },
     deadRelays: new Set(),
+    // Nodes a select of fails for (gone from their source meanwhile).
+    failSelect: new Set(),
     pairWorks: () => true,
     // login(body) answers the sign-in: undefined signs in.
     login: () => undefined,
@@ -92,6 +94,7 @@ export function ferryBackend(page, state) {
       return job(route);
     }
     if (path === "/proxy/select") {
+      if (m.failSelect.has(body.node_id)) return job(route, { error: "节点不存在" });
       m.route = [body.node_id];
       m.running = true;
       return job(route);
