@@ -7423,5 +7423,6 @@
   "下次可从停下的地方继续安装，确认停止当前安装吗？": "Next time the installation can continue from where it stopped. Stop the current installation?",
   "设置项修改将被丢弃，并还原为修改前的设置项。": "Your changes to the settings will be discarded and the settings restored to what they were before.",
   "旧 Ubuntu 环境将移到数据目录的 state/guests-removed 文件夹，Debian 环境将重新创建，旧环境里的文件和登录状态无法继承。": "The old Ubuntu environment will be moved to the state/guests-removed folder in the data directory and a Debian environment will be created. Files and sign-ins from the old environment cannot be carried over.",
-  "私网连接将断开，需要在新服务器上重新登录。本机仍留在原服务器的设备列表里，要移除请先在原服务器退出登录。": "The private network connection will drop, and you need to sign in on the new server. This computer stays in the old server's device list; to remove it, sign out on the old server first."
+  "私网连接将断开，需要在新服务器上重新登录。本机仍留在原服务器的设备列表里，要移除请先在原服务器退出登录。": "The private network connection will drop, and you need to sign in on the new server. This computer stays in the old server's device list; to remove it, sign out on the old server first.",
+  "连接中继": "Connect to relay"
 }
