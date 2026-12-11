@@ -244,7 +244,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         action === "stop" &&
         !(await confirm({
           title: translate("关闭 {0}？", title(account)),
-          body: translate(account.browser_profile ? "请先保存该账号浏览器和 Desktop 中的工作。" : "请先保存这个 Desktop 中的工作。"),
+          body: translate("Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
           confirm: translate(account.browser_profile ? "关闭" : "关闭实例"),
           anchor,
         }))

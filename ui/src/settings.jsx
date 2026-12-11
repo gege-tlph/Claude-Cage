@@ -74,7 +74,7 @@ const sectionGroups = [
 ];
 const RESTART_CONFIRM = {
   title: "应用设置并重启环境？",
-  body: "请先保存编辑器中的文件。当前终端会话会结束，浏览器的页面和登录状态将保留。",
+  body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
   confirm: "保存并重启",
 };
 
@@ -197,7 +197,7 @@ export function SettingsPanel({
       (!accountDirty && !proxyDirty) ||
       (await onConfirm({
         title: "放弃尚未保存的修改？",
-        body: "当前环境不会改变。关闭后会丢弃这次表单修改。",
+        body: "设置项修改将被丢弃，并还原为修改前的设置项。",
         confirm: "放弃修改",
       }))
     )
@@ -414,8 +414,8 @@ export function SettingsPanel({
   const goToSection = async (target) => {
     const [id, tab] = String(target).split(":");
     if (tab && id === "project") setEnvTab(tab);
-    if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
-    if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
+    if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
+    if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
     // Only once the section is changing: a canceled one opens nothing later.
     if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);
     setSection(id);
@@ -1065,7 +1065,7 @@ export function SettingsPanel({
                       if (
                         await onConfirm({
                           title: "恢复上一份配置？",
-                          body: "会停止当前环境并恢复上次应用前的设置。已经结束的终端进程无法恢复。",
+                          body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
                           confirm: "恢复并重启",
                         })
                       ) {

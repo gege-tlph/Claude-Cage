@@ -576,7 +576,7 @@ function App() {
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
       title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry, privacyMask)) : "关闭 Claude Desktop？",
-      body: "请先保存应用内的工作。浏览器和终端会继续运行。",
+      body: "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。",
       confirm: "关闭应用",
       anchor,
     }))) return;
@@ -1074,7 +1074,7 @@ function App() {
     else void openSessionTerminal(session);
   };
   const archiveSession = async (session, anchor) => {
-    await confirm({title:"归档这段会话？", body:"归档会关闭关联终端。历史将保留，可从设置中的已归档会话恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
+    await confirm({title:"归档这段会话？", body:"此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
       submit: async () => {
         await api("/cli/sessions/" + session.id + "/archive", {});
         terminalListRevision.current++;
@@ -1185,7 +1185,7 @@ function App() {
         !tab.closed &&
         !(await confirm({
           title: "关闭这个终端会话？",
-          body: "该终端中的交互命令可能被中断。网页和其他终端不受影响。",
+          body: "此操作将结束终端里正在运行的命令。",
           confirm: "关闭终端",
         }))
       )
@@ -1294,7 +1294,7 @@ function App() {
     if (
       !(await confirm({
         title: setupProgress ? "停止安装环境？" : "停止当前环境？",
-        body: setupProgress ? "当前安装任务会停止。下次启动环境时可以继续安装。" : "请先保存文件。当前终端会话会结束，浏览器登录和项目文件会保留。",
+        body: setupProgress ? "下次可从停下的地方继续安装，确认停止当前安装吗？" : "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
         confirm: setupProgress ? "停止安装" : "停止环境",
       }))
     )
@@ -1343,7 +1343,7 @@ function App() {
     if (name === "start" || name === "continue-install") return startEnvironment(startOptions());
     if (name === "stop") return stop();
     if (name === "restart") {
-      if (!(await confirm({ title: "重启环境？", body: "请先保存文件。当前终端会话会结束，浏览器登录和项目文件会保留。", confirm: "重启环境" }))) return TOOL_CANCELED;
+      if (!(await confirm({ title: "重启环境？", body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。", confirm: "重启环境" }))) return TOOL_CANCELED;
       const stopping = await action("/stop");
       // action has shown why; the button shows 失败.
       if (!stopping?.id) throw new Error("stop");
@@ -2992,7 +2992,7 @@ function App() {
                           onClick={async () => {
                             if (await confirm({
                               title: tr("保留旧 Ubuntu 环境并新建 Debian？"),
-                              body: tr("旧 Ubuntu 环境会原样移到数据目录的 state/guests-removed 文件夹，不删除任何文件。随后 Cage lite 下载并创建新的 Debian 环境；旧环境里的文件和登录状态不会带到新环境。"),
+                              body: tr("旧 Ubuntu 环境将移到数据目录的 state/guests-removed 文件夹，Debian 环境将重新创建，旧环境里的文件和登录状态无法继承。"),
                               confirm: tr("保留并新建 Debian"),
                             })) startEnvironment({ set_aside_abandoned: true });
                           }}

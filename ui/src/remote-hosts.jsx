@@ -1000,7 +1000,7 @@ function Environment({ context, refresh, unreachable, children }) {
             </p>
             <p>
               <strong>{localSummary(decision.status)}。</strong>{" "}
-              {tr("停止本机会结束终端任务并释放资源，未保存的内容可能丢失。选择保留后可以在云端工作台稍后停止。")}
+              {tr("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。选择保留则继续运行，稍后可在云端工作台手动停止。")}
             </p>
             {busy === "commit" && (
               <p role="status">{tr("正在确认环境切换，请稍候…")}</p>
@@ -1044,8 +1044,8 @@ function Environment({ context, refresh, unreachable, children }) {
         >
           <div className="ssh-dialog-body">
             <p>
-              {localSummary(stop)}
-              {tr("。停止将结束本机终端任务并释放资源，未保存的内容可能丢失。云端任务继续运行。")}
+              <strong>{localSummary(stop)}。</strong>{" "}
+              {tr("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。")}
             </p>
             {busy === "stop" && <p role="status">{tr("正在停止本机环境…")}</p>}
             {error && (
