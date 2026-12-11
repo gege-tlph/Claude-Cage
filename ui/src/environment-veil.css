@@ -16,6 +16,11 @@
   color: var(--muted);
   text-align: center;
 }
+/* On the browser page the veil covers the web page only (D-63-3): its
+   z-index stays within the page's body, so the header (.chrome, z-index 5)
+   and the menus it opens, such as 浏览器菜单, float over it (12-12). The
+   Desktop page's veil covers the whole page, header included. */
+.browser-lane > .pane-body { isolation: isolate; }
 .environment-veil-stage {
   position: relative;
   width: 88px;
