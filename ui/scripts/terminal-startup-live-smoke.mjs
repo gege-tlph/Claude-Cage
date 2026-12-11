@@ -1,10 +1,18 @@
+// Needs a real environment: driven by internal/workbench/cli_channel_test.go on macOS
+// (CAGE_TEST_CLAUDE_CLI, CAGE_TEST_CHANNEL_FEATURES, CAGE_TEST_CHANNEL_BROWSER) with a
+// genuine Claude Code CLI over an isolated PTY; it reads its input from stdin. Not run
+// in the mock-backend smoke cleanup (12-12).
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 const parts = [];
 for await (const chunk of process.stdin) parts.push(chunk);
 const input = JSON.parse(Buffer.concat(parts).toString());
 const fixture = await createWorkbench({
+  launchOptions: domRenderer,
   url: input.origin,
   mockWebSockets: false,
   cliRequest: route => route.continue(),

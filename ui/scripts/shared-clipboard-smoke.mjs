@@ -2,12 +2,16 @@
 // The user's OS clipboard, profile and Claude conversations are never accessed.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { sharedClipboard: true });
 let revision = 1, clipboard = { text: "initial host text" };
 const writes = [];
 const { browser, page, state, errors } = await createWorkbench({
+  launchOptions: domRenderer,
   mockWebSockets: false, url: display.url,
   nativeRequest: request => {
     if (request.action === "clipboardWrite") { clipboard = { text: request.text }; revision++; return true; }

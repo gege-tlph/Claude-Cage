@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/e8AAAAASUVORK5CYII=";
 for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
   const inputs = [], images = [];
   let clipboard = { png }, reads = 0, release, fail = false;
   const { page, browser, state, errors } = await createWorkbench({
+    launchOptions: domRenderer,
     mockWebSockets: false,
     beforeNavigate: page => page.addInitScript(platform => {
       Object.defineProperty(navigator, "platform", { value: platform });
