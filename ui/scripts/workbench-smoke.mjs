@@ -27,18 +27,14 @@ try {
     .getByRole("button", { name: "添加项目", exact: true })
     .click();
   await page.getByRole("button", { name: "添加本机项目…", exact: true }).click();
-  await page.waitForFunction(
-    (path) => document.getElementById("project-path")?.value === path,
-    state.chosenFolder,
-  );
-  assert.equal(
-    await page.getByLabel("新项目文件夹", { exact: true }).inputValue(),
-    state.chosenFolder,
-  );
+  // A chosen folder joins the project's folder list (01ac75a9: one project, several folders).
+  const boundFolders = page.getByRole("list", { name: "已绑定文件夹" });
+  await boundFolders.getByText(state.chosenFolder, { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("项目名称", { exact: true }).inputValue(), "design-lab");
   state.failJob = true;
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "打开项目", exact: true })
+    .getByRole("button", { name: "创建项目", exact: true })
     .click();
 
   await page
@@ -46,15 +42,12 @@ try {
     .getByRole("alert")
     .filter({ hasText: "项目文件夹连接失败" })
     .waitFor();
-  assert.equal(
-    await page.getByLabel("新项目文件夹", { exact: true }).inputValue(),
-    state.chosenFolder,
-  );
+  assert.equal(await boundFolders.getByText(state.chosenFolder, { exact: true }).count(), 1);
   assert.ok(state.settings.workspace.endsWith(".claude-cage-workspace"));
   state.failJob = false;
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "打开项目", exact: true })
+    .getByRole("button", { name: "创建项目", exact: true })
     .click();
 
   await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -110,7 +103,8 @@ try {
   await actions.getByRole("button", { name: "取消置顶", exact: true }).click();
   const renameButton = actions.getByRole("button", { name: "重命名", exact: true });
   await renameButton.hover();
-  await actions.getByText("重命名", { exact: true }).waitFor();
+  // Icon only since f0198be1: the name shows in the tooltip bubble, not inline.
+  await page.getByRole("tooltip", { name: "重命名", exact: true }).waitFor();
   await renameButton.click();
   await page.getByLabel("标签名称").fill("开发终端");
   await page.getByRole("button", { name: "保存名称" }).click();
@@ -205,7 +199,7 @@ try {
   await settings();
   await page.getByRole("heading", { name: "通用", exact: true }).waitFor();
   await shot("settings");
-  await page.getByRole("radio", { name: /^原生 Linux/ }).check();
+  await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).check();
   await page
     .getByRole("button", { name: "返回", exact: true })
     .first()
@@ -213,14 +207,14 @@ try {
   // Leaving with unapplied changes stays; the submit bar flashes.
   await page.locator(".settings-submit-bar.is-attention").waitFor();
   assert.equal(
-    await page.getByRole("radio", { name: /^原生 Linux/ }).isChecked(),
+    await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).isChecked(),
     true,
   );
   state.failSave = true;
   await page.locator(".settings-submit-bar").getByRole("button", { name: /^(保存|应用)$/ }).click();
   await page.getByRole("alert").filter({ hasText: "保存失败" }).waitFor();
   assert.equal(
-    await page.getByRole("radio", { name: /^原生 Linux/ }).isChecked(),
+    await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).isChecked(),
     true,
   );
   state.failSave = false;
@@ -234,7 +228,7 @@ try {
   assert.equal(state.terminalConnections, connections);
   await settings();
   assert.equal(
-    await page.getByRole("radio", { name: /^原生 Linux/ }).isChecked(),
+    await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).isChecked(),
     true,
   );
   await page.getByRole("button", { name: "时区与语言", exact: true }).click();
@@ -262,19 +256,31 @@ try {
   await page.getByRole("button", { name: "时区与语言", exact: true }).click();
   await shot("settings-region-minimum");
   await page.keyboard.press("Escape");
+  // Escape with changes in the submit bar stays and flashes the bar; after 放弃修改 the page
+  // is left by hand (settings submit bar, user 11-28: no dialog).
+  await page.locator(".settings-submit-bar.is-attention").waitFor();
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
+  await page.locator(".settings-submit.open").waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  await page.getByRole("region", { name: "设置", exact: true }).waitFor({ state: "hidden" });
   await page
     .getByRole("button", { name: "添加项目", exact: true })
     .click();
+  // 添加本机项目… opens the folder picker at once and a chosen folder joins the list
+  // (01ac75a9); here it is cancelled and the path is typed instead.
+  const pickedFolder = state.chosenFolder;
+  state.chosenFolder = null;
   await page.getByRole("button", { name: "添加本机项目…", exact: true }).click();
   await page
-    .getByLabel("新项目文件夹", { exact: true })
+    .getByLabel("添加文件夹", { exact: true })
     .fill("/Users/shihao/Projects/another-project");
+  assert.equal(await page.getByRole("list", { name: "已绑定文件夹" }).count(), 0);
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "打开项目", exact: true })
+    .getByRole("button", { name: "创建项目", exact: true })
     .click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
+  state.chosenFolder = pickedFolder;
   assert.equal(
     state.settings.workspace,
     "/Users/shihao/Projects/another-project",
@@ -349,7 +355,8 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "展开侧栏", exact: true }).waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.keyboard.press("Meta+t");
+  // ⌘ on a Mac, Ctrl elsewhere (platform.mjs usesControl); this host may be Windows.
+  await page.keyboard.press("ControlOrMeta+t");
   await tabs().waitFor();
   await shot("compact-workspace");
   assert.equal(
