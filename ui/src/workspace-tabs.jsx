@@ -27,6 +27,7 @@ import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { tabActions } from "./action-availability.mjs";
 
 const batchIcons = {
   others: ListX,
@@ -66,10 +67,10 @@ export function WorkspaceTabs({
   label,
   horizontal = false,
   vertical = false,
-  busy,
-  // closeBusy: closing a terminal row waits for it (lockBusy, main.jsx).
-  closeBusy = busy,
-  ready,
+  // availability: the workbench's state; what a tab or row offers (show it,
+  // close, pin, rename, 用其他账号继续) is tabActions of it
+  // (action-availability.mjs), the same answer as the keys and the menus.
+  availability,
   onSelect,
   onClose,
   onCloseMany,
@@ -84,6 +85,7 @@ export function WorkspaceTabs({
   afterTabs,
 }) {
   const tr = useTranslation();
+  const allowed = tab => tabActions(availability, tab);
   const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null);
   // The 搜索标签页 button while its popup is open.
@@ -126,9 +128,8 @@ export function WorkspaceTabs({
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
-  const firstFocusable = tabs.findIndex(tab => tab.historySession
-    ? !busy && openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere
-    : ready || tab.kind === "terminal");
+  const firstFocusable = tabs.findIndex(tab => allowed(tab).select &&
+    (!tab.historySession || openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere));
   const sidebarDrop = (clientX, clientY, from) => {
     const row = document.elementFromPoint(clientX, clientY)?.closest("[data-tab-id]");
     const to = row?.dataset.tabId;
@@ -173,7 +174,8 @@ export function WorkspaceTabs({
   useEffect(() => () => splitDrag.clear(), []);
   const startDrag = (event, tab) => {
     suppressClick.current = false;
-    if (busy || (!ready && tab.kind !== "terminal") || event.button !== 0 ||
+    // A terminal or a session row only moves here; a page is shown once dropped.
+    if ((tab.kind !== "terminal" && !allowed(tab).select) || event.button !== 0 ||
         !event.isPrimary || event.target.closest(".tab-close, .terminal-row-actions, .session-owner")) return;
     const items = [...list.current.querySelectorAll(":scope > [data-tab-id]")].map((node) => ({
       id: node.dataset.tabId,
@@ -284,6 +286,7 @@ export function WorkspaceTabs({
       role="menu" aria-label={tr("标签操作")}>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).rename}
                 onClick={() => {
                   setMenu(null);
                   onRename(menu.tab);
@@ -294,6 +297,7 @@ export function WorkspaceTabs({
               </button>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).pin}
                 onClick={() => {
                   setMenu(null);
                   onPin(menu.tab.id);
@@ -304,6 +308,7 @@ export function WorkspaceTabs({
               </button>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).close}
                 onClick={() => {
                   setMenu(null);
                   onClose(menu.tab);
@@ -316,7 +321,7 @@ export function WorkspaceTabs({
                 <div className="popup-menu-separator" role="separator" />
                 {batchCloseRows(tabs, menu.tab, saved, vertical).map(([key, text, list]) => {
                   const Icon = batchIcons[key];
-                  return <button key={key} role="menuitem" disabled={!list.length || busy}
+                  return <button key={key} role="menuitem" disabled={!list.length || !allowed(menu.tab).close}
                     onClick={() => { setMenu(null); onCloseMany(list, menu.tab); }}>
                     <Icon size={14} />
                     {tr(text)}
@@ -356,6 +361,7 @@ export function WorkspaceTabs({
         const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
         const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
         const errorID = `session-open-error-${tab.cli_session_id}`;
+        const actions = allowed(tab);
         return (
           <React.Fragment key={tab.id}>
           <div
@@ -403,7 +409,7 @@ export function WorkspaceTabs({
                   ? 0
                   : -1
               }
-              disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
+              disabled={!actions.select || (tab.historySession && (opening || runningElsewhere))}
               title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
               onClick={() => onSelect(tab.id)}
               onContextMenu={(event) => showMenu(tab, event)}
@@ -425,7 +431,7 @@ export function WorkspaceTabs({
                 if (event.key === "F2" && !horizontal && !vertical && !event.repeat &&
                     !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                   event.preventDefault();
-                  if (!busy) onRename(tab);
+                  if (actions.rename) onRename(tab);
                   return;
                 }
                 if (event.key === "F10" && event.shiftKey) {
@@ -471,7 +477,7 @@ export function WorkspaceTabs({
               <button
                 className="tab-close icon-button"
                 aria-label={tr("关闭 {0}", (title))}
-                disabled={busy}
+                disabled={!actions.close}
                 onClick={(event) => {
                   // The second click of a double click would close the tab
                   // that moved under the pointer; separate clicks each close one.
@@ -484,12 +490,12 @@ export function WorkspaceTabs({
             ) : (
               <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", (title))}>
                 {tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id && (
-                  <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={() => onSessionAccount(tab.historySession)} />
+                  <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={!actions.account || opening} onClick={() => onSessionAccount(tab.historySession)} />
                 )}
                 <TerminalAction label={saved[tab.id]?.pinned ? tr("取消置顶") : tr("置顶")}
-                  icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
-                <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
-                <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={tab.historySession ? busy : closeBusy} onClick={event => onClose(tab, event.currentTarget)} />
+                  icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={!actions.pin} onClick={() => onPin(tab.id)} />
+                <TerminalAction label={tr("重命名")} icon={Pencil} disabled={!actions.rename} onClick={() => onRename(tab)} />
+                <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={!actions.close} onClick={event => onClose(tab, event.currentTarget)} />
               </div>
             )}
           </div>
@@ -530,7 +536,7 @@ export function WorkspaceTabs({
                   // input method composes, Enter commits its letters instead.
                   if (event.key !== "Enter" || composingKey(event.nativeEvent)) return;
                   event.preventDefault();
-                  const first = matchingTabs[0];
+                  const first = matchingTabs.find(tab => allowed(tab).select);
                   if (!first) return;
                   setAllAnchor(null);
                   onSelect(first.id);
@@ -546,6 +552,7 @@ export function WorkspaceTabs({
                     type="button"
                     className="popup-menu-item"
                     title={tab.url}
+                    disabled={!allowed(tab).select}
                     onClick={() => {
                       setAllAnchor(null);
                       onSelect(tab.id);

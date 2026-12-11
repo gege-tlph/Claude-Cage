@@ -196,7 +196,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
           role={menu ? "menuitem" : undefined}
           aria-label={favorite ? tr("编辑此页收藏") : tr("收藏此页")}
           title={`${favorite ? tr("编辑此页收藏") : tr("收藏此页")} ${shortcut("⌘D")}`}
-          disabled={!canSave || !data}
+          disabled={!canSave || !data || !ready}
           onClick={(event) => {
             event.currentTarget.focus();
             addCurrent();

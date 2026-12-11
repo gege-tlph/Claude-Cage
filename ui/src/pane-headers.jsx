@@ -12,6 +12,7 @@ import { tabName } from "./workspace-state.mjs";
 import { isMac, shortcut } from "./platform.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
+import { canNewTerminal, canOpenEditor, canUseBrowser, tabActions } from "./action-availability.mjs";
 
 export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); return  <button className="icon-button sidebar-expand"
   aria-label={tr("展开侧栏")} onClick={onClick}>
@@ -23,13 +24,15 @@ export const ExpandPane = ({ onClick }) => { const tr = useTranslation(); return
   aria-label={tr("退出分屏")} title={tr("在整个工作区显示此页")} onClick={onClick}><Maximize2 size={14} /></button>; };
 
 // account: the Claude terminal's account control (session-account.jsx) in
-// place of the plain terminalDetail. busy holds the buttons (close, split)
-// while a job other than a Claude Desktop install runs (lockBusy, main.jsx);
-// progress draws the line under the header (not for a Claude Desktop install,
-// update or opening, desktop-install-job.mjs).
+// place of the plain terminalDetail. availability: the workbench's state for
+// the rules of closing the tab and of a split, a new terminal
+// (action-availability.mjs); progress draws the line under the header (not
+// for a Claude Desktop install, update or opening, desktop-install-job.mjs).
 export function TerminalHeader({ tab, contentWorkspace, project, metadata, terminalDetail, terminalDetailHint, account,
-  onHome, canSplit, onSplit, busy, progress = busy, onClose, sidebarButton, exitButton, location, triggerRef, menu }) {
+  onHome, canSplit, onSplit, availability, progress, onClose, sidebarButton, exitButton, location, triggerRef, menu }) {
   const tr = useTranslation();
+  const closable = Boolean(tab) && tabActions(availability, tab).close;
+  const splittable = canNewTerminal(availability);
   // Matches closeTab: only a running conversation terminal is archived; an ended one is just closed.
   const archives = tab?.cli_session_id && !tab.closed;
   const name = tab && tabName(tab, metadata, project, tr);
@@ -55,7 +58,7 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
             <span className="current-tab">
               <span className="current-title" title={name}>{name}</span>
               <button type="button" className="icon-button current-tab-close" aria-label={closeLabel}
-                title={`${closeLabel} ${shortcut(isMac ? "⌘W" : "⌘⇧W")}`} onClick={onClose} disabled={busy}>
+                title={`${closeLabel} ${shortcut(isMac ? "⌘W" : "⌘⇧W")}`} onClick={onClose} disabled={!closable}>
                 {archives ? <Archive size={13} /> : <X size={13} />}
               </button>
             </span>
@@ -66,10 +69,10 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
       <div className="heading-actions">
         {canSplit && <>
           <button type="button" className="icon-button" title={tr("向右拆分")} aria-label={tr("向右拆分")}
-            aria-haspopup="menu" data-terminal-location={location + "-right"} disabled={busy}
+            aria-haspopup="menu" data-terminal-location={location + "-right"} disabled={!splittable}
             onClick={event => onSplit("right", event.currentTarget)}><Columns2 size={15} /></button>
           <button type="button" className="icon-button" title={tr("向下拆分")} aria-label={tr("向下拆分")}
-            aria-haspopup="menu" data-terminal-location={location + "-bottom"} disabled={busy}
+            aria-haspopup="menu" data-terminal-location={location + "-bottom"} disabled={!splittable}
             onClick={event => onSplit("bottom", event.currentTarget)}><Rows2 size={15} /></button>
         </>}
         {exitButton}
@@ -82,28 +85,31 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
 
 // The selected title is primary; tab actions and the add button use the existing
 // muted/hover tokens, 8px spacing and browser-tab typography in either layout.
-export function BrowserTabRail({ tabs, metadata, active, ready, busy, splitDrag, sidebarButton,
+export function BrowserTabRail({ tabs, metadata, active, availability, splitDrag, sidebarButton,
   onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew }) {
   const tr = useTranslation();
   return <aside className="chrome browser-tab-rail" aria-label={tr("竖排标签栏")}>
     <div className="browser-tab-rail-heading">
       {sidebarButton}<strong>{tr("标签页")}</strong>
       <button className="icon-button browser-new-tab" aria-label={tr("新建网页")} title={`${tr("新建网页")} ${shortcut("⌘T")}`}
-        disabled={!ready || busy} onClick={onNew}><Plus size={17} /></button>
+        disabled={!canUseBrowser(availability)} onClick={onNew}><Plus size={17} /></button>
     </div>
     <WorkspaceTabs tabs={tabs} saved={metadata} active={active} label={tr("浏览器标签页")} vertical
-      ready={ready} busy={busy} splitDrag={splitDrag} onSelect={onSelect} onClose={onClose} onCloseMany={onCloseMany}
+      availability={availability} splitDrag={splitDrag} onSelect={onSelect} onClose={onClose} onCloseMany={onCloseMany}
       onRename={onRename} onPin={onPin} onReorder={onReorder} />
   </aside>;
 }
 
-// busy: a job other than a Claude Desktop install, update or opening runs
-// (desktop-install-job.mjs); jobBusy: a job other than the install, which
-// 恢复编辑器 waits for (lockBusy, main.jsx).
-export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready, busy, jobBusy = busy, focused, compact, triggerRef, vertical,
+// availability: the workbench's state for the browser's rule, which every
+// request here asks: the browser answers and no job stops or restarts it
+// (action-availability.mjs canUseBrowser, B1); 恢复编辑器 also waits for the
+// lock. progress draws the line under the header (a job other than a Claude
+// Desktop install, update or opening, desktop-install-job.mjs).
+export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, availability, progress, focused, compact, triggerRef, vertical,
   sidebarButton, exitButton, splitDrag, onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew,
   location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor }) {
   const tr = useTranslation();
+  const usable = canUseBrowser(availability);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cookiesOpen, setCookiesOpen] = useState(false);
   const toolsTrigger = useRef(), toolsMenu = useRef();
@@ -150,8 +156,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         active={tab.id}
         label={tr("浏览器标签页")}
         horizontal
-        busy={busy}
-        ready={ready}
+        availability={availability}
         onSelect={onSelect}
         onClose={onClose}
         onCloseMany={onCloseMany}
@@ -166,7 +171,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
             data-terminal-location={location}
             aria-label={tr("新建网页")}
             title={`${tr("新建网页")} ${shortcut("⌘T")}`}
-            disabled={!ready || busy}
+            disabled={!usable}
             onClick={onNew}
           >
             <Plus size={17} />
@@ -180,7 +185,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         <button
           className="icon-button"
           aria-label={tr("后退")}
-          disabled={!ready || !back}
+          disabled={!usable || !back}
           onClick={() =>
             action("/browser/back", { id: tab.id })
           }
@@ -190,7 +195,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         <button
           className="icon-button"
           aria-label={tr("前进")}
-          disabled={!ready || !forward}
+          disabled={!usable || !forward}
           onClick={() =>
             action("/browser/forward", { id: tab.id })
           }
@@ -200,17 +205,17 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         <button
           className="icon-button"
           aria-label={tr("重新加载网页")}
-          disabled={!ready}
+          disabled={!usable}
           onClick={onReload || (() => action("/browser/reload", { id: tab.id }))}
         >
           <RefreshCw size={15} />
         </button>
       </div>
-      {tab.resumeAuthorization && <button type="button" disabled={!ready || busy}
+      {tab.resumeAuthorization && <button type="button" disabled={!usable}
         onClick={() => action("/browser/resume-authorization", { id: tab.id })}>{tr("返回授权页")}</button>}
-      <BrowserAddressBar tab={tab} tabs={tabs} ready={ready} onNavigate={onNavigate} onSelect={onSelect} />
-      <BrowserFavorites current={tab} shortcuts={focused} ready={ready && !busy} onOpen={onOpen} />
-      <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
+      <BrowserAddressBar tab={tab} tabs={tabs} ready={usable} onNavigate={onNavigate} onSelect={onSelect} />
+      <BrowserFavorites current={tab} shortcuts={focused} ready={usable} onOpen={onOpen} />
+      <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} />
       <button className="icon-button browser-more-trigger" aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}
         ref={toolsTrigger} aria-haspopup="menu"
         aria-expanded={toolsOpen} aria-controls={`browser-menu-${tab.id}`}
@@ -230,19 +235,19 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
         if (item && !item.closest(".vault-browser")) { setToolsOpen(false); if (!item.classList.contains("browser-close-item")) toolsTrigger.current?.focus(); }
       }}>
       <div className="browser-more-actions">
-        <button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={onNewPrivate}><ScanEye size={16} />{tr("新建无痕标签")}</button>
-        {tab.incognito && <button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={onNewRegular}><Globe2 size={16} />{tr("新建普通标签")}</button>}
-        {!tab.login && tab.kind !== "browser-settings" && <button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => setCookiesOpen(true)}><Cookie size={16} />{tr("管理 Cookie")}</button>}
-        <button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => onSettings('extensions')}><Puzzle size={16} />{tr("扩展")}</button>
-        <BrowserHistory menu shortcuts={focused} ready={ready && !busy} onOpen={onOpen} returnFocusRef={toolsTrigger} />
-        <BrowserDownloads menu anchorRef={toolsTrigger} downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
+        <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={onNewPrivate}><ScanEye size={16} />{tr("新建无痕标签")}</button>
+        {tab.incognito && <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={onNewRegular}><Globe2 size={16} />{tr("新建普通标签")}</button>}
+        {!tab.login && tab.kind !== "browser-settings" && <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={() => setCookiesOpen(true)}><Cookie size={16} />{tr("管理 Cookie")}</button>}
+        <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={() => onSettings('extensions')}><Puzzle size={16} />{tr("扩展")}</button>
+        <BrowserHistory menu shortcuts={focused} ready={usable} onOpen={onOpen} returnFocusRef={toolsTrigger} />
+        <BrowserDownloads menu anchorRef={toolsTrigger} downloads={downloads} ready={usable} onStatus={onStatus} />
         {tab.kind === "editor" && <button className="browser-menu-item" role="menuitem" aria-label={tr("恢复编辑器")} title={tr("单独重启编辑器")}
-          disabled={!ready || jobBusy || recoveringEditor} onClick={onRecover}>
+          disabled={!canOpenEditor(availability) || recoveringEditor} onClick={onRecover}>
           <RefreshCw size={16} className={recoveringEditor ? "spin" : ""} /><span>{tr("恢复编辑器")}</span>
         </button>}
       </div>
-      {vault && !tab.login && !tab.incognito && tab.kind === "web" && <BrowserVaultBar menu tab={tab} vault={vault} ready={ready} onManage={onManageVault} />}
-      <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button>
+      {vault && !tab.login && !tab.incognito && tab.kind === "web" && <BrowserVaultBar menu tab={tab} vault={vault} ready={usable} onManage={onManageVault} />}
+      <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button>
         {onCloseBrowser && <button className="browser-menu-item browser-close-item" role="menuitem" title={tr("关闭浏览器并返回之前的页面")}
           onClick={onCloseBrowser}><X size={16} />{tr("关闭浏览器")}</button>}</div>
     </div>
@@ -250,6 +255,6 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
     {cookiesOpen && <BrowserCookies key={`${tab.id}:${tab.url}`} tab={tab} onClose={() => { setCookiesOpen(false); toolsTrigger.current?.focus(); }} />}
     {tab.incognito && null}
     {menu}
-    {busy && <div className="progress-line" />}
+    {progress && <div className="progress-line" />}
   </header>;
 }
