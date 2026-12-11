@@ -239,6 +239,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
     };
   }, [tab, windowVisible]);
   const busy = Boolean(pending) || Boolean(status.job?.running);
+  // The page runs in the Cage window on this computer, not a remote client.
+  const thisComputer = getClientContext().mode === "local";
   const mutate = async (action, input = {}) => {
     if (mutating.current) return false;
     mutating.current = true;
@@ -843,7 +845,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
-          {getClientContext().mode === "local" && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
+          {thisComputer && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
           <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
@@ -1205,12 +1207,16 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
               </div>
             </div>
           ))}
+          {/* Only the Cage window on this computer changes a local relay
+              (proxy_local_relay.go: a trusted view, else 403): a remote client
+              sees the allowed ports and no 撤销 or 允许, as it sees no local
+              config import above (audit A9). */}
           <section className="proxy-relays" aria-labelledby="proxy-relays-title">
             <h4 id="proxy-relays-title">{tr("本机中转")}</h4>
             {(proxy.local_relays || []).map((value) => (
               <div className="proxy-relay" key={value}>
                 <code>127.0.0.1:{value}</code>
-                <button
+                {thisComputer && <button
                   className="icon-button"
                   type="button"
                   disabled={busy}
@@ -1219,10 +1225,10 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   onClick={() => mutate("local-relay", { port: value, allow: false })}
                 >
                   <X size={14} />
-                </button>
+                </button>}
               </div>
             ))}
-            <form
+            {thisComputer && <form
               className="proxy-relay-add"
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1252,7 +1258,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
               >
                 {tr("允许")}
               </button>
-            </form>
+            </form>}
           </section>
           {form && (
             <div className="proxy-import">
