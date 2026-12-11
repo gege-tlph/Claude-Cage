@@ -24,7 +24,8 @@ const { browser, page, state, errors } = await createWorkbench({
     });
   },
 });
-const veil = page.locator(".environment-veil");
+// The environment's veil, not the screen's own (screen-connection-smoke.mjs).
+const veil = page.locator(".environment-veil:not(.screen-veil)");
 const title = name => veil.getByRole("heading", { name, exact: true });
 const home = page.locator(".welcome");
 try {
