@@ -118,6 +118,7 @@ type proxyConnectionList struct {
 	Connections []struct {
 		Metadata struct {
 			Host        string `json:"host"`
+			IP          string `json:"destinationIP"`
 			Port        string `json:"destinationPort"`
 			InboundUser string `json:"inboundUser"`
 		} `json:"metadata"`
@@ -131,7 +132,14 @@ type proxyConnectionList struct {
 func (l proxyConnectionList) carriesOthersThan(own map[string]bool) bool {
 	for _, c := range l.Connections {
 		m := c.Metadata
-		mine := own[strings.ToLower(m.Host)+":"+m.Port] && (m.InboundUser == "" || strings.HasPrefix(m.InboundUser, "node-"))
+		// Ferry at an IP address has no host name in the metadata. node-*
+		// is also an account route's credential: an account's own traffic
+		// to Ferry's address would count as Cage's (accepted, it is rare).
+		to := m.Host
+		if to == "" {
+			to = m.IP
+		}
+		mine := own[strings.ToLower(to)+":"+m.Port] && (m.InboundUser == "" || strings.HasPrefix(m.InboundUser, "node-"))
 		if !mine {
 			return true
 		}

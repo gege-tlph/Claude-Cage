@@ -177,6 +177,14 @@ func TestFerryOwnConnectionsLeaveTheCoreIdle(t *testing.T) {
 			t.Errorf("%s: carries %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	// Ferry at an IP address: the metadata has no host name, only the IP.
+	if err := saveFerryState(profile, ferryState{Server: "https://192.0.2.80:9443", Session: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	reply = `{"connections":[{"metadata":{"host":"","destinationIP":"192.0.2.80","destinationPort":"9443","inboundUser":"node-abc"}}]}`
+	if proxyCarriesConnections(context.Background(), profile) {
+		t.Error("Ferry's long poll to its IP address counted as in use")
+	}
 }
 
 // Ferry requests share one transport per relay hop: the long poll, the
@@ -383,5 +391,69 @@ func TestFerryStateIsNotWrittenOverWhenUnreadable(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "session-1") {
 		t.Fatal("the damaged file was replaced")
+	}
+}
+
+// The relay recorded by ID is found wherever it sits among the sources: not
+// first, and last (review 12-12 #1: the reorder dropped it, so a revoke found
+// no fallback and the cleanup waited with the user offline).
+func TestFerryFallbackFindsTheRecordedRelayAnywhere(t *testing.T) {
+	none := func(string) string { return "" }
+	for _, order := range [][]string{{"ferry", "relay"}, {"ferry", "relay", "other"}, {"other", "ferry", "relay"}} {
+		p, err := managedproxy.Load(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range order {
+			name, url, nodes := "我的机场", "https://airport.example/"+id, `proxies: [{name: "HK `+id+`", type: socks5, server: 192.0.2.10, port: 1}]`
+			if id == "ferry" {
+				name, url, nodes = ferrySourceName, ferryTestSub, `proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`
+			}
+			if err := p.Import(name, url, []byte(nodes), id, 24, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ferry := p.Sources[slices.Index(order, "ferry")]
+		relay := p.Sources[slices.Index(order, "relay")]
+		p.Selected = ferry.Nodes[0].ID
+		if got := ferryFallbackNode(p, ferry, "relay", none); got != relay.Nodes[0].ID {
+			t.Errorf("%v: fallback %q, want the recorded relay's node", order, got)
+		}
+	}
+}
+
+// The old session's long poll can hear its end (Ferry replaced it at this
+// very sign-in) before the sign-in keeps the new one: the new one is kept all
+// the same (review 12-12 #4).
+func TestFerryKeepsTheNewSessionAfterTheOldOneEnded(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	t.Cleanup(s.ferryEventsStop)
+	if err := saveFerryState(s.profile, ferryState{Server: "https://ferry.example", User: "u", Session: "session-1", Source: "ferry", MaxDevices: 2}); err != nil {
+		t.Fatal(err)
+	}
+	s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: "session_ended"}, true)
+	s.ferryKeepSession("session-1", ferryLoginReply{Session: "session-2", MaxDevices: 2})
+	if got := loadFerryState(s.profile); got.Session != "session-2" || got.SessionEnded {
+		t.Fatalf("the new session was dropped: %+v", got)
+	}
+	// Signed out by the person meanwhile: nothing is kept.
+	_ = saveFerryState(s.profile, ferryState{Server: "https://ferry.example", User: "u"})
+	s.ferryKeepSession("session-2", ferryLoginReply{Session: "session-3"})
+	if got := loadFerryState(s.profile); got.Session != "" {
+		t.Fatalf("a session was kept after a sign-out: %+v", got)
+	}
+}
+
+// Another spelling of the same Ferry address is the same server: the local
+// rule must not take this computer's place for a new one (review 12-12 #8).
+func TestFerryHeldSeatReadsTheSameServerSpelledOtherwise(t *testing.T) {
+	state := ferryState{Server: "https://Ferry.Example:8443/", User: "张三", Session: "s"}
+	for _, server := range []string{"https://ferry.example:8443", " https://FERRY.example:8443/ "} {
+		if !ferryHeldSeat(state, server, " 张三 ") {
+			t.Errorf("%q read as another server", server)
+		}
+	}
+	if ferryHeldSeat(state, "https://ferry.example:9443", "张三") || ferryHeldSeat(state, "https://other.example:8443", "张三") {
+		t.Error("another server read as this one")
 	}
 }

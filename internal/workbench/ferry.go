@@ -851,17 +851,36 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 // exits are imported and it was not signed out of a limited account since.
 // Only for a Ferry that does not say so itself (seat_reused).
 func ferryHeldSeat(state ferryState, server, username string) bool {
-	if !strings.EqualFold(strings.TrimSpace(state.Server), strings.TrimSpace(server)) || !strings.EqualFold(state.User, strings.TrimSpace(username)) {
+	if ferryServerKey(state.Server) != ferryServerKey(server) || !strings.EqualFold(strings.TrimSpace(state.User), strings.TrimSpace(username)) {
 		return false
 	}
 	return state.Session != "" || state.SessionEnded || state.Source != "" && state.Revoked == 0 && !state.Cleanup
 }
 
+// ferryServerKey is a Ferry address as the same server: the host in lower
+// case, the port, the path without a trailing slash. A different spelling of
+// the same address must not read as another account's place.
+func ferryServerKey(server string) string {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(server), "/"))
+	}
+	port := u.Port()
+	if port == "" || port == "443" && strings.EqualFold(u.Scheme, "https") {
+		port = ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Hostname()) + ":" + port + strings.TrimRight(u.Path, "/")
+}
+
 // ferryKeepSession keeps the session Ferry gave a sign-in it could not
-// finish, in place of the one it replaced.
+// finish, in place of the one it replaced. Ferry ends the old one at this
+// very sign-in, and its long poll may hear that first (401 session_ended):
+// the new session is kept then too, or the place would be left with no
+// session here to sign it out.
 func (s *Server) ferryKeepSession(old string, reply ferryLoginReply) {
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
-		if state.Session != old {
+		ended := old != "" && state.Session == "" && state.SessionEnded
+		if state.Session != old && !ended {
 			return false
 		}
 		state.Session, state.SessionEnded, state.Events = reply.Session, false, reply.State
@@ -1156,6 +1175,12 @@ func (s *Server) ferrySourceClient(action string, p managedproxy.Store, index in
 		return nil, false, nil
 	}
 	client, err := s.ferryHopClient()
+	if errors.Is(err, managedproxy.ErrLocalProxyNode) {
+		// A 前置 on a local proxy port (the user's own proxy app) has no
+		// node credential of its own: the download goes the ordinary way,
+		// which reaches that proxy, as before.
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -1295,7 +1320,8 @@ func (s *Server) ferryWatchOnce() time.Duration {
 		w.mu.Lock()
 		due := time.Since(w.expiredUpdate) >= ferryExpiredUpdateEvery
 		w.mu.Unlock()
-		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID, false) {
+		// At once: the card says 已到期或停用 until the usage is saved.
+		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID, true) {
 			w.mu.Lock()
 			w.expiredUpdate = time.Now()
 			w.mu.Unlock()

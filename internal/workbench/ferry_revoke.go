@@ -319,9 +319,13 @@ func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, relayID 
 	}
 	// The relay subscription recorded at the sign-in first (found by ID
 	// after a rename), then any by its name.
-	relays := slices.Clone(p.Sources)
-	if i := slices.IndexFunc(relays, func(src managedproxy.Source) bool { return relayID != "" && src.ID == relayID }); i > 0 {
-		relays = append([]managedproxy.Source{relays[i]}, slices.Delete(relays, i, i+1)...)
+	relays := make([]managedproxy.Source, 0, len(p.Sources))
+	for _, recorded := range []bool{true, false} {
+		for _, src := range p.Sources {
+			if (relayID != "" && src.ID == relayID) == recorded {
+				relays = append(relays, src)
+			}
+		}
 	}
 	for _, src := range relays {
 		if src.Name != ferryRelaySourceName && (relayID == "" || src.ID != relayID) {
