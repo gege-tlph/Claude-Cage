@@ -66,6 +66,10 @@ func checkFailure(check SafetyCheck) *usererror.Failure {
 		}
 	case check.ID == "exit_consistency":
 		next = "重新检测"
+	// A project share that came off comes back with a restart (#1636): the
+	// card offers 重启环境, as its suggestion says.
+	case check.ID == "filesystem_boundary" && strings.HasPrefix(evidence, "项目共享目录已断开"):
+		tools = []string{usererror.ToolRestart, usererror.ToolChecklist, usererror.ToolDiagnostics}
 	}
 	return &usererror.Failure{Level: usererror.LevelError, Lead: checkLead, Reason: reason, Next: next, Tools: tools, Route: route}
 }
