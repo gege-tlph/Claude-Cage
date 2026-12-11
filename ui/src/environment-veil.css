@@ -69,6 +69,19 @@
   margin-top: 10px;
   white-space: nowrap;
 }
+/* Under the primary it is as tall as the primary, in the same type, with a
+   faint fill and a clear edge, so it does not read as a smaller button
+   (user 12-11, 12-12): 停止安装, 重新打开 Claude Desktop. */
+.environment-veil-control > button {
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: inherit;
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+}
+.environment-veil-control > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 11%, var(--paper));
+}
 .environment-veil-bar {
   inline-size: min(240px, 60vw);
   block-size: 4px;

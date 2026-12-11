@@ -41,17 +41,15 @@
 }
 /* Beside the solid primary, a bare outline read as a smaller button (user
    12-11): the same size and type as the primary, a faint fill, a clear edge.
-   停止安装 under the install's bar looks the same. */
-.desktop-actions .quiet-button,
-.environment-veil-control .desktop-stop-install {
+   A button under a veil's primary looks the same (environment-veil.css). */
+.desktop-actions .quiet-button {
   min-height: 34px;
   padding: 7px 12px;
   font-size: inherit;
   background: color-mix(in srgb, var(--ink) 7%, var(--paper));
   border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
 }
-.desktop-actions .quiet-button:hover:not(:disabled),
-.environment-veil-control .desktop-stop-install:hover:not(:disabled) {
+.desktop-actions .quiet-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 11%, var(--paper));
 }
 .desktop-progress {
