@@ -3,10 +3,12 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
+// ui/_output (ignored), wherever the script is started from: a relative path made ui/ui/_output.
 const reports = resolve(
-  process.env.CAGE_REMOTE_QA_DIR || "ui/_output/desktop-environments",
+  process.env.CAGE_REMOTE_QA_DIR || fileURLToPath(new URL("../_output/desktop-environments", import.meta.url)),
 );
 await mkdir(reports, { recursive: true });
 const host = {
@@ -132,7 +134,23 @@ const { browser, page, state, errors } = await createWorkbench({
   },
 });
 page.setDefaultTimeout(7000);
-const click = (name) => page.getByRole("button", { name, exact: true }).click();
+// A switch of environment plays the startup splash over the workbench (3718e6dd): until it is
+// gone the toolbar's SSH 主机 stands in for the sidebar's, which then takes over.
+const click = async (name) => {
+  await page.locator(".startup-splash").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name, exact: true }).click();
+};
+// Leaving an environment reloads the page by itself at the next context read (remote-hosts.jsx,
+// a new connection identity); a reload of ours that lands on it is aborted, and the page's own
+// load carries the same state.
+const reload = async () => {
+  try {
+    await page.reload();
+  } catch (error) {
+    if (!/ERR_ABORTED|frame was detached/.test(error.message)) throw error;
+    await page.waitForLoadState("load");
+  }
+};
 const visible = (name) =>
   page.getByText(name, { exact: true }).first().waitFor();
 try {
@@ -252,7 +270,7 @@ try {
   switchTo("none");
   view.window_only = true;
   const beforeWindow = actions.length;
-  await page.reload();
+  await reload();
   await page.getByRole("heading", { name: "选择工作环境" }).waitFor();
   await page.getByRole("button", { name: "连接 SSH 主机", exact: true }).waitFor();
   assert.equal(actions.length, beforeWindow, "opening a window created a workload");
@@ -264,7 +282,7 @@ try {
   switchTo("none");
   Object.assign(local, { service_running: true, controller_id: "running-local" });
   const beforeAttach = actions.length;
-  await page.reload();
+  await reload();
   await page.getByRole("navigation", { name: "主导航" }).waitFor();
   assert.equal(view.mode, "local");
   assert.equal(actions[beforeAttach][1].local_controller_id, "running-local");
