@@ -14,6 +14,7 @@ import {
   nextSidebarWidth,
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
+import { homeMood } from "./crab-motion.mjs";
 import { HomeGreeting, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -660,6 +661,10 @@ function App() {
   // A new quip each time the home page comes into view: pages such as SSH
   // and settings cover it without unmounting it, so count the returns.
   const homeVisible = Boolean(showHome && !managementPage && !settingsOpen);
+  // The environment's state on the home page, and so its crab's mood
+  // (crab-motion.mjs): asleep while stopped, working while busy or
+  // connecting, awake when ready.
+  const homeEnvironment = !status ? "" : environmentBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
   const [homeVisit, setHomeVisit] = useState(0);
   const homeWasVisible = useRef(homeVisible);
   useEffect(() => {
@@ -2795,9 +2800,9 @@ function App() {
               </>
             )}
             {showHome && (
-              <div className="welcome" data-environment={!status ? "" : environmentBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting"}>
+              <div className="welcome" data-environment={homeEnvironment}>
                 <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
-                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" />}
+                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeMood(homeEnvironment)} hello={homeVisit} />}
                   {storageRecovery ? <>
                     <h1>{tr("环境存储需要恢复")}</h1>
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
@@ -2813,7 +2818,7 @@ function App() {
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
-                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} status={homeTransit ? <>
+                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
                     {homeTransitTitle && homeTransitDetail.message && " · "}
                     {homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}

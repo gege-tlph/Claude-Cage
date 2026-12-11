@@ -136,8 +136,9 @@ function Typed({ text }) {
 // the home page is entered (the component mounts again); none in between,
 // and no button to change it (user 12-08). While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
-// the same quip comes back after.
-export function HomeGreeting({ name, status }) {
+// the same quip comes back after. mood, arrival: the crab's
+// (cage-logo.jsx: its mood, the arrival it waves for).
+export function HomeGreeting({ name, status, mood, arrival }) {
   const tr = useTranslation();
   const [line] = useState(() => {
     // Never the same quip twice in a row, or a return reads as no change.
@@ -148,7 +149,7 @@ export function HomeGreeting({ name, status }) {
   useEffect(() => { lastLine = line; }, [line]);
   const hello = tr(timeGreeting(new Date().getHours())) + (name ? tr("，") + name : "");
   return <div className="home-greeting">
-    <CageLogo className="welcome-logo" label="Cage lite" />
+    <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />
     <h1>{hello}</h1>
     <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
   </div>;

@@ -235,6 +235,8 @@ try {
   const stopAndCheck = async (where, { slow = false } = {}) => {
     await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
     await stopInstall.waitFor();
+    // As tall as a veil's primary button (34 px and more), not a small one.
+    assert.ok((await stopInstall.boundingBox()).height >= 34, `${where}: 停止安装 is a full-size button`);
     const job = state.status.job.id;
     const postsBefore = posts.length;
     await shot(`${where}-stop-button`);

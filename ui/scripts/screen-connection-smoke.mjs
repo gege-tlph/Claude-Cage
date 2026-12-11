@@ -308,6 +308,11 @@ try {
   await jump(30_000);
   await reopen.waitFor();
   assert.equal(await deskTitle("画面连接已断开").count(), 1);
+  // Under 重新连接画面 it is as tall as it, in the same type (user 12-12).
+  const retry = desk.getByRole("button", { name: "重新连接画面", exact: true });
+  const [reopenBox, retryBox] = [await reopen.boundingBox(), await retry.boundingBox()];
+  assert.equal(reopenBox.height, retryBox.height, "重新打开 Claude Desktop is as tall as 重新连接画面");
+  assert.equal(await reopen.evaluate(node => getComputedStyle(node).fontSize), await retry.evaluate(node => getComputedStyle(node).fontSize));
   await shot("desktop-reopen");
   await reopen.click();
   await settle(1500);
