@@ -415,7 +415,7 @@ func TestFerryWithdrawnExitUpdatesTheFerrySourceAtOnce(t *testing.T) {
 	var probeErr error
 	probed, updated := []string{}, []string{}
 	ferryProbe = func(_ context.Context, _ string, id string) error { probed = append(probed, id); return probeErr }
-	ferryUpdateNow = func(_ *Server, id string) bool { updated = append(updated, id); return true }
+	ferryUpdateNow = func(_ *Server, id string, _ bool) bool { updated = append(updated, id); return true }
 
 	if wait := s.ferryWatchOnce(); wait != ferryWatchEvery || len(updated) != 0 || len(probed) != 1 || probed[0] != p.Selected {
 		t.Fatal("working exit", wait, probed, updated)
@@ -465,7 +465,7 @@ func TestFerryExpiredUserIsNotUpdatedAgainAndAgain(t *testing.T) {
 	probeErr := errors.New("connect error")
 	updated := 0
 	ferryProbe = func(context.Context, string, string) error { return probeErr }
-	ferryUpdateNow = func(*Server, string) bool { updated++; return true }
+	ferryUpdateNow = func(*Server, string, bool) bool { updated++; return true }
 	for range 4 {
 		s.ferryWatchOnce()
 	}

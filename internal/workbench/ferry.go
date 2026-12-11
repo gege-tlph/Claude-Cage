@@ -853,6 +853,35 @@ func ferryHopEndpoint(p managedproxy.Store, route string, active func(group stri
 	return endpoint, nil
 }
 
+// ferryOwnEndpoints are the "host:port"s Cage itself talks to for Ferry: the
+// panel it signed in to (the long poll, the heartbeat) and the Ferry
+// source's subscription.
+func ferryOwnEndpoints(profile string) map[string]bool {
+	state := loadFerryState(profile)
+	own := map[string]bool{}
+	add := func(raw string) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return
+		}
+		port := u.Port()
+		if port == "" {
+			port = "443"
+		}
+		own[strings.ToLower(u.Hostname())+":"+port] = true
+	}
+	if state.Server == "" && state.Source == "" {
+		return own
+	}
+	add(state.Server)
+	if p, err := managedproxy.Load(profile); err == nil {
+		if i := ferrySourceIndex(p, state); i >= 0 {
+			add(p.Sources[i].URL)
+		}
+	}
+	return own
+}
+
 // ferrySourceClient is the client for the Ferry source: its import and
 // updates at a sign-in (viaFerry) and its later updates. host_download
 // (the 「通过主机网络更新」 tool) still uses this computer's network.
@@ -896,8 +925,17 @@ var (
 		}
 		return managedproxy.Running(ctx, s.profile, p)
 	}
-	ferryUpdateNow = func(s *Server, sourceID string) bool {
-		_, err := s.submitJob("proxy-update", func() error { return s.changeProxy("refresh", proxyInput{ID: sourceID}, nil) })
+	// ferryUpdateNow updates the Ferry source in a job. urgent: the exit in
+	// use already failed, so the update goes in at once. Otherwise it keeps
+	// the scheduled update's rules (user, 2026-12-01: an update must not cut
+	// off what runs): it applies at once only when the exit in use or a fixed
+	// hop changed, else it waits until the core is idle. Ferry's exits_rev
+	// changes with any node of the department, most of them not this
+	// computer's exit.
+	ferryUpdateNow = func(s *Server, sourceID string, urgent bool) bool {
+		_, err := s.submitJob("proxy-update", func() error {
+			return s.changeProxy("refresh", proxyInput{ID: sourceID, scheduled: !urgent}, nil)
+		})
 		return err == nil
 	}
 )
@@ -980,7 +1018,7 @@ func (s *Server) ferryWatchOnce() time.Duration {
 		w.mu.Lock()
 		due := time.Since(w.expiredUpdate) >= ferryExpiredUpdateEvery
 		w.mu.Unlock()
-		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID) {
+		if expired && due && !s.busy() && ferryUpdateNow(s, p.Sources[index].ID, false) {
 			w.mu.Lock()
 			w.expiredUpdate = time.Now()
 			w.mu.Unlock()
@@ -997,7 +1035,7 @@ func (s *Server) ferryWatchOnce() time.Duration {
 	w.failures++
 	failures := w.failures
 	w.mu.Unlock()
-	if failures < 2 || s.busy() || !ferryUpdateNow(s, p.Sources[index].ID) {
+	if failures < 2 || s.busy() || !ferryUpdateNow(s, p.Sources[index].ID, true) {
 		return ferryWatchRetry
 	}
 	failed(0)

@@ -130,7 +130,7 @@ func TestFerryReportsAndItsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := []string{}
-	ferryUpdateNow = func(_ *Server, id string) bool { updated = append(updated, id); return true }
+	ferryUpdateNow = func(_ *Server, id string, _ bool) bool { updated = append(updated, id); return true }
 
 	f.beatReply = func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"user":"张三","exits_rev":"aaaa"}`)) }
 	s.ferryNoteExit("🇦🇺 AU · SS", true)

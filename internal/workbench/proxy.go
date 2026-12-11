@@ -101,15 +101,42 @@ func (s *Server) dropStaleRefreshes(p managedproxy.Store) {
 
 // proxyCarriesConnections says the running core has a connection open. A
 // core that does not answer carries none worth waiting for: the update goes
-// in. Tests replace it.
+// in. Cage's own connections to Ferry (the long poll, held open almost all
+// the time, the heartbeat, the Ferry source's download) are not counted:
+// nobody uses them, and counting them would keep a put-off update from ever
+// going in while signed in to Ferry. Tests replace it.
 var proxyCarriesConnections = func(ctx context.Context, profile string) bool {
-	var reply struct {
-		Connections []json.RawMessage `json:"connections"`
-	}
+	var reply proxyConnectionList
 	if err := managedproxy.API(ctx, profile, "GET", "/connections", nil, &reply); err != nil {
 		return false
 	}
-	return len(reply.Connections) > 0
+	return reply.carriesOthersThan(ferryOwnEndpoints(profile))
+}
+
+// proxyConnectionList is the part of the core's /connections this reads.
+type proxyConnectionList struct {
+	Connections []struct {
+		Metadata struct {
+			Host        string `json:"host"`
+			Port        string `json:"destinationPort"`
+			InboundUser string `json:"inboundUser"`
+		} `json:"metadata"`
+	} `json:"connections"`
+}
+
+// carriesOthersThan says a connection is open to anything but own
+// ("host:port"). Cage reaches Ferry with a node's credential (ferryHopClient),
+// so a connection of the environment's own credential is the user's even when
+// it goes to the Ferry host.
+func (l proxyConnectionList) carriesOthersThan(own map[string]bool) bool {
+	for _, c := range l.Connections {
+		m := c.Metadata
+		mine := own[strings.ToLower(m.Host)+":"+m.Port] && (m.InboundUser == "" || strings.HasPrefix(m.InboundUser, "node-"))
+		if !mine {
+			return true
+		}
+	}
+	return false
 }
 
 // refreshChangesNodesInUse says an update changes a node something uses

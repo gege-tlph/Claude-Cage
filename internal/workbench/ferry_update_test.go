@@ -1,0 +1,170 @@
+package workbench
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+)
+
+// runFerryUpdate starts the update Ferry's report asks for and waits for it.
+func runFerryUpdate(t *testing.T, s *Server, sourceID string, urgent bool) {
+	t.Helper()
+	before := s.jobs.snapshot().ID
+	if !ferryUpdateNow(s, sourceID, urgent) {
+		t.Fatal("the update did not start")
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if job := s.jobs.snapshot(); job.ID != before && !job.Running {
+			s.op.Lock()
+			s.op.Unlock()
+			return
+		}
+	}
+	t.Fatal("the update job did not finish")
+}
+
+// quietFerryServer is quietRefreshServer with its source recorded as the
+// Ferry source, and the core in use.
+func quietFerryServer(t *testing.T, subscription string) (*Server, *cage.EgressGate, *int, string) {
+	t.Helper()
+	s, gate, starts, _ := quietRefreshServer(t, subscription)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFerryState(s.profile, ferryState{Source: p.Sources[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	return s, gate, starts, p.Sources[0].ID
+}
+
+// Ferry's exits_rev changes with any node of the department. An update for
+// it that leaves the exit in use as it is waits until the core is idle, as a
+// scheduled update does: no core restart, no closed network on every
+// signed-in computer (audit 12-12 H1).
+func TestFerryNewExitsWaitWhileTheExitInUseIsTheSame(t *testing.T) {
+	s, gate, starts, id := quietFerryServer(t, spareNodeAdded)
+	before := gate.Status()
+	runFerryUpdate(t, s, id, false)
+	if *starts != 0 {
+		t.Fatal("a new node nobody uses restarted the core")
+	}
+	if after := gate.Status(); after.Mode != cage.GateOpen || after.Epoch != before.Epoch {
+		t.Fatalf("a new node nobody uses closed the network: %+v", after)
+	}
+	if s.deferredProxyRefreshes[id] == nil {
+		t.Fatal("the new nodes were not kept for when the core is idle")
+	}
+	if job := s.jobs.snapshot(); job.Error != "" {
+		t.Fatal(job.Error)
+	}
+}
+
+// When Ferry dropped the exit in use the route follows it at once.
+func TestFerryNewExitsApplyAtOnceWhenTheExitInUseWasDropped(t *testing.T) {
+	s, _, starts, id := quietFerryServer(t, `proxies: [{name: qb, type: socks5, server: 192.0.2.3, port: 1}]`)
+	runFerryUpdate(t, s, id, false)
+	if *starts != 1 || len(s.deferredProxyRefreshes) != 0 {
+		t.Fatalf("a dropped exit waited for the core to be idle: %d core starts", *starts)
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := p.Find(p.Selected); !ok || n.Name != "qb" {
+		t.Fatalf("the route did not follow Ferry's new exit: %q", p.Selected)
+	}
+}
+
+// The exit watcher's update (the exit failed twice) does not wait.
+func TestFerryWatcherUpdateAppliesAtOnce(t *testing.T) {
+	s, _, starts, id := quietFerryServer(t, spareNodeAdded)
+	runFerryUpdate(t, s, id, true)
+	if *starts != 1 || len(s.deferredProxyRefreshes) != 0 {
+		t.Fatalf("the watcher's update waited: %d core starts", *starts)
+	}
+}
+
+// A new version of the exits heard while a job runs is not lost: it is kept
+// only once its update started, so the next answer tries again (audit L1).
+func TestFerryNewExitsHeardWhileBusyAreTriedAgain(t *testing.T) {
+	s, _ := ferryChainProfile(t)
+	state := loadFerryState(s.profile)
+	state.Server, state.Session, state.ExitsRev = "https://ferry.example", "session-1", "aaaa"
+	if err := saveFerryState(s.profile, state); err != nil {
+		t.Fatal(err)
+	}
+	old := ferryUpdateNow
+	t.Cleanup(func() { ferryUpdateNow = old })
+	updated := 0
+	ferryUpdateNow = func(*Server, string, bool) bool { updated++; return true }
+	s.setJobForTest(Job{ID: "other", Kind: "proxy", Running: true})
+	s.ferryTakeReport("session-1", http.StatusOK, ferryReport{ExitsRev: "bbbb"}, true)
+	if updated != 0 || loadFerryState(s.profile).ExitsRev != "aaaa" {
+		t.Fatalf("busy: %d updates, rev %q", updated, loadFerryState(s.profile).ExitsRev)
+	}
+	s.setJobForTest(Job{})
+	s.ferryTakeReport("session-1", http.StatusOK, ferryReport{ExitsRev: "bbbb"}, true)
+	if updated != 1 || loadFerryState(s.profile).ExitsRev != "bbbb" {
+		t.Fatalf("idle: %d updates, rev %q", updated, loadFerryState(s.profile).ExitsRev)
+	}
+}
+
+// Cage's own connections to Ferry (the long poll, almost always open) do not
+// count as the core carrying connections, or a put-off update would never go
+// in while signed in (audit 12-12 M2). The user's own traffic still counts,
+// even to the Ferry host.
+func TestFerryOwnConnectionsLeaveTheCoreIdle(t *testing.T) {
+	// Keep the socket path within the Windows AF_UNIX length limit.
+	profile, err := os.MkdirTemp("", "cage-conn-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(profile) })
+	p, err := managedproxy.Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import(ferrySourceName, "https://sub.ferry.example/s/abc?f=cage", []byte(`proxies: [{name: e, type: socks5, server: 192.0.2.2, port: 1}]`), "ferry", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFerryState(profile, ferryState{Server: "https://Ferry.example:8443", Source: "ferry", Session: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	reply := ""
+	serveDelayCore(t, profile, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/connections" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(reply))
+	})
+	const (
+		poll  = `{"metadata":{"host":"ferry.example","destinationPort":"8443","inboundUser":"node-abc"}}`
+		sub   = `{"metadata":{"host":"sub.ferry.example","destinationPort":"443"}}`
+		user  = `{"metadata":{"host":"claude.ai","destinationPort":"443","inboundUser":"cage"}}`
+		panel = `{"metadata":{"host":"ferry.example","destinationPort":"8443","inboundUser":"cage"}}`
+	)
+	for _, tc := range []struct {
+		name, connections string
+		want              bool
+	}{
+		{"none", ``, false},
+		{"Ferry's long poll and download", poll + "," + sub, false},
+		{"the user's traffic", poll + "," + user, true},
+		{"the user opening the Ferry panel", panel, true},
+	} {
+		reply = `{"connections":[` + tc.connections + `]}`
+		if got := proxyCarriesConnections(context.Background(), profile); got != tc.want {
+			t.Errorf("%s: carries %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

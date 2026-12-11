@@ -57,7 +57,14 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 		switch {
 		case status == http.StatusOK:
 			changed = state.ExitsRev != "" && answer.ExitsRev != "" && answer.ExitsRev != state.ExitsRev
-			state.ExitsRev, state.AccountOff, state.SessionEnded = answer.ExitsRev, "", false
+			// A new version of the exits is kept only once its update is
+			// under way (ferryTookExits): one skipped while a job ran is
+			// tried again at the next answer, not lost until the 12-hour
+			// update.
+			if !changed {
+				state.ExitsRev = answer.ExitsRev
+			}
+			state.AccountOff, state.SessionEnded = "", false
 			if answer.MaxDevices != nil {
 				state.MaxDevices = max(*answer.MaxDevices, 0)
 			}
@@ -95,14 +102,41 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 	if s.ferryFollowSubURL(state, answer.SubURL) {
 		return true
 	}
-	if changed {
-		if p, err := managedproxy.Load(s.profile); err == nil {
-			if index := ferrySourceIndex(p, state); index >= 0 && !s.busy() {
-				ferryUpdateNow(s, p.Sources[index].ID)
-			}
-		}
+	if changed && s.ferryUpdateExits(state) {
+		s.ferryTookExits(sent, answer.ExitsRev)
 	}
 	return true
+}
+
+// ferryUpdateExits starts the update a new version of the exits asks for;
+// false when it could not start now (a job runs). Without a Ferry source
+// there is nothing to update, which counts as done. The update keeps the
+// scheduled rules (ferryUpdateNow): Ferry's version covers every node of
+// the department, and most changes are not this computer's exit.
+func (s *Server) ferryUpdateExits(state ferryState) bool {
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return false
+	}
+	index := ferrySourceIndex(p, state)
+	if index < 0 {
+		return true
+	}
+	return !s.busy() && ferryUpdateNow(s, p.Sources[index].ID, false)
+}
+
+// ferryTookExits keeps the version of the exits whose update is under way,
+// for the session that heard of it.
+func (s *Server) ferryTookExits(sent, rev string) {
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		if state.Session != sent || state.ExitsRev == rev {
+			return false
+		}
+		state.ExitsRev = rev
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
 }
 
 // ferryFollowSubURL puts a new subscription link from Ferry on the Ferry
