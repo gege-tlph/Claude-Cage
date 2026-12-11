@@ -193,10 +193,21 @@ export function ClaudeDesktop({
       onRunningChange?.(running);
     }
   }, [desktop, onRunningChange]);
+  // The app's state is read afresh once the environment is up again: the one
+  // read before a stop mounted the screen on an app that no longer ran while
+  // the environment started, and 画面连接已断开 came up (live test L06,
+  // 12-12). Until then the page waits under its name.
+  const environmentUp = Boolean(status.vm_running && status.ready);
   useEffect(() => {
-    if (!refreshSignal || !status.vm_running) return;
+    if (environmentUp) return;
+    statusRevision.current++;
+    statusRequest.current = null;
+    setDesktop(null);
+  }, [environmentUp]);
+  useEffect(() => {
+    if (!refreshSignal || !environmentUp) return;
     void refresh();
-  }, [refreshSignal, status.vm_running]);
+  }, [refreshSignal, environmentUp]);
   useEffect(() => {
     if (!screenVisible || !status.vm_running || status.job?.running) return;
     let disposed = false;
