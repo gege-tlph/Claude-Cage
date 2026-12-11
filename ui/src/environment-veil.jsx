@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import { Power, RefreshCw } from "lucide-react";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
@@ -19,9 +19,16 @@ import "./environment-veil.css";
 let lastVeilGone = 0;
 const CONTINUE_WITHIN = 800;
 
+// Whether a veil showing now would follow another (the screen's connection
+// shows its own at once then, leaving no gap between the two).
+export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
+
 export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "" }) {
-  const [continued] = useState(() => Date.now() - lastVeilGone < CONTINUE_WITHIN);
-  useEffect(() => () => { lastVeilGone = Date.now(); }, []);
+  const [continued, setContinued] = useState(veilContinues);
+  // A veil that replaces another in one commit renders before that one is
+  // gone; layout effects run after the removal, so look again there.
+  useLayoutEffect(() => { if (!continued && veilContinues()) setContinued(true); }, []);
+  useLayoutEffect(() => () => { lastVeilGone = Date.now(); }, []);
   return (
     <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
       <div className="environment-veil-stage">
