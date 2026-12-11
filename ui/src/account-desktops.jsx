@@ -702,7 +702,6 @@ function DesktopPane({
   closeLabel = "关闭实例",
   toolbarCollapsible = false,
   onExitSplit,
-  claudeDesktop = false,
   ready = true,
   visible,
   windowVisible = true,
@@ -758,7 +757,7 @@ function DesktopPane({
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
   const { attempt } = screen;
-  useScreenWanted(screen, screenVisible && running, `${account.generation}:${claudeDesktop}`);
+  useScreenWanted(screen, screenVisible && running, `${account.generation}:${!account.browser_only}`);
   const sizingRef = useRef(null);
   const toolbar = useToolbarCollapse(account.id, toolbarCollapsible);
   const collapsed = toolbar.collapsed;
@@ -871,7 +870,6 @@ function DesktopPane({
             },
             container,
             {
-              claudeDesktop,
               systemClipboard: () => current.current.systemClipboard,
               clipboardActive: () => clipboardReady.current,
               syncClipboard: async () => {
@@ -1178,7 +1176,6 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             {...(a.browser_profile ? accountBrowserHeader(a) : {})}
             toolbarCollapsible={a.number > 0}
             onExitSplit={panes.length > 1 ? () => model.hidePane(a.id) : undefined}
-            claudeDesktop={!a.browser_only}
             ready={ready && !(desktopUpdating && !a.browser_only)}
             visible={visible}
             windowVisible={windowVisible}
