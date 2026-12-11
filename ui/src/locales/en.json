@@ -7413,5 +7413,15 @@
   "Ferry 出口已停用": "Ferry exit stopped",
   "使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。": "Couldn't use the account: its Ferry exit has stopped. Sign in to Ferry, or choose another exit for the account.",
   "原因是环境里的项目共享目录已断开": "the project shared folder came off the environment",
-  "保存工作后重启环境": "save your work, then restart the environment"
+  "保存工作后重启环境": "Save your work, then restart the environment",
+  "挂载范围不符合预期": "The mount scope isn't as expected",
+  "项目共享目录已断开：环境里看不到宿主刚写入的共享探针": "The project shared folder came off: the environment can't see the probe the host just wrote",
+  "宿主私有目录探针可读": "The host private folder probe is readable",
+  "不要共享主目录、Cage lite 配置目录或包含配置的上级目录": "Don't share the home folder, the Cage lite profile folder or a folder above the profile",
+  "宿主私有目录探针未能确认不可读": "The host private folder probe couldn't be confirmed unreadable",
+  "重新检测；不要共享主目录或 Cage lite 配置目录": "Check again; don't share the home folder or the Cage lite profile folder",
+  "共享探针可见但环境里无法写入": "The shared probe is visible but can't be written in the environment",
+  "确认共享目录可写后重新检测": "Make sure the shared folder is writable, then check again",
+  "共享读写探针未完成往返": "The shared read-write probe didn't complete its round trip",
+  "确认共享目录仍挂载且可写后重新检测": "Make sure the shared folder is still mounted and writable, then check again"
 }
