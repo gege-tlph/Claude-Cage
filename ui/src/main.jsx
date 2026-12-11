@@ -105,7 +105,7 @@ import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs
 import { desktopPageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
-  canStop, canSwitchSessionAccount, canUseBrowser, homeAction, startRoute, tabActions,
+  canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
@@ -3297,7 +3297,9 @@ function StatusBar(p) {
   const tr = useTranslation();
   const bar = useRef(null);
   const [items, setItem] = useStatusItems();
-  const live = p.running && !p.busy && !p.connectionError;
+  // The latency test asks the settings page's rule (canTestLatency): the
+  // running environment runs the core (audit C5).
+  const live = p.running && canTestLatency(p.availability, p.running);
   const liveKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${p.busy}:${Boolean(p.connectionError)}`;
   // Speed only reads the core's counters, so it stays on while a job runs
   // (setup, Claude Desktop downloads); latency probes and waits for the job.

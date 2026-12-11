@@ -591,6 +591,7 @@ export function SettingsPanel({
                   <h3>{tr("网络与代理")}</h3>
                 </div>
                 <ProxySettings
+                  availability={availability}
                   ferrySignIn={ferrySignIn}
                   onFerrySignInOpened={() => setFerrySignIn(0)}
                   onTool={settingsTool}

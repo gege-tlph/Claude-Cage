@@ -47,6 +47,7 @@ import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, to
 import { RouteText } from "./route-text";
 import { choose, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
+import { canTestLatency } from "./action-availability.mjs";
 
 const bytes = (v) => {
   const n = Math.max(0, Number(v) || 0);
@@ -94,7 +95,9 @@ const emptyManual = {
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
-export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
+// availability: the workbench's state (action-availability.mjs), for the
+// latency tests (canTestLatency, as the status bar asks it).
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -239,6 +242,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
     };
   }, [tab, windowVisible]);
   const busy = Boolean(pending) || Boolean(status.job?.running);
+  // 测速, a node's own test and 重新选择前置 (which tests): the core answers,
+  // no job may restart it, the backend is in reach (audit C5).
+  const measureHeld = Boolean(pending) || !canTestLatency(availability, proxy?.running);
   // The page runs in the Cage window on this computer, not a remote client.
   const thisComputer = getClientContext().mode === "local";
   const mutate = async (action, input = {}) => {
@@ -677,7 +683,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
         <button
           aria-label={tr("测速 {0}", (n.name))}
           title={tr("检测此节点到 www.gstatic.com 的 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
-          disabled={busy || !proxy.running || Boolean(n.blocked_reason)}
+          disabled={measureHeld || Boolean(n.blocked_reason)}
           onClick={() => measure([n.id])}
         >
           <Activity size={14} />
@@ -884,7 +890,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   <button
                     type="button"
                     className="proxy-route-add"
-                    disabled={busy || !proxy.running}
+                    disabled={measureHeld}
                     title={tr("测速后选出口所在地区最快的节点作前置")}
                     onClick={repickRelay}
                   >
@@ -997,7 +1003,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
             <ActionButton
               phase={speedTest.phase}
               busyLabel={tr("测速中")}
-              disabled={busy || !proxy.running || !measurable.length}
+              disabled={measureHeld || !measurable.length}
               title={tr("检测 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
               onClick={() => speedTest.run(measurable.map((n) => n.id))}
             >
