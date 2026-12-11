@@ -333,6 +333,7 @@ func TestClaudeDesktopInstallerReportsKeptPartialDownload(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the installer Bash script runs in the Linux guest, not the Windows host")
 	}
+	skipWithoutGNUFind(t)
 	dir := t.TempDir()
 	archives := filepath.Join(dir, "archives")
 	if err := os.MkdirAll(filepath.Join(archives, "partial"), 0o755); err != nil {

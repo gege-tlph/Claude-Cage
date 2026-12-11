@@ -11,7 +11,7 @@
  	info := (*fileNameInformation)(unsafe.Pointer(&buf[0]))
  	info.Flags = flags
 --- /dev/null
-+++ b/pkg/reversesshfs/rooted_windows_rename_test.go
++++ b/pkg/reversesshfs/rooted_rename_windows_test.go
 @@ -0,0 +1,40 @@
 +package reversesshfs
 +

@@ -273,6 +273,7 @@ exit 99
 
 func TestToolDownloadRecoversFromSustainedLowSpeed(t *testing.T) {
 	skipGuestScriptOnWindows(t)
+	skipWithoutGNUFind(t)
 	for _, mode := range []string{"single", "parallel"} {
 		t.Run(mode, func(t *testing.T) {
 			data := toolFixtureBytes()
