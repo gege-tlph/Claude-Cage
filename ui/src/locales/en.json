@@ -7408,5 +7408,6 @@
   "需要 HTTPS 订阅链接": "Needs an HTTPS subscription link",
   "密码至少 8 个字符": "At least 8 characters",
   "正在结束上一次操作…": "Finishing the previous run…",
-  "Ferry 登录未能保存：ferry.json 无法写入": "The Ferry sign-in couldn't be saved: ferry.json can't be written"
+  "Ferry 登录未能保存：ferry.json 无法写入": "The Ferry sign-in couldn't be saved: ferry.json can't be written",
+  "未启动": "Not started"
 }

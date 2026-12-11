@@ -168,6 +168,26 @@ export function useScreenWanted(screen, wanted, session = "") {
   }, [machine, wanted, session]);
 }
 
+// A Claude Desktop that does not run, on the Desktop page and on the other
+// accounts' panels alike: 未启动 and 打开 (user 12-12). Showing a Desktop
+// never starts it; 打开 here does. This is the one place that draws the
+// state, so its crab (resting: asleep) is set here. opening: the start was
+// sent; the same veil waits under the Desktop page's own words for it, so
+// only the crab and the title change. disabled: action-availability.mjs
+// canDesktopAction, or a request of this page still on its way. control: a
+// second button under 打开 (the page's 更新 / 修复安装).
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null }) {
+  const tr = useTranslation();
+  // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
+  // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
+  const openLabel = tr("打开 {0}", "").trim();
+  return <Veil waiting={opening} title={opening ? tr("正在打开 Claude Desktop") : tr("未启动")} className="desktop-not-started"
+    action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
+      <AppWindow size={16} aria-hidden="true" />{openLabel}
+    </button>}
+    control={opening ? null : control} />;
+}
+
 // The frozen frame and the screen's veils, over the screen in rootProps'
 // element. onReopen: offered on the veil after REOPEN_AFTER, when the screen
 // has an app to reopen.

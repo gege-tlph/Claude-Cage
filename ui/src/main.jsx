@@ -172,7 +172,6 @@ function App() {
   const [tailnetLogin, setTailnetLogin] = useState(null);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [defaultDesktopRunning, setDefaultDesktopRunning] = useState(false);
-  const [defaultDesktopStopped, setDefaultDesktopStopped] = useState(false);
   const [defaultDesktopSignal, setDefaultDesktopSignal] = useState(0);
   const [terminalChoice, setTerminalChoice] = useState(null);
   const [openingSession, setOpeningSession] = useState("");
@@ -554,7 +553,6 @@ function App() {
   }, [ferryRevoked, tr]);
   const handleDefaultDesktopRemoved = useCallback(() => {
     setDefaultDesktopRunning(false);
-    setDefaultDesktopStopped(true);
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
   const accountDesktops = useAccountDesktops(
@@ -568,14 +566,10 @@ function App() {
     Boolean(status?.account_desktops_supported && (!running || status?.ready)),
   );
   useEffect(() => {
-    if (!running) {
-      setDefaultDesktopRunning(false);
-      setDefaultDesktopStopped(false);
-    }
+    if (!running) setDefaultDesktopRunning(false);
   }, [running]);
   const handleDefaultDesktopRunning = useCallback((isRunning) => {
     setDefaultDesktopRunning(isRunning);
-    if (isRunning) setDefaultDesktopStopped(false);
     if (status?.account_desktops_supported) void accountDesktops.refresh(true);
   }, [status?.account_desktops_supported, accountDesktops.refresh]);
   const stopDefaultDesktop = async (entry, anchor = null) => {
@@ -593,7 +587,6 @@ function App() {
       }
       if (job?.error || job?.canceled) throw new Error(job.error || tr("操作已取消"));
       setDefaultDesktopRunning(false);
-      setDefaultDesktopStopped(true);
       setDefaultDesktopSignal((n) => n + 1);
       if (status?.account_desktops_supported) void accountDesktops.refresh(true);
       await refreshStatus.current?.();
@@ -1753,7 +1746,8 @@ function App() {
           const target = fallbackDesktopInstance(catalog);
           if (target) {
             setSettingsOpen(false);
-            void currentDesktops.act(target, "start");
+            // Shown, not started (user 12-12): a stopped one shows 未启动.
+            void currentDesktops.act(target, "show");
           } else if (!catalog?.default_removed) {
             currentDesktops?.clear();
             setDesktopOpen(true);
@@ -2581,7 +2575,7 @@ function App() {
                 return;
               }
               // Installing, updating or opening: the default page with its
-              // wait. A numbered Desktop would start a job the backend refuses now.
+              // wait.
               if (desktopPageBusy) {
                 accountDesktops.clear();
                 setManagementPage(""); setHome(false); setDesktopOpen(true);
@@ -2590,7 +2584,8 @@ function App() {
               const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
               const target = fallbackDesktopInstance(catalog);
               if (target) {
-                void accountDesktops.act(target, "start");
+                // Shown, not started (user 12-12): a stopped one shows 未启动.
+                void accountDesktops.act(target, "show");
                 return;
               }
               if (catalog?.default_removed) return;
@@ -2709,11 +2704,11 @@ function App() {
                 status={status} visible={!settingsOpen && !managementPage} remoteRef={remote} focused={focused} split={split}
                 onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                 refreshSignal={defaultDesktopSignal}
-                autoStart={!defaultDesktopStopped}
                 onRunningChange={handleDefaultDesktopRunning}
                 onTool={failureTool}
                 onConfirm={confirm}
                 offline={Boolean(connectionError)}
+                availability={availability}
               />}
             />}
             {/* The browser page without a tab while the environment is not up. */}
