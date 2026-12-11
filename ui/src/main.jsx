@@ -1327,7 +1327,10 @@ function App() {
     } finally {
       readingGuestChoice.current = false;
     }
-    if (read.fresh || !validGuestChoice(read.choice)) {
+    // On home already, a new environment starts as its picker would start it
+    // (a click before the picker has answered; review cage-ec 12-12).
+    const onHome = showHome && !managementPage;
+    if (!(read.fresh && onHome) && (read.fresh || !validGuestChoice(read.choice))) {
       setManagementPage(""); setDesktopOpen(false); setHome(true);
       return;
     }

@@ -21,10 +21,9 @@ func wireGuardKey(fill byte) string {
 	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{fill}, 32))
 }
 
-// Upstream #1629 (4e70fa12, 43a4a019, 322a37fa), adapted: WireGuard nodes stay
-// TCP-only like every other node (udp: false, as the fork always writes); the
-// tunnel's own UDP to the server does not depend on it.
-func TestWireGuardImportPreservesInlineKeyAndAmneziaOptions(t *testing.T) {
+// Upstream #1629 (4e70fa12, 43a4a019, 322a37fa): an explicit udp: true on a
+// WireGuard node is kept (user D-e5-2, 12-12); other protocols stay TCP-only.
+func TestWireGuardImportPreservesInlineKeyUDPAndAmneziaOptions(t *testing.T) {
 	profile := t.TempDir()
 	s, err := Load(profile)
 	if err != nil {
@@ -69,8 +68,8 @@ func TestWireGuardImportPreservesInlineKeyAndAmneziaOptions(t *testing.T) {
 			socks = n
 		}
 	}
-	if wg.Type != "wireguard" || wg.Config["private-key"] != wireGuardExampleKey || wg.Config["udp"] != false {
-		t.Fatalf("wireguard node was not kept with its inline key, TCP-only: %+v", wg.Config)
+	if wg.Type != "wireguard" || wg.Config["private-key"] != wireGuardExampleKey || wg.Config["udp"] != true {
+		t.Fatalf("wireguard node was not kept with its inline key and udp: %+v", wg.Config)
 	}
 	if socks.Type != "socks5" || socks.Config["udp"] != false {
 		t.Fatalf("non-wireguard udp was not forced off: %+v", socks.Config)
@@ -99,12 +98,12 @@ func TestWireGuardImportPreservesInlineKeyAndAmneziaOptions(t *testing.T) {
 	if got == nil {
 		t.Fatal("runtime dropped the wireguard node")
 	}
-	if got["udp"] != false || got["private-key"] != wireGuardExampleKey || !reflect.DeepEqual(got["amnezia-wg-option"], wantAmnezia) {
+	if got["udp"] != true || got["private-key"] != wireGuardExampleKey || !reflect.DeepEqual(got["amnezia-wg-option"], wantAmnezia) {
 		t.Fatalf("runtime did not pass the wireguard fields to the core: %#v", got)
 	}
 }
 
-func TestWireGuardNodesStayTCPOnly(t *testing.T) {
+func TestWireGuardUDPStaysOnOnlyForExplicitTrue(t *testing.T) {
 	key := wireGuardKey(1)
 	data := `proxies:
  - {name: on, type: wireguard, server: 203.0.113.10, port: 51820, ip: 10.0.0.2, private-key: "` + key + `", udp: true}
@@ -118,7 +117,7 @@ func TestWireGuardNodesStayTCPOnly(t *testing.T) {
 	if err := s.Import("udp", "", []byte(data), "udp", 0, ""); err != nil || s.Count() != 6 {
 		t.Fatalf("count=%d err=%v skipped=%+v", s.Count(), err, s.Sources[0].Skipped)
 	}
-	want := map[string]any{"on": false, "off": false, "omit": false, "upper": false, "http": false, "vless": false}
+	want := map[string]any{"on": true, "off": false, "omit": false, "upper": true, "http": false, "vless": false}
 	for _, n := range s.Sources[0].Nodes {
 		if n.Config["udp"] != want[n.Name] || n.Config["UDP"] != nil {
 			t.Fatalf("%s udp=%v UDP=%v, want %v", n.Name, n.Config["udp"], n.Config["UDP"], want[n.Name])
@@ -223,7 +222,7 @@ func TestInlineWireGuardKeyStaysRejectedOnOtherProtocols(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.Sources[0].Nodes[0].Config
-	if got["private-key"] != wireGuardKey(7) || got["Private_Key"] != nil || got["udp"] != false {
+	if got["private-key"] != wireGuardKey(7) || got["Private_Key"] != nil || got["udp"] != true {
 		t.Fatalf("private-key spelling was not canonicalized: %#v", got)
 	}
 }
