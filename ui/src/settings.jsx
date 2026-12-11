@@ -1,5 +1,6 @@
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
+import { canArchiveSession, canChangeSettings, canProbeExit, reachable } from "./action-availability.mjs";
 import { Smartphone } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
 import { KeyRound } from "lucide-react";
@@ -96,6 +97,9 @@ export function SettingsPanel({
   // onTool runs a failure card's tool this page does not run itself (启动环境,
   // 重启环境, 更新订阅…) as the workbench does.
   onTool,
+  // The workbench's state for action-availability.mjs (main.jsx), the
+  // connection's included: every control here asks its rule.
+  availability = { job: status?.job, running: Boolean(status?.vm_running), ready: Boolean(status?.ready), storageRecovery: Boolean(status?.storage_recovery?.required) },
 }) {
   const tr = useTranslation();
   const [localKeyboard, setLocalKeyboard] = useState(() => clientKeyboard(current.keyboard));
@@ -166,8 +170,10 @@ export function SettingsPanel({
     "exit_policy",
     "direct_lan",
   ].some((k) => settingChanged(k, draft, current));
-  const busy =
-    Boolean(status.job?.running) || Boolean(status.storage_recovery?.required) || probing || submitting || Boolean(jobId);
+  // Any job, the storage recovery and a backend out of reach hold what this
+  // page sends (canChangeSettings), and so does its own probe or save.
+  const busy = !canChangeSettings(availability) || probing || submitting || Boolean(jobId);
+  const offline = !reachable(availability);
   // Project folders of the other guest systems are always read directly.
   const update = (key, value) => {
     setDraft((p) => ({ ...p, [key]: value }));
@@ -519,17 +525,21 @@ export function SettingsPanel({
       </aside>
       <div className="settings-main">
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : section === "account" ? "settings-content settings-content--account" : section === "mobile" ? "settings-content settings-content--remote" : "settings-content"} ref={contentRef}>
-          {section === "appearance" && <AppearanceSettings />}
+          {/* Out of reach (and in the storage recovery, which refuses their
+              writes) these wait as well; they sit outside the page's fieldset. */}
+          {section === "appearance" && <fieldset className="settings-reach" disabled={offline}><AppearanceSettings /></fieldset>}
           {section === "notifications" && <NotificationSettings />}
-          {section === "about" && <AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} />}
+          {section === "about" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} /></fieldset>}
           {section === "archived-sessions" && <>
             <div className="section-title">
               <h3>{tr("已归档会话")}</h3>
             </div>
-            <ArchivedSessions ready={status.ready && !busy} />
+            <fieldset className="settings-reach" disabled={offline}><ArchivedSessions ready={status.ready && !busy} canRestore={canArchiveSession(availability)} /></fieldset>
           </>}
-          {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
-          {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
+          {section === "vault" && <fieldset className="settings-reach" disabled={offline}><PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} /></fieldset>}
+          {/* The account's routes are served in the storage recovery; its
+              usage panel is not (offline). */}
+          {section === "account" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AccountSettings busy={busy} usageHeld={offline} onDirty={setAccountDirty} onConfirm={onConfirm} /></fieldset>}
           {/* The title and tabs stay usable while a task runs (the status bar
               shows the task); the tabs' own controls wait as before (fieldset below). */}
           {section === "project" && <>
@@ -577,7 +587,7 @@ export function SettingsPanel({
                           </small>
                         </div>
                         <div className="settings-row-control">
-                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy} onClick={exitProbe.run}>
+                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy || !canProbeExit(availability)} onClick={exitProbe.run}>
                             {tr("检测出口")}
                           </ActionButton>
                         </div>
@@ -762,7 +772,7 @@ export function SettingsPanel({
                     </span>
                     <span className="settings-row-inline">
                       {draft.auto_timezone && (
-                        <ActionButton className="quiet-button" phase={zoneProbe.phase} busyLabel={tr("检测中")} onClick={zoneProbe.run} disabled={busy}>
+                        <ActionButton className="quiet-button" phase={zoneProbe.phase} busyLabel={tr("检测中")} onClick={zoneProbe.run} disabled={busy || !canProbeExit(availability)}>
                           {tr("现在检测")}
                         </ActionButton>
                       )}
@@ -804,7 +814,7 @@ export function SettingsPanel({
                     </span>
                     <span className="settings-row-inline">
                       {draft.auto_language && (
-                        <ActionButton className="quiet-button" phase={languageProbe.phase} busyLabel={tr("检测中")} onClick={languageProbe.run} disabled={busy}>
+                        <ActionButton className="quiet-button" phase={languageProbe.phase} busyLabel={tr("检测中")} onClick={languageProbe.run} disabled={busy || !canProbeExit(availability)}>
                           {tr("现在检测")}
                         </ActionButton>
                       )}
@@ -1100,7 +1110,7 @@ export function SettingsPanel({
               </>
             )}
           </fieldset>
-          {error && failure && <FailureCard compact failure={failure} hide={section === "network" ? ["settings:network"] : []} onTool={settingsTool} />}
+          {error && failure && <FailureCard compact failure={failure} hide={section === "network" ? ["settings:network"] : []} onTool={settingsTool} busy={busy} />}
           {error && (
             <div role={failure ? undefined : "alert"} className={failure ? "settings-failure-actions" : "error-message"}>
               {!failure && <SafetyMessage message={error} />}

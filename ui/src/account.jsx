@@ -1177,7 +1177,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   );
 }
 
-export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
+export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDirty, onConfirm }) {
   const tr = useTranslation();
   const { account, act, refresh } = useAccount();
   const [name, setName] = useState(account.username),
@@ -1315,7 +1315,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
         </fieldset>
       </form>
       {(feedbackTarget === "profile" || !passwordOpen) && feedback}
-      <TokenUsagePanel onConfirm={onConfirm} />
+      <TokenUsagePanel onConfirm={onConfirm} held={usageHeld} />
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
         <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
           <fieldset disabled={busy || environmentBusy}>

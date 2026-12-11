@@ -3057,6 +3057,7 @@ function App() {
           carryOn={settingsCarryOn}
           onCarryOn={() => startEnvironment(startOptions())}
           onTool={failureTool}
+          availability={availability}
         />
       )}
       {projectDialog && (
