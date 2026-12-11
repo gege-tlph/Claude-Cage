@@ -281,7 +281,9 @@ export function SettingsPanel({
     throw new Error(name);
   };
   const exitProbe = useAction(check), zoneProbe = useAction(check), languageProbe = useAction(check);
-  const save = async ({ saveStaticDraft = false, confirmed = false } = {}) => {
+  // edits: the draft to save, when applyAll rebased it on what a node's apply
+  // saved meanwhile; else the draft as shown.
+  const save = async ({ saveStaticDraft = false, confirmed = false, edits = draft } = {}) => {
     if (busy) return;
     if (saveStaticDraft) {
       if (
@@ -304,7 +306,7 @@ export function SettingsPanel({
     setSubmitting(true);
     savePhase.start();
     try {
-      const payload = { ...draft };
+      const payload = { ...edits };
       delete payload.browser_home_url;
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
@@ -343,6 +345,7 @@ export function SettingsPanel({
     const confirmed = (environmentChanged && running) || restartAfter;
     if (confirmed && !(await confirmRestart())) return;
     const alone = !changed && !proxyPending;
+    let edits = draft;
     if (resourcePending) {
       if (alone) savePhase.start();
       if (!(await resourcePending.save())) {
@@ -371,8 +374,17 @@ export function SettingsPanel({
       // An exit in another time zone restarted the environment; the
       // settings wait for that start to end.
       await settleJob(api);
+      // The apply saved the new node's IP rules (they belong to the node), and
+      // this click's draft still holds the old node's: saving it would bind
+      // the old node's IPv4 to the new node (cage-ec 12-13). The settings are
+      // saved on top of what is saved now: the new node's exit_policy, and
+      // what the user did not edit as the backend left it.
+      if (changed) {
+        const saved = await api("/settings").catch(() => null);
+        if (saved) edits = { ...followSaved(draft, current, saved), exit_policy: saved.exit_policy };
+      }
     }
-    const job = changed ? await save({ confirmed }) : "";
+    const job = changed ? await save({ confirmed, edits }) : "";
     if (restartAfter) {
       if (changed && !job) return; // the save failed and says so
       try {

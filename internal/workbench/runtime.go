@@ -1006,13 +1006,31 @@ func (s *Server) runNetworkMonitorTick(ctx context.Context, skipped *int) {
 		timing.result = "cancelled"
 		return
 	}
+	ran := false
 	s.withNetworkMonitorLock(timing, skipped, func() {
+		ran = true
 		if ctx.Err() != nil {
 			timing.result = "cancelled"
 			return
 		}
 		s.monitorNetworkTick(observed, timing)
 	})
+	// The Claude Desktop install holds the lock shared for its whole run, so
+	// the tick above never ran then, and with it the Ferry exit watcher, the
+	// heartbeat (Ferry showed the computer offline) and the revoke cleanup
+	// (Ferry audit 12-12 L7). They take no lock: they read files, talk to
+	// Ferry and submit jobs, which wait for the install as any job does.
+	if !ran && ctx.Err() == nil && s.installRunsAlone() {
+		s.ferryWatchExit()
+		timing.stage("ferry_watch")
+	}
+}
+
+// installRunsAlone: the job that runs is the Claude Desktop install, the one
+// that holds the operation lock shared (sharedJobKind).
+func (s *Server) installRunsAlone() bool {
+	job := s.jobs.snapshot()
+	return job.Running && sharedJobKind(job.Kind)
 }
 
 func (s *Server) withNetworkMonitorLock(timing *monitorTiming, skipped *int, tick func()) {

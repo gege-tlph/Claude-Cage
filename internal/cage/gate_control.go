@@ -101,7 +101,7 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(temporary.Name(), filepath.Join(instanceDir, gateRecordName))
+		err = durable.Replace(temporary.Name(), filepath.Join(instanceDir, gateRecordName))
 	}
 	if err == nil {
 		err = durable.SyncDir(instanceDir)

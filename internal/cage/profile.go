@@ -99,7 +99,7 @@ func (c Config) RecordRunningAt(dir string) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, "cage-running.json")); err != nil {
+	if err = durable.Replace(f.Name(), filepath.Join(dir, "cage-running.json")); err != nil {
 		return err
 	}
 	return durable.SyncDir(dir)

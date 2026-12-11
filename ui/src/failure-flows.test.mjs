@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FERRY_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, reapplyNode, refreshSource, settleJob } from "./failure-flows.mjs";
+import { FERRY_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, reapplyNode, refreshSource, runFerryJob, settleJob, waitForJob } from "./failure-flows.mjs";
 
 // A fake /status that runs job "r1" for a given number of reads.
 function backend(reads) {
@@ -178,4 +178,33 @@ test("refreshSource keeps the plain confirmation when Ferry no longer serves the
     assert.equal(job.routeDropped, true);
     assert.deepEqual(paths(), ["/proxy/refresh air", "/proxy/refresh j1"]);
   }
+});
+
+// A backend where job "f1" was replaced by "f2": /agent/jobs/f1 has how it
+// ended, or answers 410 once it is no longer known (audit 12-12 UI L6).
+function replacedBackend(before) {
+  return async (path) => {
+    if (path === "/status") return { job: { id: "f2", running: true } };
+    if (path === "/agent/jobs/f1") {
+      if (!before) throw Object.assign(new Error("Original job no longer available"), { status: 410 });
+      return before;
+    }
+    throw new Error(path);
+  };
+}
+
+test("waitForJob reads how a replaced job ended", async () => {
+  const done = { id: "f1", running: false, error: "" };
+  assert.deepEqual(await waitForJob(replacedBackend(done), "f1", 0), done);
+  assert.equal(await waitForJob(replacedBackend(null), "f1", 0), null);
+});
+
+test("runFerryJob takes a replaced job by how it ended, never as applied when unknown", async () => {
+  const applied = { id: "f1", running: false, error: "" };
+  assert.deepEqual(await runFerryJob(replacedBackend(applied), { id: "f1" }, { interval: 0 }), applied);
+  const failed = { id: "f1", running: false, error: "更新失败", recovery: "proxy-route-removed", failure: { title: "x" } };
+  await assert.rejects(runFerryJob(replacedBackend(failed), { id: "f1" }, { interval: 0 }), (e) => e.jobEnded && e.recovery === "proxy-route-removed" && e.failure?.title === "x");
+  await assert.rejects(runFerryJob(replacedBackend(null), { id: "f1" }, { interval: 0 }), /操作已被其他任务替代/);
+  await assert.rejects(runFerryJob(replacedBackend({ id: "f1", running: false, canceled: true }), { id: "f1" }, { interval: 0 }), /已取消/);
+  await assert.rejects(runFerryJob(replacedBackend(null), {}, { interval: 0 }), /操作未返回任务编号/);
 });

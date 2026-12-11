@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 )
 
 type Identity struct {
@@ -163,7 +165,7 @@ func Save(cache string, plan Plan) error {
 	if err = errors.Join(err, closeErr); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(cache, sourceRecord))
+	return durable.Replace(file.Name(), filepath.Join(cache, sourceRecord))
 }
 
 func Load(cache string) (Plan, error) {

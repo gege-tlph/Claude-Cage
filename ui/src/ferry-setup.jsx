@@ -10,6 +10,7 @@ import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { ferryOwnLink } from "./ferry-link.mjs";
 import { regionLabel } from "./proxy-region.mjs";
 import { FERRY_SERVER } from "./ferry-preset.mjs";
+import { runFerryJob } from "./failure-flows.mjs";
 import { deviceState, sortDevices } from "./ferry-devices.mjs";
 import { StatusIcon } from "./status-icon";
 import { Modal } from "./modal";
@@ -211,7 +212,6 @@ const LOGIN_STEPS = ["relay", "connect", "ferry", "exit", "account"];
 const STATE_ICON = { running: "busy", done: "done", failed: "fail" };
 export { RELAY_SOURCE } from "./ferry-chain.mjs";
 const FERRY_SOURCE = "Ferry";
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const httpsAddress = (value) => {
   try { const u = new URL(value.trim()); return u.protocol === "https:" && Boolean(u.hostname); } catch { return false; }
 };
@@ -308,18 +308,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   const firstRunAccount = !inline && !account?.exists;
 
   const mark = (key, state) => setStates((current) => ({ ...current, [key]: state }));
-  const waitJob = async (job) => {
-    if (!job?.id) throw new Error(tr("操作未返回任务编号，请核对状态后重试。"));
-    for (;;) {
-      await sleep(500);
-      const current = (await api("/status")).job;
-      if (current?.id !== job.id) throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
-      if (!current.running) {
-        if (current.error) throw Object.assign(new Error(current.error), { jobEnded: true, recovery: current.recovery || "", jobId: current.id });
-        return current;
-      }
-    }
-  };
+  const waitJob = (job) => runFerryJob(api, job, { tr });
   const proxyJob = async (action, input) => waitJob(await api(`/proxy/${action}`, input));
   const aliveNow = () => alive.current;
 

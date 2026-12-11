@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -779,5 +780,47 @@ func TestFerryCleanupWaitsWhenTheStoppedExitsCannotBeRecorded(t *testing.T) {
 	}
 	if !loadFerryState(s.profile).Cleanup {
 		t.Fatal("the cleanup is no longer pending")
+	}
+}
+
+// A Ferry exit alone falls back to the relay subscription's first node that
+// answers a delay test, and to its first node when none does (audit 12-12 I5).
+func TestFerryFallbackIsMeasured(t *testing.T) {
+	nodes := []byte("proxies:\n  - {name: \"🇦🇺 悉尼 01\", type: socks5, server: 192.0.2.10, port: 1080}\n  - {name: \"🇯🇵 东京 01\", type: socks5, server: 192.0.2.11, port: 1080}\n")
+	exits := []byte("proxies:\n  - {name: \"🇦🇺 AU\", type: socks5, server: 192.0.2.20, port: 1080}\n")
+	p, _ := managedproxy.Load(t.TempDir())
+	if err := p.Import(ferryRelaySourceName, "", nodes, "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import(ferrySourceName, ferryTestSub, exits, "ferry", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	sydney, tokyo := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "relay", "🇯🇵 东京 01")
+	p.Selected = ferryNodeID(t, p, "ferry", "🇦🇺 AU")
+	plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" })
+	if plan.node != sydney || !slices.Equal(plan.relays, []string{sydney, tokyo}) {
+		t.Fatalf("%+v", plan)
+	}
+	working := map[string]bool{tokyo: true}
+	previous := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = previous })
+	measureProxyDelay = func(_ context.Context, _, id string) (int, string, error) {
+		if working[id] {
+			return 80, proxyDelayPrimaryURL, nil
+		}
+		return 0, "", errors.New("timeout")
+	}
+	s := &Server{profile: t.TempDir()}
+	if got := s.ferryMeasuredFallback(plan.relays); got != tokyo {
+		t.Fatalf("measured fallback %q, want the working 东京 node", got)
+	}
+	working = map[string]bool{}
+	if got := s.ferryMeasuredFallback(plan.relays); got != sydney {
+		t.Fatalf("none answers: %q, want the first node", got)
+	}
+	// A route with its own 前置 falls back to it, untested as before.
+	p.Chain = []string{tokyo, p.Selected}
+	if plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" }); plan.node != tokyo || plan.relays != nil {
+		t.Fatalf("%+v", plan)
 	}
 }

@@ -571,16 +571,15 @@ func saveFerryState(profile string, state ferryState) error {
 	if profile == "" {
 		return nil
 	}
-	_, err := ferryFileRetry(func() ([]byte, error) { return nil, writePrivate(filepath.Join(profile, "ferry.json"), state) })
-	return err
+	// writePrivate waits while another read holds the file (durable.Replace).
+	return writePrivate(filepath.Join(profile, "ferry.json"), state)
 }
 
-// ferryFileRetry runs a read or write of ferry.json again for a moment while
-// Windows says the file is busy. Replacing it fails with "Access is denied"
-// while any other read has it open (the card reads it every few seconds,
-// the long poll, the heartbeat and the watcher too), and a read during that
-// replace fails the same way: the change was lost (the long poll's next
-// state, review 12-12), or the state read as missing.
+// ferryFileRetry runs a read of ferry.json again for a moment while Windows
+// says the file is busy: a read that meets the replacement of the file fails
+// with "Access is denied" too, and the state read as missing (the card reads
+// it every few seconds, the long poll, the heartbeat and the watcher too).
+// The write side waits in writePrivate (durable.Replace).
 func ferryFileRetry(op func() ([]byte, error)) ([]byte, error) {
 	raw, err := op()
 	for try := 0; err != nil && ferryFileBusy(err) && try < ferryFileRetries; try++ {

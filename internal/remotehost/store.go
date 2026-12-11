@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -209,7 +210,7 @@ func (s *Store) write(profiles []HostProfile) error {
 	}
 	err = errors.Join(err, file.Close())
 	if err == nil {
-		err = os.Rename(tmp, filepath.Join(s.profile, "remote-hosts.json"))
+		err = durable.Replace(tmp, filepath.Join(s.profile, "remote-hosts.json"))
 	}
 	if err != nil {
 		return failure("profile_write", "远程主机配置未能保存，现有文件保持不变")

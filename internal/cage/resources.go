@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -602,7 +603,7 @@ func writeResourceStatus(dir string, status ResourceStatus) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, "cage-resources.json"))
+	return durable.Replace(f.Name(), filepath.Join(dir, "cage-resources.json"))
 }
 
 func ReadResourceStatus(dir string) (ResourceStatus, error) {

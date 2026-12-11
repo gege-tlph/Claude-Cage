@@ -5,10 +5,12 @@ import (
 	"errors"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 )
 
 // Local relays (#595, #787): a proxy port on this computer that the user
@@ -95,6 +97,24 @@ func nodePort(v any) int {
 func (s Store) LocalRelay(id string) bool {
 	n, ok := s.Find(id)
 	return ok && s.relays().relay(n.Config)
+}
+
+// localRelayEndpoint is an allowed local relay's own proxy URL, for a client
+// that dials the 前置 itself (RelayEndpoint). Not for a blocked one: its port
+// was revoked.
+func (s Store) localRelayEndpoint(id string) (string, bool) {
+	n, ok := s.Find(id)
+	if !ok || s.BlockedNodes()[id] != "" || !s.relays().relay(n.Config) {
+		return "", false
+	}
+	typ, _ := n.Config["type"].(string)
+	u := url.URL{Scheme: typ, Host: net.JoinHostPort(localRelayHost, strconv.Itoa(nodePort(n.Config["port"])))}
+	user, _ := n.Config["username"].(string)
+	password, _ := n.Config["password"].(string)
+	if user != "" || password != "" {
+		u.User = url.UserPassword(user, password)
+	}
+	return u.String(), true
 }
 
 // AllowLocalRelay adds a port; RevokeLocalRelay removes it. Revoking blocks

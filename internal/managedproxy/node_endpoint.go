@@ -42,11 +42,18 @@ func (s Store) NodeEndpoint(id string) (string, error) {
 // credentials of the hop before the exit (its 前置). For an auto 前置 there
 // that is the node it uses now (active names it from the core's group), or
 // its first candidate while the core does not say. ok is false for a route
-// of one node, which has no 前置.
+// of one node, which has no 前置. A local relay as the 前置 (a proxy port
+// on this computer the user allowed) is its own address: the core keeps no
+// user for it, since it is never an exit, and it is the whole hop (it dials
+// through nothing). NodeEndpoint refused it, so Ferry was unreachable with
+// 「本机代理端口不能用作节点」 (Ferry audit 12-12 L6).
 func (s Store) RelayEndpoint(active func(group string) string) (endpoint string, ok bool, err error) {
 	id, ok, err := s.RelayNode(active)
 	if err != nil || !ok {
 		return "", false, err
+	}
+	if endpoint, local := s.localRelayEndpoint(id); local {
+		return endpoint, true, nil
 	}
 	endpoint, err = s.NodeEndpoint(id)
 	return endpoint, err == nil, err
