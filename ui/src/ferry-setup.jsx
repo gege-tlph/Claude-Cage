@@ -337,20 +337,27 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     ctx.routeChanged = true;
     await proxyJob(action, input);
   };
+  // True only when the route went back: a put-back that failed (its nodes
+  // gone meanwhile) leaves the caller to fall back (review 12-12 #2).
   const putBack = async (ctx) => {
     if (!ctx.routeChanged || !ctx.before) return false;
     ctx.routeChanged = false;
-    await proxyJob(ctx.before.action, ctx.before.input).catch(() => {});
-    return true;
+    return proxyJob(ctx.before.action, ctx.before.input).then(() => true, () => false);
   };
   // A relay subscription a new link replaced goes once neither the route nor
   // the route to put back uses it: until the new one is shown to work, the
   // old one stays (audit 12-12 H1).
+  // Nor a Claude account's exit or 前置 (review 12-12 #11): unknown
+  // accounts (the list not read) keep it too; before the account exists
+  // there are none.
   const dropReplaced = async (ctx) => {
     if (!ctx.replaced.length) return;
     const proxy = await api("/proxy");
+    const accounts = await api("/claude-accounts").catch((e) => (e?.status === 423 ? { accounts: [] } : null));
+    if (!accounts) return;
     const used = new Set([...routeNodes(proxy), ...(ctx.before?.input.node_ids || []), ctx.before?.input.node_id,
-      ...(ctx.before?.input.hops || []).flatMap((hop) => (hop?.relay ? hop.relay.node_ids || [] : [hop?.node_id]))]);
+      ...(ctx.before?.input.hops || []).flatMap((hop) => (hop?.relay ? hop.relay.node_ids || [] : [hop?.node_id])),
+      ...(accounts.accounts || []).flatMap((account) => [account.proxy_node_id, account.proxy_via_id])]);
     for (const old of [...ctx.replaced]) {
       const source = proxy.sources.find((item) => item.id === old.id);
       if (source?.nodes.some((node) => used.has(node.id))) continue;
@@ -365,7 +372,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     relay: async (ctx) => {
       const url = form.relay.trim();
       // The relay imported before — by this run, or before the inline card.
-      const kept = ctx.relaySource || keptRelay;
+      let kept = ctx.relaySource || keptRelay;
       if (kept && !url) {
         ctx.relaySource = (await api("/proxy")).sources.find((s) => s.id === kept.id) || null;
       } else {
@@ -375,9 +382,16 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         // (another airport has none of them), which it always does here
         // (audit 12-12 H1); confirming that update would drop the route, and
         // the network, before the new link was shown to work.
+        // A link this run imported already is used again, not a second copy.
         const before = await api("/proxy");
-        await proxyJob("import", { name: RELAY_SOURCE, url, interval_hours: kept?.interval_hours || 24, host_download: true });
-        const added = newSource(before, await api("/proxy"));
+        let added = before.sources.find((s) => s.id === ctx.imported?.[url]) || null;
+        if (!added) {
+          await proxyJob("import", { name: RELAY_SOURCE, url, interval_hours: kept?.interval_hours || 24, host_download: true });
+          added = newSource(before, await api("/proxy"));
+          if (added) ctx.imported = { ...ctx.imported, [url]: added.id };
+        }
+        if (kept && added && kept.id === added.id) kept = null;
+        if (added) ctx.replaced = ctx.replaced.filter((item) => item.id !== added.id);
         if (kept && added && !ctx.replaced.some((item) => item.id === kept.id)) ctx.replaced.push(kept);
         ctx.relaySource = added;
       }
@@ -414,6 +428,11 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // The Ferry sign-in only: an account made before keeps its own password.
       const before = await api("/proxy");
       const login = () => api("/ferry/login", { server: form.server.trim(), username: form.username.trim(), password: form.password });
+      // A route still on a relay subscription being replaced (Ferry refused
+      // it as its own link, say) signs in through the new relay instead:
+      // Ferry checks the relay the sign-in goes through (review 12-12 #3).
+      const onReplaced = routeNodes(before).some((id) => ctx.replaced.some((old) => old.nodes?.some((node) => node.id === id)));
+      if (onReplaced && ctx.bestRelay) await changeRoute(ctx, "select", { node_id: ctx.bestRelay });
       let answer;
       try {
         try {
@@ -477,6 +496,9 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // Each relay → exit pair is applied and tried through to the exit
       // (ferry-chain.mjs): a relay in the exit's region is kept at once, else
       // the nearest regions' fastest whole chain.
+      // Until settle ran, a failure here puts the route back as any other
+      // step's does (runSteps; review 12-12 #5).
+      ctx.chainSettled = false;
       const exits = orderedExits(ctx.ferrySource.nodes, ctx.exits);
       if (!exits.length) throw new Error(tr("Ferry 账号没有可用出口"));
       ctx.relayResults = await measureNearExits(api, { exits, candidates: ctx.relaySource.nodes, results: ctx.relayResults, alive: aliveNow });
@@ -488,6 +510,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // audit 12-12 M3), else the best relay alone keeps it working. Its own
       // failure would hide why: no pair reached a Ferry exit.
       const settle = async () => {
+        ctx.chainSettled = true;
         if (!(await putBack(ctx))) await proxyJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
       };
       const failures = [];
@@ -545,7 +568,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
             mark(key, "done");
           }
         } catch (e) {
-          if (failed !== "chain") await putBack(ctx);
+          if (failed !== "chain" || !ctx.chainSettled) await putBack(ctx);
           throw e;
         }
         // Signed in, the exits imported and the account made: the password

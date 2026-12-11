@@ -297,3 +297,29 @@ test("one Ferry run at a time: a second waits for the first to end", async () =>
   assert.deepEqual(order, ["first", "second"]);
   assert.equal(waited, true);
 });
+
+// The Ferry exit used alone, working: 恢复 builds a chain, and when no pair
+// works the exit goes back on, not a lone relay (review 12-12).
+test("restoreFerryChain puts a working exit used alone back when no pair works", async () => {
+  const proxy = {
+    running: true, selected: "ss", route: ["ss"],
+    sources: [
+      { id: "r", name: "前置订阅", remote: true, nodes: relays },
+      { id: "f", name: "Ferry", remote: true, nodes: ferryNodes },
+    ],
+  };
+  const jobs = [];
+  const api = async (path, body) => {
+    if (path === "/proxy") return proxy;
+    if (path === "/ferry") return { source: "f", exits: ferryExits, exit_ok: true };
+    if (path === "/proxy/delay") {
+      if (ferryNodes.some((node) => node.id === body.node_id)) throw Object.assign(new Error("测速失败：连接节点或前置失败"), { status: 400 });
+      const relay = results.find((r) => r.node_id === body.node_id);
+      if (relay?.delay) return relay;
+      throw Object.assign(new Error("测速超时"), { status: 400 });
+    }
+    throw new Error(path);
+  };
+  await assert.rejects(restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口/);
+  assert.equal(jobs.at(-1), "select ss");
+});

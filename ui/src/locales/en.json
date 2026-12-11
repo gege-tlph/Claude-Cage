@@ -7404,7 +7404,7 @@
   "；最后一次 {0} → {1}：{2}": "; last tried {0} → {1}: {2}",
   "未导入 Ferry 出口": "Ferry exits not imported",
   "这台电脑的 Ferry 出口将停用，代理将改用前置节点，正在进行的连接将断开，请确认你的工作已保存。": "This computer's Ferry exits will stop, the proxy will switch to the relay node, and open connections will drop. Make sure your work is saved.",
-  "当前前置或出口将从订阅中移除，代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。": "The current relay or exit will be removed from the subscription and the chain will be paired again with the new nodes; the network will be off meanwhile. Make sure your work is saved.",
+  "当前前置或出口已不在更新后的订阅里，代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。": "The current relay or exit is no longer in the updated subscription. The chain will be paired again with the new nodes and the network will be off meanwhile. Make sure your work is saved.",
   "需要 HTTPS 订阅链接": "Needs an HTTPS subscription link",
   "密码至少 8 个字符": "At least 8 characters",
   "正在结束上一次操作…": "Finishing the previous run…",

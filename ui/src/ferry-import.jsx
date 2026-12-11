@@ -89,7 +89,11 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   // The Ferry exit the exit watcher could not reach (known.exit_ok false):
   // restore tries the other pairs, Shadowsocks among them.
   const exitDown = Boolean(exitNode && known?.exit_ok === false);
-  const canRestore = Boolean(relaySource && ferrySource && !expired && !revoked && !subscriptionOff && (!exitNode || !sameRegion || exitDown));
+  // The Ferry exit alone, with no 前置 before it (from China it often fails
+  // soon): 恢复 builds the chain, as before (review 12-12; only the region
+  // tag is left out for it).
+  const exitAlone = Boolean(exitNode && route.length < 2);
+  const canRestore = Boolean(relaySource && ferrySource && !expired && !revoked && !subscriptionOff && (!exitNode || !sameRegion || exitDown || exitAlone));
   // Once: the settings page forgets it (onResumed), so coming back to the
   // tab does not open the sign-in again after it was closed.
   useEffect(() => {
@@ -155,7 +159,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
         <div className="ferry-import-tools">
           {canRestore && (
             <button type="button" disabled={busy || working} onClick={restore}>
-              {working && <LoaderCircle size={14} className="spin" />}{tr(exitNode && !exitDown ? "重新选择前置" : "恢复")}
+              {working && <LoaderCircle size={14} className="spin" />}{tr(exitNode && !exitDown && !exitAlone ? "重新选择前置" : "恢复")}
             </button>
           )}
           {notImported && <button type="button" disabled={busy || working} onClick={() => setOpen(true)}>{tr("登录 Ferry")}</button>}

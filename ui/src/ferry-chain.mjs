@@ -242,7 +242,10 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
   // A working Ferry chain (重新选择前置) is put back when no pair works, and
   // its relay stays a candidate (audit 12-12 M3); otherwise the network goes
   // on through the best relay alone, as before.
-  const working = ferryChainInUse(proxy, known) && known?.exit_ok !== false;
+  // So is the Ferry exit used alone once the watcher found it working: a
+  // lone relay would lose it. Not known to work, the relay keeps the network.
+  const exitAlone = Boolean(proxy.selected && ferrySource.nodes.some((node) => node.id === proxy.selected) && routeNodes(proxy).length === 1);
+  const working = ferryChainInUse(proxy, known) ? known?.exit_ok !== false : exitAlone && known?.exit_ok === true;
   const before = working ? savedRoute(proxy) : null;
   const route = routeNodes(proxy);
   const keep = working && route.length > 1 ? { relayId: route[route.length - 2], exitId: proxy.selected } : null;
