@@ -1,0 +1,195 @@
+/* The crab's moods (crab-motion.mjs): one set of motion for the splash, the
+   veils over the browser and Desktop pages and the home page. Everything
+   moves in whole units of the mark's 100-unit grid and in steps, like the
+   splash's pixel dots; only transform and opacity change, so nothing moves
+   the layout. The rules sit at the weight of one class (:where), so a page
+   can still adjust them (the splash's hand-over, startup-splash.css). */
+
+.cage-mark-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+/* The z's rise past the frame. */
+.cage-mark:is(.crab-sleep, .crab-wake) {
+  overflow: visible;
+}
+
+/* The cage shuts as the mark appears: the outline draws itself, then the
+   bars drop in. */
+:where(.cage-mark-intro) .cage-mark-frame {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: crab-cage-frame 0.7s cubic-bezier(.6, 0, .3, 1) 0.05s forwards;
+}
+:where(.cage-mark-intro) .cage-mark-bar {
+  transform: translateY(-110px);
+  animation: crab-cage-bar 0.45s cubic-bezier(.3, 1.4, .5, 1) forwards;
+}
+:where(.cage-mark-intro) .cage-mark-bar-1 { animation-delay: 0.55s; }
+:where(.cage-mark-intro) .cage-mark-bar-2 { animation-delay: 0.72s; }
+
+/* work: bobbing, walking, blinking (the startup animation). */
+:where(.crab-work) .cage-mark-crab {
+  animation: crab-bob 1.1s steps(1, end) infinite;
+}
+:where(.crab-work) .cage-mark-legs-a {
+  animation: crab-legs 0.55s steps(1, end) infinite;
+}
+:where(.crab-work) .cage-mark-legs-b {
+  animation: crab-legs 0.55s steps(1, end) infinite reverse;
+}
+:where(.crab-work) .cage-mark-eyes {
+  animation: crab-blink 3.2s ease-in-out infinite;
+}
+
+/* sleep: eyes shut, the body sinks and rises with each breath, and the z's
+   rise one after another, small to large. Without motion the z's stay in
+   place, so the crab still reads as asleep. */
+:where(.crab-sleep) .cage-mark-eyes {
+  transform: scaleY(0.15);
+}
+:where(.crab-sleep) .cage-mark-body {
+  animation: crab-breathe 3.6s steps(1, end) infinite;
+}
+.cage-mark-z rect {
+  fill: var(--cage-mark-z, var(--muted, #6c6e70));
+}
+/* How far a z moves per step: the first, inside the cage, has a unit to
+   spare each way between the crab and the frame; the others a cell. */
+.cage-mark-z-1 { --z-rise: 1px; }
+.cage-mark-z-2 { --z-rise: 3px; }
+.cage-mark-z-3 { --z-rise: 4px; }
+/* The same animation in wake, so the z's carry on while they pop. */
+:where(.crab-sleep, .crab-wake) .cage-mark-z {
+  animation: crab-z 3.6s steps(1, end) infinite backwards;
+}
+:where(.crab-sleep, .crab-wake) .cage-mark-z-2 { animation-delay: 0.6s; }
+:where(.crab-sleep, .crab-wake) .cage-mark-z-3 { animation-delay: 1.2s; }
+
+/* wake, once, leaving sleep: the z's pop, the eyes open and blink, a hop. */
+:where(.crab-wake) .cage-mark-zzz {
+  opacity: 0;
+  animation: crab-z-pop 0.56s steps(1, end);
+}
+:where(.crab-wake) .cage-mark-eyes {
+  animation: crab-wake-eyes 0.56s steps(1, end);
+}
+:where(.crab-wake) .cage-mark-crab {
+  animation: crab-hop 0.56s steps(1, end);
+}
+
+/* idle: still, blinking now and then (a double blink among them) and now
+   and then glancing aside. The two loops differ in length, so the pattern
+   seldom repeats. */
+:where(.crab-idle) .cage-mark-eyes {
+  animation: crab-idle-blink 16.4s steps(1, end) infinite;
+}
+:where(.crab-idle) .cage-mark-gaze {
+  animation: crab-glance 11.3s steps(1, end) infinite;
+}
+
+/* hello, once per arrival at the home page: the claws wave twice. */
+:where(.crab-hello) .cage-mark-claw {
+  animation: crab-wave 0.8s steps(1, end);
+}
+:where(.crab-hello) .cage-mark-claw-right {
+  animation-delay: 0.1s;
+}
+
+@keyframes crab-cage-frame {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes crab-cage-bar {
+  to { transform: translateY(0); }
+}
+@keyframes crab-bob {
+  0% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+@keyframes crab-legs {
+  0% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+@keyframes crab-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.1); }
+}
+@keyframes crab-breathe {
+  0% { transform: translateY(0); }
+  50% { transform: translateY(1px); }
+}
+/* Each z: below its place, at it, above it, half gone, gone. */
+@keyframes crab-z {
+  0% { opacity: 0; transform: translateY(var(--z-rise)); }
+  10% { opacity: 1; transform: translateY(var(--z-rise)); }
+  30% { transform: translateY(0); }
+  50% { transform: translateY(calc(0px - var(--z-rise))); }
+  64% { opacity: 0.5; }
+  72%, 100% { opacity: 0; transform: translateY(calc(0px - var(--z-rise))); }
+}
+@keyframes crab-z-pop {
+  0% { opacity: 1; transform: translate(0, 0); }
+  25% { opacity: 1; transform: translate(1px, -2px); }
+  50% { opacity: 0.5; transform: translate(2px, -4px); }
+  75%, 100% { opacity: 0; transform: translate(2px, -4px); }
+}
+@keyframes crab-wake-eyes {
+  0% { transform: scaleY(0.15); }
+  20% { transform: scaleY(1); }
+  50% { transform: scaleY(0.1); }
+  64%, 100% { transform: scaleY(1); }
+}
+@keyframes crab-hop {
+  0% { transform: translateY(0); }
+  15% { transform: translateY(-2px); }
+  30% { transform: translateY(-4px); }
+  50% { transform: translateY(-2px); }
+  65%, 100% { transform: translateY(0); }
+}
+@keyframes crab-idle-blink {
+  0% { transform: scaleY(1); }
+  23.2% { transform: scaleY(0.1); }
+  24% { transform: scaleY(1); }
+  52.4% { transform: scaleY(0.1); }
+  53.2% { transform: scaleY(1); }
+  54.4% { transform: scaleY(0.1); }
+  55.2% { transform: scaleY(1); }
+  84.8% { transform: scaleY(0.1); }
+  85.6%, 100% { transform: scaleY(1); }
+}
+@keyframes crab-glance {
+  0% { transform: translateX(0); }
+  34% { transform: translateX(1px); }
+  35.5% { transform: translateX(2px); }
+  46% { transform: translateX(1px); }
+  47.5% { transform: translateX(0); }
+  76% { transform: translateX(-1px); }
+  77.5% { transform: translateX(-2px); }
+  85% { transform: translateX(-1px); }
+  86.5%, 100% { transform: translateX(0); }
+}
+/* Up a pixel of the icon (6 units) and back, twice, in half steps. */
+@keyframes crab-wave {
+  0% { transform: translateY(-3px); }
+  12.5% { transform: translateY(-6px); }
+  25% { transform: translateY(-3px); }
+  37.5% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+  62.5% { transform: translateY(-6px); }
+  75% { transform: translateY(-3px); }
+  87.5%, 100% { transform: translateY(0); }
+}
+
+/* Without motion nothing moves: the cage is shut, a sleeping crab keeps
+   its z's in place. The app's own setting (data-reduced-motion) stops the
+   animations through the global rule (style.css). */
+@media (prefers-reduced-motion: reduce) {
+  .cage-mark,
+  .cage-mark * {
+    animation: none !important;
+  }
+  .cage-mark-intro .cage-mark-frame { stroke-dashoffset: 0; }
+  .cage-mark-intro .cage-mark-bar { transform: none; }
+}
+:root[data-reduced-motion="true"] .cage-mark-intro .cage-mark-frame { stroke-dashoffset: 0; }
+:root[data-reduced-motion="true"] .cage-mark-intro .cage-mark-bar { transform: none; }

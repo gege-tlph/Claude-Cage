@@ -9,7 +9,7 @@ import "./environment-veil.css";
 // The veil over a page that waits: the workbench's startup animation, a
 // title naming the state, one line under it (the step, or nothing) and a
 // bar or the dots. A state that waits for the user (stopped) shows the
-// finished logo at rest and its button instead. Every element keeps its
+// crab asleep in its shut cage and its button instead. Every element keeps its
 // place, so a change of state or step moves nothing.
 // One veil often follows another: the environment's, then the screen's
 // connection, or the same state in another page. The cage then stays shut
@@ -25,6 +25,11 @@ export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
 
 export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "" }) {
   const [continued, setContinued] = useState(veilContinues);
+  // The cage shuts only on a veil that opens on a wait; one that starts at
+  // rest, or follows another, shows it shut, and a later change of state
+  // only changes the crab (crab-motion.mjs: asleep at rest, working while
+  // it waits, waking in between).
+  const [opensOnWait] = useState(waiting);
   // A veil that replaces another in one commit renders before that one is
   // gone; layout effects run after the removal, so look again there.
   useLayoutEffect(() => { if (!continued && veilContinues()) setContinued(true); }, []);
@@ -33,7 +38,7 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
     <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
       <div className="environment-veil-stage">
         {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
-        <CageLogo />
+        <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />
       </div>
       <h2 key={title}>{title}</h2>
       <p className="environment-veil-detail"><span key={detail}>{detail}</span></p>

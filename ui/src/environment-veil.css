@@ -1,5 +1,6 @@
 /* The veil over the browser and Claude Desktop pages (environment-veil.jsx).
-   It covers its page; the startup animation comes from startup-splash.css. */
+   It covers its page; the glow and the dots come from startup-splash.css,
+   the crab's moods from crab-motion.css. */
 .environment-veil {
   /* The splash's own colours for its glow and dots (startup-splash.css). */
   --splash-crab: #ee6e45;
@@ -30,16 +31,8 @@
   height: 88px;
   overflow: visible;
 }
-/* Following another veil, the cage is already shut. */
-.environment-veil.continued .cage-mark-frame { animation: none; stroke-dashoffset: 0; }
-.environment-veil.continued .cage-mark-bar { animation: none; transform: none; }
+/* Following another veil, the title is already there. */
 .environment-veil.continued h2 { animation: none; }
-/* At rest the crab sleeps: eyes shut, nothing moves. */
-.environment-veil.resting .cage-mark-eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: scaleY(0.15);
-}
 .environment-veil h2 {
   margin: 22px 0 0;
   font-size: 1.1429rem;
