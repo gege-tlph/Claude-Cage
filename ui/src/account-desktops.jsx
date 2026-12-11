@@ -571,7 +571,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
               </button>
               {catalog?.supported && panes.length > 0 && !panes.some((p) => p.id === "default") && (
                 <DesktopRowAction label={tr("并排打开")} className="desktop-split-action" icon={Columns2}
-                  disabled={Boolean(pending) || disabled} onClick={() => model.act(defaultEntry, "show", true)} />
+                  disabled={Boolean(pending) || (disabled && !openable)} onClick={() => model.act(defaultEntry, "show", true)} />
               )}
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
