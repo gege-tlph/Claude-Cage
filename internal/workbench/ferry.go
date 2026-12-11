@@ -778,9 +778,13 @@ func (e *ferryUnreachable) Unwrap() error { return e.cause }
 // the local core, the 前置 (hop, its name when known) that could not reach
 // Ferry or resolve its name, a dropped connection, or a timeout.
 func ferryReachFailure(err error, timedOut bool, hop string) *ferryUnreachable {
-	via := "经前置"
-	if hop != "" {
-		via = "经前置 " + hop + " "
+	// Each sentence whole, with the 前置's name when known: the interface
+	// finds the English of the whole sentence (en.json has both forms).
+	viaRelay := func(plain, named string) string {
+		if hop == "" {
+			return plain
+		}
+		return named
 	}
 	var dial *net.OpError
 	var dns *net.DNSError
@@ -795,13 +799,13 @@ func ferryReachFailure(err error, timedOut bool, hop string) *ferryUnreachable {
 	case errors.As(err, &dial) && dial.Op == "dial":
 		text = "无法连接 Ferry：连不上本机代理核心"
 	case timedOut || usererror.TimedOut(err):
-		text = "无法连接 Ferry：" + via + "连接 Ferry 超时"
+		text = viaRelay("无法连接 Ferry：经前置连接 Ferry 超时", fmt.Sprintf("无法连接 Ferry：经前置 %s 连接 Ferry 超时", hop))
 	case errors.As(err, &dns) || strings.Contains(err.Error(), "no such host"):
-		text = "无法连接 Ferry：" + via + "解析不了 Ferry 的域名"
+		text = viaRelay("无法连接 Ferry：经前置解析不了 Ferry 的域名", fmt.Sprintf("无法连接 Ferry：经前置 %s 解析不了 Ferry 的域名", hop))
 	case errors.As(err, &dial) && strings.HasPrefix(dial.Op, "socks"):
 		// The core answered the CONNECT with a failure: the 前置 could not
 		// reach Ferry.
-		text = "无法连接 Ferry：" + via + "连不上 Ferry 服务器"
+		text = viaRelay("无法连接 Ferry：经前置连不上 Ferry 服务器", fmt.Sprintf("无法连接 Ferry：经前置 %s 连不上 Ferry 服务器", hop))
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), usererror.ConnReset(err):
 		text = "无法连接 Ferry：Ferry 中途断开了连接"
 	}
