@@ -59,11 +59,22 @@
 .environment-veil-detail > span { display: inline-block; animation: splash-status-in 260ms ease-out; }
 /* The dots, the bar and the button share one slot, so none moves the text. */
 .environment-veil-foot {
+  position: relative;
   height: 36px;
   margin-top: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+/* A button that ends the wait (停止安装) hangs under the slot, out of the
+   flow: the title, the step and the bar keep their place with or without it. */
+.environment-veil-control {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 10px;
+  white-space: nowrap;
 }
 .environment-veil-bar {
   inline-size: min(240px, 60vw);

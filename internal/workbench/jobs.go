@@ -386,6 +386,23 @@ func (m *jobManager) cancelRunningBy(source string) string {
 	return ""
 }
 
+// cancelRunningKind cancels the running job only when it is of kind and, when
+// id is given, that very job. The check and the cancel share the manager's
+// lock with admission, so a job admitted meanwhile is never the one canceled.
+// false: no such job runs, and nothing changed.
+func (m *jobManager) cancelRunningKind(kind, id, source string) (Job, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.state.Running || m.state.Kind != kind || m.cancel == nil || (id != "" && m.state.ID != id) {
+		return Job{}, false
+	}
+	if source != "" && m.cancelBy == "" {
+		m.cancelBy = source
+	}
+	m.cancel()
+	return m.state, true
+}
+
 // close seals admission before waiting, so no worker can be added concurrently
 // with Wait. Superseded workers are included even while waiting for operation.
 func (m *jobManager) close() {
