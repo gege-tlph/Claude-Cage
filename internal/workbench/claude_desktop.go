@@ -108,24 +108,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		defer s.desktopStatus.invalidate()
 		switch action {
 		case "install":
-			s.mu.Lock()
-			allowed := s.toolsNetworkAllowedLocked()
-			s.mu.Unlock()
-			if !allowed {
-				return errors.New("工作台正在退出，请稍后重试安装")
-			}
-			stopMonitor := s.keepNetworkAliveDuringInstall(s.operationContext())
-			defer stopMonitor()
-			s.setMessage("正在下载并安装 Claude Desktop…")
-			s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
-			s.mu.Lock()
-			tls12Compat := s.preferences.InstallTLS12Compat
-			s.mu.Unlock()
-			script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
-			if err := RunMaintenanceScript(s.operationContext(), s.configPath, script, s.jobs.execution(), s.jobs.execution()); err != nil {
-				return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
-			}
-			return nil
+			return s.installClaudeDesktop()
 		case "update":
 			return s.updateClaudeDesktop()
 		case "start":
@@ -135,6 +118,58 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			return s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
 		}
 	})
+}
+
+// installClaudeDesktop downloads and installs Claude Desktop (更新 / 修复安装
+// runs it too). It can be stopped alone (claudeDesktopCancel): the canceled
+// context stops the guest's maintenance unit (runMaintenanceScript), and a
+// package transaction cut off there is finished by the next maintenance run
+// (apt-bootstrap.sh).
+func (s *Server) installClaudeDesktop() error {
+	s.mu.Lock()
+	allowed := s.toolsNetworkAllowedLocked()
+	tls12Compat := s.preferences.InstallTLS12Compat
+	s.mu.Unlock()
+	if !allowed {
+		return errors.New("工作台正在退出，请稍后重试安装")
+	}
+	ctx := s.operationContext()
+	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
+	defer stopMonitor()
+	s.setMessage("正在下载并安装 Claude Desktop…")
+	s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
+	script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	var err error
+	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
+		err = s.claudeDesktopHooks.maintenance(ctx, script)
+	} else {
+		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
+	}
+	if err != nil {
+		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
+	}
+	return nil
+}
+
+// claudeDesktopCancel is 停止安装 on the Claude Desktop page. It cancels the
+// running job only when that is the Desktop's install (id, when given, names
+// the very job the page showed); never an update, which would leave the
+// windows it closed shut (restoreUpdatedDesktops), and no other job. The
+// environment and its terminals keep running. The job ends canceled, with no
+// failure. 409 when no such install runs.
+func (s *Server) claudeDesktopCancel(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	job, ok := s.jobs.cancelRunningKind("claude-desktop-install", input.ID, requestInitiator(r))
+	if !ok {
+		http.Error(w, "没有正在进行的 Claude Desktop 安装", http.StatusConflict)
+		return
+	}
+	jsonReply(w, job)
 }
 
 // keepNetworkAliveDuringInstall renews the egress lease while a long
