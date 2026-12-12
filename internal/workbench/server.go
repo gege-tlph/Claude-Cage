@@ -58,6 +58,9 @@ type Server struct {
 	ferryRevokedAt                                   atomic.Int64
 	shellLoginWatch                                  shellLoginWatchState
 	desktopCatalogRevision                           atomic.Uint64
+	versionsRevision                                 atomic.Uint64
+	versionsMu                                       sync.Mutex
+	versions                                         *versionsReading
 	desktopLoginWatch                                desktopWatchState
 	desktopAction                                    func(context.Context, string, claudeAccount, string) error
 	accountBrowserSend                               func(context.Context, claudeAccount, string) error
@@ -955,6 +958,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	view := map[string]any{
 		"account_desktops_supported": s.accountDesktopsSupported(),
 		"desktop_catalog_revision":   s.desktopCatalogRevision.Load(),
+		"versions_revision":          s.versionsRevision.Load(),
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
 		"workspace": s.workspaceLocked(), "environment_directory": s.environmentDir(),
 		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),

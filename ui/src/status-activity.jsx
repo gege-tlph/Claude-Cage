@@ -88,7 +88,7 @@ export function StatusActivity({ job, toast, toastCount = 0, running, ready, rem
   useStatusBarHeight(anchor);
 
   const message = statusMessage({ job, running, ready, remote });
-  const text = message.text ? localizeBackendMessage(message.text, tr) : "";
+  const text = message.text ? localizeBackendMessage(message.text, tr) + (message.count ? " " + message.count : "") : "";
   const dot = !open && unreadFailure(job, seen);
 
   // Opening the log, or having it open when the job fails, reads the failure.

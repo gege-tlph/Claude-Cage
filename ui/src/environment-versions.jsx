@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 import { CLAUDE_DESKTOP_UPDATE_CONFIRM } from "./account-desktop-state.mjs";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
@@ -8,15 +8,22 @@ import { isRemoteClient } from "./client-context.mjs";
 import { toolRowsFrom } from "./environment-tool-versions.mjs";
 import { keepReading, lastReading } from "./last-reading.mjs";
 import { canDesktopAction } from "./action-availability.mjs";
+import { DesktopJobProgress, JobStepList, useWatchedJob } from "./job-steps.jsx";
+import { ABOUT_JOBS } from "./job-steps.mjs";
 
 // 设置 › 关于 › 环境组件: the environment's components, its tools and
 // Claude Desktop, each with its own update. A tool shows 可更新 only where
 // its managed version is a version number; the rest show what they follow.
 // Reading is silent (user 12-11: no 刷新版本, no 正在读取…): it happens on
-// opening and as the environment starts, stops or finishes a job; with no
+// opening, as the environment starts or stops, and after a job ends
+// (versions_revision); the controller keeps its last reading and reads the
+// environment again only then (user 12-13, environment_versions.go). With no
 // live answer the last one shows, and only an update's own failure is said.
 // availability: the workbench's state (action-availability.mjs), for the
 // Claude Desktop's 更新, which asks the Desktop page's rule.
+// An update shows its progress under the row that started it (user 12-13):
+// the button turns to 正在更新…, the steps or Desktop's bar follow; after it
+// ends the result stays while the page is open (job-steps.jsx).
 export function EnvironmentVersions({ status, onConfirm, availability = { job: status?.job, running: Boolean(status?.vm_running) } }) {
   const tr = useTranslation();
   const [data, setData] = useState(null), [desktop, setDesktop] = useState(null), [readFailed, setReadFailed] = useState(false), [error, setError] = useState(""), [starting, setStarting] = useState(false), [showAll, setShowAll] = useState(false);
@@ -37,8 +44,14 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
       .then(([versions, installed]) => { if (live) { setData(versions); setDesktop(installed); setReadFailed(false); } })
       .catch(() => { if (live) setReadFailed(true); });
     return () => { live = false; };
-  }, [status.vm_running, status.job?.running]);
+  }, [status.vm_running, status.versions_revision]);
   const busy = Boolean(status.job?.running) || starting;
+  const watched = useWatchedJob(status.job, ABOUT_JOBS);
+  const stepsOf = (kind) => watched?.kind === kind && watched.steps?.length ? watched : null;
+  const toolsJob = stepsOf("environment-tools");
+  const componentsJob = stepsOf("environment-update");
+  const desktopJob = watched?.kind?.startsWith("claude-desktop-") ? watched : null;
+  const updating = (label, job) => job?.running ? <><LoaderCircle size={14} className="spin" aria-hidden="true" />{tr("正在更新…")}</> : tr(label);
   const running = Boolean(status.vm_running);
   const update = async (tools) => {
     if (!(await onConfirm({
@@ -107,10 +120,11 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
       <div className="settings-row">
         <div className="about-tools-title"><strong>{tr("环境组件")}</strong></div>
         <small className="about-environment-state" role="status">{stateLabel}</small>
-        {componentsFirst && <div className="settings-row-control">
-          <button className="primary" disabled={busy || !running} onClick={() => update(false)}>{tr("更新环境组件")}</button>
+        {(componentsFirst || componentsJob?.running) && <div className="settings-row-control">
+          <button className="primary" disabled={busy || !running} onClick={() => update(false)}>{updating("更新环境组件", componentsJob)}</button>
         </div>}
       </div>
+      {componentsJob && <JobStepList job={componentsJob} />}
       {isRemoteClient() && shown?.controller?.version && <div className="settings-row">
         <div className="settings-row-copy"><strong>{tr("服务器")}</strong></div>
         <span className="about-tool-version">{shown.controller.version}</span>
@@ -127,9 +141,10 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
             </button>}
           </div>
           {!componentsFirst && <div className="settings-row-control">
-            <button disabled={busy || !live || !data?.tools_update_allowed} onClick={() => update(true)}>{tr("更新环境工具")}</button>
+            <button disabled={busy || !live || !data?.tools_update_allowed} onClick={() => update(true)}>{updating("更新环境工具", toolsJob)}</button>
           </div>}
         </div>
+        {toolsJob && <JobStepList job={toolsJob} />}
         {(outdated.length > 0 || showAll) && <div className="about-tools" role="table" aria-label={tr("环境工具")}>
           {outdated.map(toolRow)}
           {showAll && others.map(toolRow)}
@@ -141,9 +156,10 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
           <small><span className="about-tool-version">{shownDesktop.version ? `v${shownDesktop.version}` : "—"}</span>{" · "}{tr("官方软件源")}</small>
         </div>
         <div className="settings-row-control">
-          <button aria-label={tr("更新 Claude Desktop")} disabled={starting || !canDesktopAction(availability)} onClick={updateDesktop}>{tr("更新")}</button>
+          <button aria-label={desktopJob?.running ? undefined : tr("更新 Claude Desktop")} disabled={starting || !canDesktopAction(availability)} onClick={updateDesktop}>{updating("更新", desktopJob)}</button>
         </div>
       </div>}
+      {shownDesktop?.installed && desktopJob && <DesktopJobProgress job={desktopJob} />}
       {failure && <p role="alert" className="error-message about-environment-error"><SafetyMessage message={failure} /></p>}
     </section>
   );

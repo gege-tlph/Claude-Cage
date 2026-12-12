@@ -127,7 +127,6 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
   const row = updateRow(item, own, checking, failure, tr);
   const version = loading ? tr("正在读取…") : build?.version || tr("未知");
   const channel = build?.version?.includes("-") ? tr("预发行版") : tr("正式版");
-  const commit = build?.commit ? <code title={build.commit}>{build.commit.slice(0, 12)}</code> : <span>{loading ? tr("正在读取…") : tr("未记录")}</span>;
   const action = row.action === "download" ? <button className="primary" onClick={() => void own.run("install")}>{tr("下载更新")}</button>
     : row.action === "install" ? <button className="primary" onClick={() => void own.run("install")}>{tr("安装并重启")}</button>
       : row.action === "releases" ? <button onClick={reference("releases")}>{tr("查看新版本")}</button>
@@ -145,8 +144,8 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
         <CageLogo className="about-logo" />
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
+          {/* The version only, no build (user 12-13). */}
           <span>{build?.version ? `${version} · ${channel}` : version}</span>
-          <span className="about-commit">{commit}{build?.modified && <span className="about-tag">{tr("含未提交修改")}</span>}</span>
         </div>
       </div>
       <div className="settings-row about-update-row" aria-live="polite" aria-busy={row.icon === "busy"}>

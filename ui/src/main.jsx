@@ -16,6 +16,8 @@ import {
 import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
 import { HomeGreeting, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
+import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
+import { aboutJob } from "./job-steps.mjs";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -664,7 +666,7 @@ function App() {
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
   const homeTransit = Boolean(status && (environmentBusy || (status.vm_running && (!status.ready || network.mode !== "open"))));
   const homeTransitTitle = !homeTransit ? "" : environmentBusy
-    ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目" })[status.job.kind] || "正在准备环境"
+    ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
   const homeTransitDetail = homeTransit ? welcomeStatus(status, environmentBusy, network, tr) : { message: "" };
   // The block rises by what the recent list below it needs, only while the
@@ -672,6 +674,9 @@ function App() {
   // glides up as the rows fade in (user 12-08).
   const recentNow = homeReady && cliSessions.loaded && !cliSessions.error ? recentRows(cliSessions.sessions, recentPrefs).length : 0;
   const homeLift = greeting && recentPrefs.show ? recentLift(recentNow) : 0;
+  // An update started on 设置 › 关于 shows its steps there; the home card
+  // says the step, n/m and the time, and 查看详情 goes there (user 12-13).
+  const homeDetails = environmentBusy && aboutJob(status?.job);
   // A new quip each time the home page comes into view: pages such as SSH
   // and settings cover it without unmounting it, so count the returns.
   const homeVisible = Boolean(showHome && !managementPage && !settingsOpen);
@@ -763,6 +768,14 @@ function App() {
     setSettingsRequest(request => request + 1);
     setSettingsOpen(true);
   };
+  // 查看详情 on the home card opens 设置 › 关于 (job-steps.jsx).
+  const openSettingsLatest = useRef(openSettings);
+  openSettingsLatest.current = openSettings;
+  useEffect(() => {
+    const show = () => openSettingsLatest.current("about");
+    window.addEventListener("cage-open-about", show);
+    return () => window.removeEventListener("cage-open-about", show);
+  }, []);
   const select = async (id, focusContent = true) => {
     setTailnetLogin(null);
     setManagementPage("");
@@ -2905,8 +2918,8 @@ function App() {
                   </> : <>
                   {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
-                    {homeTransitTitle && homeTransitDetail.message && " · "}
-                    {homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                    {!homeDetails && homeTransitTitle && homeTransitDetail.message && " · "}
+                    {!homeDetails && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
                   </> : null} /> : <>
                   <h1>
                     {environmentBusy
@@ -2968,7 +2981,7 @@ function App() {
                           <small className="environment-status-line">
                             <i className={`status-dot ${network.mode}`} />
                             {environmentBusy
-                              ? runtimeLabel
+                              ? homeDetails && status.job.steps?.length ? <span>{localizeBackendMessage(status.job.message, tr)}<StepCount job={status.job} /></span> : runtimeLabel
                               : running
                                 ? tr(network.label)
                                 : setupProxy
@@ -2977,7 +2990,7 @@ function App() {
                           </small>
                         </span>
                       </div>
-                      <button
+                      {homeDetails ? <button type="button" className="home-job-details" onClick={openJobDetails}>{tr("查看详情")}</button> : <button
                         className="primary"
                         ref={showHome ? terminalTrigger : undefined}
                         data-terminal-location="start"
@@ -3014,10 +3027,11 @@ function App() {
                               : !workspace
                                 ? tr("打开项目")
                                 : tr("新建终端")}
-                      </button>
+                      </button>}
                     </div>
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     {terminalMenuAt("start")}
+                    {environmentBusy && <StepEdge job={status.job} />}
                   </div>
                   {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}

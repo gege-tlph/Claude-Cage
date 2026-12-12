@@ -1,13 +1,14 @@
-# Draws the Windows icons of Cage lite (user, 2026-12-01: plate C, tray T3).
+# Draws the Windows icons of Cage lite (user, 2026-12-01: plate C, tray T3;
+# 2026-12-13: the tray shows the app icon itself).
 #   python -I packaging/windows/make-icons.py
 #
 # packaging/windows/Cage.ico            the app icon: the crab behind two bars on
 #                                       a rounded cream plate (desktop, Start,
 #                                       taskbar, Explorer, installer)
-# desktop/windows/Resources/tray-*.ico  the tray icon: the crab alone; grey when
-#                                       stopped; an orange, red or blue dot at the
-#                                       bottom right while busy, on an error, or
-#                                       when a newer release is out
+# desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
+#                                       grey when stopped; an orange, red or blue
+#                                       dot at the bottom right while busy, on an
+#                                       error, or when a newer release is out
 # Every size is drawn on its own pixel grid (16-32 by hand, larger from the
 # 100-unit grid of ui/src/cage-logo.jsx); only the plate's outline and the
 # dots are antialiased. The eyes are always dark. Needs Pillow.
@@ -96,21 +97,17 @@ def plate(size):
     return img
 
 
-def app(size):
+def app(size, crab_color=ORANGE):
     img = plate(size)
     crab, eyes, bars = app_parts(size)
-    rects(img, crab, ORANGE)
+    rects(img, crab, crab_color)
     rects(img, eyes, EYE)
     rects(img, bars, INK)
     return img
 
 
 def tray(size, state):
-    k = size / 75.5
-    snap = snapper(k, -12.3 * k, (size - 45.5 * k) / 2 - 29.5 * k)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    rects(img, [snap(*r) for r in CRAB], GREY_CRAB if state == "stopped" else ORANGE)
-    rects(img, [snap(*r) for r in EYES], EYE)
+    img = app(size, GREY_CRAB if state == "stopped" else ORANGE)
     if state in DOTS:
         r = size * 0.2
         gap = 1.2 if size < 24 else 1.8

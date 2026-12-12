@@ -7,6 +7,9 @@ test("the status bar shows the stage, then a failure, then the resting text", ()
   assert.deepEqual(statusMessage({ job }), { text: "启动浏览器", tone: "busy", raw: "" });
   // A backend without stages still shows its message.
   assert.equal(statusMessage({ job: { running: true, message: "正在准备…" } }).text, "正在准备…");
+  // A job with steps adds how far it is (job-steps.mjs).
+  assert.deepEqual(statusMessage({ job: { running: true, stage: "更新环境工具", steps: [{ key: "a", state: "done" }, { key: "b", state: "running" }, { key: "c" }] } }),
+    { text: "更新环境工具", tone: "busy", raw: "", count: "2/3" });
   assert.deepEqual(statusMessage({ job: { id: "a", error: "x", stage: "启动环境失败" } }), { text: "启动环境失败", tone: "fail", raw: "x" });
   assert.equal(statusMessage({ job: { id: "a", error: "x" } }).text, "失败");
   // The level of a failure picks the color: 警告 orange, 提示 plain.
@@ -19,11 +22,14 @@ test("the status bar shows the stage, then a failure, then the resting text", ()
   assert.equal(statusMessage({ job: { id: "a" }, running: false }).text, "");
 });
 
-test("a Claude Desktop install, update or opening says its step on the Desktop page only", () => {
-  for (const kind of ["claude-desktop-install", "claude-desktop-update", "claude-desktop-start"]) {
-    const job = { id: "d", kind, running: true, stage: "安装 Claude Desktop", message: "正在下载并安装 Claude Desktop…" };
-    assert.deepEqual(statusMessage({ job, running: true, ready: true }), { text: "", tone: "", raw: "" }, kind);
-    assert.equal(statusMessage({ job, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复", kind);
+test("opening Claude Desktop says its step on the Desktop page only; its install and update here too", () => {
+  const opening = { id: "d", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop" };
+  assert.deepEqual(statusMessage({ job: opening, running: true, ready: true }), { text: "", tone: "", raw: "" });
+  assert.equal(statusMessage({ job: opening, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复");
+  // user 12-13: 更新 on 设置 › 关于 says itself in the status bar, with the percent.
+  for (const [kind, stage] of [["claude-desktop-install", "安装 Claude Desktop"], ["claude-desktop-update", "更新 Claude Desktop"]]) {
+    const job = { id: "d", kind, running: true, stage, message: "正在下载并安装 Claude Desktop…", setup_progress: { phase: "desktop", received: 455, total: 1000 } };
+    assert.deepEqual(statusMessage({ job, running: true, ready: true }), { text: stage, tone: "busy", raw: "", count: "45%" }, kind);
   }
   // Its failure stays, as any job's does.
   assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop 失败" }, running: true, ready: true }),

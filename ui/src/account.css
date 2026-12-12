@@ -505,6 +505,29 @@
   color: var(--ink);
   cursor: var(--control-cursor);
 }
+/* 记住我 under the password: a small round dot, not the full switch (user
+   12-13: it looked odd there). A ring; on, the accent ring with a dot. */
+.account-lock-remember > input[type="checkbox"][role="switch"] {
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  transition: border-color 160ms var(--ease-out, ease-out);
+}
+.account-lock-remember > input[type="checkbox"][role="switch"]::after {
+  inset: 2.5px;
+  width: auto;
+  height: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: none;
+  transform: scale(0);
+}
+.account-lock-remember > input[type="checkbox"][role="switch"]:checked { border-color: var(--accent); background: transparent; }
+.account-lock-remember > input[type="checkbox"][role="switch"]:checked::after { background: var(--accent); transform: scale(1); }
+.account-lock-remember:hover > input[type="checkbox"][role="switch"]:not(:checked) { border-color: var(--ink); }
+.account-lock-remember > input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .account-lock-options .text-button { font-size: 13px; }
 .account-lock-note {
   display: flex;

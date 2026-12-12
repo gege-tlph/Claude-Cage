@@ -344,6 +344,12 @@ select,
 textarea {
   font: inherit;
 }
+/* WebView2 (Edge) adds its own eye, and a clear ×, to a focused field;
+   our password fields have their own eye (user 12-13: two eyes). */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
 button {
   display: inline-flex;
   align-items: center;
@@ -2832,7 +2838,7 @@ svg {
   gap: 16px;
   padding: 16px 18px;
 }
-.start-project-row .primary {
+.start-project-row .primary, .start-project-row .home-job-details {
   flex: none;
   border-radius: 9px;
   padding: 8px 16px;
