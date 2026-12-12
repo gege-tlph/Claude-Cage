@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -18,7 +19,10 @@ func systemProxy(req *http.Request) (*url.URL, error) {
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), 3*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "gsettings", "list-recursively", "org.gnome.system.proxy").Output()
+	command := exec.CommandContext(ctx, "gsettings", "list-recursively", "org.gnome.system.proxy")
+	// Untranslated, so the missing schema below is recognized in any locale.
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	output, err := command.Output()
 	if err != nil {
 		// gsettings without the GNOME proxy schema (a desktop other than
 		// GNOME, a server image): no desktop proxy is set, as with no
