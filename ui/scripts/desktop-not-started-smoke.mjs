@@ -139,12 +139,14 @@ try {
   assert.ok(screens(`/api/desktop-instances/${instance}/vnc`) >= 1, "the screen connects");
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1);
 
-  // 关闭实例 as before: it asks, stops the instance and removes its panel.
+  // 关闭实例: it asks and stops the instance; the panel stays, under 未启动
+  // and 打开, as the default Desktop's page does (user 12-13).
   await pane.getByRole("button", { name: "关闭实例", exact: true }).click();
   await page.getByRole("dialog", { name: "关闭 #01 工作账号？" }).getByRole("button", { name: "关闭实例", exact: true }).click();
-  await pane.waitFor({ state: "detached" });
-  assert.equal(starts(`/desktop-instances/${instance}/stop`), 1);
   await sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).waitFor();
+  assert.equal(starts(`/desktop-instances/${instance}/stop`), 1);
+  await pane.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
+  assert.ok(await pane.isVisible(), "the page stays on the instance");
 
   // 并排打开 of the stopped instance beside the running default Desktop:
   // both panels show, the instance's under 未启动; nothing starts.

@@ -299,13 +299,11 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         }
         if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
       }
+      // 关闭实例 keeps the panel where it is, under 未启动 and 打开, as the
+      // default Desktop's 关闭 keeps its page (user 12-13: #2 jumped home).
       if (showing) {
         setPanes(showAccount);
         onShow();
-      } else {
-        const closingOnly = panesRef.current.length === 1 && panesRef.current[0].id === account.id;
-        setPanes((old) => removeDesktopPane(old, account.id));
-        if (closingOnly) onHide();
       }
       await refresh();
       if (showing) focus(account.id);
