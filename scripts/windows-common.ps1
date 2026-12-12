@@ -327,6 +327,38 @@ function Get-BuildCommand {
     if (-not $Optional) { throw "Missing build tool: $($Names -join ' or ')" }
 }
 
+# The dotnet host can run even when Windows rejects the SDK's native Roslyn
+# launcher before compilation (#1714). Probe the pinned SDK, not a csc on PATH.
+function Assert-WindowsCSharpCompiler {
+    param([string]$DotNet, [string]$Sdk)
+    $sdkPattern = '^' + [regex]::Escape($Sdk) + '\s+\[(.+)\]$'
+    $compiler = $null
+    foreach ($line in (& $DotNet --list-sdks)) {
+        if ($line -match $sdkPattern) {
+            $compiler = Join-Path $Matches[1] "$Sdk/Roslyn/bincore/csc.exe"
+            break
+        }
+    }
+    if (-not $compiler -or -not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
+        throw "Could not locate Roslyn csc.exe for .NET SDK $Sdk using '$DotNet --list-sdks'. Check the SDK installation."
+    }
+    # Retain stderr and the native exit code even with ErrorActionPreference=Stop.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $output = (& $compiler -version 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw (Get-CSharpCompilerPreflightError $compiler $LASTEXITCODE $output)
+    }
+}
+
+function Get-CSharpCompilerPreflightError {
+    param([string]$Compiler, [int]$ExitCode, [string]$Output)
+    $message = "Roslyn '$Compiler -version' failed before the QEMU build (exit code $ExitCode)."
+    if ($Output -match "Windows doesn't fully support CET") {
+        $message += ' Install the available Windows updates, restart Windows, and rerun the build. See docs/windows.md#windows-源码构建.'
+    }
+    return "$message`n$Output"
+}
+
 function Get-NodeCopyPreflightError {
     param([string]$Node, [string]$Version, [long]$ExitCode, [string]$Directory)
     if ($ExitCode -eq 0) { return $null }

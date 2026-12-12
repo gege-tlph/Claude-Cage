@@ -151,6 +151,7 @@ Start-ScheduledTask CageBuildOnce   # 完成后 Unregister-ScheduledTask CageBui
 
 源码构建常见主机环境问题排查：
 
+- **`Your Windows doesn't fully support CET`**。部分补丁较旧的 Windows 10 22H2 可以运行 `dotnet --version`，但无法启动 SDK 的原生 C# 编译器或打包后的 `Cage.exe`。构建脚本会在编译 QEMU 之前运行所选 SDK 的 `Roslyn\bincore\csc.exe -version`。遇到此错误时，先安装可用的 Windows 更新，重启后重试构建。[#1714](https://github.com/Lee-xeo/Claude-Cage/issues/1714)
 - **Go 编译进程（`compile.exe`）停在 0% CPU 且无报错挂起**：通常是第三方企业/高校同步盘（如 AnyShare 文件监控服务）或安全软件向子进程注入了 Hook DLL。可在 PowerShell 运行 `(Get-Process compile).Modules` 查看加载的非系统 DLL，并将 `go.exe`、`compile.exe`、`link.exe`、`vet.exe`、`asm.exe`、`cgo.exe`（以及运行期使用的 `cage.exe`、`Cage.exe`、`mihomo.exe`、`qemu-system-x86_64.exe`、`qemu-img.exe`、`ssh.exe`）加入其排除列表，或构建期间暂停该服务。
 - **低完整性（Low Mandatory Level / Low IL）检出目录导致 `verify-vm-assets` 报 `mkdir %TEMP%\cage-vm-assets-*: Access is denied`**：部分自动化 Agent 沙箱创建的目录带有 `Low Mandatory Level` 标签，从该目录启动的可执行文件继承低完整性级别，无法写入中等完整性的 `%TEMP%`。`build-windows.ps1` 会在开始前调用 `icacls` 与 `whoami /groups` 预检并提示。遇到此情况请将仓库复制到不带低完整性标签的普通本地目录（如 `C:\src\Claude-Cage`）再构建；若仅因默认 `%TEMP%` 对构建子进程不可写，也可在构建前设置 `$env:CAGE_TEMP`（或 `TEMP`/`TMP`）指向可写临时目录。
 

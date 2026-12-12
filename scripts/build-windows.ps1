@@ -66,6 +66,7 @@ try {
     try { $actualSdk = (& $dotnet '--version' | Select-Object -Last 1) }
     catch { throw "Install .NET SDK $sdk from global.json before building. $($_.Exception.Message)" }
     if ($actualSdk -ne $sdk) { throw "Expected .NET SDK $sdk from global.json; found $actualSdk." }
+    if ($IsWindows) { Assert-WindowsCSharpCompiler $dotnet $sdk }
     foreach ($module in @('.', 'tools/tailnet')) {
         Push-Location $module
         try {
