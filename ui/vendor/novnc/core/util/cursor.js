@@ -34,6 +34,11 @@ export default class Cursor {
 
         this._position = { x: 0, y: 0 };
         this._hotSpot = { x: 0, y: 0 };
+        // Cage: remote pixels per CSS pixel of the picture. A guest drawn at
+        // the screen's density (or shrunk to fit) sends a cursor image in its
+        // own pixels; shown 1:1 in CSS pixels it was that much too large.
+        this._ratio = 1;
+        this._last = null;
 
         this._eventHandlers = {
             'mouseover': this._handleMouseOver.bind(this),
@@ -83,11 +88,30 @@ export default class Cursor {
         this._target = null;
     }
 
+    // Cage: the picture's scale (CSS pixels per remote pixel); the cursor
+    // shrinks with it, never grows.
+    setScale(scale) {
+        const ratio = scale > 0 && scale < 0.999 ? Math.round(1000 / scale) / 1000 : 1;
+        if (Math.abs(ratio - this._ratio) < 0.001) {
+            return;
+        }
+        this._ratio = ratio;
+        if (this._last && this._target) {
+            this.change(...this._last);
+        }
+    }
+
     change(rgba, hotx, hoty, w, h) {
         if ((w === 0) || (h === 0)) {
+            this._last = null;
             this.clear();
             return;
         }
+        this._last = [rgba, hotx, hoty, w, h];
+        const ratio = this._ratio;
+        const rawHotx = hotx, rawHoty = hoty;
+        hotx /= ratio;
+        hoty /= ratio;
 
         this._position.x = this._position.x + this._hotSpot.x - hotx;
         this._position.y = this._position.y + this._hotSpot.y - hoty;
@@ -106,11 +130,18 @@ export default class Cursor {
         if (useFallback) {
             // The canvas shows the cursor: the system one goes, as the
             // fallback of an empty cursor may have shown it.
+            this._canvas.style.width = (w / ratio) + 'px';
+            this._canvas.style.height = (h / ratio) + 'px';
             this._target.style.cursor = 'none';
             this._updatePosition();
+        } else if (ratio > 1) {
+            // Cage: the image at its density: the browser shows it at
+            // w / ratio CSS pixels; the hotspot is in CSS pixels.
+            let url = this._canvas.toDataURL();
+            this._target.style.cursor = 'image-set(url(' + url + ') ' + ratio + 'x) ' + hotx + ' ' + hoty + ', default';
         } else {
             let url = this._canvas.toDataURL();
-            this._target.style.cursor = 'url(' + url + ')' + hotx + ' ' + hoty + ', default';
+            this._target.style.cursor = 'url(' + url + ')' + rawHotx + ' ' + rawHoty + ', default';
         }
     }
 
