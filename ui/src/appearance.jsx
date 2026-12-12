@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { api, native, nativeAvailable } from "./api";
+import { useAccount } from "./account";
 import { isMac } from "./platform.mjs";
 import {
   appearanceSurface,
@@ -122,8 +123,12 @@ export function AppearanceProvider({ children }) {
         setError("外观已应用到工作台，原生窗口未能同步，请重新打开 Cage lite。"),
       );
   }, [appearance, variant, systemReduced]);
+  // A start under the lock: the backend refuses the sync (423) until the
+  // account is open, so it goes again at each unlock (test build, 12-13: the
+  // environment stayed light under a dark workbench).
+  const unlocked = Boolean(useAccount()?.account?.unlocked);
   useEffect(() => {
-    if (loading || !appearance.syncGuestTheme) return;
+    if (loading || !appearance.syncGuestTheme || !unlocked) return;
     let cancelled = false;
     queue.current.catch(() => {}).then(() => {
       if (!cancelled && current.current.syncGuestTheme)
@@ -132,7 +137,7 @@ export function AppearanceProvider({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [loading, appearance.syncGuestTheme, variant]);
+  }, [loading, appearance.syncGuestTheme, variant, unlocked]);
   const update = (next) => {
     next = normalizeAppearance(
       typeof next === "function" ? next(current.current) : next,
