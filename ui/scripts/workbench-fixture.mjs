@@ -202,6 +202,8 @@ export async function createWorkbench({
     let result = {};
     // Without the format, every page with audio on toasted 「声音格式不兼容」 (12-10).
     if (path === "/audio") return route.fulfill({ json: audioFormat });
+    // An empty vault: without it 设置 › 密码保险箱 had no lists (12-13).
+    if (path === "/vault" && request.method() === "GET") return route.fulfill({ json: { entries: [], blocked: [] } });
     if (path === "/favorites") {
       if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
       return route.fulfill({ json: { items: [], folders: [] } });

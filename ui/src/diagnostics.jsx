@@ -24,6 +24,10 @@ export async function exportDiagnostics() {
   return "诊断包已下载。分享前请检查其中内容。";
 }
 
+// The log line only when the size is known: a failed or partial answer
+// showed 「NaN MiB · 个文件」 (12-13).
+const logSize = info => Number.isFinite(info?.bytes) && Number.isFinite(info?.files);
+
 // useDiagnosticsExport reads the logs' size once and exports on request.
 function useDiagnosticsExport() {
   const [info, setInfo] = useState(null);
@@ -62,7 +66,7 @@ export function DiagnosticsCard() {
     <div className="settings-row">
       <div className="settings-row-copy">
         <strong>{tr("诊断包")}</strong>
-        {info && <small>{remote ? tr("服务器") : tr("本机")}{tr("日志") + " "}{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files}{" " + tr("个文件")}</small>}
+        {logSize(info) && <small>{remote ? tr("服务器") : tr("本机")}{tr("日志") + " "}{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files}{" " + tr("个文件")}</small>}
       </div>
       <div className="settings-row-control">
         <button disabled={busy} onClick={save}>
@@ -82,7 +86,7 @@ export function DiagnosticSettings() {
   const { info, busy, notice, error, save } = useDiagnosticsExport();
   return <section className="settings-group" aria-label={tr("诊断包")}>
     <h3>{tr("诊断包")}</h3>
-    {info && <p className="footnote">{remote ? tr("服务器") : tr("本机")}{tr("日志") + " "}{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files}{" " + tr("个文件")}</p>}
+    {logSize(info) && <p className="footnote">{remote ? tr("服务器") : tr("本机")}{tr("日志") + " "}{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files}{" " + tr("个文件")}</p>}
     <button className="secondary-button" disabled={busy} onClick={save}>
       {busy ? <LoaderCircle size={14} className="spin" /> : <ArrowDownToLine size={14} />}
       {busy ? tr("正在导出…") : remote ? tr("导出服务器诊断包") : tr("导出诊断包")}
