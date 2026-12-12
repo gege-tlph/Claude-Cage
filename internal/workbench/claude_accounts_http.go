@@ -37,7 +37,8 @@ type claudeAccountInput struct {
 	// route needs (errAccountRouteConfirm).
 	ConfirmApply bool `json:"confirm_apply,omitempty"`
 	// ConfirmClose: the user agreed that the account's browser and Desktop
-	// close for the new route (accountRouteConfirmError).
+	// close for the new route (accountRouteConfirmError), or before its
+	// adding is undone (draftWindowsOpenError).
 	ConfirmClose            bool              `json:"confirm_close,omitempty"`
 	DesktopDedicatedNetwork *bool             `json:"desktop_dedicated_network,omitempty"`
 	Action                  string            `json:"action"`
@@ -100,7 +101,7 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	case "join":
 		err = s.joinClaudeDefault(r.Context(), input.Identity)
 	case "cancel":
-		_, err = s.cancelClaudeDraft(input.ID)
+		_, err = s.cancelClaudeDraft(input.ID, input.ConfirmClose)
 	case "delete":
 		_, err = s.deleteClaudeAccount(r.Context(), input.ID)
 	case "history":
@@ -158,6 +159,9 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, errAccountRouteConfirm) {
 			w.Header().Set("X-Cage-Recovery", accountRouteRecovery(err))
+		}
+		if errors.As(err, new(draftWindowsOpenError)) {
+			w.Header().Set("X-Cage-Recovery", draftCloseRecovery)
 		}
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -237,9 +241,28 @@ func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountIn
 	return restart, nil, err
 }
 
+// draftWindowsOpenError: the draft to undo has its browser or Desktop
+// running. A window asks first (draftCloseRecovery) and, once the user
+// agreed, they close and the draft goes (live test 12-13: the refusal came
+// only after the question); other callers get the refusal.
+type draftWindowsOpenError struct{ browser bool }
+
+// draftCloseRecovery is the X-Cage-Recovery of draftWindowsOpenError; the
+// reply carries confirm_close.
+const draftCloseRecovery = "account-cancel-confirm-close"
+
+func (e draftWindowsOpenError) Error() string {
+	if e.browser {
+		return "撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。"
+	}
+	return "撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。"
+}
+
 // Terminal admission holds op through publication. Cancellation must not
 // remove a draft between selecting the login profile and publishing its PTY.
-func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
+// confirmClose: the user agreed that the draft's browser and Desktop close
+// first, as for a new route; one that does not close keeps the draft.
+func (s *Server) cancelClaudeDraft(id string, confirmClose bool) (claudeAccountList, error) {
 	if !validClaudeID(id) {
 		return claudeAccountList{}, errors.New("未找到待撤销的账号")
 	}
@@ -255,26 +278,43 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 		return claudeAccountList{}, errors.New("环境正在处理其他操作，请稍后重试")
 	}
 	defer s.op.Unlock()
+	list, closing, err := s.removeClaudeDraft(id, confirmClose, &discard)
+	if closing != nil {
+		// Closed without the account lock, which the page's reads take; the
+		// draft is checked again afterwards.
+		if s.closeAccountWindows(s.operationContext(), *closing) != nil {
+			return list, draftWindowsOpenError{browser: closing.account.BrowserProfile}
+		}
+		list, _, err = s.removeClaudeDraft(id, false, &discard)
+	}
+	return list, err
+}
+
+// removeClaudeDraft removes the draft unless something still uses it.
+// closing: with confirmClose, its Desktops that must close first; nothing
+// changed then. discard gets the guest directory of a removed draft. The
+// caller holds the operation lock.
+func (s *Server) removeClaudeDraft(id string, confirmClose bool, discard *string) (claudeAccountList, *accountWindows, error) {
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
-		return list, err
+		return list, nil, err
 	}
 	a := list.find(id)
 	if a == nil {
-		return list, nil
+		return list, nil, nil
 	}
 	if a.Email != "" {
-		return list, errors.New("已绑定的账号可以暂停参与分配，不能撤销添加")
+		return list, nil, errors.New("已绑定的账号可以暂停参与分配，不能撤销添加")
 	}
 	if m.refreshing[id] != nil {
-		return list, errors.New("账号状态检查尚未结束，请稍后重试")
+		return list, nil, errors.New("账号状态检查尚未结束，请稍后重试")
 	}
 	for _, session := range s.terminals.snapshot() {
 		if session["claude_account_id"] == id && session["closed"] == false {
-			return list, errors.New("请先结束该账号的登录或工作终端，再撤销添加")
+			return list, nil, errors.New("请先结束该账号的登录或工作终端，再撤销添加")
 		}
 	}
 	if s.accountDesktopsSupported() && s.vmRunning() {
@@ -285,13 +325,13 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 		// L1).
 		open, err := s.accountDesktopsRunning(ctx, &list, a)
 		if err != nil {
-			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再撤销账号")
+			return list, nil, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再撤销账号")
 		}
 		if len(open) > 0 {
-			if a.BrowserProfile {
-				return list, errors.New("撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+			if confirmClose {
+				return list, &accountWindows{account: *a, desktops: accountDesktopUnits(&list, *a), open: open}, nil
 			}
-			return list, errors.New("撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
+			return list, nil, draftWindowsOpenError{browser: a.BrowserProfile}
 		}
 	}
 	if a.DesktopInstanceID != "" {
@@ -305,12 +345,12 @@ func (s *Server) cancelClaudeDraft(id string) (claudeAccountList, error) {
 	err = s.saveClaudeAccounts(list)
 	if err == nil {
 		delete(m.attempted, id)
-		discard = guestID
+		*discard = guestID
 		if node != "" {
 			s.stopAccountNetworkLink(id)
 		}
 	}
-	return list, err
+	return list, nil, err
 }
 
 // A login that never signed in leaves the private directory the official CLI

@@ -8,7 +8,8 @@ import { chooseInline, createWorkbench, revealDesktopTitleBar } from "./workbenc
 // an ordinary account whose Desktop runs is asked the same way; 浏览器运行中
 // only while a window of the browser is open; an account in the list asks
 // before it becomes a browser account, a draft does not. 撤销添加 names the
-// draft by its number (live test 12-13). A stand-in for the backend;
+// draft by its number and, with its browser running, asks once and closes it
+// (live test 12-13). A stand-in for the backend;
 // nothing here reaches a running Cage. With CAGE_SHOTS set to a folder, each
 // state is saved there as an image.
 const shots = process.env.CAGE_SHOTS || "";
@@ -35,6 +36,9 @@ let workRunning = false;
 let workRestored = false;
 let workBrowser = false;
 let routeApplied = false;
+// The unit of 「#02」 runs while the catalog does not show it yet.
+let hiddenRunning = false;
+const cancels = [];
 const created_with = [];
 const actions = [];
 const changes = [];
@@ -84,6 +88,14 @@ await page.route("**/api/claude-accounts*", (route) => {
       running = false;
       draft.proxy_node_id = body.proxy_node_id;
     }
+  }
+  // 撤销添加: with its browser running, the backend asks first; agreed, the
+  // browser closes and the draft goes (draftWindowsOpenError).
+  if (body?.action === "cancel") {
+    cancels.push(body);
+    if ((running || hiddenRunning) && !body.confirm_close) return asks(route, "account-cancel-confirm-close");
+    running = hiddenRunning = false;
+    created = false;
   }
   return route.fulfill({ json: {
     accounts: created ? [work, draft] : [work],
@@ -343,6 +355,41 @@ try {
   await shot("undo-add");
   await undo.getByRole("button", { name: "取消", exact: true }).click();
   await undo.waitFor({ state: "hidden" });
+
+  // Its browser runs where the page does not know it yet: the backend asks,
+  // and the second question says the browser closes; 取消 keeps the draft and
+  // shows no failure.
+  running = false;
+  hiddenRunning = true;
+  refreshCatalog();
+  await card.getByText("浏览器运行中", { exact: true }).waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "撤销添加", exact: true }).click();
+  await undo.waitFor();
+  assert.match(await undo.textContent(), /此账号会从列表中移除/);
+  await undo.getByRole("button", { name: "撤销添加", exact: true }).click();
+  const closing = page.getByRole("dialog").filter({ hasText: "账号浏览器将关闭，请确认你的工作已保存。" });
+  await closing.waitFor();
+  assert.match(await closing.textContent(), new RegExp(undoTitle));
+  await closing.getByRole("button", { name: "取消", exact: true }).click();
+  await closing.waitFor({ state: "hidden" });
+  assert.deepEqual(cancels, [{ action: "cancel", id }]);
+  assert.equal(await page.getByRole("alert").filter({ hasText: "撤销添加失败" }).count(), 0);
+  await card.waitFor();
+
+  // Known to run: one question says the browser closes; agreed, it closes
+  // and the draft goes, without a refusal after the question.
+  running = true;
+  hiddenRunning = false;
+  refreshCatalog();
+  await card.getByText("浏览器运行中", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "撤销添加", exact: true }).click();
+  await closing.waitFor();
+  await shot("undo-add-closing");
+  await closing.getByRole("button", { name: "撤销添加", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  assert.deepEqual(cancels.slice(1), [{ action: "cancel", id, confirm_close: true }]);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await page.getByRole("alert").filter({ hasText: "撤销添加失败" }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("account browser smoke passed");
 } finally {

@@ -4,7 +4,7 @@ import { Modal, TerminalView } from "./views";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { AddAccountMenu, SchedulingMenu } from "./account-menus";
-import { changeAccountRoute, ferryNode, nodeName, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
+import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, ferryNode, nodeName, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
 import { waitForJob } from "./failure-flows.mjs";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
@@ -33,8 +33,9 @@ export function useClaudeAccounts() {
       }
       return value;
     } catch (e) {
-      // A change the user is asked about first is not an error (changeAccountRoute).
-      if (generation.current === request && e.recovery !== "account-route-confirm") setError(e.message);
+      // A change the user is asked about first is not an error
+      // (changeAccountRoute, undoAccountDraft).
+      if (generation.current === request && e.recovery !== "account-route-confirm" && e.recovery !== DRAFT_CLOSE_RECOVERY) setError(e.message);
       if (change) throw e;
     } finally {
       if (change) pendingMutation.current--;
@@ -596,7 +597,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningBrowsers, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -700,15 +701,22 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
       if (entry) await openAccountBrowser(entry);
     });
   };
+  // 撤销添加 while the draft's browser or Desktop runs closes them first,
+  // once the user agreed in its one question (live test 12-13).
   const cancelDraft = async (profile) => {
     const last = accounts.length === 1;
-    if (await onConfirm({ title: translate("撤销添加「{0}」？", accountNameOrNumber(profile, privacyMasked())),
-      body: last
-        ? "这是列表中的最后一个账号。撤销后，新建 Claude 终端会沿用环境原有的登录。虚拟机中的资料会保留。"
-        : "此账号会从列表中移除，虚拟机中的资料会保留。",
-      confirm: "撤销添加" })) {
-      await load({ action: "cancel", id: profile.id });
-    }
+    const unit = runningDesktops?.get(profile.desktop_instance_id || profile.id);
+    const closes = !unit ? "" : unit.browser_only ? "browser" : "desktop";
+    await undoAccountDraft({
+      ask: (closing) => onConfirm({ title: translate("撤销添加「{0}」？", accountNameOrNumber(profile, privacyMasked())),
+        body: closing === "browser" ? "账号浏览器将关闭，请确认你的工作已保存。"
+          : closing === "desktop" ? "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"
+          : last
+            ? "这是列表中的最后一个账号。撤销后，新建 Claude 终端会沿用环境原有的登录。虚拟机中的资料会保留。"
+            : "此账号会从列表中移除，虚拟机中的资料会保留。",
+        confirm: "撤销添加" }),
+      send: (consent) => load({ action: "cancel", id: profile.id, ...consent }),
+    }, closes, profile.browser_profile ? "browser" : "desktop");
   };
   const removeAccount = async (profile, anchor) => {
     const last = accounts.length === 1;
@@ -790,7 +798,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningBrowsers?.has(profile.desktop_instance_id))} openAccountBrowser={openAccountBrowser}
+          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser}
           confirmBrowserAccount={() => onConfirm(browserAccountDialog())}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}

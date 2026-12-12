@@ -2764,7 +2764,7 @@ function App() {
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
-                  runningBrowsers={new Set((accountDesktops.catalog?.instances || []).filter(item => item.running && item.browser_running).map(item => item.id))}
+                  runningDesktops={new Map((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => [item.id, item]))}
                   onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
                   onFerrySignIn={() => openSettings("network:ferry")} />}
               </div>
