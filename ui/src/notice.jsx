@@ -26,7 +26,7 @@ export function Notice({ text, tone, count, action, onClose }) {
   }, [text, count, held, state]);
   const { title, body } = noticeParts(text);
   return createPortal(
-    <div className="notice" data-state={state}
+    <div className={action ? "notice has-action" : "notice"} data-state={state}
       onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
       <StatusIcon state={state} />
@@ -34,9 +34,10 @@ export function Notice({ text, tone, count, action, onClose }) {
         <p className={body ? "notice-title" : undefined}>{localizeBackendMessage(title, tr)}</p>
         {body && <p>{localizeBackendMessage(body, tr)}</p>}
         <SafetyChecklistButton message={text} />
-        {action && <button type="button" className="text-button notice-action"
-          onClick={() => { close.current(); action.run(); }}>{tr(action.label)}</button>}
       </div>
+      {/* The step back sits on the notice's line, before its X (user 12-13). */}
+      {action && <button type="button" className="notice-action"
+        onClick={() => { close.current(); action.run(); }}>{tr(action.label)}</button>}
       <button type="button" className="icon-button" aria-label={tr("关闭")} onClick={() => close.current()}><X size={15} /></button>
     </div>,
     document.body,
