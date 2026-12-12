@@ -245,6 +245,8 @@ export default class RFB extends EventTargetMixin {
 
         // Cursor
         this._cursor = new Cursor(options.cageBrowserDisplay || options.cageCursorFallback ? 'default' : 'none');
+        // Cage: the density of the server's cursor images (cursor.js setDensity).
+        this._cursor.setDensity(options.cageCursorDensity);
 
         // XXX: TightVNC 2.8.11 sends no cursor at all until Windows changes
         // it. Result: no cursor at all until a window border or an edit field
@@ -802,10 +804,6 @@ export default class RFB extends EventTargetMixin {
             const size = this._screenSize();
             this._display.autoscale(size.w, size.h);
         }
-        // Cage: the cursor image shrinks with the picture (cursor.js setScale).
-        // The browser's display sizes the canvas in CSS, not by its scale.
-        const shown = this._canvas.getBoundingClientRect().width;
-        this._cursor.setScale(shown > 0 && this._fbWidth > 0 ? shown / this._fbWidth : this._display.scale);
         this._fixScrollbars();
     }
 
