@@ -4,9 +4,11 @@
 // with its reason, and stays until the next click; the button stays
 // clickable then, and says 重新验证 under the pointer or the keyboard focus.
 
-// What the launcher may answer for a verification that did not pass
-// (SystemAccount.cs: cancelled, or reason), and "expired": the backend
-// refused a proof that was used or too old.
+// What a launcher may answer for a verification that did not pass, and
+// "expired": the backend refused a proof that was used or too old. Today's
+// launchers (SystemAccount.cs, Cage.swift) send only cancelled or not, so
+// 已取消验证 or 验证未通过 show; retries, other-user and busy wait for them
+// to send a reason (not done in 0.3.2, contract audit 12-14).
 const REASONS = {
   cancelled: "已取消验证",
   retries: "尝试次数过多",

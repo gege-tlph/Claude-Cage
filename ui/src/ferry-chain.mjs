@@ -1,6 +1,6 @@
 import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
-import { hopsFromProxy } from "./relay-group.mjs";
+import { hopsFromProxy, routeBody } from "./relay-group.mjs";
 import { translate } from "./message-catalog.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -111,11 +111,13 @@ export const pageLeft = () => new DOMException("The page was left", "AbortError"
 
 // savedRoute is the applied route as a proxy job puts it back: the saved
 // hops (an auto 前置 among them), the node IDs, or the one node; null
-// without one.
+// without one. The hops go back in the shape POST /api/proxy/route takes
+// (routeBody): GET adds group_name, candidate_count and active_node_id,
+// which the route request refuses as unknown fields (contract audit 12-14).
 export function savedRoute(proxy) {
   if (!proxy?.selected) return null;
-  const hops = proxy.route_hops;
-  if (Array.isArray(hops) && hops.some((hop) => hop?.relay)) return { action: "route", input: { hops } };
+  const hops = hopsFromProxy(proxy);
+  if (hops) return { action: "route", input: routeBody(hops) };
   const route = proxy.route || [];
   if (route.length > 1) return { action: "route", input: { node_ids: route } };
   return { action: "select", input: { node_id: proxy.selected } };

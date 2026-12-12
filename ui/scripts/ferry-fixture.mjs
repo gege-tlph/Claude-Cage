@@ -100,6 +100,10 @@ export function ferryBackend(page, state) {
       return job(route);
     }
     if (path === "/proxy/route") {
+      // As the backend: a hop is managedproxy.RouteHop, and readJSON refuses
+      // unknown fields (GET's group_name, candidate_count, active_node_id).
+      const extra = (body.hops || []).flatMap((hop) => Object.keys(hop)).find((key) => key !== "node_id" && key !== "relay");
+      if (extra) return refuse(route, 400, `不支持字段 ${extra}`);
       m.route = body.node_ids ? [...body.node_ids] : body.hops.map((hop) => hop.node_id);
       m.running = true;
       return job(route, { hold: m.routeHold });

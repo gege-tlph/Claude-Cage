@@ -124,14 +124,21 @@ func (m *jobManager) finishStepsLocked(succeeded bool) {
 	if len(m.state.Steps) == 0 {
 		return
 	}
-	steps := append([]JobStep(nil), m.state.Steps...)
-	for i := range steps {
-		if steps[i].State == "running" {
-			steps[i].State, steps[i].ended = "failed", now
+	// A job that succeeded without a planned step (the network check while
+	// the network is paused) lists only what ran; a failed one keeps the
+	// steps it never reached (contract audit 12-14).
+	steps := make([]JobStep, 0, len(m.state.Steps))
+	for _, step := range m.state.Steps {
+		if step.State == "running" {
+			step.State, step.ended = "failed", now
 			if succeeded {
-				steps[i].State = "done"
+				step.State = "done"
 			}
 		}
+		if succeeded && step.State == "" {
+			continue
+		}
+		steps = append(steps, step)
 	}
 	m.state.Steps = steps
 }

@@ -1601,6 +1601,7 @@
   "设置密码": "Set password",
   "设置密码并关闭免账号登录": "Set password and turn off account-free sign-in",
   "设置账户密码": "Set account password",
+  "需先设置账户密码": "Set an account password first",
   "访问凭证无效，请从 Cage lite 应用重新打开。": "Invalid access credential. Reopen from the Cage lite app.",
   "访问网络": "Access the network",
   "诊断": "Diagnostics",

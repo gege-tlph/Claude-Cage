@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CircleAlert, Copy, Eye, EyeOff, KeyRound, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
-import { api, writeClipboard } from "./api";
+import { api, native, writeClipboard } from "./api";
 import "./password-vault.css";
 import { useTranslation } from "./interface-language.mjs";
 import { AccountProof, onThisComputer, useAccount, useProof } from "./account";
@@ -192,6 +192,17 @@ export function PasswordVaultSettings({ onConfirm }) {
   // system's sign-in, in this computer's window only (D3).
   const trustedLocal = Boolean(account?.trusted_local);
   const elsewhere = trustedLocal && !onThisComputer();
+  // Without the system's sign-in (Linux) such an account cannot verify at
+  // all: the two buttons wait for an account password (contract audit 12-14).
+  const [noSystemSignIn, setNoSystemSignIn] = useState(false);
+  useEffect(() => {
+    if (!trustedLocal || elsewhere) { setNoSystemSignIn(false); return; }
+    let live = true;
+    native("verifySystemAccount", { operation: "status" })
+      .then((result) => { if (live) setNoSystemSignIn(result?.available === false); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [trustedLocal, elsewhere]);
   const [store, setStore] = useState(null), [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null), [verify, setVerify] = useState(null), [menu, setMenu] = useState(null);
@@ -299,7 +310,7 @@ export function PasswordVaultSettings({ onConfirm }) {
       {entries.length ? <div className="settings-card vault-list">{entries.map(entry => {
         const shown = revealed?.id === entry.id;
         const copyFailed = rowFailure?.id === entry.id && rowFailure.copy;
-        const lockedOut = elsewhere ? tr("仅限在本机操作") : undefined;
+        const lockedOut = elsewhere ? tr("仅限在本机操作") : noSystemSignIn ? tr("需先设置账户密码") : undefined;
         return <div className="settings-row vault-row" key={entry.id}>
           <div className="settings-row-copy">
             <strong>{entry.origin}</strong>
@@ -308,12 +319,12 @@ export function PasswordVaultSettings({ onConfirm }) {
             {rowError(entry.id)}
           </div>
           <div className="vault-row-actions">
-            <button type="button" className="icon-button" disabled={elsewhere} title={lockedOut}
+            <button type="button" className="icon-button" disabled={elsewhere || noSystemSignIn} title={lockedOut}
               aria-label={shown ? tr("隐藏密码") : tr("查看密码")}
               onClick={() => shown ? setRevealed(null) : ask(entry, "view")}>
               {shown ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
             </button>
-            <button type="button" className={`icon-button${copied === entry.id ? " vault-copied" : ""}${copyFailed ? " vault-copy-failed" : ""}`} disabled={elsewhere}
+            <button type="button" className={`icon-button${copied === entry.id ? " vault-copied" : ""}${copyFailed ? " vault-copy-failed" : ""}`} disabled={elsewhere || noSystemSignIn}
               title={lockedOut || (copyFailed ? rowFailure.text : undefined)}
               aria-label={copied === entry.id ? tr("已复制") : tr("复制密码")}
               onClick={() => ask(entry, "copy")}>

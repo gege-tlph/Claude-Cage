@@ -60,6 +60,38 @@ func TestJobStepsFollowOutputAndEndWithTheJob(t *testing.T) {
 	}
 }
 
+// A step planned but never begun (the network check while the network is
+// paused) is left out of a job that succeeded, and kept, waiting, in one
+// that failed: the finished list shows only what ran.
+func TestJobStepsNeverBegunLeaveASucceededJob(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		var m jobManager
+		if _, err := m.submit(&sync.Mutex{}, "environment-update", 0, nil, nil, func() error {
+			execution := m.execution()
+			execution.planSteps("restart", "network")
+			execution.beginStep("restart")
+			if fail {
+				return errors.New("重启失败")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		job := awaitJobIdle(t, &m)
+		states := []string{}
+		for _, step := range job.Steps {
+			states = append(states, step.Key+"="+step.State)
+		}
+		want := "restart=done"
+		if fail {
+			want = "restart=failed network="
+		}
+		if got := strings.Join(states, " "); got != want {
+			t.Fatalf("fail=%v: steps %q, want %q", fail, got, want)
+		}
+	}
+}
+
 func TestToolsUpdateScriptNamesEveryPlannedGuestStep(t *testing.T) {
 	script := cage.ToolsUpdateScript()
 	for _, key := range []string{"sources", "chromium", "display", "devtools", "editor", "claude"} {

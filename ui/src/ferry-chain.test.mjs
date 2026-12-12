@@ -271,6 +271,27 @@ test("restoreFerryChain puts a working Ferry chain back when no pair works", asy
   assert.deepEqual(savedRoute(proxy), { action: "route", input: { node_ids: ["hk", "jpx"] } });
 });
 
+// GET /api/proxy sends each hop as managedproxy.ResolvedHop; POST
+// /api/proxy/route reads managedproxy.RouteHop and refuses unknown fields
+// (server.go readJSON). The put-back must send only node_id and relay.
+test("savedRoute puts an auto 前置 back in the shape the route request takes", () => {
+  const proxy = {
+    selected: "jpx", route: ["CAGE-RELAY-0", "jpx"],
+    route_hops: [
+      { relay: { strategy: "url-test", node_ids: ["jp1", "jp2"] }, group_name: "CAGE-RELAY-0", candidate_count: 2, active_node_id: "jp2" },
+      { node_id: "jpx" },
+    ],
+  };
+  assert.deepEqual(savedRoute(proxy), { action: "route", input: { hops: [
+    { relay: { strategy: "url-test", node_ids: ["jp1", "jp2"] } },
+    { node_id: "jpx" },
+  ] } });
+  const source = { ...proxy, route_hops: [{ relay: { strategy: "url-test", source_id: "air" }, group_name: "CAGE-RELAY-0", candidate_count: 9 }, { node_id: "jpx" }] };
+  assert.deepEqual(savedRoute(source), { action: "route", input: { hops: [{ relay: { strategy: "url-test", source_id: "air" } }, { node_id: "jpx" }] } });
+  const allowed = new Set(["node_id", "relay"]);
+  for (const hop of savedRoute(proxy).input.hops) for (const key of Object.keys(hop)) assert.ok(allowed.has(key), key);
+});
+
 test("applyWorkingChain applies no pair once its page was left", async () => {
   const pairs = chainCandidates({ exits: orderedExits(ferryNodes, ferryExits), candidates: relays, results });
   let alive = true;

@@ -24,15 +24,22 @@ import { ABOUT_JOBS } from "./job-steps.mjs";
 // An update shows its progress under the row that started it (user 12-13):
 // the button turns to 正在更新…, the steps or Desktop's bar follow; after it
 // ends the result stays while the page is open (job-steps.jsx).
+// The readings a running environment really answered (componentVersions.Status).
+const KEPT_STATUSES = new Set(["current", "update_required", "recovery_required"]);
 export function EnvironmentVersions({ status, onConfirm, availability = { job: status?.job, running: Boolean(status?.vm_running) } }) {
   const tr = useTranslation();
   const [data, setData] = useState(null), [desktop, setDesktop] = useState(null), [readFailed, setReadFailed] = useState(false), [error, setError] = useState(""), [starting, setStarting] = useState(false), [showAll, setShowAll] = useState(false);
-  const readDesktop = () => status.vm_running ? api("/claude-desktop").catch(() => null) : Promise.resolve(null);
+  // A Desktop read that failed is undefined, not "not installed" (null).
+  const readDesktop = () => status.vm_running ? api("/claude-desktop").catch(() => undefined) : Promise.resolve(null);
   const read = () => Promise.all([api("/environment/versions"), readDesktop()]).then(([versions, desktopState]) => {
-    const installed = desktopState?.installed ? desktopState : null;
-    // Only what a running environment answered is worth keeping.
-    if (status.vm_running && versions?.components?.status !== "stopped") keepReading("environment-versions", { versions, desktop: installed });
-    return [versions, installed];
+    const installed = desktopState === undefined ? undefined : desktopState?.installed ? desktopState : null;
+    // Only what a running environment answered is worth keeping: a reading
+    // the guest did not answer comes back 200 with status "unknown" and empty
+    // versions (environment_versions.go), and the backend does not keep it
+    // either (contract audit 12-14). A failed Desktop read keeps the last one.
+    if (status.vm_running && KEPT_STATUSES.has(versions?.components?.status))
+      keepReading("environment-versions", { versions, desktop: installed === undefined ? lastReading("environment-versions")?.desktop ?? null : installed });
+    return [versions, installed ?? null];
   });
   const refresh = async () => {
     try { const [versions, installed] = await read(); setData(versions); setDesktop(installed); setReadFailed(false); }
@@ -44,7 +51,9 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
       .then(([versions, installed]) => { if (live) { setData(versions); setDesktop(installed); setReadFailed(false); } })
       .catch(() => { if (live) setReadFailed(true); });
     return () => { live = false; };
-  }, [status.vm_running, status.versions_revision]);
+    // A remote host on an older controller sends no versions_revision: there
+    // the end of a job reads again, as before (contract audit 12-14).
+  }, [status.vm_running, status.versions_revision ?? Boolean(status.job?.running)]);
   const busy = Boolean(status.job?.running) || starting;
   const watched = useWatchedJob(status.job, ABOUT_JOBS);
   const stepsOf = (kind) => watched?.kind === kind && watched.steps?.length ? watched : null;
