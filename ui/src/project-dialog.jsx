@@ -237,7 +237,7 @@ export function ProjectDialog({
           <span className="save-note">
             {busy
               ? submitting ? removeTarget ? tr("正在移除项目…") : tr("正在连接项目…") : status.job?.message
-              : adding ? editing ? tr("会话历史保留") : tr("首个文件夹为默认目录") : tr("使用已授权的项目")}
+              : adding && !editing ? tr("首个文件夹为默认目录") : ""}
           </span>
           <button disabled={busy} onClick={onClose}>
             {tr("取消")}
