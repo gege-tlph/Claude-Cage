@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -586,5 +591,87 @@ func TestGatewayKeepsAccountResetAndDeleteOnThisComputer(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Fatalf("%d refused requests reached a backend", hits)
+	}
+}
+
+// A browser or a phone reaches this computer's controller through the
+// desktop gateway, whose local transport adds the window proof to every
+// request. Where the system has no sign-in (Linux) the account name stands in
+// for it, so such a session changed the password and made a new recovery key
+// with the name alone (live test 12-13, F2). The window keeps that way; the
+// browser keeps the password's.
+func TestGatewayTakesTheAccountNameOnlyFromThisComputersWindow(t *testing.T) {
+	previous := systemSignInMissing
+	systemSignInMissing = func() bool { return true }
+	t.Cleanup(func() { systemSignInMissing = previous })
+	// This computer's controller, reached as the gateway reaches it.
+	c, _ := accountResetServer(t)
+	c.token, c.session = strings.Repeat("c", 64), strings.Repeat("d", 64)
+	upstream := httptest.NewUnstartedServer(nil)
+	c.origin = fmt.Sprintf("http://localhost:%d", upstream.Listener.Addr().(*net.TCPAddr).Port)
+	upstream.Config.Handler = c.handler()
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+	jar, _ := cookiejar.New(nil)
+	controller, _ := url.Parse(c.origin)
+	jar.SetCookies(controller, []*http.Cookie{
+		{Name: c.cookieName(), Value: c.session, Path: "/"},
+		{Name: c.cookieName() + "-desktop", Value: trustedViewProof(c.token), Path: "/"},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	session, err := remotehost.LocalSession(ctx, c.origin, remotehost.PublicManifest{Platform: runtime.GOOS, InstanceID: strings.Repeat("c", 64)}, jar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The desktop entry, showing this computer.
+	g := testServer(t)
+	g.remote = newDesktopGateway(g.profile, &gatewayLocalFixture{endpoint: upstream})
+	t.Cleanup(g.remote.close)
+	d := g.remote.desktop
+	d.mu.Lock()
+	d.active = &desktopTarget{id: "conn-1", mode: "local", ctx: ctx, cancel: cancel, session: session}
+	d.generation = "conn-1"
+	d.mu.Unlock()
+	send := func(path, body string, window bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, g.origin+path, strings.NewReader(body))
+		r.Header.Set("Origin", g.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(connectionHeader, "conn-1")
+		r.AddCookie(&http.Cookie{Name: g.cookieName(), Value: g.session})
+		if window {
+			r.AddCookie(&http.Cookie{Name: g.cookieName() + "-desktop", Value: trustedViewProof(g.token)})
+		}
+		w := httptest.NewRecorder()
+		g.handler().ServeHTTP(w, r)
+		return w
+	}
+	const name = `"username":"林间工作室"`
+	record := *c.account.record
+	// A browser session with the name alone: refused, nothing changes.
+	for path, body := range map[string]string{
+		"/api/account/password":          `{` + name + `,"password":"browser-test-password","confirm_password":"browser-test-password"}`,
+		"/api/account/recovery-generate": `{` + name + `}`,
+	} {
+		if w := send(path, body, false); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), errProofLocalOnly.Error()) {
+			t.Errorf("%s by name from a browser: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if !reflect.DeepEqual(record, *c.account.record) {
+		t.Fatal("a browser changed the account by name")
+	}
+	if err := c.account.checkPassword("initial-test-password"); err != nil {
+		t.Fatal("password changed from a browser", err)
+	}
+	// The password still works from a browser.
+	if w := send("/api/account/recovery-generate", `{"password":"initial-test-password"}`, false); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "recovery_key") {
+		t.Fatal("recovery key by password from a browser", w.Code, w.Body.String())
+	}
+	// The window keeps the name where the system has no sign-in.
+	if w := send("/api/account/password", `{`+name+`,"password":"window-test-password","confirm_password":"window-test-password"}`, true); w.Code != http.StatusOK {
+		t.Fatal("password by name from the window", w.Code, w.Body.String())
+	}
+	if err := c.account.checkPassword("window-test-password"); err != nil {
+		t.Fatal("window's new password", err)
 	}
 }

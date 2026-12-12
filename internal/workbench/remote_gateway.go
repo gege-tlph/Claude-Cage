@@ -18,6 +18,13 @@ import (
 
 const connectionHeader = "X-Cage-Connection"
 
+// notWindowHeader marks a request the desktop gateway forwards for a caller
+// that is not this computer's own window: a browser or a phone. The local
+// transport adds the window proof to every request it carries, so the
+// controller would otherwise take the account name or a system sign-in from
+// it as from the window (live test 12-13, F2). Its presence alone counts.
+const notWindowHeader = "X-Cage-Not-Window"
+
 // gatewayRefusal is a reply the gateway does not pass on.
 type gatewayRefusal string
 
@@ -326,9 +333,11 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// The local transport carries this computer's window proof for any
 	// caller: a keyless reset and 删除账户 pass only from that window, and
-	// never to another computer (user 12-11).
+	// never to another computer (user 12-11). Any other caller is marked
+	// below (notWindowHeader).
+	window := s.hasTrustedView(r)
 	if r.URL.Path == "/api/account/forgot-reset" || r.URL.Path == "/api/account/delete" {
-		if remote || !s.hasTrustedView(r) || requestInitiator(r) == jobInitiatorAgent {
+		if remote || !window || requestInitiator(r) == jobInitiatorAgent {
 			http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
 			return true
 		}
@@ -408,6 +417,10 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 			p.SetURL(target)
 			p.Out.Host = target.Host
 			p.Out.Header.Del(connectionHeader)
+			p.Out.Header.Del(notWindowHeader)
+			if !window {
+				p.Out.Header.Set(notWindowHeader, "1")
+			}
 			query := p.Out.URL.Query()
 			query.Del("connection")
 			p.Out.URL.RawQuery = query.Encode()
