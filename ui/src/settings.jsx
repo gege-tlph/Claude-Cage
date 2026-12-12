@@ -565,7 +565,7 @@ export function SettingsPanel({
             </div>
             <fieldset className="settings-reach" disabled={offline}><ArchivedSessions ready={status.ready && !busy} canRestore={canArchiveSession(availability)} /></fieldset>
           </>}
-          {section === "vault" && <fieldset className="settings-reach" disabled={offline}><PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} /></fieldset>}
+          {section === "vault" && <fieldset className="settings-reach" disabled={offline}><PasswordVaultSettings onConfirm={onConfirm} /></fieldset>}
           {/* The account's routes are served in the storage recovery; its
               usage panel is not (offline). */}
           {section === "account" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AccountSettings busy={busy} usageHeld={offline} onDirty={setAccountDirty} onConfirm={onConfirm} /></fieldset>}

@@ -4,7 +4,8 @@
 // the ones outside the page's fieldset too (A10, A11); 检测出口 and 现在检测
 // wait while the environment is stopped (A3); a save another job replaced
 // lets the page go (A2); 查看并更新 on the environment-update banner opens 关于
-// (A4); 查看密码 waits for a trusted-local account's password (A7). A
+// (A4); 查看密码 takes the system's sign-in for a trusted-local account (A7,
+// D3 12-13). A
 // stand-in for the backend; nothing here reaches a running Cage.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
@@ -59,7 +60,9 @@ try {
   statusDown = false;
   await waitUntil(page, async () => !(await held("fieldset.settings-reach")), "密码保险箱 back with the connection");
 
-  // 查看密码 and 复制密码 wait for a trusted-local account's password (A7).
+  // A trusted-local account without a password: 查看密码 and 复制密码 take
+  // the system's sign-in in this computer's window (user 12-13, D3; was A7);
+  // from elsewhere they say 仅限在本机操作 (password-vault-smoke).
   const reveal = page.getByRole("button", { name: "查看密码", exact: true });
   await reveal.waitFor();
   assert.ok(await reveal.isEnabled(), "查看密码 with a password");
@@ -67,9 +70,10 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await nav("账户").click();
   await nav("密码保险箱").click();
-  await waitUntil(page, () => reveal.isDisabled(), "查看密码 waits for a trusted-local account's password");
-  assert.ok(await page.getByRole("button", { name: "复制密码", exact: true }).isDisabled(), "复制密码 waits too");
-  assert.equal(await reveal.getAttribute("title"), "请先在本机的「设置 → 账户」设置密码");
+  await reveal.waitFor();
+  assert.ok(await reveal.isEnabled(), "查看密码 for a trusted-local account in this computer's window");
+  assert.ok(await page.getByRole("button", { name: "复制密码", exact: true }).isEnabled(), "复制密码 too");
+  assert.equal(await reveal.getAttribute("title"), null);
   state.account.trusted_local = false;
 
   // The environment stopped: 检测出口 has no core to probe through (A3).
@@ -109,7 +113,7 @@ try {
   assert.equal(await nav("关于").getAttribute("aria-current"), "page", "查看并更新 opens 关于");
 
   assert.deepEqual(errors, []);
-  console.log("PASS: settings wait while the connection is lost (外观, 密码保险箱, 网络与代理); 查看密码 waits for a password; 检测出口 waits while stopped; a replaced save lets the page go; 查看并更新 opens 关于.");
+  console.log("PASS: settings wait while the connection is lost (外观, 密码保险箱, 网络与代理); 查看密码 takes the system sign-in for a trusted-local account; 检测出口 waits while stopped; a replaced save lets the page go; 查看并更新 opens 关于.");
 } finally {
   await browser.close();
 }

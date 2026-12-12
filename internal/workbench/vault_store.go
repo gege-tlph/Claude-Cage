@@ -137,7 +137,7 @@ func (db *vaultData) save(entry vaultEntry) error {
 			index = i
 		}
 		if old.Origin == origin && old.Username == entry.Username && old.ID != entry.ID {
-			return errors.New("此网站已有同名账号，请编辑已有记录")
+			return errors.New("此网站已有同名账号")
 		}
 	}
 	if entry.ID != "" && index < 0 {

@@ -484,7 +484,7 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input),
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
 .settings-page .settings-content .inline-select-trigger {
   height: var(--s-control);
   padding: 0 12px;
@@ -494,7 +494,7 @@
   color: var(--strong);
   transition: border-color 0.12s, box-shadow 0.12s;
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):focus-visible {
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input):focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
@@ -960,17 +960,7 @@
 .settings-page .settings-content .password-input.wrong.wrong input::placeholder { color: var(--danger); opacity: 1; }
 
 /* ── Password vault ──────────────────────────────────────── */
-.settings-page .vault-note {
-  font-size: var(--s-xs);
-}
-.settings-page .vault-entry strong {
-  font-size: var(--s-md);
-}
-.settings-page .settings-content .vault-actions button {
-  min-height: 32px;
-  padding: 4px 12px;
-  font-size: var(--s-xs);
-}
+/* Its search field draws its own box (password-vault.css). */
 
 /* ── Appearance ──────────────────────────────────────────── */
 .settings-page .appearance-row > div:first-child > span {
