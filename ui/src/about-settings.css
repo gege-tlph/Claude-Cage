@@ -49,5 +49,5 @@ body:has(.about-settings[data-says-failure]) .app-update-error { display: none; 
 /* 环境组件's state at the row's end; 详情 › beside 环境工具 (user 12-11). */
 .about-environment-state { flex: none; font-size: var(--s-xs); color: var(--muted); }
 .about-environment-state:empty { display: none; }
-.settings-page .settings-content .about-tools-title > .about-tools-more { align-self: center; font-size: var(--s-xs); gap: 2px; }
+.settings-page .settings-content .about-tools-title > .about-tools-more { align-self: baseline; padding-block: 0; min-height: 0; font-size: var(--s-xs); gap: 2px; }
 
