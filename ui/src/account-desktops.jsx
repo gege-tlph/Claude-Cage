@@ -406,11 +406,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   };
 }
 
-// openable: the default Desktop opens even when the rest is disabled while
-// the environment is stopped; its page then shows the veil (10a). So too
-// while a Claude Desktop install or update runs: the page shows its bar, and
-// opening it starts nothing (desktop-install-job.mjs). Not while another job
-// runs on a running environment: starting it would be refused.
+// openable: the default Desktop's row and its 并排打开 only show its page, as
+// a numbered row does, so they wait like showable (canOpenDesktopPage): the
+// page shows the veil, the install bar or 未启动 and starts nothing (12-13).
 // renamable: 重命名 changes only the Desktop's record, which needs no running
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
 // showable: a numbered Desktop's row and its 并排打开 only show it, and wait
