@@ -252,7 +252,7 @@ export function canOpenDesktopPage(s) {
   return reachable(s);
 }
 
-// A numbered Desktop's row and its 并排打开 only show its panel (user 12-12):
+// A numbered Desktop's row and 向右拆分 only show its panel (user 12-12):
 // they send nothing, so they wait only for a backend out of reach, as the
 // default row does. Under a stopped environment the panel is covered by the
 // environment's veil; a stopped Desktop's panel shows 未启动 and 打开, which

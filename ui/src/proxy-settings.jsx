@@ -1316,7 +1316,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   <label>
                     {tr("自动更新间隔")}
                     <InlineSelect
-                      inline
                       aria-label={tr("自动更新间隔")}
                       value={form.interval_hours}
                       onValueChange={(next) =>
@@ -1423,7 +1422,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                     <label>
                       {tr("协议")}
                       <InlineSelect
-                        inline
                         aria-label={tr("协议")}
                         value={manual.type}
                         onValueChange={(next) =>
@@ -1471,7 +1469,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                     <label>
                       {tr("认证方式")}
                       <InlineSelect
-                        inline
                         aria-label={tr("认证方式")}
                         value={manual.sshAuth}
                         onValueChange={(next) => setManual({

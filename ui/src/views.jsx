@@ -61,7 +61,8 @@ export const RemoteView = forwardRef(function RemoteView(
     displayResize = useRef();
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom, minWidth };
   const [sizeError, setSizeError] = useState(false);
-  const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, onStatus, onDisconnect });
+  // Focus on the Desktop's title bar (desktop-title-bar.jsx) stays there.
+  const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus: desktop ? ".chrome, .desktop-title-bar" : undefined, onStatus, onDisconnect });
   const { attempt, shown } = screen;
   const [warm, setWarm] = useState(false);
   const retain = retainWhileHidden && windowVisible && shown.connected;

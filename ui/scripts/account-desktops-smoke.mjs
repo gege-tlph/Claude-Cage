@@ -202,7 +202,14 @@ try {
 
   // Account remains available when creating a second Desktop from flat mode, and creating transitions back to expanded tree mode.
   await flatActions.getByRole("button", { name: "新建 Desktop", exact: true }).click();
+  // The account list floats under its button: 打开 Desktop stays where it was (user 12-13).
+  const openDesktop = page.getByRole("button", { name: "打开 Desktop", exact: true });
+  const openBefore = await openDesktop.boundingBox();
   await page.getByRole("combobox", { name: "Desktop 所属账号" }).click();
+  const accountList = page.getByRole("listbox", { name: "Desktop 所属账号选项" });
+  await accountList.waitFor();
+  assert.deepEqual(await openDesktop.boundingBox(), openBefore, "the account list pushed the form down");
+  assert.equal(await accountList.evaluate((node) => getComputedStyle(node).position), "fixed");
   await page.getByRole("option", { name: "#01 工作账号" }).click();
   await page.getByRole("button", { name: "打开 Desktop", exact: true }).click();
   await page.locator(".account-desktop-list").waitFor();

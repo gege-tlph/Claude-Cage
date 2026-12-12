@@ -26,7 +26,7 @@ function CookieEditor({ editor, busy, onChange, onSave, onCancel }) {
     {field("domain", tr("域名"), { required: true, maxLength: 254 })}
     {field("path", tr("路径"), { required: true, maxLength: 1024 })}
     <div className="cookie-editor-row">{check("secure", "Secure")}{check("httpOnly", "HttpOnly")}
-      <span>SameSite<InlineSelect inline aria-label="SameSite" value={form.sameSite} disabled={busy} onValueChange={sameSite => onChange({ ...form, sameSite })}>
+      <span>SameSite<InlineSelect aria-label="SameSite" value={form.sameSite} disabled={busy} onValueChange={sameSite => onChange({ ...form, sameSite })}>
         <option value="">{tr("未指定")}</option><option value="Lax">Lax</option><option value="Strict">Strict</option><option value="None">None</option>
       </InlineSelect></span></div>
     <div className="cookie-editor-row">{check("session", tr("会话结束时过期"))}
@@ -102,7 +102,7 @@ export function BrowserCookies({ tab, onClose }) {
         onClick={() => { setSelected(new Set()); setRevision(revision + 1); }}><RefreshCw size={15} /></button>
     </div>
     <div className="cookie-toolbar">
-      <InlineSelect inline aria-label={tr("Cookie 网站范围")} value={scope} disabled={busy} onValueChange={next => { setSelected(new Set()); setScope(next); setPage(0); }}>
+      <InlineSelect aria-label={tr("Cookie 网站范围")} value={scope} disabled={busy} onValueChange={next => { setSelected(new Set()); setScope(next); setPage(0); }}>
         <option value="site" disabled={!/^https?:/.test(tab.url)}>{tr("当前网站")}</option><option value="all">{tr("所有网站")}</option>
       </InlineSelect>
       <input ref={search} aria-label={tr("搜索 Cookie")} placeholder={tr("搜索网站或 Cookie 名称")} maxLength={200}

@@ -2,7 +2,6 @@ import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperat
 import {
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   ExternalLink,
   Globe2,
   Monitor,
@@ -12,7 +11,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  X,
 } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { InlineSelect } from "./inline-select";
@@ -44,80 +42,53 @@ import {
   hasDefaultDesktop,
   isMultiDesktopMode,
   pasteActiveDesktopPane,
-  readDesktopToolbarCollapsed,
   reconcileAccountDesktopPanes,
   removeDesktopPane,
-  saveDesktopToolbarCollapsed,
+  saveDesktopToolbarPinned,
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
-import { canCloseTerminal, canDesktopAction } from "./action-availability.mjs";
+import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
+import { DesktopTitleBar, useDesktopToolbar } from "./desktop-title-bar.jsx";
+import { ExpandPane, LeavePane } from "./split-buttons";
 
 // Titles follow the privacy mask (#836); components that show them subscribe
 // with usePrivacyMask so they redraw when it changes.
 const title = (a) => desktopTitle(a, privacyMasked());
 
 const entry = (id) => "/desktop-instances/" + id;
-// #1529 (upstream cb8facc4): a numbered Desktop's toolbar collapses, per
-// instance and per viewer.
+// Each pane's title bar is pinned or not per instance and per viewer
+// (desktop-title-bar.jsx).
 const toolbarKey = (id) => desktopToolbarStorageKey(id, clientStorageKey);
-// Focus that lands on a toolbar toggle stays there instead of jumping back
+// Focus that lands on a title bar button stays there instead of jumping back
 // into the remote display, like focus in the workbench chrome.
-const keepsFocus = ".chrome, .desktop-toolbar-toggle";
+const keepsFocus = ".chrome, .desktop-title-bar";
 
-// useToolbarCollapse holds one pane's folded toolbar: the instance panes'
-// and, in a split, the default Desktop's header (upstream #1682).
-function useToolbarCollapse(id, enabled) {
-  const [stored, setStored] = useState(() => readDesktopToolbarCollapsed(toolbarKey(id)));
-  const collapsed = enabled && stored;
-  const collapseButton = useRef(null);
-  const restoreButton = useRef(null);
-  const toggleFocus = useRef(false);
-  const setCollapsed = (next) => {
-    // Focus moves to the other toggle only when it was on the one pressed, so
-    // a pointer click does not pull focus out of the remote display.
-    toggleFocus.current = Boolean(document.activeElement?.closest(".desktop-toolbar-toggle"));
-    setStored(next);
-    saveDesktopToolbarCollapsed(toolbarKey(id), next);
-  };
-  useEffect(() => {
-    if (!toggleFocus.current) return;
-    toggleFocus.current = false;
-    (collapsed ? restoreButton : collapseButton).current?.focus();
-  }, [collapsed]);
-  return { collapsed, setCollapsed, collapseButton, restoreButton };
-}
-
-// 退出分屏 on either half of a Desktop split: an X with the name as its
-// tooltip, as upstream #1682 has it (user 12-12, D-e5-4). It only changes this
-// window's layout (button audit B4).
-function ExitSplitButton({ onClick }) {
+// A Desktop split as a terminal split (user 12-13): 向右拆分 on the title bar
+// of a Desktop shown alone floats the other Desktops under it, and the one
+// chosen opens on the right; in a split each half has 移出分屏 and 退出分屏
+// (split-buttons.jsx). Two halves at most, side by side. They change only
+// this window's layout (button audit B4).
+function DesktopSplitRight({ choices, disabled, onChoose }) {
   const tr = useTranslation();
-  return <button type="button" className="icon-button desktop-exit-split" aria-label={tr("退出分屏")} title={tr("退出分屏")} onClick={onClick}>
-    <X size={16} aria-hidden="true" />
-  </button>;
-}
-
-function ToolbarCollapseButton({ toolbar, name }) {
-  const tr = useTranslation();
-  return <button type="button" ref={toolbar.collapseButton} className="icon-button desktop-toolbar-toggle"
-    aria-label={tr("收起 {0} 的工具栏", name)} title={tr("收起工具栏")} aria-expanded="true"
-    onClick={() => toolbar.setCollapsed(true)}>
-    <ChevronUp size={16} aria-hidden="true" />
-  </button>;
-}
-
-function ToolbarRail({ toolbar, name }) {
-  const tr = useTranslation();
-  return <div className="desktop-toolbar-rail">
-    <button type="button" ref={toolbar.restoreButton} className="icon-button desktop-toolbar-toggle"
-      aria-label={tr("展开 {0} 的工具栏", name)} title={tr("展开工具栏")} aria-expanded="false"
-      onClick={() => toolbar.setCollapsed(false)}>
-      <ChevronDown size={16} aria-hidden="true" />
+  const [anchor, setAnchor] = useState(null);
+  return <>
+    <button type="button" className="icon-button desktop-split-right" aria-label={tr("向右拆分")} title={tr("向右拆分")}
+      aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled}
+      onClick={(event) => { const next = event.currentTarget; setAnchor((current) => current ? null : next); }}>
+      <Columns2 size={15} aria-hidden="true" />
     </button>
-  </div>;
+    {anchor && <PopupMenu anchor={anchor} label={tr("向右拆分")} onClose={() => setAnchor(null)} className="desktop-split-menu">
+      {choices.map(({ account, enabled }) => <button key={account.id} type="button" role="menuitem" className="popup-menu-item"
+        aria-label={title(account) + (account.running ? " " + tr("· 运行中") : "")}
+        disabled={!enabled} onClick={() => { setAnchor(null); onChoose(account); }}>
+        <DesktopAccountLabel account={account} />
+        {account.running && <span className="account-desktop-status" aria-hidden="true">●</span>}
+      </button>)}
+    </PopupMenu>}
+  </>;
 }
 
 function DesktopAccountLabel({ account }) {
@@ -163,7 +134,8 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
     >
       <label>
         {tr("所属账号")}
-        <InlineSelect inline aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
+        {/* The list floats under its button, never pushes the form down (user 12-13). */}
+        <InlineSelect aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
           <option value="">{tr("在此实例中登录")}</option>
           {(catalog?.accounts || []).map((a) => (
             <option key={a.id} value={a.id}>{title(a)}</option>
@@ -241,7 +213,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }, [expanded, visible, preload, revision, refresh]);
   const focus = id => requestAnimationFrame(() =>
     document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
-  // action: "show" (an entry named after the Desktop: its row, 并排打开, the
+  // action: "show" (an entry named after the Desktop: its row, 向右拆分, the
   // guest's callback) shows its pane and starts nothing, a stopped one
   // showing 未启动 and 打开 (user 12-12); "start" (打开, 打开 Desktop, 打开 ▾ ›
   // Claude Desktop) starts it, then shows it; "stop"; "focus" shows a running
@@ -367,7 +339,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         setPending(account.id);
         try {
           await api(entry(account.id), undefined, "DELETE");
-          saveDesktopToolbarCollapsed(toolbarKey(account.id), false);
+          saveDesktopToolbarPinned(toolbarKey(account.id), false);
           if (account.id === "default") {
             const viewingDefault = Boolean(visibleRef.current) && panesRef.current.length === 0;
             onDefaultRemovedRef.current?.();
@@ -398,6 +370,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     remove,
     refresh,
     hidePane: (id) => setPanes((old) => removeDesktopPane(old, id)),
+    // 退出分屏: this pane alone; the default Desktop alone is no split.
+    onlyPane: (id) => setPanes((old) => id === "default" ? [] : old.filter((pane) => pane.id === id)),
     clear: () => setPanes([]),
     expand: () => setExpanded(true),
     toggle: () => {
@@ -406,12 +380,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   };
 }
 
-// openable: the default Desktop's row and its 并排打开 only show its page, as
+// openable: the default Desktop's row and 向右拆分 only show its page, as
 // a numbered row does, so they wait like showable (canOpenDesktopPage): the
 // page shows the veil, the install bar or 未启动 and starts nothing (12-13).
 // renamable: 重命名 changes only the Desktop's record, which needs no running
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
-// showable: a numbered Desktop's row and its 并排打开 only show it, and wait
+// showable: a numbered Desktop's row and 向右拆分 only show it, and wait
 // for nothing but the backend (canShowDesktop, user 12-12).
 export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
@@ -576,10 +550,6 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 <DesktopAccountLabel account={defaultEntry} />
                 {pending === "default" || isDefaultRunning ? <span className="account-desktop-status" aria-hidden="true">{pending === "default" ? "…" : "●"}</span> : null}
               </button>
-              {catalog?.supported && panes.length > 0 && !panes.some((p) => p.id === "default") && (
-                <DesktopRowAction label={tr("并排打开")} className="desktop-split-action" icon={Columns2}
-                  disabled={Boolean(pending) || (disabled && !openable)} onClick={() => model.act(defaultEntry, "show", true)} />
-              )}
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
                   {isDefaultRunning && onDefaultStop && (
@@ -631,15 +601,6 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                     <DesktopAccountLabel account={a} />
                     {pending === a.id || a.running ? <span className="account-desktop-status" aria-hidden="true">{pending === a.id ? "…" : "●"}</span> : null}
                   </button>
-                  {(panes.length > 0 || showDefault) && !panes.some((p) => p.id === a.id) && (
-                      <DesktopRowAction
-                        label={tr("并排打开")}
-                        className="desktop-split-action"
-                        icon={Columns2}
-                        disabled={Boolean(pending) || !showable}
-                        onClick={() => model.act(a, "show", true)}
-                      />
-                  )}
                   <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
                     {a.running && (
                       <DesktopRowAction
@@ -707,8 +668,8 @@ function DesktopPane({
   heading,
   headerActions,
   closeLabel = "关闭实例",
-  toolbarCollapsible = false,
-  onExitSplit,
+  // splitActions: 向右拆分 alone, 移出分屏 and 退出分屏 in a split.
+  splitActions,
   ready = true,
   visible,
   windowVisible = true,
@@ -766,8 +727,7 @@ function DesktopPane({
   const { attempt } = screen;
   useScreenWanted(screen, screenVisible && running, `${account.generation}:${!account.browser_only}`);
   const sizingRef = useRef(null);
-  const toolbar = useToolbarCollapse(account.id, toolbarCollapsible);
-  const collapsed = toolbar.collapsed;
+  const toolbar = useDesktopToolbar(toolbarKey(account.id));
   useEffect(() => {
     if (!focused) input.current?.deactivate();
   }, [focused]);
@@ -962,14 +922,14 @@ function DesktopPane({
   }, [account.id, screenVisible, running, attempt]);
   return (
     <section
-      className={`account-desktop-pane${collapsed ? " desktop-toolbar-collapsed" : ""}`}
+      className="account-desktop-pane"
       id={"desktop-pane-" + account.id}
       aria-label={title(account)}
       data-focused={focused}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      {!collapsed && <header className={[headerActions && "account-browser-header", toolbarCollapsible && "desktop-toolbar-collapsible"].filter(Boolean).join(" ") || undefined}>
+      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}>
         <strong className="account-desktop-title" title={title(account)}>
           {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
@@ -978,9 +938,8 @@ function DesktopPane({
         {running && <button disabled={busy} onClick={close}>
           {tr(closeLabel)}
         </button>}
-        {onExitSplit && <ExitSplitButton onClick={onExitSplit} />}
-        {toolbarCollapsible && <ToolbarCollapseButton toolbar={toolbar} name={title(account)} />}
-      </header>}
+        {splitActions}
+      </DesktopTitleBar>
       {/* The screen keeps its place among the children, so collapsing never
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
@@ -988,7 +947,6 @@ function DesktopPane({
         {running ? <ScreenCover screen={screen} />
           : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
       </div>
-      {collapsed && <ToolbarRail toolbar={toolbar} name={title(account)} />}
       {sizeError && screen.shown.shown && (
         <div className="account-desktop-message" role="alert">
           {tr("画面尺寸未能同步，显示比例可能不准确。")}{" "}
@@ -1039,9 +997,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     else controls.current.delete(id);
   }, []);
   const panes = model.panes.length ? model.panes : [{ id: "default", label: translate("默认 Desktop") }];
-  // In a split the default Desktop gets a header, and folds it like the
-  // instance panes (upstream #1682).
-  const defaultToolbar = useToolbarCollapse("default", panes.length > 1);
+  // The default Desktop has a title bar like every instance, alone or in a
+  // split (user 12-13).
+  const defaultToolbar = useDesktopToolbar(toolbarKey("default"));
   const activePaneID = panes.some((pane) => pane.id === focusedID)
     ? focusedID
     : panes[panes.length - 1].id;
@@ -1122,6 +1080,22 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
       </span>,
     };
   };
+  // 向右拆分 offers the Desktops not shown, as their rows do: the default one
+  // waits like its row (canOpenDesktopPage), a numbered one like its row
+  // (canShowDesktop); a Desktop alone has nothing to split with.
+  const catalog = model.catalog;
+  const instances = catalog?.instances ?? [];
+  const choices = panes.length > 1 || !catalog?.supported ? [] : [
+    ...(hasDefaultDesktop(catalog) && panes[0].id !== "default"
+      ? [{ account: instances.find((item) => item.id === "default") || { id: "default", label: translate("默认 Desktop") }, enabled: canOpenDesktopPage(availability) }]
+      : []),
+    ...instances.filter((item) => item.id !== "default" && item.id !== panes[0].id)
+      .map((account) => ({ account, enabled: canShowDesktop(availability) })),
+  ];
+  const splitActions = (id) => panes.length > 1
+    ? <><LeavePane onClick={() => model.hidePane(id)} /><ExpandPane onClick={() => model.onlyPane(id)} /></>
+    : choices.length > 0 && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
+      onChoose={(account) => void model.act(account, "show", true)} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -1164,23 +1138,20 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         )}
         {panes.map((a) => a.id === "default" ? (
           <section key={a.id} id="desktop-pane-default"
-            className={`account-desktop-pane split-default-pane${defaultToolbar.collapsed ? " desktop-toolbar-collapsed" : ""}`}
+            className="account-desktop-pane split-default-pane"
             onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
-            {panes.length > 1 && !defaultToolbar.collapsed && <header className="split-default-header desktop-toolbar-collapsible">
+            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header">
               <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
-              <ExitSplitButton onClick={() => model.hidePane(a.id)} />
-              <ToolbarCollapseButton toolbar={defaultToolbar} name={title(a)} />
-            </header>}
+              {splitActions(a.id)}
+            </DesktopTitleBar>
             {renderDefault?.(activePaneID === a.id, panes.length > 1)}
-            {defaultToolbar.collapsed && <ToolbarRail toolbar={defaultToolbar} name={title(a)} />}
           </section>
         ) : (
           <DesktopPane
             key={a.id}
             account={a}
             {...(a.browser_profile ? accountBrowserHeader(a) : {})}
-            toolbarCollapsible={a.number > 0}
-            onExitSplit={panes.length > 1 ? () => model.hidePane(a.id) : undefined}
+            splitActions={splitActions(a.id)}
             ready={ready && !(desktopUpdating && !a.browser_only)}
             visible={visible}
             windowVisible={windowVisible}

@@ -443,7 +443,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   {tr("图形渲染后端")}
                   <InlineSelect
-                    inline
                     aria-label={tr("图形渲染后端")}
                     value={customProfile.graphics_backend || "auto"}
                     onValueChange={(value) => updateCustomField("graphics_backend", value)}
@@ -461,7 +460,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   <label>
                     {tr("虚拟 GPU")}
                     <InlineSelect
-                      inline
                       aria-label={tr("虚拟 GPU")}
                       value={customProfile.gpu_backend || "default"}
                       onValueChange={(value) => updateCustomField("gpu_backend", value)}
@@ -474,7 +472,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   WebGL
                   <InlineSelect
-                    inline
                     aria-label="WebGL"
                     value={customProfile.webgl || "native"}
                     onValueChange={(value) => updateCustomField("webgl", value)}
@@ -486,7 +483,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   {tr("Canvas 图像读取")}
                   <InlineSelect
-                    inline
                     aria-label={tr("Canvas 图像读取")}
                     value={customProfile.canvas || "native"}
                     onValueChange={(value) => updateCustomField("canvas", value)}

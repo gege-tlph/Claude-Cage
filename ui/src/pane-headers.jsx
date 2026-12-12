@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Columns2, Rows2, Archive, ArrowLeft, ArrowRight, ChevronRight, FolderOpen,
-  Globe2, Cookie, Settings, Puzzle, ScanEye, Maximize2, Minimize2, MoreHorizontal, PanelLeftOpen, Plus, RefreshCw, X } from "lucide-react";
+  Globe2, Cookie, Settings, Puzzle, ScanEye, MoreHorizontal, PanelLeftOpen, Plus, RefreshCw, X } from "lucide-react";
 import { BrowserVaultBar } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
@@ -20,13 +20,9 @@ export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); ret
   <PanelLeftOpen className="sidebar-expand-icon" size={18} />
 </button>; };
 
-export const ExpandPane = ({ onClick }) => { const tr = useTranslation(); return  <button className="icon-button expand-pane"
-  aria-label={tr("退出分屏")} title={tr("在整个工作区显示此页")} onClick={onClick}><Maximize2 size={14} /></button>; };
-
-// 移出分屏: only this pane leaves the terminal split; the others keep theirs
-// and the terminal stays open in the sidebar (user 12-13).
-export const LeavePane = ({ onClick }) => { const tr = useTranslation(); return <button className="icon-button leave-pane"
-  aria-label={tr("移出分屏")} title={tr("移出分屏")} onClick={onClick}><Minimize2 size={14} /></button>; };
+// 退出分屏 and 移出分屏 (split-buttons.jsx), shared with Claude Desktop's
+// split. 移出分屏 leaves the terminal open in the sidebar (user 12-13).
+export { ExpandPane, LeavePane } from "./split-buttons";
 
 // account: the Claude terminal's account control (session-account.jsx) in
 // place of the plain terminalDetail. availability: the workbench's state for

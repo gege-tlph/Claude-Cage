@@ -3,14 +3,14 @@
 // the half-width pane; shown alone, the guest follows the pane as before.
 // SMOKE_LANG=en runs the same checks in English.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { beside: "Open side by side", exit: "Exit split view", running: "· running" }
-  : { beside: "并排打开", exit: "退出分屏", running: "· 运行中" };
+  ? { split: "Split right", leave: "Remove from split view", running: "· running" }
+  : { split: "向右拆分", leave: "移出分屏", running: "· 运行中" };
 const minWidth = 800, density = 2;
 const instanceA = "b".repeat(24);
 const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: true, dedicated: false }];
@@ -70,8 +70,7 @@ try {
   const alone = await settled(follows);
   assert.ok(alone.box.width >= minWidth, `the default pane alone is narrower than ${minWidth}: ${alone.box.width}`);
 
-  const instanceRow = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: `#01 工作账号 ${t.running}`, exact: true }) });
-  await instanceRow.getByRole("button", { name: t.beside, exact: true }).click();
+  await splitDesktopRight(page, page.locator("#desktop-pane-default"), `#01 工作账号 ${t.running}`, t.split);
   await page.locator(`#desktop-pane-${instanceA}`).waitFor();
   const half = await settled(floored);
   assert.ok(half.box.width < minWidth, `the half-width pane is not narrower than ${minWidth}: ${half.box.width}`);
@@ -80,7 +79,9 @@ try {
   const shown = await page.locator("#desktop-pane-default .remote-canvas canvas").boundingBox();
   assert.ok(Math.abs(shown.width - half.box.width) < 2, `the frame is ${shown.width} wide in a ${half.box.width} pane`);
 
-  await page.locator("#desktop-pane-default").getByRole("button", { name: t.exit, exact: true }).click();
+  // 移出分屏 is on the default pane's title bar, down at its top edge (user 12-13).
+  await revealDesktopTitleBar(page, page.locator("#desktop-pane-default"));
+  await page.locator("#desktop-pane-default").getByRole("button", { name: t.leave, exact: true }).click();
   await page.locator("#desktop-pane-default").waitFor({ state: "detached" });
   await page.locator(".account-desktop-row").first().getByRole("button").first().click();
   await settled(follows);

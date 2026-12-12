@@ -2,14 +2,14 @@
 // another account's panel show 未启动 and 打开 for an installed app that does
 // not run, send no start and open no screen connection; 打开 alone starts it,
 // and the screen then connects as before (a real RFB display,
-// rfb-wire-fixture.mjs). Also: 并排打开 of a stopped Desktop starts nothing,
+// rfb-wire-fixture.mjs). Also: 向右拆分 to a stopped Desktop starts nothing,
 // and 关闭实例 / 关闭应用 behave as before. A stand-in backend; nothing here
 // reaches a running Cage. With CAGE_SHOTS set to a folder, the states are
 // saved there as images (light and dark).
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const shots = process.env.CAGE_SHOTS || "";
@@ -140,7 +140,9 @@ try {
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1);
 
   // 关闭实例: it asks and stops the instance; the panel stays, under 未启动
-  // and 打开, as the default Desktop's page does (user 12-13).
+  // and 打开, as the default Desktop's page does (user 12-13). 关闭实例 is on
+  // the pane's title bar, which comes down at the top edge (unpinned).
+  await revealDesktopTitleBar(page, pane);
   await pane.getByRole("button", { name: "关闭实例", exact: true }).click();
   await page.getByRole("dialog", { name: "关闭 #01 工作账号？" }).getByRole("button", { name: "关闭实例", exact: true }).click();
   await sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).waitFor();
@@ -148,19 +150,19 @@ try {
   await pane.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   assert.ok(await pane.isVisible(), "the page stays on the instance");
 
-  // 并排打开 of the stopped instance beside the running default Desktop:
-  // both panels show, the instance's under 未启动; nothing starts.
+  // 向右拆分 on the running default Desktop to the stopped instance: both
+  // panels show, the instance's under 未启动; nothing starts.
   await sidebar.getByRole("button", { name: "默认 Desktop", exact: true }).click();
   await deskPage.locator(".remote-view .remote-canvas canvas").waitFor();
-  const instanceRow = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }) });
-  await instanceRow.getByRole("button", { name: "并排打开", exact: true }).click();
-  await page.locator("#desktop-pane-default").waitFor();
+  const defaultPane = page.locator("#desktop-pane-default");
+  await splitDesktopRight(page, defaultPane, "#01 工作账号");
   await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await settle();
-  assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "并排打开 sends no start");
+  assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "向右拆分 sends no start");
   assert.equal(starts("/claude-desktop/start"), 1, "nor does it start the default Desktop again");
   await shot("side-by-side-not-started");
-  await pane.getByRole("button", { name: "退出分屏", exact: true }).click();
+  await revealDesktopTitleBar(page, pane);
+  await pane.getByRole("button", { name: "移出分屏", exact: true }).click();
   await pane.waitFor({ state: "detached" });
 
   // 关闭应用 of the default Desktop: the page stays, under 未启动 and 打开.
@@ -173,16 +175,19 @@ try {
   assert.equal(starts("/claude-desktop/stop"), 1);
   assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
 
-  // A numbered Desktop's row and 并排打开 only show it, so they wait for
+  // A numbered Desktop's row and 向右拆分 only show it, so they wait for
   // nothing but the backend (canShowDesktop, user 12-12): usable while a job
   // runs, where the panel's 打开 waits (canDesktopAction).
   const anyRow = sidebar.getByRole("button", { name: /^#01 工作账号 · / });
-  const split = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: /^#01 工作账号 · / }) })
-    .getByRole("button", { name: "并排打开", exact: true });
   state.status = { ...state.status, job: { id: "project-1", kind: "project", running: true, message: "正在打开项目" } };
   await page.waitForFunction(() => document.querySelector(".claude-desktop-view .desktop-not-started button.primary")?.disabled);
   assert.ok(await anyRow.isEnabled(), "the row shows the Desktop during a job");
-  assert.ok(await split.isEnabled(), "并排打开 too");
+  await revealDesktopTitleBar(page, defaultPane);
+  await defaultPane.getByRole("button", { name: "向右拆分", exact: true }).click();
+  const splitChoice = page.getByRole("menu", { name: "向右拆分", exact: true }).getByRole("menuitem", { name: /^#01 工作账号/ });
+  assert.ok(await splitChoice.isEnabled(), "向右拆分 too");
+  await page.keyboard.press("Escape");
+  await splitChoice.waitFor({ state: "detached" });
   await anyRow.click();
   await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   assert.ok(await paneOpen.isDisabled(), "打开 waits for the job");
@@ -216,7 +221,7 @@ try {
   await shot("instance-environment-stopped");
 
   assert.deepEqual(errors, []);
-  console.log("PASS: the Desktop page and another account's panel show 未启动 and 打开 for a stopped Desktop, with no start and no screen connection; 打开 starts it (正在打开 Claude Desktop) and the screen connects; 并排打开 starts nothing; 关闭实例 removes the panel and 关闭应用 leaves the page under 未启动; the row and 并排打开 show the Desktop during a job and while the environment is stopped, under its veil, with no screen connection.");
+  console.log("PASS: the Desktop page and another account's panel show 未启动 and 打开 for a stopped Desktop, with no start and no screen connection; 打开 starts it (正在打开 Claude Desktop) and the screen connects; 向右拆分 starts nothing; 关闭实例 removes the panel and 关闭应用 leaves the page under 未启动; the row and 向右拆分 show the Desktop during a job and while the environment is stopped, under its veil, with no screen connection.");
 } catch (error) {
   console.error(JSON.stringify({ posts, sockets, errors, body: await page.locator("body").innerText().catch(() => "") }));
   throw error;
