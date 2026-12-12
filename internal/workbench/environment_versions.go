@@ -87,11 +87,62 @@ for name,args in {'chromium':['/usr/bin/chromium','--version'],'code_server':['c
 print(json.dumps({'manifest':manifest,'tools':versions}))
 CAGE_VERSIONS`
 
+// The About page reads versions each time it opens; reading the environment
+// each time ran some ten version commands in it (user 12-13: lazy, as is
+// textbook). The last reading is given again until a job ends (installing,
+// updating, starting or stopping changes what is installed: versionsRevision,
+// in status as versions_revision), the environment's running state differs
+// from the reading's, or versionsMaxAge has passed (Claude Code updates
+// itself inside). ?refresh=1 reads anew. One reading at a time: a request
+// that waited for one takes it. A reading that could not reach the
+// environment is not kept.
+const versionsMaxAge = 6 * time.Hour
+
+type versionsReading struct {
+	revision   uint64
+	running    bool
+	at         time.Time
+	components componentVersions
+	tools      map[string]toolVersion
+	detail     string
+}
+
 // Version commands run only for this explicit request, never in status polling.
 func (s *Server) environmentVersions(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
+	reading := s.environmentVersionsReading(r.URL.Query().Get("refresh") == "1")
+	s.mu.Lock()
+	busy := s.jobs.snapshot().Running
+	allowed := s.toolsNetworkAllowedLocked()
+	identity := s.identity
+	s.mu.Unlock()
+	jsonReply(w, map[string]any{"vm_running": reading.running, "busy": busy, "components": reading.components, "controller": identity, "tools": reading.tools,
+		"tools_update_allowed": allowed && reading.components.Status == "current" && !busy, "error": reading.detail, "read_at": reading.at.UTC().Format(time.RFC3339)})
+}
+
+func (s *Server) environmentVersionsReading(refresh bool) *versionsReading {
+	asked := time.Now()
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
+	revision := s.versionsRevision.Load()
 	running := s.vmRunning()
+	if kept := s.versions; kept != nil && kept.revision == revision && kept.running == running && time.Since(kept.at) < versionsMaxAge &&
+		(!refresh || kept.at.After(asked)) {
+		return kept
+	}
+	reading := s.readEnvironmentVersions(running)
+	reading.revision = revision
+	s.versions = nil
+	if reading.components.Status != "unknown" {
+		s.versions = reading
+	}
+	return reading
+}
+
+// readEnvironmentVersions reads the environment, beyond the request that
+// asked: requests waiting for it take its result.
+func (s *Server) readEnvironmentVersions(running bool) *versionsReading {
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 25*time.Second)
+	defer cancel()
 	components := componentVersions{Status: "stopped", Required: cage.RequiredGuestManifest()}
 	tools := map[string]toolVersion{}
 	for name, required := range cage.RequiredToolVersions() {
@@ -148,12 +199,7 @@ func (s *Server) environmentVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tools["proxy"] = toolVersion{Current: proxy.Version, Required: requiredProxy}
-	s.mu.Lock()
-	busy := s.jobs.snapshot().Running
-	allowed := s.toolsNetworkAllowedLocked()
-	identity := s.identity
-	s.mu.Unlock()
-	jsonReply(w, map[string]any{"vm_running": running, "busy": busy, "components": components, "controller": identity, "tools": tools, "tools_update_allowed": allowed && components.Status == "current" && !busy, "error": detail})
+	return &versionsReading{running: running, at: time.Now(), components: components, tools: tools, detail: detail}
 }
 
 // setGuestUpdateLocked records whether the guest components must be updated.

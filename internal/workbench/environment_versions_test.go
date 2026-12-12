@@ -470,3 +470,44 @@ func TestMissingOrTruncatedManifestFailClosesAndRecoversOnReattach(t *testing.T)
 		})
 	}
 }
+
+// The About page's version reading is kept (user 12-13): opening the page
+// again reads nothing until a job ends or the page asks to refresh.
+func TestEnvironmentVersionsKeptUntilAJobEndsOrARefresh(t *testing.T) {
+	s := testServer(t)
+	first := s.environmentVersionsReading(false)
+	if again := s.environmentVersionsReading(false); again != first {
+		t.Fatal("a second opening read the environment again")
+	}
+	before := s.versionsRevision.Load()
+	if _, err := s.submitJob("settings", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &s.jobs)
+	if s.versionsRevision.Load() == before {
+		t.Fatal("a finished job left versions_revision as it was")
+	}
+	afterJob := s.environmentVersionsReading(false)
+	if afterJob == first {
+		t.Fatal("the reading from before the job was given again")
+	}
+	if refreshed := s.environmentVersionsReading(true); refreshed == afterJob {
+		t.Fatal("refresh gave the kept reading")
+	}
+	// Status carries the revision for the page.
+	var v struct {
+		Revision *uint64 `json:"versions_revision"`
+	}
+	w := request(s, "GET", "/api/status", s.origin, "", true)
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Revision == nil || *v.Revision != s.versionsRevision.Load() {
+		t.Fatalf("status has no versions_revision: %s", w.Body.String())
+	}
+	// An old reading is read anew.
+	s.versionsMu.Lock()
+	s.versions.at = time.Now().Add(-versionsMaxAge - time.Minute)
+	kept := s.versions
+	s.versionsMu.Unlock()
+	if s.environmentVersionsReading(false) == kept {
+		t.Fatal("a reading older than versionsMaxAge was given again")
+	}
+}

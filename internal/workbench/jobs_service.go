@@ -70,7 +70,12 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 			s.monitorCancel()
 		}
 		return nil
-	}, afterSuccess, func() error { return s.describeFailure(kind, initiator, run()) })
+	}, afterSuccess, func() error {
+		// Whatever a job did may have changed what is installed: the kept
+		// version reading is read anew (environment_versions.go).
+		defer s.versionsRevision.Add(1)
+		return s.describeFailure(kind, initiator, run())
+	})
 	if err == nil && agentInstall {
 		// A window opened after admission may follow this job. Its polls must
 		// not take the Agent's lease, including while the Agent handles a retry.

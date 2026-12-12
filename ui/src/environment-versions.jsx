@@ -13,7 +13,9 @@ import { canDesktopAction } from "./action-availability.mjs";
 // Claude Desktop, each with its own update. A tool shows 可更新 only where
 // its managed version is a version number; the rest show what they follow.
 // Reading is silent (user 12-11: no 刷新版本, no 正在读取…): it happens on
-// opening and as the environment starts, stops or finishes a job; with no
+// opening, as the environment starts or stops, and after a job ends
+// (versions_revision); the controller keeps its last reading and reads the
+// environment again only then (user 12-13, environment_versions.go). With no
 // live answer the last one shows, and only an update's own failure is said.
 // availability: the workbench's state (action-availability.mjs), for the
 // Claude Desktop's 更新, which asks the Desktop page's rule.
@@ -37,7 +39,7 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
       .then(([versions, installed]) => { if (live) { setData(versions); setDesktop(installed); setReadFailed(false); } })
       .catch(() => { if (live) setReadFailed(true); });
     return () => { live = false; };
-  }, [status.vm_running, status.job?.running]);
+  }, [status.vm_running, status.versions_revision]);
   const busy = Boolean(status.job?.running) || starting;
   const running = Boolean(status.vm_running);
   const update = async (tools) => {
