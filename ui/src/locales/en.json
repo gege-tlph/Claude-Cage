@@ -7441,5 +7441,6 @@
   "确认共享目录可写后重新检测": "Make sure the shared folder is writable, then check again",
   "共享读写探针未完成往返": "The shared read-write probe didn't complete its round trip",
   "确认共享目录仍挂载且可写后重新检测": "Make sure the shared folder is still mounted and writable, then check again",
-  "连接中继": "Connect to relay"
+  "连接中继": "Connect to relay",
+  "免验证时间已结束，请重新验证": "The time without verifying has ended. Verify again."
 }

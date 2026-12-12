@@ -158,6 +158,9 @@ func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request) {
 		defer g.drainClosedClientShares()
 		defer g.drainClosedRemotePluginServices()
 	}
+	if path == "trusted-login" {
+		r = r.WithContext(context.WithValue(r.Context(), localWindowKey{}, s.fromLocalWindow(r)))
+	}
 	if g.desktop != nil && g.desktop.handle(path, w, r) {
 		return
 	}

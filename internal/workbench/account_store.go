@@ -50,6 +50,7 @@ type localAccount struct {
 	trustedSession bool
 	key            []byte
 	vaultLease     string
+	vaultGraces    map[string]vaultGrace
 	epoch          context.Context
 	cancel         context.CancelFunc
 	nextAttempt    time.Time
@@ -266,6 +267,7 @@ func (a *localAccount) setKey(key []byte) {
 	a.key = key
 	a.trustedSession = false
 	a.vaultLease = randomToken()
+	a.endVaultGraces()
 	a.epoch, a.cancel = context.WithCancel(context.Background())
 }
 
@@ -281,6 +283,7 @@ func (a *localAccount) lock() {
 	}
 	clear(a.key)
 	a.key = nil
+	a.endVaultGraces()
 }
 
 func (a *localAccount) create(name, password, avatar string) error {

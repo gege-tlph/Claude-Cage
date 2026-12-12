@@ -150,4 +150,5 @@ func (a *localAccount) lockLocked() {
 	clear(a.key)
 	a.key = nil
 	a.trustedSession = false
+	a.endVaultGraces()
 }
