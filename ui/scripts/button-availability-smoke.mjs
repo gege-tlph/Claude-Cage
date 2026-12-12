@@ -156,8 +156,8 @@ const waitUntil = async (page, check, what) => {
     { id: "default", number: 0, label: "默认 Desktop", running: false, dedicated: false },
     { id: instanceA, account_id: "a".repeat(24), number: 1, label: "工作账号", running: false, dedicated: false },
   ];
-  const renamed = [];
-  const { browser, page, errors } = await createWorkbench({
+  const renamed = [], sent = [];
+  const { browser, page, state, errors } = await createWorkbench({
     beforeNavigate: async (page, fixture) => {
       Object.assign(fixture.status, { ready: false, vm_running: false, account_desktops_supported: true, desktop_catalog_revision: 1 });
       await page.route("**/api/desktop-instances**", route => {
@@ -172,6 +172,7 @@ const waitUntil = async (page, check, what) => {
           renamed.push(target.id);
           return route.fulfill({ json: target });
         }
+        if (request.method() === "POST") sent.push(path);
         return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "环境未运行" });
       });
     },
@@ -190,7 +191,25 @@ const waitUntil = async (page, check, what) => {
     await dialog.getByRole("button", { name: "保存名称", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(renamed, ["default"], "the name is saved while the environment is stopped");
+
+    // The default row only shows its page, as a numbered row does, so both
+    // stay while the environment starts or another job runs (user 12-13: the
+    // default was off while the others opened).
+    const main = page.getByRole("button", { name: "主力桌面", exact: true });
+    const work = page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true });
+    for (const [label, change] of [
+      ["while the environment starts", { vm_running: true, ready: false, job: job("start") }],
+      ["during a settings job", { vm_running: true, ready: true, job: job("settings") }],
+    ]) {
+      Object.assign(state.status, change);
+      await page.waitForTimeout(1500);
+      assert.ok(await main.isEnabled(), `the default Desktop's row stays ${label}`);
+      assert.ok(await work.isEnabled(), `a numbered Desktop's row stays ${label}`);
+      await main.click();
+      await work.click();
+    }
+    assert.deepEqual(sent, [], "showing a Desktop starts nothing");
     assert.deepEqual(errors, []);
-    console.log("PASS: a Desktop is renamed while the environment is stopped.");
+    console.log("PASS: a Desktop is renamed while the environment is stopped; every Desktop's row shows it while the environment starts or a job runs, and starts nothing.");
   } finally { await browser.close(); }
 }

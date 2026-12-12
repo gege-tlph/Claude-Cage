@@ -215,7 +215,15 @@ try {
   assert.ok(await page.locator(".progress-line").count() > 0, "an environment job keeps the line");
   await statusText.filter({ hasText: "准备环境" }).waitFor();
   assert.ok(await claudeWeb.isDisabled(), "an environment job still holds claude.ai");
-  assert.ok(await desktopEntry.isDisabled(), "an environment job still holds the Desktop entry");
+  // The Desktop entry only shows the page, as a numbered Desktop's row does
+  // (user 12-13): it stays, and opening the page starts nothing.
+  assert.ok(await desktopEntry.isEnabled(), "the Desktop entry stays during an environment job");
+  const postsDuringJob = posts.length;
+  await desktopEntry.click();
+  await page.waitForTimeout(300);
+  assert.equal(posts.length, postsDuringJob, "opening the Desktop page during an environment job starts nothing");
+  await sidebar.getByRole("button", { name: "首页", exact: true }).click();
+  await page.locator(".setup-progress").waitFor();
   await assertLockWaits("an environment job");
 
   // 停止安装 (user 12-12): the install alone stops, nothing of the user's is

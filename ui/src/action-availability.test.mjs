@@ -120,7 +120,7 @@ test("the project menu opens always: 置顶 and 外观 stay, the rest by their r
 });
 
 test("Claude Desktop: the page, its actions, and a rename while stopped (B4)", () => {
-  row(canOpenDesktopPage, "✓✓✓·✓·✓✓✓·····✓✓··");
+  row(canOpenDesktopPage, "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");
   row(canDesktopAction,   "✓···✓·········✓✓··");
   // A numbered Desktop's row and 并排打开 only show it (user 12-12).
   row(canShowDesktop,     "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");

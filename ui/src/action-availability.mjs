@@ -243,12 +243,13 @@ export function canRefreshProjectFiles(s) {
 
 // ---- Claude Desktop
 
-// The Claude Desktop page: it opens under its veil while the environment is
-// stopped, and with its own wait during its install, update or opening; not
-// while another job runs on a running environment, which would refuse
-// opening a Desktop.
+// The Claude Desktop page and the default Desktop's row: they only show the
+// page, as a numbered Desktop's row does (user 12-12, 12-13): under its veil
+// while the environment is stopped, starting or stopping, with its own wait
+// during an install, update or opening, and 未启动 with 打开 (which waits by
+// canDesktopAction) otherwise. Opening the page starts nothing.
 export function canOpenDesktopPage(s) {
-  return reachable(s) && (!s.running || !environmentJob(s));
+  return reachable(s);
 }
 
 // A numbered Desktop's row and its 并排打开 only show its panel (user 12-12):
