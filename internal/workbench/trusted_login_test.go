@@ -278,6 +278,13 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 			t.Fatalf("password account %s: %d %s", action, w.Code, w.Body.String())
 		}
 	}
+	// A wrong password: 400, which the page says in its password field.
+	body, _ = json.Marshal(trustedLoginRequest{Action: "disable", ConnectionID: d.generation})
+	_ = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
+	body, _ = json.Marshal(trustedLoginRequest{Action: "enable", Password: "wrong-password", ConnectionID: d.generation})
+	if w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "密码不正确") || workload.account.view().TrustedLogin {
+		t.Fatalf("wrong password: %d %s", w.Code, w.Body.String())
+	}
 	// 记住我 with the system's sign-in in place of the password (user
 	// 12-13): from this computer's window only, once a proof.
 	body, _ = json.Marshal(trustedLoginRequest{Action: "disable", ConnectionID: d.generation})

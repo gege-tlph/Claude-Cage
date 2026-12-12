@@ -814,22 +814,8 @@
   font-size: var(--s-md);
   font-weight: 600;
 }
-.settings-page .account-inline-form {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex: none;
-  margin: 0;
-}
-.settings-page .settings-content .account-inline-form input[type="password"] {
-  width: 190px;
-  height: 34px;
-  padding: 0 10px;
-  font-size: var(--s-sm);
-}
-.settings-page .account-inline-error {
+/* A switch that failed says why under its name (user 12-13). */
+.settings-page .settings-row-copy > small.account-row-error {
   color: var(--danger);
 }
 /* Account forms space their children with flex gap, so field margins reset.
@@ -963,6 +949,15 @@
 @media (prefers-reduced-motion: reduce) {
   .account-avatar-overlay { transition: none; }
 }
+
+/* A wrong password or name stays red in the settings' dialogs too
+   (account.css .password-input.wrong): the input rules above outrank it. */
+.settings-page .settings-content .password-input.wrong.wrong input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
+.settings-page .settings-content .password-input.wrong.wrong input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input):focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+.settings-page .settings-content .password-input.wrong.wrong input::placeholder { color: var(--danger); opacity: 1; }
 
 /* ── Password vault ──────────────────────────────────────── */
 .settings-page .vault-note {

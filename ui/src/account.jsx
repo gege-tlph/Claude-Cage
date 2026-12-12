@@ -29,7 +29,6 @@ import {
   Server,
   Settings,
   ShieldAlert,
-  ShieldCheck,
   Smartphone,
   SquareTerminal,
   UserRound,
@@ -50,17 +49,41 @@ import { onCloseMenus } from "./menu-placement.mjs";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
 import { AccountLockContext } from "./account-lock.js";
+import { VerifyButton } from "./system-verify";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
 const localDesktop = () => getClientContext().desktop_gateway && !isRemoteClient();
-const trustedLogin = (action, password) => api("/client/trusted-login", {
-  action, password, connection_id: getClientContext().connection_id,
+const trustedLogin = (action, password, systemProof) => api("/client/trusted-login", {
+  action, password, system_proof: systemProof || undefined, connection_id: getClientContext().connection_id,
 });
 const credentialPresent = (status) => status === "available" || status === "authentication_required";
 // The backend's answer to a wrong password (account_store.go).
 const wrongPassword = (error) => error?.status === 400 &&
   ["密码不正确", translate("密码不正确")].some((text) => String(error.message).includes(text));
+const says = (error, text) => [text, translate(text)].some((value) => String(error?.message || "").includes(value));
+// What refused a proof (AccountProof): the password, the account name, or a
+// system proof that was used or too old (account_proof.go). Each shows in
+// its own control, not on a line of its own (user 12-13).
+export const proofRefusal = (error) => wrongPassword(error) ? "password"
+  : says(error, "账户名不一致") ? "name"
+    : says(error, "系统账户验证已失效，请重新验证") ? "expired" : "";
+// useProof holds what confirms an action in a dialog (AccountProof) and its
+// refusals: refuse(error) answers whether the error was the proof's.
+export function useProof() {
+  const [proof, setProof] = useState({});
+  const [refusals, setRefusals] = useState({ wrong: 0, nameWrong: 0, invalidate: 0 });
+  const refuse = (error) => {
+    const kind = proofRefusal(error);
+    if (!kind) return false;
+    setProof({});
+    const field = { password: "wrong", name: "nameWrong", expired: "invalidate" }[kind];
+    setRefusals((previous) => ({ ...previous, [field]: previous[field] + 1 }));
+    return true;
+  };
+  const reset = () => { setProof({}); setRefusals({ wrong: 0, nameWrong: 0, invalidate: 0 }); };
+  return { proof, setProof, refusals, refuse, reset };
+}
 
 export function AccountProvider({ children }) {
   const [account, setAccount] = useState(null);
@@ -240,7 +263,7 @@ function PasswordField({
           onKeyDown={onKeyDown}
           autoComplete={autoComplete}
           autoFocus={focus || undefined}
-          placeholder={inline ? shaking ? tr(wrongText) : label : undefined}
+          placeholder={shaking ? tr(wrongText) : inline ? label : undefined}
           required
           maxLength={1024}
         />
@@ -726,7 +749,7 @@ const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览�
 // this computer: from a browser or another computer, whoever reaches the
 // screen could wipe the account and take the environment. The backend must
 // refuse them there as well.
-const onThisComputer = () => nativeAvailable() && !isRemoteClient();
+export const onThisComputer = () => nativeAvailable() && !isRemoteClient();
 // A recovery key: 64 hex digits in groups of 8, upper case. Typing or
 // pasting is shaped so (one line, user 12-11); only a whole key moves on.
 // Shown on its own, four groups a line.
@@ -761,6 +784,9 @@ function AccountRecovery({ onBack, onReset }) {
   const [confirmed, setConfirmed] = useState({});
   const [nameShake, setNameShake] = useState(false);
   const [nameMiss, setNameMiss] = useState(0);
+  // Counts proofs the reset refused (used, or too old): the verify button
+  // says 验证已失效 in itself (user 12-13, S3).
+  const [invalid, setInvalid] = useState(0);
   useEffect(() => {
     if (system !== "verify") return;
     let live = true;
@@ -769,27 +795,19 @@ function AccountRecovery({ onBack, onReset }) {
       .catch(() => {});
     return () => { live = false; };
   }, []);
-  const mac = getClientContext().client_platform === "darwin";
-  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "", field: "" }); setKeyShake(false); setNameShake(false); };
+  const go = (next, back = false) => { setBackwards(back); setStep(next); setError(""); setWrong({ count: 0, text: "", field: "" }); setKeyShake(false); setNameShake(false); setInvalid(0); };
   const back = () => {
     const to = step === "password" ? way : FORGOT_BACK[step];
     if (step === "password") { setPassword(""); setConfirmation(""); }
     if (to && (to !== "key" || account.recovery_ready)) go(to, true); else onBack();
   };
   const miss = (field, text) => setWrong((previous) => ({ count: previous.count + 1, text, field }));
-  const verify = async () => {
-    setBusy(true); setError("");
-    try {
-      const result = await native("verifySystemAccount", { operation: "verify", reason: tr("重置 Cage lite 密码") });
-      if (result?.verified && result.proof) { setConfirmed({ system_proof: result.proof }); setWay("clear"); go("password"); }
-      else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
-    } catch { setError("系统账户验证未通过"); }
-    finally { setBusy(false); }
-  };
+  const verified = (proof) => { setConfirmed({ system_proof: proof }); setWay("clear"); go("password"); };
+  const missName = () => { setName(""); setNameShake(true); setNameMiss((count) => count + 1); };
   const confirmName = (event) => {
     event.preventDefault();
     if (name.trim() === account.username) { setConfirmed({ username: name.trim() }); setWay("clear"); go("password"); return; }
-    setName(""); setNameShake(true); setNameMiss((count) => count + 1);
+    missName();
   };
   const submit = async (event) => {
     event.preventDefault();
@@ -814,9 +832,11 @@ function AccountRecovery({ onBack, onReset }) {
     } catch (e) {
       if (way === "key" && /恢复密钥/.test(e.message)) {
         setPassword(""); setConfirmation(""); go("key", true); setKeyShake(true); setKeyMiss((count) => count + 1);
-      } else if (way === "clear" && /系统账户验证|账户名/.test(e.message)) {
-        // The proof is good once, for two minutes: verify again.
-        setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true); setError(e.message);
+      } else if (way === "clear" && ["expired", "name"].includes(proofRefusal(e))) {
+        // The proof is good once, for two minutes: verify again, the button
+        // saying so; or the name, emptied, says it in its field.
+        setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true);
+        if (proofRefusal(e) === "expired") setInvalid((count) => count + 1); else missName();
       } else setError(e.message);
     } finally { setBusy(false); }
   };
@@ -841,10 +861,13 @@ function AccountRecovery({ onBack, onReset }) {
               <input id="account-recovery-code" value={code} autoFocus autoComplete="off" spellCheck={false}
                 aria-invalid={keyShake || undefined} placeholder={tr("恢复密钥")}
                 onChange={(event) => { setKeyShake(false); setCode(shapeRecoveryKey(event.target.value)); }} />
-              {arrow(recoveryKeyDigits(code).length === 64, tr("继续"))}
+              {/* A wrong key stays, to correct it (user 12-11), so the field
+                  says so where its arrow was until typing starts (S5). */}
+              {keyShake ? <span className="account-key-miss" aria-hidden="true">{tr("恢复密钥不正确")}</span>
+                : arrow(recoveryKeyDigits(code).length === 64, tr("继续"))}
             </span>
           </div>
-          {keyShake && <p className="account-step-miss" role="alert">{tr("恢复密钥不正确")}</p>}
+          {keyShake && <p key={keyMiss} className="sr-only" role="alert">{tr("恢复密钥不正确")}</p>}
           <button type="button" className="text-button account-step-link" onClick={() => go("clear")}>{tr("没有恢复密钥？")}</button>
         </form>}
         {step === "clear" && <div className="account-step-body">
@@ -862,18 +885,15 @@ function AccountRecovery({ onBack, onReset }) {
                 <label htmlFor="account-forgot-name" className="sr-only">{tr("账户名")}</label>
                 <span key={nameMiss} className={`password-input with-action account-key-input account-name-input${nameShake ? " wrong" : ""}`}>
                   <input id="account-forgot-name" value={name} autoComplete="off" spellCheck={false}
-                    aria-invalid={nameShake || undefined} placeholder={tr("输入账户名")}
+                    aria-invalid={nameShake || undefined} placeholder={nameShake ? tr("账户名不一致") : tr("输入账户名")}
                     onChange={(event) => { setNameShake(false); setName(event.target.value); }} />
                   {arrow(name.trim(), tr("继续"))}
                 </span>
               </div>
-              {nameShake && <p className="account-step-miss" role="alert">{tr("账户名不一致")}</p>}
+              {nameShake && <p key={nameMiss} className="sr-only" role="alert">{tr("账户名不一致")}</p>}
             </form>
-            : <button className="primary account-step-submit" disabled={busy} onClick={verify}
-              title={mac ? tr("Touch ID 或登录密码") : tr("Windows Hello 或 Windows 密码")}>
-              {busy ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
-              {mac ? tr("验证 Mac 账户") : tr("验证 Windows 账户")}
-            </button>}
+            : <VerifyButton variant="primary" className="account-step-submit" purpose="重置 Cage lite 密码" disabled={busy}
+              showVerified={false} invalidate={invalid} onProof={verified} />}
         </div>}
         {step === "password" && <form onSubmit={submit}>
           {/* What is cleared and the verification were on the step before (user 12-11). */}
@@ -908,52 +928,65 @@ function AccountRecovery({ onBack, onReset }) {
 // account name. value: { password } | { system_proof } | { username }.
 const proofReady = (value, account) => Boolean(value.password || value.system_proof) || value.username?.trim() === account.username;
 const proofInput = (value) => value.username ? { username: value.username.trim() } : value;
-function AccountProof({ label, value, onChange }) {
+// NameField is the account name typed in place of a sign-in (a computer
+// without one of its own, or 受信任的本机 deleting itself). A wrong name is
+// said inside the emptied field, as a wrong password (user 12-13).
+function NameField({ id, value, onChange, wrong = 0, autoFocus = false }) {
   const tr = useTranslation();
   const { account } = useAccount();
-  const [forgot, setForgot] = useState(false);
-  const [system, setSystem] = useState("verify");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const mac = getClientContext().client_platform === "darwin";
+  const [shaking, setShaking] = useState(false);
+  const input = useRef(null);
   useEffect(() => {
-    if (!forgot) return;
+    if (!wrong) return;
+    setShaking(true);
+    input.current?.focus();
+  }, [wrong]);
+  return <div className="account-field">
+    <label htmlFor={id}>{tr("账户名")}</label>
+    <span className={`password-input account-name-field${shaking ? " wrong" : ""}`}>
+      <input ref={input} id={id} value={value} autoFocus={autoFocus || undefined} autoComplete="off" spellCheck={false}
+        aria-invalid={shaking || undefined} placeholder={shaking ? tr("账户名不一致") : account.username}
+        onChange={(event) => { setShaking(false); onChange(event.target.value); }} />
+    </span>
+    {wrong > 0 && <p key={wrong} className="sr-only" role="alert">{tr("账户名不一致")}</p>}
+  </div>;
+}
+
+// AccountProof confirms an action in a dialog. Refusals show in place
+// (user 12-13): wrong counts wrong passwords (the field empties, shakes and
+// says 密码不正确), nameWrong wrong account names, invalidate refused system
+// proofs (the button says 验证已失效; a click verifies again).
+// purpose is what the system's prompt says. systemOnly: the system's
+// sign-in alone (an account without a password, in the password vault).
+// byName: the account name stands in where the system has no sign-in. Off
+// where the backend takes only a password or a system proof (保险箱, 记住我):
+// there 忘记密码？ shows only with the system's sign-in.
+export function AccountProof({ label, value, onChange, wrong = 0, nameWrong = 0, invalidate = 0, purpose = "验证 Cage lite 账户", systemOnly = false, byName = true }) {
+  const tr = useTranslation();
+  const [forgot, setForgot] = useState(systemOnly);
+  const [system, setSystem] = useState("verify");
+  const nameId = useId();
+  useEffect(() => {
+    if (systemOnly || !onThisComputer() || (byName && !forgot)) return;
     let live = true;
     native("verifySystemAccount", { operation: "status" })
-      .then((result) => { if (live && result?.available === false) setSystem("name"); })
+      .then((result) => { if (live && result?.available === false) setSystem(byName ? "name" : "none"); })
       .catch(() => {});
     return () => { live = false; };
   }, [forgot]);
-  const verify = async () => {
-    setBusy(true); setError("");
-    try {
-      const result = await native("verifySystemAccount", { operation: "verify", reason: tr("验证 Cage lite 账户") });
-      if (result?.verified && result.proof) onChange({ system_proof: result.proof });
-      else setError(result?.cancelled ? "已取消验证" : "系统账户验证未通过");
-    } catch { setError("系统账户验证未通过"); }
-    finally { setBusy(false); }
-  };
-  const swap = (next) => { setForgot(next); setError(""); onChange({}); };
+  const swap = (next) => { setForgot(next); onChange({}); };
   if (!forgot) return <div className="account-proof">
-    <PasswordField label={label} value={value.password || ""} onChange={(password) => onChange({ password })} />
-    {onThisComputer() && <button type="button" className="text-button account-proof-switch" onClick={() => swap(true)}>{tr("忘记密码？")}</button>}
+    <PasswordField label={label} value={value.password || ""} onChange={(password) => onChange({ password })} wrong={wrong} />
+    {/* Said to screen readers only; the field shows it. */}
+    {wrong > 0 && <p key={wrong} className="sr-only" role="alert">{tr("密码不正确")}</p>}
+    {onThisComputer() && system !== "none" && <button type="button" className="text-button account-proof-switch" onClick={() => swap(true)}>{tr("忘记密码？")}</button>}
   </div>;
   return <div className="account-proof">
-    {value.system_proof
-      ? <p className="account-proof-done"><ShieldCheck size={16} aria-hidden="true" />{mac ? tr("已验证 Mac 账户") : tr("已验证 Windows 账户")}</p>
-      : system === "name"
-        ? <div className="account-field">
-          <label htmlFor="account-proof-name">{tr("账户名")}</label>
-          <input id="account-proof-name" value={value.username || ""} autoFocus autoComplete="off" spellCheck={false}
-            placeholder={account.username} onChange={(event) => onChange({ username: event.target.value })} />
-        </div>
-        : <button type="button" className="quiet-button account-proof-verify" disabled={busy} onClick={verify}
-          title={mac ? tr("Touch ID 或登录密码") : tr("Windows Hello 或 Windows 密码")}>
-          {busy ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
-          {mac ? tr("验证 Mac 账户") : tr("验证 Windows 账户")}
-        </button>}
-    {error && <p className="account-error" role="alert">{tr(error)}</p>}
-    <button type="button" className="text-button account-proof-switch" onClick={() => swap(false)}>{tr("使用密码")}</button>
+    {system === "name"
+      ? <NameField id={nameId} value={value.username || ""} onChange={(username) => onChange({ username })} wrong={nameWrong} autoFocus />
+      : <VerifyButton purpose={purpose} proven={Boolean(value.system_proof)} invalidate={invalidate}
+        onProof={(proof) => onChange({ system_proof: proof })} />}
+    {!systemOnly && <button type="button" className="text-button account-proof-switch" onClick={() => swap(false)}>{tr("使用密码")}</button>}
   </div>;
 }
 
@@ -964,19 +997,19 @@ function AccountRecoveryRow({ disabled }) {
   const tr = useTranslation();
   const { account, act } = useAccount();
   const [open, setOpen] = useState(false);
-  const [proof, setProof] = useState({});
+  const { proof, setProof, refusals, refuse, reset } = useProof();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ready = Boolean(account.recovery_ready);
-  const close = () => { if (busy) return; setOpen(false); setProof({}); setError(""); };
+  const close = () => { if (busy) return; setOpen(false); reset(); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
     if (busy || !proofReady(proof, account)) return;
     setBusy(true); setError("");
     try {
       await act("recovery-generate", proofInput(proof));
-      setOpen(false); setProof({});
-    } catch (e) { setError(e.message); }
+      setOpen(false); reset();
+    } catch (e) { if (!refuse(e)) setError(e.message); }
     finally { setBusy(false); }
   };
   return (
@@ -993,7 +1026,7 @@ function AccountRecoveryRow({ disabled }) {
       {open && <Modal title={ready ? tr("重新生成恢复密钥") : tr("生成恢复密钥")} onClose={close}>
         <form className="account-password-dialog" onSubmit={submit}>
           <fieldset disabled={busy}>
-            <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} />
+            <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} {...refusals} />
             {ready && <p className="account-dialog-note">{tr("旧恢复密钥将失效")}</p>}
             {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
             <div className="account-password-actions">
@@ -1018,18 +1051,19 @@ function AccountDeleteSettings({ disabled }) {
   const { account, act } = useAccount();
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState("account");
-  const [proof, setProof] = useState({});
+  const { proof, setProof, refusals, refuse, reset } = useProof();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const byName = Boolean(account.trusted_local);
+  const nameId = useId();
   const ready = byName ? proof.username?.trim() === account.username : proofReady(proof, account);
-  const close = () => { if (busy) return; setOpen(false); setScope("account"); setProof({}); setError(""); };
+  const close = () => { if (busy) return; setOpen(false); setScope("account"); reset(); setError(""); };
   const submit = async (event) => {
     event.preventDefault();
     if (busy || !ready || disabled) return;
     setBusy(true); setError("");
     try { await act("delete", { scope, ...proofInput(proof) }); }
-    catch (e) { setError(e.message); setBusy(false); }
+    catch (e) { if (!refuse(e)) setError(e.message); setBusy(false); }
   };
   return (
     <section className="account-delete-settings" aria-label={tr("删除账户")}>
@@ -1057,12 +1091,8 @@ function AccountDeleteSettings({ disabled }) {
             <p className="account-step-kept"><span>{tr("保留")}</span>{DELETE_KEPT[scope].map((label) => tr(label)).join(tr("、"))}</p>
             {account.background_running && <p className="account-step-ends">{tr(SIGN_IN_WIPE_ENDS)}</p>}
             {byName
-              ? <div className="account-field">
-                <label htmlFor="account-delete-name">{tr("账户名")}</label>
-                <input id="account-delete-name" value={proof.username || ""} autoComplete="off" spellCheck={false} placeholder={account.username}
-                  onChange={(event) => setProof({ username: event.target.value })} />
-              </div>
-              : <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} />}
+              ? <NameField id={nameId} value={proof.username || ""} onChange={(username) => setProof({ username })} wrong={refusals.nameWrong} />
+              : <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} {...refusals} />}
             {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
@@ -1184,9 +1214,13 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   const { account, act, refresh } = useAccount();
   const [name, setName] = useState(account.username),
     [avatar, setAvatar] = useState(account.avatar || "");
-  const [proof, setProof] = useState({}),
-    [password, setPassword] = useState(""),
+  const { proof, setProof, refusals, refuse, reset: resetProof } = useProof();
+  const [password, setPassword] = useState(""),
     [confirmation, setConfirmation] = useState("");
+  // A new password too short, or its confirmation different: that field
+  // empties, shakes and says why in place (user 12-13, S7).
+  const [miss, setMiss] = useState({ count: 0, field: "", text: "" });
+  const missed = (field, text) => setMiss((previous) => ({ count: previous.count + 1, field, text }));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
@@ -1196,7 +1230,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
     if (busy) return;
     if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
     setPasswordOpen(false);
-    setProof({}); setPassword(""); setConfirmation("");
+    resetProof(); setPassword(""); setConfirmation(""); setMiss({ count: 0, field: "", text: "" });
     if (feedbackTarget === "password") { setError(""); setMessage(""); }
   };
   const file = useRef();
@@ -1230,8 +1264,12 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
     event.preventDefault();
     if (busy) return;
     setFeedbackTarget(changingPassword ? "password" : "profile");
+    if (changingPassword && Array.from(password).length < 8) {
+      setPassword(""); setConfirmation(""); setError(""); missed("password", "至少 8 个字符");
+      return;
+    }
     if (changingPassword && password !== confirmation) {
-      setError("两次密码不一致");
+      setConfirmation(""); setError(""); missed("confirm", "两次密码不一致");
       return;
     }
     setBusy(true);
@@ -1258,7 +1296,8 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
       );
       if (changingPassword) {
         setPasswordOpen(false);
-        setProof({});
+        resetProof();
+        setMiss({ count: 0, field: "", text: "" });
         setPassword("");
         setConfirmation("");
         setMessage("密码已修改，应用登录状态保持不变");
@@ -1268,7 +1307,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
         setMessage("账户资料已保存");
       }
     } catch (e) {
-      setError(e.message);
+      if (!(changingPassword && refuse(e))) setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -1319,9 +1358,12 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
         <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
           <fieldset disabled={busy || environmentBusy}>
-            {!account.trusted_local && <AccountProof label={tr("当前密码")} value={proof} onChange={setProof} />}
-            <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" />
-            <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" />
+            {!account.trusted_local && <AccountProof label={tr("当前密码")} value={proof} onChange={setProof} {...refusals} />}
+            <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password"
+              wrong={miss.field === "password" ? miss.count : 0} wrongText="至少 8 个字符" />
+            <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password"
+              wrong={miss.field === "confirm" ? miss.count : 0} wrongText="两次密码不一致" />
+            {miss.count > 0 && <p key={miss.count} className="sr-only" role="alert">{tr(miss.text)}</p>}
             {feedbackTarget === "password" && feedback}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={closePassword}>{tr("取消")}</button>
@@ -1347,55 +1389,74 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   );
 }
 
+// 记住我 (user 12-13, D2): a switch, as 记住登录 and 使用 Touch ID 解锁 in
+// the same card. Turning it on asks in a dialog for the password, or the
+// system's sign-in in its place; turning it off needs nothing. A failure
+// puts the switch back and says why under its name.
 function TrustedDeviceRow() {
   const tr = useTranslation();
   const { account, refresh } = useAccount();
   const enabled = Boolean(account.trusted_login || account.devices?.automatic);
-  const [password, setPassword] = useState("");
-  const [message, setMessage] = useState("");
+  const [open, setOpen] = useState(false);
+  const { proof, setProof, refusals, refuse, reset } = useProof();
   const [busy, setBusy] = useState(false);
-  const update = async (event) => {
-    event.preventDefault();
-    setBusy(true); setMessage("");
-    try {
-      await trustedLogin(enabled ? "disable" : "enable", password);
-      setPassword("");
-      await refresh();
-    } catch (error) { setMessage(error.message); }
+  const [error, setError] = useState("");
+  const close = () => { if (busy) return; setOpen(false); reset(); };
+  const turnOff = async () => {
+    setBusy(true); setError("");
+    try { await trustedLogin("disable"); await refresh(); }
+    catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
-  return (
-    <div className="settings-row account-security-row">
-      <div className="settings-row-copy">
+  const submit = async (event) => {
+    event.preventDefault();
+    if (busy || !(proof.password || proof.system_proof)) return;
+    setBusy(true);
+    try {
+      await trustedLogin("enable", proof.password, proof.system_proof);
+      await refresh();
+      setOpen(false); reset();
+    } catch (e) {
+      // A refused password or proof is said in the dialog; anything else
+      // closes it, the switch back off, the reason under its name.
+      if (!refuse(e)) { setOpen(false); reset(); setError(e.message); }
+    } finally { setBusy(false); }
+  };
+  return <>
+    <label className="settings-row settings-switch-row account-security-row">
+      <span className="settings-row-copy">
         <strong>{tr("记住我")}</strong>
-        {message && <small className="account-inline-error" role="alert">{tr(message)}</small>}
-      </div>
-      <form className="account-inline-form" onSubmit={update}>
-        {!enabled && (
-          <input
-            type="password"
-            aria-label={tr("验证账户密码")}
-            placeholder={tr("账户密码")}
-            value={password}
-            disabled={busy}
-            autoComplete="current-password"
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        )}
-        <button className="quiet-button" disabled={busy || (!enabled && !password)}>
-          {enabled ? tr("关闭记住我") : tr("信任此电脑")}
-        </button>
+        {error && <small className="account-row-error" role="alert">{localizeBackendMessage(error, tr)}</small>}
+      </span>
+      <input type="checkbox" role="switch" checked={enabled || open} disabled={busy}
+        onChange={(event) => {
+          if (!event.target.checked) { void turnOff(); return; }
+          setError(""); setOpen(true);
+        }} />
+    </label>
+    {open && <Modal title={tr("开启记住我")} onClose={close}>
+      <form className="account-password-dialog" onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} byName={false} {...refusals} />
+          <div className="account-password-actions">
+            <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
+            <button className="primary" disabled={!(proof.password || proof.system_proof)}>
+              {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}{tr("开启")}
+            </button>
+          </div>
+        </fieldset>
       </form>
-    </div>
-  );
+    </Modal>}
+  </>;
 }
 
 function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisabled }) {
   const tr = useTranslation();
   const { account, deviceSupport, deviceAction, recheckDevices } = useAccount();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  // A failure is said under the switch that failed, which goes back; a
+  // success says nothing, the switch is the answer (user 12-13, S9).
+  const [failure, setFailure] = useState({ kind: "", text: "" });
   const showDevice = !account.trusted_local && Boolean(deviceSupport?.supported);
   const legacyLauncher = showDevice && !deviceSupport.device_status;
   const states = deviceSupport?.device_status || {};
@@ -1406,13 +1467,12 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
       : "";
   const biometricNote = issueText("biometric") || (!deviceSupport?.biometric_available && !credentialPresent(states.biometric) ? tr("请先在 macOS 系统设置中设置 Touch ID。") : "");
   const change = async (kind, enabled) => {
-    setBusy(true); setError(""); setMessage("");
-    try {
-      await deviceAction(enabled ? "enable" : "disable", kind);
-      setMessage(enabled ? "已开启，解锁凭据保存在这台 Mac 的系统钥匙串中" : "已关闭快捷登录授权");
-    } catch (e) { setError(e.message); }
+    setBusy(true); setFailure({ kind: "", text: "" });
+    try { await deviceAction(enabled ? "enable" : "disable", kind); }
+    catch (e) { setFailure({ kind, text: e.message }); }
     finally { setBusy(false); }
   };
+  const failed = (kind) => failure.kind === kind && <small className="account-row-error" role="alert">{localizeBackendMessage(failure.text, tr)}</small>;
   return <section className="account-device-settings" aria-label={tr("登录与解锁")}>
     <h4>{tr("登录与解锁")}</h4>
     <div className="settings-card">
@@ -1420,7 +1480,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
         <label className="settings-row settings-switch-row">
           <span className="settings-row-copy">
             <strong>{tr("记住登录")}</strong>
-            {issueText("automatic") && <small>{issueText("automatic")}</small>}
+            {failed("automatic") || (issueText("automatic") && <small>{issueText("automatic")}</small>)}
           </span>
           <input
             type="checkbox"
@@ -1435,7 +1495,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
         <label className="settings-row settings-switch-row">
           <span className="settings-row-copy">
             <strong>{tr("使用 Touch ID 解锁")}</strong>
-            {biometricNote && <small>{biometricNote}</small>}
+            {failed("biometric") || (biometricNote && <small>{biometricNote}</small>)}
           </span>
           <input
             type="checkbox"
@@ -1465,7 +1525,5 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
     {showDevice && !legacyLauncher && Object.values(states).includes("unavailable") && (
       <button type="button" className="quiet-button" disabled={busy} onClick={recheckDevices}>{tr("重新检查快捷登录")}</button>
     )}
-    {error && <p className="account-error" role="alert">{tr(error)}</p>}
-    {message && <p className="account-saved" role="status">{tr(message)}</p>}
   </section>;
 }

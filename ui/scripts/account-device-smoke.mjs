@@ -31,6 +31,12 @@ fixture=await createWorkbench({nativeRequest:async(body)=>{
 }});
 const {page,state,browser,errors}=fixture;
 const menu=()=>page.getByRole('button',{name:/^账户菜单，/});
+// A success says nothing: the switch is the answer (user 12-13, S9).
+const settled=async(toggle,on)=>{
+ for(let i=0;i<100&&!((await toggle.isChecked())===on&&await toggle.isEnabled());i++)await page.waitForTimeout(50);
+ assert.equal(await toggle.isChecked(),on);
+ assert.equal(await page.locator('.account-device-settings').getByRole('status').count(),0,'a success line under the switches');
+};
 try {
  Object.assign(state.account,{exists:false,unlocked:false,username:'',devices:{}});
  await page.reload();
@@ -46,17 +52,17 @@ try {
  const biometric=page.getByRole('switch',{name:/使用 Touch ID 解锁/});
  await page.waitForFunction(()=>document.querySelector('.account-device-settings input')?.checked);
  assert.equal(await automatic.isChecked(),true);
- await biometric.click();await page.getByRole('status').filter({hasText:'已开启'}).waitFor();
+ await biometric.click();await settled(biometric,true);
  assert.ok(state.account.devices.automatic&&state.account.devices.biometric);
  await page.screenshot({path:'.oil-ui/local-account/shots/device-settings.png'});
  // A genuine reopen keeps enrollment but starts with a locked server.
  state.account.unlocked=false;await page.reload();await menu().waitFor();
  assert.equal(calls.filter(x=>x.operation==='unlock'&&x.kind==='automatic').length,1);
  await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
- await automatic.click();await page.getByRole('status').filter({hasText:'已关闭'}).waitFor();
+ await automatic.click();await settled(automatic,false);
  await page.reload();await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
  assert.equal(await automatic.isChecked(),false,'explicit opt-out was overridden');
- await automatic.click();await page.getByRole('status').filter({hasText:'已开启'}).waitFor();
+ await automatic.click();await settled(automatic,true);
  await page.getByRole('button',{name: '返回',exact:true}).click();
  await menu().click();await page.getByRole('menuitem',{name:/锁定 Cage/}).click();
  await page.getByRole('region',{name:'解锁 Cage lite',exact:true}).waitFor();
@@ -88,11 +94,11 @@ try {
  assert.equal(await automatic.isChecked(),false);assert.equal(await biometric.isChecked(),false);
  assert.deepEqual(state.account.devices,oldDevices,'checking status mutated authorization');
  await page.locator('.account-device-settings').screenshot({path:'.oil-ui/local-account/shots/device-migrated.png'});
- failEnrollment=true;await automatic.click();await page.getByRole('alert').filter({hasText:'钥匙串保存失败'}).waitFor();
+ failEnrollment=true;await automatic.click();await page.locator('.account-device-settings small.account-row-error').filter({hasText:'钥匙串保存失败'}).waitFor();
  await automatic.waitFor();assert.equal(await automatic.isChecked(),false);assert.equal(state.account.devices.automatic,undefined);
- failEnrollment=false;await automatic.click();await page.getByRole('status').filter({hasText:'已开启'}).waitFor();
+ failEnrollment=false;await automatic.click();await settled(automatic,true);
  await page.waitForFunction(()=>document.querySelector('.account-device-settings input')?.checked);
- await biometric.click();await page.getByRole('status').filter({hasText:'已开启'}).waitFor();
+ await biometric.click();await settled(biometric,true);
  await page.waitForFunction(()=>[...document.querySelectorAll('.account-device-settings input')].every(e=>e.checked));
  assert.equal(keychain.get('original-directory.automatic'),oldDevices.automatic,'repair touched original binding');
  state.account.unlocked=false;await page.reload();await menu().waitFor();

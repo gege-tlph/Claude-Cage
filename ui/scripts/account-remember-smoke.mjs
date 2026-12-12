@@ -3,25 +3,32 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const output = new URL("../../docs/test-reports/2026-11-08-remember-device/", import.meta.url);
+const output = process.env.CAGE_REMEMBER_CAPTURE
+  ? new URL(`file:///${process.env.CAGE_REMEMBER_CAPTURE.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/?$/, "/")}`)
+  : new URL("../../docs/test-reports/2026-11-08-remember-device/", import.meta.url);
 await fs.mkdir(output, { recursive: true });
 
 for (const platform of ["windows", "darwin", "linux"]) {
   let fixture, failTrust = false;
-  const actions = [];
+  const actions = [], bodies = [];
   const clientContext = { mode: "local", desktop_gateway: true, connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "connected" } };
   fixture = await createWorkbench({
     clientContext,
     // Automatic trust must work without the macOS-only Keychain bridge.
-    nativeRequest: async ({ action }) => action === "accountDevice" ? { supported: false } : null,
+    // The system's sign-in: Windows Hello / Touch ID; none on Linux.
+    nativeRequest: async ({ action, operation }) => action === "accountDevice" ? { supported: false }
+      : action === "verifySystemAccount" ? (operation === "status" ? { available: platform !== "linux" } : { verified: true, proof: "fixture-system-proof" })
+        : null,
     clientRequest: async (route, path, body) => {
       if (path === "/client/context") return route.fulfill({ json: clientContext });
       if (path !== "/client/trusted-login") return route.fulfill({ json: {} });
       const a = fixture.state.account;
       actions.push(body.action);
+      bodies.push(body);
       if (failTrust) return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "测试：无法保存本机信任凭据" });
       if (body.action === "enable") {
-        assert.equal(body.password, fixture.state.accountPassword);
+        if (body.system_proof) assert.equal(body.system_proof, "fixture-system-proof");
+        else if (body.password !== fixture.state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         a.trusted_login = true;
         delete (a.devices ||= {}).automatic;
       } else if (body.action === "disable") {
@@ -89,19 +96,82 @@ for (const platform of ["windows", "darwin", "linux"]) {
     assert.equal(actions.filter(a => a === "resume").length, 1);
     await login();
     await settings();
-    await page.getByLabel("验证账户密码", { exact: true }).fill("fixture-password");
-    await page.getByRole("button", { name: "信任此电脑", exact: true }).click();
-    await page.getByRole("button", { name: "关闭记住我", exact: true }).waitFor();
+    // 记住我 in 设置 › 账户: a switch; on asks in a dialog, off is at once
+    // (user 12-13, D2).
+    const rememberSwitch = page.getByRole("switch", { name: "记住我", exact: true });
+    const rememberDialog = page.getByRole("dialog", { name: "开启记住我", exact: true });
+    const accountPassword = rememberDialog.getByLabel("账户密码", { exact: true });
+    const turnedTo = (on) => page.waitForFunction((on) => [...document.querySelectorAll('input[role="switch"]')]
+      .some((input) => input.closest("label")?.querySelector("strong")?.textContent.trim() === "记住我" && input.checked === on), on);
+    await rememberSwitch.waitFor();
+    assert.equal(await rememberSwitch.isChecked(), false);
+    await rememberSwitch.click();
+    await accountPassword.fill("wrong-password");
+    await rememberDialog.getByRole("button", { name: "开启", exact: true }).click();
+    // A wrong password: the field says it, no line of its own.
+    await rememberDialog.getByRole("alert").filter({ hasText: "密码不正确" }).waitFor();
+    assert.equal(await accountPassword.inputValue(), "");
+    assert.equal(await accountPassword.getAttribute("placeholder"), "密码不正确");
+    assert.equal(await rememberDialog.locator(".account-error").count(), 0);
+    // Linux has no system sign-in, and 记住我 takes no account name: no 忘记密码？.
+    assert.equal(await rememberDialog.getByRole("button", { name: "忘记密码？" }).count(), platform === "linux" ? 0 : 1);
+    await accountPassword.fill("fixture-password");
+    if (platform === "windows") {
+      for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: fileURLToPath(new URL(`${platform}-remember-dialog-${theme}.png`, output)) });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+    }
+    await rememberDialog.getByRole("button", { name: "开启", exact: true }).click();
+    await rememberDialog.waitFor({ state: "hidden" });
+    await turnedTo(true);
+    assert.equal(state.account.trusted_login, true);
+    if (platform === "windows") {
+      for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: fileURLToPath(new URL(`${platform}-remember-row-${theme}.png`, output)) });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+    }
     await page.screenshot({ path: fileURLToPath(new URL(`${platform}-settings.png`, output)) });
-    await page.getByRole("button", { name: "关闭记住我", exact: true }).click();
-    await page.getByLabel("验证账户密码", { exact: true }).waitFor();
+    await rememberSwitch.click();
+    await turnedTo(false);
+    assert.equal(state.account.trusted_login, false);
+    assert.equal(await rememberDialog.count(), 0, "turning it off asked");
+    // The system's sign-in instead of the password (D3, 4.6.3).
+    if (platform !== "linux") {
+      await rememberSwitch.click();
+      await rememberDialog.getByRole("button", { name: "忘记密码？", exact: true }).click();
+      await rememberDialog.getByRole("button", { name: /^验证 (Windows|Mac) 账户$/ }).click();
+      await rememberDialog.getByRole("button", { name: /^已验证 (Windows|Mac) 账户$/ }).waitFor();
+      await rememberDialog.getByRole("button", { name: "开启", exact: true }).click();
+      await rememberDialog.waitFor({ state: "hidden" });
+      await turnedTo(true);
+      assert.equal(bodies.at(-1).system_proof, "fixture-system-proof");
+      assert.equal(bodies.at(-1).password, undefined);
+      await rememberSwitch.click();
+      await turnedTo(false);
+    }
+    // Another failure: the dialog closes, the switch goes back, the reason under its name.
+    failTrust = true;
+    await rememberSwitch.click();
+    await accountPassword.fill("fixture-password");
+    await rememberDialog.getByRole("button", { name: "开启", exact: true }).click();
+    await rememberDialog.waitFor({ state: "hidden" });
+    await page.locator("small.account-row-error").filter({ hasText: "测试：无法保存本机信任凭据" }).waitFor();
+    await turnedTo(false);
+    failTrust = false;
 
     // Existing macOS grants share the same opt-out control.
     state.account.devices = { automatic: "legacy-keychain", biometric: "touch-id" };
     await page.reload();
     await settings();
-    await page.getByRole("button", { name: "关闭记住我", exact: true }).click();
-    await page.getByLabel("验证账户密码", { exact: true }).waitFor();
+    await turnedTo(true);
+    await rememberSwitch.click();
+    await turnedTo(false);
     assert.deepEqual(state.account.devices, { biometric: "touch-id" });
 
     // A trust-storage failure must not undo a successful password login.

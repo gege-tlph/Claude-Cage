@@ -120,7 +120,13 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reply.Error != "" {
-		http.Error(w, reply.Error, 409)
+		// A wrong password is a 400 like every other password check, so the
+		// page says it in the password field (「开启记住我」, user 12-13).
+		status := http.StatusConflict
+		if reply.Error == "密码不正确" {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, reply.Error, status)
 		return
 	}
 	jsonReply(w, map[string]bool{"ok": true})
