@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { DESKTOP_MIN_WIDTH, displayGeometry, displaySizeSync, followDisplaySize, hostDisplayScale, watchPixelRatio } from "./remote-display.mjs";
+import { DESKTOP_MIN_WIDTH, desktopCursorDensity, displayGeometry, displaySizeSync, followDisplaySize, hostDisplayScale, watchPixelRatio } from "./remote-display.mjs";
 
 test("normal size preserves logical pixels; zoom changes workspace, large displays retain aspect ratio", () => {
   assert.deepEqual(displayGeometry({ width: 1000, height: 700 }, { desktop: true }), { width: 2000, height: 1400 });
@@ -403,4 +403,12 @@ test("Linux fractional DPI follows short and narrow browser panes without enlarg
     await pause(200);
     assert.deepEqual(requests.at(-1), {width: 171, height: 800, scale: 1.0625});
   } finally { sizing.dispose(); }
+});
+
+test("Claude Desktop's cursor images shrink by the theme size its DPI picks over the 1x size", () => {
+  // 144 DPI asks for 32: the theme's 30 (measured: arrow 21x29 against 16x23).
+  assert.equal(desktopCursorDensity(1.5), 1.25);
+  // 192 DPI asks for 42.7: the theme's 48.
+  assert.equal(desktopCursorDensity(2), 2);
+  for (const density of [undefined, null, 0, 1, NaN]) assert.equal(desktopCursorDensity(density), 1);
 });

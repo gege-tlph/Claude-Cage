@@ -30,7 +30,7 @@ import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
-import { followDisplaySize } from "./remote-display.mjs";
+import { desktopCursorDensity, followDisplaySize } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
@@ -112,6 +112,7 @@ export const RemoteView = forwardRef(function RemoteView(
           runtimeSocketURL(`${desktopPrefix}/vnc`),
           {
             credentials: { password }, cageBrowserDisplay: !desktop,
+            cageCursorDensity: desktop ? desktopCursorDensity(display_scale) : 1,
             // The Linux browser scrolls its page by the distance of a trackpad
             // gesture. A menu or a second pane declines it and gets wheel steps.
             cageWheelSink: !desktop && pixel_wheel === true

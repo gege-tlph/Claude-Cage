@@ -34,9 +34,7 @@ export default class Cursor {
 
         this._position = { x: 0, y: 0 };
         this._hotSpot = { x: 0, y: 0 };
-        // Cage: remote pixels per CSS pixel of the picture. A guest drawn at
-        // the screen's density (or shrunk to fit) sends a cursor image in its
-        // own pixels; shown 1:1 in CSS pixels it was that much too large.
+        // Cage: the density of the remote cursor images (setDensity).
         this._ratio = 1;
         this._last = null;
 
@@ -88,10 +86,12 @@ export default class Cursor {
         this._target = null;
     }
 
-    // Cage: the picture's scale (CSS pixels per remote pixel); the cursor
-    // shrinks with it, never grows.
-    setScale(scale) {
-        const ratio = scale > 0 && scale < 0.999 ? Math.round(1000 / scale) / 1000 : 1;
+    // Cage: remote pixels per CSS pixel of the cursor images the server
+    // sends: an app that picks a larger cursor for a dense screen sends it
+    // that much larger than the 1x one. The cursor shrinks by it, never grows;
+    // it does not follow the picture's scale.
+    setDensity(density) {
+        const ratio = density > 1.001 ? Math.round(1000 * density) / 1000 : 1;
         if (Math.abs(ratio - this._ratio) < 0.001) {
             return;
         }
