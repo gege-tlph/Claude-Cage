@@ -119,8 +119,10 @@ func AccountSystemProof(configPath string) (string, error) {
 
 // fromLocalWindow reports whether r comes from this computer's own Cage lite
 // window: never a browser, a paired phone, another computer or the Agent.
+// The desktop gateway forwards a browser's or a phone's request with the
+// window proof and marks it (notWindowHeader).
 func (s *Server) fromLocalWindow(r *http.Request) bool {
-	if !s.hasTrustedView(r) || requestInitiator(r) == jobInitiatorAgent {
+	if !s.hasTrustedView(r) || requestInitiator(r) == jobInitiatorAgent || r.Header.Get(notWindowHeader) != "" {
 		return false
 	}
 	connection := requestConnection(r)

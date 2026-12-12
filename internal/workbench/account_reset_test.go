@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -196,7 +201,7 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	}
 	ran := 0
 	s.accountWipeGuest = func(context.Context) error { ran++; return nil }
-	if err := s.runPendingGuestWipe(); err != nil || ran != 1 {
+	if err := s.runPendingGuestWipe(browserAnswers); err != nil || ran != 1 {
 		t.Fatal("pending clearing at start", err, ran)
 	}
 	if _, err := os.Stat(s.accountWipePath()); !os.IsNotExist(err) {
@@ -211,7 +216,7 @@ func TestPendingGuestWipeBlocksTheStartUntilItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.accountWipeGuest = func(context.Context) error { return errors.New("ssh: guest unreachable") }
-	if err := s.runPendingGuestWipe(); err == nil {
+	if err := s.runPendingGuestWipe(browserAnswers); err == nil {
 		t.Fatal("start went on with the sign-ins in place")
 	}
 	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest {
@@ -222,11 +227,81 @@ func TestPendingGuestWipeBlocksTheStartUntilItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.accountWipeGuest = func(context.Context) error { return nil }
-	if err := s.runPendingGuestWipe(); err != nil {
+	if err := s.runPendingGuestWipe(browserAnswers); err != nil {
 		t.Fatal(err)
 	}
 	if s.loadAccountWipe() != nil {
 		t.Fatal("clearing record kept")
+	}
+}
+
+// browserAnswers is attach for a browser that answers at once.
+func browserAnswers() error { return nil }
+
+// The clearing at a start restarts the browser. The network check after it
+// met the browser still starting, failed, and nothing checked again (live
+// test 12-13, B-L04-1): the start waits until the browser answers.
+func TestStartWaitsForTheBrowserItsClearingRestarted(t *testing.T) {
+	wait, poll := browserControlRestartWait, browserControlPoll
+	t.Cleanup(func() { browserControlRestartWait, browserControlPoll = wait, poll })
+	browserControlPoll = time.Millisecond
+	starting := browserControlError{errors.New("执行浏览器操作失败：浏览器仍在启动。请等待启动完成后再操作。")}
+	for _, tc := range []struct {
+		name string
+		wait time.Duration
+		// after is what attach finds once the clearing restarted the
+		// browser, by the attempt since then.
+		after func(attempt int) error
+		// ready: the network check that follows finds the browser answering.
+		ready bool
+		calls int
+	}{
+		{name: "starting for a while", wait: 5 * time.Second, ready: true, calls: 4, after: func(attempt int) error {
+			if attempt < 3 {
+				return starting
+			}
+			return nil
+		}},
+		// The check reports it, as before; the start does not wait longer.
+		{name: "still starting after the wait", wait: 30 * time.Millisecond, after: func(int) error { return starting }},
+		{name: "another failure", wait: 5 * time.Second, calls: 1, after: func(int) error { return errors.New("环境尚未启动") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			browserControlRestartWait = tc.wait
+			s, _ := accountResetServer(t)
+			s.accountWipeGuest = func(context.Context) error { return errGuestWipeWaits }
+			if err := s.deleteAccount(context.Background(), accountWipeAccount); err != nil {
+				t.Fatal(err)
+			}
+			restarted, calls := false, 0
+			attach := func() error {
+				if !restarted {
+					return nil
+				}
+				calls++
+				return tc.after(calls - 1)
+			}
+			s.accountWipeGuest = func(context.Context) error { restarted = true; return nil }
+			if err := s.runPendingGuestWipe(attach); err != nil {
+				t.Fatal(err)
+			}
+			if s.loadAccountWipe() != nil {
+				t.Fatal("clearing record kept")
+			}
+			waited := calls
+			// Next the start runs the network check; attaching is its first step.
+			if err := attach(); tc.ready && err != nil {
+				t.Fatal("the network check met the browser the clearing restarted:", err)
+			}
+			if tc.calls != 0 && waited != tc.calls {
+				t.Fatalf("attach called %d times before the check, want %d", waited, tc.calls)
+			}
+			// A start with nothing to clear does not attach again.
+			calls = 0
+			if err := s.runPendingGuestWipe(attach); err != nil || calls != 0 {
+				t.Fatal("start without a pending clearing", err, calls)
+			}
+		})
 	}
 }
 
@@ -516,5 +591,87 @@ func TestGatewayKeepsAccountResetAndDeleteOnThisComputer(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Fatalf("%d refused requests reached a backend", hits)
+	}
+}
+
+// A browser or a phone reaches this computer's controller through the
+// desktop gateway, whose local transport adds the window proof to every
+// request. Where the system has no sign-in (Linux) the account name stands in
+// for it, so such a session changed the password and made a new recovery key
+// with the name alone (live test 12-13, F2). The window keeps that way; the
+// browser keeps the password's.
+func TestGatewayTakesTheAccountNameOnlyFromThisComputersWindow(t *testing.T) {
+	previous := systemSignInMissing
+	systemSignInMissing = func() bool { return true }
+	t.Cleanup(func() { systemSignInMissing = previous })
+	// This computer's controller, reached as the gateway reaches it.
+	c, _ := accountResetServer(t)
+	c.token, c.session = strings.Repeat("c", 64), strings.Repeat("d", 64)
+	upstream := httptest.NewUnstartedServer(nil)
+	c.origin = fmt.Sprintf("http://localhost:%d", upstream.Listener.Addr().(*net.TCPAddr).Port)
+	upstream.Config.Handler = c.handler()
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+	jar, _ := cookiejar.New(nil)
+	controller, _ := url.Parse(c.origin)
+	jar.SetCookies(controller, []*http.Cookie{
+		{Name: c.cookieName(), Value: c.session, Path: "/"},
+		{Name: c.cookieName() + "-desktop", Value: trustedViewProof(c.token), Path: "/"},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	session, err := remotehost.LocalSession(ctx, c.origin, remotehost.PublicManifest{Platform: runtime.GOOS, InstanceID: strings.Repeat("c", 64)}, jar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The desktop entry, showing this computer.
+	g := testServer(t)
+	g.remote = newDesktopGateway(g.profile, &gatewayLocalFixture{endpoint: upstream})
+	t.Cleanup(g.remote.close)
+	d := g.remote.desktop
+	d.mu.Lock()
+	d.active = &desktopTarget{id: "conn-1", mode: "local", ctx: ctx, cancel: cancel, session: session}
+	d.generation = "conn-1"
+	d.mu.Unlock()
+	send := func(path, body string, window bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, g.origin+path, strings.NewReader(body))
+		r.Header.Set("Origin", g.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(connectionHeader, "conn-1")
+		r.AddCookie(&http.Cookie{Name: g.cookieName(), Value: g.session})
+		if window {
+			r.AddCookie(&http.Cookie{Name: g.cookieName() + "-desktop", Value: trustedViewProof(g.token)})
+		}
+		w := httptest.NewRecorder()
+		g.handler().ServeHTTP(w, r)
+		return w
+	}
+	const name = `"username":"林间工作室"`
+	record := *c.account.record
+	// A browser session with the name alone: refused, nothing changes.
+	for path, body := range map[string]string{
+		"/api/account/password":          `{` + name + `,"password":"browser-test-password","confirm_password":"browser-test-password"}`,
+		"/api/account/recovery-generate": `{` + name + `}`,
+	} {
+		if w := send(path, body, false); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), errProofLocalOnly.Error()) {
+			t.Errorf("%s by name from a browser: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if !reflect.DeepEqual(record, *c.account.record) {
+		t.Fatal("a browser changed the account by name")
+	}
+	if err := c.account.checkPassword("initial-test-password"); err != nil {
+		t.Fatal("password changed from a browser", err)
+	}
+	// The password still works from a browser.
+	if w := send("/api/account/recovery-generate", `{"password":"initial-test-password"}`, false); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "recovery_key") {
+		t.Fatal("recovery key by password from a browser", w.Code, w.Body.String())
+	}
+	// The window keeps the name where the system has no sign-in.
+	if w := send("/api/account/password", `{`+name+`,"password":"window-test-password","confirm_password":"window-test-password"}`, true); w.Code != http.StatusOK {
+		t.Fatal("password by name from the window", w.Code, w.Body.String())
+	}
+	if err := c.account.checkPassword("window-test-password"); err != nil {
+		t.Fatal("window's new password", err)
 	}
 }

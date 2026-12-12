@@ -548,7 +548,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		if attachErr == nil {
 			// A keyless reset or a deletion while the environment was stopped
 			// clears its sign-ins now, before the gate can open.
-			if err := s.runPendingGuestWipe(); err != nil {
+			if err := s.runPendingGuestWipe(s.attach); err != nil {
 				return err
 			}
 			client, gateErr := s.gateClient()
@@ -644,7 +644,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return s.operationContext().Err()
 		}
 		if err = s.attach(); err == nil {
-			if err = s.runPendingGuestWipe(); err != nil {
+			if err = s.runPendingGuestWipe(s.attach); err != nil {
 				return err
 			}
 			return s.checkNetworkIfWanted()
