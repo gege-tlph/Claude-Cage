@@ -119,7 +119,8 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
     >
       <label>
         {tr("所属账号")}
-        <InlineSelect inline aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
+        {/* The list floats under its button, never pushes the form down (user 12-13). */}
+        <InlineSelect aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
           <option value="">{tr("在此实例中登录")}</option>
           {(catalog?.accounts || []).map((a) => (
             <option key={a.id} value={a.id}>{title(a)}</option>
