@@ -802,6 +802,10 @@ export default class RFB extends EventTargetMixin {
             const size = this._screenSize();
             this._display.autoscale(size.w, size.h);
         }
+        // Cage: the cursor image shrinks with the picture (cursor.js setScale).
+        // The browser's display sizes the canvas in CSS, not by its scale.
+        const shown = this._canvas.getBoundingClientRect().width;
+        this._cursor.setScale(shown > 0 && this._fbWidth > 0 ? shown / this._fbWidth : this._display.scale);
         this._fixScrollbars();
     }
 

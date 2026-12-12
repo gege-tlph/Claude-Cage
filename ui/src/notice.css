@@ -21,3 +21,11 @@
 .notice > .icon-button:hover { color: var(--strong); }
 :root[data-reduced-motion="true"] .notice { animation: none; }
 @media (prefers-reduced-motion: reduce) { .notice { animation: none; } }
+/* A notice with a step back (恢复): the step on the same line as the text,
+   a small button before the X, all centred on the line (user 12-13). */
+.notice.has-action { grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; }
+.notice.has-action > .status-icon { margin-top: 0; }
+.notice > .notice-action {
+  min-height: 26px; padding: 2px 10px; font-size: 0.8571rem; line-height: 20px;
+  border-radius: 7px; white-space: nowrap;
+}

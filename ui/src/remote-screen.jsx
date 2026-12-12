@@ -181,7 +181,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
-  return <Veil waiting={opening} title={opening ? tr("正在打开 Claude Desktop") : tr("未启动")} className="desktop-not-started"
+  return <Veil waiting={opening} title={opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started"
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}

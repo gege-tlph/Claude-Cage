@@ -90,7 +90,7 @@ try {
   await sidebar.getByRole("button", { name: "Claude Desktop", exact: true }).click();
   await sidebar.getByRole("button", { name: "默认 Desktop", exact: true }).click();
   const deskVeil = deskPage.locator(".desktop-not-started");
-  await deskVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await deskVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   const deskOpen = deskVeil.getByRole("button", { name: "打开", exact: true });
   await deskOpen.waitFor();
   await settle();
@@ -113,7 +113,7 @@ try {
   await row.click();
   await pane.waitFor();
   const paneVeil = pane.locator(".desktop-not-started");
-  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   const paneOpen = paneVeil.getByRole("button", { name: "打开", exact: true });
   await paneOpen.waitFor();
   await settle();
@@ -153,7 +153,7 @@ try {
   const instanceRow = page.locator(".account-desktop-row").filter({ has: page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }) });
   await instanceRow.getByRole("button", { name: "并排打开", exact: true }).click();
   await page.locator("#desktop-pane-default").waitFor();
-  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await settle();
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "并排打开 sends no start");
   assert.equal(starts("/claude-desktop/start"), 1, "nor does it start the default Desktop again");
@@ -166,7 +166,7 @@ try {
   await defaultRow.hover();
   await sidebar.getByRole("group", { name: "默认 Desktop 的操作" }).getByRole("button", { name: "关闭", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "关闭应用", exact: true }).click();
-  await deskVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await deskVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await settle();
   assert.equal(starts("/claude-desktop/stop"), 1);
   assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
@@ -182,7 +182,7 @@ try {
   assert.ok(await anyRow.isEnabled(), "the row shows the Desktop during a job");
   assert.ok(await split.isEnabled(), "并排打开 too");
   await anyRow.click();
-  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   assert.ok(await paneOpen.isDisabled(), "打开 waits for the job");
   state.status = { ...state.status, job: { id: "project-1", kind: "project", running: false, message: "已完成" } };
   await page.waitForFunction((id) => document.querySelector(`#desktop-pane-${id} .desktop-not-started button.primary`)?.disabled === false, instance);
@@ -200,7 +200,7 @@ try {
   await anyRow.click();
   await pane.waitFor();
   await environmentVeil.getByRole("button", { name: "启动环境", exact: true }).waitFor();
-  await paneVeil.getByRole("heading", { name: "未启动", exact: true }).waitFor({ state: "attached" });
+  await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor({ state: "attached" });
   assert.ok(await paneOpen.isDisabled(), "打开 waits for the environment");
   const covered = await page.evaluate((id) => {
     const box = document.querySelector(`#desktop-pane-${id}`).getBoundingClientRect();

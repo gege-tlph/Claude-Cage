@@ -65,6 +65,8 @@ try {
 
   // 恢复 opens the closed page again.
   await notice.getByText("已关闭 1 个标签").waitFor();
+  await page.waitForTimeout(250);
+  await notice.screenshot({ path: `${output}/notice.png` });
   await notice.getByRole("button", { name: "恢复", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll(".browser-tab-bar [role=tab]").length === 3);
   assert.ok(state.tabs.some(item => item.url === "https://example.test/2"), "恢复 reopened the page's address");

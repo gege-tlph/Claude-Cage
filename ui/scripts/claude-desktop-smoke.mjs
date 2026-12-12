@@ -132,7 +132,7 @@ try {
     .click();
   // A closed app: 未启动 and 打开 over the page (user 12-12).
   const notStarted = desktopView.locator(".desktop-not-started");
-  await notStarted.getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await notStarted.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await notStarted.getByRole("button", { name: "打开", exact: true }).waitFor();
   assert.equal(desktop.running, false);
   const stoppedActions = actions.length;
