@@ -1105,6 +1105,10 @@ function App() {
       submit: async () => {
         await api("/cli/sessions/" + session.id + "/archive", {});
         terminalListRevision.current++;
+        // Its terminal leaves like a closed one (closeTab): a shown one gives
+        // way to its neighbour, or to the home page.
+        const shown = tabs.find(tab => tab.cli_session_id === session.id && (tab.id === active || split && tab.id === other?.id));
+        if (shown) await leaveClosedTab(shown);
         setTabs(list => list.filter(tab => tab.cli_session_id !== session.id));
         sessionsChanged();
         refreshStatus.current?.();
@@ -1285,6 +1289,14 @@ function App() {
     if (tab.kind !== "terminal" && !tabs.some(item => item.id !== tab.id && item.kind !== "terminal")) return;
     // A batch chose the page to stay on before closing (closeTabs).
     if (batch) return;
+    await leaveClosedTab(tab);
+  };
+  // The page after the shown tab closed: the other half of a split, else the
+  // next tab of its group (the project's terminals, or the browser's pages).
+  // With none left the home page, set as such: an empty selection was filled
+  // by the next browser state with the browser's own page, which then came
+  // up over the home page a moment later (user 12-13).
+  const leaveClosedTab = async (tab) => {
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
@@ -1298,7 +1310,10 @@ function App() {
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
       if (next) await select(next.id);
-      else setActive("");
+      else {
+        if (tab.kind === "terminal") setHome(true);
+        setActive("");
+      }
     }
   };
   const navigate = async (id, address) => {
