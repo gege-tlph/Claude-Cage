@@ -485,6 +485,14 @@ export async function chooseInline(picker, value) {
 // Brings a Desktop pane's unpinned title bar down (desktop-title-bar.jsx) as
 // a user does: the pointer rests at the pane's top edge, off its tab. Its
 // buttons can be clicked then. A pinned bar is a row already there.
+// 向右拆分 on a Desktop's title bar, then the Desktop to open on the right
+// (user 12-13). name: the menu item's name, a string or a RegExp.
+export async function splitDesktopRight(page, pane, name, label = "向右拆分") {
+  await revealDesktopTitleBar(page, pane);
+  await pane.getByRole("button", { name: label, exact: true }).click();
+  await page.getByRole("menu", { name: label, exact: true }).getByRole("menuitem", { name, exact: typeof name === "string" }).click();
+}
+
 export async function revealDesktopTitleBar(page, pane) {
   if (await pane.locator(":scope > header.desktop-title-bar").count()) return;
   const box = await pane.boundingBox();

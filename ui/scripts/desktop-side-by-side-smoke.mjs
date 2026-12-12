@@ -1,16 +1,18 @@
 // #883: the default Desktop and an independent instance side by side in one
-// workbench, from either entry: the instance row's split icon while the
-// default Desktop is shown, and the default row's split icon while an
-// instance is shown. A running Desktop is only connected, never restarted.
+// workbench, from either side: 向右拆分 on the default Desktop's title bar to
+// the instance, and on the instance's to the default Desktop, which still
+// goes left (user 12-13: as a terminal split, nothing on the sidebar rows).
+// 退出分屏 keeps this half alone, 移出分屏 takes only this half out. A running
+// Desktop is only connected, never restarted.
 // SMOKE_LANG=en runs the same checks in English.
 import assert from "node:assert/strict";
-import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./workbench-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { beside: "Open side by side", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", pin: "Pin toolbar", unpin: "Unpin", defaultName: "Default Desktop" }
-  : { beside: "并排打开", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", pin: "钉住工具栏", unpin: "取消钉住", defaultName: "默认 Desktop" };
+  ? { split: "Split right", leave: "Remove from split view", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", pin: "Pin toolbar", unpin: "Unpin", defaultName: "Default Desktop" }
+  : { split: "向右拆分", leave: "移出分屏", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", pin: "钉住工具栏", unpin: "取消钉住", defaultName: "默认 Desktop" };
 const instanceA = "b".repeat(24);
 const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: true, dedicated: false }];
 // The backend names an unrenamed default Desktop this way in every language.
@@ -73,17 +75,24 @@ try {
   await defaultPane.waitFor();
   assert.equal(await instancePane.count(), 0);
 
-  // Entry 1: the instance row's split icon while the default Desktop is shown.
-  await instanceRow.getByRole("button", { name: t.beside, exact: true }).click();
+  // No split button on the sidebar rows (user 12-13).
+  assert.equal(await page.locator(".account-desktop-list").getByRole("button", { name: t.split, exact: true }).count(), 0);
+
+  // Entry 1: 向右拆分 on the default Desktop shown alone, to the instance.
+  await splitDesktopRight(page, defaultPane, `#01 工作账号 ${t.running}`, t.split);
   await assertSideBySide("instance entry");
   // Each pane opens its own screen connection.
   for (const path of ["/api/claude-desktop/vnc", `/api/desktop-instances/${instanceA}/vnc`]) {
     for (let tries = 0; !sockets.includes(path) && tries < 50; tries++) await page.waitForTimeout(100);
     assert.ok(sockets.includes(path), `no screen connection to ${path}: ${sockets}`);
   }
-  // The split icon is gone from a row whose Desktop is already shown.
-  assert.equal(await instanceRow.getByRole("button", { name: t.beside, exact: true }).count(), 0);
-  assert.equal(await defaultRow.getByRole("button", { name: t.beside, exact: true }).count(), 0);
+  // Two halves at most: no 向右拆分 in a split; each half has 移出分屏 and
+  // 退出分屏, in that order, as a terminal's header.
+  for (const pane of [defaultPane, instancePane]) {
+    assert.equal(await pane.getByRole("button", { name: t.split, exact: true }).count(), 0);
+    const names = await pane.locator(":is(.leave-pane, .expand-pane)").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+    assert.deepEqual(names, [t.leave, t.exit]);
+  }
 
   // A collapsed sidebar leaves one reveal button, not one per pane: in the
   // status bar, off the pictures (upstream 8bf7dae9).
@@ -92,17 +101,19 @@ try {
   assert.equal(await page.locator(".status-bar").getByRole("button", { name: t.expand, exact: true }).count(), 1);
   await page.getByRole("button", { name: t.expand, exact: true }).click();
 
-  // Exit split view folds the default pane only; the instance keeps running.
-  // It is on the default pane's title bar, down while the pointer rests at
-  // the pane's top edge.
-  await revealDesktopTitleBar(page, defaultPane);
-  await defaultPane.getByRole("button", { name: t.exit, exact: true }).click();
+  // 退出分屏 on the instance's title bar (down while the pointer rests at the
+  // half's top edge) keeps the instance alone; the default Desktop folds.
+  await revealDesktopTitleBar(page, instancePane);
+  await instancePane.getByRole("button", { name: t.exit, exact: true }).click();
   await defaultPane.waitFor({ state: "detached" });
   await instancePane.waitFor();
 
-  // Entry 2: the default row's split icon while an instance is shown.
-  await defaultRow.getByRole("button", { name: t.beside, exact: true }).click();
+  // Entry 2: 向右拆分 on the instance shown alone, to the default Desktop,
+  // which goes left.
+  await splitDesktopRight(page, instancePane, new RegExp(`^${t.defaultName}`), t.split);
   await assertSideBySide("default entry");
+  // The bar the choice was made from goes up by itself once the menu closed.
+  await page.waitForFunction(() => !document.querySelector(".desktop-title-float[data-shown]"));
   // The controller's Chinese name for the default instance follows the interface language.
   const defaultName = defaultRow.locator(".account-desktop-label");
   assert.equal((await defaultName.textContent()).trim(), en ? "Default Desktop" : "默认 Desktop");
@@ -158,18 +169,21 @@ try {
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split.png` });
   for (const screen of screens) assert.ok(await screen.evaluate(node => node.isConnected), "pinning a title bar remounted a screen");
 
-  // The instance pane has its own 退出分屏: the default Desktop is then shown
-  // alone, its bar hidden behind a handle instead of a name, and no 退出分屏.
-  await revealDesktopTitleBar(page, instancePane);
-  await instancePane.getByRole("button", { name: t.exit, exact: true }).click();
+  // 退出分屏 on the default Desktop's half: it is shown alone, its bar hidden
+  // behind a handle instead of a name, with 向右拆分 and no split exits.
+  await revealDesktopTitleBar(page, defaultPane);
+  await defaultPane.getByRole("button", { name: t.exit, exact: true }).click();
   await instancePane.waitFor({ state: "detached" });
   await defaultPane.waitFor();
+  await page.mouse.move(10, 300);
+  await page.waitForFunction(() => !document.querySelector(".desktop-title-float[data-shown]"));
   assert.equal(await defaultPane.locator(":scope > header").count(), 0);
   assert.equal(await defaultPane.locator(".desktop-title-handle").count(), 1);
-  assert.equal(await defaultPane.getByRole("button", { name: t.exit, exact: true }).count(), 0);
+  assert.equal(await defaultPane.locator(":is(.leave-pane, .expand-pane)").count(), 0);
+  assert.equal(await defaultPane.getByRole("button", { name: t.split, exact: true }).count(), 1);
 
   assert.deepEqual(errors, []);
-  console.log(`desktop side by side (${lang}): both entries open default left and instance right, exit folds one pane from either side, title bars come down at the top edge and pin per half, no restart`);
+  console.log(`desktop side by side (${lang}): 向右拆分 from either half opens default left and instance right, 退出分屏 keeps its own half, title bars come down at the top edge and pin per half, no restart`);
 } finally {
   await browser.close();
 }

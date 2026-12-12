@@ -106,7 +106,6 @@
 .account-desktop-pane + .account-desktop-pane {border-inline-start:1px solid var(--line);}
 .account-desktop-pane > header {align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);}
 .split-default-pane > .claude-desktop-view {flex:1;min-height:0;height:auto;}
-.account-desktop-row > .desktop-split-action {flex:none;margin-inline-end:3px;}
 .account-desktop-title {display:flex;align-items:center;gap:10px;min-width:0;}
 /* The panel's screen holds noVNC's (.remote-canvas, as on the Desktop page)
    and its cover: the frozen frame and the veils (remote-screen.jsx). */
@@ -119,9 +118,13 @@
 .account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;margin-inline-start:-4px;color:var(--muted);}
 .desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
-.account-desktop-pane header > .desktop-exit-split {width:28px;height:28px;min-height:28px;color:var(--muted);}
-.desktop-exit-split:hover,.desktop-exit-split:focus-visible {color:var(--strong);}
-/* With 退出分屏 an icon, a half with no text button (the default Desktop, a
+/* 向右拆分, 移出分屏 and 退出分屏 (user 12-13) as the pin; 退出分屏 does not
+   take the free space here as on a terminal's header (style.css). */
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane):is(:hover, :focus-visible) {color:var(--strong);}
+.account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
+.desktop-split-menu .popup-menu-item > .account-desktop-status {flex:none;}
+/* With the split buttons icons, a half with no text button (the default Desktop, a
    stopped instance) is as tall as one with 关闭: a text button's line, its
    padding and border, then the header's padding and rule. 48px where lh is
    not known. */

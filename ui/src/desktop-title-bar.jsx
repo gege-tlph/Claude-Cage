@@ -41,7 +41,7 @@ export function useDesktopToolbar(storageKey) {
   return { pinned, setPinned, pinButton, justUnpinned };
 }
 
-// children: the bar's content before the pin (title, actions, 关闭, 退出分屏).
+// children: the bar's content before the pin (title, actions, 关闭, the split buttons).
 export function DesktopTitleBar({ toolbar, name, split = false, className, children }) {
   const tr = useTranslation();
   const pin = <button type="button" ref={toolbar.pinButton}
@@ -80,8 +80,13 @@ function FloatingTitleBar({ name, split, className, shownFirst, children }) {
     // menu it opened is open. Focus a click left on a button does not hold it.
     const held = () => over || Boolean(own.querySelector(":focus-visible")) || Boolean(bar.current?.querySelector('[aria-expanded="true"]'));
     const show = () => { clear(); showing = true; setShown(true); };
+    // Held by the keyboard or a menu, it looks again later: a menu chosen
+    // from takes the bar up without the pointer moving.
     const hide = () => {
-      if (held()) return;
+      if (held()) {
+        if (!over) later(hide, HIDE_DELAY);
+        return;
+      }
       showing = false;
       setShown(false);
     };
