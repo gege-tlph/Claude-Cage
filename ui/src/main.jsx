@@ -302,6 +302,14 @@ function App() {
 
   const workspaceBox = useRef(null);
   const [dropTarget, setDropTarget] = useState(null);
+  const [dropZone, setDropZone] = useState(false);
+  // The hint stays mounted: it fades in where it first shows, glides from
+  // one place to the next, and fades out where it was.
+  const lastDrop = useRef(null);
+  const dropWasShown = useRef(false);
+  const dropGlides = Boolean(dropTarget) && dropWasShown.current;
+  if (dropTarget) lastDrop.current = dropTarget;
+  useEffect(() => { dropWasShown.current = Boolean(dropTarget); });
   const terminalControls = useRef(new Map());
   const remote = useRef(),
     lastBrowserTab = useRef(""),
@@ -786,11 +794,19 @@ function App() {
   };
   // shown: the hint on screen now, so the middle and the meeting of two
   // edges keep it instead of flickering (user 12-11).
+  // Whether the dragged tab can go anywhere on the workbench now; while it
+  // can, the workbench shows where (the zone), before any hint.
+  const dropPossible = id => {
+    const dragged = tabs.find(tab => tab.id === id);
+    if (!workspaceBox.current || !dragged || busy || !running || desktopOpen || tabs.length < 2 ||
+        dragged.kind === "browser-settings" || current?.kind === "browser-settings") return false;
+    return panes.some(tab => tab.id !== id) ||
+      dragged.kind === "terminal" && screenTerminals.some(pane => pane !== id);
+  };
   const destination = (id, x, y, shown = null) => {
     const box = workspaceBox.current?.getBoundingClientRect();
     const dragged = tabs.find(tab => tab.id === id);
-    if (!box || !dragged || busy || !running || desktopOpen || tabs.length < 2 ||
-        dragged.kind === "browser-settings" || current?.kind === "browser-settings" ||
+    if (!box || !dropPossible(id) ||
         x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
 
     const underPointer = document.elementFromPoint(x, y);
@@ -814,9 +830,14 @@ function App() {
     // Beside what the screen shows: with only the dragged tab on screen there
     // is nothing to put it beside, so no drop and no hint (12-11).
     if (!panes.some(tab => tab.id !== id)) return null;
-    const side = halfDropSide((x - box.left) / box.width, dualBrowser && nativeSplit?.fraction || 0.5,
-      shown && !shown.pane ? shown.side : null);
-    return side ? { side } : null;
+    const line = dualBrowser && nativeSplit?.fraction || 0.5;
+    const side = halfDropSide((x - box.left) / box.width, line, shown && !shown.pane ? shown.side : null);
+    // Measured like a pane's, so a move from one place to another can glide.
+    return side ? { side, style: {
+      inset: "auto", top: 0, height: box.height,
+      left: side === "left" ? 0 : box.width * line,
+      width: box.width * (side === "left" ? line : 1 - line),
+    }} : null;
   };
   // The drop does what the last hint showed; no hint, no drop. It used to
   // measure again on release and could split where no hint had been.
@@ -831,11 +852,12 @@ function App() {
     return true;
   };
   const splitDrag = {
-    clear: () => setDropTarget(null),
+    clear: () => { setDropTarget(null); setDropZone(false); },
     hover(id, x, y) {
       const target = destination(id, x, y, shownDrop.current?.id === id ? shownDrop.current.target : null);
       shownDrop.current = target && { id, target };
       setDropTarget(target);
+      setDropZone(dropPossible(id));
       return target?.side;
     },
     drop(id) {
@@ -2716,10 +2738,12 @@ function App() {
           )}
           <main className={`workspace ${split || visibleTerminalTree ? "workspace-split" : ""}`} ref={workspaceBox} hidden={Boolean(managementPage)}
             style={{ "--split-left": `${100 * (dualBrowser && nativeSplit?.fraction || 0.5)}%` }}>
-            {dropTarget && <div aria-hidden="true" className={`split-drop split-${dropTarget.side}`} style={dropTarget.style}>
-              {dropTarget.pane
-                ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[dropTarget.side]
-                : dropTarget.side === "left" ? tr("放到左侧") : tr("放到右侧")}
+            <div aria-hidden="true" className={`split-drop-zone ${dropZone ? "shown" : ""}`} />
+            {lastDrop.current && <div aria-hidden="true" style={lastDrop.current.style}
+              className={`split-drop split-${lastDrop.current.side} ${dropTarget ? "shown" : ""} ${dropGlides ? "glides" : ""}`}>
+              {lastDrop.current.pane
+                ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[lastDrop.current.side]
+                : lastDrop.current.side === "left" ? tr("放到左侧") : tr("放到右侧")}
             </div>}
             {!storageRecovery && desktopOpen && <DesktopPanes
               ref={accountDesktopControl}

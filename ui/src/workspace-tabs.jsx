@@ -198,9 +198,11 @@ export function WorkspaceTabs({
     if (!current.moved && Math.hypot(dx, event.clientY - current.startY) < 5) return;
     current.moved = true;
     const dropSide = tabs.find(tab => tab.id === current.id)?.historySession ? null : splitDrag.hover(current.id, event.clientX, event.clientY);
+    // Off the strip the tab itself stays put; a copy of it follows the pointer.
+    const ghost = { x: event.clientX, y: event.clientY };
     if (!horizontal || dropSide) {
       const drop = onSidebarReorder && !dropSide ? sidebarDrop(event.clientX, event.clientY, current.id) : null;
-      setDrag({ id: current.id, drop, offsets: {}, widths: {} });
+      setDrag({ id: current.id, drop, offsets: {}, widths: {}, ghost });
       return;
     }
     const item = current.items.find(item => item.id === current.id);
@@ -329,6 +331,18 @@ export function WorkspaceTabs({
                 })}
               </>}
     </div>
+  );
+  const ghostTab = drag?.ghost && tabs.find(tab => tab.id === drag.id);
+  const ghost = ghostTab && createPortal(
+    <div className="split-ghost" aria-hidden="true" style={{
+      transform: `translate(${Math.min(drag.ghost.x + 14, window.innerWidth - 236)}px, ${Math.min(drag.ghost.y + 12, window.innerHeight - 36)}px)`,
+    }}>
+      <TabIcon kind={ghostTab.kind} favicon={ghostTab.favicon} size={15}
+        agent={ghostTab.terminalKind === "claude" || ghostTab.terminalKind === "claude-login" || Boolean(ghostTab.cli_session_id) || Boolean(ghostTab.claude_account_id)}
+        accountNumber={ghostTab.claudeAccountNumber} />
+      <span>{tabName(ghostTab, saved, undefined, tr)}</span>
+    </div>,
+    document.body,
   );
   const tabList = (
     <div
@@ -508,6 +522,7 @@ export function WorkspaceTabs({
   return (
     <>
       {horizontal ? <div className="browser-tab-strip" ref={strip}>{tabList}{afterTabs}</div> : tabList}
+      {ghost}
       {horizontal && (
         <div className="browser-all-tabs">
           <button
