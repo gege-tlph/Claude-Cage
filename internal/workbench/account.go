@@ -17,7 +17,7 @@ func (s *Server) accountView(r *http.Request) accountView {
 
 // accountActions are the routes under /api/account/. There is no sign-out:
 // one account per computer, and 锁定 keeps it (user 12-11).
-var accountActions = []string{"create", "unlock", "profile", "password", "lock", "suspend", "device-enroll", "device-revoke", "device-unlock",
+var accountActions = []string{"create", "unlock", "profile", "password", "verify-password", "lock", "suspend", "device-enroll", "device-revoke", "device-unlock",
 	"recovery-generate", "recovery-check", "recovery-reset", "forgot-reset", "delete"}
 
 // accountLockedActions are answered while the workspace is locked: they
@@ -167,6 +167,14 @@ func (s *Server) accountAction(w http.ResponseWriter, r *http.Request) {
 			if err = s.checkProofWithoutPassword(r, accountProof{SystemProof: input.SystemProof, Username: input.Username}, false); err == nil {
 				err = s.account.rewrapPassword(input.Password)
 			}
+		}
+	case "verify-password":
+		// 修改密码's first step (user 12-13): the current password, checked
+		// and throttled as 解锁 checks it; nothing changes. The system's
+		// sign-in is checked at the save, which consumes it.
+		if err = s.account.checkPassword(input.Password); err == nil {
+			jsonReply(w, map[string]bool{"ok": true})
+			return
 		}
 	case "lock":
 		err = s.account.lockAccess(false)

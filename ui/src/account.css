@@ -740,6 +740,33 @@
 .account-proof { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .account-proof-switch { align-self: flex-start; font-size: 12px; }
 .account-proof .verify-button { width: 100%; min-height: 40px; }
+/* 修改密码 (user 12-13): the current password passed shows as one line, as a
+   verified VerifyButton; the new password slides out under it. */
+.account-proof-passed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--success) 9%, var(--paper));
+  color: var(--success);
+  font-size: 0.8571rem;
+}
+.account-proof-passed > svg { flex: none; }
+.account-password-new { display: grid; grid-template-rows: 1fr; }
+.account-password-new > div { min-height: 0; display: flex; flex-direction: column; gap: 18px; }
+.account-password-new.slide { animation: account-password-slide 200ms var(--ease-out) both; }
+/* Room for the focus ring while the block is clipped. */
+.account-password-new.slide > div { overflow: hidden; padding: 4px; margin: -4px; }
+@keyframes account-password-slide {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .account-password-new.slide { animation: none; } }
 /* The system verification button (VerifyButton, user 12-13): verifying
    keeps its colour; verified is green; a failure or a cancel is red, with
    its reason in the button, and stays clickable (重新验证). */

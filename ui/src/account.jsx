@@ -29,6 +29,7 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   SquareTerminal,
   UserRound,
@@ -1226,12 +1227,28 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
     [message, setMessage] = useState("");
   const [feedbackTarget, setFeedbackTarget] = useState("profile");
   const [passwordOpen, setPasswordOpen] = useState(false);
+  // 修改密码 asks for the current password first; the new one slides out
+  // once that passed (user 12-13). 设置账户密码 has nothing to pass.
+  const [passed, setPassed] = useState(false);
+  const newStage = account.trusted_local || passed;
   const closePassword = async () => {
     if (busy) return;
     if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
-    setPasswordOpen(false);
+    setPasswordOpen(false); setPassed(false);
     resetProof(); setPassword(""); setConfirmation(""); setMiss({ count: 0, field: "", text: "" });
     if (feedbackTarget === "password") { setError(""); setMessage(""); }
+  };
+  // 下一步: a password is checked here (throttled as 解锁); the system's
+  // sign-in or the account name passes at once and is checked at the save,
+  // which consumes the proof.
+  const passCurrent = async () => {
+    if (busy || !proofReady(proof, account)) return;
+    setFeedbackTarget("password"); setError(""); setMessage("");
+    if (!proof.password) { setPassed(true); return; }
+    setBusy(true);
+    try { await api("/account/verify-password", { password: proof.password }); setPassed(true); }
+    catch (e) { if (!refuse(e)) setError(e.message); }
+    finally { setBusy(false); }
   };
   const file = useRef();
   const changed =
@@ -1296,6 +1313,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
       );
       if (changingPassword) {
         setPasswordOpen(false);
+        setPassed(false);
         resetProof();
         setMiss({ count: 0, field: "", text: "" });
         setPassword("");
@@ -1307,7 +1325,10 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
         setMessage("账户资料已保存");
       }
     } catch (e) {
-      if (!(changingPassword && refuse(e))) setError(e.message);
+      // A proof refused at the save (the password changed meanwhile, the
+      // system's sign-in too old): back to the first step, which says it.
+      if (changingPassword && refuse(e)) setPassed(false);
+      else setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -1356,20 +1377,33 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
       {(feedbackTarget === "profile" || !passwordOpen) && feedback}
       <TokenUsagePanel onConfirm={onConfirm} held={usageHeld} />
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
-        <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
+        <form className="account-password-dialog" noValidate
+          onSubmit={(event) => { if (newStage) return save(event, true); event.preventDefault(); void passCurrent(); }}>
           <fieldset disabled={busy || environmentBusy}>
-            {!account.trusted_local && <AccountProof label={tr("当前密码")} value={proof} onChange={setProof} {...refusals} />}
-            <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password"
-              wrong={miss.field === "password" ? miss.count : 0} wrongText="至少 8 个字符" />
-            <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password"
-              wrong={miss.field === "confirm" ? miss.count : 0} wrongText="两次密码不一致" />
+            {/* Kept while hidden: a refusal at the save shows in it again. */}
+            {!account.trusted_local && <div className="account-current-proof" hidden={passed}>
+              <AccountProof label={tr("当前密码")} value={proof} {...refusals}
+                onChange={(value) => { setProof(value); if (value.system_proof) setPassed(true); }} />
+            </div>}
+            {!account.trusted_local && passed && <p className="account-proof-passed" role="status">
+              <ShieldCheck size={16} aria-hidden="true" />{tr("已验证")}</p>}
+            {newStage && <div className={`account-password-new${account.trusted_local ? "" : " slide"}`}><div>
+              <PasswordField label={tr("新密码")} value={password} onChange={setPassword} autoComplete="new-password" focus={passed}
+                wrong={miss.field === "password" ? miss.count : 0} wrongText="至少 8 个字符" />
+              <PasswordField label={tr("确认新密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password"
+                wrong={miss.field === "confirm" ? miss.count : 0} wrongText="两次密码不一致" />
+            </div></div>}
             {miss.count > 0 && <p key={miss.count} className="sr-only" role="alert">{tr(miss.text)}</p>}
             {feedbackTarget === "password" && feedback}
             <div className="account-password-actions">
               <button type="button" className="quiet-button" onClick={closePassword}>{tr("取消")}</button>
-              <button className="primary" disabled={busy || (!account.trusted_local && !proofReady(proof, account)) || !password || !confirmation}>
-                {busy ? tr("正在保存…") : account.trusted_local ? tr("设置密码并关闭免账号登录") : tr("保存密码")}
-              </button>
+              {newStage
+                ? <button className="primary" disabled={busy || (!account.trusted_local && !proofReady(proof, account)) || !password || !confirmation}>
+                  {busy ? tr("正在保存…") : account.trusted_local ? tr("设置密码并关闭免账号登录") : tr("保存密码")}
+                </button>
+                : <button className="primary" disabled={busy || !proofReady(proof, account)}>
+                  {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}{tr("下一步")}
+                </button>}
             </div>
           </fieldset>
         </form>
@@ -1379,6 +1413,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
           setFeedbackTarget("password");
           setError("");
           setMessage("");
+          setPassed(false);
           setPasswordOpen(true);
         }}
         passwordDisabled={busy || environmentBusy}

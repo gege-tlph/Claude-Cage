@@ -182,6 +182,10 @@ export async function createWorkbench({
       } else if (action === "profile") {
         if (state.failAccountSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资料未能保存，请重试" });
         Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
+      } else if (action === "verify-password") {
+        // 修改密码's first step: the current password only; nothing changes.
+        if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        return route.fulfill({ json: { ok: true } });
       } else if (action === "password") {
         if (!proven({ ...body, password: body.old_password })) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "新密码无效" });
