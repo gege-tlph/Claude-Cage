@@ -371,7 +371,12 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
   const [draft, setDraft] = useState({ id: entry.id, origin: entry.origin || "", username: entry.username || "", password: "" });
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState("");
-  const { phase, run } = useAction(() => api("/vault", { action: "save", entry: draft }));
+  // A bare host is taken as an HTTPS site: the vault keeps HTTPS sites only
+  // (vault_store.go vaultOrigin), and the browser's own check of a URL field
+  // would refuse "mail.example.com" in a bubble of its own (UI scan 12-14).
+  const withScheme = (origin) => { const value = origin.trim(); return !value || value.includes("://") ? value : `https://${value}`; };
+  const { phase, run } = useAction(() => api("/vault", { action: "save", entry: { ...draft, origin: withScheme(draft.origin) } }));
+  const ready = Boolean(draft.origin.trim()) && (editing || Boolean(draft.password));
   const ids = { origin: useId(), username: useId(), password: useId() };
   const dirty = editing
     ? draft.origin !== entry.origin || draft.username !== (entry.username || "") || Boolean(draft.password)
@@ -383,7 +388,7 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
   };
   const submit = async event => {
     event.preventDefault();
-    if (phase === "busy") return;
+    if (phase === "busy" || !ready) return;
     setError("");
     try { await run(); }
     catch (failure) { setError(failedBecause(tr, "保存密码记录失败，原因是{0}", failure)); return; }
@@ -391,10 +396,10 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
   };
   const set = (field) => event => setDraft({ ...draft, [field]: event.target.value });
   return <Modal title={editing ? tr("编辑密码") : tr("添加密码")} onClose={close} scrimCloses={!dirty}>
-    <form className="account-password-dialog vault-dialog" onSubmit={submit}>
+    <form className="account-password-dialog vault-dialog" noValidate onSubmit={submit}>
       <div className="account-field">
         <label htmlFor={ids.origin}>{tr("网站地址")}</label>
-        <input id={ids.origin} type="url" required autoFocus placeholder="https://mail.example.com" value={draft.origin} onChange={set("origin")} />
+        <input id={ids.origin} type="text" inputMode="url" spellCheck={false} autoCapitalize="off" autoFocus placeholder="https://mail.example.com" value={draft.origin} onChange={set("origin")} />
       </div>
       <div className="account-field">
         <label htmlFor={ids.username}>{tr("账号或邮箱")}</label>
@@ -403,7 +408,7 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
       <div className="account-field">
         <label htmlFor={ids.password}>{tr("网站密码")}</label>
         <span className="password-input">
-          <input id={ids.password} type={visible ? "text" : "password"} autoComplete="new-password" required={!editing} maxLength={8192}
+          <input id={ids.password} type={visible ? "text" : "password"} autoComplete="new-password" maxLength={8192}
             placeholder={editing ? tr("不修改") : undefined} value={draft.password} onChange={set("password")} />
           <button type="button" className="icon-button" aria-label={tr(visible ? "隐藏{0}" : "显示{0}", tr("网站密码"))} onClick={() => setVisible(!visible)}>
             {visible ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -413,7 +418,7 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-password-actions">
         <button type="button" className="quiet-button" onClick={close}>{tr("取消")}</button>
-        <ActionButton type="submit" className="primary" phase={phase} busyLabel={tr("保存")}>{tr("保存")}</ActionButton>
+        <ActionButton type="submit" className="primary" phase={phase} busyLabel={tr("保存")} disabled={phase === "idle" && !ready}>{tr("保存")}</ActionButton>
       </div>
     </form>
   </Modal>;

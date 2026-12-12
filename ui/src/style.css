@@ -350,6 +350,11 @@ input::-ms-reveal,
 input::-ms-clear {
   display: none;
 }
+/* The same on the Mac (WKWebView): Safari's AutoFill key and contact card
+   inside a field, next to our eye (UI scan 12-14; Mac not built). One rule
+   each: a selector the engine does not know drops its whole rule. */
+input::-webkit-credentials-auto-fill-button { display: none !important; visibility: hidden; pointer-events: none; }
+input::-webkit-contacts-auto-fill-button { display: none !important; visibility: hidden; pointer-events: none; }
 button {
   display: inline-flex;
   align-items: center;

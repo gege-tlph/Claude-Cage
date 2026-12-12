@@ -104,9 +104,14 @@ try {
   assert.equal(await page.getByRole("status").filter({ hasText: /密码记录已保存/ }).count(), 0);
   assert.equal(await page.getByText("fixture-mail-secret", { exact: true }).count(), 0);
   // The same site and account again: the dialog says why, its button 失败 (V13).
+  // A bare host goes as an HTTPS site; 保存 waits for the site and a password,
+  // with no bubble of the browser's own (UI scan 12-14).
   await page.getByRole("button", { name: "添加密码", exact: true }).click();
-  await add.getByLabel("网站地址", { exact: true }).fill("https://mail.example.test");
+  const saveAdd = add.getByRole("button", { name: "保存", exact: true });
+  assert.ok(await saveAdd.isDisabled(), "保存 with nothing typed");
+  await add.getByLabel("网站地址", { exact: true }).fill("mail.example.test");
   await add.getByLabel("账号或邮箱").fill("alice@example.test");
+  assert.ok(await saveAdd.isDisabled(), "保存 without a password");
   await add.getByLabel("网站密码", { exact: true }).fill("other-secret");
   await add.getByRole("button", { name: "保存", exact: true }).click();
   await add.getByRole("alert").filter({ hasText: "保存密码记录失败，原因是此网站已有同名账号" }).waitFor();
