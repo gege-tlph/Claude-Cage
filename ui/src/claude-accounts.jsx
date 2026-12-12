@@ -9,7 +9,7 @@ import { waitForJob } from "./failure-flows.mjs";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { accountName, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { accountName, accountNameOrNumber, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 // Ordinary reads never start an upstream usage query.
@@ -357,7 +357,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const [label, setLabel] = useState("");
   const [group, setGroup] = useState(profile.handoff_group || "");
   useEffect(() => { setGroup(profile.handoff_group || ""); }, [profile.handoff_group]);
-  const displayName = accountName(profile, masked);
+  const displayName = accountNameOrNumber(profile, masked);
   const caption = accountCaption(profile, masked);
   const fromTerminal = profile.source === "default";
   const isDraft = !fromTerminal && !profile.email && ["pending", "signed_out", "duplicate"].includes(profile.status);
@@ -702,7 +702,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   };
   const cancelDraft = async (profile) => {
     const last = accounts.length === 1;
-    if (await onConfirm({ title: translate("撤销添加「{0}」？", accountName(profile, privacyMasked())),
+    if (await onConfirm({ title: translate("撤销添加「{0}」？", accountNameOrNumber(profile, privacyMasked())),
       body: last
         ? "这是列表中的最后一个账号。撤销后，新建 Claude 终端会沿用环境原有的登录。虚拟机中的资料会保留。"
         : "此账号会从列表中移除，虚拟机中的资料会保留。",
@@ -712,7 +712,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   };
   const removeAccount = async (profile, anchor) => {
     const last = accounts.length === 1;
-    const displayName = accountName(profile, privacyMasked());
+    const displayName = accountNameOrNumber(profile, privacyMasked());
     const hasIsolatedDesktop = Boolean(profile.desktop_instance_id && profile.desktop_instance_id !== "default");
     await onConfirm({
       title: translate("删除账号「{0}」？", displayName),

@@ -7,7 +7,8 @@ import { chooseInline, createWorkbench, revealDesktopTitleBar } from "./workbenc
 // closing windows (version B; user, 2026-12-03). Also (cage-7d, 2026-12-03):
 // an ordinary account whose Desktop runs is asked the same way; 浏览器运行中
 // only while a window of the browser is open; an account in the list asks
-// before it becomes a browser account, a draft does not. A stand-in for the backend;
+// before it becomes a browser account, a draft does not. 撤销添加 names the
+// draft by its number (live test 12-13). A stand-in for the backend;
 // nothing here reaches a running Cage. With CAGE_SHOTS set to a folder, each
 // state is saved there as an image.
 const shots = process.env.CAGE_SHOTS || "";
@@ -330,6 +331,18 @@ try {
   await page.locator("#desktop-pane-" + workID).waitFor();
   await until(() => actions.at(-1) === "work:browser");
   assert.deepEqual(created_with.slice(asked), [{ account_id: workID }]);
+
+  // 撤销添加 names the draft by its number, as its card does (live test
+  // 12-13: 「撤销添加「」？」); so do the labels of its card.
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
+  await card.getByRole("button", { name: "修改 #02 的备注", exact: true }).waitFor();
+  const undoTitle = "撤销添加「#02」？";
+  const undo = page.getByRole("dialog").filter({ hasText: undoTitle });
+  await card.getByRole("button", { name: "撤销添加", exact: true }).click();
+  await undo.waitFor();
+  await shot("undo-add");
+  await undo.getByRole("button", { name: "取消", exact: true }).click();
+  await undo.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log("account browser smoke passed");
 } finally {
