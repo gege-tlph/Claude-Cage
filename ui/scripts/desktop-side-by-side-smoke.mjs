@@ -4,13 +4,13 @@
 // instance is shown. A running Desktop is only connected, never restarted.
 // SMOKE_LANG=en runs the same checks in English.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { beside: "Open side by side", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", fold: "Collapse toolbar", unfold: "Expand toolbar" }
-  : { beside: "并排打开", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", fold: "收起工具栏", unfold: "展开工具栏" };
+  ? { beside: "Open side by side", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", pin: "Pin toolbar", unpin: "Unpin", defaultName: "Default Desktop" }
+  : { beside: "并排打开", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", pin: "钉住工具栏", unpin: "取消钉住", defaultName: "默认 Desktop" };
 const instanceA = "b".repeat(24);
 const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: true, dedicated: false }];
 // The backend names an unrenamed default Desktop this way in every language.
@@ -56,11 +56,15 @@ try {
     const [left, right] = [await defaultPane.boundingBox(), await instancePane.boundingBox()];
     assert.ok(left.x + left.width <= right.x + 1, `${entry}: the default Desktop is not on the left`);
     assert.ok(Math.abs(left.width - right.width) <= 2, `${entry}: the two panes differ in width (${left.width} / ${right.width})`);
-    // Both title bars are one height, so the two screens start on one line.
-    const [leftHeader, rightHeader] = [await defaultPane.locator(":scope > header").boundingBox(), await instancePane.locator(":scope > header").boundingBox()];
-    assert.equal(leftHeader.height, rightHeader.height, `${entry}: title bars differ in height (${leftHeader.height} / ${rightHeader.height})`);
+    // Unpinned title bars (user 12-13): no row; both screens start at the
+    // panes' top, and each half shows its name on a tab.
+    assert.equal(await defaultPane.locator(":scope > header").count(), 0, `${entry}: an unpinned bar is no row`);
+    assert.equal(await instancePane.locator(":scope > header").count(), 0, `${entry}: an unpinned bar is no row`);
     const [leftScreen, rightScreen] = [await defaultPane.locator(".remote-canvas").boundingBox(), await instancePane.locator(".account-desktop-screen").boundingBox()];
     assert.equal(leftScreen.y, rightScreen.y, `${entry}: the screens start at different heights (${leftScreen.y} / ${rightScreen.y})`);
+    assert.equal(leftScreen.y, left.y, `${entry}: the default screen does not start at the pane's top`);
+    assert.equal((await defaultPane.locator(".desktop-title-tag").textContent()).trim(), t.defaultName);
+    assert.equal((await instancePane.locator(".desktop-title-tag").textContent()).trim(), "#01 工作账号");
     assert.deepEqual(starts, [], `${entry}: a running Desktop was started again`);
   };
 
@@ -89,6 +93,9 @@ try {
   await page.getByRole("button", { name: t.expand, exact: true }).click();
 
   // Exit split view folds the default pane only; the instance keeps running.
+  // It is on the default pane's title bar, down while the pointer rests at
+  // the pane's top edge.
+  await revealDesktopTitleBar(page, defaultPane);
   await defaultPane.getByRole("button", { name: t.exit, exact: true }).click();
   await defaultPane.waitFor({ state: "detached" });
   await instancePane.waitFor();
@@ -100,37 +107,69 @@ try {
   const defaultName = defaultRow.locator(".account-desktop-label");
   assert.equal((await defaultName.textContent()).trim(), en ? "Default Desktop" : "默认 Desktop");
 
-  // Upstream #1682: both halves fold their title bars, and both screens then
-  // start at the top on one line; nothing reconnects. A remount would put
-  // new screen containers in place (and connect them anew); the sockets are
-  // not counted here, as these never-answering screens retry on a timer
-  // (screen-connection.mjs's attempt timeout).
+  // The title bars (user 12-13, 方案 1). Unpinned, a bar comes down over the
+  // top of its own half when the pointer rests at that half's top edge, and
+  // goes back up after the pointer leaves; the screens keep their size.
   const screens = [
     await defaultPane.locator(".remote-canvas").elementHandle(),
     await instancePane.locator(".account-desktop-screen > .remote-canvas").elementHandle(),
   ];
-  await defaultPane.getByTitle(t.fold, { exact: true }).click();
-  await instancePane.getByTitle(t.fold, { exact: true }).click();
-  assert.equal(await defaultPane.locator(":scope > header").count(), 0);
-  assert.equal(await instancePane.locator(":scope > header").count(), 0);
-  const [foldedLeft, foldedRight] = [await defaultPane.locator(".remote-canvas").boundingBox(), await instancePane.locator(".account-desktop-screen").boundingBox()];
-  assert.equal(foldedLeft.y, foldedRight.y, `folded: the screens start at different heights (${foldedLeft.y} / ${foldedRight.y})`);
-  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-folded.png` });
-  await defaultPane.getByTitle(t.unfold, { exact: true }).click();
-  await instancePane.getByTitle(t.unfold, { exact: true }).click();
-  await assertSideBySide("unfolded");
+  const shownBar = (pane) => pane.locator(":scope > .desktop-title-float[data-shown] > header");
+  const before = await instancePane.locator(".account-desktop-screen").boundingBox();
+  const right = await instancePane.boundingBox();
+  await page.mouse.move(right.x + 20, right.y + 2);
+  await page.waitForTimeout(100);
+  assert.equal(await shownBar(instancePane).count(), 0, "the bar waits before coming down");
+  await shownBar(instancePane).waitFor();
+  assert.equal(await shownBar(defaultPane).count(), 0, "only the half under the pointer shows its bar");
+  const bar = await shownBar(instancePane).boundingBox();
+  assert.ok(bar.x >= right.x && bar.x + bar.width <= right.x + right.width, "the bar stays over its own half");
+  assert.deepEqual(await instancePane.locator(".account-desktop-screen").boundingBox(), before, "the bar does not resize the screen");
+  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-bar.png` });
+  // A pass along the top that does not rest there brings nothing down.
+  await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
+  await instancePane.locator(":scope > .desktop-title-float:not([data-shown])").waitFor({ state: "attached" });
+  const leftBox = await defaultPane.boundingBox();
+  await page.mouse.move(leftBox.x + 20, leftBox.y + 2);
+  await page.mouse.move(leftBox.x + 20, leftBox.y + 200);
+  await page.waitForTimeout(500);
+  assert.equal(await shownBar(defaultPane).count(), 0, "a pointer passing the top edge brings no bar down");
+
+  // Pinned, a bar is a row above its screen, per half; both pinned, the two
+  // screens start on one line again. Nothing reconnects (a remount would put
+  // new screen containers in place).
+  for (const pane of [defaultPane, instancePane]) {
+    await revealDesktopTitleBar(page, pane);
+    await pane.getByTitle(t.pin, { exact: true }).click();
+    await pane.locator(":scope > header").waitFor();
+    assert.equal(await pane.getByTitle(t.unpin, { exact: true }).getAttribute("aria-pressed"), "true");
+  }
+  const [leftHeader, rightHeader] = [await defaultPane.locator(":scope > header").boundingBox(), await instancePane.locator(":scope > header").boundingBox()];
+  assert.equal(leftHeader.height, rightHeader.height, `pinned: title bars differ in height (${leftHeader.height} / ${rightHeader.height})`);
+  const [pinnedLeft, pinnedRight] = [await defaultPane.locator(".remote-canvas").boundingBox(), await instancePane.locator(".account-desktop-screen").boundingBox()];
+  assert.equal(pinnedLeft.y, pinnedRight.y, `pinned: the screens start at different heights (${pinnedLeft.y} / ${pinnedRight.y})`);
+  assert.ok(pinnedLeft.y >= leftHeader.y + leftHeader.height - 1, "pinned: the screen is under its bar");
+  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-pinned.png` });
+  for (const pane of [defaultPane, instancePane]) await pane.getByTitle(t.unpin, { exact: true }).click();
+  // Unpinned, the bar first stays where the row was, then goes up.
+  await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
+  await page.waitForFunction(() => !document.querySelector(".desktop-title-float[data-shown]"));
+  await assertSideBySide("unpinned");
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split.png` });
-  for (const screen of screens) assert.ok(await screen.evaluate(node => node.isConnected), "folding a title bar remounted a screen");
+  for (const screen of screens) assert.ok(await screen.evaluate(node => node.isConnected), "pinning a title bar remounted a screen");
 
   // The instance pane has its own 退出分屏: the default Desktop is then shown
-  // the usual way, without the split's title bar.
+  // alone, its bar hidden behind a handle instead of a name, and no 退出分屏.
+  await revealDesktopTitleBar(page, instancePane);
   await instancePane.getByRole("button", { name: t.exit, exact: true }).click();
   await instancePane.waitFor({ state: "detached" });
   await defaultPane.waitFor();
   assert.equal(await defaultPane.locator(":scope > header").count(), 0);
+  assert.equal(await defaultPane.locator(".desktop-title-handle").count(), 1);
+  assert.equal(await defaultPane.getByRole("button", { name: t.exit, exact: true }).count(), 0);
 
   assert.deepEqual(errors, []);
-  console.log(`desktop side by side (${lang}): both entries open default left and instance right, exit folds one pane from either side, title bars fold, no restart`);
+  console.log(`desktop side by side (${lang}): both entries open default left and instance right, exit folds one pane from either side, title bars come down at the top edge and pin per half, no restart`);
 } finally {
   await browser.close();
 }

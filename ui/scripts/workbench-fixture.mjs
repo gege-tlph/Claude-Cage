@@ -481,3 +481,13 @@ export async function chooseInline(picker, value) {
   await picker.click();
   await picker.page().getByRole("option").and(picker.page().locator(`[data-value=${JSON.stringify(String(value))}]`)).click();
 }
+
+// Brings a Desktop pane's unpinned title bar down (desktop-title-bar.jsx) as
+// a user does: the pointer rests at the pane's top edge, off its tab. Its
+// buttons can be clicked then. A pinned bar is a row already there.
+export async function revealDesktopTitleBar(page, pane) {
+  if (await pane.locator(":scope > header.desktop-title-bar").count()) return;
+  const box = await pane.boundingBox();
+  await page.mouse.move(box.x + 16, box.y + 2);
+  await pane.locator(":scope > .desktop-title-float[data-shown] > header").waitFor();
+}

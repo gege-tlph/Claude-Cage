@@ -106,19 +106,19 @@
 .account-desktop-pane + .account-desktop-pane {border-inline-start:1px solid var(--line);}
 .account-desktop-pane > header {align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);}
 .split-default-pane > .claude-desktop-view {flex:1;min-height:0;height:auto;}
-.split-default-pane.desktop-toolbar-collapsed > .claude-desktop-view {min-width:0;width:auto;height:100%;}
 .account-desktop-row > .desktop-split-action {flex:none;margin-inline-end:3px;}
 .account-desktop-title {display:flex;align-items:center;gap:10px;min-width:0;}
 /* The panel's screen holds noVNC's (.remote-canvas, as on the Desktop page)
    and its cover: the frozen frame and the veils (remote-screen.jsx). */
 .account-desktop-screen {position:relative;min-height:0;flex:1;overflow:hidden;}
 .account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
-/* #1529: a numbered Desktop's account toolbar collapses into a narrow rail at
-   the pane's inline end. The rail sits beside the display, never over it, so
-   the remote app's menus stay clear while the display gets the full height. */
-.account-desktop-pane header.desktop-toolbar-collapsible {justify-content:flex-start;}
-.desktop-toolbar-collapsible > .account-desktop-title {margin-inline-end:auto;}
-.account-desktop-pane header > .desktop-toolbar-toggle {width:28px;height:28px;min-height:28px;margin-inline-start:-4px;color:var(--muted);}
+/* Each pane's title bar (desktop-title-bar.jsx, user 12-13, 方案 1): the
+   title first, the buttons after it, the pin last. */
+.account-desktop-pane header.desktop-title-bar {justify-content:flex-start;}
+.desktop-title-bar > .account-desktop-title {margin-inline-end:auto;}
+.account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;margin-inline-start:-4px;color:var(--muted);}
+.desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
+.desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
 .account-desktop-pane header > .desktop-exit-split {width:28px;height:28px;min-height:28px;color:var(--muted);}
 .desktop-exit-split:hover,.desktop-exit-split:focus-visible {color:var(--strong);}
 /* With 退出分屏 an icon, a half with no text button (the default Desktop, a
@@ -126,11 +126,21 @@
    padding and border, then the header's padding and rule. 48px where lh is
    not known. */
 .account-desktop-panes > .account-desktop-pane > header {min-height:48px;min-height:calc(1lh + 29px);}
-.account-desktop-pane.desktop-toolbar-collapsed {flex-direction:row;}
-.desktop-toolbar-collapsed > .account-desktop-screen {min-width:0;}
-.desktop-toolbar-rail {flex:none;display:flex;flex-direction:column;align-items:center;padding:4px 2px;border-inline-start:1px solid var(--line);background:var(--paper);}
-.desktop-toolbar-rail > .desktop-toolbar-toggle {width:24px;height:28px;min-height:28px;color:var(--muted);}
-.desktop-toolbar-toggle:focus-visible {color:var(--strong);}
+/* Unpinned, the bar waits above the pane's top edge and slides down over the
+   screen, centred and as wide as its content, without resizing the screen;
+   it goes back up more slowly. The screens are isolated (screen-connection.css),
+   so the bar is over their veils too. The tab under it: the Desktop's name in
+   a split, a short handle alone. */
+.desktop-title-float {position:absolute;inset:0 0 auto;z-index:7;height:0;pointer-events:none;}
+.desktop-title-float > header {position:absolute;top:0;align-items:center;gap:10px;left:12px;right:12px;width:fit-content;max-width:calc(100% - 24px);margin-inline:auto;min-height:44px;padding:5px 10px 5px 14px;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:var(--paper);box-shadow:0 8px 24px rgb(0 0 0 / .18);opacity:0;transform:translateY(calc(-100% - 12px));pointer-events:none;transition:transform 280ms var(--ease-out), opacity 280ms var(--ease-out);}
+.desktop-title-float[data-shown] > header {opacity:1;transform:none;pointer-events:auto;transition-duration:180ms;}
+.desktop-title-tag {position:absolute;top:0;left:24px;right:24px;width:fit-content;max-width:calc(100% - 48px);margin-inline:auto;padding:1px 12px 3px;border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;background:color-mix(in srgb, var(--paper) 90%, transparent);color:var(--muted);font-size:.75rem;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;transition:opacity 180ms var(--ease-out);}
+.desktop-title-tag.desktop-title-handle {width:44px;height:9px;padding:0;}
+.desktop-title-handle::after {content:"";position:absolute;left:12px;right:12px;top:3px;height:2px;border-radius:999px;background:var(--muted);opacity:.6;}
+.desktop-title-float[data-shown] > .desktop-title-tag {opacity:0;pointer-events:none;}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-title-float > header, .desktop-title-tag {transition:none;}
+}
 
 .desktop-create-fields {display:grid;gap:8px;padding:6px 8px 10px;}
 .desktop-create-fields.desktop-create-flat {margin:4px 0 6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface, var(--paper));}
@@ -157,3 +167,5 @@
 .account-browser-actions {display:flex;align-items:center;gap:6px;margin-inline-start:auto;}
 .account-browser-actions > button {display:inline-flex;align-items:center;gap:4px;flex:none;}
 .account-desktop-pane > .account-browser-header > .account-desktop-title {flex:0 1 auto;}
+.desktop-title-float > .account-browser-header {gap:8px 10px;}
+.desktop-title-float > .account-browser-header > .account-desktop-title {flex:0 1 auto;}

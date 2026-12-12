@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const shots = process.env.CAGE_SHOTS || "";
@@ -140,7 +140,9 @@ try {
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1);
 
   // 关闭实例: it asks and stops the instance; the panel stays, under 未启动
-  // and 打开, as the default Desktop's page does (user 12-13).
+  // and 打开, as the default Desktop's page does (user 12-13). 关闭实例 is on
+  // the pane's title bar, which comes down at the top edge (unpinned).
+  await revealDesktopTitleBar(page, pane);
   await pane.getByRole("button", { name: "关闭实例", exact: true }).click();
   await page.getByRole("dialog", { name: "关闭 #01 工作账号？" }).getByRole("button", { name: "关闭实例", exact: true }).click();
   await sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).waitFor();
@@ -160,6 +162,7 @@ try {
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1, "并排打开 sends no start");
   assert.equal(starts("/claude-desktop/start"), 1, "nor does it start the default Desktop again");
   await shot("side-by-side-not-started");
+  await revealDesktopTitleBar(page, pane);
   await pane.getByRole("button", { name: "退出分屏", exact: true }).click();
   await pane.waitFor({ state: "detached" });
 

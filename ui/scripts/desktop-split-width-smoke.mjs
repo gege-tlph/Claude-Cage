@@ -3,7 +3,7 @@
 // the half-width pane; shown alone, the guest follows the pane as before.
 // SMOKE_LANG=en runs the same checks in English.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
@@ -80,6 +80,8 @@ try {
   const shown = await page.locator("#desktop-pane-default .remote-canvas canvas").boundingBox();
   assert.ok(Math.abs(shown.width - half.box.width) < 2, `the frame is ${shown.width} wide in a ${half.box.width} pane`);
 
+  // 退出分屏 is on the default pane's title bar, down at its top edge (user 12-13).
+  await revealDesktopTitleBar(page, page.locator("#desktop-pane-default"));
   await page.locator("#desktop-pane-default").getByRole("button", { name: t.exit, exact: true }).click();
   await page.locator("#desktop-pane-default").waitFor({ state: "detached" });
   await page.locator(".account-desktop-row").first().getByRole("button").first().click();

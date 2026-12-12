@@ -157,13 +157,14 @@ export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
   return "prompt";
 }
 
-// #1529: a numbered Desktop pane's account toolbar can be collapsed to give
-// the remote display its height. The choice is a per-instance viewer
-// preference: expanded unless this client stored "collapsed" for the id.
-const desktopToolbarPrefix = "cage.desktop-toolbar-collapsed:";
+// Each Desktop pane's title bar hides until the pointer rests at the pane's
+// top, unless it is pinned (user 12-13, 方案 1; it replaced #1529's collapse,
+// whose stored choice is not carried over). Pinning is a per-instance viewer
+// preference: unpinned unless this client stored "pinned" for the id.
+const desktopToolbarPrefix = "cage.desktop-toolbar-pinned:";
 export const desktopToolbarStorageKey = (id, scope = (key) => key) => scope(desktopToolbarPrefix + id);
 
-export function readDesktopToolbarCollapsed(key, storage) {
+export function readDesktopToolbarPinned(key, storage) {
   try {
     return (storage ?? globalThis.localStorage)?.getItem(key) === "1";
   } catch {
@@ -171,12 +172,12 @@ export function readDesktopToolbarCollapsed(key, storage) {
   }
 }
 
-export function saveDesktopToolbarCollapsed(key, collapsed, storage) {
+export function saveDesktopToolbarPinned(key, pinned, storage) {
   try {
     const target = storage ?? globalThis.localStorage;
-    if (collapsed) target?.setItem(key, "1");
+    if (pinned) target?.setItem(key, "1");
     else target?.removeItem(key);
-  } catch { /* The toolbar stays usable without storage; it just is not remembered. */ }
+  } catch { /* The title bar stays usable without storage; it just is not remembered. */ }
 }
 
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {

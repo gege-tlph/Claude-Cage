@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
+import { chooseInline, createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs";
 
 // The account browser (upstream 3fef1ebc, 67548fdf) in our UI: 添加账号 →
 // 账号浏览器 (version A), its pane with 打开 ▾ floating under its button
@@ -166,7 +166,9 @@ try {
   assert.deepEqual(actions, ["browser"]);
 
   // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code, 关闭, and
-  // the icon that folds the toolbar (#1533), read by its accessible name.
+  // the pin of its title bar (user 12-13), read by its accessible name. The
+  // bar is unpinned: it comes down when the pointer rests at the pane's top.
+  await revealDesktopTitleBar(page, pane);
   const header = pane.locator("header");
   assert.equal(await header.locator(".account-desktop-label").textContent(), "#02");
   assert.equal(await header.locator(".account-browser-route").textContent(), "香港 01 → VPS 日本");
@@ -174,7 +176,7 @@ try {
     .map((b) => b.getAttribute("aria-label") || b.textContent.trim()));
   assert.deepEqual(buttons.slice(0, 3), ["打开", "授权 Code", "关闭"]);
   assert.equal(buttons.length, 4, `unexpected header buttons: ${buttons}`);
-  assert.match(buttons[3], /^收起 .+ 的工具栏$/);
+  assert.match(buttons[3], /^钉住 .+ 的工具栏$/);
   await shot("pane");
 
   // 打开 ▾ floats under its button and does not make the page longer.
