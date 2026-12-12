@@ -1777,6 +1777,7 @@
   "连接项目目录": "Connect project folder",
   "退出 Cage lite": "Quit Cage lite",
   "退出分屏": "Exit split view",
+  "移出分屏": "Remove from split view",
   "退出前请保存文件和设置。可以保留环境，让后台任务继续运行；下次打开会重新连接。": "Save files and settings before quitting. You can keep the environment so background tasks keep running; it reconnects next time you open Cage lite.",
   "退出应用，后台继续运行": "Quit app, keep running in background",
   "选为最终出口，点击应用代理后生效": "Set as exit; takes effect after Apply proxy",

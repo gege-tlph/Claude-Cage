@@ -19,7 +19,8 @@ export function usePasswordVault(ready, tab) {
       clearTimeout(timer);
       try {
         const value = await api("/vault/browser", { action: "status", tab });
-        if (!cancelled && revision === mutation.current) setState({ ...emptyBrowser, ...value, tab });
+        if (!cancelled && revision === mutation.current) setState({ ...emptyBrowser, ...value,
+          entries: value?.entries || [], candidates: value?.candidates || [], tab });
       } catch (error) {
         if (!cancelled) setState({ ...emptyBrowser, message: error.message });
       } finally {
@@ -100,7 +101,8 @@ export function PasswordVaultSettings({ onConfirm, onDirty }) {
   const alive = useRef(true);
   const refresh = async () => {
     const data = await api("/vault");
-    if (alive.current) setStore(data);
+    // A missing or null list reads as empty instead of failing the page (12-13).
+    if (alive.current) setStore({ ...data, entries: data?.entries || [], blocked: data?.blocked || [] });
   };
   useEffect(() => {
     alive.current = true;

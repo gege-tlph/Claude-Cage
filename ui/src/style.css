@@ -3711,8 +3711,8 @@ svg {
 .pane-lane { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
 .pane-lane[hidden] { display: none; }
 .pane-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.workspace-split > .split-left, .split-drop.split-left { right: calc(100% - var(--split-left)); }
-.workspace-split > .split-right, .split-drop.split-right { left: var(--split-left); }
+.workspace-split > .split-left { right: calc(100% - var(--split-left)); }
+.workspace-split > .split-right { left: var(--split-left); }
 .workspace-split > .pane-lane.split-right, .browser-header-cell + .browser-header-cell { border-left: 1px solid var(--line); }
 .browser-headers { display: flex; min-width: 0; background: var(--chrome); }
 .browser-header-cell { flex: 1; min-width: 0; }
@@ -3859,10 +3859,36 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .split-chrome .browser-tab-bar, .workspace-split .content-heading { padding-inline: 6px; gap: 2px; }
 .workspace-split .content-breadcrumb > button { max-width: 45%; }
 .expand-pane { margin-left: auto; }
+/* Dragging a tab: the zone marks the workbench it can go to, the hint where
+   it goes. The hint fades in and out in place and glides between places. */
+.split-drop-zone {
+  position: absolute; inset: 0; z-index: 10; pointer-events: none;
+  border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+}
+.split-drop-zone.shown { opacity: 1; visibility: visible; transition: opacity .12s ease; }
 .split-drop {
-  position: absolute; inset: 0; z-index: 10; display: grid; place-items: center;
+  position: absolute; inset: 0; z-index: 11; display: grid; place-items: center;
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   border: 2px solid var(--accent); color: var(--accent); pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+}
+.split-drop.shown { opacity: 1; visibility: visible; transition: opacity .12s ease; }
+.split-drop.shown.glides {
+  transition: opacity .12s ease, left .12s ease, top .12s ease, width .12s ease, height .12s ease;
+}
+.split-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none;
+  display: flex; align-items: center; gap: 6px; max-width: 220px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--strong);
+  font-size: 13px; box-shadow: 0 4px 14px #00000033; opacity: .92;
+}
+.split-ghost > svg, .split-ghost > img { flex: none; }
+.split-ghost > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .split-drop, .split-drop.shown, .split-drop.shown.glides, .split-drop-zone, .split-drop-zone.shown { transition: none; }
 }
 
 .environment-storage .setting-summary-row strong,
