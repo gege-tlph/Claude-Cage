@@ -15,15 +15,6 @@ concurrency:
   group: cage-lite-macos-test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Temporary: the first run's checks never got a runner. This job asks for the
-  # same runner directly, to tell a runner shortage from a problem with calling
-  # macos-build.yml. Remove it once that is known.
-  runner-probe:
-    if: github.repository == 'gege-tlph/Claude-Cage'
-    runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - run: uname -sm && sw_vers
   checks:
     if: github.repository == 'gege-tlph/Claude-Cage'
     uses: ./.github/workflows/macos-build.yml
