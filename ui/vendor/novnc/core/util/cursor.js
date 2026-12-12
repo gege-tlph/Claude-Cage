@@ -137,8 +137,13 @@ export default class Cursor {
         } else if (ratio > 1) {
             // Cage: the image at its density: the browser shows it at
             // w / ratio CSS pixels; the hotspot is in CSS pixels.
+            // -webkit-image-set: an older WebKitGTK (Linux) knows only that
+            // name. A browser that refuses both keeps the image at its size.
             let url = this._canvas.toDataURL();
-            this._target.style.cursor = 'image-set(url(' + url + ') ' + ratio + 'x) ' + hotx + ' ' + hoty + ', default';
+            this._target.style.cursor = '-webkit-image-set(url(' + url + ') ' + ratio + 'x) ' + hotx + ' ' + hoty + ', default';
+            if (!this._target.style.cursor.includes('image-set')) {
+                this._target.style.cursor = 'url(' + url + ')' + rawHotx + ' ' + rawHoty + ', default';
+            }
         } else {
             let url = this._canvas.toDataURL();
             this._target.style.cursor = 'url(' + url + ')' + rawHotx + ' ' + rawHoty + ', default';
@@ -146,6 +151,7 @@ export default class Cursor {
     }
 
     clear() {
+        this._last = null;
         this._target.style.cursor = this._fallback;
         this._canvas.width = 0;
         this._canvas.height = 0;
