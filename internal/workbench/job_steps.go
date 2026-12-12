@@ -1,0 +1,166 @@
+package workbench
+
+import (
+	"strings"
+	"time"
+)
+
+// Long jobs name their steps (user 12-13: with one fixed sentence for many
+// minutes, people cannot tell an update that works from one that hangs, and
+// may quit in the middle). The job plans the list; the guest script
+// (CAGE_STEP lines, guest.go) or the job itself begins each step. Status
+// carries the list with each step's time, the job's elapsed time and how
+// long no output has come, so the window can show 2/8 · 3:12 and, honestly,
+// 已 2 分钟没有新进展.
+
+// JobStep is one planned step of a job.
+type JobStep struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// State is "" (not begun), running, done or failed.
+	State string `json:"state,omitempty"`
+	// Ms is how long a done or failed step took, or a running step so far.
+	Ms      int64 `json:"ms,omitempty"`
+	started time.Time
+	ended   time.Time
+}
+
+// jobStepLabels: only these fixed names are shown; a step key from guest
+// output that is not planned is ignored.
+var jobStepLabels = map[string]string{
+	"sources":  "软件源",
+	"chromium": "Chromium",
+	"display":  "显示组件",
+	"devtools": "开发工具",
+	"editor":   "编辑器",
+	"claude":   "Claude Code",
+	"restart":  "重启浏览器与编辑器",
+	"network":  "联网检查",
+}
+
+// jobStepMessages: the job's message while the step runs, when the step's
+// own code sets none.
+var jobStepMessages = map[string]string{
+	"sources":  "正在更新软件源",
+	"chromium": "正在更新 Chromium",
+	"display":  "正在更新显示组件",
+	"devtools": "正在更新开发工具",
+	"editor":   "正在更新编辑器",
+	"claude":   "正在更新 Claude Code",
+}
+
+const jobStepMarker = "CAGE_STEP "
+
+func (e *jobExecution) planSteps(keys ...string) {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	if e.id == "" || e.owner.state.ID != e.id || !e.owner.state.Running {
+		return
+	}
+	steps := make([]JobStep, 0, len(keys))
+	for _, key := range keys {
+		steps = append(steps, JobStep{Key: key, Label: jobStepLabels[key]})
+	}
+	e.owner.state.Steps = steps
+}
+
+// beginStep ends the running step as done and begins key. A key the job did
+// not plan changes nothing, so shared code (synchronizeEnvironment) can name
+// its steps whichever job runs it.
+func (e *jobExecution) beginStep(key string) {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	if e.id != "" && e.owner.state.ID == e.id {
+		e.owner.beginStepLocked(key)
+	}
+}
+
+func (m *jobManager) beginStepLocked(key string) {
+	if !m.state.Running {
+		return
+	}
+	at := -1
+	for i, step := range m.state.Steps {
+		if step.Key == key {
+			at = i
+		}
+	}
+	if at < 0 || m.state.Steps[at].State != "" {
+		return
+	}
+	now := time.Now()
+	// Copy on write: a snapshot handed out earlier keeps its own list.
+	steps := append([]JobStep(nil), m.state.Steps...)
+	for i := range steps {
+		if steps[i].State == "running" {
+			steps[i].State, steps[i].ended = "done", now
+		}
+	}
+	steps[at].State, steps[at].started = "running", now
+	m.state.Steps = steps
+	m.state.outputAt = now
+	if message := jobStepMessages[key]; message != "" {
+		m.state.Message = message
+		m.state.Stage = jobStage(m.state.Kind, message)
+		m.log.progress(m.state)
+	}
+}
+
+// stepLine reads a CAGE_STEP line from the job's output. Called with m.mu
+// held, from the output consumer.
+func (m *jobManager) stepLine(line string) bool {
+	key, ok := strings.CutPrefix(strings.TrimSpace(line), jobStepMarker)
+	if !ok {
+		return false
+	}
+	m.beginStepLocked(strings.TrimSpace(key))
+	return true
+}
+
+// finishStepsLocked closes the running step as the job ends.
+func (m *jobManager) finishStepsLocked(succeeded bool) {
+	now := time.Now()
+	m.state.ended = now
+	if len(m.state.Steps) == 0 {
+		return
+	}
+	steps := append([]JobStep(nil), m.state.Steps...)
+	for i := range steps {
+		if steps[i].State == "running" {
+			steps[i].State, steps[i].ended = "failed", now
+			if succeeded {
+				steps[i].State = "done"
+			}
+		}
+	}
+	m.state.Steps = steps
+}
+
+// withTimes fills the durations of a job copy as of now.
+func (job Job) withTimes(now time.Time) Job {
+	if job.started.IsZero() {
+		return job
+	}
+	end := now
+	if !job.Running && !job.ended.IsZero() {
+		end = job.ended
+	}
+	job.ElapsedMs = end.Sub(job.started).Milliseconds()
+	if job.Running && !job.outputAt.IsZero() {
+		job.QuietMs = now.Sub(job.outputAt).Milliseconds()
+	}
+	if len(job.Steps) > 0 {
+		steps := append([]JobStep(nil), job.Steps...)
+		for i := range steps {
+			switch {
+			case steps[i].started.IsZero():
+			case steps[i].ended.IsZero():
+				steps[i].Ms = now.Sub(steps[i].started).Milliseconds()
+			default:
+				steps[i].Ms = steps[i].ended.Sub(steps[i].started).Milliseconds()
+			}
+		}
+		job.Steps = steps
+	}
+	return job
+}

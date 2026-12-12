@@ -2,20 +2,26 @@
 // Pure so it can be tested without React; status-activity.jsx and
 // operation-log.jsx use it.
 
-import { desktopPageJob } from "./desktop-install-job.mjs";
+import { desktopInstallJob, desktopPageJob } from "./desktop-install-job.mjs";
+import { desktopPercent, stepCount } from "./job-steps.mjs";
 
 // statusMessage picks the status bar's message: the running job's short
 // stage, then a failed job's short result, then the resting text. Notices
 // have a block of their own (notice.jsx). tone is "busy" (the light sweep), "fail" (red), "warn"
 // (orange, a failure whose level is 警告) or "". A failure's sentence goes to
 // the log, not here. raw is the backend text the
-// message stands for, for the safety checklist link. A Claude Desktop install,
-// update or opening says its step on the Desktop page only
-// (desktop-install-job.mjs): here the resting text stays.
+// message stands for, for the safety checklist link. Opening the default
+// Claude Desktop says its step on the Desktop page only (desktop-install-job.mjs):
+// here the resting text stays. Its install and update say theirs here too,
+// with the percent (user 12-13: 更新 started on 设置 › 关于).
 export function statusMessage({ job, running = false, ready = false, remote = false } = {}) {
-  if (job?.running && !desktopPageJob(job)) {
+  if (job?.running && (!desktopPageJob(job) || desktopInstallJob(job))) {
     const text = job.stage || job.message || "";
-    return { text, tone: text ? "busy" : "", raw: "" };
+    // How far it is: 更新环境工具 2/8, 更新 Claude Desktop 45% (job-steps.mjs).
+    const count = stepCount(job);
+    const percent = desktopPercent(job);
+    const tail = count ? `${count.at}/${count.total}` : percent != null ? `${percent}%` : "";
+    return { text, tone: text ? "busy" : "", raw: "", ...(tail ? { count: tail } : {}) };
   }
   if (job?.error && !job.canceled) {
     const level = job.failure?.level;

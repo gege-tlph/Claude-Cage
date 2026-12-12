@@ -64,7 +64,9 @@ var jobStages = []struct{ prefix, stage string }{
 	// Environment components and apps.
 	{messagePrefix("正在重启浏览器与编辑器组件"), "重启组件"},
 	{messagePrefix("正在恢复环境组件"), "恢复组件"},
-	{messagePrefix("正在更新 Chromium、编辑器和开发工具"), "更新组件"},
+	// Its steps then name themselves (job_steps.go); the status bar says the
+	// job with n/m.
+	{messagePrefix("正在更新环境工具"), "更新环境工具"},
 	{messagePrefix("正在下载并安装 Claude Desktop"), "安装 Claude Desktop"},
 	{messagePrefix("正在下载并更新 Claude Desktop"), "更新 Claude Desktop"},
 	{messagePrefix("正在关闭 Claude Desktop"), "关闭 Claude Desktop"},

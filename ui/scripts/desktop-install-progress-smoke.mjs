@@ -1,7 +1,7 @@
 // A Claude Desktop install (and its opening) shows its progress on the Claude Desktop page alone
 // (user 12-12): the page's veil with the bar. The home page shows no install
-// card and no progress line, the browser no progress line, the status bar no
-// step; claude.ai, the browser, the Desktop entry and the project menu stay
+// card and no progress line, the browser no progress line; the status bar
+// says the install with its percent (user 12-13), its opening not; claude.ai, the browser, the Desktop entry and the project menu stay
 // usable. The install holds the backend's lock shared (方案 2, cage-6d
 // 12-12): 新建终端 and closing a terminal, 添加项目, 打开文件, 恢复编辑器,
 // 重命名, 编辑项目 and 移除项目 run during it, and their requests go out;
@@ -126,11 +126,14 @@ const confirmInstall = async (button, { title, confirm, cancel = false, shotName
   await page.waitForTimeout(300);
   assert.deepEqual(posts.slice(before), ["/claude-desktop/install"], `${confirm}: one install goes out`);
 };
-const assertQuietElsewhere = async (where) => {
+const assertQuietElsewhere = async (where, { install = true } = {}) => {
   assert.equal(await page.locator(".progress-line").count(), 0, `${where}: no progress line`);
   assert.equal(await page.locator(".setup-progress").count(), 0, `${where}: no install card`);
   assert.equal(await page.getByText("正在安装环境").count(), 0, `${where}: no 正在安装环境`);
-  assert.equal(await statusText.filter({ hasText: "Claude Desktop" }).count(), 0, `${where}: the status bar says nothing of the install`);
+  // The install says itself in the status bar with its percent (user 12-13);
+  // the opening does not.
+  if (install) assert.match(await statusText.innerText(), /^安装 Claude Desktop \d+%$/, `${where}: the status bar says the install`);
+  else assert.equal(await statusText.filter({ hasText: "Claude Desktop" }).count(), 0, `${where}: the status bar says nothing of the opening`);
 };
 const environmentMore = sidebar.getByRole("button", { name: ".claude-cage-workspace 的操作", exact: true });
 const projectMenu = page.locator("#project-action-menu");
@@ -200,10 +203,10 @@ try {
   // wait there, nothing elsewhere.
   state.status.job = { id: "open-1", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" };
   await installVeil.getByRole("heading", { name: "正在打开 Claude Desktop", exact: true }).waitFor();
-  await assertQuietElsewhere("Desktop page while it opens");
+  await assertQuietElsewhere("Desktop page while it opens", { install: false });
   await sidebar.getByRole("button", { name: "首页", exact: true }).click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
-  await assertQuietElsewhere("home while the Desktop opens");
+  await assertQuietElsewhere("home while the Desktop opens", { install: false });
   assert.ok(await claudeWeb.isEnabled(), "claude.ai stays usable while the Desktop opens");
   await assertLockWaits("the Desktop's opening");
 

@@ -48,6 +48,14 @@ type Job struct {
 	// Failure is the failure in three lines (level, reason, next step,
 	// tools) when the error carries one; Error stays its joined text.
 	Failure *usererror.Failure `json:"failure,omitempty"`
+	// Steps, ElapsedMs and QuietMs: job_steps.go. QuietMs is how long no
+	// output came, while the job runs.
+	Steps     []JobStep `json:"steps,omitempty"`
+	ElapsedMs int64     `json:"elapsed_ms,omitempty"`
+	QuietMs   int64     `json:"quiet_ms,omitempty"`
+	started   time.Time
+	ended     time.Time
+	outputAt  time.Time
 }
 
 var (
@@ -118,7 +126,8 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 		previous.CanceledBy = m.cancelBy
 	}
 	m.cancelBy = ""
-	m.state = Job{ID: randomToken()[:12], Kind: kind, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind)}
+	started := time.Now()
+	m.state = Job{ID: randomToken()[:12], Kind: kind, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started}
 	m.previous = supersededJob(previous, m.state)
 	m.log.begin(m.previous, m.state)
 	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion, shared: sharedJobKind(kind)}
@@ -131,10 +140,18 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 		}
 	}, func(line string) bool {
 		if m.state.ID == execution.id {
+			m.state.outputAt = time.Now()
+			if m.stepLine(line) {
+				return true
+			}
 			if previous := m.state.SetupProgress; previous != nil && previous.Phase == desktopInstallPhase {
 				if p := parseDesktopInstallProgress(line, previous); p != nil {
 					m.state.SetupProgress = p
 					execution.progressUpdated = time.Now()
+					// Each step once in the operation log (user 12-13).
+					if p.Label != previous.Label {
+						m.log.add(m.state, p.Label, "")
+					}
 				}
 				return desktopInstallStatusLine(line)
 			}
@@ -227,6 +244,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 	cancelBy := m.cancelBy
 	m.cancelBy = ""
 	m.state.Running = false
+	m.finishStepsLocked(err == nil)
 	switch {
 	case errors.Is(err, context.Canceled):
 		m.state.Canceled = true
@@ -366,7 +384,7 @@ func (m *jobManager) find(id string) (Job, bool) {
 func (m *jobManager) snapshot() Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state
+	return m.state.withTimes(time.Now())
 }
 
 // execution returns the operation that is actually running, including an old

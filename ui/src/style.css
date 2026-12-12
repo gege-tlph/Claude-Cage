@@ -2832,7 +2832,7 @@ svg {
   gap: 16px;
   padding: 16px 18px;
 }
-.start-project-row .primary {
+.start-project-row .primary, .start-project-row .home-job-details {
   flex: none;
   border-radius: 9px;
   padding: 8px 16px;

@@ -224,7 +224,10 @@ func (s *Server) noteGuestUpdateRequired(generation uint64) {
 }
 
 func (s *Server) updateEnvironment(w http.ResponseWriter, r *http.Request) {
-	s.launchRequest(w, r, "environment-update", s.synchronizeEnvironment)
+	s.launchRequest(w, r, "environment-update", func() error {
+		s.jobs.execution().planSteps("restart", "network")
+		return s.synchronizeEnvironment()
+	})
 }
 func (s *Server) updateEnvironmentTools(w http.ResponseWriter, r *http.Request) {
 	s.launchRequest(w, r, "environment-tools", s.upgradeEnvironmentTools)
@@ -253,6 +256,7 @@ func (s *Server) synchronizeEnvironment() error {
 	s.ready = false
 	s.setGuestUpdateLocked(true, message+"；失败时可以重试。")
 	s.mu.Unlock()
+	s.jobs.execution().beginStep("restart")
 	s.setMessage("正在重启浏览器与编辑器组件，工作台终端保持运行…")
 	if recovering {
 		s.setMessage("正在恢复环境组件并重建清单，工作台终端保持运行…")
@@ -269,6 +273,7 @@ func (s *Server) synchronizeEnvironment() error {
 	if paused {
 		return nil
 	}
+	s.jobs.execution().beginStep("network")
 	return s.runSafetyCheck()
 }
 
@@ -316,7 +321,9 @@ func (s *Server) upgradeEnvironmentTools() error {
 		s.mu.Unlock()
 		<-monitorDone
 	}
-	s.setMessage("正在更新 Chromium、编辑器和开发工具，工作台终端与磁盘保持运行…")
+	execution := s.jobs.execution()
+	execution.planSteps("sources", "chromium", "display", "devtools", "editor", "claude", "restart", "network")
+	s.setMessage("正在更新环境工具")
 	err := s.runCage("update-tools")
 	finishMonitor()
 	if err != nil {
