@@ -400,7 +400,14 @@ func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error
 // runPendingGuestWipe runs at an environment start once the guest answers,
 // before the network check opens the gate: sign-ins a reset or a deletion
 // cleared do not reach the network again.
-func (s *Server) runPendingGuestWipe() error {
+//
+// The clearing restarts the browser. The network check that follows used to
+// meet it still starting: the start ended 「联网检查未通过」 and nothing
+// checked again by itself (live test 12-13, B-L04-1). Like a manual recheck
+// after its own restart, the start now waits until attach finds the browser
+// answering; one still starting after that wait, or attach failing for
+// another reason, is the network check's to report.
+func (s *Server) runPendingGuestWipe(attach func() error) error {
 	wipe := s.loadAccountWipe()
 	if wipe == nil || !wipe.Guest {
 		return nil
@@ -410,11 +417,16 @@ func (s *Server) runPendingGuestWipe() error {
 		return nil
 	}
 	s.setMessage("正在清除环境内的登录…")
-	if err := s.wipeGuestSignIns(s.operationContext()); err != nil {
+	ctx := s.operationContext()
+	if err := s.wipeGuestSignIns(ctx); err != nil {
 		return usererror.Fail("启动环境", "原因是重置密码或删除账户后，环境内的登录尚未清除（"+diagnostics.Redact(err.Error())+"）", "重新启动环境", err, usererror.ToolRestart)
 	}
 	wipe.Guest = false
-	return s.saveAccountWipe(wipe)
+	if err := s.saveAccountWipe(wipe); err != nil {
+		return err
+	}
+	_ = waitBrowserControl(ctx, attach, browserControlRestartWait)
+	return ctx.Err()
 }
 
 // resetWithoutKey is forgot-reset, confirmed already.

@@ -196,7 +196,7 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	}
 	ran := 0
 	s.accountWipeGuest = func(context.Context) error { ran++; return nil }
-	if err := s.runPendingGuestWipe(); err != nil || ran != 1 {
+	if err := s.runPendingGuestWipe(browserAnswers); err != nil || ran != 1 {
 		t.Fatal("pending clearing at start", err, ran)
 	}
 	if _, err := os.Stat(s.accountWipePath()); !os.IsNotExist(err) {
@@ -211,7 +211,7 @@ func TestPendingGuestWipeBlocksTheStartUntilItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.accountWipeGuest = func(context.Context) error { return errors.New("ssh: guest unreachable") }
-	if err := s.runPendingGuestWipe(); err == nil {
+	if err := s.runPendingGuestWipe(browserAnswers); err == nil {
 		t.Fatal("start went on with the sign-ins in place")
 	}
 	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest {
@@ -222,11 +222,81 @@ func TestPendingGuestWipeBlocksTheStartUntilItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.accountWipeGuest = func(context.Context) error { return nil }
-	if err := s.runPendingGuestWipe(); err != nil {
+	if err := s.runPendingGuestWipe(browserAnswers); err != nil {
 		t.Fatal(err)
 	}
 	if s.loadAccountWipe() != nil {
 		t.Fatal("clearing record kept")
+	}
+}
+
+// browserAnswers is attach for a browser that answers at once.
+func browserAnswers() error { return nil }
+
+// The clearing at a start restarts the browser. The network check after it
+// met the browser still starting, failed, and nothing checked again (live
+// test 12-13, B-L04-1): the start waits until the browser answers.
+func TestStartWaitsForTheBrowserItsClearingRestarted(t *testing.T) {
+	wait, poll := browserControlRestartWait, browserControlPoll
+	t.Cleanup(func() { browserControlRestartWait, browserControlPoll = wait, poll })
+	browserControlPoll = time.Millisecond
+	starting := browserControlError{errors.New("执行浏览器操作失败：浏览器仍在启动。请等待启动完成后再操作。")}
+	for _, tc := range []struct {
+		name string
+		wait time.Duration
+		// after is what attach finds once the clearing restarted the
+		// browser, by the attempt since then.
+		after func(attempt int) error
+		// ready: the network check that follows finds the browser answering.
+		ready bool
+		calls int
+	}{
+		{name: "starting for a while", wait: 5 * time.Second, ready: true, calls: 4, after: func(attempt int) error {
+			if attempt < 3 {
+				return starting
+			}
+			return nil
+		}},
+		// The check reports it, as before; the start does not wait longer.
+		{name: "still starting after the wait", wait: 30 * time.Millisecond, after: func(int) error { return starting }},
+		{name: "another failure", wait: 5 * time.Second, calls: 1, after: func(int) error { return errors.New("环境尚未启动") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			browserControlRestartWait = tc.wait
+			s, _ := accountResetServer(t)
+			s.accountWipeGuest = func(context.Context) error { return errGuestWipeWaits }
+			if err := s.deleteAccount(context.Background(), accountWipeAccount); err != nil {
+				t.Fatal(err)
+			}
+			restarted, calls := false, 0
+			attach := func() error {
+				if !restarted {
+					return nil
+				}
+				calls++
+				return tc.after(calls - 1)
+			}
+			s.accountWipeGuest = func(context.Context) error { restarted = true; return nil }
+			if err := s.runPendingGuestWipe(attach); err != nil {
+				t.Fatal(err)
+			}
+			if s.loadAccountWipe() != nil {
+				t.Fatal("clearing record kept")
+			}
+			waited := calls
+			// Next the start runs the network check; attaching is its first step.
+			if err := attach(); tc.ready && err != nil {
+				t.Fatal("the network check met the browser the clearing restarted:", err)
+			}
+			if tc.calls != 0 && waited != tc.calls {
+				t.Fatalf("attach called %d times before the check, want %d", waited, tc.calls)
+			}
+			// A start with nothing to clear does not attach again.
+			calls = 0
+			if err := s.runPendingGuestWipe(attach); err != nil || calls != 0 {
+				t.Fatal("start without a pending clearing", err, calls)
+			}
+		})
 	}
 }
 
