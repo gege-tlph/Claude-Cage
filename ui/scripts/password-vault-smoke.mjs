@@ -12,7 +12,7 @@ const { browser, page, state, errors } = await createWorkbench({ nativeRequest: 
   if (action === "verifySystemAccount") return operation === "status" ? { available: true } : systemAnswers.shift() || { verified: true, proof: "fixture-system-proof" };
   return null;
 } });
-let entries = [], blocked = [], candidate = null, filled = null, sequence = 0;
+let entries = [], blocked = [], candidate = null, filled = null, sequence = 0, fillFailure = "";
 // The backend's reveal: the account password or a system proof, then a
 // grace for a minute; "forget" ends it (vault_http.go).
 const reveals = [], forgotten = [];
@@ -28,7 +28,10 @@ await page.route("**/api/vault**", async route => {
       entries: entries.filter(e => e.origin === "https://mail.example.test").map(redacted),
       candidates: candidate ? [{ ...redacted(candidate), update: entries.some(e => e.origin === candidate.origin && e.username === candidate.username) }] : [],
     } });
-    if (input.action === "fill") { assert.equal(input.document, "fixture-document"); filled = input.id; }
+    if (input.action === "fill") {
+      if (fillFailure) return refuse(fillFailure);
+      assert.equal(input.document, "fixture-document"); filled = input.id;
+    }
     if (input.action === "save") {
       const existing = entries.find(e => e.origin === candidate.origin && e.username === candidate.username);
       if (existing) existing.password = candidate.password;
@@ -224,41 +227,65 @@ try {
   state.tabs = [{ id: "web-vault", title: "邮箱", kind: "web", url: "https://mail.example.test/login" }]; state.active = "web-vault";
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
-  await page.getByRole("menuitem", { name: /密码 · 1 个账号/ }).waitFor();
-  const trigger = page.getByRole("menuitem", { name: /密码 · 1 个账号/ });
-  // The vault lives in the browser's ⋯ menu, which floats over the page: the picker opens inside
-  // the menu and grows it, never the browser header (popup menus float, user 12-01).
+  // The key at the end of the address bar (user 12-13): shown while the site
+  // has accounts; its panel floats under the bar, never pushing the header.
   const chrome = page.locator(".browser-chrome");
-  const menu = page.locator(".browser-more-menu").filter({ has: trigger });
-  // The menu scrolls past 70vh, so its content height is read, not its box.
-  const contentHeight = () => menu.evaluate(el => el.scrollHeight);
-  const before = await chrome.boundingBox(), menuBefore = await contentHeight();
-  await trigger.press("Enter");
-  const picker = page.getByRole("region", { name: "当前网站的密码" });
-  await picker.waitFor();
-  assert.deepEqual(await chrome.boundingBox(), before, "the password picker pushed the browser header");
-  assert.ok(await contentHeight() > menuBefore + 60, "password picker did not open inside the menu");
-  await picker.getByRole("button", { name: /work@example.test/ }).focus();
+  const key = chrome.getByRole("button", { name: "密码", exact: true });
+  const panel = page.getByRole("dialog", { name: /^(密码|保存密码|更新密码)$/ });
+  await key.waitFor();
+  const before = await chrome.boundingBox();
+  await key.click();
+  await panel.getByText("密码", { exact: true }).waitFor();
+  assert.deepEqual(await chrome.boundingBox(), before, "the passwords panel pushed the browser header");
+  assert.equal(await page.locator(".address-bar:focus-within").count(), 0, "the panel's focus lit the address bar up");
+  // The focus is on the first account; Enter fills it and the panel goes: the page shows it filled.
+  const account = panel.getByRole("button", { name: /work@example.test/ });
+  assert.equal(await account.evaluate(el => el === document.activeElement), true);
   await page.keyboard.press("Enter");
-  await page.getByRole("status").filter({ hasText: "已填写" }).waitFor();
+  await panel.waitFor({ state: "hidden" });
   assert.equal(filled, entries[0].id);
-  const filledHeight = await contentHeight();
-  const pickerHeight = (await picker.boundingBox()).height;
-  await trigger.press("Escape");
-  await picker.waitFor({ state: "hidden" });
-  assert.equal(Math.round(await contentHeight()), Math.round(filledHeight - pickerHeight),
-    "closing the password picker releases its space while preserving the fill confirmation");
-  assert.deepEqual(await chrome.boundingBox(), before);
+  assert.equal(await page.getByText(/已填写/).count(), 0);
+  // A fill that fails says why on its row; the panel stays.
+  fillFailure = "未找到登录表单";
+  await key.click();
+  await account.click();
+  await account.getByText("未找到登录表单", { exact: true }).waitFor();
+  fillFailure = "";
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "密码");
+  // The ⋯ menu keeps one 密码 item, the count at its end; it opens the same panel.
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  const item = page.getByRole("menuitem", { name: /^密码/ });
+  assert.match(await item.textContent(), /1 个账号$/);
+  await item.click();
+  await panel.waitFor();
+  await page.getByRole("menu", { name: "浏览器菜单", exact: true }).waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  // After a sign-in the prompt opens by itself, once, and leaves the focus where it was.
+  await page.getByRole("textbox", { name: "网页地址或搜索" }).focus();
   candidate = { id: "pending", tab: "web-vault", origin: "https://mail.example.test", username: "work@example.test", password: "new-fixture-secret" };
-  await page.getByText("更新此账号的密码？", { exact: true }).waitFor();
+  await panel.getByText("更新密码", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "网页地址或搜索");
   await page.screenshot({ path: output + "vault-save-prompt.png" });
-  await page.getByRole("button", { name: "更新密码", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "密码已保存" }).waitFor();
+  // Closed, the key keeps a dot and the prompt does not come back by itself.
+  await page.mouse.click(500, 450);
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(await key.evaluate(el => el.classList.contains("pending")), true);
+  await page.waitForTimeout(2600);
+  assert.equal(await panel.count(), 0, "the save prompt came back by itself");
+  assert.equal(await page.locator(".browser-passwords-item .vault-menu-dot").count(), 1);
+  await key.click();
+  await panel.getByRole("button", { name: "更新", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
   assert.equal(entries[0].password, "new-fixture-secret");
+  await page.waitForFunction(() => !document.querySelector(".vault-key.pending"));
   candidate = { id: "ignored", tab: "web-vault", origin: "https://mail.example.test", username: "other", password: "ignored" };
-  await page.getByRole("button", { name: "此网站不再提示", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "不再提示保存" }).waitFor();
+  await panel.getByText("保存密码", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "此网站不再提示", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
+  assert.ok(blocked.includes("https://mail.example.test"));
   await settings();
   // 恢复提示: its row goes, nothing is said (3.1).
   const blockedRow = page.locator(".vault-blocked .settings-row").filter({ hasText: "https://mail.example.test" });
@@ -280,9 +307,9 @@ try {
   // The lock is a veil over the workbench, which stays on the page beneath it, inert (2cea4ddd):
   // no vault control is reachable outside it.
   assert.equal(await page.locator(".account-workbench[inert] .app").count(), 1);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll(".vault-browser")].filter(el => !el.closest("[inert]")).length), 0);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll(".vault-key, .vault-key-panel")].filter(el => !el.closest("[inert]")).length), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: vault dialogs (add, discard, duplicate, edit), in-field wrong password, grace and its end on blur, system sign-in (cancel, failure, retry, expired proof), ⋯ menu, search, delete, inline keyboard picker, save/update/never, lock and small viewport");
+  console.log("PASS: vault dialogs (add, discard, duplicate, edit), in-field wrong password, grace and its end on blur, system sign-in (cancel, failure, retry, expired proof), search, delete, address bar key + panel (fill, failure, ⋯ menu item, save prompt once, dot), save/update/never, lock and small viewport");
 } finally { await browser.close(); }
 
 // An account without a password (受信任的本机): in this computer's window

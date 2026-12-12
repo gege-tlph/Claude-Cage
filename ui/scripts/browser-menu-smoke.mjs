@@ -50,17 +50,25 @@ try {
     await page.keyboard.press("End");
     // 关闭浏览器 is the last item, after 设置 (30ce3d4a).
     assert.equal(await menu.getByRole("menuitem", { name: "关闭浏览器", exact: true }).evaluate(el => el === document.activeElement), true);
+    await page.screenshot({ path: `${output}/menu-${width}.png` });
+    // 密码 opens the address bar key's panel in place of the menu: one popup
+    // at a time, floating, inside the window (user 12-13).
     await menu.getByRole("menuitem", { name: "密码", exact: true }).focus();
     await page.keyboard.press("Enter");
-    const picker = page.getByRole("region", { name: "当前网站的密码" });
-    await picker.waitFor();
-    await picker.getByText("此网站尚未保存账号密码。", { exact: true }).waitFor();
-    await page.keyboard.press("Escape");
-    await picker.waitFor({ state: "hidden" });
-    await page.screenshot({ path: `${output}/menu-${width}.png` });
-    await page.keyboard.press("Escape");
+    const panel = page.getByRole("dialog", { name: "密码", exact: true });
+    await panel.waitFor();
     await menu.waitFor({ state: "hidden" });
-    assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
+    await panel.getByText("无已保存的账号", { exact: true }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "管理密码", exact: true }).evaluate(el => el === document.activeElement), true);
+    const panelBox = await panel.boundingBox();
+    assert.ok(panelBox.x >= 0 && panelBox.x + panelBox.width <= width, "the passwords panel stays within the window");
+    assert.ok(Math.abs((await header.boundingBox()).height - closed.height) < 1, "the passwords panel floats over the page");
+    await page.screenshot({ path: `${output}/passwords-${width}.png` });
+    // No account, nothing to save: the key goes with its panel, the focus back to ⋯.
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    assert.equal(await header.getByRole("button", { name: "密码", exact: true }).count(), 0);
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "浏览器菜单");
     assert.ok(Math.abs((await header.boundingBox()).height - closed.height) < 1, "closing restores the original layout");
     await trigger.click();
     await page.getByRole("textbox", { name: "网页地址或搜索" }).click();

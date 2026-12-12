@@ -8,7 +8,8 @@ import {
 } from "./browser-omnibox.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
-export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect }) {
+// trailing: a control at the end of the bar, before 打开地址 (the passwords key).
+export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trailing = null }) {
   const tr = useTranslation();
   const url = tab.url === "about:blank" ? "" : tab.url || "";
   const [address, setAddress] = useState(url);
@@ -283,6 +284,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect }) {
           autoComplete="off"
           spellCheck="false"
         />
+        {trailing}
         <button
           className="address-go"
           type="submit"
