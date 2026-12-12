@@ -557,7 +557,7 @@ export function SettingsPanel({
           {/* Out of reach (and in the storage recovery, which refuses their
               writes) these wait as well; they sit outside the page's fieldset. */}
           {section === "appearance" && <fieldset className="settings-reach" disabled={offline}><AppearanceSettings /></fieldset>}
-          {section === "notifications" && <NotificationSettings />}
+          {section === "notifications" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><NotificationSettings /></fieldset>}
           {section === "about" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AboutSettings updates={appUpdates} status={status} onConfirm={onConfirm} availability={availability} /></fieldset>}
           {section === "archived-sessions" && <>
             <div className="section-title">

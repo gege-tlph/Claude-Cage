@@ -52,6 +52,10 @@ try {
   await waitUntil(page, () => held("fieldset.settings-fields"), "网络与代理 waits while the connection is lost");
   await nav("密码保险箱").click();
   await waitUntil(page, () => held("fieldset.settings-reach"), "密码保险箱 waits while the connection is lost");
+  // 通知 saves through /api/client/notifications: it waits for the connection too.
+  await nav("通知").click();
+  await waitUntil(page, () => held("fieldset.settings-reach"), "通知 waits while the connection is lost");
+  await nav("密码保险箱").click();
   statusDown = false;
   await waitUntil(page, async () => !(await held("fieldset.settings-reach")), "密码保险箱 back with the connection");
 
