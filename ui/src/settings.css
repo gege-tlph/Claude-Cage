@@ -890,7 +890,7 @@
   width: 100%;
   min-width: 3em;
   height: auto;
-  padding: 2px 30px;
+  padding: 2px 12px;
   border-color: transparent;
   border-radius: 8px;
   background: transparent;
@@ -901,9 +901,8 @@
   letter-spacing: -0.02em;
 }
 /* The name box is as wide as the name (its hidden copy sizes it; the
-   input's own size is 1). The pencil sits right after the last character,
-   inside the box, and fades in on hover or while editing (user 12-11); the
-   same padding on both sides keeps the name centred. */
+   input's own size is 1); its edge shows on hover, no pencil (user 12-13).
+   The same padding on both sides keeps the name centred. */
 .account-profile-name-field {
   position: relative;
   display: inline-grid;
@@ -916,25 +915,13 @@
   white-space: pre;
   overflow: hidden;
   min-width: 3em;
-  padding: 2px 30px;
+  padding: 2px 12px;
   border: 1px solid transparent;
   font-size: 1.643rem;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.02em;
 }
-.account-profile-name-pencil {
-  position: absolute;
-  top: 50%;
-  right: 9px;
-  translate: 0 -50%;
-  color: var(--muted);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-base, 180ms) var(--ease-out, ease);
-}
-.account-profile-name-field:hover .account-profile-name-pencil,
-.account-profile-name-field:focus-within .account-profile-name-pencil { opacity: 1; }
 .settings-page .settings-content .account-settings .account-profile .account-profile-name-field:hover > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([readonly]) { border-color: var(--line); }
 .account-profile .field-help { max-width: 440px; text-align: center; }
 .account-profile-actions, .account-password-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
@@ -974,7 +961,7 @@
   .account-profile-name-size { font-size: 1.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .account-avatar-overlay, .account-profile-name-pencil { transition: none; }
+  .account-avatar-overlay { transition: none; }
 }
 
 /* ── Password vault ──────────────────────────────────────── */

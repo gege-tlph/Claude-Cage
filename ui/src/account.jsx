@@ -1299,15 +1299,13 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
           </button>
           <input ref={file} type="file" accept="image/png,image/jpeg" hidden
             onChange={upload} aria-label={tr("选择头像图片")} />
-          {/* The name is edited in place; a pencil after it says so (user
-              12-11: it read as plain text). The hidden copy sizes the box
-              to the name, so the pencil follows it. */}
+          {/* The name is edited in place: its edge shows on hover; no pencil
+              (user 12-13). The hidden copy sizes the box to the name. */}
           <span className="account-profile-name-field" title={tr("编辑用户名")}
             onClick={(event) => { if (event.target.tagName !== "INPUT") event.currentTarget.querySelector("input").focus(); }}>
             <span className="account-profile-name-size" aria-hidden="true">{name || " "}</span>
             <input className="account-profile-name" aria-label={tr("用户名")} value={name} maxLength={40} size={1}
               autoComplete="username" onChange={(e) => setName(e.target.value)} required />
-            <Pencil className="account-profile-name-pencil" size={16} aria-hidden="true" />
           </span>
           {changed && (
             <div className="account-profile-actions">
