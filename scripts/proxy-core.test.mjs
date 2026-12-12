@@ -51,8 +51,11 @@ test('the platform manifests carry the pinned release', () => {
 });
 
 test('subscriptions are fetched as the bundled core version', () => {
+  // Since 00e37393 the agent is built from BundledCoreVersion.
   const source = readFileSync(new URL('internal/managedproxy/fetch.go', root), 'utf8');
-  const agent = source.match(/^const subscriptionUserAgent = "([^"]+)"$/m)?.[1];
+  const bundled = source.match(/^const BundledCoreVersion = "([^"]+)"$/m)?.[1];
+  const agent = source.match(/^const subscriptionUserAgent = (.+)$/m)?.[1]
+    .replace(/^"([^"]*)" \+ BundledCoreVersion$/, (_, prefix) => prefix + bundled);
   assert.equal(agent, `clash.meta/${readPin().version}`);
 });
 

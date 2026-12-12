@@ -610,16 +610,16 @@ func TestHostCLICloseOnDisconnectEndsOnlyOwnedSession(t *testing.T) {
 			if err := ws.WriteJSON(hostCLIEvent{Type: "eof"}); err != nil {
 				t.Fatal(err)
 			}
-			// As before, the server ends the attachment after the eof event.
-			_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-			for {
-				if _, _, err := ws.ReadMessage(); err != nil {
-					break
-				}
+			// An eof event does not cut an interactive terminal off (B10,
+			// 914465df: Ctrl+Z in a Windows host terminal); the client that
+			// sent it going away does.
+			select {
+			case <-session.done:
+				t.Fatal("eof event ended the interactive session")
+			case <-time.After(300 * time.Millisecond):
 			}
-		} else {
-			_ = ws.Close()
 		}
+		_ = ws.Close()
 		awaitTerminalSignal(t, session.done)
 		awaitGone(pid)
 		if s.terminals.get(session.id) != session {

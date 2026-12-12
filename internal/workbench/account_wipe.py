@@ -89,16 +89,19 @@ def is_profile(folder: Path) -> bool:
     return any((folder / name).is_file() for name in ("Preferences", "Cookies")) or (folder / "Network" / "Cookies").is_file()
 
 
-def clear_profiles(root: Path, removed: list):
-    if not root.is_dir() or not inside(root, root):
+def clear_profiles(root: Path, base: Path, removed: list):
+    """Sign-ins in the profiles below root; root and every part of it below
+    base must be real directories: a profile folder that is itself a link is
+    not followed (CI 12-14: inside(root, root) never looked at root)."""
+    if not root.is_dir() or not inside(root, base):
         return
     for folder in list(walk_dirs(root, PROFILE_DEPTH)):
         if not is_profile(folder):
             continue
         for name in SIGN_IN_NAMES:
-            remove(folder / name, root, removed)
+            remove(folder / name, base, removed)
         for name in NETWORK_SIGN_IN:
-            remove(folder / "Network" / name, root, removed)
+            remove(folder / "Network" / name, base, removed)
 
 
 def clear_claude_code(home: Path, removed: list):
@@ -144,18 +147,18 @@ def clear_desktop(home: Path, removed: list):
     # The keyrings are sealed with the old account key: the new one cannot
     # open them, and the Desktop would not start with them in place.
     remove(home / ".local" / "share" / "keyrings", home, removed)
-    clear_profiles(home / ".config" / "Claude", removed)
+    clear_profiles(home / ".config" / "Claude", home, removed)
     profiles = home / ".local" / "share" / "desktop-profiles"
     if profiles.is_dir() and inside(profiles, home):
         for entry in sorted(profiles.iterdir()):
             if entry.is_dir() and not entry.is_symlink():
                 remove(entry / "home" / ".local" / "share" / "keyrings", home, removed)
-                clear_profiles(entry / "data", removed)
-                clear_profiles(entry / "home" / ".config", removed)
+                clear_profiles(entry / "data", home, removed)
+                clear_profiles(entry / "home" / ".config", home, removed)
 
 
 def clear_browser(browser_home: Path, removed: list):
-    clear_profiles(browser_home / "profile", removed)
+    clear_profiles(browser_home / "profile", browser_home, removed)
     # Account sign-in jars and phone browsers hold sign-ins only.
     remove(browser_home / "LoginProfiles", browser_home, removed)
     remove(browser_home / "phone-profiles", browser_home, removed)
