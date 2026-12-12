@@ -84,7 +84,8 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
         return;
       }
       const rect = anchor.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
+      // Layout size: the opening animation scales the dialog (place-under.mjs).
+      const box = { width: node.offsetWidth, height: node.offsetHeight };
       const left = Math.max(8, Math.min(rect.right - box.width, window.innerWidth - box.width - 8));
       const below = rect.bottom + 6;
       const top = below + box.height <= window.innerHeight - 8

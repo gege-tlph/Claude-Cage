@@ -16,10 +16,12 @@ import {
 import { api, native, nativeAvailable } from "./api";
 import {
   assertConnection,
+  clientStorageKey,
   getClientContext,
   isRemoteClient,
   runtimeURL,
 } from "./client-context.mjs";
+import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 
@@ -213,12 +215,41 @@ async function saveDownload(item) {
   return result;
 }
 
+// The downloads a 下载 panel has shown (user 12-14: the toolbar button shows
+// only while there is something to see). Shared by every browser header and
+// kept across restarts; null before the first reading, when what is there
+// already counts as seen.
+const SEEN_KEY = "browser-downloads-seen";
+function readSeen() {
+  try {
+    const raw = localStorage.getItem(clientStorageKey(SEEN_KEY));
+    return raw === null ? null : new Set(JSON.parse(raw));
+  } catch {
+    return new Set();
+  }
+}
+function keepSeen(ids) {
+  const list = [...ids].slice(-300);
+  try { localStorage.setItem(clientStorageKey(SEEN_KEY), JSON.stringify(list)); } catch { /* memory only */ }
+  window.dispatchEvent(new Event("cage-downloads-seen"));
+  return new Set(list);
+}
+
+// downloadButtonShown: the toolbar's 下载 shows while a download runs, one
+// finished that the panel has not shown yet, or one that needs handling, and
+// while its panel is open; ⋯ › 下载 is always there.
+export function downloadButtonShown(items, seen, open = false) {
+  return open || items.some((item) => item.state === "downloading" || item.state === "saving" ||
+    item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
+}
+
 export function BrowserDownloads({
   downloads = [],
   ready,
   onStatus,
   menu = false,
   anchorRef,
+  fallbackFocusRef,
 }) {
   const tr = useTranslation();
   const remote = isRemoteClient();
@@ -228,6 +259,14 @@ export function BrowserDownloads({
   const [open, setOpen] = useState(false),
     [retrying, setRetrying] = useState("");
   const [saved, setSaved] = useState([]);
+  const [savedRead, setSavedRead] = useState(false);
+  const [seen, setSeen] = useState(readSeen);
+  const hidesOnClose = useRef(false);
+  useEffect(() => {
+    const sync = () => setSeen(readSeen());
+    window.addEventListener("cage-downloads-seen", sync);
+    return () => window.removeEventListener("cage-downloads-seen", sync);
+  }, []);
   useLayoutEffect(() => {
     if (!open) return;
     const content = panel.current;
@@ -235,20 +274,12 @@ export function BrowserDownloads({
     const anchor = anchorRef?.current || trigger.current;
     const restoreFocus = () => {
       setOpen(false);
-      anchor?.focus();
+      // The toolbar's button goes once nothing is left to see: the focus
+      // goes to the ⋯ button then.
+      (!menu && hidesOnClose.current ? fallbackFocusRef?.current : anchor)?.focus();
     };
-    const position = () => {
-      const toolbar = anchor?.closest(".navigation-row");
-      const bounds = toolbar?.getBoundingClientRect();
-      const width = content.getBoundingClientRect().width;
-      const top = Math.min(
-        bounds ? bounds.bottom + 8 : 56,
-        Math.max(12, window.innerHeight - 160),
-      );
-      content.style.top = `${top}px`;
-      content.style.left = `${Math.max(12, Math.min((bounds?.right || window.innerWidth) - width - 12, window.innerWidth - width - 12))}px`;
-      content.style.maxHeight = `${Math.max(0, window.innerHeight - top - 12)}px`;
-    };
+    // Under the button that opened it (place-under.mjs), as the ⋯ menu.
+    const position = () => placeUnder(anchor, content);
     position();
     content.querySelector("button")?.focus();
     const dismiss = (event) => {
@@ -281,7 +312,8 @@ export function BrowserDownloads({
     const refresh = () =>
       api("/browser/files/saved")
         .then((value) => setSaved(Array.isArray(value) ? value : []))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setSavedRead(true));
     refresh();
     window.addEventListener("cage-download-saved", refresh);
     return () => window.removeEventListener("cage-download-saved", refresh);
@@ -303,6 +335,16 @@ export function BrowserDownloads({
     if (!items.some((entry) => entry.id === item.id))
       items.push({ ...item, localSaved: true, state: "saved" });
   const failed = items.some((item) => item.state === "failed" || item.openError);
+  const ids = items.map((item) => item.id).join("\n");
+  // The first reading on this computer: what is there already counts as
+  // seen. The panel shown: all it lists is seen.
+  useEffect(() => {
+    if (!savedRead || (seen !== null && !open)) return;
+    const all = new Set([...(seen || []), ...items.map((item) => item.id)]);
+    if (seen === null || all.size !== seen.size) setSeen(keepSeen(all));
+  }, [savedRead, open, ids]);
+  hidesOnClose.current = !downloadButtonShown(items, new Set(items.map((item) => item.id)));
+  if (!menu && !downloadButtonShown(items, seen, open)) return null;
   const labels = {
     downloading: "正在下载",
     saving: remote ? "正在保存到云端" : "正在保存到本机",

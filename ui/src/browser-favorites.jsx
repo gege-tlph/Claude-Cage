@@ -1,6 +1,6 @@
 import { InlineSelect } from "./inline-select";
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Folder,
@@ -16,6 +16,7 @@ import { Modal } from "./views";
 import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { placeUnder } from "./place-under.mjs";
 
 // The saved page is primary, folder context secondary, management actions quiet.
 // Reuse paper/strong/muted/line tokens, 8/12/16px spacing and existing modal forms.
@@ -31,6 +32,12 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const search = useRef();
   const toggle = useRef();
   const editorNode = useRef();
+  // The button an editor opened from: it floats under it (user 12-14: the
+  // star's 添加收藏 opened in the middle of the window). Kept apart from the
+  // editor, whose fields go to the backend.
+  const [editorAnchor, setEditorAnchor] = useState(null);
+  const star = useRef();
+  const panelNode = useRef();
   const savingRef = useRef(false);
   const state = useRef();
   const favorite = data?.items.find((item) => item.url === current?.url);
@@ -56,6 +63,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const addCurrent = () => {
     if (!canSave || !data) return;
     setError("");
+    setEditorAnchor(star.current || null);
     setEditor({
       kind: "item",
       ...(favorite || {
@@ -117,6 +125,14 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
       if (!focusGiven) focusButton();
     };
   }, [open, returnFocusRef]);
+  // The panel floats under 收藏夹 (place-under.mjs), as the ⋯ menu does.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => placeUnder(toggle.current, panelNode.current);
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
   // Ctrl+W closes one layer: the editor, which listens itself, then the panel.
   const editing = Boolean(editor);
   useEffect(() => {
@@ -192,6 +208,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
     <>
       <div className="favorites-actions">
         {current && <button
+          ref={star}
           className={`${menu ? "browser-menu-item" : "icon-button"} favorite-star ${favorite ? "saved" : ""}`}
           role={menu ? "menuitem" : undefined}
           aria-label={favorite ? tr("编辑此页收藏") : tr("收藏此页")}
@@ -228,6 +245,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
               }}
             />
             <section
+              ref={panelNode}
               className="favorites-panel"
               role="dialog"
               aria-label={tr("收藏夹")}
@@ -240,8 +258,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                   aria-label={tr("新建收藏夹")}
                   title={tr("新建收藏夹")}
                   disabled={!data || saving}
-                  onClick={() => {
+                  onClick={(event) => {
                     setError("");
+                    setEditorAnchor(event.currentTarget);
                     setEditor({ kind: "folder", title: "" });
                   }}
                 >
@@ -286,8 +305,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       aria-label={tr("重命名收藏夹")}
                       title={tr("重命名收藏夹")}
                       disabled={saving}
-                      onClick={() => {
+                      onClick={(event) => {
                         setError("");
+                        setEditorAnchor(event.currentTarget);
                         setEditor({ kind: "folder", ...selectedFolder });
                       }}
                     >
@@ -349,8 +369,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       aria-label={tr("编辑收藏 {0}", (item.title))}
                       title={tr("编辑收藏")}
                       disabled={saving}
-                      onClick={() => {
+                      onClick={(event) => {
                         setError("");
+                        setEditorAnchor(event.currentTarget);
                         setEditor({ kind: "item", ...item });
                       }}
                     >
@@ -372,6 +393,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
         createPortal(
           <div ref={editorNode} className="favorite-editor" data-browser-dialog>
             <Modal
+              anchor={editorAnchor?.isConnected ? editorAnchor : undefined}
               title={
                 editor.kind === "folder"
                   ? editor.id

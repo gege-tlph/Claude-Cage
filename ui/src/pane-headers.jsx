@@ -225,7 +225,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
         trailing={passwords && <BrowserPasswordKey tab={tab} vault={vault} ready={usable} open={passwordsOpen}
           onOpen={openPasswords} onClose={() => setPasswordsOpen(false)} onManage={onManageVault} fallbackFocus={toolsTrigger} />} />
       <BrowserFavorites current={tab} shortcuts={focused} ready={usable} onOpen={onOpen} />
-      <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} />
+      <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} fallbackFocusRef={toolsTrigger} />
       <button className="icon-button browser-more-trigger" aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}
         ref={toolsTrigger} aria-haspopup="menu"
         aria-expanded={toolsOpen} aria-controls={`browser-menu-${tab.id}`}
