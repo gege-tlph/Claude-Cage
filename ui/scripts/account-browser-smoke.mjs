@@ -165,6 +165,26 @@ try {
   ]);
   assert.deepEqual(actions, ["browser"]);
 
+  // Its row is under 浏览器, lit; Claude Desktop is not lit and does not list
+  // it; after another page the row brings the pane back (user 12-14).
+  const nav = page.getByRole("navigation", { name: "主导航" });
+  const browserRows = nav.getByRole("group", { name: "账号浏览器", exact: true });
+  const row = browserRows.getByRole("button", { name: /^#02/ });
+  await row.waitFor();
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
+  const desktopHeader = nav.getByRole("button", { name: /^Claude Desktop/ }).first();
+  assert.ok(!(await desktopHeader.getAttribute("class")).includes("selected"), "Claude Desktop lit for an account browser");
+  if ((await desktopHeader.getAttribute("aria-expanded")) !== "true") await desktopHeader.click();
+  assert.equal(await nav.locator(".account-desktop-nav").getByRole("button", { name: /^#02/ }).count(), 0, "the account browser listed under Claude Desktop");
+  const order = await nav.evaluate((el) => [...el.querySelectorAll(".sidebar-browser-row, .account-browser-list, .account-desktop-nav")].map((n) => n.className.split(" ")[0]));
+  assert.deepEqual(order, ["sidebar-browser-row", "account-desktop-list", "account-desktop-nav"]);
+  await shot("sidebar-row");
+  await nav.getByRole("button", { name: "Claude 账号管理", exact: true }).click();
+  await pane.waitFor({ state: "hidden" });
+  await row.click();
+  await pane.waitFor();
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
+
   // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code, 关闭,
   // 向右拆分 (other Desktops are there) and the pin of its title bar (user
   // 12-13), read by their accessible names. The bar is unpinned: it comes

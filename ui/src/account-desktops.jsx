@@ -161,6 +161,13 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
   );
 }
 
+// An account browser (upstream 3fef1ebc): an account's Desktop unit running
+// its browser only. Stopped, or once its Desktop starts, it is a Desktop.
+function isAccountBrowser(a, opening = "") {
+  if (!a || a.id === "default") return false;
+  return a.running ? Boolean(a.browser_only) : a.id === opening;
+}
+
 export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false) {
   const [expanded, setExpanded] = useState(false);
   const [catalog, setCatalog] = useState(null);
@@ -168,6 +175,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const [pending, setPending] = useState("");
   // The Desktop whose start runs (its pane waits under 正在打开 Claude Desktop).
   const [starting, setStarting] = useState("");
+  // The account browser being opened: under 浏览器 before the catalog says
+  // it runs with its browser only.
+  const [openingBrowser, setOpeningBrowser] = useState("");
   const lock = useRef(false);
   const generation = useRef(0);
   const panesRef = useRef(panes);
@@ -227,13 +237,16 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         action === "stop" &&
         !(await confirm({
           title: translate("关闭 {0}？", title(account)),
-          body: translate("Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
+          body: translate(account.running && account.browser_only
+            ? "账号浏览器将关闭，请确认你的工作已保存。"
+            : "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
           confirm: translate(account.browser_profile ? "关闭" : "关闭实例"),
           anchor,
         }))
       )
         return;
       setPending(account.id || "create");
+      if (action.startsWith("browser")) setOpeningBrowser(account.id);
       if (create) {
         account = await api("/desktop-instances", {account_id: account.id});
         setPending(account.id);
@@ -286,6 +299,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       lock.current = false;
       setPending("");
       setStarting("");
+      setOpeningBrowser("");
     }
   }
   async function rename(account, label) {
@@ -373,6 +387,10 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     // 退出分屏: this pane alone; the default Desktop alone is no split.
     onlyPane: (id) => setPanes((old) => id === "default" ? [] : old.filter((pane) => pane.id === id)),
     clear: () => setPanes([]),
+    // Account browsers: running with their browser only, or being opened.
+    // They are listed under 浏览器, not under Claude Desktop (user 12-14).
+    accountBrowsers: (catalog?.instances || []).filter((a) => isAccountBrowser(a, openingBrowser)),
+    isAccountBrowser: (a) => isAccountBrowser(a, openingBrowser),
     expand: () => setExpanded(true),
     toggle: () => {
       setExpanded(!expanded);
@@ -387,6 +405,43 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
 // showable: a numbered Desktop's row and 向右拆分 only show it, and wait
 // for nothing but the backend (canShowDesktop, user 12-12).
+// AccountBrowserRows: the open account browsers, under 浏览器 in the
+// sidebar (user 12-14: they had no row of their own, the pane lit Claude
+// Desktop). A row shows while its browser runs; 关闭 closes it. No arrow:
+// the claude.ai shortcut keeps its place on 浏览器's row.
+export function AccountBrowserRows({ model, selected, showable = true, disabled = false }) {
+  const tr = useTranslation();
+  usePrivacyMask();
+  const { panes, pending } = model;
+  const browsers = model.accountBrowsers || [];
+  if (!browsers.length) return null;
+  const focusRowActions = (event) => {
+    event.preventDefault();
+    event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
+  };
+  return <div className="account-desktop-list account-browser-list" role="group" aria-label={tr("账号浏览器")}>
+    {browsers.map((a) => {
+      const active = Boolean(selected) && panes.some((p) => p.id === a.id);
+      const name = title(a);
+      return <div className={`account-desktop-row ${active ? "active" : ""}`} key={a.id}>
+        <button type="button" className="sidebar-link" title={name}
+          aria-label={name + (pending === a.id ? " " + tr("· 处理中") : "")} aria-pressed={active}
+          disabled={Boolean(pending) || !showable} onClick={() => model.act(a, "show")}
+          onContextMenu={focusRowActions}
+          onKeyDown={(event) => { if (event.key === "F10" && event.shiftKey) focusRowActions(event); }}>
+          <Globe2 size={20} strokeWidth={1.75} aria-hidden="true" />
+          <span className="account-desktop-label">{name}</span>
+          {pending === a.id ? <span className="account-desktop-status" aria-hidden="true">…</span> : null}
+        </button>
+        <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", name)}>
+          <DesktopRowAction label={tr("关闭")} icon={Power} disabled={Boolean(pending) || disabled}
+            onClick={(event) => model.act(a, "stop", false, false, event.currentTarget)} />
+        </div>
+      </div>;
+    })}
+  </div>;
+}
+
 export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   usePrivacyMask();
@@ -403,7 +458,11 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   const isDefaultRunning = Boolean(defaultEntry.running || defaultRunning);
   // Side by side (#883), the default Desktop can show with other panes.
   const defaultSelected = selected && (!panes.length || panes.some((p) => p.id === "default"));
-  const otherInstances = catalog?.supported ? instances.filter((a) => a.id !== "default") : [];
+  const otherInstances = catalog?.supported ? instances.filter((a) => a.id !== "default" && !model.isAccountBrowser?.(a)) : [];
+  // Lit only while a Desktop shows: an account browser's pane lights its row
+  // under 浏览器 (AccountBrowserRows).
+  const browserIDs = new Set((model.accountBrowsers || []).map((a) => a.id));
+  const desktopShown = selected && (!panes.length || panes.some((p) => !browserIDs.has(p.id)));
   useEffect(() => {
     setCreating(false);
     setAccountID("");
@@ -518,7 +577,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   const anyChildActive =
     (showDefault && defaultSelected) ||
     otherInstances.some((a) => selected && panes.some((p) => p.id === a.id));
-  const headerSelected = selected && (!expanded || !anyChildActive);
+  const headerSelected = desktopShown && (!expanded || !anyChildActive);
   return (
     <div className="account-desktop-nav">
       <button

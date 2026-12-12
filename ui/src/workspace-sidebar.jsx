@@ -1,4 +1,4 @@
-import { DesktopList } from "./account-desktops";
+import { AccountBrowserRows, DesktopList } from "./account-desktops";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
 import { shortcut } from "./platform.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -408,6 +408,12 @@ export function WorkspaceSidebar({
             <img src={claudeLogo} width="18" height="18" alt="" />
           </button>
         </div>
+        {accountDesktops && <AccountBrowserRows
+          model={accountDesktops}
+          selected={desktopOpen}
+          showable={canShowDesktop(availability)}
+          disabled={!canDesktopAction(availability)}
+        />}
         {accountDesktops ? (
           <DesktopList
             model={accountDesktops}
