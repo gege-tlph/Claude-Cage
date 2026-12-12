@@ -91,7 +91,15 @@ func TestSafetyProbeReportsUngeneratedLocale(t *testing.T) {
 	if err := os.WriteFile(timezone, []byte("Etc/UTC\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The probe also reads /etc/localtime. Give it a UTC file of its own, as
+	// TestLinuxTimezoneRejectsStaleSystemFile does: the host's zone, or macOS
+	// linking it outside /usr/share/zoneinfo, must not fail a test about locales.
+	localtime := filepath.Join(dir, "localtime")
+	if err := os.WriteFile(localtime, fixedOffsetTZif(0), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	script := "import locale\nlocale.setlocale = lambda category, value=None: value or 'C'\n" + strings.ReplaceAll(guestSafetyProbe, "/etc/timezone", filepath.ToSlash(timezone))
+	script = strings.ReplaceAll(script, "/etc/localtime", filepath.ToSlash(localtime))
 	cfg := cage.DefaultConfig()
 	input, _ := json.Marshal(map[string]any{"stage": "environment", "timezone": cfg.Timezone, "locale": cfg.Locale})
 	observe := func(listed string) guestObservation {
