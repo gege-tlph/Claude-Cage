@@ -35,6 +35,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { api, holdWorkbenchRequests, native, nativeAvailable, writeClipboard } from "./api";
+import { ActionButton, usePhase } from "./action-button.jsx";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { StartupBrand } from "./startup-brand.jsx";
@@ -63,6 +64,9 @@ const credentialPresent = (status) => status === "available" || status === "auth
 const wrongPassword = (error) => error?.status === 400 &&
   ["密码不正确", translate("密码不正确")].some((text) => String(error.message).includes(text));
 const says = (error, text) => [text, translate(text)].some((value) => String(error?.message || "").includes(value));
+// The backend's wrong-key refusal (account_recovery.go errRecoveryKeyWrong),
+// in either language: the message is translated before it gets here.
+const keyWrong = (error) => says(error, "恢复密钥不正确或已失效，请核对保存的最新密钥");
 // What refused a proof (AccountProof): the password, the account name, or a
 // system proof that was used or too old (account_proof.go). Each shows in
 // its own control, not on a line of its own (user 12-13).
@@ -819,7 +823,7 @@ function AccountRecovery({ onBack, onReset }) {
       if (recoveryKeyDigits(code).length !== 64) return;
       setBusy(true); setError(""); setKeyShake(false);
       try { await act("recovery-check", { recovery_key: code }); setWay("key"); go("password"); }
-      catch (e) { if (/恢复密钥/.test(e.message)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else setError(e.message); }
+      catch (e) { if (keyWrong(e)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else setError(e.message); }
       finally { setBusy(false); }
       return;
     }
@@ -831,7 +835,7 @@ function AccountRecovery({ onBack, onReset }) {
         { ...(way === "key" ? { recovery_key: code } : confirmed), password, confirm_password: confirmation });
       onReset();
     } catch (e) {
-      if (way === "key" && /恢复密钥/.test(e.message)) {
+      if (way === "key" && keyWrong(e)) {
         setPassword(""); setConfirmation(""); go("key", true); setKeyShake(true); setKeyMiss((count) => count + 1);
       } else if (way === "clear" && ["expired", "name"].includes(proofRefusal(e))) {
         // The proof is good once, for two minutes: verify again, the button
@@ -1231,8 +1235,16 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   // once that passed (user 12-13). 设置账户密码 has nothing to pass.
   const [passed, setPassed] = useState(false);
   const newStage = account.trusted_local || passed;
+  // A saved password says so on its own button, as every action does
+  // (ActionButton: the arc, then ✓ 完成), and the dialog closes after it;
+  // nothing is written under the avatar (user 12-14).
+  const { phase: savePhase, start: startSave, finish: finishSave, reset: resetSave } = usePhase();
+  const closeSaved = () => finishSave(true, () => {
+    setPasswordOpen(false); setPassed(false);
+    resetProof(); setPassword(""); setConfirmation(""); setMiss({ count: 0, field: "", text: "" });
+  });
   const closePassword = async () => {
-    if (busy) return;
+    if (busy || savePhase !== "idle") return;
     if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
     setPasswordOpen(false); setPassed(false);
     resetProof(); setPassword(""); setConfirmation(""); setMiss({ count: 0, field: "", text: "" });
@@ -1292,13 +1304,12 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
     setBusy(true);
     setError("");
     setMessage("");
+    if (changingPassword) startSave();
     try {
       if (changingPassword && account.trusted_local) {
         await trustedLogin("protect", password);
         await refresh();
-        setPassword(""); setConfirmation("");
-        setMessage("已设置密码，下次打开 Cage lite 时使用密码登录。");
-        setPasswordOpen(false);
+        closeSaved();
         return;
       }
       const value = await act(
@@ -1312,13 +1323,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
           : { username: name, avatar },
       );
       if (changingPassword) {
-        setPasswordOpen(false);
-        setPassed(false);
-        resetProof();
-        setMiss({ count: 0, field: "", text: "" });
-        setPassword("");
-        setConfirmation("");
-        setMessage("密码已修改，应用登录状态保持不变");
+        closeSaved();
       } else {
         setName(value.username);
         setAvatar(value.avatar || "");
@@ -1327,8 +1332,9 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
     } catch (e) {
       // A proof refused at the save (the password changed meanwhile, the
       // system's sign-in too old): back to the first step, which says it.
-      if (changingPassword && refuse(e)) setPassed(false);
-      else setError(e.message);
+      // The new fields go, and come back new: an old miss would shake again.
+      if (changingPassword && refuse(e)) { resetSave(); setPassed(false); setMiss({ count: 0, field: "", text: "" }); }
+      else { if (changingPassword) finishSave(false); setError(e.message); }
     } finally {
       setBusy(false);
     }
@@ -1395,17 +1401,20 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
             </div></div>}
             {miss.count > 0 && <p key={miss.count} className="sr-only" role="alert">{tr(miss.text)}</p>}
             {feedbackTarget === "password" && feedback}
-            <div className="account-password-actions">
-              <button type="button" className="quiet-button" onClick={closePassword}>{tr("取消")}</button>
-              {newStage
-                ? <button className="primary" disabled={busy || (!account.trusted_local && !proofReady(proof, account)) || !password || !confirmation}>
-                  {busy ? tr("正在保存…") : account.trusted_local ? tr("设置密码并关闭免账号登录") : tr("保存密码")}
-                </button>
-                : <button className="primary" disabled={busy || !proofReady(proof, account)}>
-                  {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}{tr("下一步")}
-                </button>}
-            </div>
           </fieldset>
+          {/* Outside the fieldset: the save button keeps its colour while it
+              turns and says 完成 (ActionButton holds clicks meanwhile). */}
+          <div className="account-password-actions">
+            <button type="button" className="quiet-button" disabled={environmentBusy || savePhase !== "idle"} onClick={closePassword}>{tr("取消")}</button>
+            {newStage
+              ? <ActionButton type="submit" className="primary" phase={savePhase} busyLabel={tr("正在保存…")}
+                disabled={savePhase === "idle" && (busy || environmentBusy || (!account.trusted_local && !proofReady(proof, account)) || !password || !confirmation)}>
+                {account.trusted_local ? tr("设置密码并关闭免账号登录") : tr("保存密码")}
+              </ActionButton>
+              : <button className="primary" disabled={busy || environmentBusy || !proofReady(proof, account)}>
+                {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}{tr("下一步")}
+              </button>}
+          </div>
         </form>
       </Modal>}
       <AccountDeviceSettings

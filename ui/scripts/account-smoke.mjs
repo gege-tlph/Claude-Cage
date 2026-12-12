@@ -167,8 +167,12 @@ try {
   assert.equal(await newPassword.inputValue(),'changed-fixture-password');
   assert.equal(await confirmPassword.inputValue(),'changed-fixture-password');
   await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
+  // The save says so on its own button, ✓ 完成, then the dialog closes; no
+  // line is left under the avatar (user 12-14).
+  await passwordDialog.getByRole('button',{name:'完成',exact:true}).waitFor();
+  await page.screenshot({path:output+'password-saved.png'});
   await passwordDialog.waitFor({state:'hidden'});
-  await page.getByRole('status').filter({hasText:'密码已修改'}).waitFor();
+  assert.equal(await page.locator('.account-saved').count(),0,'a line under the avatar after the password changed');
   assert.equal(state.accountPassword,'changed-fixture-password');
   await page.getByRole('button',{name: '返回',exact:true}).click();
   state.status.vm_running=true;state.status.ready=true;
