@@ -20,6 +20,13 @@ func systemProxy(req *http.Request) (*url.URL, error) {
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "gsettings", "list-recursively", "org.gnome.system.proxy").Output()
 	if err != nil {
+		// gsettings without the GNOME proxy schema (a desktop other than
+		// GNOME, a server image): no desktop proxy is set, as with no
+		// gsettings at all. Any other failure still refuses (CI 12-14).
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "No such schema") {
+			return nil, nil
+		}
 		return nil, errors.New("无法读取主机桌面代理设置，请检查代理软件或设置 HTTPS_PROXY；未切换直连")
 	}
 	return gnomeProxy(req, string(output))
