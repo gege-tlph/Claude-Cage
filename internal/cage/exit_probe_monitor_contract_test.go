@@ -18,6 +18,9 @@ func dialFailureRecord(stage, cause, hop string) string {
 	if hop != "" {
 		record += " hop=" + hop
 	}
+	if stage == managedproxy.DialStageResolve {
+		record += " server=domain"
+	}
 	return record
 }
 

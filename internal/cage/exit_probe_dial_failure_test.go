@@ -27,8 +27,8 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"bind/interface-missing", ErrProxyBindFailed, []string{"本机网卡已不存在", "重新检测"}, false},
 		{"bind/address-unavailable hop=single", ErrInterfaceDialRefused, []string{"地址不可用", "10049", "TUN"}, false},
 		{"bind/refused", ErrProxyBindFailed, []string{"不允许代理核心", "防火墙"}, false},
-		{"resolve/not-found hop=exit", ErrProxyResolveFailed, []string{"代理链出口节点的域名没有解析到地址", "更新订阅"}, true},
-		{"resolve/unavailable", ErrProxyResolveFailed, []string{"DNS 都没有应答"}, false},
+		{"resolve/not-found hop=exit server=domain", ErrProxyResolveFailed, []string{"代理链出口节点的域名没有解析到地址", "更新订阅"}, true},
+		{"resolve/unavailable server=domain", ErrProxyResolveFailed, []string{"DNS 都没有应答"}, false},
 		{"connect/refused hop=relay", ErrProxyConnectFailed, []string{"代理链前置节点拒绝了连接", "端口没有开放"}, true},
 		{"connect/timeout hop=single", ErrProxyConnectFailed, []string{"连接所选节点超时"}, true},
 		{"connect/unreachable", ErrProxyConnectFailed, []string{"没有到代理节点的路由"}, true},
@@ -131,6 +131,37 @@ func TestExitProbeNamesANodeThatDoesNotForward(t *testing.T) {
 	_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 2 * time.Second}, services, time.Minute, unreachable.URL)
 	if !errors.Is(err, ErrProxyConnectFailed) || !strings.Contains(err.Error(), "没有转发数据") {
 		t.Fatalf("expected the node not forwarding, got %v", err)
+	}
+}
+
+// A lookup the core made for a website through the node is no failure of the
+// node: the stream does not record it, and a record without node-domain
+// evidence from an older core does not count.
+func TestTargetDNSDoesNotOutvoteHandshakeTimeout(t *testing.T) {
+	store := useDiagnosticStore(t)
+	stream := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
+	const dial = "[TCP] dial CAGE (match InUser/cage) 127.0.0.1:5000 --> site.example:443 error: "
+	for _, reason := range []string{
+		"dns resolve failed: context deadline exceeded",
+		"context deadline exceeded",
+		"dns resolve failed: context deadline exceeded",
+	} {
+		if _, err := stream.Write([]byte(dial + reason + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Record("warn", "proxy", managedproxy.DialFailureMarker+"resolve/unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), false)
+	if !onlyTimeouts || failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "timeout" {
+		t.Fatalf("expected only a handshake timeout, got %+v, timeouts=%v", failure, onlyTimeouts)
+	}
+	if f := probeDialFailure(failure); f == nil || !strings.Contains(f.Error(), "UDP") {
+		t.Fatalf("unexpected diagnosis: %v", f)
 	}
 }
 
