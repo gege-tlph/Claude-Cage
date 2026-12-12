@@ -424,10 +424,10 @@ internal sealed class MainWindow : Form
         updateTrayItem.Text = newer == null ? InterfaceLanguage.Text("检查更新") : InterfaceLanguage.Format("有新版本 {0}", newer);
     }
 
-    // The tray icon follows the environment: the crab alone, grey when
-    // stopped, with a dot while busy (orange), on an error (red) or when a
-    // newer release is out (blue) (user, 2026-12-01: T3). Its tooltip names
-    // the state as the menu's header does.
+    // The tray icon follows the environment: the app icon (user 12-13), its
+    // crab grey when stopped, with a dot while busy (orange), on an error
+    // (red) or when a newer release is out (blue) (user, 2026-12-01: T3).
+    // Its tooltip names the state as the menu's header does.
     private void UpdateTrayIcon()
     {
         if (InvokeRequired) { BeginInvoke(UpdateTrayIcon); return; }

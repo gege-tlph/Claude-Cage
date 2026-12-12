@@ -38,8 +38,8 @@ for (const platform of ["darwin", "windows"]) {
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
     const about = page.getByRole("region", { name: "关于 Cage lite", exact: true });
     await about.getByText("0.2.3 · 正式版", { exact: true }).waitFor();
-    await about.getByText("aaaaaaaaaaaa", { exact: true }).waitFor();
-    assert.ok(await about.getByText("含未提交修改", { exact: true }).isVisible());
+    // The version only: no build (user 12-13).
+    assert.equal(await about.getByText(/aaaaaaaaaaaa|含未提交修改|未记录/).count(), 0, "the build still shows");
     await about.getByText("已是最新版本", { exact: true }).waitFor();
     assert.equal(await about.getByText(/源码|主分支/).count(), 0, "the main-branch comparison is gone");
 
