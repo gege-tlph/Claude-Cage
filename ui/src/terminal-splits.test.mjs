@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adjacentTerminal, reconcileSplits, resizeTerminalSplit, splitTerminal, terminalGeometry } from "./terminal-splits.mjs";
+import { adjacentTerminal, reconcileSplits, removeTerminalPanes, resizeTerminalSplit, splitTerminal, terminalGeometry } from "./terminal-splits.mjs";
 
 const layout = () => splitTerminal(splitTerminal([], "a", "b", "right", "columns"), "b", "c", "bottom", "rows");
 
@@ -41,4 +41,14 @@ test("deep splits keep enough space for every pane in a small viewport", () => {
   assert.ok(minimum.width > 280 && minimum.height > 160);
   for (const { width, height } of panes.values()) assert.ok(width >= 220 && height >= 128);
   for (const { first, min, max } of dividers) assert.ok(min <= first && first <= max);
+});
+
+test("移出分屏 takes one pane out and the others keep their split", () => {
+  const groups = layout();
+  const [tree] = removeTerminalPanes(groups, new Set(["a"]));
+  assert.equal(tree.id, "rows");
+  assert.deepEqual([tree.first, tree.second], ["b", "c"]);
+  // Out of two, the split goes and the pane left is shown alone.
+  assert.deepEqual(removeTerminalPanes([tree], new Set(["c"])), []);
+  assert.equal(adjacentTerminal(tree, "c", new Set(["b"])), "b");
 });

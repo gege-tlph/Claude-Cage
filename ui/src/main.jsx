@@ -1,6 +1,6 @@
 import { StartupStage } from "./startup-splash.jsx";
 import { TerminalSplitView } from "./terminal-split-view";
-import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
+import { adjacentTerminal, containsPane, removeTerminalPanes, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut } from "./platform.mjs";
@@ -73,7 +73,7 @@ import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./cl
 import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
-import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
+import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
 import { BrowserSettingsPage } from "./browser-settings";
@@ -2323,6 +2323,12 @@ function App() {
     setLayout({ active: tab.id });
     void select(tab.id);
   }} />;
+  const leaveButton = tab => visibleTerminalTree && tab && containsPane(visibleTerminalTree, tab.id) && <LeavePane onClick={() => {
+    const tree = visibleTerminalTree;
+    const next = adjacentTerminal(tree, tab.id, new Set(treePanes(tree).filter(id => id !== tab.id)));
+    setTerminalGroups(previous => removeTerminalPanes(previous, new Set([tab.id])));
+    if (next && activeRef.current === tab.id) void select(next);
+  }} />;
   const focusHeader = tab => {
     if (tab && tab.id !== activeRef.current) void select(tab.id, false);
   };
@@ -2343,7 +2349,7 @@ function App() {
       availability={availability} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
       onSplit={(side, anchor) => newSplit(tab, side, anchor)}
       sidebarButton={(!firstSplitPane || tab.id === firstSplitPane) && sidebarButton(paneSide(tab.id))}
-      exitButton={expandButton(tab)}
+      exitButton={<>{leaveButton(tab)}{expandButton(tab)}</>}
       location={location} triggerRef={!tab || tab.id === active ? terminalTrigger : undefined}
       menu={terminalMenuAt(location) || terminalMenuAt(location + "-right") || terminalMenuAt(location + "-bottom")} onClose={() => closeTab(tab)} />;
   };
