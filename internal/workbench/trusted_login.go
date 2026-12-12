@@ -59,6 +59,20 @@ type trustedLoginRequest struct {
 	Token        string `json:"token,omitempty"`
 	InstanceID   string `json:"instance_id,omitempty"`
 	Password     string `json:"password,omitempty"`
+	// SystemProof stands for the password when 记住我 is turned on: the
+	// system's sign-in the native launcher verified (user 12-13). It is
+	// minted and consumed by the same workload controller.
+	SystemProof string `json:"system_proof,omitempty"`
+}
+
+// localWindowKey marks a trusted-login request that came from this
+// computer's own window (Server.clientRequest), which alone may carry a
+// system proof.
+type localWindowKey struct{}
+
+func fromLocalWindowContext(r *http.Request) bool {
+	local, _ := r.Context().Value(localWindowKey{}).(bool)
+	return local
 }
 
 // Domain errors travel as data through the authenticated launcher client, which
@@ -74,6 +88,10 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var in trustedLoginRequest
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.SystemProof != "" && !fromLocalWindowContext(r) {
+		http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
 		return
 	}
 	d.change.Lock()
@@ -102,7 +120,13 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reply.Error != "" {
-		http.Error(w, reply.Error, 409)
+		// A wrong password is a 400 like every other password check, so the
+		// page says it in the password field (「开启记住我」, user 12-13).
+		status := http.StatusConflict
+		if reply.Error == "密码不正确" {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, reply.Error, status)
 		return
 	}
 	jsonReply(w, map[string]bool{"ok": true})
@@ -127,9 +151,19 @@ func (s *Server) localTrustedLogin(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, trustedLoginReply{Error: "请先注册 Cage lite 用户名和密码，再开始安装"})
 		return
 	}
+	// The system's sign-in in place of the password: only to turn on
+	// 记住我, once, while the proof lasts.
+	proven := false
+	if in.SystemProof != "" {
+		if in.Action != "enable" || !s.systemProofs.consume(in.SystemProof) {
+			jsonReply(w, trustedLoginReply{Error: errSystemProofInvalid.Error()})
+			return
+		}
+		proven = true
+	}
 	devices, err := trustedLocalDir()
 	if err == nil {
-		err = s.account.trustedLogin(in.Action, in.Password, devices)
+		err = s.account.trustedLoginWith(in.Action, in.Password, devices, proven)
 	}
 	reply := trustedLoginReply{}
 	if err != nil {
@@ -155,6 +189,12 @@ var trustedLocalDir = func() (string, error) {
 }
 
 func (a *localAccount) trustedLogin(action, password, devices string) error {
+	return a.trustedLoginWith(action, password, devices, false)
+}
+
+// trustedLoginWith: proven, the system's sign-in stood for the password, so
+// "enable" wraps the data key already open instead of opening it again.
+func (a *localAccount) trustedLoginWith(action, password, devices string, proven bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch action {
@@ -189,16 +229,22 @@ func (a *localAccount) trustedLogin(action, password, devices string) error {
 		if a.record == nil || a.record.TrustedDevice != "" || len(a.key) != 32 {
 			return errors.New("请先用本机账户登录")
 		}
-		if time.Now().Before(a.nextAttempt) {
-			return errors.New("请稍后再试")
-		}
-		key, err := openAccountKey(a.record, password)
-		if err != nil {
-			a.nextAttempt = time.Now().Add(time.Second)
-			return err
+		var key []byte
+		if proven {
+			key = append([]byte(nil), a.key...)
+		} else {
+			if time.Now().Before(a.nextAttempt) {
+				return errors.New("请稍后再试")
+			}
+			opened, err := openAccountKey(a.record, password)
+			if err != nil {
+				a.nextAttempt = time.Now().Add(time.Second)
+				return err
+			}
+			key = opened
+			a.nextAttempt = time.Time{}
 		}
 		defer clear(key)
-		a.nextAttempt = time.Time{}
 		secret := randomToken()
 		raw, err := hex.DecodeString(secret)
 		if err != nil {

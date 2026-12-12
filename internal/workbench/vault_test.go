@@ -191,3 +191,136 @@ func TestVaultOriginAndDuplicateUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 查看密码 / 复制密码 (user 12-13): the system's sign-in stands for the
+// password in this computer's own window only; after a verification the same
+// window shows again without asking for a minute (D1), until it forgets the
+// grace, the account locks, or the minute ends.
+func TestVaultRevealSystemProofAndGrace(t *testing.T) {
+	s := testServer(t)
+	s.account = newTestAccount(t)
+	now := time.Now()
+	vaultNow = func() time.Time { return now }
+	t.Cleanup(func() { vaultNow = time.Now })
+	save := `{"action":"save","entry":{"origin":"https://mail.example.com","username":"alice@example.com","password":"mail-secret"}}`
+	if w := windowRequest(s, "POST", "/api/vault", save, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var db vaultData
+	if json.Unmarshal(windowRequest(s, "GET", "/api/vault", "", "").Body.Bytes(), &db) != nil || len(db.Entries) != 1 {
+		t.Fatal("missing saved entry")
+	}
+	reveal := func(window bool, fields map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+		input := map[string]string{"action": "reveal", "id": db.Entries[0].ID}
+		for k, v := range fields {
+			input[k] = v
+		}
+		b, _ := json.Marshal(input)
+		var w *httptest.ResponseRecorder
+		if window {
+			w = windowRequest(s, "POST", "/api/vault", string(b), "")
+		} else {
+			w = request(s, "POST", "/api/vault", s.origin, string(b), true)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w, out
+	}
+	// A proof from a browser session is refused even when minted.
+	if w, _ := reveal(false, map[string]string{"system_proof": s.systemProofs.mint()}); w.Code == 200 || strings.Contains(w.Body.String(), "mail-secret") {
+		t.Fatal("proof from a browser revealed", w.Code)
+	}
+	proof := s.systemProofs.mint()
+	w, out := reveal(true, map[string]string{"system_proof": proof})
+	if w.Code != 200 || out["password"] != "mail-secret" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	grace, _ := out["grace"].(string)
+	if len(grace) != 64 || out["grace_seconds"] != float64(60) {
+		t.Fatal("no grace after verifying", w.Body.String())
+	}
+	// A proof is good once.
+	if w, _ = reveal(true, map[string]string{"system_proof": proof}); w.Code == 200 {
+		t.Fatal("proof accepted twice")
+	}
+	// The grace: the same window, without asking again.
+	if w, out = reveal(true, map[string]string{"grace": grace}); w.Code != 200 || out["password"] != "mail-secret" || out["grace"] != nil {
+		t.Fatal("grace refused or renewed", w.Code, w.Body.String())
+	}
+	// Not from another window; a grace shown elsewhere ends.
+	if w, _ = reveal(false, map[string]string{"grace": grace}); w.Code == 200 {
+		t.Fatal("grace accepted from a browser")
+	}
+	if w, _ = reveal(true, map[string]string{"grace": grace}); w.Code == 200 {
+		t.Fatal("grace survived its use from another window")
+	}
+	// The window forgets it (focus lost, page left): ended at once.
+	_, out = reveal(true, map[string]string{"account_password": "initial-test-password"})
+	grace, _ = out["grace"].(string)
+	if w = windowRequest(s, "POST", "/api/vault", `{"action":"forget","grace":"`+grace+`"}`, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w, _ = reveal(true, map[string]string{"grace": grace}); w.Code == 200 {
+		t.Fatal("forgotten grace accepted")
+	}
+	// A minute, then it ends.
+	_, out = reveal(true, map[string]string{"account_password": "initial-test-password"})
+	grace, _ = out["grace"].(string)
+	now = now.Add(59 * time.Second)
+	if w, _ = reveal(true, map[string]string{"grace": grace}); w.Code != 200 {
+		t.Fatal("grace ended early", w.Code)
+	}
+	now = now.Add(2 * time.Second)
+	if w, _ = reveal(true, map[string]string{"grace": grace}); w.Code == 200 || !strings.Contains(w.Body.String(), errVaultGraceEnded.Error()) {
+		t.Fatal("grace outlived its minute", w.Code, w.Body.String())
+	}
+	// Locking ends it, and unlocking does not bring it back.
+	_, out = reveal(true, map[string]string{"account_password": "initial-test-password"})
+	grace, _ = out["grace"].(string)
+	s.account.lock()
+	if err := s.account.unlock("initial-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ = reveal(true, map[string]string{"grace": grace}); w.Code == 200 {
+		t.Fatal("grace survived locking")
+	}
+	// A forged grace is refused.
+	if w, _ = reveal(true, map[string]string{"grace": strings.Repeat("a", 64)}); w.Code == 200 {
+		t.Fatal("forged grace accepted")
+	}
+}
+
+// An account without a password (受信任的本机) shows and copies with the
+// system's sign-in, in this computer's own window only (user 12-13, D3).
+func TestVaultRevealTrustedLocalNeedsSystemSignIn(t *testing.T) {
+	s := testServer(t)
+	a, err := loadLocalAccount(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.account = a
+	t.Cleanup(a.lock)
+	if err = a.trustedLogin("create", "", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	save := `{"action":"save","entry":{"origin":"https://mail.example.com","username":"alice","password":"mail-secret"}}`
+	if w := windowRequest(s, "POST", "/api/vault", save, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var db vaultData
+	if json.Unmarshal(windowRequest(s, "GET", "/api/vault", "", "").Body.Bytes(), &db) != nil || len(db.Entries) != 1 {
+		t.Fatal("missing saved entry")
+	}
+	body := func(fields string) string { return `{"action":"reveal","id":"` + db.Entries[0].ID + `"` + fields + `}` }
+	if w := windowRequest(s, "POST", "/api/vault", body(`,"account_password":"anything"`), ""); w.Code == 200 {
+		t.Fatal("trusted-local account revealed without the system's sign-in")
+	}
+	w := windowRequest(s, "POST", "/api/vault", body(`,"system_proof":"`+s.systemProofs.mint()+`"`), "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "mail-secret") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// The agent is no window.
+	if w = windowRequest(s, "POST", "/api/vault", body(`,"system_proof":"`+s.systemProofs.mint()+`"`), jobInitiatorAgent); w.Code == 200 {
+		t.Fatal("agent revealed with a proof")
+	}
+}

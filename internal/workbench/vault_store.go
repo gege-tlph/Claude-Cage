@@ -137,7 +137,7 @@ func (db *vaultData) save(entry vaultEntry) error {
 			index = i
 		}
 		if old.Origin == origin && old.Username == entry.Username && old.ID != entry.ID {
-			return errors.New("此网站已有同名账号，请编辑已有记录")
+			return errors.New("此网站已有同名账号")
 		}
 	}
 	if entry.ID != "" && index < 0 {
@@ -158,6 +158,94 @@ func (db *vaultData) save(entry vaultEntry) error {
 	}
 	db.Blocked = slices.DeleteFunc(db.Blocked, func(s string) bool { return s == origin })
 	return nil
+}
+
+// After 查看密码 or 复制密码 is verified, the same window shows or copies
+// again without asking for a minute (user 12-13, D1). A grace is a token the
+// page keeps in memory only: it forgets it when the window loses focus or is
+// left, and sends "forget" so it ends here too. Locking ends every grace (the
+// key goes; unlocking again rotates the lease it was bound to), and so does
+// asking from another window or connection.
+const (
+	vaultGraceLifetime = time.Minute
+	vaultGraceLimit    = 4
+)
+
+var errVaultGraceEnded = errors.New("免验证时间已结束，请重新验证")
+
+// vaultNow is the clock of the graces; tests move it.
+var vaultNow = time.Now
+
+type vaultGrace struct {
+	expires    time.Time
+	lease      string
+	local      bool
+	connection string
+}
+
+// grantVaultGrace starts a grace for the window that just verified.
+func (a *localAccount) grantVaultGrace(local bool, connection string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := vaultNow()
+	if a.vaultGraces == nil {
+		a.vaultGraces = map[string]vaultGrace{}
+	}
+	for token, grace := range a.vaultGraces {
+		if !now.Before(grace.expires) || grace.lease != a.vaultLease {
+			delete(a.vaultGraces, token)
+		}
+	}
+	// A few windows at most: the oldest gives way.
+	for len(a.vaultGraces) >= vaultGraceLimit {
+		oldest, at := "", time.Time{}
+		for token, grace := range a.vaultGraces {
+			if oldest == "" || grace.expires.Before(at) {
+				oldest, at = token, grace.expires
+			}
+		}
+		delete(a.vaultGraces, oldest)
+	}
+	token := randomToken()
+	a.vaultGraces[token] = vaultGrace{expires: now.Add(vaultGraceLifetime), lease: a.vaultLease, local: local, connection: connection}
+	return token
+}
+
+// checkVaultGrace accepts a grace from the window it was given to, before it
+// ends, while the account stays unlocked.
+func (a *localAccount) checkVaultGrace(token string, local bool, connection string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.key) != 32 {
+		return errors.New("请先解锁 Cage lite")
+	}
+	for issued, grace := range a.vaultGraces {
+		if !equalSecret(issued, token) {
+			continue
+		}
+		if vaultNow().Before(grace.expires) && grace.lease == a.vaultLease && grace.local == local && grace.connection == connection {
+			return nil
+		}
+		delete(a.vaultGraces, issued)
+		break
+	}
+	return errVaultGraceEnded
+}
+
+// endVaultGrace ends a grace at once: its window lost focus or was left.
+func (a *localAccount) endVaultGrace(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for issued := range a.vaultGraces {
+		if equalSecret(issued, token) {
+			delete(a.vaultGraces, issued)
+		}
+	}
+}
+
+// endVaultGraces ends every grace (locking).
+func (a *localAccount) endVaultGraces() {
+	a.vaultGraces = nil
 }
 
 // Reauthentication does not rotate the access epoch or enable automatic login.

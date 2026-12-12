@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -351,6 +352,43 @@ func TestSystemProofChangesThePasswordWithoutLosingData(t *testing.T) {
 	w = windowRequest(s, "POST", "/api/account/recovery-generate", `{"system_proof":"`+s.systemProofs.mint()+`"}`, "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "recovery_key") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+// 修改密码's first step checks the current password and changes nothing; a
+// wrong one waits like 解锁 (user 12-13).
+func TestVerifyPasswordChecksOnly(t *testing.T) {
+	s, _ := accountResetServer(t)
+	record := *s.account.record
+	w := request(s, "POST", "/api/account/verify-password", s.origin, `{"password":"wrong-test-password"}`, true)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "密码不正确") {
+		t.Fatal("wrong password", w.Code, w.Body.String())
+	}
+	// At once again: throttled, even with the right password.
+	if w = request(s, "POST", "/api/account/verify-password", s.origin, `{"password":"initial-test-password"}`, true); w.Code != 400 || !strings.Contains(w.Body.String(), "请稍后再试") {
+		t.Fatal("not throttled", w.Code, w.Body.String())
+	}
+	s.account.mu.Lock()
+	s.account.nextAttempt = time.Time{}
+	s.account.mu.Unlock()
+	if w = request(s, "POST", "/api/account/verify-password", s.origin, `{"password":"initial-test-password"}`, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(record, *s.account.record) || !s.account.view().Unlocked {
+		t.Fatal("verifying changed the account")
+	}
+	// A system proof is not taken here: the save consumes it.
+	proof := s.systemProofs.mint()
+	if w = windowRequest(s, "POST", "/api/account/verify-password", `{"system_proof":"`+proof+`"}`, ""); w.Code != 400 {
+		t.Fatal("proof accepted", w.Code, w.Body.String())
+	}
+	if !s.systemProofs.consume(proof) {
+		t.Fatal("proof used up")
+	}
+	// Locked: refused.
+	s.account.lock()
+	if w = request(s, "POST", "/api/account/verify-password", s.origin, `{"password":"initial-test-password"}`, true); w.Code != http.StatusLocked {
+		t.Fatal("locked", w.Code, w.Body.String())
 	}
 }
 

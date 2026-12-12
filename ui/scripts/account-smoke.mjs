@@ -2,13 +2,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createWorkbench } from './workbench-fixture.mjs';
-const output = fileURLToPath(new URL('../../.oil-ui/local-account/shots/', import.meta.url));
+const output = (process.env.CAGE_ACCOUNT_CAPTURE || fileURLToPath(new URL('../../.oil-ui/local-account/shots/', import.meta.url))).replace(/[\\/]?$/, '/');
 await fs.mkdir(output, { recursive: true });
 let launchAcks = 0;
-const {browser,page,state,errors} = await createWorkbench({nativeRequest: async ({action}) => {
+const {browser,page,state,errors} = await createWorkbench({nativeRequest: async ({action,operation}) => {
   if (action === 'workbenchReady') { launchAcks++; return true; }
+  if (action === 'verifySystemAccount') return operation === 'status' ? {available:true} : {verified:true, proof:'fixture-system-proof'};
   return null;
 }});
+// Light and dark, not in the middle of a shake or a slide.
+const shots = async (name) => {
+  for (const theme of ['light','dark']) {
+    await page.emulateMedia({colorScheme:theme});
+    await page.waitForTimeout(250);
+    await page.waitForFunction(()=>document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().iterations===Infinity));
+    await page.screenshot({path:output+`${name}-${theme}.png`});
+  }
+  await page.emulateMedia({colorScheme:'light'});
+};
 await page.exposeFunction('fixtureLaunchAcks', () => launchAcks);
 const accountMenu = () => page.getByRole('button', { name: /^账户菜单，/ });
 async function checkMenuLayout() {
@@ -93,26 +104,72 @@ try {
   await passwordDialog.waitFor({state:'hidden'});
   assert.equal(await page.getByRole('button',{name:'修改密码',exact:true}).evaluate(el=>el===document.activeElement),true);
   await page.getByRole('button',{name:'修改密码',exact:true}).click();
-  await page.getByLabel('当前密码',{exact:true}).fill('wrong-password');
-  await page.getByLabel('新密码',{exact:true}).fill('changed-fixture-password');
-  await page.getByLabel('确认新密码',{exact:true}).fill('mismatched-password');
+  // First the current password alone; 下一步 waits for it (user 12-13).
+  const current=passwordDialog.getByLabel('当前密码',{exact:true});
+  const newPassword=passwordDialog.getByLabel('新密码',{exact:true});
+  const confirmPassword=passwordDialog.getByLabel('确认新密码',{exact:true});
+  const next=passwordDialog.getByRole('button',{name:'下一步',exact:true});
+  const passedLine=passwordDialog.getByRole('status').filter({hasText:'已验证'});
+  const verifyCalls=()=>state.requests.filter(r=>r.path==='/account/verify-password').length;
+  assert.equal(await newPassword.count(),0);
+  assert.equal(await confirmPassword.count(),0);
+  assert.equal(await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).count(),0);
+  assert.ok(await next.isDisabled(),'下一步 before anything is typed');
+  await shots('password-step1');
+  // A wrong one (Enter submits): the field empties and says so; no line below.
+  await current.fill('wrong-password');
+  await current.press('Enter');
+  await passwordDialog.getByRole('alert').filter({hasText:'密码不正确'}).waitFor();
+  assert.equal(await current.inputValue(),'');
+  assert.equal(await current.getAttribute('placeholder'),'密码不正确');
+  assert.equal(await passwordDialog.locator('.account-error').count(),0,'a wrong password took a line of its own');
+  assert.equal(await newPassword.count(),0);
+  assert.equal(verifyCalls(),1);
+  await shots('password-wrong');
+  await page.waitForTimeout(1100);
+  await current.fill('fixture-password');
+  await next.click();
+  // Passed: one line 已验证, the new password under it, focused; 保存密码.
+  await passedLine.waitFor();
+  await newPassword.waitFor();
+  assert.equal(await current.isVisible(),false);
+  assert.equal(await newPassword.evaluate(el=>el===document.activeElement),true,'focus on 新密码');
+  assert.equal(await next.count(),0);
+  assert.equal(verifyCalls(),2);
+  assert.equal(state.accountPassword,'fixture-password','verifying changed the password');
+  await shots('password-step2');
+  await newPassword.fill('changed-fixture-password');
+  await confirmPassword.fill('mismatched-password');
   await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
   await passwordDialog.getByRole('alert').filter({hasText:'两次密码不一致'}).waitFor();
-  await page.getByLabel('确认新密码',{exact:true}).fill('changed-fixture-password');
-  await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
-  await passwordDialog.getByRole('alert').filter({hasText:'密码不正确'}).waitFor();
-  assert.equal(await page.getByLabel('新密码',{exact:true}).inputValue(),'changed-fixture-password');
+  assert.equal(await confirmPassword.inputValue(),'');
+  await confirmPassword.fill('changed-fixture-password');
   await page.keyboard.press('Escape');
   const discard=page.getByRole('dialog',{name:'放弃尚未保存的密码修改？',exact:true});
   await discard.getByRole('button',{name:'取消',exact:true}).click();
-  assert.equal(await page.getByLabel('新密码',{exact:true}).inputValue(),'changed-fixture-password');
+  assert.equal(await newPassword.inputValue(),'changed-fixture-password');
   await page.screenshot({path:output+'password.png'});
-  await page.getByLabel('当前密码',{exact:true}).fill('fixture-password');
-  await page.getByLabel('新密码',{exact:true}).fill('changed-fixture-password');
-  await page.getByLabel('确认新密码',{exact:true}).fill('changed-fixture-password');
+  // The password changed meanwhile: the save is refused, back to the first
+  // step, which says it in its field; the new password is kept.
+  state.accountPassword='changed-elsewhere-password';
+  await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
+  await passwordDialog.getByRole('alert').filter({hasText:'密码不正确'}).waitFor();
+  await current.waitFor();
+  assert.equal(await current.getAttribute('placeholder'),'密码不正确');
+  assert.equal(await newPassword.count(),0);
+  await page.waitForTimeout(1100);
+  state.accountPassword='fixture-password';
+  // The system's sign-in passes at once, checked at the save.
+  await passwordDialog.getByRole('button',{name:'忘记密码？',exact:true}).click();
+  await passwordDialog.getByRole('button',{name:/^验证 (Windows|Mac) 账户$/}).click();
+  await passedLine.waitFor();
+  assert.equal(verifyCalls(),2,'a system proof was sent to verify-password');
+  assert.equal(await newPassword.inputValue(),'changed-fixture-password');
+  assert.equal(await confirmPassword.inputValue(),'changed-fixture-password');
   await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
   await passwordDialog.waitFor({state:'hidden'});
   await page.getByRole('status').filter({hasText:'密码已修改'}).waitFor();
+  assert.equal(state.accountPassword,'changed-fixture-password');
   await page.getByRole('button',{name: '返回',exact:true}).click();
   state.status.vm_running=true;state.status.ready=true;
   await page.reload();

@@ -21,7 +21,8 @@
 .account-entry .account-field { font-size: 14px; font-weight: 550; }
 /* Holds the card's place while the account loads, so the exit button stays at the bottom. */
 .account-entry-pending { flex: 1; }
-.account-gate .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Said to screen readers only, on the lock and in settings' dialogs alike. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .account-entry {
   width: min(100%, 420px);
   margin: auto;
@@ -641,7 +642,19 @@
   transition: border-color var(--duration-fast, 130ms) var(--ease-out, ease), box-shadow var(--duration-fast, 130ms) var(--ease-out, ease);
 }
 .account-key-input input::placeholder { color: var(--muted); font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
-.account-step-miss { margin: 10px 0 0; font-size: 13px; color: var(--danger); }
+/* A wrong recovery key: said in red where the arrow was (user 12-13, S5). */
+.account-key-input .account-key-miss {
+  position: absolute;
+  right: 14px;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  font-family: var(--ui-font-family, inherit);
+  font-size: 13px;
+  color: var(--danger);
+  pointer-events: none;
+}
+.account-key-input.wrong input { padding-right: 150px; }
 .account-step-link { margin-top: 18px; font-size: 13px; }
 .account-step-group { width: 100%; margin-top: 26px; text-align: left; }
 .account-step-group h2 { margin: 0 0 7px 14px; font-size: 12px; font-weight: 600; color: var(--danger); }
@@ -726,8 +739,73 @@
 /* The password or, forgotten, the system's sign-in (AccountProof). */
 .account-proof { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .account-proof-switch { align-self: flex-start; font-size: 12px; }
-.account-proof .account-proof-verify { width: 100%; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; gap: 7px; }
-.account-proof-done { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; margin: 0; border-radius: 9px; font-size: 13px; color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); }
+.account-proof .verify-button { width: 100%; min-height: 40px; }
+/* 修改密码 (user 12-13): the current password passed shows as one line, as a
+   verified VerifyButton; the new password slides out under it. */
+.account-proof-passed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--success) 9%, var(--paper));
+  color: var(--success);
+  font-size: 0.8571rem;
+}
+.account-proof-passed > svg { flex: none; }
+.account-password-new { display: grid; grid-template-rows: 1fr; }
+.account-password-new > div { min-height: 0; display: flex; flex-direction: column; gap: 18px; }
+.account-password-new.slide { animation: account-password-slide 200ms var(--ease-out) both; }
+/* Room for the focus ring while the block is clipped. */
+.account-password-new.slide > div { overflow: hidden; padding: 4px; margin: -4px; }
+@keyframes account-password-slide {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .account-password-new.slide { animation: none; } }
+/* The system verification button (VerifyButton, user 12-13): verifying
+   keeps its colour; verified is green; a failure or a cancel is red, with
+   its reason in the button, and stays clickable (重新验证). */
+.verify-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; }
+.verify-button > svg { flex: none; }
+.verify-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.verify-button[aria-disabled="true"] { cursor: default; }
+.verify-button[aria-disabled="true"]:active { transform: none; }
+.verify-button.verified,
+.verify-button.verified:hover:not(:disabled) {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--line));
+  background: color-mix(in srgb, var(--success) 9%, var(--paper));
+}
+.verify-button.failed,
+.verify-button.failed:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--paper));
+}
+.verify-button.failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 11%, var(--paper)); }
+.verify-button.primary.failed,
+.verify-button.primary.failed:hover:not(:disabled) { box-shadow: none; }
+.verify-button.failed:focus-visible { outline-color: var(--danger); }
+.verify-button.shake-odd { animation: account-wrong-shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.verify-button.shake-even { animation: verify-shake-again 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+@keyframes verify-shake-again {
+  0%, 100% { transform: translateX(0); }
+  14% { transform: translateX(-10px); }
+  28% { transform: translateX(9px); }
+  42% { transform: translateX(-7px); }
+  56% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  84% { transform: translateX(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .verify-button.shake-odd,
+  .verify-button.shake-even { animation: none; }
+}
 /* What clearing sign-ins in a running environment ends (M-71-2). */
 .account-step-ends { width: 100%; margin: 8px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--warning, #b7791f); }
 .account-delete-dialog .account-step-ends { margin: -8px 0 0; }

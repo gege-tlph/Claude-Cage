@@ -148,5 +148,6 @@ func (a *localAccount) lockAccess(logout bool) error {
 	}
 	clear(a.key)
 	a.key = nil
+	a.endVaultGraces()
 	return nil
 }
