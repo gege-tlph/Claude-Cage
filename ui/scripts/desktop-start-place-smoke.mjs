@@ -86,7 +86,7 @@ try {
   await page.waitForTimeout(4000);
   assert.ok(await desktopView.isVisible(), "the Desktop page stays after a start from it");
   assert.equal(await browserLane.isVisible(), false, "the restored tab does not open the browser page");
-  await page.locator(".desktop-not-started").getByRole("heading", { name: "未启动", exact: true }).waitFor();
+  await page.locator(".desktop-not-started").getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   assert.equal(screens, screensBefore, "an app that is not running after the start opens no screen");
   assert.equal(await lostScreen.isVisible(), false, "no 画面连接已断开 after the start");
 
