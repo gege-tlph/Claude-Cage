@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from "react";
-import { Check, CircleAlert, Copy, Eye, EyeOff, KeyRound, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, CircleAlert, Copy, Eye, EyeOff, KeyRound, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import "./password-vault.css";
 import { useTranslation } from "./interface-language.mjs";
@@ -45,48 +46,134 @@ export function usePasswordVault(ready, tab) {
   return { state, act };
 }
 
-export function BrowserVaultBar({ tab, vault, onManage, ready, menu = false }) {
+// The browser's passwords (user 12-13: the ⋯ menu block 不够优雅): a key at
+// the end of the address bar, shown while the site has saved accounts or a
+// password waits to be saved, opens a panel under it. Click an account to
+// fill it and the panel goes: the page shows it filled. After a sign-in the
+// save / update prompt opens by itself, once; closed, the key keeps a dot.
+// The ⋯ menu keeps one 密码 item that opens the same panel.
+const siteHost = (tab, origin) => {
+  try { return new URL(tab.url || origin).host; } catch { return origin || ""; }
+};
+const accountName = (tr, value) => value || tr("未填写用户名");
+// fallbackFocus: where the focus goes when the panel closes and the key goes
+// with it (no account, nothing to save): the ⋯ menu's button.
+export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus }) {
   const tr = useTranslation();
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const { state, act } = vault;
   const entries = state.tab === tab.id ? state.entries : [];
   const candidate = state.candidates.find(value => value.tab === tab.id);
-  useEffect(() => { setOpen(false); setMessage(""); }, [tab.id, tab.url]);
-  const run = async (input, success) => {
-    setBusy(true); setMessage("");
-    try { await act(input); setMessage(success); }
-    catch (error) { setMessage(error.message); }
-    finally { setBusy(false); }
+  const [busy, setBusy] = useState(false), [failure, setFailure] = useState(null);
+  const key = useRef(null), panel = useRef(null), seen = useRef(new Set()), running = useRef(false);
+  const headingId = useId();
+  // The panel hangs under the address bar, outside its form: inside, its
+  // focus would light the bar up as if the address were being typed.
+  const [host, setHost] = useState(null);
+  useLayoutEffect(() => { setHost(key.current?.closest(".address-bar-wrap") || null); });
+  // A new save / update prompt opens the panel by itself, once; the page keeps the focus.
+  useEffect(() => {
+    if (!candidate || seen.current.has(candidate.id)) return;
+    seen.current.add(candidate.id);
+    onOpen("auto");
+  }, [candidate?.id]);
+  useEffect(() => { setFailure(null); }, [open, tab.id, candidate?.id]);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = event => { if (!key.current?.contains(event.target) && !panel.current?.contains(event.target)) onClose(); };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
+  useEffect(() => {
+    if (open === "user" && host) panel.current?.querySelector("button:not(:disabled)")?.focus();
+  }, [open, Boolean(host)]);
+  // Under the key's end of the bar, kept 8px inside the window (narrow panes).
+  useLayoutEffect(() => {
+    if (!open || !host || !panel.current) return;
+    const bar = host.getBoundingClientRect(), width = panel.current.offsetWidth;
+    const right = Math.max(Math.min(0, bar.right - width - 8), bar.right - window.innerWidth + 8);
+    panel.current.style.right = `${right}px`;
+  }, [open, host]);
+  if (!open && !entries.length && !candidate) return null;
+  const close = () => {
+    const stays = entries.length > 0 || Boolean(candidate);
+    onClose();
+    setTimeout(() => (stays ? key.current : fallbackFocus?.current)?.focus(), 0);
   };
-  return <div className="vault-browser" onKeyDown={event => {
-    if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); event.currentTarget.querySelector("button").focus(); }
-  }}>
-    <div className="vault-browser-heading">
-      <button className={menu ? "browser-menu-item" : "text-button"} role={menu ? "menuitem" : undefined}
-        aria-expanded={open} onClick={() => setOpen(!open)}>
-        <KeyRound size={16} /><span>{tr("密码")}{entries.length ? " · " + tr("{0} 个账号", entries.length) : ""}</span>
-      </button>
-      {message && <span role="status">{message}</span>}
-    </div>
-    {candidate && <div className="vault-save" role="region" aria-label={tr("保存网站密码")}>
-      <div><strong>{candidate.update ? tr("更新此账号的密码？") : tr("保存此账号密码？")}</strong>
-        <span>{candidate.origin} · {candidate.username || tr("未填写用户名")}</span>
-        </div>
-      <div className="vault-actions">
-        <button className="primary" disabled={busy} onClick={() => run({ action: "save", candidate: candidate.id }, tr("密码已保存"))}>{candidate.update ? tr("更新密码") : tr("保存密码")}</button>
-        <button disabled={busy} onClick={() => run({ action: "dismiss", candidate: candidate.id }, "")}>{tr("暂不保存")}</button>
-        <button className="text-button" disabled={busy} onClick={() => run({ action: "never", candidate: candidate.id }, tr("此网站不再提示保存"))}>{tr("此网站不再提示")}</button>
+  // Buttons are not disabled while a request runs: a disabled button drops
+  // the focus, and Esc would no longer reach the panel. A second click waits.
+  const run = async (input, where) => {
+    if (running.current) return;
+    running.current = true; setBusy(true); setFailure(null);
+    try { await act(input); onClose(); }
+    catch (error) { setFailure({ where, text: localizeBackendMessage(error.message, tr) }); }
+    finally { running.current = false; setBusy(false); }
+  };
+  const avatar = name => <span className="vault-key-avatar" aria-hidden="true">{(name || "?").slice(0, 1).toUpperCase()}</span>;
+  let body;
+  if (candidate) {
+    const name = accountName(tr, candidate.username);
+    body = <>
+      <div className="vault-key-account static">{avatar(candidate.username)}
+        <span className="vault-key-name"><b>{name}</b><small aria-hidden="true">••••••••</small></span></div>
+      {failure && <p className="vault-key-failure" role="alert">{failure.text}</p>}
+      <div className="vault-key-actions">
+        <button type="button" className="text-button" onClick={() => run({ action: "never", candidate: candidate.id }, "never")}>{tr("此网站不再提示")}</button>
+        <button type="button" onClick={() => run({ action: "dismiss", candidate: candidate.id }, "dismiss")}>{tr("暂不保存")}</button>
+        <button type="button" className="primary" onClick={() => run({ action: "save", candidate: candidate.id }, "save")}>{candidate.update ? tr("更新") : tr("保存")}</button>
       </div>
-    </div>}
-    {open && <div className="vault-picker" role="region" aria-label={tr("当前网站的密码")}>
-      {!ready ? <p>{tr("请先启动环境")}</p> : !state.available ? <p>{state.message || tr("正在连接浏览器密码功能…")}</p> :
-        entries.length ? entries.map(entry => <button className="vault-account-choice" key={entry.id} disabled={busy}
-          onClick={() => run({ action: "fill", tab: tab.id, id: entry.id, document: state.document }, tr("已填写，请在网页中提交登录"))}>
-          <span>{entry.username || tr("未填写用户名")}</span><span>{tr("填入账号密码")}</span>
-        </button>) : <p>{tr("此网站尚未保存账号密码。")}</p>}
-      <button className="text-button" onClick={onManage}>{tr("管理密码保险箱")}</button>
-    </div>}
-  </div>;
+    </>;
+  } else {
+    body = <>
+      {!ready ? <p className="vault-key-state">{tr("请先启动环境")}</p>
+        : !state.available ? <p className="vault-key-state">{state.message || tr("正在连接浏览器密码功能…")}</p>
+        : entries.length ? entries.map(entry => {
+          const failed = failure?.where === entry.id;
+          return <button type="button" key={entry.id} className={`vault-key-account ${failed ? "failed" : ""}`}
+            title={tr("填入账号密码")} onClick={() => run({ action: "fill", tab: tab.id, id: entry.id, document: state.document }, entry.id)}>
+            {avatar(entry.username)}
+            <span className="vault-key-name"><b>{accountName(tr, entry.username)}</b>
+              {failed ? <small role="alert">{failure.text}</small> : <small aria-hidden="true">••••••••</small>}</span>
+          </button>;
+        }) : <p className="vault-key-state">{tr("无已保存的账号")}</p>}
+      <div className="vault-key-foot">
+        <button type="button" className="vault-key-account vault-key-manage" onClick={() => { onClose(); onManage(); }}>
+          <Settings size={16} aria-hidden="true" /><span>{tr("管理密码")}</span></button>
+      </div>
+    </>;
+  }
+  return <>
+    <button type="button" ref={key} className={`vault-key ${candidate ? "pending" : ""}`} aria-label={tr("密码")} title={tr("密码")}
+      aria-haspopup="dialog" aria-expanded={Boolean(open)} onClick={() => open ? onClose() : onOpen("user")}>
+      <KeyRound size={15} />
+    </button>
+    {open && host && createPortal(<div className="vault-key-panel" ref={panel} role="dialog" aria-labelledby={headingId} aria-busy={busy} onKeyDown={event => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const buttons = [...panel.current.querySelectorAll(".vault-key-account:not(.static):not(:disabled)")];
+      const index = buttons.indexOf(document.activeElement);
+      if (index < 0) return;
+      event.preventDefault();
+      buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length].focus();
+    }}>
+      <div className="vault-key-head"><strong id={headingId}>{candidate ? (candidate.update ? tr("更新密码") : tr("保存密码")) : tr("密码")}</strong>
+        <span>{siteHost(tab, state.origin)}</span></div>
+      {body}
+    </div>, host)}
+  </>;
+}
+
+// The ⋯ menu's 密码: the count of the site's accounts at the end, a dot while
+// a password waits to be saved; it opens the key's panel.
+export function BrowserPasswordMenuItem({ tab, vault, onOpen }) {
+  const tr = useTranslation();
+  const { state } = vault;
+  const count = state.tab === tab.id ? state.entries.length : 0;
+  const pending = state.candidates.some(value => value.tab === tab.id);
+  return <button className="browser-menu-item browser-passwords-item" role="menuitem" onClick={() => onOpen("user")}>
+    <KeyRound size={16} /><span>{tr("密码")}</span>
+    {pending && <span className="vault-menu-dot" aria-hidden="true" />}
+    {count > 0 && <span className="browser-menu-shortcut">{tr("{0} 个账号", count)}</span>}
+  </button>;
 }
 
 // 设置 › 密码保险箱 (user 12-13): names and states only. The records are

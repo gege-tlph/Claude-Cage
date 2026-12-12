@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Columns2, Rows2, Archive, ArrowLeft, ArrowRight, ChevronRight, FolderOpen,
   Globe2, Cookie, Settings, Puzzle, ScanEye, MoreHorizontal, PanelLeftOpen, Plus, RefreshCw, X } from "lucide-react";
-import { BrowserVaultBar } from "./password-vault";
+import { BrowserPasswordKey, BrowserPasswordMenuItem } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
 import { BrowserDownloads } from "./browser-downloads";
@@ -113,8 +113,15 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
   const usable = canUseBrowser(availability);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cookiesOpen, setCookiesOpen] = useState(false);
+  // The passwords panel under the address bar's key: "user" when asked for
+  // (focus goes in), "auto" when a save prompt opened it (the page keeps it).
+  // One popup at a time: it and the ⋯ menu close each other.
+  const [passwordsOpen, setPasswordsOpen] = useState(false);
+  const passwords = vault && !tab.login && !tab.incognito && tab.kind === "web";
   const toolsTrigger = useRef(), toolsMenu = useRef();
-  useEffect(() => { setToolsOpen(false); setCookiesOpen(false); }, [tab.id]);
+  useEffect(() => { setToolsOpen(false); setCookiesOpen(false); setPasswordsOpen(false); }, [tab.id]);
+  useEffect(() => { if (toolsOpen) setPasswordsOpen(false); }, [toolsOpen]);
+  const openPasswords = how => { setToolsOpen(false); setPasswordsOpen(how); };
   useEffect(() => {
     if (!toolsOpen) return;
     toolsMenu.current?.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
@@ -214,7 +221,9 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
       </div>
       {tab.resumeAuthorization && <button type="button" disabled={!usable}
         onClick={() => action("/browser/resume-authorization", { id: tab.id })}>{tr("返回授权页")}</button>}
-      <BrowserAddressBar tab={tab} tabs={tabs} ready={usable} onNavigate={onNavigate} onSelect={onSelect} />
+      <BrowserAddressBar tab={tab} tabs={tabs} ready={usable} onNavigate={onNavigate} onSelect={onSelect}
+        trailing={passwords && <BrowserPasswordKey tab={tab} vault={vault} ready={usable} open={passwordsOpen}
+          onOpen={openPasswords} onClose={() => setPasswordsOpen(false)} onManage={onManageVault} fallbackFocus={toolsTrigger} />} />
       <BrowserFavorites current={tab} shortcuts={focused} ready={usable} onOpen={onOpen} />
       <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} />
       <button className="icon-button browser-more-trigger" aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}
@@ -233,7 +242,11 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
       onClick={event => {
         const item = event.target.closest('[role="menuitem"]');
         // Closing the browser hides this header: focus goes with the view.
-        if (item && !item.closest(".vault-browser")) { setToolsOpen(false); if (!item.classList.contains("browser-close-item")) toolsTrigger.current?.focus(); }
+        if (item) {
+          setToolsOpen(false);
+          // 关闭浏览器 hides this header; 密码 sends the focus into its panel.
+          if (!item.classList.contains("browser-close-item") && !item.classList.contains("browser-passwords-item")) toolsTrigger.current?.focus();
+        }
       }}>
       <div className="browser-more-actions">
         <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={onNewPrivate}><ScanEye size={16} />{tr("新建无痕标签")}</button>
@@ -242,12 +255,12 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
         <button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={() => onSettings('extensions')}><Puzzle size={16} />{tr("扩展")}</button>
         <BrowserHistory menu shortcuts={focused} ready={usable} onOpen={onOpen} returnFocusRef={toolsTrigger} />
         <BrowserDownloads menu anchorRef={toolsTrigger} downloads={downloads} ready={usable} onStatus={onStatus} />
+        {passwords && <BrowserPasswordMenuItem tab={tab} vault={vault} onOpen={openPasswords} />}
         {tab.kind === "editor" && <button className="browser-menu-item" role="menuitem" aria-label={tr("恢复编辑器")} title={tr("单独重启编辑器")}
           disabled={!canOpenEditor(availability) || recoveringEditor} onClick={onRecover}>
           <RefreshCw size={16} className={recoveringEditor ? "spin" : ""} /><span>{tr("恢复编辑器")}</span>
         </button>}
       </div>
-      {vault && !tab.login && !tab.incognito && tab.kind === "web" && <BrowserVaultBar menu tab={tab} vault={vault} ready={usable} onManage={onManageVault} />}
       <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!usable} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button>
         {onCloseBrowser && <button className="browser-menu-item browser-close-item" role="menuitem" title={tr("关闭浏览器并返回之前的页面")}
           onClick={onCloseBrowser}><X size={16} />{tr("关闭浏览器")}</button>}</div>

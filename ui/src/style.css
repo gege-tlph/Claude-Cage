@@ -3848,19 +3848,6 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .cookie-editor .cookie-check > input:not([role="switch"]) { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
 .cookie-editor .cookie-check:has(> input[role="switch"]) { gap: 8px; }
 .cookie-editor-note { color: var(--muted); margin: 0; }
-.browser-more-menu .vault-browser {
-  border-top: 1px solid var(--line);
-  padding: 2px 0 0;
-  margin-top: 2px;
-}
-.browser-more-menu .vault-browser-heading {
-  display: grid;
-  gap: 4px;
-}
-.browser-more-menu .vault-picker,
-.browser-more-menu .vault-save,
-.browser-more-menu .vault-browser-heading > span { padding: 8px 12px; }
-.browser-more-menu .vault-account-choice { flex-wrap: wrap; }
 .split-chrome .navigation-row { flex-wrap: wrap; height: auto; min-height: var(--workbench-header-height); gap: 3px; padding: 3px 6px; }
 .split-chrome .browser-tab-bar, .workspace-split .content-heading { padding-inline: 6px; gap: 2px; }
 .workspace-split .content-breadcrumb > button { max-width: 45%; }
