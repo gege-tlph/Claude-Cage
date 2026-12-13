@@ -9,6 +9,7 @@ import { Modal } from "./modal";
 import { PopupMenu } from "./popup-menu";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { withHttps } from "./web-address.mjs";
 
 const emptyBrowser = { available: false, entries: [], candidates: [] };
 export function usePasswordVault(ready, tab) {
@@ -374,8 +375,7 @@ function VaultEntryDialog({ entry, onConfirm, onClose, onSaved }) {
   // A bare host is taken as an HTTPS site: the vault keeps HTTPS sites only
   // (vault_store.go vaultOrigin), and the browser's own check of a URL field
   // would refuse "mail.example.com" in a bubble of its own (UI scan 12-14).
-  const withScheme = (origin) => { const value = origin.trim(); return !value || value.includes("://") ? value : `https://${value}`; };
-  const { phase, run } = useAction(() => api("/vault", { action: "save", entry: { ...draft, origin: withScheme(draft.origin) } }));
+  const { phase, run } = useAction(() => api("/vault", { action: "save", entry: { ...draft, origin: withHttps(draft.origin) } }));
   const ready = Boolean(draft.origin.trim()) && (editing || Boolean(draft.password));
   const ids = { origin: useId(), username: useId(), password: useId() };
   const dirty = editing
@@ -453,7 +453,7 @@ function VaultVerifyDialog({ entry, mode, systemOnly, onClose, onVerified }) {
     if (value.system_proof) void reveal({ system_proof: value.system_proof });
   };
   return <Modal title={mode === "copy" ? tr("复制密码") : tr("查看密码")} onClose={() => { if (!pending.current) onClose(); }}>
-    <form className="account-password-dialog vault-dialog" onSubmit={event => { event.preventDefault(); if (proof.password) void reveal({ account_password: proof.password }); }}>
+    <form className="account-password-dialog vault-dialog" noValidate onSubmit={event => { event.preventDefault(); if (proof.password) void reveal({ account_password: proof.password }); }}>
       <p className="account-step-who vault-dialog-who">{entry.origin} · {entry.username || tr("无用户名")}</p>
       <AccountProof label={tr("账户密码")} value={proof} onChange={change} systemOnly={systemOnly} byName={false}
         purpose={mode === "copy" ? "复制保存的密码" : "查看保存的密码"} {...refusals} />

@@ -8,6 +8,7 @@ import { translate } from "./message-catalog.mjs";
 import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute } from "./ferry-chain.mjs";
 import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { ferryOwnLink } from "./ferry-link.mjs";
+import { withHttps } from "./web-address.mjs";
 import { regionLabel } from "./proxy-region.mjs";
 import { FERRY_SERVER } from "./ferry-preset.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
@@ -180,7 +181,7 @@ export function FerryCard({ label, back, help, tools, head, body, status, action
         <span className="ferry-card-tools">{help && <FerryHelp topic={help} />}{tools}</span>
       </div>
       <div className="ferry-card-head">{head}</div>
-      {onSubmit ? <form className="ferry-card-form" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>{rows}</form> : rows}
+      {onSubmit ? <form className="ferry-card-form" noValidate onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>{rows}</form> : rows}
       {children}
     </section>
   );
@@ -298,10 +299,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   }, []);
   const accountMade = run.current.done.has("account");
   const field = (key) => ({ value: form[key], onChange: (event) => setForm({ ...form, [key]: event.target.value }) });
-  const serverValid = httpsAddress(form.server);
+  // A bare host in either field is an HTTPS address (web-address.mjs): the
+  // fields are plain text, with no bubble of the browser's own (UI scan 12-14).
+  const server = withHttps(form.server);
+  const relayLink = withHttps(form.relay);
+  const serverValid = httpsAddress(server);
   // Inline, an empty field keeps the relay subscription imported before.
-  const relayLinkIsFerry = Boolean(form.relay.trim()) && ferryOwnLink(form.relay, form.server);
-  const relayValid = httpsAddress(form.relay) && !relayLinkIsFerry || Boolean(keptRelay) && !form.relay.trim();
+  const relayLinkIsFerry = Boolean(relayLink) && ferryOwnLink(relayLink, server);
+  const relayValid = httpsAddress(relayLink) && !relayLinkIsFerry || Boolean(keptRelay) && !relayLink;
   const stepList = inline ? STEPS.filter(([key]) => key !== "account") : STEPS;
   const passwordShort = form.password.length > 0 && [...form.password].length < 8;
   const loginValid = Boolean(form.username.trim()) && [...form.username.trim()].length <= 40 && [...form.password].length >= 8;
@@ -359,7 +364,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
 
   const steps = {
     relay: async (ctx) => {
-      const url = form.relay.trim();
+      const url = relayLink;
       // The relay imported before — by this run, or before the inline card.
       let kept = ctx.relaySource || keptRelay;
       if (kept && !url) {
@@ -418,7 +423,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       const before = await api("/proxy");
       // The relay subscription the chain will use goes along: Ferry's link
       // there is refused even when the sign-in goes through another relay.
-      const login = () => api("/ferry/login", { server: form.server.trim(), username: form.username.trim(), password: form.password, relay_source: ctx.relaySource?.id || "" });
+      const login = () => api("/ferry/login", { server, username: form.username.trim(), password: form.password, relay_source: ctx.relaySource?.id || "" });
       // A route still on a relay subscription being replaced (Ferry refused
       // it as its own link, say) signs in through the new relay instead:
       // Ferry checks the relay the sign-in goes through (review 12-12 #3).
@@ -583,7 +588,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     if (running || !relayValid || !serverValid) return;
     const ctx = run.current;
     // A changed link imports it again, then measures and chains anew.
-    if (ctx.done.has("relay") && form.relay.trim() && form.relay.trim() !== ctx.relayUrl) {
+    if (ctx.done.has("relay") && relayLink && relayLink !== ctx.relayUrl) {
       for (const key of ["relay", "connect", "chain"]) { ctx.done.delete(key); mark(key, undefined); }
     }
     if (!(await runSteps(RELAY_STEPS))) return;
@@ -603,7 +608,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // Signs a computer out from the dialog with this sign-in's user name and
   // password, then signs in again: on through the steps.
   const revokeDevice = async (id) => {
-    await api("/ferry/devices/revoke", { server: form.server.trim(), username: form.username.trim(), password: form.password, device_id: id });
+    await api("/ferry/devices/revoke", { server, username: form.username.trim(), password: form.password, device_id: id });
     setDevices(null);
     await submitLogin();
   };
@@ -621,7 +626,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           {back && <button type="button" className="icon-button" aria-label={tr(back.close ? "关闭" : "返回")} title={tr(back.close ? "关闭" : "返回")} disabled={busy} onClick={back.onClick}>{back.close ? <X size={16} /> : <ChevronLeft size={16} />}</button>}
         </div>
       </div>
-      <form className="ferry-inline-form" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
+      <form className="ferry-inline-form" noValidate onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
         {body}{status}{actions}
       </form>
       {children}
@@ -696,7 +701,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     onSubmit: () => { if (serverValid) setShowServer(false); },
     body: (
       <label className="account-field">{tr("Ferry 地址")}
-        <input autoFocus type="url" inputMode="url" autoComplete="url" spellCheck={false} placeholder="https://" aria-invalid={!serverValid} {...field("server")} />
+        <input autoFocus type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://" aria-invalid={!serverValid} {...field("server")} />
       </label>
     ),
     actions: <>
@@ -721,7 +726,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       <Settings size={inline ? 16 : 17} />
     </button>
   );
-  const relayHost = () => { try { return new URL(form.relay.trim()).hostname; } catch { return ""; } };
+  const relayHost = () => { try { return new URL(relayLink).hostname; } catch { return ""; } };
   const label = inline ? "从 Ferry 导入" : "从 Ferry 配置";
 
   if (page === "relay") return frame({
@@ -729,7 +734,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     onSubmit: submitRelay,
     body: <>
       <label className="account-field">{tr("前置订阅")}
-        <input autoFocus type="url" inputMode="url" spellCheck={false} readOnly={busy} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy)} placeholder={keptRelay?.host || "https://"} {...field("relay")} />
+        <input autoFocus type="text" inputMode="url" spellCheck={false} autoCapitalize="off" readOnly={busy} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy)} placeholder={keptRelay?.host || "https://"} {...field("relay")} />
       </label>
       {relayLinkIsFerry && <p className="account-error" role="alert">{tr(RELAY_IS_FERRY)}</p>}
       {!relayLinkIsFerry && form.relay.trim() && !relayValid && <p className="account-error ferry-field-state">{tr("需要 HTTPS 订阅链接")}</p>}
@@ -759,10 +764,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           </p>
         )}
         <label className="account-field">{tr("用户名")}
-          <input autoFocus={!form.username} autoComplete="username" maxLength={40} required readOnly={busy} {...field("username")} />
+          <input autoFocus={!form.username} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />
         </label>
         <label className="account-field">{tr("密码")}
-          <input type="password" autoFocus={Boolean(form.username)} autoComplete="current-password" required readOnly={busy} aria-invalid={(loginFailed || passwordShort) && !busy} {...field("password")} />
+          <input type="password" autoFocus={Boolean(form.username)} autoComplete="current-password" readOnly={busy} aria-invalid={(loginFailed || passwordShort) && !busy} {...field("password")} />
         </label>
         {passwordShort && !busy && <p className="account-error ferry-field-state">{tr("密码至少 8 个字符")}</p>}
         {firstRunAccount && <p className="field-help ferry-password-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}

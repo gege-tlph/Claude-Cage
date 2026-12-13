@@ -5,6 +5,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const engine = process.env.CAGE_TEST_BROWSER || "chromium";
 const output = new URL(`../../docs/test-reports/2026-11-09-tailscale-redesign/${engine}/`, import.meta.url);
 await mkdir(output, { recursive: true });
+const controlURLs = [];
 let copied = "", fail = false, delayed = false, failKey = false, failService = false, failBrowser = true;
 let tail = { installed: true, version: "1.104.5", enabled: false, backend: "Stopped", ips: [], peers: [], keys: [], forwards: [], user: "cage", ssh_port: 22 };
 const { browser, page, state, errors } = await createWorkbench({ beforeNavigate: (_page, fixture) => { fixture.status.ready = fixture.status.vm_running = true; }, nativeRequest: body => { if (body.action === "clipboardWrite") { copied = body.text; return true; } } });
@@ -24,6 +25,7 @@ try {
       tail.keys.push(body.key);
     }
     if (action === "remove-key") tail.keys = tail.keys.filter(key => key !== body.key);
+    if (action === "control-server") { controlURLs.push(body.control_url); tail = { ...tail, control_url: body.control_url }; }
     if (action === "open-service") {
       if (failService) return route.fulfill({ status: 502, body: "设备未出现在当前 Tailscale 网络中" });
       assert.equal(body.host, "100.88.2.4"); assert.equal(body.port, 8080);
@@ -39,6 +41,18 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.equal(await panel.locator("textarea").count(), 0);
   await panel.getByText("连接后查看你的设备", { exact: true }).waitFor();
+  // 控制服务器 is a plain text field: a bare host is saved as HTTPS, with no
+  // bubble of the browser's own (UI scan 12-14).
+  await panel.getByRole("button", { name: /^控制服务器/ }).click();
+  const control = panel.locator("#tailnet-control-server");
+  const controlField = control.getByLabel("自建控制服务器地址（HTTPS，留空为官方）", { exact: true });
+  assert.equal(await controlField.getAttribute("type"), "text");
+  await controlField.fill("headscale.example.test");
+  await control.getByRole("button", { name: "保存", exact: true }).click();
+  await control.getByRole("button", { name: "恢复官方服务", exact: true }).click();
+  await control.getByRole("button", { name: "恢复官方服务", exact: true }).waitFor({ state: "hidden" });
+  assert.deepEqual(controlURLs, ["https://headscale.example.test", ""]);
+  await panel.getByRole("button", { name: /^控制服务器/ }).click();
   await page.screenshot({ animations: "disabled", path: fileURLToPath(new URL("disconnected.png", output)) });
   await panel.getByRole("button", { name: "连接并登录", exact: true }).click();
   await panel.getByRole("alert").filter({ hasText: "登录页面未能打开" }).waitFor();

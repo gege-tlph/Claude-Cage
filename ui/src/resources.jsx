@@ -3,7 +3,7 @@ import { api } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
-import { resourceRestart } from "./settings-pending.mjs";
+import { resourceOutOfRange, resourceRestart } from "./settings-pending.mjs";
 import { keepReading, lastReading } from "./last-reading.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
@@ -71,11 +71,11 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       setDraft((current) => !current || (current.automatic && data.automatic) || untouched(current) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
     }
   }, [data]);
-  const form = useRef(null);
-  // save stores the allocation without a restart; true when stored. Values
-  // out of range stay in the form with the browser's own notice.
+  // save stores the allocation without a restart; true when stored. A value
+  // out of range is not sent: the submit bar waits (ready below) and the
+  // field says so (aria-invalid), its help text naming the range.
   const save = async () => {
-    if (form.current && !form.current.reportValidity()) return false;
+    if (outOfRange.length) return false;
     setStarting(true);
     try {
       await api("/environment/resources", { allocation: draft });
@@ -134,6 +134,9 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   const busy = starting || status.job?.running;
   const preallocate = Boolean(draft?.preallocate ?? data?.preallocate);
   const minMemory = Math.max(data?.min_memory_gib || 2, preallocate ? data?.min_preallocated_gib || 0 : 0);
+  // No bubble of the browser's own for a value out of range (UI scan 12-14).
+  const outOfRange = draft && data ? resourceOutOfRange(draft, data, preallocate) : [];
+  const invalid = (key) => outOfRange.includes(key) || undefined;
   const switchPreallocate = (on) => {
     setDraft((current) => ({
       ...current,
@@ -150,8 +153,8 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   const restart = Boolean(dirty && data.running && resourceRestart(draft, data, preallocate));
   useEffect(() => {
     if (!onPending) return;
-    onPending(dirty ? { names, restart, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
-  }, [onPending, dirty, restart, names.join(), data]);
+    onPending(dirty ? { names, restart, ready: !outOfRange.length, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
+  }, [onPending, dirty, restart, names.join(), data, outOfRange.join()]);
   useEffect(() => () => onPending?.(null), [onPending]);
   const edit = (key, value) => {
     setDraft((current) => ({ ...current, automatic: false, [key]: value === "" ? "" : Number(value) }));
@@ -207,19 +210,19 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       <h4>{tr("计算资源")}</h4>
       {draft && data?.runtime !== "container" && <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>}
     </div>
-    {draft ? <form ref={form} className="resource-allocation" onSubmit={(event) => event.preventDefault()}>
+    {draft ? <form className="resource-allocation" noValidate onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
         <label><span>{tr("CPU 上限")}</span>
-          <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" required value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
+          <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" aria-invalid={invalid("cpus")} value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
           <small id="resource-cpu-help">{tr("默认") + " "}{data.recommended_cpus}{" " + tr("个 · 可调") + " "}{data.min_cpus || 1}–{data.max_cpus}{" " + tr("个")}</small>
         </label>
         <label><span>{tr("内存上限")}</span>
-          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" required value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
+          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" aria-invalid={invalid("memory_gib")} value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
           <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
         </label>
         <label><span>{tr("硬盘上限")}</span>
-          <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" required value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
+          <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" aria-invalid={invalid("disk_gib")} value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
           <small id="resource-disk-help">{tr("默认") + " "}{gib(data.recommended_disk_bytes || 24 * 1073741824)}{" " + tr("· 可调") + " "}{data.min_disk_gib || 16}–{data.max_disk_gib || 256} GiB</small>
         </label>
       </fieldset>

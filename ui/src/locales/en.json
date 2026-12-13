@@ -6329,6 +6329,7 @@
   "恢复上次保存前的设置": "Restore settings from before the last save",
   "另一个操作仍在进行": "Another operation is still running",
   "链式代理还有待选择的节点": "A hop of the chain still needs a node",
+  "计算资源超出可调范围": "Compute resources out of range",
   "待应用的修改": "Changes to apply",
   "有待应用的修改": "There are changes to apply",
   "待应用：": "To apply: ",

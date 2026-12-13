@@ -269,7 +269,6 @@ function PasswordField({
           autoComplete={autoComplete}
           autoFocus={focus || undefined}
           placeholder={shaking ? tr(wrongText) : inline ? label : undefined}
-          required
           maxLength={1024}
         />
         <button
@@ -424,9 +423,13 @@ export function AccountGate({ children }) {
     </main>
   );
   const rememberThisDevice = rememberLogin ?? Boolean(creating || account?.trusted_login || account?.devices?.automatic);
+  // 创建 waits for the name and both passwords, 解锁 for the password: its
+  // button stays off and Enter does nothing, with no bubble of the
+  // browser's own (UI scan 12-14).
+  const ready = creating ? Boolean(username.trim() && password && confirmation) : Boolean(password);
   const submit = async (event) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !ready) return;
     if (creating && password !== confirmation) {
       setError("两次密码不一致");
       return;
@@ -478,7 +481,7 @@ export function AccountGate({ children }) {
         </div>}
         {account.trusted_local && error && <p className="account-error" role="alert">{tr(error)}</p>}
         {!account.trusted_local && (
-          <form onSubmit={submit}>
+          <form noValidate onSubmit={submit}>
             <fieldset disabled={busy}>
               <label className="account-field">
                 {tr("用户名")}
@@ -486,7 +489,6 @@ export function AccountGate({ children }) {
                   autoFocus
                   autoComplete="username"
                   maxLength={40}
-                  required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder={tr("你希望怎样被称呼")}
@@ -510,7 +512,7 @@ export function AccountGate({ children }) {
               )}
               <button
                 className="primary account-submit"
-                disabled={busy || !password || !username.trim() || (!localDesktop() && nativeAvailable() && deviceSupport === null)}
+                disabled={busy || !ready || (!localDesktop() && nativeAvailable() && deviceSupport === null)}
               >
                 {busy ? tr("正在解锁…") : createLabel}
               </button>
@@ -551,7 +553,7 @@ function AccountLock({
         {error && <p className="account-error" role="alert">{tr(error)}</p>}
       </div>}
       {account && !account.trusted_local && (
-        <form onSubmit={submit}>
+        <form noValidate onSubmit={submit}>
           <fieldset disabled={busy}>
             <PasswordField
               label={tr("账户密码")}
@@ -811,6 +813,7 @@ function AccountRecovery({ onBack, onReset }) {
   const missName = () => { setName(""); setNameShake(true); setNameMiss((count) => count + 1); };
   const confirmName = (event) => {
     event.preventDefault();
+    if (!name.trim()) return;
     if (name.trim() === account.username) { setConfirmed({ username: name.trim() }); setWay("clear"); go("password"); return; }
     missName();
   };
@@ -827,6 +830,8 @@ function AccountRecovery({ onBack, onReset }) {
       finally { setBusy(false); }
       return;
     }
+    // As its arrow: both fields first.
+    if (!password || !confirmation) return;
     if (Array.from(password).length < 8) { setPassword(""); setConfirmation(""); miss("password", "至少 8 个字符"); return; }
     if (confirmation !== password) { setConfirmation(""); miss("confirm", "两次密码不一致"); return; }
     setBusy(true); setError("");
@@ -858,7 +863,7 @@ function AccountRecovery({ onBack, onReset }) {
     <section className="account-lock account-steps" aria-label={tr("重置密码")}>
       <button type="button" className="account-step-back" disabled={busy} onClick={back}><ChevronLeft size={18} />{tr("返回")}</button>
       <div key={step} className={`account-step${backwards ? " backwards" : ""}`}>
-        {step === "key" && <form onSubmit={submit}>
+        {step === "key" && <form noValidate onSubmit={submit}>
           {head(KeyRound, tr("输入恢复密钥"))}
           <div className="account-field">
             <label htmlFor="account-recovery-code" className="sr-only">{tr("恢复密钥")}</label>
@@ -885,7 +890,7 @@ function AccountRecovery({ onBack, onReset }) {
           {account.background_running && <p className="account-step-ends">{tr(SIGN_IN_WIPE_ENDS)}</p>}
           {failure}
           {system === "elsewhere" ? <p className="account-step-local"><Monitor size={15} aria-hidden="true" />{tr("仅限在本机操作")}</p>
-            : system === "name" ? <form className="account-step-name" onSubmit={confirmName}>
+            : system === "name" ? <form className="account-step-name" noValidate onSubmit={confirmName}>
               <div className="account-field">
                 <label htmlFor="account-forgot-name" className="sr-only">{tr("账户名")}</label>
                 <span key={nameMiss} className={`password-input with-action account-key-input account-name-input${nameShake ? " wrong" : ""}`}>
@@ -900,7 +905,7 @@ function AccountRecovery({ onBack, onReset }) {
             : <VerifyButton variant="primary" className="account-step-submit" purpose="重置 Cage lite 密码" disabled={busy}
               showVerified={false} invalidate={invalid} onProof={verified} />}
         </div>}
-        {step === "password" && <form onSubmit={submit}>
+        {step === "password" && <form noValidate onSubmit={submit}>
           {/* What is cleared and the verification were on the step before (user 12-11). */}
           {head(LockKeyhole, tr("设置新密码"))}
           <div className="account-step-pair">
@@ -1029,7 +1034,7 @@ function AccountRecoveryRow({ disabled }) {
         </button>
       </div>
       {open && <Modal title={ready ? tr("重新生成恢复密钥") : tr("生成恢复密钥")} onClose={close}>
-        <form className="account-password-dialog" onSubmit={submit}>
+        <form className="account-password-dialog" noValidate onSubmit={submit}>
           <fieldset disabled={busy}>
             <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} {...refusals} />
             {ready && <p className="account-dialog-note">{tr("旧恢复密钥将失效")}</p>}
@@ -1081,7 +1086,7 @@ function AccountDeleteSettings({ disabled }) {
         </div>
       </div>
       {open && <Modal title={tr("删除账户")} onClose={close}>
-        <form className="account-password-dialog account-delete-dialog" onSubmit={submit}>
+        <form className="account-password-dialog account-delete-dialog" noValidate onSubmit={submit}>
           <fieldset disabled={busy}>
             <p className="account-step-who"><AccountAvatar account={account} />{account.username}</p>
             <div className="account-delete-scope" role="radiogroup" aria-label={tr("删除范围")}>
@@ -1292,6 +1297,9 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   const save = async (event, changingPassword = false) => {
     event.preventDefault();
     if (busy) return;
+    // As the buttons: 保存资料 with a changed name that is not empty (Enter
+    // in the field too), 保存密码 with both new fields filled.
+    if (changingPassword ? !password || !confirmation : !changed || !name.trim()) return;
     setFeedbackTarget(changingPassword ? "password" : "profile");
     if (changingPassword && Array.from(password).length < 8) {
       setPassword(""); setConfirmation(""); setError(""); missed("password", "至少 8 个字符");
@@ -1356,7 +1364,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   );
   return (
     <div className="account-settings">
-      <form className="account-profile" onSubmit={(event) => save(event)}>
+      <form className="account-profile" noValidate onSubmit={(event) => save(event)}>
         <fieldset disabled={busy || environmentBusy}>
           <button type="button" className="account-avatar-edit" aria-label={tr("更换头像")}
             onClick={() => file.current.click()}>
@@ -1371,7 +1379,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
             onClick={(event) => { if (event.target.tagName !== "INPUT") event.currentTarget.querySelector("input").focus(); }}>
             <span className="account-profile-name-size" aria-hidden="true">{name || " "}</span>
             <input className="account-profile-name" aria-label={tr("用户名")} value={name} maxLength={40} size={1}
-              autoComplete="username" onChange={(e) => setName(e.target.value)} required />
+              autoComplete="username" onChange={(e) => setName(e.target.value)} />
           </span>
           {changed && (
             <div className="account-profile-actions">
@@ -1479,7 +1487,7 @@ function TrustedDeviceRow() {
         }} />
     </label>
     {open && <Modal title={tr("开启记住我")} onClose={close}>
-      <form className="account-password-dialog" onSubmit={submit}>
+      <form className="account-password-dialog" noValidate onSubmit={submit}>
         <fieldset disabled={busy}>
           <AccountProof label={tr("账户密码")} value={proof} onChange={setProof} byName={false} {...refusals} />
           <div className="account-password-actions">

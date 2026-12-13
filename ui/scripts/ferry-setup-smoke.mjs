@@ -23,14 +23,21 @@ try {
   const card = page.locator(".ferry-card");
   const next = card.locator("button.account-submit");
   // An http:// link does not go silently: the button is off and says why.
-  await card.locator("input[type=url]").fill("http://airport-a.example/sub/a");
+  // The field is plain text (inputMode url): no bubble of the browser's own.
+  const link = card.locator("input[inputmode=url]");
+  assert.equal(await link.getAttribute("type"), "text");
+  assert.equal(await next.isDisabled(), true, "下一步 with no link");
+  await link.fill("http://airport-a.example/sub/a");
   await card.getByText("需要 HTTPS 订阅链接").waitFor({ timeout });
   assert.equal(await next.isDisabled(), true);
-  await card.locator("input[type=url]").fill(LINK_A);
+  // A link without its scheme goes as HTTPS (UI scan 12-14).
+  await link.fill(LINK_A.replace("https://", ""));
   await next.click();
   // The core was stopped: a relay node is applied to measure them.
   await card.locator("input[type=password]").waitFor({ timeout });
   assert.deepEqual(routeCalls(m), ["a1"]);
+  assert.ok(m.calls.some((call) => call.path === "/proxy/import" && call.body.url === LINK_A), "the bare link was imported as HTTPS");
+  assert.equal(await next.isDisabled(), true, "登录 with no password");
   await card.getByLabel("用户名", { exact: true }).fill("张三");
   await card.locator("input[type=password]").fill("correct-horse");
   await next.click();
@@ -45,7 +52,7 @@ try {
   // (an update in place was refused: the route is on the first airport's
   // node), the route moves to it, and the first airport goes.
   await card.getByRole("button", { name: "修改", exact: true }).click();
-  await card.locator("input[type=url]").fill(LINK_B);
+  await link.fill(LINK_B);
   await next.click();
   await card.getByText("代理链已就绪").waitFor({ timeout });
   assert.equal(m.calls.some((call) => ["/proxy/edit", "/proxy/refresh"].includes(call.path) && call.body.id === "src-1"), false, "the first airport was updated in place");

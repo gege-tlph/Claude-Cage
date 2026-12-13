@@ -1182,8 +1182,8 @@ export function SettingsPanel({
           label={submitLabel}
           busyLabel={submitBusy}
           phase={savePhase.phase}
-          disabled={busy || Boolean(proxyPending && !proxyPending.ready)}
-          disabledReason={busy ? tr("另一个操作仍在进行") : proxyPending && !proxyPending.ready ? tr("链式代理还有待选择的节点") : ""}
+          disabled={busy || Boolean(proxyPending && !proxyPending.ready) || resourcePending?.ready === false}
+          disabledReason={busy ? tr("另一个操作仍在进行") : proxyPending && !proxyPending.ready ? tr("链式代理还有待选择的节点") : resourcePending?.ready === false ? tr("计算资源超出可调范围") : ""}
           onApply={() => applyAll()}
           secondary={deferrable ? { label: tr("下次启动生效"), onClick: () => applyAll({ later: true }) } : null}
           onUndo={undoAll}

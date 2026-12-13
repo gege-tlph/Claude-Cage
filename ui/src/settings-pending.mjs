@@ -106,3 +106,26 @@ export function resourceRestart(draft, data, preallocate) {
   }
   return !draft.automatic && data.configured_disk_bytes > 0 && Number(draft.disk_gib) * GiB !== data.configured_disk_bytes;
 }
+
+// resourceRanges are the bounds the 计算资源 fields offer, as their help
+// text names them: [min, max], max unset where the backend gives none.
+export function resourceRanges(data, preallocate) {
+  return {
+    cpus: [data.min_cpus || 1, data.max_cpus],
+    memory_gib: [Math.max(data.min_memory_gib || 2, preallocate ? data.min_preallocated_gib || 0 : 0), data.max_memory_gib],
+    disk_gib: [data.min_disk_gib || 16, data.max_disk_gib || 256],
+  };
+}
+
+// resourceOutOfRange names the fields of a draft that are empty, not a
+// whole number or outside their range: the submit bar waits while any is,
+// with no bubble of the browser's own (UI scan 12-14).
+export function resourceOutOfRange(draft, data, preallocate) {
+  const ranges = resourceRanges(data, preallocate);
+  return Object.keys(ranges).filter((key) => {
+    const value = draft?.[key];
+    const [min, max] = ranges[key];
+    if (value === "" || value == null || !Number.isInteger(Number(value))) return true;
+    return Number(value) < min || (max != null && Number(value) > max);
+  });
+}

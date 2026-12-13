@@ -38,8 +38,7 @@ try {
     assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).getAttribute("min"), "4");
     assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).getAttribute("min"), "2");
     await page.getByLabel("内存上限（GiB）", { exact: true }).fill("3");
-    await saveButton.click();
-    await page.waitForTimeout(300);
+    assert.equal(await saveButton.isDisabled(), true, "保存 with the memory under its range");
     assert.equal(saves.length, 0);
 
   }
@@ -62,11 +61,19 @@ try {
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");
   assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).inputValue(), "2");
   const count = saves.length;
-  await page.getByLabel("内存上限（GiB）", { exact: true }).fill("13");
-  await saveButton.click();
-  await page.waitForTimeout(300);
+  // Out of range or empty: the field says so and the bar's 保存 waits, its
+  // tooltip naming the state, with no bubble of the browser's own (UI scan 12-14).
+  const memory = page.getByLabel("内存上限（GiB）", { exact: true });
+  await memory.fill("13");
+  assert.equal(await memory.getAttribute("aria-invalid"), "true");
+  assert.equal(await saveButton.isDisabled(), true, "保存 with the memory over its range");
+  assert.equal(await saveButton.getAttribute("title"), "计算资源超出可调范围");
+  await memory.press("Enter");
+  await memory.fill("");
+  assert.equal(await saveButton.isDisabled(), true, "保存 with an empty field");
   assert.equal(saves.length, count);
-  await page.getByLabel("内存上限（GiB）", { exact: true }).fill("6");
+  await memory.fill("6");
+  assert.equal(await memory.getAttribute("aria-invalid"), null);
   rejectSave = true;
   await saveButton.click();
   await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).waitFor();

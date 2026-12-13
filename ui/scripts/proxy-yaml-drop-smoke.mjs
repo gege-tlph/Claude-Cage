@@ -166,6 +166,19 @@ try {
   await page.getByRole("button", { name: "选择节点 本地测试", exact: true }).waitFor();
   await page.getByRole("tab", { name: "订阅", exact: true }).click();
   await expectText(page.locator(".proxy-source"), "我的来源");
+  // A subscription link is a plain text field: 导入并验证 waits for it, and
+  // a bare host goes as HTTPS, with no bubble of the browser's own (UI scan 12-14).
+  await page.getByRole("button", { name: "添加订阅", exact: true }).click();
+  await page.getByRole("button", { name: "订阅链接", exact: true }).click();
+  const link = page.getByLabel("订阅链接", { exact: true });
+  assert.equal(await link.getAttribute("type"), "text");
+  await name.fill("链接来源");
+  assert.equal(await submit.isDisabled(), true, "导入并验证 with no link");
+  await link.fill("sub.example.test/link?token=fixture");
+  await submit.click();
+  for (let i = 0; i < 100 && imports.length < 2; i++) await page.waitForTimeout(50);
+  assert.equal(imports.length, 2);
+  assert.equal(imports[1].url, "https://sub.example.test/link?token=fixture");
   assert.deepEqual(errors, []);
   const result = { engine, passed: true, imports: imports.length, browserErrors: errors, scope: "Synthetic browser file drops and file chooser; mocked API. Native OS drag and backend validation are outside this check." };
   await fs.writeFile(path.join(output, "result.json"), JSON.stringify(result, null, 2));
