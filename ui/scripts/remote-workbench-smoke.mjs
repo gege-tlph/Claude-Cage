@@ -79,7 +79,8 @@ try {
   assert.equal(state.requests.some((item) => item.path === "/stop"), false);
   const downloadID = "de30b5c6-5460-4ebe-bdc6-343cd850ce47";
   let saved = [];
-  await page.route("**/api/input/files/desktop/requests", (route) => route.fulfill({ json: { uploads: [], downloads: [{ id: downloadID, name: "report.pdf", path: "/srv/cage/Downloads/report.pdf", state: "saved", target: "desktop" }] } }));
+  // A browser download on the remote host: the browser's 下载 lists it.
+  await page.route("**/api/browser/tabs", (route) => route.fulfill({ json: { tabs: state.tabs, active: state.active, downloads: [{ id: downloadID, name: "report.pdf", path: "/srv/cage/Downloads/report.pdf", state: "saved" }] } }));
   await page.route("**/api/browser/files/saved", (route) => route.fulfill({ json: saved }));
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
