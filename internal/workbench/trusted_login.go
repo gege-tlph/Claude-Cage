@@ -22,7 +22,15 @@ func trustedViewProof(token string) string {
 	digest := sha256.Sum256([]byte("trusted desktop view\x00" + token))
 	return hex.EncodeToString(digest[:])
 }
+
+// A request the desktop gateway marks as not from the window
+// (notWindowHeader) is not the window, though the gateway's local transport
+// carries the proof for it: neither for 记住我 / 受信任的本机 account access
+// nor for any other check of the window.
 func (s *Server) hasTrustedView(r *http.Request) bool {
+	if r.Header.Get(notWindowHeader) != "" {
+		return false
+	}
 	c, err := r.Cookie(s.cookieName() + "-desktop")
 	return err == nil && equalSecret(c.Value, trustedViewProof(s.token))
 }

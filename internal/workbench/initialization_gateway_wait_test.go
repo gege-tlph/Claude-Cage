@@ -72,6 +72,8 @@ func TestInitializationCompletionGatewaySwitchCancelsWaitingRequest(t *testing.T
 			r.Header.Set("Content-Type", "application/json")
 			r.Header.Set(connectionHeader, generation)
 			r.AddCookie(&http.Cookie{Name: shell.cookieName(), Value: shell.session})
+			// Completing initialization is the window's.
+			r.AddCookie(&http.Cookie{Name: shell.cookieName() + "-desktop", Value: trustedViewProof(shell.token)})
 			return r
 		}
 

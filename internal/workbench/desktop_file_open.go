@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	pathpkg "path"
@@ -273,8 +272,7 @@ func DesktopFileForConnection(configPath, connectionID, id string) (map[string]a
 		return nil, err
 	}
 	defer client.close()
-	entry, _ := url.Parse(client.launch.URL)
-	status, err := client.call("POST", "/api/session", map[string]string{"token": entry.Fragment}, nil)
+	status, err := client.openSession()
 	if err != nil || status != 200 {
 		return nil, errors.New("无法连接文件操作会话")
 	}
