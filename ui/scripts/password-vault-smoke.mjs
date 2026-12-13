@@ -78,6 +78,16 @@ const shot = async (name, theme = "light") => {
 };
 const row = () => page.locator(".vault-row").filter({ hasText: "https://mail.example.test" });
 const blur = () => page.evaluate(() => window.dispatchEvent(new Event("blur")));
+// A fill, a save or another answer to the prompt gives the keyboard back to
+// the page's screen, not to the document's body (live test B3-2, 12-14).
+const focusOnPage = async what => {
+  const there = await page.waitForFunction(() => Boolean(document.activeElement?.closest(".remote-view")), null, { timeout: 2000 })
+    .then(() => true, () => false);
+  if (!there) assert.fail(`${what}: the focus is on ${await page.evaluate(() => {
+    const el = document.activeElement;
+    return el ? `${el.tagName}${el.className ? "." + String(el.className).split(" ").join(".") : ""}` : "nothing";
+  })}, not the page`);
+};
 try {
   await settings();
   // No description line, and no search before there is a record (V1, V11).
@@ -249,6 +259,7 @@ try {
   await page.keyboard.press("Enter");
   await panel.waitFor({ state: "hidden" });
   assert.equal(filled, entries[0].id);
+  await focusOnPage("fill by Enter");
   assert.equal(await page.getByText(/已填写/).count(), 0);
   // A fill that fails says why on its row; the panel stays.
   fillFailure = "未找到登录表单";
@@ -256,6 +267,10 @@ try {
   await account.click();
   await account.getByText("未找到登录表单", { exact: true }).waitFor();
   fillFailure = "";
+  await account.click();
+  await panel.waitFor({ state: "hidden" });
+  await focusOnPage("fill by click");
+  await key.click();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "密码");
@@ -285,12 +300,23 @@ try {
   await panel.getByRole("button", { name: "更新", exact: true }).click();
   await panel.waitFor({ state: "hidden" });
   assert.equal(entries[0].password, "new-fixture-secret");
+  await focusOnPage("更新");
   await page.waitForFunction(() => !document.querySelector(".vault-key.pending"));
+  // A new account: 保存, the same way back to the page.
+  candidate = { id: "new", tab: "web-vault", origin: "https://mail.example.test", username: "new@example.test", password: "another-secret" };
+  await panel.getByText("保存密码", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "保存", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
+  assert.ok(entries.some(e => e.username === "new@example.test"));
+  await focusOnPage("保存");
+  // One record for the settings steps below.
+  entries = entries.filter(e => e.username !== "new@example.test");
   candidate = { id: "ignored", tab: "web-vault", origin: "https://mail.example.test", username: "other", password: "ignored" };
   await panel.getByText("保存密码", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "此网站不再提示", exact: true }).click();
   await panel.waitFor({ state: "hidden" });
   assert.ok(blocked.includes("https://mail.example.test"));
+  await focusOnPage("此网站不再提示");
   await settings();
   // 恢复提示: its row goes, nothing is said (3.1).
   const blockedRow = page.locator(".vault-blocked .settings-row").filter({ hasText: "https://mail.example.test" });

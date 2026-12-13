@@ -2407,7 +2407,7 @@ function App() {
     onCloseBrowser={closeBrowser}
     downloads={downloads} onStatus={notify}
     onEditor={() => openEditor(tab.workspace || workspace)} recoveringEditor={recoveringEditor}
-    onRecover={() => recoverEditor(tab)} />;
+    onRecover={() => recoverEditor(tab)} onPageFocus={() => remote.current?.focus()} />;
   const dialogs = (
     <>
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />

@@ -108,7 +108,7 @@ export function BrowserTabRail({ tabs, metadata, active, availability, splitDrag
 // Desktop install, update or opening, desktop-install-job.mjs).
 export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, availability, progress, focused, compact, triggerRef, vertical,
   sidebarButton, exitButton, splitDrag, onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew,
-  location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor }) {
+  location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor, onPageFocus }) {
   const tr = useTranslation();
   const usable = canUseBrowser(availability);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -223,7 +223,8 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
         onClick={() => action("/browser/resume-authorization", { id: tab.id })}>{tr("返回授权页")}</button>}
       <BrowserAddressBar tab={tab} tabs={tabs} ready={usable} onNavigate={onNavigate} onSelect={onSelect}
         trailing={passwords && <BrowserPasswordKey tab={tab} vault={vault} ready={usable} open={passwordsOpen}
-          onOpen={openPasswords} onClose={() => setPasswordsOpen(false)} onManage={onManageVault} fallbackFocus={toolsTrigger} />} />
+          onOpen={openPasswords} onClose={() => setPasswordsOpen(false)} onManage={onManageVault} fallbackFocus={toolsTrigger}
+          onPageFocus={onPageFocus} />} />
       <BrowserFavorites current={tab} shortcuts={focused} ready={usable} onOpen={onOpen} />
       <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} fallbackFocusRef={toolsTrigger} />
       <button className="icon-button browser-more-trigger" aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}

@@ -58,8 +58,11 @@ const siteHost = (tab, origin) => {
 };
 const accountName = (tr, value) => value || tr("未填写用户名");
 // fallbackFocus: where the focus goes when the panel closes and the key goes
-// with it (no account, nothing to save): the ⋯ menu's button.
-export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus }) {
+// with it (no account, nothing to save): the ⋯ menu's button. onPageFocus:
+// gives the keyboard back to the page's screen (RemoteView), where it goes
+// after a fill, a save or another answer to the prompt: the user goes on
+// typing in the page without a click first (live test B3-2, 12-14).
+export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus, onPageFocus }) {
   const tr = useTranslation();
   const { state, act } = vault;
   const entries = state.tab === tab.id ? state.entries : [];
@@ -102,10 +105,17 @@ export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, o
   };
   // Buttons are not disabled while a request runs: a disabled button drops
   // the focus, and Esc would no longer reach the panel. A second click waits.
+  // Done, the panel goes with the button that had the focus: the keyboard
+  // goes to the page (the key or the ⋯ button while the screen is away).
+  const backToPage = () => setTimeout(() => {
+    onPageFocus?.();
+    const active = document.activeElement;
+    if (!active || active === document.body) (key.current || fallbackFocus?.current)?.focus();
+  }, 0);
   const run = async (input, where) => {
     if (running.current) return;
     running.current = true; setBusy(true); setFailure(null);
-    try { await act(input); onClose(); }
+    try { await act(input); onClose(); backToPage(); }
     catch (error) { setFailure({ where, text: localizeBackendMessage(error.message, tr) }); }
     finally { running.current = false; setBusy(false); }
   };
