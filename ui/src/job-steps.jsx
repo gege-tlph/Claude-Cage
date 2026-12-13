@@ -49,7 +49,7 @@ function LogLink() {
   return <button type="button" className="job-steps-log" onClick={openOperationLog}>{tr("操作日志")}</button>;
 }
 
-// JobStepList is an update's steps in its card on 设置 › 关于 (user 12-13):
+// JobStepList is an update's steps in its card on 设置 › 关于:
 // done ones with their time, the running one with its own, two quiet minutes
 // said as such, a failed one with the log.
 export function JobStepList({ job }) {

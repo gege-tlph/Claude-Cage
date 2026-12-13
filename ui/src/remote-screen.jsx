@@ -13,7 +13,7 @@ import "./screen-connection.css";
 // One remote screen (noVNC) as the viewer sees it while its connection comes
 // and goes: the browser and Claude Desktop pages (RemoteView, views.jsx) and
 // the other accounts' Desktop panels (DesktopPane, account-desktops.jsx), one
-// design in all three (user 12-12). screen-connection.mjs decides what shows:
+// design in all three. screen-connection.mjs decides what shows:
 // nothing for a quick connection, the last frame under 正在重新连接 through a
 // blip, the veil 画面连接已断开 when the screen stays away.
 //
@@ -169,7 +169,7 @@ export function useScreenWanted(screen, wanted, session = "") {
 }
 
 // A Claude Desktop that does not run, on the Desktop page and on the other
-// accounts' panels alike: 未启动 and 打开 (user 12-12). Showing a Desktop
+// accounts' panels alike: 未启动 and 打开. Showing a Desktop
 // never starts it; 打开 here does. This is the one place that draws the
 // state, so its crab (resting: asleep) is set here. opening: the start was
 // sent; the same veil waits under the Desktop page's own words for it, so

@@ -1,4 +1,4 @@
-// Editing a proxy route (design agreed 2026-11-28, demo v11 「链式代理」).
+// Editing a proxy route (demo v11 「链式代理」).
 // A route lists node IDs from the first hop to the exit; "" is a hop still to
 // choose. The slot being chosen is `active` (-1: none). Every function
 // returns the next { route, active } and leaves its input alone.

@@ -244,7 +244,7 @@ export function canRefreshProjectFiles(s) {
 // ---- Claude Desktop
 
 // The Claude Desktop page and the default Desktop's row: they only show the
-// page, as a numbered Desktop's row does (user 12-12, 12-13): under its veil
+// page, as a numbered Desktop's row does: under its veil
 // while the environment is stopped, starting or stopping, with its own wait
 // during an install, update or opening, and 未启动 with 打开 (which waits by
 // canDesktopAction) otherwise. Opening the page starts nothing.
@@ -252,7 +252,7 @@ export function canOpenDesktopPage(s) {
   return reachable(s);
 }
 
-// A numbered Desktop's row and 向右拆分 only show its panel (user 12-12):
+// A numbered Desktop's row and 向右拆分 only show its panel:
 // they send nothing, so they wait only for a backend out of reach, as the
 // default row does. Under a stopped environment the panel is covered by the
 // environment's veil; a stopped Desktop's panel shows 未启动 and 打开, which

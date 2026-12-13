@@ -1,7 +1,7 @@
 import { getClientContext } from "./client-context.mjs";
 
 // The last reading of something only a running environment can answer
-// (versions, disk use), kept for when it cannot (user 12-11: with no live
+// (versions, disk use), kept for when it cannot (with no live
 // answer, stopped or failing, the last one shows). One per connection, so a
 // remote host's never shows for this one; kept across restarts.
 const memory = new Map();

@@ -92,7 +92,7 @@
 
 
 /* The list fades in row by row as it appears, while the block above glides
-   up (user 12-08); a row that fills a gap fades in alone. */
+   up; a row that fills a gap fades in alone. */
 .home-recent-head { animation: recent-in 280ms var(--ease-out, ease-out) both; }
 .home-recent li { animation: recent-in 320ms var(--ease-out, ease-out) both; animation-delay: calc(80ms + var(--row, 0) * 60ms); }
 @keyframes recent-in { from { opacity: 0; transform: translateY(6px); } }

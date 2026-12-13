@@ -9,11 +9,11 @@ import { RelayGroupPanel } from "./relay-group-panel";
 // the first 前置 to the 出口, the last row. The row being chosen has a blue
 // frame and takes the next node picked in the list; the arrow icons trade
 // places, so the old exit of a fresh chain becomes the relay with its ↑
-// (user: arrows only, as icons, never characters). A 前置 can switch between
+// (arrows only, as icons, never characters). A 前置 can switch between
 // 固定 (one node) and 自动 (an auto-switch group, #1063) on a 「方式」 line
 // under the row being edited, or under an auto row, like the group's own
 // lines (relay-group-panel.jsx); it is a setting of that hop, not one of the
-// row's tools (user, 2026-11-29). onChange receives { route, active }.
+// row's tools. onChange receives { route, active }.
 // sources enables groups; current names each saved group's active node.
 export function ProxyRouteEditor({ route, active, nameOf, onChange, disabled, addable = true, sources, current = [] }) {
   const tr = useTranslation();

@@ -1,5 +1,5 @@
 // What the browser and Claude Desktop pages show over themselves while the
-// environment is not there for them (item 10a, user 12-11): a veil naming
+// environment is not there for them (item 10a): a veil naming
 // the environment's state, in place of a jump to the home page. One veil,
 // one look, for every wait on those pages (environment-veil.jsx).
 

@@ -21,7 +21,7 @@ const within = (promise, ms) => new Promise((resolve) => {
   promise.then((value) => { clearTimeout(timer); resolve(value); });
 });
 
-// Resolves to true once Cage may quit: it is locked, or the user chose not to
+// Resolves to true once Cage may quit: it is locked, or the answer was not to
 // lock it. False: the user stays. lock(signal) rejects when it fails; without
 // a prompt on the page, so does this. Once the user stays, signal is aborted.
 export async function lockBeforeQuit(lock, { ask = mounted, limit = lockLimitMs, now = () => Date.now() } = {}) {

@@ -79,7 +79,7 @@ const says = (error, text) => [text, translate(text)].some((value) => String(err
 const keyWrong = (error) => says(error, "恢复密钥不正确或已失效，请核对保存的最新密钥");
 // What refused a proof (AccountProof): the password, the account name, or a
 // system proof that was used or too old (account_proof.go). Each shows in
-// its own control, not on a line of its own (user 12-13).
+// its own control, not on a line of its own.
 export const proofRefusal = (error) => wrongPassword(error) ? "password"
   : says(error, "账户名不一致") ? "name"
     : says(error, "系统账户验证已失效，请重新验证") ? "expired" : "";
@@ -246,7 +246,7 @@ function PasswordField({
   inline = false,
   action = null,
   // Counts wrong passwords: each one shakes the field, emptied, and says so
-  // where the name stood, in red until typing starts again (user 12-10).
+  // where the name stood, in red until typing starts again.
   wrong = 0,
   // Inline fields take the focus; the second of a pair does not.
   focus = inline,
@@ -317,7 +317,7 @@ export function AccountGate({ children }) {
   const [setupMode, setSetupMode] = useState(null);
   const [wrong, setWrong] = useState(0);
   const unlocked = Boolean(account?.unlocked);
-  // Once open, the workbench stays on the page under the lock (user 12-10):
+  // Once open, the workbench stays on the page under the lock:
   // locking lays a veil over it and unlocking lifts the veil. Signing out
   // closes it; the next sign-in opens a new one.
   const [kept, setKept] = useState(false);
@@ -421,7 +421,7 @@ export function AccountGate({ children }) {
     ? <>{workbench}<main key="veil" className="account-gate account-veil">{content}{quitButton}</main></>
     : <main className="account-gate"><StartupBrand label="" />{content}{quitButton}</main>;
   // A new recovery key over the workbench, which keeps its place (设置 →
-  // 账户 stays open under it, user 12-11); with no workbench, on its own.
+  // 账户 stays open under it); with no workbench, on its own.
   if (recovery) return workbench ? <>{workbench}<RecoveryKeyScreen key="veil" veil /></> : <RecoveryKeyScreen />;
   if (unlocked) return <>{workbench}{lifting && <div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />}</>;
   if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
@@ -539,7 +539,7 @@ export function AccountGate({ children }) {
 }
 
 // AccountLock unlocks an account that exists: the page at start, and the veil
-// over the workbench once it has been open (user 12-10). Names and states
+// over the workbench once it has been open. Names and states
 // only: the account, whether its environment runs, the password.
 function AccountLock({
   account, connectionError, busy, error, password, setPassword, submit, refresh, wrong,
@@ -731,15 +731,15 @@ function FerryWelcome() {
   );
 }
 
-// 忘记密码 (user 12-11), one question a step in the manner of an Apple
+// 忘记密码, one question a step in the manner of an Apple
 // account sign-in: the account, a title, one field with its arrow inside.
 // With a recovery key: the key, then the new password and its confirmation
-// on one page (user 12-11). Without
+// on one page. Without
 // one, what the password encrypts cannot come back: those four are cleared,
 // the rest stays, once the system's own account is verified, so a passer-by
 // at the screen cannot (who passes that reads the disk already). Then the
 // new recovery key, as after any reset.
-// Every sign-in goes, not only what the password encrypts (user 12-11): the
+// Every sign-in goes, not only what the password encrypts: the
 // one who resets is the system's user, not necessarily whoever signed in to
 // Claude, the sites and the phone. The network (proxies, Ferry) stays, to
 // sign in again with.
@@ -750,7 +750,7 @@ const FORGOT_CLEARED = [
 ];
 const FORGOT_KEPT = ["环境", "项目", "会话记录", "浏览器书签与历史", "设置与代理"];
 const FORGOT_BACK = { key: null, clear: "key", password: null };
-// 删除账户 (user 12-11): the account alone, back to creating one, or the
+// 删除账户: the account alone, back to creating one, or the
 // account and everything Cage lite keeps, back to a first run. The user's own
 // project folders and the downloaded setup files stay either way.
 const DELETE_ACCOUNT = [[UserRound, "账户资料"], ...FORGOT_CLEARED];
@@ -768,7 +768,7 @@ const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览�
 // refuse them there as well.
 export const onThisComputer = () => nativeAvailable() && !isRemoteClient();
 // A recovery key: 64 hex digits in groups of 8, upper case. Typing or
-// pasting is shaped so (one line, user 12-11); only a whole key moves on.
+// pasting is shaped so (one line); only a whole key moves on.
 // Shown on its own, four groups a line.
 const recoveryKeyDigits = (value) => value.replace(/[^0-9a-f]/gi, "").slice(0, 64).toUpperCase();
 const recoveryKeyGroups = (value) => recoveryKeyDigits(value).match(/.{1,8}/g) ?? [];
@@ -792,7 +792,7 @@ function AccountRecovery({ onBack, onReset }) {
   const [keyShake, setKeyShake] = useState(false);
   const [keyMiss, setKeyMiss] = useState(0);
   // Without a key: the system's own sign-in confirms it; on a computer with
-  // none, typing the account name does (user 12-11); away from this
+  // none, typing the account name does; away from this
   // computer, nothing does.
   const [system, setSystem] = useState(() => onThisComputer() ? "verify" : "elsewhere");
   const [name, setName] = useState("");
@@ -802,7 +802,7 @@ function AccountRecovery({ onBack, onReset }) {
   const [nameShake, setNameShake] = useState(false);
   const [nameMiss, setNameMiss] = useState(0);
   // Counts proofs the reset refused (used, or too old): the verify button
-  // says 验证已失效 in itself (user 12-13, S3).
+  // says 验证已失效 in itself (S3).
   const [invalid, setInvalid] = useState(0);
   useEffect(() => {
     if (system !== "verify") return;
@@ -831,7 +831,7 @@ function AccountRecovery({ onBack, onReset }) {
     event.preventDefault();
     if (busy) return;
     // The key is checked on its own, so a wrong one is known here, not after
-    // two passwords (user 12-11). What was typed stays, to correct it.
+    // two passwords. What was typed stays, to correct it.
     if (step === "key") {
       if (recoveryKeyDigits(code).length !== 64) return;
       setBusy(true); setError(""); setKeyShake(false);
@@ -881,7 +881,7 @@ function AccountRecovery({ onBack, onReset }) {
               <input id="account-recovery-code" value={code} autoFocus autoComplete="off" spellCheck={false}
                 aria-invalid={keyShake || undefined} placeholder={tr("恢复密钥")}
                 onChange={(event) => { setKeyShake(false); setCode(shapeRecoveryKey(event.target.value)); }} />
-              {/* A wrong key stays, to correct it (user 12-11), so the field
+              {/* A wrong key stays, to correct it, so the field
                   says so where its arrow was until typing starts (S5). */}
               {keyShake ? <span className="account-key-miss" aria-hidden="true">{tr("恢复密钥不正确")}</span>
                 : arrow(recoveryKeyDigits(code).length === 64, tr("继续"))}
@@ -916,7 +916,7 @@ function AccountRecovery({ onBack, onReset }) {
               showVerified={false} invalidate={invalid} onProof={verified} />}
         </div>}
         {step === "password" && <form noValidate onSubmit={submit}>
-          {/* What is cleared and the verification were on the step before (user 12-11). */}
+          {/* What is cleared and the verification were on the step before. */}
           {head(LockKeyhole, tr("设置新密码"))}
           <div className="account-step-pair">
             {/* Enter here goes on to the confirmation (its arrow waits for both). */}
@@ -941,7 +941,7 @@ function AccountRecovery({ onBack, onReset }) {
 }
 
 // The account password in 设置 → 账户, or on this computer the system's
-// own sign-in in its place (user 12-11: signed in by 记住我 or Touch ID
+// own sign-in in its place (signed in by 记住我 or Touch ID
 // with the password forgotten, 删除账户 and the rest asked for a password
 // nobody knew). Signed in, the data key is already open, so even a new
 // password loses nothing. On a computer without a sign-in of its own, the
@@ -950,7 +950,7 @@ const proofReady = (value, account) => Boolean(value.password || value.system_pr
 const proofInput = (value) => value.username ? { username: value.username.trim() } : value;
 // NameField is the account name typed in place of a sign-in (a computer
 // without one of its own, or 受信任的本机 deleting itself). A wrong name is
-// said inside the emptied field, as a wrong password (user 12-13).
+// said inside the emptied field, as a wrong password.
 function NameField({ id, value, onChange, wrong = 0, autoFocus = false }) {
   const tr = useTranslation();
   const { account } = useAccount();
@@ -972,8 +972,8 @@ function NameField({ id, value, onChange, wrong = 0, autoFocus = false }) {
   </div>;
 }
 
-// AccountProof confirms an action in a dialog. Refusals show in place
-// (user 12-13): wrong counts wrong passwords (the field empties, shakes and
+// AccountProof confirms an action in a dialog. Refusals show in place:
+// wrong counts wrong passwords (the field empties, shakes and
 // says 密码不正确), nameWrong wrong account names, invalidate refused system
 // proofs (the button says 验证已失效; a click verifies again).
 // purpose is what the system's prompt says. systemOnly: the system's
@@ -1010,8 +1010,8 @@ export function AccountProof({ label, value, onChange, wrong = 0, nameWrong = 0,
   </div>;
 }
 
-// The recovery key in 设置 → 账户: a button, the password in a dialog (user
-// 12-11: the field opening inside the row looked bad); the new key then
+// The recovery key in 设置 → 账户: a button, the password in a dialog
+// rather than a field opening inside the row; the new key then
 // shows on its own screen, once.
 function AccountRecoveryRow({ disabled }) {
   const tr = useTranslation();
@@ -1062,7 +1062,7 @@ function AccountRecoveryRow({ disabled }) {
   );
 }
 
-// 删除账户 (user 12-11), on this computer only: the account alone or with
+// 删除账户, on this computer only: the account alone or with
 // everything (a first run again). The password or the system's sign-in
 // confirms it (AccountProof); an account without one (受信任的本机) types
 // its name.
@@ -1130,9 +1130,9 @@ function AccountDeleteSettings({ disabled }) {
 }
 
 // environment: { mode, label } of the environment's network, shown as a dot
-// on the avatar (user 12-08, option B: the sidebar's own status row is gone;
+// on the avatar (option B: the sidebar's own status row is gone;
 // the status bar's network item opens the checklist).
-// No 退出账户 (user 12-11): one account per install, so it only locked and
+// No 退出账户: one account per install, so it only locked and
 // stopped the environment; 锁定 and stopping the environment are each
 // elsewhere already.
 export function AccountMenu({ onSettings, onStatus, environment }) {
@@ -1144,14 +1144,14 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const [open, setOpen] = useState(false);
   const root = useRef();
   // The menu holds the way to settings, its account pages, the look and the
-  // language, and leaving; the footer's own 设置 button went (user 12-14,
-  // mock B). The look and the language switch in place, the menu open.
+  // language, and leaving; the footer's own 设置 button went (mock B).
+  // The look and the language switch in place, the menu open.
   const { appearance, update: updateAppearance } = useAppearance();
   const language = useLanguageChoice();
   useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
   const go = (section) => { setOpen(false); onSettings(section); };
   // 本地账户 said nothing most of the time: the line under the name names
-  // only a state to mind (user 12-14).
+  // only a state to mind.
   const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";
   useEffect(() => {
     if (!open) return;
@@ -1269,7 +1269,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   const [password, setPassword] = useState(""),
     [confirmation, setConfirmation] = useState("");
   // A new password too short, or its confirmation different: that field
-  // empties, shakes and says why in place (user 12-13, S7).
+  // empties, shakes and says why in place (S7).
   const [miss, setMiss] = useState({ count: 0, field: "", text: "" });
   const missed = (field, text) => setMiss((previous) => ({ count: previous.count + 1, field, text }));
   const [busy, setBusy] = useState(false),
@@ -1278,12 +1278,12 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   const [feedbackTarget, setFeedbackTarget] = useState("profile");
   const [passwordOpen, setPasswordOpen] = useState(false);
   // 修改密码 asks for the current password first; the new one slides out
-  // once that passed (user 12-13). 设置账户密码 has nothing to pass.
+  // once that passed. 设置账户密码 has nothing to pass.
   const [passed, setPassed] = useState(false);
   const newStage = account.trusted_local || passed;
   // A saved password says so on its own button, as every action does
   // (ActionButton: the arc, then ✓ 完成), and the dialog closes after it;
-  // nothing is written under the avatar (user 12-14).
+  // nothing is written under the avatar.
   const { phase: savePhase, start: startSave, finish: finishSave, reset: resetSave } = usePhase();
   const closeSaved = () => finishSave(true, () => {
     setPasswordOpen(false); setPassed(false);
@@ -1414,8 +1414,8 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
           </button>
           <input ref={file} type="file" accept="image/png,image/jpeg" hidden
             onChange={upload} aria-label={tr("选择头像图片")} />
-          {/* The name is edited in place: its edge shows on hover; no pencil
-              (user 12-13). The hidden copy sizes the box to the name. */}
+          {/* The name is edited in place: its edge shows on hover; no pencil.
+              The hidden copy sizes the box to the name. */}
           <span className="account-profile-name-field" title={tr("编辑用户名")}
             onClick={(event) => { if (event.target.tagName !== "INPUT") event.currentTarget.querySelector("input").focus(); }}>
             <span className="account-profile-name-size" aria-hidden="true">{name || " "}</span>
@@ -1482,7 +1482,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   );
 }
 
-// 记住我 (user 12-13, D2): a switch, as 记住登录 and 使用 Touch ID 解锁 in
+// 记住我 (D2): a switch, as 记住登录 and 使用 Touch ID 解锁 in
 // the same card. Turning it on asks in a dialog for the password, or the
 // system's sign-in in its place; turning it off needs nothing. A failure
 // puts the switch back and says why under its name.
@@ -1548,7 +1548,7 @@ function AccountDeviceSettings({ onOpenPassword, passwordDisabled, recoveryDisab
   const { account, deviceSupport, deviceAction, recheckDevices } = useAccount();
   const [busy, setBusy] = useState(false);
   // A failure is said under the switch that failed, which goes back; a
-  // success says nothing, the switch is the answer (user 12-13, S9).
+  // success says nothing, the switch is the answer (S9).
   const [failure, setFailure] = useState({ kind: "", text: "" });
   const showDevice = !account.trusted_local && Boolean(deviceSupport?.supported);
   const legacyLauncher = showDevice && !deviceSupport.device_status;

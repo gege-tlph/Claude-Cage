@@ -92,7 +92,7 @@ function Initialization({ initial, onComplete }) {
   const storageRedirected = useRef(false);
   const [status, setStatus] = useState(null);
   const [proxy, setProxy] = useState(null);
-  // Only after 从 Ferry 配置 (user, 2026-11-29): the chain the Ferry setup
+  // Only after 从 Ferry 配置: the chain the Ferry setup
   // applied ends at a Ferry exit; when it answers, 系统与存储 goes straight on
   // to the install, skipping 网络代理. 从 Cage 配置 always shows that step.
   // 上一步 from the install still opens it.

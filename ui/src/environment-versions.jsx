@@ -14,14 +14,14 @@ import { ABOUT_JOBS } from "./job-steps.mjs";
 // 设置 › 关于 › 环境组件: the environment's components, its tools and
 // Claude Desktop, each with its own update. A tool shows 可更新 only where
 // its managed version is a version number; the rest show what they follow.
-// Reading is silent (user 12-11: no 刷新版本, no 正在读取…): it happens on
+// Reading is silent (no 刷新版本, no 正在读取…): it happens on
 // opening, as the environment starts or stops, and after a job ends
 // (versions_revision); the controller keeps its last reading and reads the
-// environment again only then (user 12-13, environment_versions.go). With no
+// environment again only then (environment_versions.go). With no
 // live answer the last one shows, and only an update's own failure is said.
 // availability: the workbench's state (action-availability.mjs), for the
 // Claude Desktop's 更新, which asks the Desktop page's rule.
-// An update shows its progress under the row that started it (user 12-13):
+// An update shows its progress under the row that started it:
 // the button turns to 正在更新…, the steps or Desktop's bar follow; after it
 // ends the result stays while the page is open (job-steps.jsx).
 // The readings a running environment really answered (componentVersions.Status).
@@ -125,7 +125,7 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
   </div>;
   return (
     <section className="settings-card about-environment" aria-label={tr("环境组件")}>
-      {/* The state at the row's end (user 12-11). */}
+      {/* The state at the row's end. */}
       <div className="settings-row">
         <div className="about-tools-title"><strong>{tr("环境组件")}</strong></div>
         <small className="about-environment-state" role="status">{stateLabel}</small>
@@ -139,7 +139,7 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
         <span className="about-tool-version">{shown.controller.version}</span>
       </div>}
       {rows.length > 0 && <>
-        {/* 详情 › in place of the count, opening the rest (user 12-11). */}
+        {/* 详情 › in place of the count, opening the rest. */}
         <div className="settings-row about-tools-head">
           <div className="about-tools-title">
             <strong>{tr("环境工具")}</strong>

@@ -1,4 +1,4 @@
-/* 网络与代理 page layout (design agreed 2026-11-28; demo v4–v11): the tab
+/* 网络与代理 page layout (demo v4–v11): the tab
    row with the help toggle, the 外部导入 tab, node rows with the status
    circle and their tag, and the chain editor (proxy-route-editor.jsx). */
 .proxy-tab-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); margin: 16px 0 16px; }
@@ -40,10 +40,10 @@
 .settings-page .settings-content .settings-advanced-body > .network-exit-policy { margin-top: 0; padding-top: 0; border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .proxy-route-editor .proxy-route-hop { transition: none; } }
 
-/* 选择出口 / 选择前置 (user 12-08): while a slot is being chosen the 节点
+/* 选择出口 / 选择前置: while a slot is being chosen the 节点
    heading is a blue tag naming it, like the list's 当前出口 / 待应用 tags,
-   its left edge on the cards'; it flashes once, 添加订阅 outside it (user
-   12-14, proxy-settings.jsx). */
+   its left edge on the cards'; it flashes once, 添加订阅 outside it
+   (proxy-settings.jsx). */
 .proxy-node-heading.is-picking h4 {
   color: var(--status-blue, var(--accent));
   background: color-mix(in srgb, var(--status-blue, var(--accent)) 12%, transparent);

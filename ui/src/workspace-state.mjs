@@ -169,7 +169,7 @@ export function focusTab(layout, id) {
   return { ...layout, active: id };
 }
 
-// Where a dragged tab goes on a terminal pane (user 12-11). The middle of
+// Where a dragged tab goes on a terminal pane. The middle of
 // the pane changes nothing: the side already shown stays, and with none shown
 // there is none. Elsewhere the nearest edge wins, but the side shown stays
 // until another edge is nearer by a clear margin, so the hint does not
@@ -192,7 +192,7 @@ export function halfDropSide(across, line = 0.5, shown = null) {
 
 // shown: the tab ids on screen now. The other half is one of them, never a
 // tab the screen does not show: dragging the only terminal beside itself
-// pulled the hidden browser tab in (user, 12-11).
+// pulled the hidden browser tab in.
 export function splitTab(layout, shown, id, side) {
   const opposite = layout.side === side ? layout.other : layout.active;
   const other = [opposite, layout.other, layout.active, ...shown]

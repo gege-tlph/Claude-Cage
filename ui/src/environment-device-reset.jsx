@@ -12,7 +12,7 @@ import { useMaintenanceJob } from "./use-maintenance-job";
 import "./environment-device-reset.css";
 
 // The last reset's summary stays until it is closed, and comes back with the
-// next reset (user, 2026-11-30: 「加个关闭按钮」).
+// next reset.
 const summaryClosedKey = "cage-device-reset-summary-closed";
 const summaryKey = (result) => (result ? `${result.mode}:${result.completed_at}` : "");
 function readSummaryClosed() {

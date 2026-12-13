@@ -29,8 +29,8 @@ function focusModal(node) {
 // click meant for the page as an answer. closeLabel names what the close
 // button does, when that is more than closing.
 // scrimClassName styles the page around it, as the theme editor's clear one.
-// movable: its head drags it about, kept inside the window (the theme editor,
-// user 12-12); a double-click on the head puts it back.
+// movable: its head drags it about, kept inside the window (the theme editor);
+// a double-click on the head puts it back.
 export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false }) {
   const tr = useTranslation();
   const panel = useRef(),

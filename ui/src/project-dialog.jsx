@@ -10,8 +10,8 @@ import { getClientContext, isRemoteClient } from "./client-context.mjs";
 import { lockBusy } from "./desktop-install-job.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
-// What removing a project does, as names and states (user 12-11: the
-// sentences and a footer repeating 会话历史保留 went): its folders stop being
+// What removing a project does, as names and states (no sentences,
+// no footer repeating 会话历史保留): its folders stop being
 // shared; the files and the conversation history stay (the history comes
 // back with the same folder); what must be closed first.
 function ProjectRemoveSummary({ name, folders }) {

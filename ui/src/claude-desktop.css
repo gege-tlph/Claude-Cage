@@ -39,8 +39,8 @@
   gap: 10px;
   padding: 8px 0;
 }
-/* Beside the solid primary, a bare outline read as a smaller button (user
-   12-11): the same size and type as the primary, a faint fill, a clear edge.
+/* Beside the solid primary, a bare outline read as a smaller button:
+   the same size and type as the primary, a faint fill, a clear edge.
    A button under a veil's primary looks the same (environment-veil.css). */
 .desktop-actions .quiet-button {
   min-height: 34px;
@@ -111,14 +111,14 @@
    and its cover: the frozen frame and the veils (remote-screen.jsx). */
 .account-desktop-screen {position:relative;min-height:0;flex:1;overflow:hidden;}
 .account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
-/* Each pane's title bar (desktop-title-bar.jsx, user 12-13, 方案 1): the
+/* Each pane's title bar (desktop-title-bar.jsx, 方案 1): the
    title first, the buttons after it, the pin last. */
 .account-desktop-pane header.desktop-title-bar {justify-content:flex-start;}
 .desktop-title-bar > .account-desktop-title {margin-inline-end:auto;}
 .account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;color:var(--muted);}
 .desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
-/* 向右拆分, 移出分屏 and 退出分屏 (user 12-13) as the pin; 退出分屏 does not
+/* 向右拆分, 移出分屏 and 退出分屏 as the pin; 退出分屏 does not
    take the free space here as on a terminal's header (style.css). */
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close):is(:hover, :focus-visible) {color:var(--strong);}

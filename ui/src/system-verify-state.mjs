@@ -1,6 +1,6 @@
 // The states of the system verification button (VerifyButton,
-// system-verify.jsx), kept pure so they can be tested without React
-// (user 12-13). A failure or a cancel shows inside the button, a red shield
+// system-verify.jsx), kept pure so they can be tested without React.
+// A failure or a cancel shows inside the button, a red shield
 // with its reason, and stays until the next click; the button stays
 // clickable then, and says 重新验证 under the pointer or the keyboard focus.
 

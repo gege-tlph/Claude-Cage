@@ -83,7 +83,7 @@ export const RESTART_TIME_SETTINGS = ["balanced_display", "project_file_cache"];
 // restartTimeChanges names those the draft sets to something other than what
 // the running environment uses. pending is the status's restart_pending: a
 // setting in it runs with the other value of its saved one (both are on or
-// off), so changing it back needs no restart (user 12-10).
+// off), so changing it back needs no restart.
 export function restartTimeChanges(draft, current, pending = []) {
   return RESTART_TIME_SETTINGS.filter((key) => {
     if (!settingChanged(key, draft, current)) return false;

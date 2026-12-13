@@ -66,7 +66,7 @@ const toolbarKey = (id) => desktopToolbarStorageKey(id, clientStorageKey);
 // into the remote display, like focus in the workbench chrome.
 const keepsFocus = ".chrome, .desktop-title-bar";
 
-// A Desktop split as a terminal split (user 12-13): 向右拆分 on the title bar
+// A Desktop split as a terminal split: 向右拆分 on the title bar
 // of a Desktop shown alone floats the other Desktops under it, and the one
 // chosen opens on the right; in a split each half has 移出分屏 and 退出分屏
 // (split-buttons.jsx). Two halves at most, side by side. They change only
@@ -146,7 +146,7 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
     >
       <label>
         {tr("所属账号")}
-        {/* The list floats under its button, never pushes the form down (user 12-13). */}
+        {/* The list floats under its button, never pushes the form down. */}
         <InlineSelect aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
           <option value="">{tr("在此实例中登录")}</option>
           {(catalog?.accounts || []).map((a) => (
@@ -237,7 +237,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
   // action: "show" (an entry named after the Desktop: its row, 向右拆分, the
   // guest's callback) shows its pane and starts nothing, a stopped one
-  // showing 未启动 and 打开 (user 12-12); "start" (打开, 打开 Desktop, 打开 ▾ ›
+  // showing 未启动 and 打开; "start" (打开, 打开 Desktop, 打开 ▾ ›
   // Claude Desktop) starts it, then shows it; "stop"; "focus" shows a running
   // one after a refresh; "browser", "browser-ip", "browser-claude" open the
   // account browser.
@@ -297,7 +297,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
       }
       // 关闭实例 keeps the panel where it is, under 未启动 and 打开, as the
-      // default Desktop's 关闭 keeps its page (user 12-13: #2 jumped home).
+      // default Desktop's 关闭 keeps its page (#2 used to jump home).
       if (showing) {
         setPanes(showAccount);
         onShow();
@@ -400,7 +400,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     onlyPane: (id) => setPanes((old) => id === "default" ? [] : old.filter((pane) => pane.id === id)),
     clear: () => setPanes([]),
     // Account browsers: running with their browser only, or being opened.
-    // They are listed under 浏览器, not under Claude Desktop (user 12-14).
+    // They are listed under 浏览器, not under Claude Desktop.
     accountBrowsers: (catalog?.instances || []).filter((a) => isAccountBrowser(a, openingBrowser)),
     isAccountBrowser: (a) => isAccountBrowser(a, openingBrowser),
     expand: () => setExpanded(true),
@@ -416,9 +416,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // renamable: 重命名 changes only the Desktop's record, which needs no running
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
 // showable: a numbered Desktop's row and 向右拆分 only show it, and wait
-// for nothing but the backend (canShowDesktop, user 12-12).
+// for nothing but the backend (canShowDesktop).
 // AccountBrowserRows: the open account browsers, under 浏览器 in the
-// sidebar (user 12-14: they had no row of their own, the pane lit Claude
+// sidebar (before, they had no row of their own and the pane lit Claude
 // Desktop). A row shows while its browser runs; 关闭 closes it. No arrow:
 // the claude.ai shortcut keeps its place on 浏览器's row.
 export function AccountBrowserRows({ model, selected, showable = true, disabled = false }) {
@@ -790,8 +790,8 @@ function DesktopPane({
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
   const [sizeError, setSizeError] = useState(false);
   // The screen's connection, frozen frame and veils are the Desktop page's
-  // (remote-screen.jsx), so all three places look and behave alike (user
-  // 12-12). Another app session (a restarted instance, a browser unit's
+  // (remote-screen.jsx), so all three places look and behave alike.
+  // Another app session (a restarted instance, a browser unit's
   // Desktop) starts over with a new connection. No 重新打开 here: a panel has
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
@@ -1070,7 +1070,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   }, []);
   const panes = model.panes.length ? model.panes : [{ id: "default", label: translate("默认 Desktop") }];
   // The default Desktop has a title bar like every instance, alone or in a
-  // split (user 12-13).
+  // split.
   const defaultToolbar = useDesktopToolbar(toolbarKey("default"));
   const activePaneID = panes.some((pane) => pane.id === focusedID)
     ? focusedID

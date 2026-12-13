@@ -3,7 +3,7 @@ import { Pin, PinOff } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-desktop-state.mjs";
 
-// Each Desktop pane's title bar (user 12-13, 方案 1), as the full-screen bars
+// Each Desktop pane's title bar (方案 1), as the full-screen bars
 // of VMware and Remote Desktop behave. Pinned, it stays down over the top of
 // the screen and never goes up; it takes no row of its own. Unpinned, it
 // is out of sight: when the pointer rests at the pane's top edge

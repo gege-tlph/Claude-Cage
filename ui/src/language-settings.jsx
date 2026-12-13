@@ -13,7 +13,7 @@ import {
 import "./language-settings.css";
 
 // useLanguageChoice saves an interface language: 时区与语言 and the avatar
-// menu's 中文 / EN (user 12-14) both choose through it.
+// menu's 中文 / EN both choose through it.
 export function useLanguageChoice() {
   const { language, active } = useInterfaceLanguage();
   const [saving, setSaving] = useState(false);

@@ -1,8 +1,8 @@
 // A Claude Desktop install or update (更新 / 修复安装 runs the install
 // again). The user starts it for the Desktop alone, so its progress belongs
 // to the Claude Desktop page alone: the page's veil with the bar
-// (claude-desktop.jsx, user 12-12), and on 设置 › 关于 when started there
-// (user 12-13); the status bar says it with the percent (status-message.mjs).
+// (claude-desktop.jsx), and on 设置 › 关于 when started there;
+// the status bar says it with the percent (status-message.mjs).
 // Elsewhere the workbench is not busy for it: no install card or progress
 // line, the tray
 // says the environment runs, and what needs no job (opening a page, claude.ai,
@@ -14,7 +14,7 @@ export function desktopInstallJob(job) {
 }
 
 // Opening the default Desktop waits on the same page under the same veil,
-// without a bar, and is the page's own in the same way (user 12-12). A
+// without a bar, and is the page's own in the same way. A
 // numbered Desktop's pane appears only once it has started, so its opening
 // stays the workbench's.
 export const DESKTOP_PAGE_JOBS = [...DESKTOP_INSTALL_JOBS, "claude-desktop-start"];

@@ -1,4 +1,4 @@
-// The install flow before /start: either save the source the user chose, or
+// The install flow before /start: either save the chosen source, or
 // ask the workbench whether a choice is still needed. A failed save throws,
 // so the install never starts with a choice the user did not get.
 export async function beginInstall(api, { mirrorChoice = "", checkMirrors = false, startOptions = {} } = {}) {

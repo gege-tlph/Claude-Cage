@@ -1,4 +1,4 @@
-// Before a Claude Desktop install or repair starts (user 12-12): one sentence
+// Before a Claude Desktop install or repair starts: one sentence
 // on what waits meanwhile. Nothing of the user's is lost, so no
 // 请确认你的工作已保存. The button names the action: 下载并安装 for a first
 // install, 修复安装 for 更新 / 修复安装 (it runs the install again), 继续 where

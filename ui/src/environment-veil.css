@@ -75,8 +75,8 @@
   white-space: nowrap;
 }
 /* Under the primary it is as tall as the primary, in the same type, with a
-   faint fill and a clear edge, so it does not read as a smaller button
-   (user 12-11, 12-12): 停止安装, 重新打开 Claude Desktop. */
+   faint fill and a clear edge, so it does not read as a smaller button:
+   停止安装, 重新打开 Claude Desktop. */
 .environment-veil-control > button {
   min-height: 34px;
   padding: 7px 12px;
@@ -101,8 +101,7 @@
   border-radius: inherit;
   transition: inline-size 600ms ease;
 }
-/* Claude Desktop 未启动: 打开 and 更新 / 修复安装 side by side, one height
-   (user 12-13: 按钮重排). */
+/* Claude Desktop 未启动: 打开 and 更新 / 修复安装 side by side, one height. */
 .desktop-not-started .environment-veil-foot { gap: 10px; }
 .desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; }
 .desktop-not-started .environment-veil-foot > button.primary { min-height: 34px; }

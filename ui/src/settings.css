@@ -34,7 +34,7 @@
   width: max(var(--sidebar-width), 248px);
   padding: 20px 12px;
 }
-/* Leaving settings: an icon-only ← at the top left (agreed 2026-11-28). */
+/* Leaving settings: an icon-only ← at the top left. */
 .settings-page .back-to-workspace {
   align-self: flex-start;
   justify-content: center;
@@ -814,7 +814,7 @@
   font-size: var(--s-md);
   font-weight: 600;
 }
-/* A switch that failed says why under its name (user 12-13). */
+/* A switch that failed says why under its name. */
 .settings-page .settings-row-copy > small.account-row-error {
   color: var(--danger);
 }
@@ -887,7 +887,7 @@
   letter-spacing: -0.02em;
 }
 /* The name box is as wide as the name (its hidden copy sizes it; the
-   input's own size is 1); its edge shows on hover, no pencil (user 12-13).
+   input's own size is 1); its edge shows on hover, no pencil.
    The same padding on both sides keeps the name centred. */
 .account-profile-name-field {
   position: relative;
@@ -1158,7 +1158,7 @@
 .popup-menu.outbound-interface-menu { min-width: 300px; max-width: min(360px, calc(100vw - 16px)); }
 .outbound-interface-menu .popup-menu-item > .popup-menu-hint { max-width: 60%; }
 
-/* 环境 (user 12-08): tabs, what runs now, a heading with its 「?」, folded lists. */
+/* 环境: tabs, what runs now, a heading with its 「?」, folded lists. */
 .env-tabs { margin: 4px 0 14px; }
 .env-block-head { display: flex; align-items: center; gap: 6px; margin: 28px 0 12px; }
 .settings-page .env-block-head > h4 { margin: 0; }
@@ -1170,7 +1170,7 @@
 .env-fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); padding: 6px 0; }
 .env-fold-count { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* 当前运行 as four tiles (resources.jsx, user 12-08). */
+/* 当前运行 as four tiles (resources.jsx). */
 .resource-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .resource-tile { display: grid; align-content: start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
 .resource-tile-name { font-size: .8571rem; color: var(--muted); }
@@ -1183,7 +1183,7 @@
 .resource-tile-bar.waiting { animation: resource-bar-wait 1.6s ease-in-out infinite; }
 @keyframes resource-bar-wait { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .resource-tile-bar.waiting { animation: none; } }
-/* 当前运行 comes first now (user 12-11): no rule above it; 计算资源 below
+/* 当前运行 comes first now: no rule above it; 计算资源 below
    takes the divider. */
 .settings-page .resource-settings > .resource-runtime { margin-top: 28px; padding-top: 0; border-top: 0; }
 .settings-page .resource-settings > .resource-runtime + .resource-heading { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
@@ -1201,7 +1201,7 @@
 details[open] > .fold-summary > .fold-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .fold-chevron { transition: none; } }
 
-/* 环境与恢复's weights (user 12-08): headings 600, everything else regular. */
+/* 环境与恢复's weights: headings 600, everything else regular. */
 .settings-page .env-panel *:not(h4, h5, .fold-summary, .fold-summary *, .resource-tile > strong, .device-reset-summary-head > strong, button.primary) { font-weight: 400; }
 .settings-page .env-panel .device-reset-summary-head > strong,
 .settings-page .env-panel .cache-result > strong:first-of-type { font-weight: 600; }
@@ -1210,7 +1210,7 @@ details[open] > .fold-summary > .fold-chevron { transform: none; }
 .settings-page .env-panel .setting-summary-row > span,
 .settings-page .env-panel .device-reset-current span { color: var(--muted); }
 .settings-page .settings-content .env-panel label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) { font-weight: 400; }
-/* The first row under the tabs starts right there (user 12-08: no extra line),
+/* The first row under the tabs starts right there (no extra line),
    and a heading row is as tall with its 「?」 as without. */
 .settings-fields > [role="tabpanel"] > :first-child > :first-child { margin-top: 0; }
 .env-block-head { min-height: 30px; }

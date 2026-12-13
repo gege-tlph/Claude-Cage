@@ -47,7 +47,7 @@ export function usePasswordVault(ready, tab) {
   return { state, act };
 }
 
-// The browser's passwords (user 12-13: the ⋯ menu block 不够优雅): a key at
+// The browser's passwords: a key at
 // the end of the address bar, shown while the site has saved accounts or a
 // password waits to be saved, opens a panel under it. Click an account to
 // fill it and the panel goes: the page shows it filled. After a sign-in the
@@ -188,7 +188,7 @@ export function BrowserPasswordMenuItem({ tab, vault, onOpen }) {
   </button>;
 }
 
-// 设置 › 密码保险箱 (user 12-13): names and states only. The records are
+// 设置 › 密码保险箱: names and states only. The records are
 // rows of a settings card: 查看密码 and 复制密码 as icons, 编辑 and 删除
 // under 更多. Adding, editing and the verification before 查看 or 复制 are
 // dialogs; a failure shows where it happened (the field, the button, the

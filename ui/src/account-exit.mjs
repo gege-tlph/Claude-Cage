@@ -1,4 +1,4 @@
-// Account exits (账号出口) and their 前置 (user, 2026-12-01).
+// Account exits (账号出口) and their 前置.
 // - A Ferry exit always goes through the environment's 前置; no switch.
 // - Any other node goes out directly unless 「需要前置」 is on; then the
 //   account picks the 前置 from every node but the exit itself and Ferry's.
@@ -33,7 +33,7 @@ export function viaForExit(sources, exit, via) {
 // The backend changed nothing and asks for the user's consent first
 // (accountRouteRecovery in account_network.go): to the restart of the core,
 // to the closing of the account's Desktop, and its browser when it has one
-// (user and cage-7d, 2026-12-03; "-desktop": no browser), or both;
+// ("-desktop": no browser), or both;
 // "-default": the restored default Desktop signed in as the account closes
 // too (review S4). routeConsent is what the reply sends once the user agreed.
 export function routeConsent(recovery) {
@@ -56,7 +56,7 @@ const asksToConfirm = (error) => Boolean(routeConsent(error?.recovery));
 // changeAccountRoute sends a change of an account's route, asks first when
 // the core must restart for it or the account's windows close, and waits
 // until the route is in. confirm gets the recovery, for what to name. false:
-// the user said no, and nothing changed.
+// the answer was no, and nothing changed.
 export async function changeAccountRoute({ send, confirm, waitJob }, input = {}) {
   let reply;
   let agreed = {};
@@ -79,7 +79,7 @@ export async function changeAccountRoute({ send, confirm, waitJob }, input = {})
 
 // startLoginOnRoute starts the sign-in of an account to be added. When its
 // route must go in first, that is done before the sign-in, which holds the
-// lock the restart of the core needs. null: the user said no.
+// lock the restart of the core needs. null: the answer was no.
 export async function startLoginOnRoute({ start, send, confirm, waitJob }) {
   let recovery;
   try {
@@ -106,7 +106,7 @@ export const DRAFT_CLOSE_RECOVERY = "account-cancel-confirm-close";
 // came only after the user had agreed). closes is what the page knows runs:
 // "browser", "desktop" or ""; the question names it, and the reply agrees to
 // close it. Open when the page thought it closed, the backend asks, and the
-// question names unknown. false: the user said no, and nothing changed.
+// question names unknown. false: the answer was no, and nothing changed.
 export async function undoAccountDraft({ send, ask }, closes = "", unknown = "browser") {
   if (!(await ask(closes))) return false;
   try {

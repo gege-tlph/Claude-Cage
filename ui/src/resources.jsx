@@ -35,7 +35,7 @@ const allocationFrom = (data) => ({
 // One measure of the running environment: its name, the value, the limit
 // this start runs with, and a bar when the value is a share. With no
 // reading (stopped, or no sample yet) the tile stays, a dash and an empty
-// bar, so nothing moves when one comes (user 12-11); waiting, the bar
+// bar, so nothing moves when one comes; waiting, the bar
 // breathes.
 function ResourceTile({ name, value, limit, ratio, bar = false, waiting = false }) {
   const share = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
@@ -125,7 +125,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   const guest = observation?.guest;
   const fresh = Boolean(data?.running && observation && Date.now() - Date.parse(observation.observed_at) < 10000);
   // The environment's disk keeps its contents while stopped: its last
-  // reading still holds then (user 12-11).
+  // reading still holds then.
   const freshDisk = fresh && guest?.disk_total_bytes ? { used: guest.disk_used_bytes, total: guest.disk_total_bytes } : null;
   useEffect(() => { if (freshDisk) keepReading("environment-disk", freshDisk); }, [freshDisk?.used, freshDisk?.total]);
   const disk = freshDisk || (!data?.running && lastReading("environment-disk")) || null;
@@ -149,7 +149,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   saveRef.current = save;
   const names = dirty ? resourceNames(draft, data, preallocate) : [];
   // Whether the draft differs from what the running environment uses: set
-  // back to that, it is saved without a restart (user 12-10).
+  // back to that, it is saved without a restart.
   const restart = Boolean(dirty && data.running && resourceRestart(draft, data, preallocate));
   useEffect(() => {
     if (!onPending) return;
@@ -182,13 +182,13 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
-    {/* 当前运行 first and always (user 12-11): the same four tiles stopped
+    {/* 当前运行 first and always: the same four tiles stopped
         or running, the limits it starts with. */}
     {/* Stopped, the limits are what it starts with next: the saved ones. */}
     {data && <div className="resource-runtime">
       <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5>{!data.running && <small>{tr("环境未运行")}</small>}</div>
-      {/* Four tiles instead of eight rows (user 12-08): what is used, of what,
-          and the limit this start runs with. CPU first, as in the form (user 12-10). */}
+      {/* Four tiles instead of eight rows: what is used, of what,
+          and the limit this start runs with. CPU first, as in the form. */}
       <div className="resource-tiles">
         <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.running ? data.configured_cpus : data.cpus))}
           value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : null}
@@ -205,7 +205,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       {fresh && observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
       {fresh && !observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
     </div>}
-    {/* 恢复默认 sits on the heading: one row less (user, 2026-12-07). */}
+    {/* 恢复默认 sits on the heading: one row less. */}
     <div className="resource-heading">
       <h4>{tr("计算资源")}</h4>
       {draft && data?.runtime !== "container" && <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>}

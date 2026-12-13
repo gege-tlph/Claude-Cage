@@ -59,7 +59,7 @@ async function renewSession() {
 // The lock covers the workbench and keeps it on the page (account.jsx). Its
 // requests wait meanwhile instead of being refused, and go out at unlock: a
 // list or a status does not turn into an error under the lock, nor stay one
-// until its next poll after it (user 12-10). Requests the backend answers
+// until its next poll after it. Requests the backend answers
 // while locked (account, session, appearance, diagnostics) do not wait.
 let workbenchKept = false, lockHold = null, releaseLockHold = null;
 export function holdWorkbenchRequests({ kept, locked }) {
@@ -216,7 +216,7 @@ function leave(context) {
   }
   return quit.left;
 }
-// For quitNow, false means that the user chose to stay.
+// For quitNow, false means that the answer was to stay.
 export async function native(action, extra = {}) {
   const context = getClientContext();
   const connection = context.connection_id;

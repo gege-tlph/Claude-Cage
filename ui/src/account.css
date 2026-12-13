@@ -275,7 +275,7 @@
   border-top: 1px solid var(--line);
   margin: 5px 4px;
 }
-/* 外观 and 语言 switch in place (user 12-14, mock B): a row like the
+/* 外观 and 语言 switch in place (mock B): a row like the
    others, its choices a small segmented group at its end. */
 .account-menu-choice {
   min-height: 34px;
@@ -287,7 +287,7 @@
   font-size: 13px;
 }
 .account-menu-choice > span { flex: 1; min-width: 0; }
-/* Both groups one width, so their edges line up (user 12-14: 外观 and 语言
+/* Both groups one width, so their edges line up (外观 and 语言
    ran into each other, the global button min-height had made them fill
    their rows). */
 .account-menu-segments {
@@ -419,7 +419,7 @@
 
 .account-trust-choice { display: grid; gap: 12px; margin: 16px 0; }
 
-/* The environment's state on the avatar (user 12-08, option B). */
+/* The environment's state on the avatar (option B). */
 .account-avatar-status { position: relative; display: inline-flex; flex: none; }
 /* 11px: at 9 the colour inside the ring was 5px, too small to read (12-11). */
 .account-status-dot { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
@@ -427,7 +427,7 @@
 .account-trigger:hover .account-status-dot,
 .account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }
 
-/* The lock (user 12-10). Before the workbench has opened it is a page; after,
+/* The lock. Before the workbench has opened it is a page; after,
    a veil over the workbench, which stays as it was beneath it. */
 .account-workbench { display: contents; }
 .account-gate.account-veil {
@@ -517,7 +517,7 @@
 .account-lock .password-input input::placeholder { color: var(--muted); }
 /* Show/hide, then unlock, inside the field's right end. The arrow is a
    ring while there is nothing to send and solid once there is, on the lock
-   and the reset steps alike (user 12-11). */
+   and the reset steps alike. */
 .password-input.with-action > .icon-button { right: 44px; }
 .password-input > .account-lock-go {
   right: 7px;
@@ -555,8 +555,8 @@
   color: var(--ink);
   cursor: var(--control-cursor);
 }
-/* 记住我 under the password: a small round dot, not the full switch (user
-   12-13: it looked odd there). A ring; on, the accent ring with a dot. */
+/* 记住我 under the password: a small round dot, not the full switch.
+   A ring; on, the accent ring with a dot. */
 .account-lock-remember > input[type="checkbox"][role="switch"] {
   width: 15px;
   height: 15px;
@@ -592,7 +592,7 @@
 .account-lock-note > svg { flex: none; }
 .account-lock-note > span[title] { cursor: help; }
 /* A wrong password: the field shakes and, emptied, says so in red in place
-   of its name until typing starts again (user 12-10). */
+   of its name until typing starts again. */
 .password-input.wrong { animation: account-wrong-shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
 .password-input.wrong input,
 .password-input.wrong input:focus-visible {
@@ -624,7 +624,7 @@
 }
 
 /* 忘记密码 and the recovery key, one question a step in the manner of an
-   Apple account sign-in (user 12-11): an icon tile, a title, the account as
+   Apple account sign-in: an icon tile, a title, the account as
    a pill, one field with its arrow inside; steps slide in. */
 .account-steps {
   position: relative;
@@ -656,9 +656,8 @@
   color: var(--muted);
 }
 .account-step-back:hover:not(:disabled) { color: var(--ink); background: none; }
-/* The steps sit on a card floating over the blurred workbench (user 12-11:
-   「底框，浮在虚化的页面上」); bare on the veil they read as smudged
-   (「很虚」). Solid tile, clear field edges, no halos inside it. */
+/* The steps sit on a card floating over the blurred workbench; bare on
+   the veil they read as smudged. Solid tile, clear field edges, no halos inside it. */
 .account-step-icon {
   width: 60px;
   height: 60px;
@@ -701,7 +700,7 @@
 /* The arrow: a ring while there is nothing to send, solid once there is. */
 .account-step .password-input > .account-lock-go { right: 9px; }
 .account-step .password-input.with-action > .icon-button { right: 46px; }
-/* The recovery key, one line (user 12-11). */
+/* The recovery key, one line. */
 .account-key-input input {
   width: 100%;
   height: 48px;
@@ -715,7 +714,7 @@
   transition: border-color var(--duration-fast, 130ms) var(--ease-out, ease), box-shadow var(--duration-fast, 130ms) var(--ease-out, ease);
 }
 .account-key-input input::placeholder { color: var(--muted); font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
-/* A wrong recovery key: said in red where the arrow was (user 12-13, S5). */
+/* A wrong recovery key: said in red where the arrow was (S5). */
 .account-key-input .account-key-miss {
   position: absolute;
   right: 14px;
@@ -775,7 +774,7 @@
 .account-step-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
 .account-step-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font-size: 13px; color: var(--ink); cursor: var(--control-cursor); }
 
-/* 设置 → 账户 dialogs (user 12-11). */
+/* 设置 → 账户 dialogs. */
 .account-dialog-note { margin: -6px 0 0; font-size: 12px; color: var(--muted); }
 .account-row-warn { color: var(--warning, #b7791f); }
 .account-danger-text { color: var(--danger); }
@@ -813,7 +812,7 @@
 .account-proof { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .account-proof-switch { align-self: flex-start; font-size: 12px; }
 .account-proof .verify-button { width: 100%; min-height: 40px; }
-/* 修改密码 (user 12-13): the current password passed shows as one line, as a
+/* 修改密码: the current password passed shows as one line, as a
    verified VerifyButton; the new password slides out under it. */
 .account-proof-passed {
   display: flex;
@@ -840,7 +839,7 @@
   to { grid-template-rows: 1fr; opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .account-password-new.slide { animation: none; } }
-/* The system verification button (VerifyButton, user 12-13): verifying
+/* The system verification button (VerifyButton): verifying
    keeps its colour; verified is green; a failure or a cancel is red, with
    its reason in the button, and stays clickable (重新验证). */
 .verify-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; }

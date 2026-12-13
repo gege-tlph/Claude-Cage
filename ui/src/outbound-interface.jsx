@@ -8,7 +8,7 @@ import { MASKED_NAME, usePrivacyMask } from "./privacy-mask.mjs";
 // 出口网卡 (D31, upstream issue #1595): the physical adapter the proxy core
 // binds to. 自动 (empty) keeps today's choice by route; a named adapter is the
 // only one used, and when it cannot be used the network stays closed rather
-// than moving to another (user 12-08, mock Dvpnd1R5E5FNTEwF2iLSBm).
+// than moving to another (mock Dvpnd1R5E5FNTEwF2iLSBm).
 // GET /api/network/interfaces lists the physical adapters and the one bound.
 
 // interfaceProblem names why a chosen adapter cannot be used, or "".

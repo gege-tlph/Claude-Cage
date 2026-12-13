@@ -255,7 +255,7 @@ function App() {
     setToastAction(text ? action : null);
     if (text) setToastCount((count) => count + 1);
   };
-  // The state keeps the width the user chose. A narrow window only limits
+  // The state keeps the chosen width. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   useEffect(() => {
@@ -340,7 +340,7 @@ function App() {
   // knows what a Claude Desktop install lets run (op_shared.go; cage-6d
   // 12-12). environmentBusy: busy, except for a Claude Desktop install,
   // update or opening, whose progress the Desktop page alone shows
-  // (desktop-install-job.mjs, user 12-12): the progress line, the veil's step
+  // (desktop-install-job.mjs): the progress line, the veil's step
   // and the home page's 正在处理 follow it.
   const installRunning = sharedLockJob(status?.job);
   const desktopPageBusy = busy && desktopPageJob(status.job);
@@ -360,8 +360,7 @@ function App() {
   const setupProgress = status?.job?.setup_progress && !desktopPageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
-  // the red dot on 操作日志 as for any failure, and home stays quiet (user
-  // 12-12).
+  // the red dot on 操作日志 as for any failure, and home stays quiet.
   const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && desktopPageJob(status.job));
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
@@ -656,7 +655,7 @@ function App() {
   const homeReady = Boolean(status?.vm_running && status.ready && !busy && network.mode === "open" && !storageRecovery && !status.storage_missing && !connectionError);
   // The greeting stays through stopping, starting, connecting and the exit
   // check: the line under it shows that state instead of the quip, so the
-  // title does not change four times in one start (user 12-08). First use
+  // title does not change four times in one start. First use
   // (no proxy yet, or no environment installed) keeps the 1-2-3 steps and
   // the state titles; so do storage problems, the install progress and a
   // lost connection to the backend, which want the user's attention.
@@ -671,11 +670,11 @@ function App() {
   const homeTransitDetail = homeTransit ? welcomeStatus(status, environmentBusy, network, tr) : { message: "" };
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
-  // glides up as the rows fade in (user 12-08).
+  // glides up as the rows fade in.
   const recentNow = homeReady && cliSessions.loaded && !cliSessions.error ? recentRows(cliSessions.sessions, recentPrefs).length : 0;
   const homeLift = greeting && recentPrefs.show ? recentLift(recentNow) : 0;
   // An update started on 设置 › 关于 shows its steps there; the home card
-  // says the step, n/m and the time, and 查看详情 goes there (user 12-13).
+  // says the step, n/m and the time, and 查看详情 goes there.
   const homeDetails = environmentBusy && aboutJob(status?.job);
   // A new quip each time the home page comes into view: pages such as SSH
   // and settings cover it without unmounting it, so count the returns.
@@ -806,7 +805,7 @@ function App() {
     }
   };
   // shown: the hint on screen now, so the middle and the meeting of two
-  // edges keep it instead of flickering (user 12-11).
+  // edges keep it instead of flickering.
   // Whether the dragged tab can go anywhere on the workbench now; while it
   // can, the workbench shows where (the zone), before any hint.
   const dropPossible = id => {
@@ -1308,7 +1307,7 @@ function App() {
   // next tab of its group (the project's terminals, or the browser's pages).
   // With none left the home page, set as such: an empty selection was filled
   // by the next browser state with the browser's own page, which then came
-  // up over the home page a moment later (user 12-13).
+  // up over the home page a moment later.
   const leaveClosedTab = async (tab) => {
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
@@ -1840,7 +1839,7 @@ function App() {
           const target = fallbackDesktopInstance(catalog);
           if (target) {
             setSettingsOpen(false);
-            // Shown, not started (user 12-12): a stopped one shows 未启动.
+            // Shown, not started: a stopped one shows 未启动.
             void currentDesktops.act(target, "show");
           } else if (!catalog?.default_removed) {
             currentDesktops?.clear();
@@ -2684,7 +2683,7 @@ function App() {
               const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
               const target = fallbackDesktopInstance(catalog);
               if (target) {
-                // Shown, not started (user 12-12): a stopped one shows 未启动.
+                // Shown, not started: a stopped one shows 未启动.
                 void accountDesktops.act(target, "show");
                 return;
               }
@@ -3376,7 +3375,7 @@ function StatusBar(p) {
   const speedLive = p.running && !p.connectionError && p.windowVisible;
   const speedKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${Boolean(p.connectionError)}`;
   const folded = useFold(bar, [items, p.privacyMask]);
-  // The place is not private: the mask hides addresses only (user 12-08).
+  // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   // One sample of each feeds the bar items, 「⋯」 and the network popup.

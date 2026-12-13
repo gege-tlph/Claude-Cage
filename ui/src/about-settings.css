@@ -1,5 +1,5 @@
 /* 设置 → 关于: one card (logo, name, version, commit; then the update row),
-   the links below it (user, 2026-12-01: design A). */
+   the links below it (design A). */
 .about-settings code { user-select: text; }
 .about-identity { display: flex; align-items: center; gap: 18px; padding: 22px 18px; border-bottom: 1px solid var(--line-subtle); }
 .about-logo { width: 64px; height: 64px; flex: none; }
@@ -46,7 +46,7 @@ body:has(.about-settings[data-says-failure]) .app-update-error { display: none; 
 .about-environment-foot { display: flex; justify-content: flex-end; padding: 2px 18px 8px; }
 .about-environment-foot .text-button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--s-sm); }
 .about-environment-error, .about-card-note { margin: 0 18px 12px; font-size: var(--s-sm); }
-/* 环境组件's state at the row's end; 详情 › beside 环境工具 (user 12-11). */
+/* 环境组件's state at the row's end; 详情 › beside 环境工具. */
 .about-environment-state { flex: none; font-size: var(--s-xs); color: var(--muted); }
 .about-environment-state:empty { display: none; }
 .settings-page .settings-content .about-tools-title > .about-tools-more { align-self: baseline; padding-block: 0; min-height: 0; font-size: var(--s-xs); gap: 2px; }

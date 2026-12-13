@@ -21,7 +21,7 @@ export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); ret
 </button>; };
 
 // 退出分屏 and 移出分屏 (split-buttons.jsx), shared with Claude Desktop's
-// split. 移出分屏 leaves the terminal open in the sidebar (user 12-13).
+// split. 移出分屏 leaves the terminal open in the sidebar.
 export { ExpandPane, LeavePane } from "./split-buttons";
 
 // account: the Claude terminal's account control (session-account.jsx) in

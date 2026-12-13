@@ -9,7 +9,7 @@ import { FailureCard } from "./failure-card";
 import { SETUP_STEPS, setupPercent } from "./setup-weight.mjs";
 
 // The four columns stay as they were: a line over each, the current one
-// darker (user, demo v8).
+// darker (demo v8).
 const stages = [
   ["image", "系统镜像"],
   ["packages", "系统软件"],
@@ -25,8 +25,8 @@ function bytes(value) {
 }
 
 // SetupStateCard is the install card for a state rather than a running
-// install: not checked yet, stopped, not started, ready (user 12-08: those
-// showed as a grey block with left-aligned text, or a green card, unlike the
+// install: not checked yet, stopped, not started, ready (those
+// used to show as a grey block with left-aligned text, or a green card, unlike the
 // install card). Same card, stages, title line, number and bar, the action at
 // the bottom right; no ticks and no other colours. percent undefined shows no
 // number and an empty bar. title may carry role="status" (role).
@@ -54,7 +54,7 @@ export function SetupStateCard({ className = "", title, meta = " ", percent, cur
   </section>;
 }
 
-// SetupProgress is the install card (design agreed 2026-11-28, demo v6–v8):
+// SetupProgress is the install card (demo v6–v8):
 // the step's name, the whole install's percent (setup-weight.mjs, only
 // forward), a bar of the part done and the current step's segment with a
 // sweep. A failure stops the bar, the segment turns red and the failure shows

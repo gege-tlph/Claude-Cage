@@ -128,10 +128,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
   const [activeHop, setActiveHop] = useState(-1);
   // pickCue counts the times a slot became the one being chosen: each time,
-  // the 节点 heading below says what to pick and flashes once (user 12-08).
+  // the 节点 heading below says what to pick and flashes once.
   // The heading turns into a blue tag, as the list's 当前出口 is, and only the
-  // tag flashes: the row's box took in 添加订阅 and was lower than it (user
-  // 12-14).
+  // tag flashes: the row's box took in 添加订阅 and was lower than it.
   const [pickCue, setPickCue] = useState(0);
   const nodeHeading = useRef(null);
   const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); if (active >= 0) setPickCue((n) => n + 1); };
@@ -568,7 +567,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   // The tab to open: 节点 with nodes, else 外部导入 (local) or 订阅. In the
   // first-run wizard after a 从 Ferry 配置 that stopped part way (its relay
   // subscription imported, the route not at a Ferry exit), 外部导入: the Ferry
-  // card carries it on (user's call, 2026-11-30).
+  // card carries it on.
   const [ferryResume, setFerryResume] = useState(false);
   const tabClicked = useRef(false);
   // Asked for from an account whose Ferry exit stopped: 外部导入, with the
