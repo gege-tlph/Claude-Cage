@@ -49,49 +49,49 @@ type controlFile struct {
 	Controller ControllerIdentity `json:"controller"`
 }
 type Server struct {
-	ferryWatch                                       ferryWatchState
-	ferryBeat                                        ferryBeatState
-	ferryStateMu                                     sync.Mutex
-	ferryEvents                                      ferryEventsState
-	ferryHop                                         ferryHopCache
-	ferryCleanup                                     ferryCleanupState
-	ferryRevokedAt                                   atomic.Int64
-	shellLoginWatch                                  shellLoginWatchState
-	desktopCatalogRevision                           atomic.Uint64
-	versionsRevision                                 atomic.Uint64
-	versionsMu                                       sync.Mutex
-	versions                                         *versionsReading
-	desktopLoginWatch                                desktopWatchState
-	desktopAction                                    func(context.Context, string, claudeAccount, string) error
-	accountBrowserSend                               func(context.Context, claudeAccount, string) error
-	desktopUnitState                                 func(string) (string, error)
-	claudeDesktopHooks                               *claudeDesktopTestHooks
-	desktopViews                                     displayViewDemand
-	desktopDisplayUpdate                             func(bool) error
-	browserTabReload                                 func(context.Context) error
-	browserReloads                                   int // error-page tab reloads still running after a grant (browser_reload.go)
-	browserViews                                     displayViewDemand
-	desktopStatus                                    desktopStatusCache
-	agentNativeQueue                                 agentNativeQueue
-	clipboardSelections                              clipboardSelections
-	clipboardCancel                                  context.CancelFunc
-	clipboardDone                                    chan struct{}
-	clipboardDesktop                                 string
-	clipboardGuestSession                            string
-	phones                                           mobilePairing
-	instanceID                                       string
-	clientOnly                                       bool
-	desktopEntry                                     bool
-	appUpdateConfigPath                              string
-	windowOwners                                     map[int]bool
-	remote                                           *remoteGateway
-	account                                          *localAccount
+	ferryWatch             ferryWatchState
+	ferryBeat              ferryBeatState
+	ferryStateMu           sync.Mutex
+	ferryEvents            ferryEventsState
+	ferryHop               ferryHopCache
+	ferryCleanup           ferryCleanupState
+	ferryRevokedAt         atomic.Int64
+	shellLoginWatch        shellLoginWatchState
+	desktopCatalogRevision atomic.Uint64
+	versionsRevision       atomic.Uint64
+	versionsMu             sync.Mutex
+	versions               *versionsReading
+	desktopLoginWatch      desktopWatchState
+	desktopAction          func(context.Context, string, claudeAccount, string) error
+	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	desktopUnitState       func(string) (string, error)
+	claudeDesktopHooks     *claudeDesktopTestHooks
+	desktopViews           displayViewDemand
+	desktopDisplayUpdate   func(bool) error
+	browserTabReload       func(context.Context) error
+	browserReloads         int // error-page tab reloads still running after a grant (browser_reload.go)
+	browserViews           displayViewDemand
+	desktopStatus          desktopStatusCache
+	agentNativeQueue       agentNativeQueue
+	clipboardSelections    clipboardSelections
+	clipboardCancel        context.CancelFunc
+	clipboardDone          chan struct{}
+	clipboardDesktop       string
+	clipboardGuestSession  string
+	phones                 mobilePairing
+	instanceID             string
+	clientOnly             bool
+	desktopEntry           bool
+	appUpdateConfigPath    string
+	windowOwners           map[int]bool
+	remote                 *remoteGateway
+	account                *localAccount
 	// systemProofs are the system sign-ins the native launcher vouched for
 	// (account_proof.go).
 	systemProofs systemProofs
 	// accountWipeGuest replaces the environment's part of a keyless reset
 	// or a deletion in tests.
-	accountWipeGuest func(context.Context) error
+	accountWipeGuest                                 func(context.Context) error
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool

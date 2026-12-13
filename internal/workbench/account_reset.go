@@ -22,7 +22,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
-		"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
@@ -481,16 +481,22 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 }
 
 // accountDataFiles are this computer's records that 删除账户 with all data
-// removes: the project list, the Claude account roster and usage, settings
-// and the proxies (Ferry included). The environment goes separately;
-// the user's own project folders, the downloaded setup files (the image
-// cache and the base template) and the logs stay.
+// removes: the project list, the Claude account roster and usage, settings,
+// the proxies (Ferry included) and the environment's device identity, so the
+// next environment is created as a new device. The environment goes
+// separately; the user's own project folders, the downloaded setup files
+// (the image cache and the base template) and the logs stay.
 var accountDataFiles = []string{
 	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
 	"host-cli-account.json", "codex-desktop-projects.json", "network-intent.json",
 	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
 	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
+	guestprofile.Filename,
 }
+
+// accountDataDirs go with them: the browser's download records (file names
+// and source addresses) and the markers of stopped jobs.
+var accountDataDirs = []string{"browser-downloads", "stopped-jobs"}
 
 // removeAccountData is the job of 删除账户 with all data: the environment
 // stops, its disk goes, and the records above; the next start is a first
@@ -536,6 +542,11 @@ func (s *Server) removeAccountData() error {
 	kept, _ := filepath.Glob(filepath.Join(s.profile, "ferry.json.bad-*"))
 	for _, path := range append(paths, kept...) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+		}
+	}
+	for _, name := range accountDataDirs {
+		if err := host.RemoveAllWritable(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)
 		}
 	}

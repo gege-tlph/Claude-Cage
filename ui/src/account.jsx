@@ -1082,7 +1082,14 @@ function AccountDeleteSettings({ disabled }) {
     event.preventDefault();
     if (busy || !ready || disabled) return;
     setBusy(true); setError("");
-    try { await act("delete", { scope, ...proofInput(proof) }); }
+    try {
+      await act("delete", { scope, ...proofInput(proof) });
+      // With all data, the window's own records go too: sizes, folds, last
+      // readings and the names they hold.
+      if (scope === "all") for (const storage of [globalThis.localStorage, globalThis.sessionStorage]) {
+        try { storage?.clear(); } catch { /* Not available: nothing kept. */ }
+      }
+    }
     catch (e) { if (!refuse(e)) setError(e.message); setBusy(false); }
   };
   return (

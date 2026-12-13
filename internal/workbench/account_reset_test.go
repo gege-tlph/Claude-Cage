@@ -67,7 +67,6 @@ func accountResetServer(t *testing.T) (*Server, string) {
 	return s, code
 }
 
-
 func TestRecoveryCheckChecksTheKeyAloneAndWaitsAfterAMiss(t *testing.T) {
 	s, code := accountResetServer(t)
 	s.account.lock()
