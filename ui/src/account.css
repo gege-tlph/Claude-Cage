@@ -21,7 +21,8 @@
 .account-entry .account-field { font-size: 14px; font-weight: 550; }
 /* Holds the card's place while the account loads, so the exit button stays at the bottom. */
 .account-entry-pending { flex: 1; }
-.account-gate .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Said to screen readers only, on the lock and in settings' dialogs alike. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .account-entry {
   width: min(100%, 420px);
   margin: auto;
@@ -105,11 +106,13 @@
 .password-input input {
   padding-right: 42px;
 }
+/* Centred without a transform: the press nudge (button:active) replaces the
+   transform, and the button left the pointer before the click landed. */
 .password-input > button {
   position: absolute;
   right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset-block: 0;
+  margin-block: auto;
 }
 .account-submit {
   width: 100%;
@@ -152,22 +155,6 @@
   font-size: 13px;
   line-height: 1.6;
   margin: 0;
-}
-.account-background {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin: 0 0 24px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.account-background i {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
 .account-exit-app {
   margin-top: 12px;
@@ -244,7 +231,7 @@
   right: 0;
   bottom: calc(100% + 6px);
   z-index: 40;
-  max-height: min(40vh, 240px);
+  max-height: calc(100dvh - 96px);
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--line);
@@ -288,6 +275,56 @@
   border-top: 1px solid var(--line);
   margin: 5px 4px;
 }
+/* 外观 and 语言 switch in place (mock B): a row like the
+   others, its choices a small segmented group at its end. */
+.account-menu-choice {
+  min-height: 34px;
+  padding: 0 4px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.account-menu-choice > span { flex: 1; min-width: 0; }
+/* Both groups one width, so their edges line up (外观 and 语言
+   ran into each other, the global button min-height had made them fill
+   their rows). */
+.account-menu-segments {
+  width: 96px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.account-menu-segments button {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.account-menu-segments button:hover:not(:disabled) { color: var(--strong); }
+.account-menu-segments button[aria-checked="true"] {
+  background: var(--paper);
+  color: var(--strong);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+/* Dark: the chosen one lighter than its group, not a hole in it. */
+:root[data-theme="dark"] .account-menu-segments button[aria-checked="true"] {
+  background: color-mix(in srgb, var(--strong) 16%, transparent);
+  box-shadow: none;
+}
+/* Without a line under it the name sits in the middle of the row. */
+.account-trigger-name:not(:has(small)) { justify-content: center; }
 .account-settings {
   max-width: 560px;
 }
@@ -356,7 +393,8 @@
   }
 }
 
-.account-device-settings {
+.account-device-settings,
+.account-delete-settings {
   border-top: 1px solid var(--line);
   margin-top: 32px;
   padding-top: 24px;
@@ -381,9 +419,465 @@
 
 .account-trust-choice { display: grid; gap: 12px; margin: 16px 0; }
 
-/* The environment's state on the avatar (user 12-08, option B). */
+/* The environment's state on the avatar (option B). */
 .account-avatar-status { position: relative; display: inline-flex; flex: none; }
-.account-status-dot { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; box-sizing: border-box; border: 2px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
+/* 11px: at 9 the colour inside the ring was 5px, too small to read (12-11). */
+.account-status-dot { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
 /* The ring takes the button's own fill while hovered or open. */
 .account-trigger:hover .account-status-dot,
 .account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }
+
+/* The lock. Before the workbench has opened it is a page; after,
+   a veil over the workbench, which stays as it was beneath it. */
+.account-workbench { display: contents; }
+.account-gate.account-veil {
+  position: fixed;
+  inset: var(--titlebar-height, 0px) 0 0;
+  z-index: 100;
+  height: auto;
+  /* Thicker behind the panel, thinner towards the edges: the workbench's
+     shape shows through, none of its text can be read. */
+  background: radial-gradient(ellipse 34% 52% at 50% 46%,
+    color-mix(in srgb, var(--paper) 82%, transparent),
+    color-mix(in srgb, var(--paper) 40%, transparent));
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  animation: account-veil-in 240ms var(--ease-out, ease-out) both;
+}
+.account-gate.account-veil.lifting {
+  pointer-events: none;
+  animation: account-veil-out 220ms var(--ease-out, ease-out) both;
+}
+@keyframes account-veil-in { from { opacity: 0; } }
+@keyframes account-veil-out { to { opacity: 0; } }
+:root[data-preset="high-contrast"] .account-gate.account-veil { background: var(--paper); }
+@media (prefers-reduced-transparency: reduce) {
+  .account-gate.account-veil { background: color-mix(in srgb, var(--paper) 94%, transparent); }
+}
+.account-veil > .account-entry { box-shadow: var(--shadow-lg, var(--shadow-md)); }
+
+.account-lock {
+  width: min(100%, 320px);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: surface-enter 220ms var(--ease-out, ease-out) both;
+}
+.account-lock > .account-avatar.large {
+  width: 84px;
+  height: 84px;
+  font-size: 34px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14), 0 0 0 4px color-mix(in srgb, var(--paper) 72%, transparent);
+}
+.account-lock h1 {
+  margin: 18px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.2px;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+/* The environment's state, as a small tag under the name. */
+.account-lock-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 2px 11px 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.account-lock-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: account-lock-breathe 2.4s ease-in-out infinite;
+}
+@keyframes account-lock-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 0%, transparent); }
+}
+.account-lock form { width: 100%; margin-top: 28px; }
+.account-lock fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.account-lock .account-field { gap: 0; }
+.account-lock .password-input input {
+  height: 44px;
+  padding: 0 84px 0 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--input) 86%, transparent);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-lock .password-input input::placeholder { color: var(--muted); }
+/* Show/hide, then unlock, inside the field's right end. The arrow is a
+   ring while there is nothing to send and solid once there is, on the lock
+   and the reset steps alike. */
+.password-input.with-action > .icon-button { right: 44px; }
+.password-input > .account-lock-go {
+  right: 7px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: var(--button-ink);
+  background: var(--button);
+  cursor: var(--control-cursor);
+  transition: background-color var(--duration-fast, 130ms) var(--ease-out, ease), opacity var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+.password-input > .account-lock-go:hover:not(:disabled) { background: var(--accent); }
+.password-input > .account-lock-go:disabled { color: color-mix(in srgb, var(--ink) 38%, var(--paper)); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; cursor: default; }
+.password-input > .account-lock-go:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+.account-lock .account-error,
+.account-lock .field-help { margin: 0; text-align: center; }
+.account-lock-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.account-lock-options:has(> :only-child) { justify-content: center; }
+.account-lock-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  cursor: var(--control-cursor);
+}
+/* 记住我 under the password: a small round dot, not the full switch.
+   A ring; on, the accent ring with a dot. */
+.account-lock-remember > input[type="checkbox"][role="switch"] {
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  transition: border-color 160ms var(--ease-out, ease-out);
+}
+.account-lock-remember > input[type="checkbox"][role="switch"]::after {
+  inset: 2.5px;
+  width: auto;
+  height: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: none;
+  transform: scale(0);
+}
+.account-lock-remember > input[type="checkbox"][role="switch"]:checked { border-color: var(--accent); background: transparent; }
+.account-lock-remember > input[type="checkbox"][role="switch"]:checked::after { background: var(--accent); transform: scale(1); }
+.account-lock-remember:hover > input[type="checkbox"][role="switch"]:not(:checked) { border-color: var(--ink); }
+.account-lock-remember > input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.account-lock-options .text-button { font-size: 13px; }
+.account-lock-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 26px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-lock-note > svg { flex: none; }
+.account-lock-note > span[title] { cursor: help; }
+/* A wrong password: the field shakes and, emptied, says so in red in place
+   of its name until typing starts again. */
+.password-input.wrong { animation: account-wrong-shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.password-input.wrong input,
+.password-input.wrong input:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+.password-input.wrong input::placeholder { color: var(--danger); opacity: 1; }
+@keyframes account-wrong-shake {
+  0%, 100% { transform: translateX(0); }
+  14% { transform: translateX(-10px); }
+  28% { transform: translateX(9px); }
+  42% { transform: translateX(-7px); }
+  56% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  84% { transform: translateX(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .password-input.wrong,
+  .account-gate.account-veil,
+  .account-gate.account-veil.lifting,
+  .account-lock,
+  .account-lock-state i { animation: none; }
+}
+@media (max-height: 600px) {
+  .account-lock > .account-avatar.large { width: 56px; height: 56px; font-size: 24px; }
+  .account-lock h1 { margin-top: 10px; font-size: 20px; }
+  .account-lock form { margin-top: 18px; }
+  .account-lock-note { margin-top: 16px; }
+}
+
+/* 忘记密码 and the recovery key, one question a step in the manner of an
+   Apple account sign-in: an icon tile, a title, the account as
+   a pill, one field with its arrow inside; steps slide in. */
+.account-steps {
+  position: relative;
+  width: min(100%, 432px);
+  padding: 22px 36px 34px;
+  border-radius: 22px;
+  background: var(--paper);
+  box-shadow: var(--shadow-lg, 0 24px 64px rgb(0 0 0 / 0.16)), 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.account-step { width: 100%; display: flex; flex-direction: column; align-items: center; animation: account-step-in 280ms var(--ease-out, ease-out) both; }
+.account-step.backwards { animation-name: account-step-back; }
+@keyframes account-step-in { from { opacity: 0; transform: translateX(18px); } }
+@keyframes account-step-back { from { opacity: 0; transform: translateX(-18px); } }
+@media (prefers-reduced-motion: reduce) { .account-step { animation: none; } }
+.account-step > form,
+.account-step-body { width: 100%; margin-top: 0; display: flex; flex-direction: column; align-items: center; }
+.account-step-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  margin: 0 0 14px -6px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+.account-step-back:hover:not(:disabled) { color: var(--ink); background: none; }
+/* The steps sit on a card floating over the blurred workbench; bare on
+   the veil they read as smudged. Solid tile, clear field edges, no halos inside it. */
+.account-step-icon {
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+.account-step-icon.danger { background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 80%, #fff), var(--danger)); }
+.account-steps h1 { margin: 20px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }
+.account-step-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 12px 0 0;
+  padding: 3px 12px 3px 3px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.account-step-who > .account-avatar { width: 22px; height: 22px; font-size: 11px; }
+.account-step .account-field { width: 100%; margin-top: 28px; gap: 0; }
+.account-step-pair { width: 100%; margin-top: 28px; display: flex; flex-direction: column; gap: 10px; }
+.account-step-pair > .account-field { margin-top: 0; }
+.account-step .password-input input { height: 48px; border-radius: 12px; font-size: 15px; }
+.account-step .password-input input,
+.account-step .account-key-input input {
+  border: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
+  background: var(--paper);
+  box-shadow: none;
+}
+.account-step .password-input input:focus-visible,
+.account-step .account-key-input input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.account-step .password-input.wrong input,
+.account-step .account-key-input.wrong input { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+/* The arrow: a ring while there is nothing to send, solid once there is. */
+.account-step .password-input > .account-lock-go { right: 9px; }
+.account-step .password-input.with-action > .icon-button { right: 46px; }
+/* The recovery key, one line. */
+.account-key-input input {
+  width: 100%;
+  height: 48px;
+  padding: 0 52px 0 16px;
+  border-radius: 12px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  color: var(--ink);
+  outline: none;
+  transition: border-color var(--duration-fast, 130ms) var(--ease-out, ease), box-shadow var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+.account-key-input input::placeholder { color: var(--muted); font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
+/* A wrong recovery key: said in red where the arrow was (S5). */
+.account-key-input .account-key-miss {
+  position: absolute;
+  right: 14px;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  font-family: var(--ui-font-family, inherit);
+  font-size: 13px;
+  color: var(--danger);
+  pointer-events: none;
+}
+.account-key-input.wrong input { padding-right: 150px; }
+.account-step-link { margin-top: 18px; font-size: 13px; }
+.account-step-group { width: 100%; margin-top: 26px; text-align: left; }
+.account-step-group h2 { margin: 0 0 7px 14px; font-size: 12px; font-weight: 600; color: var(--danger); }
+.account-step-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-step-group li { display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 14px; font-size: 14px; color: var(--ink); }
+.account-step-group li + li { box-shadow: inset 0 1px 0 var(--line); }
+.account-step-group li > svg { flex: none; color: color-mix(in srgb, var(--danger) 72%, var(--muted)); }
+.account-step-kept { width: 100%; margin: 12px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.account-step-kept > span { margin-right: 8px; font-weight: 600; color: var(--success); }
+.account-step-submit { width: 100%; min-height: 48px; margin-top: 24px; border-radius: 14px; font-size: 15px; }
+.account-step .account-error { margin: 14px 0 0; text-align: center; }
+.account-step-cleared { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
+.account-key-card {
+  width: 100%;
+  margin-top: 26px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.06));
+}
+.account-key-card > code {
+  display: block;
+  padding: 18px 16px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.7;
+  letter-spacing: 0.2px;
+  white-space: pre;
+  text-align: center;
+  color: var(--strong);
+  user-select: all;
+}
+.account-key-actions { display: grid; grid-template-columns: 1fr 1fr; box-shadow: inset 0 1px 0 var(--line); }
+.account-key-actions > button { min-height: 42px; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: 13px; }
+.account-key-actions > button + button { box-shadow: inset 1px 0 0 var(--line); }
+.account-key-actions > button:hover:not(:disabled) { background: var(--hover); }
+.account-step-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.account-step-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font-size: 13px; color: var(--ink); cursor: var(--control-cursor); }
+
+/* 设置 → 账户 dialogs. */
+.account-dialog-note { margin: -6px 0 0; font-size: 12px; color: var(--muted); }
+.account-row-warn { color: var(--warning, #b7791f); }
+.account-danger-text { color: var(--danger); }
+.account-delete-dialog .account-step-who { align-self: center; margin: 0; }
+.account-delete-scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+}
+.account-delete-scope button {
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 13px;
+  cursor: var(--control-cursor);
+}
+.account-delete-scope button[aria-checked="true"] {
+  color: var(--strong);
+  font-weight: 600;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.account-delete-dialog .account-step-group { margin-top: 0; }
+.account-delete-dialog .account-step-group li { min-height: 36px; }
+.account-delete-dialog .account-step-kept { margin: -8px 0 0; }
+/* 忘记密码 without a key: away from this computer; or typing the name. */
+.account-step-local { display: flex; align-items: center; gap: 7px; margin: 24px 0 0; font-size: 13px; color: var(--muted); }
+.account-step-name { width: 100%; }
+.account-name-input input { font-family: var(--ui-font-family, inherit); font-size: 15px; letter-spacing: 0; }
+/* The password or, forgotten, the system's sign-in (AccountProof). */
+.account-proof { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.account-proof-switch { align-self: flex-start; font-size: 12px; }
+.account-proof .verify-button { width: 100%; min-height: 40px; }
+/* 修改密码: the current password passed shows as one line, as a
+   verified VerifyButton; the new password slides out under it. */
+.account-proof-passed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--success) 9%, var(--paper));
+  color: var(--success);
+  font-size: 0.8571rem;
+}
+.account-proof-passed > svg { flex: none; }
+.account-password-new { display: grid; grid-template-rows: 1fr; }
+.account-password-new > div { min-height: 0; display: flex; flex-direction: column; gap: 18px; }
+.account-password-new.slide { animation: account-password-slide 200ms var(--ease-out) both; }
+/* Room for the focus ring while the block is clipped. */
+.account-password-new.slide > div { overflow: hidden; padding: 4px; margin: -4px; }
+@keyframes account-password-slide {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .account-password-new.slide { animation: none; } }
+/* The system verification button (VerifyButton): verifying
+   keeps its colour; verified is green; a failure or a cancel is red, with
+   its reason in the button, and stays clickable (重新验证). */
+.verify-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; }
+.verify-button > svg { flex: none; }
+.verify-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.verify-button[aria-disabled="true"] { cursor: default; }
+.verify-button[aria-disabled="true"]:active { transform: none; }
+.verify-button.verified,
+.verify-button.verified:hover:not(:disabled) {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--line));
+  background: color-mix(in srgb, var(--success) 9%, var(--paper));
+}
+.verify-button.failed,
+.verify-button.failed:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--paper));
+}
+.verify-button.failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 11%, var(--paper)); }
+.verify-button.primary.failed,
+.verify-button.primary.failed:hover:not(:disabled) { box-shadow: none; }
+.verify-button.failed:focus-visible { outline-color: var(--danger); }
+.verify-button.shake-odd { animation: account-wrong-shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.verify-button.shake-even { animation: verify-shake-again 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+@keyframes verify-shake-again {
+  0%, 100% { transform: translateX(0); }
+  14% { transform: translateX(-10px); }
+  28% { transform: translateX(9px); }
+  42% { transform: translateX(-7px); }
+  56% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  84% { transform: translateX(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .verify-button.shake-odd,
+  .verify-button.shake-even { animation: none; }
+}
+/* What clearing sign-ins in a running environment ends (M-71-2). */
+.account-step-ends { width: 100%; margin: 8px 0 0; padding: 0 14px; text-align: left; font-size: 12px; line-height: 1.6; color: var(--warning, #b7791f); }
+.account-delete-dialog .account-step-ends { margin: -8px 0 0; }

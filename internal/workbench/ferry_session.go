@@ -22,7 +22,7 @@ import (
 )
 
 // Ferry sign-in is the employee's identity in Cage, not only a way to fetch
-// the exits (user, 2026-11-29). A sign-in with this computer's ID gets a
+// the exits. A sign-in with this computer's ID gets a
 // session from Ferry; Cage reports to Ferry with it every few minutes, so the
 // Ferry console shows the computer online, its Cage version and its exit.
 // Ferry ends a session when an administrator signs the computer out, resets
@@ -54,6 +54,12 @@ func (s *Server) ferryDevice() string {
 		})
 		if err != nil {
 			diagnostics.Log("warn", "ferry", "Ferry device ID not saved: "+err.Error())
+		}
+		if err != nil || state.DeviceSeed == "" {
+			// A seed not kept would give another ID each time, and none at
+			// all the same ID on every such computer (review 12-12 #6, #2):
+			// none, and nothing signs in with it.
+			return ""
 		}
 		raw = "seed:" + state.DeviceSeed
 	}
@@ -169,7 +175,7 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 		if endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout"); err == nil {
 			if client, err := ferryClientFor(s); err == nil {
 				ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-				status, _, err := ferryRequest(ctx, client, endpoint, state.Session, []byte("{}"))
+				status, _, err := ferryRequest(ctx, client, endpoint, state.Session, ferryLogoutFree)
 				cancel()
 				// Ferry answers 200, or 401 for a session it ended already.
 				reached = err == nil && (status == http.StatusOK || status == http.StatusUnauthorized)
@@ -201,6 +207,36 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 	s.ferryEventsSync()
 	s.ferryStatus(w, r)
 }
+
+// ferrySignOutQuietly ends this computer's Ferry session before its records
+// go (删除全部数据): best effort, within 10 seconds, nothing reported.
+func (s *Server) ferrySignOutQuietly(ctx context.Context) {
+	s.ferryEventsStop()
+	state := loadFerryState(s.profile)
+	if state.Session == "" || state.Server == "" {
+		return
+	}
+	endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout")
+	if err != nil {
+		return
+	}
+	client, err := ferryClientFor(s)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, _, err := ferryRequest(ctx, client, endpoint, state.Session, ferryLogoutFree); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 未能退出："+err.Error())
+	}
+}
+
+// ferryLogoutFree is the body of a sign-out the person asked for (退出 Ferry,
+// 删除全部数据): Ferry frees the place even within the few minutes after a
+// sign-in that got it back. Cage's own sign-outs (an answer it cannot use)
+// send {}, and Ferry keeps a place it just gave back. Older Ferry servers
+// ignore the body.
+var ferryLogoutFree = []byte(`{"free":true}`)
 
 // ferryFailureTools: a failure of the route itself (usererror.Failure.Route:
 // the exit probe, the terminal channel) while the route ends at a Ferry exit
@@ -281,7 +317,7 @@ func ferryRequest(ctx context.Context, client *http.Client, endpoint, session st
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, nil, errors.New("无法连接 Ferry")
+		return 0, nil, ferryReachFailure(err, ctx.Err() != nil, "")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, ferryMaxReply+1))

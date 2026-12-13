@@ -78,8 +78,12 @@ try {
     body: JSON.stringify({ token: url.hash.slice(1) }),
   });
   if (!authenticate.ok) throw new Error('Session authentication failed.');
-  const cookie = authenticate.headers.get('set-cookie')?.split(';')[0];
-  if (!cookie) throw new Error('Authenticated response did not create a session cookie.');
+  // The session and, from the owner's ticket, the window proof: the desktop
+  // entry serves this computer's window only.
+  const cookies = authenticate.headers.getSetCookie().map(value => value.split(';')[0]);
+  if (!cookies.some(value => /^cage_session_\d+=/.test(value))) throw new Error('Authenticated response did not create a session cookie.');
+  if (!cookies.some(value => /^cage_session_\d+-desktop=/.test(value))) throw new Error('The owner ticket did not carry the window proof.');
+  const cookie = cookies.join('; ');
   async function api(path, body, generation) {
     const headers = { Origin: url.origin, Cookie: cookie };
     if (body !== undefined) headers['Content-Type'] = 'application/json';

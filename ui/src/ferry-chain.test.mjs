@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, ferryChainInUse, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs } from "./ferry-chain.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute } from "./ferry-chain.mjs";
 
 // The customer's case (2026-11-29): Ferry lists its VLESS exit first, which
 // no paid airport node carries; the Shadowsocks exit works.
@@ -223,4 +223,155 @@ test("ferryChainInUse reads the saved hops and leaves out accounts Ferry no long
   assert.equal(ferryUsageExpired("expire=1"), true);
   assert.equal(ferryUsageExpired("expire=4102444800"), false);
   assert.equal(ferryUsageExpired(""), false);
+});
+
+// Many exits in one region used to spend all 8 tries on its fastest relay,
+// which may not carry them at all (audit 12-12 M5).
+test("the tries spread over relays: one relay takes at most two pairs while others are left", () => {
+  const exits = orderedExits(Array.from({ length: 9 }, (_, i) => ({ id: `e${i}`, name: `🇯🇵 东京 ${i}` })), []);
+  const jp = Array.from({ length: 4 }, (_, i) => ({ id: `jp${i}`, name: `🇯🇵 日本 0${i}` }));
+  const measured = jp.map((node, i) => ({ node_id: node.id, delay: 50 + i }));
+  const pairs = chainCandidates({ exits, candidates: jp, results: measured });
+  assert.equal(pairs.length, 8);
+  assert.ok(new Set(pairs.map((p) => p.relay.node.id)).size >= 3, pairs.map((p) => p.relay.node.id).join(" "));
+  assert.equal(pairs[0].relay.node.id, "jp0");
+});
+
+// 重新选择前置 on a working chain (HK → JP exit, three faster JP relays):
+// the current pair is among the tries, and when none works the chain that
+// worked goes back on, not a lone relay (audit 12-12 M3).
+test("restoreFerryChain puts a working Ferry chain back when no pair works", async () => {
+  const exitNodes = [{ id: "jpx", name: "🇯🇵 JP" }];
+  const relayNodes = [
+    { id: "jp1", name: "🇯🇵 日本 01" }, { id: "jp2", name: "🇯🇵 日本 02" }, { id: "jp3", name: "🇯🇵 日本 03" },
+    { id: "hk", name: "🇭🇰 香港 01" },
+  ];
+  const proxy = {
+    running: true, selected: "jpx", route: ["hk", "jpx"],
+    sources: [
+      { id: "r", name: "前置订阅", remote: true, nodes: relayNodes },
+      { id: "f", name: "Ferry", remote: true, nodes: exitNodes },
+    ],
+  };
+  const jobs = [];
+  const api = async (path, body) => {
+    if (path === "/proxy") return proxy;
+    if (path === "/ferry") return { source: "f", exits: [{ name: "🇯🇵 JP", region: "JP" }], exit_ok: true };
+    if (path === "/proxy/delay") {
+      if (body.node_id === "jpx") throw Object.assign(new Error("测速失败：连接节点或前置失败"), { status: 400 });
+      return { delay: body.node_id === "hk" ? 90 : 40 };
+    }
+    throw new Error(path);
+  };
+  await assert.rejects(
+    restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }),
+    /前置节点都连不上 Ferry 出口（试了 4 个组合）；最后一次 🇭🇰 香港 01 → 🇯🇵 JP：测速失败：连接节点或前置失败/,
+  );
+  assert.deepEqual(jobs, ["route jp1 jpx", "route jp2 jpx", "route jp3 jpx", "route hk jpx", "route hk jpx"]);
+  assert.deepEqual(savedRoute(proxy), { action: "route", input: { node_ids: ["hk", "jpx"] } });
+});
+
+// GET /api/proxy sends each hop as managedproxy.ResolvedHop; POST
+// /api/proxy/route reads managedproxy.RouteHop and refuses unknown fields
+// (server.go readJSON). The put-back must send only node_id and relay.
+test("savedRoute puts an auto 前置 back in the shape the route request takes", () => {
+  const proxy = {
+    selected: "jpx", route: ["CAGE-RELAY-0", "jpx"],
+    route_hops: [
+      { relay: { strategy: "url-test", node_ids: ["jp1", "jp2"] }, group_name: "CAGE-RELAY-0", candidate_count: 2, active_node_id: "jp2" },
+      { node_id: "jpx" },
+    ],
+  };
+  assert.deepEqual(savedRoute(proxy), { action: "route", input: { hops: [
+    { relay: { strategy: "url-test", node_ids: ["jp1", "jp2"] } },
+    { node_id: "jpx" },
+  ] } });
+  const source = { ...proxy, route_hops: [{ relay: { strategy: "url-test", source_id: "air" }, group_name: "CAGE-RELAY-0", candidate_count: 9 }, { node_id: "jpx" }] };
+  assert.deepEqual(savedRoute(source), { action: "route", input: { hops: [{ relay: { strategy: "url-test", source_id: "air" } }, { node_id: "jpx" }] } });
+  const allowed = new Set(["node_id", "relay"]);
+  for (const hop of savedRoute(proxy).input.hops) for (const key of Object.keys(hop)) assert.ok(allowed.has(key), key);
+});
+
+test("applyWorkingChain applies no pair once its page was left", async () => {
+  const pairs = chainCandidates({ exits: orderedExits(ferryNodes, ferryExits), candidates: relays, results });
+  let alive = true;
+  const applied = [];
+  await assert.rejects(applyWorkingChain({
+    pairs,
+    apply: async (pair) => { applied.push(pair.exit.id); alive = false; },
+    probe: async () => { throw new Error("x"); },
+    alive: () => alive,
+  }), { name: "AbortError" });
+  assert.equal(applied.length, 1);
+});
+
+test("one Ferry run at a time: a second waits for the first to end", async () => {
+  const order = [];
+  let release;
+  const first = exclusiveFerryRun(() => new Promise((resolve) => { release = resolve; }).then(() => order.push("first")));
+  let waited = false;
+  const second = exclusiveFerryRun(async () => order.push("second"), () => { waited = true; });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(order, []);
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["first", "second"]);
+  assert.equal(waited, true);
+});
+
+// The Ferry exit used alone, working: 恢复 builds a chain, and when no pair
+// works the exit goes back on, not a lone relay (review 12-12).
+test("restoreFerryChain puts a working exit used alone back when no pair works", async () => {
+  const proxy = {
+    running: true, selected: "ss", route: ["ss"],
+    sources: [
+      { id: "r", name: "前置订阅", remote: true, nodes: relays },
+      { id: "f", name: "Ferry", remote: true, nodes: ferryNodes },
+    ],
+  };
+  const jobs = [];
+  const api = async (path, body) => {
+    if (path === "/proxy") return proxy;
+    if (path === "/ferry") return { source: "f", exits: ferryExits, exit_ok: true };
+    if (path === "/proxy/delay") {
+      if (ferryNodes.some((node) => node.id === body.node_id)) throw Object.assign(new Error("测速失败：连接节点或前置失败"), { status: 400 });
+      const relay = results.find((r) => r.node_id === body.node_id);
+      if (relay?.delay) return relay;
+      throw Object.assign(new Error("测速超时"), { status: 400 });
+    }
+    throw new Error(path);
+  };
+  await assert.rejects(restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口/);
+  assert.equal(jobs.at(-1), "select ss");
+});
+
+// The route to put back is gone meanwhile: the best relay alone keeps the
+// network (review 12-12 #5).
+test("restoreFerryChain falls back to the best relay when the put-back fails", async () => {
+  const proxy = {
+    running: true, selected: "ss", route: ["ss"],
+    sources: [
+      { id: "r", name: "前置订阅", remote: true, nodes: relays },
+      { id: "f", name: "Ferry", remote: true, nodes: ferryNodes },
+    ],
+  };
+  const jobs = [];
+  const api = async (path, body) => {
+    if (path === "/proxy") return proxy;
+    if (path === "/ferry") return { source: "f", exits: ferryExits, exit_ok: true };
+    if (path === "/proxy/delay") {
+      if (ferryNodes.some((node) => node.id === body.node_id)) throw Object.assign(new Error("测速失败：连接节点或前置失败"), { status: 400 });
+      const relay = results.find((r) => r.node_id === body.node_id);
+      if (relay?.delay) return relay;
+      throw Object.assign(new Error("测速超时"), { status: 400 });
+    }
+    throw new Error(path);
+  };
+  const runJob = async (action, input) => {
+    const job = [action, ...(input.node_ids || [input.node_id])].join(" ");
+    jobs.push(job);
+    if (job === "select ss") throw Object.assign(new Error("节点不存在"), { jobEnded: true });
+  };
+  await assert.rejects(restoreFerryChain(api, runJob), /前置节点都连不上 Ferry 出口/);
+  assert.deepEqual(jobs.slice(-2), ["select ss", "select au"]);
 });

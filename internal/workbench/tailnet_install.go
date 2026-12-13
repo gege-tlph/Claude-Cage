@@ -94,7 +94,7 @@ func (s *Server) installTailnet() error {
 	// A node started from the program that was there before makes way for
 	// the new one; its identity and settings are in its own folder. The
 	// plugins are started again by whoever called: at once for an
-	// installation the user asked for, after the environment's components
+	// installation on request, after the environment's components
 	// are back for an update of them.
 	s.closeHostTools()
 	if _, err := s.ensureTailnetPlugin(); err != nil {

@@ -1,7 +1,9 @@
 import { useLayoutEffect } from "react";
+import { anchoredLeft, regionOf } from "./place-under.mjs";
 
-// Places a position:fixed popup under its anchor button, right edges aligned,
-// or above the button when there is no room below. The popup is placed again
+// Places a position:fixed popup under its anchor button (anchoredLeft: left
+// edges aligned under a button in the left half of its area, right edges
+// otherwise), or above the button when there is no room below. The popup is placed again
 // whenever its size changes (a list opening inside it, a second step).
 // It writes left/top/visibility on the element directly, before paint, so the
 // popup can take focus in the same commit; give it visibility:hidden in CSS.
@@ -10,7 +12,7 @@ import { useLayoutEffect } from "react";
 // stays on the workbench side of the sidebar, expanded or collapsed (12-08).
 // align "center": centred on the button, but never left of the button's
 // container (the status bar), so it still stays off the sidebar (the network
-// item, user 12-08).
+// item).
 export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -20,9 +22,9 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
       const box = anchor.getBoundingClientRect();
       const { width, height } = element.getBoundingClientRect();
       const centred = align === "center";
-      const wanted = align === "start" ? box.left : centred ? box.left + (box.width - width) / 2 : box.right - width;
       const floor = centred ? Math.max(8, anchor.parentElement?.getBoundingClientRect().left ?? 8) : 8;
-      const left = Math.max(floor, Math.min(wanted, window.innerWidth - width - 8));
+      const left = align === "end" ? anchoredLeft(box, width, window.innerWidth, regionOf(box))
+        : Math.max(floor, Math.min(align === "start" ? box.left : box.left + (box.width - width) / 2, window.innerWidth - width - 8));
       const below = box.bottom + 6;
       const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;

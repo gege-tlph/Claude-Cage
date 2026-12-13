@@ -59,6 +59,11 @@ func (s *Server) newTerminal(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
+	// 新建终端 runs beside the Claude Desktop install (op_shared.go). A
+	// sign-in stays exclusive, so it waits for the install (409): 添加账号 on
+	// the accounts page (claude-login; cage-6d 12-12), and the sign-in of an
+	// account with its own browser, which rewrites the Desktop's files.
+	input.sharedOp = input.Kind != "claude-login" && !s.browserProfileLogin(input)
 	session, err := s.createTerminal(input)
 	switch {
 	case errors.Is(err, errTerminalsClosed):
@@ -77,11 +82,27 @@ func (s *Server) newTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// browserProfileLogin: a Claude Code terminal for an account with its own
+// browser that is not signed in, which starts its sign-in (createTerminal →
+// startCodeLogin → changeAccountDesktop).
+func (s *Server) browserProfileLogin(input terminalRequest) bool {
+	if input.Kind != "claude" || !validClaudeID(input.ClaudeAccountID) {
+		return false
+	}
+	a, err := s.accountForRoute(input.ClaudeAccountID)
+	return err == nil && a.BrowserProfile && (a.Status != "ready" || a.CodeUnlinked)
+}
+
+// closeTerminal: a plain shell's close takes no operation lock; a Claude Code
+// terminal's archives its session (setSessionArchived, shared beside the
+// install), waiting while the request lasts.
 func (s *Server) closeTerminal(w http.ResponseWriter, r *http.Request) {
 	if terminal := s.terminals.get(r.PathValue("id")); terminal != nil && !terminal.ended() {
 		if id, _ := terminal.summary()["cli_session_id"].(string); id != "" {
-			if err := s.setSessionArchived(id, true, nil); errors.Is(err, os.ErrNotExist) {
+			if err := s.archiveSessionWaiting(r.Context(), id, true, nil); errors.Is(err, os.ErrNotExist) {
 				s.terminals.remove(terminal.id)
+			} else if err != nil && r.Context().Err() != nil {
+				return // the client went while it waited; nothing changed
 			} else if err != nil {
 				requestError(w, err)
 				return

@@ -12,12 +12,10 @@ import {
 } from "./interface-language.mjs";
 import "./language-settings.css";
 
-export function LanguageSettings({ compact = false, row = false }) {
-  const t = useTranslation();
+// useLanguageChoice saves an interface language: 时区与语言 and the avatar
+// menu's 中文 / EN both choose through it.
+export function useLanguageChoice() {
   const { language, active } = useInterfaceLanguage();
-  const systemName = compact && language === systemLanguage
-    ? languages.find(({ id }) => id === active)?.name
-    : undefined;
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
@@ -42,6 +40,15 @@ export function LanguageSettings({ compact = false, row = false }) {
       setSaving(false);
     }
   }
+  return { language, active, saving, error, choose };
+}
+
+export function LanguageSettings({ compact = false, row = false }) {
+  const t = useTranslation();
+  const { language, active, saving, error, choose } = useLanguageChoice();
+  const systemName = compact && language === systemLanguage
+    ? languages.find(({ id }) => id === active)?.name
+    : undefined;
   if (row) {
     return (
       <>
@@ -64,7 +71,7 @@ export function LanguageSettings({ compact = false, row = false }) {
     <>
       <label className={compact ? "startup-language" : undefined}>
         <span>{compact && <Globe2 size={15} aria-hidden="true" />} {t("界面语言")}</span>
-        <InlineSelect inline={!compact} aria-label={t("界面语言")} value={language} displayLabel={systemName} onValueChange={choose} aria-busy={saving}>
+        <InlineSelect aria-label={t("界面语言")} value={language} displayLabel={systemName} onValueChange={choose} aria-busy={saving}>
           <option value={systemLanguage}>{t("跟随系统")}</option>
           {languages.map(({ id, name }) => <option key={id} value={id} lang={id}>{name}</option>)}
         </InlineSelect>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { followSaved, pendingSummary, settingChanged, settingsChanged } from "./settings-pending.mjs";
+import { followSaved, pendingSummary, resourceOutOfRange, resourceRanges, resourceRestart, restartTimeChanges, settingChanged, settingsChanged } from "./settings-pending.mjs";
 
 test("the submit bar names what is pending", () => {
   const current = { dns_url: "https://1.1.1.1/dns-query", timezone: "Asia/Tokyo", auto_timezone: false, keyboard: "mac" };
@@ -71,4 +71,46 @@ test("an empty string the backend leaves out is not a change", () => {
   assert.equal(settingChanged("outbound_interface", { outbound_interface: "" }, { outbound_interface: "eth0" }), true);
   assert.equal(settingChanged("outbound_interface", { outbound_interface: "eth0" }, {}), true);
   assert.equal(pendingSummary({ outbound_interface: "" }, {}, null), "");
+});
+
+test("a restart-time setting set back to what the environment runs with needs no restart", () => {
+  const current = { balanced_display: true, project_file_cache: false };
+  // Saved on, not used yet: the environment runs with it off.
+  assert.deepEqual(restartTimeChanges({ ...current, balanced_display: false }, current, ["balanced_display"]), []);
+  assert.deepEqual(restartTimeChanges({ ...current, balanced_display: false }, current, []), ["balanced_display"]);
+  assert.deepEqual(restartTimeChanges({ ...current, project_file_cache: true }, current, ["balanced_display"]), ["project_file_cache"]);
+  assert.deepEqual(restartTimeChanges(current, current, ["balanced_display"]), []);
+});
+
+test("a resource draft needs a restart only where it differs from what the environment started with", () => {
+  const GiB = 1073741824;
+  const data = { configured_memory_bytes: 8 * GiB, configured_cpus: 4, configured_disk_bytes: 24 * GiB, preallocate_available: true, preallocate: true, observation: { preallocated: false } };
+  const draft = { automatic: false, memory_gib: 8, cpus: 4, disk_gib: 24 };
+  assert.equal(resourceRestart(draft, data, false), false);
+  assert.equal(resourceRestart({ ...draft, memory_gib: 12 }, data, false), true);
+  assert.equal(resourceRestart({ ...draft, cpus: 2 }, data, false), true);
+  assert.equal(resourceRestart({ ...draft, disk_gib: 40 }, data, false), true);
+  // Saved on, but it started without: on needs a restart, off does not.
+  assert.equal(resourceRestart(draft, data, true), true);
+  assert.equal(resourceRestart(draft, { ...data, observation: null }, true), false);
+  // Automatic leaves the disk as it is.
+  assert.equal(resourceRestart({ ...draft, automatic: true, disk_gib: 30 }, data, false), false);
+  assert.equal(resourceRestart(draft, { ...data, preallocate_available: false }, true), false);
+});
+
+test("a resource draft is out of range when a field is empty, not whole or outside what the help text names", () => {
+  const data = { min_cpus: 1, max_cpus: 8, min_memory_gib: 2, max_memory_gib: 16, min_preallocated_gib: 4, min_disk_gib: 24, max_disk_gib: 200 };
+  const draft = { automatic: false, cpus: 4, memory_gib: 8, disk_gib: 40 };
+  assert.deepEqual(resourceRanges(data, false), { cpus: [1, 8], memory_gib: [2, 16], disk_gib: [24, 200] });
+  assert.deepEqual(resourceOutOfRange(draft, data, false), []);
+  assert.deepEqual(resourceOutOfRange({ ...draft, cpus: 9 }, data, false), ["cpus"]);
+  assert.deepEqual(resourceOutOfRange({ ...draft, memory_gib: "" }, data, false), ["memory_gib"]);
+  assert.deepEqual(resourceOutOfRange({ ...draft, memory_gib: 2.5 }, data, false), ["memory_gib"]);
+  assert.deepEqual(resourceOutOfRange({ ...draft, disk_gib: 16 }, data, false), ["disk_gib"]);
+  assert.deepEqual(resourceOutOfRange({ ...draft, disk_gib: null }, data, false), ["disk_gib"]);
+  // 启动时分配全部内存 raises the least memory.
+  assert.deepEqual(resourceOutOfRange({ ...draft, memory_gib: 3 }, data, true), ["memory_gib"]);
+  // No upper bound from the backend: none here either; the disk has its defaults.
+  assert.deepEqual(resourceOutOfRange({ ...draft, cpus: 64, disk_gib: 256 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), []);
+  assert.deepEqual(resourceOutOfRange({ ...draft, disk_gib: 257 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), ["disk_gib"]);
 });

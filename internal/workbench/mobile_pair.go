@@ -481,6 +481,33 @@ func (s *Server) reportPhoneDevice(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, map[string]bool{"ok": true})
 }
 
+// unpairAllPhones removes every paired phone and ends their rooms: 移除全部
+// in the pairing panel, and a keyless reset or 删除账户.
+func (s *Server) unpairAllPhones() error {
+	p := &s.phones
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending != nil {
+		p.pending()
+		p.pending = nil
+	}
+	if err := s.savePhones(nil); err != nil {
+		return err
+	}
+	for _, slot := range p.slots {
+		if slot.serving != nil {
+			slot.serving()
+			slot.serving = nil
+		}
+		slot.roomProof = ""
+		slot.roomCtx = nil
+	}
+	p.slots = nil
+	s.stopPowerLocked()
+	p.status = ""
+	return nil
+}
+
 func (s *Server) removePhone(w http.ResponseWriter, r *http.Request) {
 	targetID := strings.TrimSpace(r.URL.Query().Get("id"))
 	if r.Body != nil {
@@ -503,32 +530,17 @@ func (s *Server) removePhone(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	p := &s.phones
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if targetID == "" {
-		if p.pending != nil {
-			p.pending()
-			p.pending = nil
-		}
-		if err := s.savePhones(nil); err != nil {
+		if err := s.unpairAllPhones(); err != nil {
 			requestError(w, err)
 			return
 		}
-		for _, slot := range p.slots {
-			if slot.serving != nil {
-				slot.serving()
-				slot.serving = nil
-			}
-			slot.roomProof = ""
-			slot.roomCtx = nil
-		}
-		p.slots = nil
-		s.stopPowerLocked()
-		p.status = ""
 		jsonReply(w, map[string]any{"paired": false, "devices": []pairedPhoneView{}})
 		return
 	}
+	p := &s.phones
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	idx := -1
 	for i, slot := range p.slots {
 		if slot.record.ID == targetID {

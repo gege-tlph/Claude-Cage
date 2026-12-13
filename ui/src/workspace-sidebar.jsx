@@ -1,6 +1,5 @@
-import { DesktopList } from "./account-desktops";
+import { AccountBrowserRows, DesktopList } from "./account-desktops";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
-import { shortcut } from "./platform.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,7 +19,6 @@ import {
   Plus,
   Power,
   RefreshCw,
-  Settings,
   Server,
   SquareTerminal,
   Trash2,
@@ -37,14 +35,20 @@ import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
+import {
+  canAddProject, canDesktopAction, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
+  canRefreshProjectFiles, canRenameDesktop, canShowDesktop, canUseBrowser, projectMenuItems,
+} from "./action-availability.mjs";
 
+// The menu opens always; each item asks its rule (action-availability.mjs
+// projectMenuItems): 置顶 and 外观 stay on this computer, the rest wait for
+// what the backend needs for them (button audit B2).
 function ProjectActionMenu({
   menu,
   project,
   pinned,
   clientShare,
-  ready,
-  busy,
+  availability,
   onClose,
   onEditor,
   onPin,
@@ -54,6 +58,7 @@ function ProjectActionMenu({
   onRemove,
 }) {
   const tr = useTranslation();
+  const items = projectMenuItems(availability, { clientShare });
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -159,7 +164,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         title={tr("在 code-server 中打开项目目录")}
-        disabled={!ready || busy}
+        disabled={!items.editor}
         onClick={() => act(onEditor)}
       >
         <FileCode2 size={15} aria-hidden="true" />
@@ -168,7 +173,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !onPin}
+        disabled={!items.pin || !onPin}
         onClick={() => act(onPin)}
       >
         {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
@@ -177,7 +182,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || clientShare || !onRename}
+        disabled={!items.rename || !onRename}
         onClick={() => act(onRename)}
       >
         <Pencil size={15} aria-hidden="true" />
@@ -186,7 +191,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !onAppearance}
+        disabled={!items.appearance || !onAppearance}
         onClick={() => act(onAppearance)}
       >
         <Palette size={15} aria-hidden="true" />
@@ -195,7 +200,7 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
-        disabled={busy || !ready || clientShare || !onEdit}
+        disabled={!items.edit || !onEdit}
         onClick={() => act(onEdit)}
       >
         <PencilLine size={15} aria-hidden="true" />
@@ -206,7 +211,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         className="menu-item-danger"
-        disabled={busy || clientShare || !onRemove}
+        disabled={!items.remove || !onRemove}
         onClick={() => act(onRemove)}
       >
         <Trash2 size={15} aria-hidden="true" />
@@ -241,7 +246,10 @@ export function WorkspaceSidebar({
   saved,
   active,
   home,
-  busy,
+  // availability: the workbench's state; every control here asks its
+  // action's rule of it (action-availability.mjs), as the keys, the native
+  // menu and the other pages do.
+  availability,
   ready,
   running,
   runtimeLabel,
@@ -278,10 +286,10 @@ export function WorkspaceSidebar({
   desktopOpen,
   onEditor,
   onSettings,
-  onAccountConfirm,
   onAccountStatus,
   onCollapse,
   updateAction,
+  screenTerminals = [],
 }) {
   const tr = useTranslation();
   const ssh = useSSHNavigation();
@@ -381,7 +389,7 @@ export function WorkspaceSidebar({
           <button
             className="sidebar-link"
             onClick={onBrowser}
-            disabled={!ready || busy}
+            disabled={!canOpenBrowserPage(availability)}
             aria-label={tr("打开浏览器")}
             title={tr("打开浏览器")}
           >
@@ -391,17 +399,26 @@ export function WorkspaceSidebar({
           <button
             className="icon-button sidebar-claude-shortcut"
             onClick={onClaudeWeb}
-            disabled={!ready || busy}
+            disabled={!canUseBrowser(availability)}
             aria-label="claude.ai"
             title={tr("打开 claude.ai")}
           >
             <img src={claudeLogo} width="18" height="18" alt="" />
           </button>
         </div>
+        {accountDesktops && <AccountBrowserRows
+          model={accountDesktops}
+          selected={desktopOpen}
+          showable={canShowDesktop(availability)}
+          disabled={!canDesktopAction(availability)}
+        />}
         {accountDesktops ? (
           <DesktopList
             model={accountDesktops}
-            disabled={!running || busy}
+            disabled={!canDesktopAction(availability)}
+            openable={canOpenDesktopPage(availability)}
+            showable={canShowDesktop(availability)}
+            renamable={canRenameDesktop(availability)}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
             onDefault={onClaudeDesktop}
@@ -413,7 +430,7 @@ export function WorkspaceSidebar({
             <button
               className="sidebar-link"
               onClick={onClaudeDesktop}
-              disabled={!running || busy}
+              disabled={!canOpenDesktopPage(availability)}
             >
               <Monitor size={17} />
               Claude Desktop
@@ -426,7 +443,7 @@ export function WorkspaceSidebar({
                   className="icon-button"
                   aria-label={tr("关闭应用")}
                   title={tr("关闭应用")}
-                  disabled={!running || busy}
+                  disabled={!canDesktopAction(availability)}
                   onClick={(event) => onDefaultDesktopStop(null, event.currentTarget)}
                 >
                   <Power size={14} />
@@ -458,7 +475,7 @@ export function WorkspaceSidebar({
                 onClick={onProjectRefresh}
                 aria-label={tr("刷新项目文件")}
                 title={tr("刷新项目文件：让环境立即看到在本机上所做的改动")}
-                disabled={busy || !running || projectRefreshing}
+                disabled={!canRefreshProjectFiles(availability) || projectRefreshing}
               >
                 <RefreshCw size={14} className={projectRefreshing ? "spin" : undefined} />
               </button>
@@ -468,7 +485,7 @@ export function WorkspaceSidebar({
               onClick={() => onOpenProject()}
               aria-label={tr("添加项目")}
               title={tr("添加项目")}
-              disabled={busy}
+              disabled={!canAddProject(availability)}
             >
               <Plus size={15} />
             </button>
@@ -485,7 +502,7 @@ export function WorkspaceSidebar({
             </div>
             <button
               onClick={onSessionRefresh}
-              disabled={sessionRefreshing || busy || !running}
+              disabled={sessionRefreshing || !canReadSessions(availability)}
               aria-busy={sessionRefreshing || undefined}
             >
               <RefreshCw size={14} aria-hidden="true" />
@@ -506,6 +523,15 @@ export function WorkspaceSidebar({
           const expanded = !collapsed[path];
           const showAllSessions = Boolean(allSessionsShown[path]);
           const visibleRows = previewSessionRows(rows, active, showAllSessions);
+          // The project the home page works on. Only the home page shows it:
+          // elsewhere the highlight belongs to what the main area shows.
+          const current = home && folders.includes(workspace);
+          // A collapsed project still marks the terminal on screen.
+          const holdsScreen = !expanded && tabs.some(tab => screenTerminals.includes(tab.id) && folders.includes(tab.workspace));
+          const setExpanded = open => {
+            setCollapsed((previous) => ({ ...previous, [path]: !open }));
+            if (!open) setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
+          };
           return (
             <section
               className="sidebar-project"
@@ -519,15 +545,15 @@ export function WorkspaceSidebar({
               data-project-dragging={projectDrag?.from === path || undefined}
             >
               <div
-                className={`project-heading ${folders.includes(workspace) ? "current-project" : ""}`}
+                className={`project-heading ${current ? "current-project" : ""}`}
               >
                 <button
                   className="project-disclosure"
                   title={folders.join("\n")}
                   aria-expanded={expanded}
+                  aria-current={current || undefined}
                   aria-keyshortcuts={projects.length > 1 ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                   onContextMenu={event => {
-                    if (busy) return;
                     event.preventDefault();
                     const more = event.currentTarget.parentElement?.querySelector(".project-more-button") || event.currentTarget;
                     openProjectMenu(path, more, { x: event.clientX, y: event.clientY });
@@ -552,10 +578,15 @@ export function WorkspaceSidebar({
                   onLostPointerCapture={endProjectDrag}
                   onKeyDown={event => {
                     if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") {
-                      if (busy) return;
                       event.preventDefault();
                       const more = event.currentTarget.parentElement?.querySelector(".project-more-button") || event.currentTarget;
                       openProjectMenu(path, more);
+                      return;
+                    }
+                    if (!event.altKey && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+                      if ((event.key === "ArrowRight") === expanded) return;
+                      event.preventDefault();
+                      setExpanded(event.key === "ArrowRight");
                       return;
                     }
                     if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
@@ -573,16 +604,19 @@ export function WorkspaceSidebar({
                       suppressProjectClick.current = false;
                       return;
                     }
-                    setCollapsed((previous) => ({
-                      ...previous,
-                      [path]: expanded,
-                    }));
-                    setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
-                    onProjectSelect(path);
+                    // Home: another project becomes the one home works on;
+                    // the current one opens or closes. Elsewhere a project
+                    // only opens or closes.
+                    if (home && !current) {
+                      onProjectSelect(path);
+                      return;
+                    }
+                    setExpanded(!expanded);
                   }}
                 >
                   <ProjectIcon icon={appearance.icon} expanded={expanded} />
                   <span>{project}</span>
+                  {holdsScreen && <i className="project-screen-dot" aria-hidden="true" />}
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
                 <button
@@ -591,7 +625,7 @@ export function WorkspaceSidebar({
                   title={tr("新建终端")}
                   aria-haspopup="menu"
                   data-terminal-location={path}
-                  disabled={!running || busy}
+                  disabled={!canNewTerminal(availability)}
                   onClick={(event) => {
                     setProjectMenu(null);
                     setCollapsed((previous) => ({
@@ -611,7 +645,6 @@ export function WorkspaceSidebar({
                   aria-haspopup="menu"
                   aria-expanded={projectMenu?.path === path}
                   aria-controls={projectMenu?.path === path ? "project-action-menu" : undefined}
-                  disabled={busy}
                   onClick={(event) => openProjectMenu(path, event.currentTarget)}
                 >
                   <MoreHorizontal size={15} />
@@ -619,7 +652,7 @@ export function WorkspaceSidebar({
               </div>
               {terminalMenuAt(path)}
               {expanded && folders.length > 1 && <div className="sidebar-project-folders" aria-label={tr("{0} 的文件夹", (project))}>
-                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!ready || busy} onClick={() => onEditor(folder)} aria-label={tr("打开文件夹 {0} 的编辑器", (projectName(folder)))}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>{tr("默认")}</small>}</button>)}
+                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!canOpenEditor(availability)} onClick={() => onEditor(folder)} aria-label={tr("打开文件夹 {0} 的编辑器", (projectName(folder)))}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>{tr("默认")}</small>}</button>)}
               </div>}
               <div
                 className={`project-children ${expanded ? "expanded" : ""}`}
@@ -635,8 +668,7 @@ export function WorkspaceSidebar({
                       onSessionAccount={onSessionAccount}
                       active={home || desktopOpen ? "" : active}
                       label={tr("{0} 的终端", (project))}
-                      busy={busy}
-                      ready={ready}
+                      availability={availability}
                       onSelect={(id, ...args) => {
                         const row = rows.find(row => row.id === id);
                         if (row?.historySession) onSessionOpen(row.historySession);
@@ -689,8 +721,7 @@ export function WorkspaceSidebar({
               saved={saved}
               active={home || desktopOpen ? "" : active}
               label={tr("其他终端")}
-              busy={busy}
-              ready={ready}
+              availability={availability}
               onSelect={onSelect}
               onClose={onClose}
               onRename={onRename}
@@ -700,14 +731,13 @@ export function WorkspaceSidebar({
           </section>
         )}
         {!projects.length && (
-          <p className="sidebar-empty">{tr("打开本地文件夹开始工作")}</p>
+          <p className="sidebar-empty sidebar-empty-projects">{tr("打开本地文件夹开始工作")}</p>
         )}
       </div>
       <div className="sidebar-bottom">
         <div className="sidebar-footer-actions">
-          <AccountMenu onSettings={onSettings} onConfirm={onAccountConfirm} onStatus={onAccountStatus} busy={busy}
+          <AccountMenu onSettings={onSettings} onStatus={onAccountStatus}
             environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
-          <button className="icon-button" aria-label={tr("设置")} title={`${tr("设置")} ${shortcut("⌘,")}`} onClick={() => onSettings("keyboard")}><Settings size={17} /></button>
           {updateAction}
         </div>
       </div>
@@ -719,8 +749,7 @@ export function WorkspaceSidebar({
       project={projectName(projectMenu.path, projectGroups)}
       pinned={pinnedSet.has(projectMenu.path)}
       clientShare={isClientProjectPath(projectMenu.path)}
-      ready={ready}
-      busy={busy}
+      availability={availability}
       onClose={() => setProjectMenu(null)}
       onEditor={() => onEditor(projectMenu.path)}
       onPin={onProjectPin ? () => onProjectPin(projectMenu.path) : undefined}

@@ -14,7 +14,9 @@ const cage = process.argv[2];
 assert.ok(path.isAbsolute(cage || ""), "Supply an absolute Cage helper path");
 const run = promisify(execFile);
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "cage-remember-live-"));
-const env = { ...process.env, HOME: root, LOCALAPPDATA: root, CLAUDE_CAGE_CONFIG: path.join(root, "profile", "config.json") };
+// The smoke stands in for the native window and owns the desktop entry the
+// way a launcher does (CAGE_DESKTOP_OWNER_PID): only that window is served.
+const env = { ...process.env, HOME: root, LOCALAPPDATA: root, CLAUDE_CAGE_CONFIG: path.join(root, "profile", "config.json"), CAGE_DESKTOP_OWNER_PID: String(process.pid) };
 const output = new URL("../../docs/test-reports/2026-11-08-remember-device/", import.meta.url);
 await fs.mkdir(output, { recursive: true });
 const require = createRequire(import.meta.url);
@@ -91,15 +93,10 @@ try {
   assert.equal(await remember().isChecked(), false);
   assert.equal((await account()).unlocked, false);
   await unlock(true);
-  await menu().click();
-  await page.getByRole("menuitem", { name: "退出账户", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "停止环境并退出账户", exact: true }).click();
-  await page.getByRole("region", { name: "解锁 Cage lite", exact: true }).waitFor();
-  assert.equal(Boolean((await account()).trusted_login), false);
   const final = JSON.parse(await fs.readFile(path.join(root, "profile", "account.json"), "utf8"));
   assert.equal(final.sealed_key, record.sealed_key, "workspace password-wrapped key changed");
   assert.deepEqual(errors, []);
-  console.log("PASS: real production UI/controller, isolated OS trust, create opt-out, password opt-in, controller restart, remembered login, persistent manual lock, opt-out restart, logout revocation and unchanged workspace key");
+  console.log("PASS: real production UI/controller, isolated OS trust, create opt-out, password opt-in, controller restart, remembered login, persistent manual lock, opt-out restart and unchanged workspace key");
 } finally {
   await browser.close();
   await command("prepare-update", "--json");

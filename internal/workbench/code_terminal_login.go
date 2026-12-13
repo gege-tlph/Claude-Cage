@@ -35,7 +35,7 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			existingProfile = true
 		}
 	}
-	login, err := s.createTerminalLocked(terminalRequest{Kind: "claude-login", Workspace: input.Workspace, loginDraft: &draft, requestContext: input.requestContext})
+	login, err := s.createTerminalLocked(terminalRequest{Kind: "claude-login", Workspace: input.Workspace, loginDraft: &draft, requestContext: input.requestContext, sharedOp: input.sharedOp})
 	if err != nil {
 		done()
 		return nil, err
@@ -76,17 +76,24 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 		}
 		if err == nil {
 			// Admission within the same operation and unlock epoch as an
-			// ordinary terminal. Replacement reuses the existing tab and slot.
-			s.op.Lock()
+			// ordinary terminal, held the way the first request held it
+			// (shared beside the install, op_shared.go). Replacement reuses
+			// the existing tab and slot. Polling, not a blocking Lock(): it
+			// would queue as a writer and hold every shared operation off
+			// until the install ends. Given up only when ctx ends, as below.
+			if s.waitOpLock(ctx, input.sharedOp) != nil {
+				return
+			}
+			lock := s.opLock(input.sharedOp)
 			input.ClaudeAccountID = selected.ID
 			input.afterLogin = login
 			input.requestContext = context.WithValue(ctx, accountEpochKey{}, epoch)
 			if ctx.Err() != nil || !login.replaceable() {
-				s.op.Unlock()
+				lock.unlock()
 				return
 			}
 			_, err = s.createTerminalLocked(input)
-			s.op.Unlock()
+			lock.unlock()
 		}
 		if err != nil && ctx.Err() == nil {
 			login.mu.Lock()

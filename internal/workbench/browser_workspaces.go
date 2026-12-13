@@ -28,6 +28,9 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 	downloadsChanged := false
 	if json.Unmarshal(state["downloads"], &downloads) == nil {
 		root := s.environmentDir()
+		// Read once, and only when a saved file has no record: a download
+		// taken off its 下载 list gets none again.
+		var removed *removedDownloads
 		for _, record := range downloads {
 			encoded, _ := json.Marshal(record)
 			var item browserDownloadInfo
@@ -39,7 +42,13 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 			}
 			hostPath := filepath.Join(root, "Downloads", item.Name)
 			if _, err := readSavedDownload(s.profile, item.ID); err != nil {
-				_ = rememberDownload(s.profile, SavedDownload{ID: item.ID, Name: item.Name, Path: hostPath}, true)
+				if removed == nil {
+					list := readRemovedDownloads(s.profile)
+					removed = &list
+				}
+				if !removed.has("browser", item.ID) {
+					_ = rememberDownload(s.profile, SavedDownload{Target: "browser", ID: item.ID, Name: item.Name, Path: hostPath}, true)
+				}
 			}
 			if paths.Windows() && hostPath != item.Path {
 				record["path"], _ = json.Marshal(hostPath)

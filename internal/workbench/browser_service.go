@@ -208,10 +208,12 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 			s.mu.Unlock()
 		}
 		if action == "editor" || action == "editor-restart" {
-			if !s.op.TryLock() {
+			// 打开文件 and 恢复编辑器 run beside the Claude Desktop install
+			// (op_shared.go): code-server is none of its business.
+			if !s.tryLockShared() {
 				return nil, errBrowserBusy
 			}
-			defer s.op.Unlock()
+			defer s.unlockShared()
 			s.mu.Lock()
 			closing := s.closing
 			s.mu.Unlock()
@@ -278,7 +280,8 @@ func tabOpenNotTaken(err error) bool {
 	if errors.As(err, &failure) && (failure.code == "browser.ssh.forward" || failure.code == "browser.ssh.refused") {
 		return true
 	}
-	return strings.Contains(err.Error(), "浏览器仍在启动")
+	_, starting := errors.AsType[browserStarting](err)
+	return starting
 }
 
 // beginBrowserTabOpen marks a tab open in progress; the function it returns

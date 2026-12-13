@@ -32,7 +32,8 @@ apt_partial_bytes() {
 apt_get() {
   local status partial options=(-o DPkg::Lock::Timeout=60)
   if [[ $1 == install ]]; then
-    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+    # APT::Status-Fd adds dlstatus/pmstatus percentages for the install's bar.
+    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Status-Fd=1)
   fi
   if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "${options[@]}" "$@" </dev/null; then
     return 0
@@ -46,6 +47,7 @@ apt_get() {
   printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   return "$status"
 }
+printf 'CAGE_DESKTOP_STEP deps\n'
 printf '正在准备安装依赖…\n'
 apt_get update
 # Satisfy the vendor's kde-cli-tools | ... | libglib2.0-bin dependency before
@@ -53,6 +55,7 @@ apt_get update
 apt_get install -y --no-install-recommends ca-certificates curl gnupg dbus-x11 xauth x11-utils x11-xserver-utils tigervnc-standalone-server tigervnc-tools openbox gnome-keyring gcr bubblewrap socat openssh-client libglib2.0-bin ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-pil python3-xlib xsettingsd
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
+printf 'CAGE_DESKTOP_STEP source\n'
 printf '正在验证 Anthropic 安装源…\n'
 cage_curl_download "$temporary/key.asc" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 https://downloads.claude.ai/claude-desktop/key.asc -o "$temporary/key.asc"
 fingerprint=$(gpg --batch --show-keys --with-colons "$temporary/key.asc" | awk -F: '$1 == "fpr" {print $10; exit}')
@@ -60,9 +63,11 @@ test "$fingerprint" = 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE || { echo 'Anthro
 sudo install -m 0644 "$temporary/key.asc" /usr/share/keyrings/claude-desktop-archive-keyring.asc
 printf '%s\n' 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main' | sudo tee /etc/apt/sources.list.d/claude-desktop.list >/dev/null
 apt_get update
+printf 'CAGE_DESKTOP_STEP app\n'
 printf '正在下载并安装 Claude Desktop…\n'
 # Cowork's nested VM packages are intentionally optional; Chat and Code share
 # the official, unmodified desktop binary. Apt verifies repository signatures.
 apt_get install -y --no-install-recommends claude-desktop
 test "$(dpkg-query -W -f='${Status}' claude-desktop)" = 'install ok installed'
 printf 'Claude Desktop 已安装。\n'
+printf 'CAGE_DESKTOP_STEP setup\n'

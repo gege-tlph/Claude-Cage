@@ -55,7 +55,7 @@ func TestHostApprovalOnceIsAskedEveryTime(t *testing.T) {
 	}
 }
 
-// Host mode's questions offer "always allow" (user decision 12-03). The
+// Host mode's questions offer "always allow". The
 // answer is host mode's grant, the one the authorization page lists: its
 // commands and files are not asked about again until it is taken back, and
 // then at once.

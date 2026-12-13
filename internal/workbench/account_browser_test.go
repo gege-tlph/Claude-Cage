@@ -64,7 +64,7 @@ func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
 }
 
 // A new account's route is the pair chosen in 添加账号; a route the running
-// core lacks waits for the user, as for 开始授权 (user, 2026-12-01).
+// core lacks waits for the user, as for 开始授权.
 func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
 	running := true
 	s, ids := routeApplyServer(t, &running)
@@ -115,8 +115,8 @@ func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
 
 // One 「应用账号线路？」 names the closing windows, and the restart when there
 // is one. An account whose Desktop runs, with or without its own browser,
-// changes its route only after the user agreed to close it (user, 2026-12-03,
-// version B; cage-7d, 2026-12-03: also for an account without a browser, and
+// changes its route only after the user agreed to close it (version
+// B; cage-7d, 2026-12-03: also for an account without a browser, and
 // for the restored default Desktop signed in as the account). Every Desktop
 // that runs as the account closes; one that does not keeps the route as it
 // was.

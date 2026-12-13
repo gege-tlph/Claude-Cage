@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowDown, ArrowUpRight, LoaderCircle, RotateCw } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { getClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
@@ -24,9 +24,15 @@ export function useAppUpdates() {
   current.current = state;
   const requestPending = useRef(false);
   const lastCheck = useRef(0);
+  // A newer version downloads by itself and then waits for a click
+  // (as in Codex): a download nobody asked for neither opens
+  // the install prompt when it is ready nor announces its failure.
+  const [quiet, setQuiet] = useState(false);
+  const autoDownloaded = useRef("");
   const available = nativeAvailable();
-  const run = useCallback(async (operation) => {
+  const run = useCallback(async (operation, { auto = false } = {}) => {
     if (!available || requestPending.current || activePhases.has(current.current.phase)) return;
+    if (operation === "install") setQuiet(auto);
     if (operation === "install" && current.current.phase === "ready") {
       setInstallationPrompt(true);
       return;
@@ -46,8 +52,16 @@ export function useAppUpdates() {
     } finally { requestPending.current = false; }
   }, [available]);
   useEffect(() => {
-    if (state.phase === "ready") setInstallationPrompt(true);
-  }, [state.phase]);
+    if (state.phase === "ready" && !quiet) setInstallationPrompt(true);
+  }, [state.phase, quiet]);
+  // Once per version and window: after a failed download the button waits
+  // for the user, so a lasting failure is not fetched again every check.
+  useEffect(() => {
+    if (state.phase !== "available" || !state.latestVersion || coolingDown) return;
+    if (autoDownloaded.current === state.latestVersion) return;
+    autoDownloaded.current = state.latestVersion;
+    void run("install", { auto: true });
+  }, [state.phase, state.latestVersion, coolingDown, run]);
 
   useEffect(() => {
     if (!coolingDown) return;
@@ -78,6 +92,9 @@ export function useAppUpdates() {
         const next = await native("appUpdate", { operation: "status" });
         if (!live) return;
         if (next?.phase === "failed") setStartupFailure(next.message || "上次应用更新未完成");
+        // Downloading or downloaded before this start: nobody here asked,
+        // so it waits for the click.
+        if (next?.phase === "ready" || activePhases.has(next?.phase)) setQuiet(true);
         if (next?.phase) { current.current = next; setState(next); }
         if (!next || ["idle", "current", "failed", "waiting", "manual"].includes(next.phase)) void run("check");
       } catch (error) {
@@ -99,7 +116,7 @@ export function useAppUpdates() {
     const timer = setTimeout(() => setStartupFailure(""), 20000);
     return () => clearTimeout(timer);
   }, [startupFailure]);
-  return { state, run, available, startupFailure, coolingDown, installationPrompt, setInstallationPrompt };
+  return { state, run, available, startupFailure, coolingDown, quiet, installationPrompt, setInstallationPrompt };
 }
 
 export function AppUpdateDialog({ updates, onStatus }) {
@@ -151,7 +168,8 @@ export function AppUpdateDialog({ updates, onStatus }) {
     <button className="primary" disabled={stopping} onClick={install}>{error ? tr("重试") : tr("停止环境并安装")}</button>
   </>}>
     <div className="modal-body">
-      <p>{tr("环境会停止，终端任务会结束。")}</p>
+      {/* One sentence naming what ends. */}
+      <p>{tr("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。")}</p>
       {state.officialUpgrade && <p>{tr("将切换为官方签名版，本地源码改动不保留。")}</p>}
       {stopping && <p role="status"><LoaderCircle size={16} className="spin" />{" " + tr("正在停止环境…")}</p>}
       {error && (updateFailure(error, "failed")
@@ -163,7 +181,7 @@ export function AppUpdateDialog({ updates, onStatus }) {
 
 export function AppUpdateButton({ updates }) {
   const tr = useTranslation();
-  const { state, run, available, startupFailure, coolingDown } = updates;
+  const { state, run, available, startupFailure, coolingDown, quiet } = updates;
   const busy = activePhases.has(state.phase);
   const failed = state.phase === "failed";
   // A platform that installs packages itself reports "manual" with the newer
@@ -175,10 +193,10 @@ export function AppUpdateButton({ updates }) {
   useEffect(() => {
     if (failed && visible && state.message && announcedFailure.current !== state.message) {
       announcedFailure.current = state.message;
-      setFailure(state.message);
+      if (!quiet) setFailure(state.message);
     }
     if (!failed) { announcedFailure.current = ""; setFailure(""); }
-  }, [failed, visible, state.message]);
+  }, [failed, visible, state.message, quiet]);
   useEffect(() => {
     if (!failure) return;
     const timer = setTimeout(() => setFailure(""), 8000);
@@ -194,38 +212,46 @@ export function AppUpdateButton({ updates }) {
     : state.phase === "installing" ? tr("正在安装更新，完成后自动重启")
     : state.phase === "checking" ? tr("正在准备更新")
     : coolingDown ? tr("等待重试更新") : failed ? tr("重试更新") : manual ? tr("查看新版本") : state.phase === "ready" ? tr("安装已下载的更新") : tr("下载更新");
+  const ready = state.phase === "ready";
   const hint = coolingDown ? tr("{0}，可于 {1} 后重试", state.message ? localizeBackendMessage(state.message, tr) : tr("更新源请求受限"), new Date(state.retryAt).toLocaleString(activeInterfaceLanguage()))
     : failed ? tr("{0}，点击重试", state.message ? localizeBackendMessage(updateFailureLine(state.message), tr) : tr("更新未完成"))
     : busy ? label
+    : ready ? tr("{0} 已下载，点击安装", state.latestVersion)
     : manual ? tr("新版本 {0} 已发布。{1}点击打开发布页面。", state.latestVersion, state.message ? localizeBackendMessage(state.message, tr) + " " : "")
     : state.officialUpgrade ? tr("更新至 {0}。当前为本地未签名构建，更新后将切换为官方签名发行版（配置、账户、项目和虚拟机磁盘会保留，本地源码改动不会保留）。", state.latestVersion)
     : tr("更新至 {0}。先下载并验证，安装前会提示你保存工作并手动停止环境。", state.latestVersion);
-  const circumference = 2 * Math.PI * 15;
+  // A small plain disc at the end of the account row, a size under the
+  // avatar, in the ink colour; its state is in the hint over it (in
+  // place of a gold 32px disc; as in Codex). No text inside, so
+  // the app's own hint shows the label (icon-hints.jsx).
+  const circumference = 2 * Math.PI * 7;
   return (
     <>
       {visible && <button
         className={`app-update-button${busy ? " busy" : ""}${failed ? " failed" : ""}`}
         aria-label={label}
         title={hint}
-        disabled={busy || coolingDown}
+        // Not disabled: a disabled button gets no hover, and the hint is
+        // where the percent is now.
+        aria-disabled={busy || coolingDown || undefined}
         onClick={() => {
+          if (busy || coolingDown) return;
           setFailure("");
           if (manual) void native("appReference", { kind: "releases" }).catch(error => setFailure(error.message));
           else void run("install");
         }}
       >
         {busy ? (
-          <>
-            <svg className={`app-update-ring${downloading && percent !== null ? "" : " indeterminate"}`}
-              viewBox="0 0 36 36" role="progressbar" aria-label={downloading ? tr("更新下载进度") : label}
-              aria-valuemin={0} aria-valuemax={100} aria-valuenow={downloading && percent !== null ? percent : undefined}>
-              <circle className="app-update-ring-track" cx="18" cy="18" r="15" />
-              <circle className="app-update-ring-value" cx="18" cy="18" r="15"
-                strokeDasharray={circumference} strokeDashoffset={circumference * (1 - (downloading && percent !== null ? percent / 100 : 0.25))} />
-            </svg>
-            {downloading && percent !== null && <span className="app-update-percent">{percent}%</span>}
-          </>
-        ) : failed ? <RefreshCw size={20} /> : <ArrowDownToLine size={20} />}
+          <svg className={`app-update-ring${downloading && percent !== null ? "" : " indeterminate"}`}
+            viewBox="0 0 20 20" role="progressbar" aria-label={downloading ? tr("更新下载进度") : label}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={downloading && percent !== null ? percent : undefined}>
+            <circle className="app-update-ring-track" cx="10" cy="10" r="7" />
+            <circle className="app-update-ring-value" cx="10" cy="10" r="7"
+              strokeDasharray={circumference} strokeDashoffset={circumference * (1 - (downloading && percent !== null ? Math.max(percent, 2) / 100 : 0.25))} />
+          </svg>
+        ) : failed ? <RotateCw size={13} strokeWidth={2.4} aria-hidden="true" />
+          : manual ? <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
+          : <ArrowDown size={14} strokeWidth={2.4} aria-hidden="true" />}
       </button>}
       {(failure || startupFailure) && (updateFailure(failure || startupFailure, "failed")
         ? <div className="app-update-error card"><FailureCard compact failure={{ ...updateFailure(failure || startupFailure, "failed"), tools: [] }} /></div>

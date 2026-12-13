@@ -374,7 +374,11 @@ func (s *Server) restartPluginsAfterUnlock() {
 		return
 	}
 	go func() {
-		s.op.Lock()
+		// Polling, not a blocking Lock() (op_shared.go); skipped at
+		// shutdown, as below.
+		if s.waitOpLock(s.lifetimeContext(), false) != nil {
+			return
+		}
 		defer s.op.Unlock()
 		s.mu.Lock()
 		current, closing := s.hostTools, s.closing

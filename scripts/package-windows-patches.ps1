@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Builds this release's Windows update patches (user, 2026-12-01: an update
+# Builds this release's Windows update patches (an update
 # downloads what changed, not the 400 MB installer). For each of the last
 # -Count releases before VERSION that published a Windows installer:
 #   - downloads that installer and checks it against the release's digest,

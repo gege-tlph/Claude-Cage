@@ -42,8 +42,8 @@ type Candidate struct {
 	Version   string `json:"version"`
 	Archive   Asset  `json:"archive"`
 	Checksums Asset  `json:"checksums"`
-	// Patch and Updater are the Windows update from the running version
-	// (user, 2026-12-01): the patch from it and the signed installer that
+	// Patch and Updater are the Windows update from the running version:
+	// the patch from it and the signed installer that
 	// installs a patched folder. Either may be missing; the full installer
 	// (Archive) is then used.
 	Patch   Asset `json:"patch,omitempty"`

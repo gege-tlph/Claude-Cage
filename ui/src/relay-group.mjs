@@ -1,5 +1,5 @@
-// Relay auto-switch groups (#1063) in our chain editor (user, 2026-11-28:
-// set inside the 前置 row). A route entry is a node ID ("" while still to
+// Relay auto-switch groups (#1063) in our chain editor (set
+// inside the 前置 row). A route entry is a node ID ("" while still to
 // choose) or a group { relay: { strategy, source_id, node_ids }, mode }, where
 // mode is which range the row shows: "source" (整份订阅) or "nodes" (自选节点).
 // Only 前置 hops can be groups; the exit stays one fixed node.

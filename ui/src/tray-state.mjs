@@ -7,6 +7,8 @@
 // nothing behind: with no page holding the tray, nothing is known. The window
 // does the other half: what a page says counts only while the window shows it.
 
+import { desktopPageJob } from "./desktop-install-job.mjs";
+
 // environment: "running", "stopped", "starting", "stopping", "busy", "error"
 // (a real error: the backend cannot be reached, or the page broke), or
 // "unknown". status names it, "" for nothing to say; network goes after it.
@@ -58,12 +60,14 @@ const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-in
 // environmentState is the environment as the sidebar, the start card and the
 // tray name it (status, a catalog key). value is the last status read, null
 // before the first one: until then nothing is known, and a stopped environment
-// is not assumed. disconnected: it can no longer be read.
+// is not assumed. disconnected: it can no longer be read. A Claude Desktop
+// install, update or opening leaves the environment as it is: its progress is
+// the Desktop page's (desktop-install-job.mjs).
 export function environmentState(value, { disconnected = false, networkMode } = {}) {
   if (disconnected) return { environment: "error", status: "连接中断" };
   if (!value) return { environment: "unknown", status: "" };
   const running = Boolean(value.vm_running);
-  const job = value.job?.running ? value.job : null;
+  const job = value.job?.running && !desktopPageJob(value.job) ? value.job : null;
   if (job?.kind === "stop") return { environment: "stopping", status: "停止中" };
   if (job) {
     const starting = !running && STARTING_JOBS.has(job.kind);

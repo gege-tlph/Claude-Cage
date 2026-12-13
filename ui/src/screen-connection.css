@@ -1,0 +1,96 @@
+/* The remote screen while its connection comes and goes (RemoteView,
+   screen-connection.mjs): the last frame through a blip, and the screen's own
+   veils fading in and out. */
+
+/* The cover stays within its screen: the frozen frame and the veils
+   (z-index 5, 6) never rise over the page's header (.chrome, z-index 5) or
+   the menus it opens, such as 浏览器菜单 with 恢复编辑器. */
+.remote-view,
+.account-desktop-screen {
+  isolation: isolate;
+}
+
+/* The frozen frame: the dropped connection's canvas, as it was shown, under
+   the veil (z-index 6) and over the empty screen. It stays in the page, at
+   rest invisible, so the keyboard can wait on it through a whole outage. */
+.remote-frozen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  outline: none;
+  background: var(--paper);
+}
+.remote-frozen.shown {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: wait;
+}
+/* The new picture under it shows through as it goes. */
+.remote-frozen.leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+/* Laid out as noVNC lays out its screen (.remote-canvas). */
+.remote-frozen-frame {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.remote-frozen-frame > canvas {
+  margin: auto;
+  opacity: 0.65;
+  cursor: inherit;
+}
+.remote-reconnecting {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--chrome);
+  color: var(--ink);
+  font-size: 0.8571rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+/* A key pressed for the screen while it is away. */
+.remote-reconnecting.pulse {
+  animation: screen-reconnecting-pulse 360ms ease-out;
+}
+@keyframes screen-reconnecting-pulse {
+  40% { transform: translateX(-50%) scale(1.08); }
+}
+
+/* The screen's veils fade in and out; the waiting veil is there from the
+   start but shows only when the connection takes longer (screen-pending),
+   its animation held until then. */
+.environment-veil.screen-veil {
+  transition: opacity 150ms ease-out;
+}
+.environment-veil.screen-pending {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.environment-veil.screen-pending * {
+  animation-play-state: paused;
+}
+.environment-veil.screen-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Without motion nothing fades or pulses: the label changes colour instead. */
+@media (prefers-reduced-motion: reduce) {
+  .remote-frozen.leaving { transition: none; }
+  .remote-reconnecting.pulse { animation: none; color: var(--accent); border-color: var(--accent); }
+}
+:root[data-reduced-motion="true"] .remote-reconnecting.pulse { color: var(--accent); border-color: var(--accent); }

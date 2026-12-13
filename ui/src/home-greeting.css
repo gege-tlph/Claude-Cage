@@ -16,9 +16,22 @@
   margin-right: -2px;
   vertical-align: -0.15em;
   background: currentColor;
-  animation: typed-blink 1s steps(1) infinite;
 }
-@keyframes typed-blink { 50% { opacity: 0; } }
+/* The rhythm is TYPING in home-greeting.jsx (12-10). The caret eases in and
+   stays solid while typing; after the line it blinks slowly (more on than
+   off, soft edges), then fades. Each new character eases in. */
+.typed-caret.typing { animation: typed-caret-in 240ms ease-out both; }
+.typed-caret.blink { animation: typed-blink var(--caret-blink, 1200ms) ease-in-out var(--caret-blinks, 3) both; }
+.typed-caret.fade { animation: typed-fade var(--caret-fade, 800ms) ease-in-out forwards; }
+.typed-new { animation: typed-char-in 140ms ease-out both; }
+@keyframes typed-caret-in { from { opacity: 0; } }
+@keyframes typed-blink {
+  0%, 55% { opacity: 1; }
+  68%, 88% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes typed-fade { from { opacity: 1; } to { opacity: 0; } }
+@keyframes typed-char-in { from { opacity: 0; } }
 
 .home-recent { margin-top: 26px; text-align: start; }
 .home-recent-head {
@@ -79,7 +92,7 @@
 
 
 /* The list fades in row by row as it appears, while the block above glides
-   up (user 12-08); a row that fills a gap fades in alone. */
+   up; a row that fills a gap fades in alone. */
 .home-recent-head { animation: recent-in 280ms var(--ease-out, ease-out) both; }
 .home-recent li { animation: recent-in 320ms var(--ease-out, ease-out) both; animation-delay: calc(80ms + var(--row, 0) * 60ms); }
 @keyframes recent-in { from { opacity: 0; transform: translateY(6px); } }

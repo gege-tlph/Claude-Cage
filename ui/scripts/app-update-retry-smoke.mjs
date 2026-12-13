@@ -30,7 +30,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       assert.equal(await page.locator(".app-update-button").count(), 0, "no automatic installation is offered");
     } else {
       await page.getByRole("button", { name: "等待重试更新", exact: true }).waitFor();
-      assert.ok(await page.getByRole("button", { name: "等待重试更新", exact: true }).isDisabled());
+      assert.equal(await page.getByRole("button", { name: "等待重试更新", exact: true }).getAttribute("aria-disabled"), "true");
       assert.deepEqual(calls, ["status"], "startup must respect the native retry deadline");
       await page.clock.fastForward(6*60*1000);
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));

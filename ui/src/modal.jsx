@@ -1,3 +1,4 @@
+import { anchoredLeft, regionOf } from "./place-under.mjs";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
@@ -29,11 +30,51 @@ function focusModal(node) {
 // click meant for the page as an answer. closeLabel names what the close
 // button does, when that is more than closing.
 // scrimClassName styles the page around it, as the theme editor's clear one.
-export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "" }) {
+// movable: its head drags it about, kept inside the window (the theme editor);
+// a double-click on the head puts it back.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false }) {
   const tr = useTranslation();
   const panel = useRef(),
-    closeRef = useRef(onClose);
+    closeRef = useRef(onClose),
+    offset = useRef({ x: 0, y: 0 });
   closeRef.current = onClose;
+  // Moves by the CSS translate property, apart from the opening animation's
+  // transform.
+  const place = (x, y) => {
+    const node = panel.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const left = rect.left - offset.current.x, top = rect.top - offset.current.y;
+    const keep = 8;
+    x = Math.max(keep - left, Math.min(window.innerWidth - keep - rect.width - left, x));
+    y = Math.max(keep - top, Math.min(window.innerHeight - keep - rect.height - top, y));
+    offset.current = { x: Math.round(x), y: Math.round(y) };
+    node.style.translate = x || y ? `${offset.current.x}px ${offset.current.y}px` : "";
+  };
+  useEffect(() => {
+    if (!movable) return;
+    const fit = () => place(offset.current.x, offset.current.y);
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [movable]);
+  const drag = (event) => {
+    if (event.button !== 0 || event.target.closest("button, input, select, textarea, a")) return;
+    event.preventDefault();
+    const head = event.currentTarget;
+    const start = { x: event.clientX - offset.current.x, y: event.clientY - offset.current.y };
+    head.setPointerCapture?.(event.pointerId);
+    head.classList.add("dragging");
+    const move = (e) => place(e.clientX - start.x, e.clientY - start.y);
+    const end = () => {
+      head.classList.remove("dragging");
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", end);
+      head.removeEventListener("pointercancel", end);
+    };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", end);
+    head.addEventListener("pointercancel", end);
+  };
   useLayoutEffect(() => {
     if (!anchor) return;
     const node = panel.current;
@@ -44,8 +85,9 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
         return;
       }
       const rect = anchor.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
-      const left = Math.max(8, Math.min(rect.right - box.width, window.innerWidth - box.width - 8));
+      // Layout size: the opening animation scales the dialog (place-under.mjs).
+      const box = { width: node.offsetWidth, height: node.offsetHeight };
+      const left = anchoredLeft(rect, box.width, window.innerWidth, regionOf(rect));
       const below = rect.bottom + 6;
       const top = below + box.height <= window.innerHeight - 8
         ? below : Math.max(8, rect.top - box.height - 6);
@@ -138,12 +180,16 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     >
       <section
         ref={panel}
-        className={`modal ${wide ? "wide" : ""}`}
+        className={`modal ${wide ? "wide" : ""}${movable ? " movable" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={tr(title)}
       >
-        <header className="modal-head">
+        <header
+          className="modal-head"
+          onPointerDown={movable ? drag : undefined}
+          onDoubleClick={movable ? (e) => { if (!e.target.closest("button")) { offset.current = { x: 0, y: 0 }; panel.current.style.translate = ""; } } : undefined}
+        >
           <h2>{icon}{tr(title)}</h2>
           {aside}
           {onClose && (

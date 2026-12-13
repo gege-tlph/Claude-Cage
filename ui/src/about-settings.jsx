@@ -8,7 +8,20 @@ import { FailureCard } from "./failure-card";
 import { updateFailure } from "./update-failure.mjs";
 import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
-import { CageLogo } from "./cage-logo.jsx";
+// The app icon, not the workbench's cage mascot; drawn by
+// packaging/windows/make-icons.py from the icon's large design, one image per
+// display scale so the pixels are not resampled. Files, not inlined: Chrome
+// treats data: candidates as cached and always takes the largest.
+import appIcon64 from "./app-icon/64.png?no-inline";
+import appIcon80 from "./app-icon/80.png?no-inline";
+import appIcon96 from "./app-icon/96.png?no-inline";
+import appIcon112 from "./app-icon/112.png?no-inline";
+import appIcon128 from "./app-icon/128.png?no-inline";
+import appIcon144 from "./app-icon/144.png?no-inline";
+import appIcon160 from "./app-icon/160.png?no-inline";
+import appIcon192 from "./app-icon/192.png?no-inline";
+const appIconSet = [[appIcon64, 1], [appIcon80, 1.25], [appIcon96, 1.5], [appIcon112, 1.75], [appIcon128, 2], [appIcon144, 2.25], [appIcon160, 2.5], [appIcon192, 3]]
+  .map(([src, scale]) => `${src} ${scale}x`).join(", ");
 import { ProductName } from "./product-name.jsx";
 import { EnvironmentVersions } from "./environment-versions";
 import { DiagnosticsCard } from "./diagnostics.jsx";
@@ -36,7 +49,7 @@ function updaterResult(state) {
 const clockTime = (value) => new Date(value).toLocaleTimeString(activeInterfaceLanguage(), { hour: "2-digit", minute: "2-digit" });
 
 // The update state as one row: a status circle, its name, and the one action
-// that comes next (user, 2026-12-01: design A). With a failure card below, the
+// that comes next (design A). With a failure card below, the
 // card says why and the row only names the state.
 function updateRow(item, own, checking, failure, tr) {
   const phase = own?.state.phase;
@@ -68,7 +81,7 @@ function updateRow(item, own, checking, failure, tr) {
 // updates: the App's updater when this page runs in the App; a browser or
 // remote client checks through the controller instead.
 // status and onConfirm are the settings page's, for 环境组件.
-export function AboutSettings({ updates, status, onConfirm }) {
+export function AboutSettings({ updates, status, onConfirm, availability }) {
   const tr = useTranslation();
   const own = updates?.available ? updates : null;
   const [build, setBuild] = useState(null);
@@ -142,10 +155,11 @@ export function AboutSettings({ updates, status, onConfirm }) {
     <div className="section-title"><h3>{tr("关于")}</h3></div>
     <div className="settings-card">
       <div className="about-identity">
-        <CageLogo className="about-logo" />
+        <img className="about-logo" src={appIcon64} srcSet={appIconSet} alt="" width={64} height={64} />
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
           <span>{build?.version ? `${version} · ${channel}` : version}</span>
+          {/* The build stays here; only the tray shows the version alone. */}
           <span className="about-commit">{commit}{build?.modified && <span className="about-tag">{tr("含未提交修改")}</span>}</span>
         </div>
       </div>
@@ -160,13 +174,16 @@ export function AboutSettings({ updates, status, onConfirm }) {
         {action && <div className="settings-row-control">{action}</div>}
       </div>
     </div>
-    {status && <EnvironmentVersions status={status} onConfirm={onConfirm} />}
+    {status && <EnvironmentVersions status={status} onConfirm={onConfirm} availability={availability} />}
     <DiagnosticsCard />
     <nav className="about-links" aria-label={tr("链接")}>
       {links.map(([kind, label, href]) => <a key={kind} href={href} target="_blank" rel="noopener noreferrer" onClick={reference(kind)}>
         {tr(label)}<ExternalLink size={13} aria-hidden="true" /></a>)}
     </nav>
-    {failure && <FailureCard compact failure={failure} onTool={async (name) => {
+    {/* During the update source's cool-down 重试更新 would return without a
+        word (useAppUpdates run): it waits, named as the sidebar's button
+        names it (audit A6, C8). Its other tools send nothing. */}
+    {failure && <FailureCard compact failure={failure} busy={coolingDown} labels={coolingDown ? { "retry-update": "等待重试更新" } : {}} onTool={async (name) => {
       if (name === "retry-update") return own.run("install");
       if (name === "releases") return native("appReference", { kind: "releases" });
     }} />}

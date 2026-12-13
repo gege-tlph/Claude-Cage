@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -584,9 +585,18 @@ func TestFerryCageOnlySubscription(t *testing.T) {
 	p, _ := managedproxy.Load(s.profile)
 	_ = p.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.9, port: 1}]`), "ferry", ferryRefreshHours, "")
 	_ = saveFerryState(s.profile, ferryState{Source: "ferry"})
-	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f != nil {
-		t.Fatal("another 404 taken for cage_only")
+	// A plain 404 of the Ferry source: its link is gone (the place given
+	// back); the way back is signing in, not a new link from the provider
+	// (audit 12-12 I1). It is not cage_only.
+	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f == nil || f.Next != "登录 Ferry" || loadFerryState(s.profile).SubscriptionOff {
+		t.Fatalf("a 404 of the Ferry source: %+v %+v", f, loadFerryState(s.profile))
 	}
+	// Another source's 404 keeps its own advice.
+	_ = saveFerryState(s.profile, ferryState{Source: "other"})
+	if f := s.ferryCageOnlyFailure("更新订阅", errors.New("订阅服务器返回 HTTP 404"), p, 0); f != nil {
+		t.Fatal("another source's 404 taken for Ferry's")
+	}
+	_ = saveFerryState(s.profile, ferryState{Source: "ferry"})
 	f := s.ferryCageOnlyFailure("更新订阅", managedproxy.ErrSubscriptionCageOnly, p, 0)
 	if f == nil || f.Next != "登录 Ferry" || !loadFerryState(s.profile).SubscriptionOff {
 		t.Fatalf("%+v %+v", f, loadFerryState(s.profile))
@@ -601,5 +611,216 @@ func TestFerryCageOnlySubscription(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(filepath.Join(s.profile, "ferry.json")); strings.Contains(string(raw), "private-token") {
 		t.Fatal("the link reached ferry.json")
+	}
+}
+
+// Accounts on a Ferry exit keep it when this computer is signed out (not
+// moved to a relay in another region): using one says the
+// Ferry exit stopped, the account list marks it, and signing in again puts
+// it on Ferry's exit of the same name.
+func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	if err := p.Import(ferryRelaySourceName, "", []byte(`proxies: [{name: "🇦🇺 悉尼 01", type: socks5, server: 192.0.2.10, port: 1080}]`), "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.20, port: 1080}]`), "ferry", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	relay, exit := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "ferry", "🇦🇺 AU")
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	oldValidate, oldStart := validateProxyCore, startProxyCore
+	t.Cleanup(func() { validateProxyCore, startProxyCore = oldValidate, oldStart })
+	validateProxyCore = func(_ context.Context, profile string, p managedproxy.Store) error {
+		_, err := p.Runtime(profile)
+		return err
+	}
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	if err := s.changeProxy("route", proxyInput{NodeIDs: []string{relay, exit}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	account := strings.Repeat("a", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: account, Source: "managed", ProxyNodeID: exit, Enabled: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFerryState(s.profile, ferryState{Server: "https://ferry.example.com", Session: "session-1", Source: "ferry", MaxDevices: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ferryRevoked("session-1", true) {
+		t.Fatal("not applied")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for (s.jobs.snapshot().Running || loadFerryState(s.profile).Cleanup) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || list.Accounts[0].ProxyNodeID != exit {
+		t.Fatalf("the account was moved off its Ferry exit: %+v %v", list.Accounts, err)
+	}
+	if err := s.validateAccountNode(exit, ""); !errors.Is(err, errFerryExitStopped) {
+		t.Fatalf("using the account: %v", err)
+	}
+	after, _ := managedproxy.Load(s.profile)
+	if !s.ferryExitStopped(after, exit) {
+		t.Fatal("the account list does not mark the stopped Ferry exit")
+	}
+
+	// Signed in again: the exits come back as a new source.
+	if err := after.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.21, port: 1080}]`), "ferry2", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := after.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	s.ferryResumeStoppedExits("ferry2")
+	list, _ = s.loadClaudeAccounts()
+	if want := ferryNodeID(t, after, "ferry2", "🇦🇺 AU"); list.Accounts[0].ProxyNodeID != want {
+		t.Fatalf("the account did not come back to Ferry's exit: %q, want %q", list.Accounts[0].ProxyNodeID, want)
+	}
+	if len(loadFerryState(s.profile).StoppedExits) != 0 {
+		t.Fatal("the stopped exits were kept after the sign-in")
+	}
+}
+
+// A stopped Ferry exit comes back only when it is clearly the same: a
+// sign-in to the same Ferry as the same user, and the exit of the same name
+// or the same region. Never another region, never another user's sign-in;
+// those records stay (review 12-12).
+func TestFerryStoppedExitsResumeOnlyTheSameExit(t *testing.T) {
+	setup := func(t *testing.T, exits string, signedIn ferryState) (*Server, managedproxy.Store) {
+		s := testServer(t)
+		p, _ := managedproxy.Load(s.profile)
+		if err := p.Import(ferrySourceName, ferryTestSub, []byte(exits), "ferry2", ferryRefreshHours, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Save(s.profile); err != nil {
+			t.Fatal(err)
+		}
+		account := strings.Repeat("a", 24)
+		if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: account, Source: "managed", ProxyNodeID: "deadbeefdeadbeefdeadbeef", Enabled: true}}}); err != nil {
+			t.Fatal(err)
+		}
+		signedIn.StoppedExits = map[string]ferryStoppedExit{"deadbeefdeadbeefdeadbeef": {Name: "🇯🇵 东京", Server: "https://Ferry.example.com/", User: "张三"}}
+		if err := saveFerryState(s.profile, signedIn); err != nil {
+			t.Fatal(err)
+		}
+		s.ferryResumeStoppedExits("ferry2")
+		return s, p
+	}
+	same := ferryState{Server: "https://ferry.example.com", User: "张三"}
+	stays := func(t *testing.T, s *Server) {
+		t.Helper()
+		list, _ := s.loadClaudeAccounts()
+		if list.Accounts[0].ProxyNodeID != "deadbeefdeadbeefdeadbeef" || len(loadFerryState(s.profile).StoppedExits) != 1 {
+			t.Fatalf("moved: %q, records %v", list.Accounts[0].ProxyNodeID, loadFerryState(s.profile).StoppedExits)
+		}
+	}
+	t.Run("only another region", func(t *testing.T) {
+		s, _ := setup(t, `proxies: [{name: "🇺🇸 US", type: socks5, server: 192.0.2.30, port: 1080}]`, same)
+		stays(t, s)
+	})
+	t.Run("another user", func(t *testing.T) {
+		s, _ := setup(t, `proxies: [{name: "🇯🇵 东京", type: socks5, server: 192.0.2.30, port: 1080}]`, ferryState{Server: "https://ferry.example.com", User: "李四"})
+		stays(t, s)
+	})
+	t.Run("another Ferry", func(t *testing.T) {
+		s, _ := setup(t, `proxies: [{name: "🇯🇵 东京", type: socks5, server: 192.0.2.30, port: 1080}]`, ferryState{Server: "https://other.example.com", User: "张三"})
+		stays(t, s)
+	})
+	t.Run("same region, another name", func(t *testing.T) {
+		s, p := setup(t, `proxies: [{name: "🇺🇸 US", type: socks5, server: 192.0.2.30, port: 1080}, {name: "🇯🇵 大阪", type: socks5, server: 192.0.2.31, port: 1080}]`, same)
+		list, _ := s.loadClaudeAccounts()
+		if want := ferryNodeID(t, p, "ferry2", "🇯🇵 大阪"); list.Accounts[0].ProxyNodeID != want || len(loadFerryState(s.profile).StoppedExits) != 0 {
+			t.Fatalf("not resumed in its region: %q, records %v", list.Accounts[0].ProxyNodeID, loadFerryState(s.profile).StoppedExits)
+		}
+	})
+}
+
+// The stopped exits cannot be recorded (ferry.json or the account list not
+// writable just then): the cleanup does not remove the Ferry source, and is
+// tried again later (review 12-12).
+func TestFerryCleanupWaitsWhenTheStoppedExitsCannotBeRecorded(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	if err := p.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.20, port: 1080}]`), "ferry", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	oldPath, oldValidate, oldStart := proxyCorePath, validateProxyCore, startProxyCore
+	t.Cleanup(func() { proxyCorePath, validateProxyCore, startProxyCore = oldPath, oldValidate, oldStart })
+	proxyCorePath = func() (string, error) { return "mihomo", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	// Without the failure the cleanup removes the source.
+	control := testServer(t)
+	if err := p.Save(control.profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFerryState(control.profile, ferryState{Server: "https://ferry.example.com", Source: "ferry", Revoked: 1, Cleanup: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.ferryCleanUp(); err != nil {
+		t.Fatal("the cleanup itself fails here:", err)
+	}
+	old := ferryNoteStopped
+	t.Cleanup(func() { ferryNoteStopped = old })
+	ferryNoteStopped = func(*Server, managedproxy.Source) error { return errors.New("ferry.json 无法写入") }
+	if err := saveFerryState(s.profile, ferryState{Server: "https://ferry.example.com", Source: "ferry", Revoked: 1, Cleanup: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ferryCleanUp(); err == nil {
+		t.Fatal("the cleanup went on without recording the stopped exits")
+	}
+	if after, _ := managedproxy.Load(s.profile); ferrySourceIndex(after, ferryState{Source: "ferry"}) < 0 {
+		t.Fatal("the Ferry source was removed")
+	}
+	if !loadFerryState(s.profile).Cleanup {
+		t.Fatal("the cleanup is no longer pending")
+	}
+}
+
+// A Ferry exit alone falls back to the relay subscription's first node that
+// answers a delay test, and to its first node when none does (audit 12-12 I5).
+func TestFerryFallbackIsMeasured(t *testing.T) {
+	nodes := []byte("proxies:\n  - {name: \"🇦🇺 悉尼 01\", type: socks5, server: 192.0.2.10, port: 1080}\n  - {name: \"🇯🇵 东京 01\", type: socks5, server: 192.0.2.11, port: 1080}\n")
+	exits := []byte("proxies:\n  - {name: \"🇦🇺 AU\", type: socks5, server: 192.0.2.20, port: 1080}\n")
+	p, _ := managedproxy.Load(t.TempDir())
+	if err := p.Import(ferryRelaySourceName, "", nodes, "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import(ferrySourceName, ferryTestSub, exits, "ferry", ferryRefreshHours, ""); err != nil {
+		t.Fatal(err)
+	}
+	sydney, tokyo := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "relay", "🇯🇵 东京 01")
+	p.Selected = ferryNodeID(t, p, "ferry", "🇦🇺 AU")
+	plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" })
+	if plan.node != sydney || !slices.Equal(plan.relays, []string{sydney, tokyo}) {
+		t.Fatalf("%+v", plan)
+	}
+	working := map[string]bool{tokyo: true}
+	previous := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = previous })
+	measureProxyDelay = func(_ context.Context, _, id string) (int, string, error) {
+		if working[id] {
+			return 80, proxyDelayPrimaryURL, nil
+		}
+		return 0, "", errors.New("timeout")
+	}
+	s := &Server{profile: t.TempDir()}
+	if got := s.ferryMeasuredFallback(plan.relays); got != tokyo {
+		t.Fatalf("measured fallback %q, want the working 东京 node", got)
+	}
+	working = map[string]bool{}
+	if got := s.ferryMeasuredFallback(plan.relays); got != sydney {
+		t.Fatalf("none answers: %q, want the first node", got)
+	}
+	// A route with its own 前置 falls back to it, untested as before.
+	p.Chain = []string{tokyo, p.Selected}
+	if plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" }); plan.node != tokyo || plan.relays != nil {
+		t.Fatalf("%+v", plan)
 	}
 }

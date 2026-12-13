@@ -152,6 +152,8 @@ internal static class UpdateInstaller
             // The update installer takes the patched folder; it checks every
             // file against its own signed list before installing.
             var stage = plan.Stage == null ? "" : $"/STAGE=\"{UpdatePolicy.StagePath(plan.Stage, plan.Archive)}\" ";
+            // A record older than this launch belongs to an earlier setup run.
+            var installerLaunched = DateTime.UtcNow;
             using (var installer = Process.Start(new ProcessStartInfo(plan.Archive) {
                 UseShellExecute = false, CreateNoWindow = true,
                 Arguments = "/S /UPDATE " + stage + $"/DIAGNOSTICS=\"{diagnostics}\" " + "/D=" + plan.Target,
@@ -173,7 +175,8 @@ internal static class UpdateInstaller
                     await Task.WhenAny(exited, Task.Delay(500));
                 }
                 if (installer.ExitCode != 0)
-                    throw new IOException($"Windows 安装程序没有装完就退出了（退出码 {installer.ExitCode}）");
+                    throw InstallerFileInUse(diagnostics, installerLaunched)
+                        ?? new IOException($"Windows 安装程序没有装完就退出了（退出码 {installer.ExitCode}）");
             }
             progress?.Step(UpdateSteps.Install, 100);
             EnsureInstallationComplete(plan.Target);
@@ -222,6 +225,7 @@ internal static class UpdateInstaller
             // fails: it then exits with an error.
             if (plan?.Stage != null) AppUpdater.SkipPatch(plan.Version);
             var detail = error.Message;
+            var next = error is InstallerFileInUseException busy ? busy.Next : "重试更新";
             var recoveryIncomplete = false;
             if (committed && plan != null && backup != null)
             {
@@ -236,7 +240,7 @@ internal static class UpdateInstaller
                     if (UpdateRecovery.OriginalIntact(plan.Target, backup))
                     {
                         if (!plan.UnsignedSource) Authenticode.SamePublisher(Path.Combine(plan.Target, "Cage.exe"), plan.Publisher);
-                        Result(false, UpdateFailure(detail, $"仍在用 {previousVersion}"));
+                        Result(false, UpdateFailure(detail, $"仍在用 {previousVersion}", next));
                         UpdateRecovery.CleanupDirectory(backup); backup = null;
                         // The restored App refuses to start while the lock exists.
                         installationLock.Dispose();
@@ -292,7 +296,7 @@ internal static class UpdateInstaller
                     await PreserveFiles("cleanup", failed, plan.Target, receipt);
                     EnsureInstallationComplete(plan.Target);
                     UpdateRecovery.CleanupDirectory(backup); backup = null;
-                    Result(false, UpdateFailure(detail, $"已恢复 {previousVersion}"));
+                    Result(false, UpdateFailure(detail, $"已恢复 {previousVersion}", next));
                     installationLock.Dispose();
                     keepWindow = Finish(progress, plan.Target, "已恢复 {0}", previousVersion, detail);
                     return 1;
@@ -306,7 +310,7 @@ internal static class UpdateInstaller
                     if (backup != null) detail += "。程序备份保留在 " + backup;
                 }
             }
-            Result(false, recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : ""));
+            Result(false, recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : "", next));
             if (recoveryIncomplete && progress != null && plan != null)
             {
                 progress.Fail("恢复未完成", "", detail, plan.Target, false);
@@ -452,6 +456,35 @@ internal static class UpdateInstaller
         _ => null,
     };
 
+    // The images Cage.nsi's ProbeApplicationStopped/CheckStopped probe before
+    // replacing an installation, relative to the installation folder.
+    internal static readonly string[] ProbedApplicationFiles =
+        ["Cage.exe", @"resources\cage.exe", @"resources\mihomo.exe", @"resources\runtime\qemu\qemu-system-x86_64.exe"];
+
+    // NSIS stops with application_file_in_use when an exclusive open of one of
+    // those images fails, at checking_destination or rechecking_running_application,
+    // and its record then names the image in busyFile (upstream #1690). Only a
+    // known relative image is echoed back; the probe cannot tell which process
+    // holds it, so none is named. Null for any other record.
+    internal static InstallerFileInUseException? InstallerFileInUse(string path, DateTime notBeforeUtc)
+    {
+        try
+        {
+            var record = new FileInfo(path);
+            if (!record.Exists || record.Length is 0 or > 16384 || (record.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+            // FAT and some network volumes keep two-second write times.
+            if (record.LastWriteTimeUtc < notBeforeUtc.AddSeconds(-2)) return null;
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            var helperExit = root.Text("helperExit");
+            if (helperExit != "application_file_in_use" && !helperExit.StartsWith("application_file_in_use/", StringComparison.Ordinal)) return null;
+            var busy = root.Text("busyFile");
+            return new InstallerFileInUseException(Array.Find(ProbedApplicationFiles, file => string.Equals(file, busy, StringComparison.Ordinal)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
     private static void Result(bool success, string message)
     {
         try
@@ -579,4 +612,14 @@ internal static class UpdateInstaller
             }
         }
     }
+}
+
+// The installer found one of the application's images still open (upstream
+// #1690): which one, when it is a known image, and what to do about it.
+internal sealed class InstallerFileInUseException(string? file) : IOException(
+    file == null ? "安装目录中的程序文件仍被占用" : $"安装目录中的 {file} 仍被占用")
+{
+    public string Next { get; } = file == null
+        ? "停止环境后重试更新；环境已停止时，关闭正在使用安装目录文件的其他程序后重试"
+        : "停止环境后重试更新；环境已停止时，关闭正在使用此文件的其他程序后重试";
 }

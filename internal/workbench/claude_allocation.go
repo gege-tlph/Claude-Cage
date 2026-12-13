@@ -24,8 +24,8 @@ func onlyUsableClaudeAccount(list claudeAccountList, logins map[string]bool, def
 	for i, a := range list.Accounts {
 		// A shell login is a choice the user may mean, joined to scheduling
 		// or not: when it can't be used at this launch (not joined, or not
-		// verified this time), the other account isn't picked silently
-		// (user, 2026-11-30); the error names both.
+		// verified this time), the other account isn't picked silently;
+		// the error names both.
 		if a.Source == "default" && a.Status == "ready" && !a.CodeUnlinked {
 			return ""
 		}

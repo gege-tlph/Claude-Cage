@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const base = process.env.CAGE_UI_URL || "http://127.0.0.1:5209";
 const output = process.env.CAGE_TEST_CAPTURE || "../docs/test-reports/2026-11-07-cli-session-sync";
@@ -22,6 +22,8 @@ const handle = async (route, path, body) => {
   if (path === "/cli/sessions") return route.fulfill({json:{sessions:sessions.filter(s => Boolean(s.archived) === archived),notice:""}});
   const session = sessions.find(s => path.includes(s.id));
   if (!session) return route.fulfill({status:404});
+  // A Claude terminal's title bar reads its session's account (fa5b9f8b); as workbench-fixture.
+  if (path.endsWith("/account")) return route.fulfill({json:{session:{id:session.id},supported:false,candidates:[]}});
   if (path.endsWith("/open")) {
     opens++;
     if (failOpen) return route.fulfill({status:409,contentType:"text/plain; charset=utf-8",body:"测试：原终端仍在运行，请先退出其中的 Claude Code"});
@@ -51,13 +53,17 @@ try {
   const history = page.getByRole("button",{name:"电脑保留的历史",exact:true});
   await history.waitFor();
   await history.click();
-  await page.getByRole("status").filter({hasText:"测试：原终端仍在运行"}).waitFor();
+  // The open failure shows under its row as an alert (0958e58e).
+  await page.locator(".sidebar-session-open-error").getByText("测试：原终端仍在运行",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("alert").filter({hasText:"测试：原终端仍在运行"}).count(),1);
   assert.equal(await page.getByRole("dialog",{name:"电脑保留的历史"}).count(),0,"session click opened an intermediate preview");
   assert.equal(await history.isEnabled(),true,"failed session open could not be retried");
   failOpen = false;
   await history.click();
   await page.waitForFunction(() => document.querySelector('.sidebar-session[aria-busy="true"]')?.disabled);
-  assert.equal(await page.getByRole("button",{name:"另一段会话",exact:true}).isDisabled(),true,"another open was allowed during terminal restore");
+  // Only the row being opened waits (0958e58e, kept by 2f8faa82); another session's row stays
+  // usable and a newer open supersedes this one in the UI (sessionOpenRequest in main.jsx).
+  assert.equal(await page.getByRole("button",{name:"另一段会话",exact:true}).isDisabled(),false);
   releaseOpen();
   await page.getByRole("tab",{name:"电脑保留的历史",exact:true}).waitFor();
   assert.equal(await history.count(),0,"history duplicated its live terminal");
@@ -95,7 +101,7 @@ try {
   await history.waitFor({state:"hidden"});
   assert.deepEqual(errors,[],"phone archive");
 
-  await page.getByRole("button",{name:"设置",exact:true}).click();
+  await openSettings(page);
   await page.getByRole("navigation",{name:"设置分组"}).getByRole("button",{name:"已归档会话",exact:true}).click();
   const panel = page.getByRole("region",{name:"已归档会话",exact:true});
   const projectFilter = panel.getByRole("combobox",{name:"项目筛选"});

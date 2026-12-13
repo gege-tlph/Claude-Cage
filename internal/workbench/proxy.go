@@ -66,7 +66,7 @@ type proxyInput struct {
 }
 
 // A scheduled subscription update whose nodes changed while the network was
-// in use (user, 2026-12-01: an update must not cut off what is running). The
+// in use (an update must not cut off what is running). The
 // download waits in memory, like pendingProxyRefresh, and is applied once
 // the core carries no connection, or at once when the network is not open.
 // updated is the source's last update when it was put off: any update since
@@ -101,15 +101,50 @@ func (s *Server) dropStaleRefreshes(p managedproxy.Store) {
 
 // proxyCarriesConnections says the running core has a connection open. A
 // core that does not answer carries none worth waiting for: the update goes
-// in. Tests replace it.
+// in. Cage's own connections to Ferry (the long poll, held open almost all
+// the time, the heartbeat, the Ferry source's download) are not counted:
+// nobody uses them, and counting them would keep a put-off update from ever
+// going in while signed in to Ferry. Tests replace it.
 var proxyCarriesConnections = func(ctx context.Context, profile string) bool {
-	var reply struct {
-		Connections []json.RawMessage `json:"connections"`
-	}
+	var reply proxyConnectionList
 	if err := managedproxy.API(ctx, profile, "GET", "/connections", nil, &reply); err != nil {
 		return false
 	}
-	return len(reply.Connections) > 0
+	return reply.carriesOthersThan(ferryOwnEndpoints(profile))
+}
+
+// proxyConnectionList is the part of the core's /connections this reads.
+type proxyConnectionList struct {
+	Connections []struct {
+		Metadata struct {
+			Host        string `json:"host"`
+			IP          string `json:"destinationIP"`
+			Port        string `json:"destinationPort"`
+			InboundUser string `json:"inboundUser"`
+		} `json:"metadata"`
+	} `json:"connections"`
+}
+
+// carriesOthersThan says a connection is open to anything but own
+// ("host:port"). Cage reaches Ferry with a node's credential (ferryHopClient),
+// so a connection of the environment's own credential is the user's even when
+// it goes to the Ferry host.
+func (l proxyConnectionList) carriesOthersThan(own map[string]bool) bool {
+	for _, c := range l.Connections {
+		m := c.Metadata
+		// Ferry at an IP address has no host name in the metadata. node-*
+		// is also an account route's credential: an account's own traffic
+		// to Ferry's address would count as Cage's (accepted, it is rare).
+		to := m.Host
+		if to == "" {
+			to = m.IP
+		}
+		mine := own[strings.ToLower(to)+":"+m.Port] && (m.InboundUser == "" || strings.HasPrefix(m.InboundUser, "node-"))
+		if !mine {
+			return true
+		}
+	}
+	return false
 }
 
 // refreshChangesNodesInUse says an update changes a node something uses
@@ -585,8 +620,8 @@ func subscriptionURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
-// subscriptionsViaNode: the user chose to download subscriptions through
-// the selected node, and one is applied.
+// subscriptionsViaNode: subscriptions are set to download through the
+// selected node, and one is applied.
 func (s *Server) subscriptionsViaNode(cfg cage.Config) bool {
 	s.mu.Lock()
 	viaNode := s.preferences.SubscriptionsViaNode
@@ -727,6 +762,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		defer func() {
 			if result == nil {
 				s.ferryFollowAccounts(sourceID, before)
+				s.ferryServedAgain()
 			}
 		}()
 	}
@@ -846,15 +882,17 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if in.URL != "" && action != "import-local" && in.ConfirmRefresh == "" && in.deferred == nil {
 			s.setMessage("正在下载节点订阅…")
 			// The Ferry source goes through the relay hop; every other
-			// subscription over this computer's network unless the user chose
+			// subscription over this computer's network unless set to go through
 			// the selected node (and one is applied). host_download forces
 			// this computer's network, as the 「通过主机网络更新」 tool does.
-			client, viaRelay := s.ferrySourceClient(action, p, index, in)
+			client, viaRelay, e := s.ferrySourceClient(action, p, index, in)
 			viaHost := false
-			var e error
-			if !viaRelay {
+			if !viaRelay && e == nil {
 				viaHost = !in.ViaNode && (in.HostDownload || !s.subscriptionsViaNode(cfg))
 				client, e = s.subscriptionClient(viaHost)
+				if e != nil && !viaHost {
+					e = subscriptionNeedsNode(action, e, in.ID)
+				}
 			}
 			if e != nil {
 				s.proxySourceFailure(in.ID, e)
@@ -1200,7 +1238,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		}
 	}
 	s.mu.Lock()
-	// Only a user request may resume networking, and a later pause wins even
+	// Only an explicit request may resume networking, and a later pause wins even
 	// when it arrived while subscription download or core startup was pending.
 	paused := s.networkPaused
 	s.proxyNetworkLost = false

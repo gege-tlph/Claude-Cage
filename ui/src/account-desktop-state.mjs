@@ -24,6 +24,23 @@ export function addDesktopBeside(panes, account, defaultEntry) {
   return current.length ? [current[0], account] : [account];
 }
 
+// removeDesktopPane takes one pane out of a split (upstream #1682). A
+// default Desktop left on its own is no split: [] shows it the usual way.
+export function removeDesktopPane(panes, id) {
+  const next = panes.filter((pane) => pane.id !== id);
+  if (next.length === 1 && next[0].id === "default") return [];
+  return next;
+}
+
+// pasteActiveDesktopPane pastes into the focused pane only, never the other
+// half of the split; onUnavailable when that pane cannot take it.
+export function pasteActiveDesktopPane({ activePaneID, defaultControl, controls, text, onUnavailable }) {
+  const target = activePaneID === "default" ? defaultControl : controls?.get(activePaneID);
+  if (target?.pasteText(text)) return true;
+  onUnavailable?.();
+  return false;
+}
+
 export function hasDefaultDesktop(catalog) {
   if (!catalog) return true;
   return !catalog.default_removed && !catalog.redirects?.default;
@@ -85,6 +102,8 @@ export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault =
   const updated = [];
   for (const pane of oldPanes) {
     const id = catalog.redirects?.[pane.id] || pane.id;
+    // A removed default Desktop leaves the split (upstream #1585).
+    if (id === "default" && !hasDefaultDesktop(catalog)) continue;
     const item = catalog.instances.find((a) => a.id === id) || (pane.id === id && id === "default" ? pane : null);
     if (!item || seen.has(id)) continue;
     seen.add(id);
@@ -105,21 +124,25 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
 // whole environment (default Desktop, numbered account Desktops, account
 // browsers, and plugin desktop apps), so viewing an isolated Desktop pane
 // keeps the workbench speaker and microphone bridges active (#1290).
+// vm_running is true as soon as QEMU starts, a minute before the guest
+// answers SSH: connecting then failed four times and gave up with an error
+// toast while the environment was still starting (12-10). Wait for ready.
 export function workbenchAudioEnabled({
   running,
+  ready,
   storageRecovery,
   environmentUpdateRequired,
   connectionError,
 }) {
   return Boolean(
-    running && !storageRecovery && !environmentUpdateRequired && !connectionError,
+    running && ready && !storageRecovery && !environmentUpdateRequired && !connectionError,
   );
 }
 
 
 export const CLAUDE_DESKTOP_UPDATE_CONFIRM = {
   title: "更新 Claude Desktop？",
-  body: "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。",
+  body: "Claude Desktop 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。",
   confirm: "更新应用",
 };
 
@@ -132,6 +155,29 @@ export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
     return "busy";
   }
   return "prompt";
+}
+
+// Each Desktop pane's title bar hides until the pointer rests at the pane's
+// top, unless it is pinned (方案 1; it replaced #1529's collapse,
+// whose stored choice is not carried over). Pinning is a per-instance viewer
+// preference: unpinned unless this client stored "pinned" for the id.
+const desktopToolbarPrefix = "cage.desktop-toolbar-pinned:";
+export const desktopToolbarStorageKey = (id, scope = (key) => key) => scope(desktopToolbarPrefix + id);
+
+export function readDesktopToolbarPinned(key, storage) {
+  try {
+    return (storage ?? globalThis.localStorage)?.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveDesktopToolbarPinned(key, pinned, storage) {
+  try {
+    const target = storage ?? globalThis.localStorage;
+    if (pinned) target?.setItem(key, "1");
+    else target?.removeItem(key);
+  } catch { /* The title bar stays usable without storage; it just is not remembered. */ }
 }
 
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {

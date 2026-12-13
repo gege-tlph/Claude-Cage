@@ -1,13 +1,23 @@
-# Draws the Windows icons of Cage lite (user, 2026-12-01: plate C, tray T3).
+# Draws the Windows icons of Cage lite (plate C, tray T3; the tray shows the
+# app icon itself).
 #   python -I packaging/windows/make-icons.py
 #
 # packaging/windows/Cage.ico            the app icon: the crab behind two bars on
 #                                       a rounded cream plate (desktop, Start,
 #                                       taskbar, Explorer, installer)
-# desktop/windows/Resources/tray-*.ico  the tray icon: the crab alone; grey when
-#                                       stopped; an orange, red or blue dot at the
-#                                       bottom right while busy, on an error, or
-#                                       when a newer release is out
+# desktop/windows/Resources/tray-menu.ico  the app icon for the tray menu's
+#                                       header, one image per display scale
+#                                       (30 px at 100% up to 300%), all from the
+#                                       large design: the 16-32 hand-drawn ones
+#                                       are for the taskbar
+# ui/src/app-icon/<n>.png               the same for 设置 › 关于 (64 px, 1x-3x)
+#                                       (the cage mark is the
+#                                       workbench's mascot; About and the tray
+#                                       menu show the app icon)
+# desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
+#                                       grey when stopped; an orange, red or blue
+#                                       dot at the bottom right while busy, on an
+#                                       error, or when a newer release is out
 # Every size is drawn on its own pixel grid (16-32 by hand, larger from the
 # 100-unit grid of ui/src/cage-logo.jsx); only the plate's outline and the
 # dots are antialiased. The eyes are always dark. Needs Pillow.
@@ -16,6 +26,9 @@ from PIL import Image, ImageChops, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+SCALES = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3]
+MENU_SIZES = [round(30 * s) for s in SCALES]       # TrayHeaderItem.LogoDip
+ABOUT_SIZES = [round(64 * s) for s in SCALES]      # .about-logo
 TRAY_SIZES = [16, 20, 24, 32, 40, 48]
 
 ORANGE = (240, 112, 64, 255)
@@ -56,8 +69,8 @@ def snapper(k, ox, oy):
     return snap
 
 
-def app_parts(size):
-    if size in SMALL:
+def app_parts(size, small=True):
+    if small and size in SMALL:
         s = SMALL[size]
         return [s["body"]] + s["claws"] + s["legs"], s["eyes"], s["bars"]
     pad = size * 0.16
@@ -96,21 +109,17 @@ def plate(size):
     return img
 
 
-def app(size):
+def app(size, crab_color=ORANGE, small=True):
     img = plate(size)
-    crab, eyes, bars = app_parts(size)
-    rects(img, crab, ORANGE)
+    crab, eyes, bars = app_parts(size, small)
+    rects(img, crab, crab_color)
     rects(img, eyes, EYE)
     rects(img, bars, INK)
     return img
 
 
 def tray(size, state):
-    k = size / 75.5
-    snap = snapper(k, -12.3 * k, (size - 45.5 * k) / 2 - 29.5 * k)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    rects(img, [snap(*r) for r in CRAB], GREY_CRAB if state == "stopped" else ORANGE)
-    rects(img, [snap(*r) for r in EYES], EYE)
+    img = app(size, GREY_CRAB if state == "stopped" else ORANGE)
     if state in DOTS:
         r = size * 0.2
         gap = 1.2 if size < 24 else 1.8
@@ -131,5 +140,11 @@ def save_ico(path, images):
 
 
 save_ico(os.path.join(ROOT, "packaging", "windows", "Cage.ico"), [app(s) for s in APP_SIZES])
+save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", "tray-menu.ico"), [app(s, small=False) for s in MENU_SIZES])
+about = os.path.join(ROOT, "ui", "src", "app-icon")
+os.makedirs(about, exist_ok=True)
+for s in ABOUT_SIZES:
+    app(s, small=False).save(os.path.join(about, f"{s}.png"), optimize=True)
+print(about, ABOUT_SIZES)
 for state in ("running", "stopped", "busy", "error", "update"):
     save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", f"tray-{state}.ico"), [tray(s, state) for s in TRAY_SIZES])

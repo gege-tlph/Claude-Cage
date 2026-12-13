@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +41,9 @@ cage               Show this command overview
 cage claude [args...]   Run Claude Code with the default account in the current
                    project. Pass Claude prompts, options and subcommands directly.
                    git diff | cage claude -p "Review this diff" --output-format json
+                   --cage-close-on-disconnect, given first, ends this interactive
+                   session when the terminal disconnects instead of keeping it
+                   for the workbench
 cage <name> [args...]   Use the named Cage account for this invocation.
                    Example: cage sarah -p "Review this project"
                    Project invocations share the current folder automatically.
@@ -57,7 +59,8 @@ cage restart       Restart the local Cage service and environment using the exis
                    Running tasks are interrupted.
 ` + updateHelp + `cage update-tools  Update the tools installed inside the environment
 cage install-cli   Install the terminal command for this user
-cage desktop       Open the unified Cage workbench (desktop launcher)
+cage desktop --json  Start the workbench entry for the Cage lite app window;
+                   the workbench opens only in the app (cage up)
 cage agent         Discover and use the versioned, JSON-only external Agent interface
 cage serve         Run its private localhost control service
 cage server-entry --json  Issue a private SSH remote connection entry
@@ -78,7 +81,11 @@ cage run COMMAND   Execute a command in the shared environment: from the current
                    from the environment directory (with a notice on stderr).
                    --here requires the current directory (asks before sharing
                    it on a terminal, fails otherwise); --workdir DIR runs from
-                   DIR in the environment
+                   DIR in the environment. If the environment is already
+                   running and its project share is not mounted, a terminal
+                   asks before stopping it to remount the share. --repair does
+                   so without asking. With no terminal and without --repair,
+                   the command fails and the environment keeps running
 cage stop          Stop the local environment, its tasks, proxy and background service
 cage list          List this cage profile's VMs
 cage doctor        Diagnose the VM
@@ -270,16 +277,18 @@ func run() int {
 	if namedAccount || slices.Contains([]string{"claude", "account", "start", "up", "status", "restart", "login"}, args[0]) || args[0] == "stop" && len(args) == 1 {
 		action := args[0]
 		parameters := args[1:]
+		var options workbench.HostCLIOptions
 		if namedAccount {
 			action, parameters = "run-by-name", args
 		} else if action == "claude" {
 			action = "run"
+			options, parameters = claudeHostOptions(parameters)
 		} else if action != "account" && action != "start" && action != "login" && len(args) != 1 {
 			return fail(fmt.Errorf("usage: cage %s", action))
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		code, err := workbench.HostCLI(ctx, path, action, parameters, os.Stdin, os.Stdout, os.Stderr)
+		code, err := workbench.HostCLIWithOptions(ctx, path, action, parameters, options, os.Stdin, os.Stdout, os.Stderr)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 130
@@ -428,6 +437,20 @@ func run() int {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "ok"})
 		return 0
 	}
+	// The native launcher, once the system has verified its user, asks this
+	// computer's workload for a one-time proof (verifySystemAccount).
+	if args[0] == "account-proof" {
+		if len(args) != 2 || args[1] != "--json" {
+			return fail(fmt.Errorf("account-proof --json"))
+		}
+		proof, err := workbench.AccountSystemProof(path)
+		if err != nil {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
+			return 1
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "ok", "proof": proof})
+		return 0
+	}
 	if args[0] == "log-relay" {
 		if len(args) != 2 {
 			return 2
@@ -524,42 +547,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "desktop" {
-		options := workbench.DesktopOptions{}
-		returnJSON := false
-		for _, argument := range args[1:] {
-			switch argument {
-			case "--json":
-				returnJSON = true
-			case "--complete-update":
-				options.CompleteUpdate = true
-			case "--existing":
-				options.UseExisting = true
-			default:
-				return fail(fmt.Errorf("unknown desktop option: %s", argument))
-			}
-		}
-		entry, err := workbench.DesktopEntry(path, options)
-		if err != nil {
-			if returnJSON {
-				diagnostics.Log("error", "command", err.Error())
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
-				return 1
-			}
-			return fail(err)
-		}
-		// Native launchers consume this on a pipe, never in a shared log.
-		if returnJSON {
-			_ = json.NewEncoder(os.Stdout).Encode(entry)
-		} else {
-			if entry.URL == "" {
-				return fail(fmt.Errorf("%s", entry.Message))
-			}
-			if err := openWorkbench(entry.URL); err != nil {
-				return fail(err)
-			}
-			fmt.Println("Cage workbench opened.")
-		}
-		return 0
+		return desktopCommand(path, args[1:], os.Stdout)
 	}
 	if args[0] == "prepare-update" {
 		stop, returnJSON := false, false
@@ -756,7 +744,10 @@ func run() int {
 		})
 	}
 	if args[0] == "update-tools" {
-		if result := cli.Main([]string{"run", "true"}, cli.Stdio()); result != 0 {
+		// The interface asked first (更新环境工具) and has no terminal: a
+		// running environment whose project share fell off is restarted to
+		// remount it, as before #1636 (D34).
+		if result := cli.Main([]string{"--repair", "run", "true"}, cli.Stdio()); result != 0 {
 			return result
 		}
 		if err := workbench.RunMaintenanceScript(context.Background(), path, cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1"), os.Stdout, os.Stderr); err != nil {
@@ -904,15 +895,43 @@ func fail(err error) int {
 	return 1
 }
 
-func openWorkbench(address string) error {
-	if runtime.GOOS == "windows" {
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", address).Start()
+// errDesktopNeedsApp answers `cage desktop` without --json: the workbench
+// opens only in this computer's Cage lite window, never in a web browser.
+// `cage up` opens that window.
+var errDesktopNeedsApp = errors.New("请在 Cage lite 应用中使用工作台（打开应用或运行 cage up）")
+
+// desktopEntry starts or reuses the desktop entry; tests replace it.
+var desktopEntry = workbench.DesktopEntry
+
+// desktopCommand is `cage desktop --json`, which the native launchers run
+// for their window's entry. Without --json it starts nothing.
+func desktopCommand(path string, args []string, stdout io.Writer) int {
+	options := workbench.DesktopOptions{}
+	returnJSON := false
+	for _, argument := range args {
+		switch argument {
+		case "--json":
+			returnJSON = true
+		case "--complete-update":
+			options.CompleteUpdate = true
+		case "--existing":
+			options.UseExisting = true
+		default:
+			return fail(fmt.Errorf("unknown desktop option: %s", argument))
+		}
 	}
-	command := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		command = "open"
+	if !returnJSON {
+		return fail(errDesktopNeedsApp)
 	}
-	return exec.Command(command, address).Run()
+	entry, err := desktopEntry(path, options)
+	if err != nil {
+		diagnostics.Log("error", "command", err.Error())
+		_ = json.NewEncoder(stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
+		return 1
+	}
+	// Native launchers consume this on a pipe, never in a shared log.
+	_ = json.NewEncoder(stdout).Encode(entry)
+	return 0
 }
 
 // Relay owns stdout/stderr capture outside the child so a Go runtime panic or

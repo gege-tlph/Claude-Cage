@@ -5,7 +5,7 @@ import { useTranslation } from "./interface-language.mjs";
 
 // One sampler for the whole status bar (useLatencySampler in StatusBar): the
 // bar item, the 「⋯」 row and the network popup all show its last sample, so
-// opening any of them shows a number at once (user 12-08). It probes the
+// opening any of them shows a number at once. It probes the
 // exit node only while one of them is on screen, every 30 s, as 0.2.9 did
 // (review 12-08 P-1); with none shown it waits, keeping the last sample. A
 // view opening measures at once when the last sample is 30 s old or more.
@@ -45,7 +45,7 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
         const proxy = await api("/proxy");
         if (cancelled) return;
         if (!proxy.active || !proxy.running || !proxy.selected) {
-          setSample({ label: "延迟 —", detail: "当前代理未连接" });
+          setSample({ label: "暂无数据", detail: "当前代理未连接" });
         } else {
           const result = await api("/proxy/delay", { node_id: proxy.selected });
           if (cancelled) return;
@@ -98,18 +98,20 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
   return { sample, remeasure };
 }
 
-// inMenu: the popup's row already says 延迟, so idle and measuring states
-// drop the word (暂无数据 / 检测中…, as the speed row). watch: false for a
-// bar slot folded into 「⋯」, which stays mounted but is not on screen.
+// Without a sample (no environment, no proxy) it says 暂无数据, as the speed
+// item, and greys out with it (was 延迟 — on the bar). inMenu:
+// the popup's row already says 延迟, so measuring drops the word (检测中…).
+// watch: false for a bar slot folded into 「⋯」, which stays mounted but is
+// not on screen.
 export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false, watch = true }) {
   const tr = useTranslation();
   useLatencyViewer(watch);
-  // In the popup, 检测中… and 暂无数据 are states, not values: muted, as the
-  // speed row's 暂无数据 (12-08).
-  const text = enabled ? (inMenu && sample?.label === "延迟 —" ? "暂无数据" : sample?.label) || (inMenu ? "检测中…" : "测延迟…") : (inMenu ? "暂无数据" : "延迟 —");
+  // In the popup 检测中… is a state, not a value: muted. 暂无数据 greys the
+  // whole item, icon too, as the speed item (is-empty, 12-10).
+  const text = enabled ? sample?.label || (inMenu ? "检测中…" : "测延迟…") : "暂无数据";
   return (
     <button
-      className="status-latency"
+      className={`status-latency${text === "暂无数据" ? " is-empty" : ""}`}
       aria-label={tr("网络延迟：{0}", tr(enabled ? sample?.label || "检测中" : "未连接"))}
       title={
         enabled
@@ -120,7 +122,7 @@ export function NetworkLatency({ enabled, sample, onRemeasure, inMenu = false, w
       onClick={onRemeasure}
     >
       <Activity size={12} />
-      <span className={inMenu && (text === "检测中…" || text === "暂无数据") ? "status-menu-muted" : undefined}>{tr(text)}</span>
+      <span className={inMenu && text === "检测中…" ? "status-menu-muted" : undefined}>{tr(text)}</span>
     </button>
   );
 }

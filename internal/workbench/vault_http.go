@@ -60,12 +60,27 @@ func (s *Server) vaultMutation(w http.ResponseWriter, r *http.Request) {
 		ID              string     `json:"id"`
 		Origin          string     `json:"origin"`
 		AccountPassword string     `json:"account_password"`
+		SystemProof     string     `json:"system_proof"`
+		Grace           string     `json:"grace"`
 	}
 	if !readJSON(w, r, &input, 32<<10) {
 		return
 	}
+	// The window lost focus or was left: its grace ends now.
+	if input.Action == "forget" {
+		s.account.endVaultGrace(input.Grace)
+		jsonReply(w, map[string]bool{"ok": true})
+		return
+	}
+	local, connection := s.fromLocalWindow(r), requestConnection(r)
 	if input.Action == "reveal" {
-		if err := s.account.verifyVaultPassword(input.AccountPassword); err != nil {
+		var err error
+		if input.Grace != "" {
+			err = s.account.checkVaultGrace(input.Grace, local, connection)
+		} else {
+			err = s.verifyVaultReveal(r, input.AccountPassword, input.SystemProof)
+		}
+		if err != nil {
 			requestError(w, err)
 			return
 		}
@@ -96,7 +111,28 @@ func (s *Server) vaultMutation(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
+	if input.Action == "reveal" && input.Grace == "" {
+		result["grace"] = s.account.grantVaultGrace(local, connection)
+		result["grace_seconds"] = int(vaultGraceLifetime / time.Second)
+	}
 	jsonReply(w, result)
+}
+
+// verifyVaultReveal confirms 查看密码 or 复制密码: the account password, or
+// in this computer's own window the system's sign-in (system_proof). An
+// account without a password (受信任的本机) has only the system's sign-in,
+// and only in that window (D3).
+func (s *Server) verifyVaultReveal(r *http.Request, password, systemProof string) error {
+	if systemProof != "" {
+		return s.checkProofWithoutPassword(r, accountProof{SystemProof: systemProof}, false)
+	}
+	if s.account.view().TrustedLocal {
+		if !s.fromLocalWindow(r) {
+			return errProofLocalOnly
+		}
+		return errSystemProofInvalid
+	}
+	return s.account.verifyVaultPassword(password)
 }
 
 func (s *Server) guestVault(ctx context.Context, input vaultBrowserInput, out any) error {

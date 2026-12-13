@@ -63,7 +63,7 @@ export function openOperationLog() {
   window.dispatchEvent(new Event("cage-open-operation-log"));
 }
 
-function ToolButton({ name, primary, onTool, labels }) {
+function ToolButton({ name, primary, onTool, labels, held = false }) {
   const tr = useTranslation();
   const openChecklist = useContext(SafetyChecklistContext);
   const tool = TOOLS[name] && { ...TOOLS[name], ...(labels[name] ? { label: labels[name] } : {}) };
@@ -89,7 +89,7 @@ function ToolButton({ name, primary, onTool, labels }) {
     </button>;
   }
   return <ActionButton className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
-    onClick={run}>{label}</ActionButton>;
+    disabled={held && name !== "diagnostics" && phase.phase === "idle"} onClick={run}>{label}</ActionButton>;
 }
 
 // localizeFailure translates a failure's text: the backend's templates, then
@@ -124,7 +124,12 @@ function Unbroken({ text }) {
 // compact: the in-place variant inside a settings page.
 // labels renames a tool where the page calls it otherwise (first run's
 // 「网络代理」 step).
-export function FailureCard({ failure, onTool, hide = [], compact = false, labels = {} }) {
+// busy: another job runs, or the backend is out of reach: the tools that
+// send a request wait (the backend would refuse them); 诊断包, the log, the
+// checklist and the settings stay (button audit A4).
+// onClose: a card the page lets the user put away (the Desktop page's
+// install failure, which shows nowhere else) ends its tools with 关闭.
+export function FailureCard({ failure, onTool, hide = [], compact = false, labels = {}, busy = false, onClose }) {
   const tr = useTranslation();
   const [detoured, setDetoured] = useState(false);
   const level = ICON_STATE[failure.level] ? failure.level : "error";
@@ -145,8 +150,9 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
     {failure.next && <p className="failure-card-next">
       <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
     </p>}
-    {tools.length > 0 && <div className="failure-card-tools">
-      {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} />)}
+    {(tools.length > 0 || onClose) && <div className="failure-card-tools">
+      {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
+      {onClose && <button type="button" onClick={onClose}>{tr("关闭")}</button>}
     </div>}
   </section>;
 }

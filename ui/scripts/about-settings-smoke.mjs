@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 // About shows the App's own updater (the sidebar's update button): no
 // comparison with the main branch, no second request to GitHub of its own.
@@ -34,7 +34,7 @@ for (const platform of ["darwin", "windows"]) {
   });
   const { page, browser, errors } = fixture;
   try {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
     const about = page.getByRole("region", { name: "关于 Cage lite", exact: true });
     await about.getByText("0.2.3 · 正式版", { exact: true }).waitFor();
@@ -82,7 +82,7 @@ async function about(update, build, check) {
     nativeRequest: async body => body.action === "appUpdate" ? update : null,
   });
   try {
-    await page.getByRole("button", { name: "设置", exact: true }).first().click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
     const region = page.getByRole("region", { name: "关于 Cage lite", exact: true });
     await region.locator(".about-update-row").waitFor();

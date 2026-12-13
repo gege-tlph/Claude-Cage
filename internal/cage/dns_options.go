@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -202,7 +203,7 @@ func SaveDNSOptionsFile(path string, o DNSOptions) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return durable.Replace(f.Name(), path)
 }
 
 // DNSHost names an endpoint in messages without its path, which can carry a

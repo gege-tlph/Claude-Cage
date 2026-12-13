@@ -182,7 +182,7 @@ cage_install_tool() (
 )
 
 cage_install_tool_package() {
-  local tool="$1" arch current='' wanted url checksum artifact mirror=''
+  local tool="$1" reinstall="${2:-}" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
   case "$arch" in arm64|amd64) ;; *) echo 'Cage tool packages support arm64 and amd64.' >&2; exit 1 ;; esac
   case "$tool" in
@@ -221,7 +221,7 @@ cage_install_tool_package() {
       ;;
     *) echo 'Unknown Cage tool.' >&2; exit 2 ;;
   esac
-  if [ -n "$current" ] && dpkg --compare-versions "${current#v}" ge "$wanted"; then
+  if [ -z "$reinstall" ] && [ -n "$current" ] && dpkg --compare-versions "${current#v}" ge "$wanted"; then
     # Repair existing Cage npm installs even when no package upgrade is needed.
     local claude_package="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
     if [ "$tool" = claude ] && [ -d "$claude_package" ] &&
@@ -255,5 +255,57 @@ cage_install_tool_package() {
   fi
   cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
   if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then printf 'Installing %s...\n' "$tool"; fi
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
+  if [ -n "$reinstall" ]; then
+    # APT refuses to touch a half-installed package it has no archive for;
+    # dpkg unpacks the verified file over it (cage_repair_tool_packages).
+    sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$cache/$artifact" </dev/null
+  else
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
+  fi
+}
+
+# A power cut or a killed environment while dpkg unpacks code-server or gh
+# leaves the package half installed (dpkg status H, reinstall required).
+# dpkg --configure -a cannot finish an unpack, and from then on every apt-get
+# install refuses to run: APT may only reinstall the package from an archive,
+# and no repository holds these .deb files. Unpack the required version's
+# checksum-verified .deb over it, as the update would have. Nothing is removed
+# first, so a start in between still finds what the cut-off unpack left.
+# Repository packages: cage_complete_interrupted_packages.
+cage_repair_tool_packages() {
+  local tool state
+  for tool in code-server gh; do
+    state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$tool" 2>/dev/null)" || continue
+    case "$state" in
+      ?H*|??R*) ;;
+      *) continue ;;
+    esac
+    printf 'Reinstalling %s, which an interrupted installation left half installed.\n' "$tool"
+    (set -euo pipefail; cage_install_tool_package "$tool" reinstall)
+  done
+}
+
+# The same cut through a repository package's unpack leaves it half installed
+# too: dpkg unpacks chromium before chromium-common, so chromium is half
+# installed while chromium-common is still the old version. APT would put the
+# repository's current chromium in its place, but that needs the current
+# chromium-common, and an apt-get install naming chromium alone stops at
+# "Unmet dependencies. Try 'apt --fix-broken install'" (exit-during-update
+# check K4). Only when dpkg or APT reports such a state, let APT complete it
+# the supported way, from the indexes the sources step fetched. A completion
+# that would remove a package is refused before anything changes.
+cage_complete_interrupted_packages() {
+  local plan removed
+  if [ -z "$(dpkg --audit 2>/dev/null)" ] &&
+    sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get check -q >/dev/null 2>&1; then
+    return 0
+  fi
+  echo 'Completing packages an interrupted installation left unfinished.'
+  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
+  removed="$(printf '%s\n' "$plan" | awk '$1 == "Remv" { print $2 }' | paste -sd' ' -)"
+  if [ -n "$removed" ]; then
+    printf 'APT_FIX_REMOVES %s\n' "$removed" >&2
+    return 1
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install --fix-broken -y --no-install-recommends --no-remove </dev/null
 }

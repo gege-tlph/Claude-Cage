@@ -34,7 +34,7 @@
   width: max(var(--sidebar-width), 248px);
   padding: 20px 12px;
 }
-/* Leaving settings: an icon-only ← at the top left (agreed 2026-11-28). */
+/* Leaving settings: an icon-only ← at the top left. */
 .settings-page .back-to-workspace {
   align-self: flex-start;
   justify-content: center;
@@ -301,11 +301,11 @@
   white-space: nowrap;
 }
 /* Switch inside settings-switch-row (supports both role="switch" and checkbox inputs).
-   Every other role="switch" checkbox: controls.css. */
+   Every other role="switch" checkbox: controls.css, which sets the sizes. */
 .settings-page .settings-switch-row input[type="checkbox"] {
   appearance: none;
-  width: 38px;
-  height: 22px;
+  width: var(--switch-width);
+  height: var(--switch-height);
   margin: 0;
   border: 0;
   border-radius: 999px;
@@ -318,10 +318,10 @@
 .settings-page .settings-switch-row input[type="checkbox"]::after {
   content: "";
   position: absolute;
-  width: 16px;
-  height: 16px;
-  top: 3px;
-  left: 3px;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  top: var(--switch-inset);
+  left: var(--switch-inset);
   border-radius: 50%;
   background: var(--paper);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
@@ -332,7 +332,7 @@
 }
 .settings-page .settings-switch-row input[type="checkbox"]:checked::after {
   background: var(--accent-ink, var(--paper));
-  transform: translateX(16px);
+  transform: translateX(var(--switch-travel));
 }
 .settings-page .settings-switch-row input[type="checkbox"]:disabled {
   opacity: 0.5;
@@ -484,7 +484,7 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input),
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
 .settings-page .settings-content .inline-select-trigger {
   height: var(--s-control);
   padding: 0 12px;
@@ -494,7 +494,7 @@
   color: var(--strong);
   transition: border-color 0.12s, box-shadow 0.12s;
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):focus-visible {
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input):focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
@@ -552,21 +552,6 @@
   line-height: 1.65;
   color: var(--muted);
 }
-.settings-page .toggle-row input,
-.settings-page .appearance-row input[role="switch"] {
-  width: 40px;
-  height: 24px;
-}
-.settings-page .toggle-row input:after,
-.settings-page .appearance-row input[role="switch"]:after {
-  width: 18px;
-  height: 18px;
-}
-.settings-page .toggle-row input:checked:after,
-.settings-page .appearance-row input[role="switch"]:checked:after {
-  transform: translateX(16px);
-}
-
 /* 启动时分配全部内存, under the sizes it applies to. */
 .settings-page .settings-content .toggle-row.resource-preallocate {
   margin: 20px 0 0;
@@ -829,26 +814,14 @@
   font-size: var(--s-md);
   font-weight: 600;
 }
-.settings-page .account-inline-form {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex: none;
-  margin: 0;
-}
-.settings-page .settings-content .account-inline-form input[type="password"] {
-  width: 190px;
-  height: 34px;
-  padding: 0 10px;
-  font-size: var(--s-sm);
-}
-.settings-page .account-inline-error {
+/* A switch that failed says why under its name. */
+.settings-page .settings-row-copy > small.account-row-error {
   color: var(--danger);
 }
-/* Account forms space their children with flex gap, so field margins reset. */
-.settings-page .settings-content .account-field > label:not(.check-line):not(.choice):not(.toggle-row) {
+/* Account forms space their children with flex gap, so field margins reset.
+   As many :not()s as the label rule above, or that one wins (the 修改密码
+   dialog had 28px between a label and its field). */
+.settings-page .settings-content .account-field > label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) {
   margin: 0;
 }
 .settings-page .settings-content .account-settings fieldset > .field-help {
@@ -897,10 +870,13 @@
 .account-avatar-edit:hover .account-avatar-overlay,
 .account-avatar-edit:focus-visible .account-avatar-overlay { opacity: 1; }
 .account-avatar-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-.settings-page .settings-content input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
-  width: min(100%, 420px);
+/* More specific than the settings input rule (seven :not()s), which had
+   left the name at the size of any field. */
+.settings-page .settings-content .account-settings .account-profile .account-profile-name-field > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+  width: 100%;
+  min-width: 3em;
   height: auto;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border-color: transparent;
   border-radius: 8px;
   background: transparent;
@@ -910,7 +886,29 @@
   line-height: 1.35;
   letter-spacing: -0.02em;
 }
-.account-profile-name:not([readonly]):hover { border-color: var(--line); }
+/* The name box is as wide as the name (its hidden copy sizes it; the
+   input's own size is 1); its edge shows on hover, no pencil.
+   The same padding on both sides keeps the name centred. */
+.account-profile-name-field {
+  position: relative;
+  display: inline-grid;
+  max-width: min(100%, 440px);
+  cursor: text;
+}
+.account-profile-name-field > * { grid-area: 1 / 1; min-width: 0; }
+.account-profile-name-size {
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+  min-width: 3em;
+  padding: 2px 12px;
+  border: 1px solid transparent;
+  font-size: 1.643rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.settings-page .settings-content .account-settings .account-profile .account-profile-name-field:hover > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([readonly]) { border-color: var(--line); }
 .account-profile .field-help { max-width: 440px; text-align: center; }
 .account-profile-actions, .account-password-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .account-password-actions { justify-content: flex-end; margin-top: 8px; }
@@ -928,17 +926,11 @@
 }
 .settings-page .settings-content .token-usage button.token-cell { min-height: 0; padding: 0; border-radius: 4px; }
 .settings-page .token-page-heading h2 { font-size: var(--s-lg); }
-.settings-page .settings-content .token-usage label:not(.check-line):not(.choice):not(.toggle-row) { margin-bottom: 0; font-weight: 400; color: var(--muted); }
 @container (max-width: 600px) {
   .settings-page .account-settings .token-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 8px; }
   .settings-page .account-settings .token-totals > div:nth-child(odd)::before { display: none; }
   .settings-page .account-settings .token-page-heading,
   .settings-page .account-settings .token-section-heading { flex-wrap: wrap; }
-  .settings-page .account-settings .token-controls-bar { flex-direction: column; align-items: stretch; }
-  .settings-page .account-settings .token-refresh { align-self: flex-start; }
-  .settings-page .account-settings .token-filters { flex-basis: auto; }
-  .settings-page .account-settings .token-filters label { flex: 1 1 118px; min-width: 0; }
-  .settings-page .account-settings .token-filters .inline-select-trigger { min-width: 0; width: 100%; max-width: none; }
   .settings-page .account-settings .token-breakdown th:first-child { width: auto; padding-right: 8px; }
 }
 @media (hover: none) {
@@ -951,24 +943,31 @@
 @media (max-width: 520px) {
   .settings-page .account-settings > .token-usage { padding: 12px; }
   .account-avatar-edit .account-avatar.large { width: 80px; height: 80px; font-size: 32px; }
-  .settings-page .settings-content input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) { font-size: 1.5rem; }
+  .settings-page .settings-content .account-settings .account-profile .account-profile-name-field > input.account-profile-name:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) { font-size: 1.5rem; }
+  .account-profile-name-size { font-size: 1.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .account-avatar-overlay { transition: none; }
 }
 
+/* A wrong password or name stays red in the settings' dialogs too
+   (account.css .password-input.wrong): the input rules above outrank it. */
+.settings-page .settings-content .password-input.wrong.wrong input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
+.settings-page .settings-content .password-input.wrong.wrong input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input):focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+.settings-page .settings-content .password-input.wrong.wrong input::placeholder { color: var(--danger); opacity: 1; }
+/* A value out of range (style.css input[aria-invalid]) too, e.g. 计算资源
+   (live test B-A5-1, 12-14). */
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input)[aria-invalid="true"],
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input)[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
 /* ── Password vault ──────────────────────────────────────── */
-.settings-page .vault-note {
-  font-size: var(--s-xs);
-}
-.settings-page .vault-entry strong {
-  font-size: var(--s-md);
-}
-.settings-page .settings-content .vault-actions button {
-  min-height: 32px;
-  padding: 4px 12px;
-  font-size: var(--s-xs);
-}
+/* Its search field draws its own box (password-vault.css). */
 
 /* ── Appearance ──────────────────────────────────────────── */
 .settings-page .appearance-row > div:first-child > span {
@@ -1159,7 +1158,7 @@
 .popup-menu.outbound-interface-menu { min-width: 300px; max-width: min(360px, calc(100vw - 16px)); }
 .outbound-interface-menu .popup-menu-item > .popup-menu-hint { max-width: 60%; }
 
-/* 环境 (user 12-08): tabs, what runs now, a heading with its 「?」, folded lists. */
+/* 环境: tabs, what runs now, a heading with its 「?」, folded lists. */
 .env-tabs { margin: 4px 0 14px; }
 .env-block-head { display: flex; align-items: center; gap: 6px; margin: 28px 0 12px; }
 .settings-page .env-block-head > h4 { margin: 0; }
@@ -1171,7 +1170,7 @@
 .env-fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); padding: 6px 0; }
 .env-fold-count { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* 当前运行 as four tiles (resources.jsx, user 12-08). */
+/* 当前运行 as four tiles (resources.jsx). */
 .resource-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .resource-tile { display: grid; align-content: start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
 .resource-tile-name { font-size: .8571rem; color: var(--muted); }
@@ -1179,6 +1178,17 @@
 .resource-tile small { font-size: .7857rem; color: var(--muted); }
 .resource-tile-bar { display: block; height: 5px; border-radius: 3px; background: var(--chrome-dark, var(--line)); overflow: hidden; }
 .resource-tile-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+/* No reading: a dash and an empty bar; waiting for one, the bar breathes. */
+.resource-tile strong.resource-tile-none { color: var(--muted); }
+.resource-tile-bar.waiting { animation: resource-bar-wait 1.6s ease-in-out infinite; }
+@keyframes resource-bar-wait { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .resource-tile-bar.waiting { animation: none; } }
+/* 当前运行 comes first now: no rule above it; 计算资源 below
+   takes the divider. */
+.settings-page .resource-settings > .resource-runtime { margin-top: 28px; padding-top: 0; border-top: 0; }
+.settings-page .resource-settings > .resource-runtime + .resource-heading { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+.settings-page .resource-settings .resource-runtime-heading { justify-content: flex-start; align-items: baseline; gap: 8px; }
+.resource-runtime-heading > small { font-size: var(--s-xs); color: var(--muted); }
 /* The first block of a 环境 tab sits right under the tabs: no rule of its own. */
 .settings-fields > [role="tabpanel"] > :first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .settings-fields > [role="tabpanel"] > :first-child > .env-block-head:first-child { margin-top: 0; }
@@ -1191,7 +1201,7 @@
 details[open] > .fold-summary > .fold-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .fold-chevron { transition: none; } }
 
-/* 环境与恢复's weights (user 12-08): headings 600, everything else regular. */
+/* 环境与恢复's weights: headings 600, everything else regular. */
 .settings-page .env-panel *:not(h4, h5, .fold-summary, .fold-summary *, .resource-tile > strong, .device-reset-summary-head > strong, button.primary) { font-weight: 400; }
 .settings-page .env-panel .device-reset-summary-head > strong,
 .settings-page .env-panel .cache-result > strong:first-of-type { font-weight: 600; }
@@ -1200,7 +1210,11 @@ details[open] > .fold-summary > .fold-chevron { transform: none; }
 .settings-page .env-panel .setting-summary-row > span,
 .settings-page .env-panel .device-reset-current span { color: var(--muted); }
 .settings-page .settings-content .env-panel label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) { font-weight: 400; }
-/* The first row under the tabs starts right there (user 12-08: no extra line),
+/* The first row under the tabs starts right there (no extra line),
    and a heading row is as tall with its 「?」 as without. */
 .settings-fields > [role="tabpanel"] > :first-child > :first-child { margin-top: 0; }
 .env-block-head { min-height: 30px; }
+
+/* A section that waits while the backend is out of reach: its fieldset only
+   disables, and lays nothing out (settings.jsx). */
+.settings-page .settings-reach { display: contents; }

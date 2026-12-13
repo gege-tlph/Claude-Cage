@@ -47,6 +47,8 @@ import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, to
 import { RouteText } from "./route-text";
 import { choose, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
+import { canTestLatency } from "./action-availability.mjs";
+import { withHttps } from "./web-address.mjs";
 
 const bytes = (v) => {
   const n = Math.max(0, Number(v) || 0);
@@ -94,7 +96,9 @@ const emptyManual = {
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
-export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false }) {
+// availability: the workbench's state (action-availability.mjs), for the
+// latency tests (canTestLatency, as the status bar asks it).
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -124,22 +128,26 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
   const [activeHop, setActiveHop] = useState(-1);
   // pickCue counts the times a slot became the one being chosen: each time,
-  // the 节点 heading below says what to pick and flashes once (user 12-08).
+  // the 节点 heading below says what to pick and flashes once.
+  // The heading turns into a blue tag, as the list's 当前出口 is, and only the
+  // tag flashes: the row's box took in 添加订阅 and was lower than it.
   const [pickCue, setPickCue] = useState(0);
   const nodeHeading = useRef(null);
   const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); if (active >= 0) setPickCue((n) => n + 1); };
   const tabChosen = useRef(false);
   useEffect(() => {
     const heading = nodeHeading.current;
-    if (!pickCue || !heading) return;
+    const label = heading?.querySelector("h4");
+    if (!pickCue || !heading || !label) return;
     const reduce = reducedMotion();
     const box = heading.getBoundingClientRect();
     if (box.top < 0 || box.bottom > innerHeight) heading.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-    if (reduce || typeof heading.animate !== "function") return;
-    heading.animate([
-      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))" },
-      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))", offset: 0.3 },
-      { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1.5px transparent" },
+    if (reduce || typeof label.animate !== "function") return;
+    const tint = (share) => `color-mix(in srgb, var(--status-blue, var(--accent)) ${share}%, transparent)`;
+    label.animate([
+      { backgroundColor: tint(30) },
+      { backgroundColor: tint(30), offset: 0.35 },
+      { backgroundColor: tint(12) },
     ], { duration: 1200, easing: "ease-out" });
   }, [pickCue]);
   const [relayPort, setRelayPort] = useState("");
@@ -239,6 +247,11 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
     };
   }, [tab, windowVisible]);
   const busy = Boolean(pending) || Boolean(status.job?.running);
+  // 测速, a node's own test and 重新选择前置 (which tests): the core answers,
+  // no job may restart it, the backend is in reach (audit C5).
+  const measureHeld = Boolean(pending) || !canTestLatency(availability, proxy?.running);
+  // The page runs in the Cage window on this computer, not a remote client.
+  const thisComputer = getClientContext().mode === "local";
   const mutate = async (action, input = {}) => {
     if (mutating.current) return false;
     mutating.current = true;
@@ -447,7 +460,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
       // Pasted node data has no file name to borrow; an empty name used to
       // leave "导入并验证" disabled with no visible reason (#410).
       name: form.name.trim() || (mode === "file" && !form.id ? tr("本地导入") : form.name),
-      url: form.url,
+      // A bare host is an HTTPS link; one with a scheme goes as typed, for
+      // the backend to take or refuse (UI scan 12-14).
+      url: withHttps(form.url),
       content: form.content,
       interval_hours: form.interval_hours,
       host_download: hostDownload === true || form.host_download,
@@ -552,9 +567,21 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
   // The tab to open: 节点 with nodes, else 外部导入 (local) or 订阅. In the
   // first-run wizard after a 从 Ferry 配置 that stopped part way (its relay
   // subscription imported, the route not at a Ferry exit), 外部导入: the Ferry
-  // card carries it on (user's call, 2026-11-30).
+  // card carries it on.
   const [ferryResume, setFerryResume] = useState(false);
   const tabClicked = useRef(false);
+  // Asked for from an account whose Ferry exit stopped: 外部导入, with the
+  // Ferry sign-in open.
+  useEffect(() => {
+    if (!ferrySignIn) return;
+    tabChosen.current = true;
+    tabClicked.current = true;
+    setTab("import");
+    setFerryResume(true);
+    // Handled: a later mount of this section (back from another) opens
+    // nothing by itself.
+    onFerrySignInOpened?.();
+  }, [ferrySignIn]);
   useEffect(() => {
     if (!proxy || tabChosen.current) return;
     tabChosen.current = true;
@@ -663,7 +690,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
         <button
           aria-label={tr("测速 {0}", (n.name))}
           title={tr("检测此节点到 www.gstatic.com 的 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
-          disabled={busy || !proxy.running || Boolean(n.blocked_reason)}
+          disabled={measureHeld || Boolean(n.blocked_reason)}
           onClick={() => measure([n.id])}
         >
           <Activity size={14} />
@@ -831,9 +858,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
-          {getClientContext().mode === "local" && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
+          {thisComputer && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
-          <FerryImport proxy={proxy} busy={busy} resume={ferryResume} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
+          <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
       )}
       {tab === "nodes" && (
@@ -870,7 +897,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   <button
                     type="button"
                     className="proxy-route-add"
-                    disabled={busy || !proxy.running}
+                    disabled={measureHeld}
                     title={tr("测速后选出口所在地区最快的节点作前置")}
                     onClick={repickRelay}
                   >
@@ -921,7 +948,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                       disabled={busy}
                       onClick={() => editRoute({ route: savedRoute, active: -1 })}
                     >
-                      {tr("撤销修改")}
+                      {tr("放弃修改")}
                     </button>
                   )}
                   <ActionButton
@@ -983,7 +1010,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
             <ActionButton
               phase={speedTest.phase}
               busyLabel={tr("测速中")}
-              disabled={busy || !proxy.running || !measurable.length}
+              disabled={measureHeld || !measurable.length}
               title={tr("检测 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
               onClick={() => speedTest.run(measurable.map((n) => n.id))}
             >
@@ -1193,12 +1220,16 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
               </div>
             </div>
           ))}
+          {/* Only the Cage window on this computer changes a local relay
+              (proxy_local_relay.go: a trusted view, else 403): a remote client
+              sees the allowed ports and no 撤销 or 允许, as it sees no local
+              config import above (audit A9). */}
           <section className="proxy-relays" aria-labelledby="proxy-relays-title">
             <h4 id="proxy-relays-title">{tr("本机中转")}</h4>
             {(proxy.local_relays || []).map((value) => (
               <div className="proxy-relay" key={value}>
                 <code>127.0.0.1:{value}</code>
-                <button
+                {thisComputer && <button
                   className="icon-button"
                   type="button"
                   disabled={busy}
@@ -1207,10 +1238,10 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   onClick={() => mutate("local-relay", { port: value, allow: false })}
                 >
                   <X size={14} />
-                </button>
+                </button>}
               </div>
             ))}
-            <form
+            {thisComputer && <form
               className="proxy-relay-add"
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1240,7 +1271,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
               >
                 {tr("允许")}
               </button>
-            </form>
+            </form>}
           </section>
           {form && (
             <div className="proxy-import">
@@ -1281,7 +1312,10 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                     {form.id ? tr("新订阅链接（留空保留）") : tr("订阅链接")}
                     <input
                       value={form.url}
-                      type="url"
+                      type="text"
+                      inputMode="url"
+                      spellCheck={false}
+                      autoCapitalize="off"
                       autoComplete="off"
                       onChange={(e) =>
                         setForm({ ...form, url: e.target.value })
@@ -1292,7 +1326,6 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   <label>
                     {tr("自动更新间隔")}
                     <InlineSelect
-                      inline
                       aria-label={tr("自动更新间隔")}
                       value={form.interval_hours}
                       onValueChange={(next) =>
@@ -1399,7 +1432,6 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                     <label>
                       {tr("协议")}
                       <InlineSelect
-                        inline
                         aria-label={tr("协议")}
                         value={manual.type}
                         onValueChange={(next) =>
@@ -1447,7 +1479,6 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                     <label>
                       {tr("认证方式")}
                       <InlineSelect
-                        inline
                         aria-label={tr("认证方式")}
                         value={manual.sshAuth}
                         onValueChange={(next) => setManual({
@@ -1536,7 +1567,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                     readingFile ||
                     (!form.id &&
                       (mode === "url"
-                        ? !form.url || !form.name
+                        ? !form.url.trim() || !form.name
                         : mode === "file"
                           ? !form.content.trim()
                           : !manualValid))
@@ -1612,7 +1643,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onTool, o
                   status.vm_running &&
                   !(await onConfirm({
                     title: "更换代理端口并重启环境？",
-                    body: "端口变化需要重启环境，当前终端会结束。",
+                    body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
                     confirm: "更换并重启",
                   }))
                 )

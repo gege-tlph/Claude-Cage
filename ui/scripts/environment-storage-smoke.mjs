@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const platform = process.env.CAGE_STORAGE_PLATFORM || "windows";
 const { browser, page, state, errors } = await createWorkbench({
@@ -25,7 +25,7 @@ try {
     return route.fulfill({ json: job });
   });
   const openStorageSettings = async () => {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
     // The new location's field opens on 更改位置….
     await page.getByRole("region", { name: "本机环境存储" }).getByRole("button", { name: "更改位置…", exact: true }).click();

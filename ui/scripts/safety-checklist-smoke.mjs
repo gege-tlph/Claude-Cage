@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const failure = "联网检查未通过：浏览器语言（未通过）。语言与已保存的设置不一致。请核对语言设置后重新检测。外网保持关闭。";
 const output = process.env.CAGE_SAFETY_SCREENSHOTS || "/tmp/cage-safety-checklist";
@@ -83,9 +83,12 @@ for (const platform of platforms) {
     await page.reload();
 
     await page.route("**/api/settings/probe", route => route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: failure }));
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "网络与代理", exact: true }).click();
     const settings = page.getByRole("region", { name: "设置", exact: true });
+    // 加密 DNS sits in the 高级 fold since the new network layout (d6ef14b8).
+    await settings.locator("summary").filter({ hasText: "高级" }).click();
+    await settings.locator("summary").filter({ hasText: /^加密 DNS/ }).click();
     const dns = settings.getByLabel("加密 DNS", { exact: true });
     await dns.fill("https://example.com/dns-query");
     await settings.getByRole("button", { name: "检测出口", exact: true }).click();
@@ -97,10 +100,27 @@ for (const platform of platforms) {
     await dns.fill(state.settings.dns_url);
 
     await page.route("**/api/proxy/route", route => route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "关键检测证据不完整，外网保持关闭" }));
-    await settings.getByRole("button", { name: "重新应用", exact: true }).click();
+    // Settings has no 重新应用 since the submit bar (d6ef14b8): a node is picked in the list and
+    // applied from the bar, so the source gets a second node to switch to.
+    await page.route("**/api/proxy", route => route.fulfill({ json: {
+      active: true, selected: "fixture-node", route: ["fixture-node"], port: 17896, core_available: true, running: true,
+      state: "ready", state_label: "已联网", network_open: true,
+      sources: [{ id: "fixture-source", name: "测试来源", remote: false, interval_hours: 0, nodes: [
+        { id: "fixture-node", name: "测试节点", type: "http" }, { id: "fixture-node-2", name: "测试节点二", type: "http" },
+      ] }],
+    } }));
+    await settings.getByRole("tab", { name: "订阅", exact: true }).click();
+    await settings.getByRole("tab", { name: "节点", exact: true }).click();
+    await settings.getByRole("button", { name: "选择节点 测试节点二", exact: true }).click();
+    await page.getByRole("region", { name: "待应用的修改", exact: true }).locator("button.primary").click();
+    const restart = page.getByRole("dialog").filter({ hasText: "重启" });
+    if (await restart.count()) await restart.locator("button.primary, button.danger").last().click();
     const proxyError = settings.getByRole("alert").filter({ hasText: "关键检测证据不完整" });
     await showChecklist(link(proxyError));
     await closeChecklist();
+    // The failed switch stays pending in the bar; it is given up before leaving.
+    await page.getByRole("region", { name: "待应用的修改", exact: true }).getByRole("button", { name: "放弃修改", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".settings-submit.open"));
     await settings.getByRole("button", { name: "返回", exact: true }).first().click();
 
     await page.route("**/api/projects/open", route => route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: failure }));

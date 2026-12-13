@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	pathpkg "path"
@@ -128,7 +127,7 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 // project folder (open PR #1616, D17). Code files are revealed too: Windows
 // runs .js and .vbs, and may run .py, when opened. So are web pages (html,
 // svg, xml run their scripts in the browser) (review D17-1). Office
-// documents open, the old binary formats too (user 12-08); only the
+// documents open, the old binary formats too; only the
 // macro-enabled formats are revealed.
 var projectOpenExtensions = map[string]bool{
 	".txt": true, ".md": true, ".markdown": true, ".log": true, ".csv": true, ".tsv": true,
@@ -273,8 +272,7 @@ func DesktopFileForConnection(configPath, connectionID, id string) (map[string]a
 		return nil, err
 	}
 	defer client.close()
-	entry, _ := url.Parse(client.launch.URL)
-	status, err := client.call("POST", "/api/session", map[string]string{"token": entry.Fragment}, nil)
+	status, err := client.openSession()
 	if err != nil || status != 200 {
 		return nil, errors.New("无法连接文件操作会话")
 	}

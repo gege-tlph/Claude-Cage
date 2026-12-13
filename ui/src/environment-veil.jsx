@@ -1,0 +1,73 @@
+import React, { useLayoutEffect, useState } from "react";
+import { Power, RefreshCw } from "lucide-react";
+import { CageLogo } from "./cage-logo.jsx";
+import { useTranslation } from "./interface-language.mjs";
+import { VEIL_TITLES, veilWaits } from "./environment-veil.mjs";
+import "./startup-splash.css";
+import "./environment-veil.css";
+
+// The veil over a page that waits: the workbench's startup animation, a
+// title naming the state, one line under it (the step, or nothing) and a
+// bar or the dots. A state that waits for the user (stopped) shows the
+// crab asleep in its shut cage and its button instead. Every element keeps its
+// place, so a change of state or step moves nothing.
+// One veil often follows another: the environment's, then the screen's
+// connection, or the same state in another page. The cage then stays shut
+// instead of drawing itself again.
+// control: a button that ends the wait (停止安装), under the bar or the dots
+// and out of the flow, so it moves neither.
+let lastVeilGone = 0;
+const CONTINUE_WITHIN = 800;
+
+// Whether a veil showing now would follow another (the screen's connection
+// shows its own at once then, leaving no gap between the two).
+export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
+
+export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "" }) {
+  const [continued, setContinued] = useState(veilContinues);
+  // The cage shuts only on a veil that opens on a wait; one that starts at
+  // rest, or follows another, shows it shut, and a later change of state
+  // only changes the crab (crab-motion.mjs: asleep at rest, working while
+  // it waits, waking in between).
+  const [opensOnWait] = useState(waiting);
+  // A veil that replaces another in one commit renders before that one is
+  // gone; layout effects run after the removal, so look again there.
+  useLayoutEffect(() => { if (!continued && veilContinues()) setContinued(true); }, []);
+  useLayoutEffect(() => () => { lastVeilGone = Date.now(); }, []);
+  return (
+    <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
+      <div className="environment-veil-stage">
+        {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
+        <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />
+      </div>
+      <h2 key={title}>{title}</h2>
+      <p className="environment-veil-detail"><span key={detail}>{detail}</span></p>
+      <div className="environment-veil-foot">
+        {progress ? (
+          <div className="environment-veil-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={Math.round(progress.fraction * 100)}>
+            <i style={{ inlineSize: `${progress.fraction * 100}%` }} />
+          </div>
+        ) : waiting ? (
+          <div className="startup-splash-dots" aria-hidden="true"><i /><i /><i /></div>
+        ) : action}
+        {control && <div className="environment-veil-control">{control}</div>}
+      </div>
+    </div>
+  );
+}
+
+// The environment's state over the browser or the Claude Desktop page
+// (environment-veil.mjs). onStart starts the environment, onRecover brings
+// a lost browser connection back; busy disables both.
+export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onRecover, className = "" }) {
+  const tr = useTranslation();
+  if (!state) return null;
+  const action = state === "stopped" && onStart
+    ? <button className="primary" disabled={busy} onClick={onStart}><Power size={16} />{tr("启动环境")}</button>
+    : state === "lost" && onRecover
+      ? <button className="primary" disabled={busy} onClick={onRecover}><RefreshCw size={16} />{tr("恢复浏览器")}</button>
+      : null;
+  return <Veil waiting={veilWaits(state)} title={tr(VEIL_TITLES[state])} detail={detail} action={action}
+    className={`environment-veil-${state} ${className}`} />;
+}

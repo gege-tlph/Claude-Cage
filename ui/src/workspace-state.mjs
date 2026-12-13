@@ -169,11 +169,34 @@ export function focusTab(layout, id) {
   return { ...layout, active: id };
 }
 
-export function splitTab(layout, tabs, id, side) {
-  if (!tabs.some(tab => tab.id === id)) return layout;
+// Where a dragged tab goes on a terminal pane. The middle of
+// the pane changes nothing: the side already shown stays, and with none shown
+// there is none. Elsewhere the nearest edge wins, but the side shown stays
+// until another edge is nearer by a clear margin, so the hint does not
+// flicker where two edges' areas meet. across/down: 0..1 within the pane.
+export const DROP_MIDDLE = 0.2;
+export const DROP_MARGIN = 0.08;
+export function paneDropSide(across, down, shown = null) {
+  if (Math.abs(across - 0.5) < DROP_MIDDLE && Math.abs(down - 0.5) < DROP_MIDDLE) return shown;
+  const distance = { left: across, right: 1 - across, top: down, bottom: 1 - down };
+  const nearest = Object.keys(distance).reduce((a, b) => distance[b] < distance[a] ? b : a);
+  return shown in distance && distance[shown] - distance[nearest] < DROP_MARGIN ? shown : nearest;
+}
+
+// Left or right half of the workbench; near the line between them the side
+// shown stays, and with none shown there is none. line: 0..1 across.
+export function halfDropSide(across, line = 0.5, shown = null) {
+  if (Math.abs(across - line) < DROP_MARGIN) return shown === "left" || shown === "right" ? shown : null;
+  return across < line ? "left" : "right";
+}
+
+// shown: the tab ids on screen now. The other half is one of them, never a
+// tab the screen does not show: dragging the only terminal beside itself
+// pulled the hidden browser tab in.
+export function splitTab(layout, shown, id, side) {
   const opposite = layout.side === side ? layout.other : layout.active;
-  const other = [opposite, layout.other, layout.active, ...tabs.map(tab => tab.id)]
-    .find(candidate => candidate !== id && tabs.some(tab => tab.id === candidate));
+  const other = [opposite, layout.other, layout.active, ...shown]
+    .find(candidate => candidate && candidate !== id && shown.includes(candidate));
   return other ? { active: id, other, side } : layout;
 }
 
@@ -263,4 +286,20 @@ export function shouldShowBrowserError({
   return Boolean(
     browserError && browserVisible && !managementPage && running && !connectionError,
   );
+}
+
+// The browser tab menu's batch rows: 其他, and the tabs before or after this
+// one (左侧/右侧; 上方/下方 when the tabs stand in a column). Pinned tabs are
+// never closed by them, nor the tab the menu is on; a row with nothing to
+// close stays, greyed. [key, label, tabs to close].
+export function batchCloseRows(tabs, tab, saved, vertical = false) {
+  const at = tabs.findIndex(item => item.id === tab.id);
+  const open = (list) => list.filter(item => item.id !== tab.id && !saved?.[item.id]?.pinned);
+  return [
+    ["others", "关闭其他标签", open(tabs)],
+    vertical ? ["above", "关闭上方标签", at < 0 ? [] : open(tabs.slice(0, at))]
+      : ["before", "关闭左侧标签", at < 0 ? [] : open(tabs.slice(0, at))],
+    vertical ? ["below", "关闭下方标签", at < 0 ? [] : open(tabs.slice(at + 1))]
+      : ["after", "关闭右侧标签", at < 0 ? [] : open(tabs.slice(at + 1))],
+  ];
 }

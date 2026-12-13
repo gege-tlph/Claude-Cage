@@ -1,5 +1,5 @@
 import { hopsFromProxy, routeBody } from "./relay-group.mjs";
-import { ferryChainInUse, restoreFerryChain } from "./ferry-chain.mjs";
+import { exclusiveFerryRun, ferryChainInUse, restoreFerryChain } from "./ferry-chain.mjs";
 
 // The flows the failure card's tools run (failure-card.jsx). Each carries
 // what the user started through to its end, never only the step that failed:
@@ -10,15 +10,32 @@ import { ferryChainInUse, restoreFerryChain } from "./ferry-chain.mjs";
 // confirmation answered no): its button goes back to rest, no 完成.
 export const TOOL_CANCELED = "canceled";
 
-// waitForJob polls until job id has ended; the job, or null when another
-// one replaced it.
+// waitForJob polls until job id has ended; the job, also once another one
+// has replaced it (GET /agent/jobs/{id} keeps the job before), or null when
+// it is no longer known.
 export async function waitForJob(api, id, interval = 800) {
   for (;;) {
     const status = await api("/status");
-    if (status.job?.id !== id) return null;
+    if (status.job?.id !== id) {
+      const job = await api(`/agent/jobs/${encodeURIComponent(id)}`).catch(() => null);
+      return job?.id === id && !job.running ? job : null;
+    }
     if (!status.job.running) return status.job;
     await new Promise((resolve) => setTimeout(resolve, interval));
   }
+}
+
+// runFerryJob waits for a Ferry step's job (accepted: the job the request
+// returned): the one waiter of 恢复 Ferry 代理链, the setup and 从 Ferry 导入
+// (audit 12-12 UI L6). A replaced job counts by how it ended; one no longer
+// known throws, never taken as applied. tr translates the messages of its own.
+export async function runFerryJob(api, accepted, { interval = 500, tr = (text) => text } = {}) {
+  if (!accepted?.id) throw new Error(tr("操作未返回任务编号，请核对状态后重试。"));
+  const job = await waitForJob(api, accepted.id, interval);
+  if (!job) throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
+  if (job.error) throw Object.assign(new Error(job.error), { failure: job.failure, recovery: job.recovery || "", jobId: job.id, jobEnded: true });
+  if (job.canceled) throw new Error(job.message || tr("已取消"));
+  return job;
 }
 
 // settleJob waits for the job that is running, if any, and returns how it
@@ -75,7 +92,7 @@ export const ROUTE_REMOVED_CONFIRM = {
 // does, so the network is off only meanwhile.
 export const FERRY_ROUTE_REMOVED_CONFIRM = {
   title: "更新订阅并重新配对 Ferry 代理链？",
-  body: "当前前置或出口不在更新后的订阅里，更新后用新节点重新配对，期间断网。",
+  body: "代理链将用新节点重新配对，期间网络将断开，请确认你的工作已保存。",
   confirm: "更新并重新配对",
   danger: true,
 };
@@ -104,7 +121,7 @@ export async function repairAfterRouteDropped(api, ferry, job, { recheck = true 
   if (!ferry) return job && { ...job, routeDropped: true };
   try {
     if (recheck) await restoreFerry(api);
-    else await restoreFerryChain(api, async (action, input) => ended(await waitForJob(api, (await api(`/proxy/${action}`, input)).id)));
+    else await exclusiveFerryRun(() => restoreFerryChain(api, async (action, input) => runFerryJob(api, await api(`/proxy/${action}`, input))));
   } catch (error) {
     throw Object.assign(error, { routeDropped: true });
   }
@@ -197,8 +214,9 @@ export async function desktopFlow(api, ...actions) {
 // the flow through: the network is checked again with the environment
 // running, else start() starts it.
 export async function restoreFerry(api, start) {
-  const runJob = async (action, input) => ended(await waitForJob(api, (await api(`/proxy/${action}`, input)).id));
-  await restoreFerryChain(api, runJob);
+  const runJob = async (action, input) => runFerryJob(api, await api(`/proxy/${action}`, input));
+  // One Ferry run at a time, with the card's (review 12-12 #10).
+  await exclusiveFerryRun(() => restoreFerryChain(api, runJob));
   if ((await api("/status")).vm_running) return recheckNetwork(api);
   if (start) return start();
 }

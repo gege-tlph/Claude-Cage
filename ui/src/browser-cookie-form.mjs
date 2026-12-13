@@ -43,3 +43,9 @@ export const cookieFromForm = form => {
     expires: Number.isFinite(expires) ? expires : -1,
   };
 };
+
+// Whether 保存 can send the form: a name, a domain, a path and, unless it
+// ends with the session, a whole expiry time. Until then the button stays
+// off, with no bubble of the browser's own (UI scan 12-14).
+export const cookieFormReady = form => Boolean(form.name.trim() && form.domain.trim() && form.path.trim()
+  && (form.session || Number.isFinite(new Date(form.expires).getTime())));

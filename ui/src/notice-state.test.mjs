@@ -13,7 +13,7 @@ test("the sender's tone decides, and otherwise the text does", () => {
   for (const [text, state] of [
     ["已粘贴", "done"], ["项目文件已刷新", "done"], ["编辑器已恢复", "done"], ["已传递到当前输入位置", "done"],
     ["“报告.pdf”已保存到下载暂存目录", "done"], ["Copied to this computer", "done"],
-    ["正在粘贴…", "busy"], ["正在下载“报告.pdf”，可在浏览器右上角的下载列表查看", "busy"],
+    ["正在粘贴…", "busy"], ["正在下载“报告.pdf”", "busy"],
     ["粘贴连接未就绪，请重新连接画面后重试", "fail"], ["无法写入本机剪贴板", "fail"], ["剪贴板中没有可粘贴的图片或文本", "fail"],
     ["未能保存界面偏好，请检查本地存储空间。", "fail"], ["Couldn't save the file", "fail"],
     // A failure that also says what was kept is still one.

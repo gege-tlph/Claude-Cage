@@ -31,7 +31,7 @@ type ResourceAllocation struct {
 func PreallocationSupported() bool { return runtime.GOOS == "windows" }
 
 // PreallocatedMinGiB is the least memory Preallocate takes, also for a size
-// set by hand (user, 2026-12-01). Automatic memory is never below it.
+// set by hand. Automatic memory is never below it.
 const PreallocatedMinGiB = WindowsMinAutomaticGiB
 
 const (
@@ -52,7 +52,7 @@ func ResourceAllocationPath(configPath string) string {
 const AutomaticMemoryCapGiB = 8
 
 // WindowsMinAutomaticGiB is the least memory an automatic allocation gives
-// on Windows (user, 2026-12-01), also over the host share and the available
+// on Windows, also over the host share and the available
 // physical memory: an 8 GiB PC reports 7 GiB, whose half is 3. It is a
 // ceiling filled as the environment uses it, unless Preallocate takes it all
 // at start. The commit headroom still bounds it: QEMU on Windows commits the

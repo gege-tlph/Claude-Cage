@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cookieEditable, cookieForm, cookieFromForm, localDateTime, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
+import { cookieEditable, cookieForm, cookieFormReady, cookieFromForm, localDateTime, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
 
 test("only cookies of the tab's own website are editable", () => {
   const host = siteHostname("https://sub.example.test/page");
@@ -34,4 +34,16 @@ test("forms round-trip cookies with session and expiry in local time", () => {
   assert.equal("sameSite" in sent, false);
   assert.equal(sent.expires, expires - (expires % 60));
   assert.equal(cookieFromForm({ ...form, expires: "" }).expires, -1);
+});
+
+test("a cookie form is ready with a name, domain, path and an expiry unless it ends with the session", () => {
+  const form = { ...newCookieForm("https://sub.example.test/", Date.UTC(2026, 10, 19, 12, 0)), name: "n" };
+  assert.equal(cookieFormReady(form), true);
+  assert.equal(cookieFormReady({ ...form, name: " " }), false);
+  assert.equal(cookieFormReady({ ...form, domain: "" }), false);
+  assert.equal(cookieFormReady({ ...form, path: "" }), false);
+  // A half-typed date reads as "" from the field.
+  assert.equal(cookieFormReady({ ...form, session: false, expires: "" }), false);
+  assert.equal(cookieFormReady({ ...form, session: true, expires: "" }), true);
+  assert.equal(cookieFormReady({ ...form, session: false }), true);
 });

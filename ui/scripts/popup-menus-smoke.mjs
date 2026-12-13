@@ -299,15 +299,25 @@ await run("the arrow keys still work in 均衡分配 during and after a save", {
   assert.match(await label(), /账号 1 的优先级$/, "the arrow keys do nothing at the top");
 });
 
-// The favourites and browsing history panels, which also cover the page under
-// them. button: what has the focus once they close.
+// The favourites, browsing history and cookie panels, which also cover the
+// page under them. button: what has the focus once they close.
+const openCookies = async (page) => {
+  await page.locator(".browser-chrome").getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  await page.getByRole("menuitem", { name: "管理 Cookie", exact: true }).click();
+};
 const panels = {
   "收藏夹": { button: "收藏夹", open: (page) => page.locator(".browser-chrome").getByRole("button", { name: "收藏夹", exact: true }).click() },
   "浏览历史": { button: "浏览器菜单", open: (page) => page.evaluate(() => document.dispatchEvent(new Event("cage-show-history"))) },
+  "Cookie 管理": { button: "浏览器菜单", open: openCookies },
 };
-const webTab = async (_page, state) => {
+// One cookie of the tab's site (browser-cookies.mjs's answer).
+const cookieList = { total: 1, page: 0, hostname: "example.test", incognito: false, selectableKeys: ["a".repeat(64)],
+  cookies: [{ key: "a".repeat(64), name: "sid", domain: "example.test", path: "/", expires: -1, session: true, secure: true,
+    httpOnly: false, sameSite: "Lax", partitionKeyOpaque: false, size: 8 }] };
+const webTab = async (page, state) => {
   state.tabs = [{ id: "menu-web", kind: "web", title: "测试网页", url: "https://example.test" }];
   state.active = "menu-web";
+  await page.route("**/api/browser/cookies", (route) => route.fulfill({ json: route.request().postDataJSON()?.mode === "details" ? { value: "fixture" } : cookieList }));
 };
 const openBrowser = async (page) => {
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
@@ -343,6 +353,16 @@ for (const [name, { button, open }] of Object.entries(panels)) {
       if (action === "stopEnvironment") await focusOn(page, button).catch(() => assert.fail("the focus did not go back to the panel's button"));
     }
     assert.equal(state.requests.filter(({ path }) => path === "/stop").length, 0);
+    // It floats under its button (place-under.mjs): 浏览历史 under ⋯, also
+    // when opened by Ctrl+H.
+    await open(page);
+    await panel.waitFor();
+    await page.waitForTimeout(200);
+    const [panelBox, buttonBox] = await Promise.all([panel.boundingBox(), page.locator(".browser-chrome").getByRole("button", { name: button, exact: true }).boundingBox()]);
+    assert.ok(Math.abs(panelBox.x + panelBox.width - buttonBox.x - buttonBox.width) <= 1, `the panel's right edge is off its button's: ${JSON.stringify({ panelBox, buttonBox })}`);
+    assert.ok(Math.abs(panelBox.y - buttonBox.y - buttonBox.height - 6) <= 1, `the panel is not 6px under its button: ${JSON.stringify({ panelBox, buttonBox })}`);
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
     // Closed by itself, the focus goes back to its button too.
     for (const key of ["Escape", "Control+w"]) {
       await open(page);
@@ -386,6 +406,46 @@ await run("the favourites editor keeps its panel, and each Ctrl+W or Escape clos
     await focusOn(page, "收藏夹").catch(() => assert.fail(key + ": the focus did not go back to the panel's button"));
   }
   assert.equal(await page.locator(".browser-chrome").count(), 1);
+  assert.equal(state.requests.filter(({ path }) => path === "/browser/close").length, 0, "the tab closed too");
+});
+
+// Cookie 管理's own menus, editor and questions each close one layer, and the
+// panel stays under them; its editor stands in for it.
+await run("the cookie panel's menu, editor and question each close one layer", { prepare: webTab }, async ({ page, state }) => {
+  await openBrowser(page);
+  const panel = page.getByRole("dialog", { name: "Cookie 管理", exact: true });
+  const more = panel.locator("header").getByRole("button", { name: "更多", exact: true });
+  for (const key of ["Control+w", "Escape"]) {
+    await openCookies(page);
+    await panel.getByText("sid", { exact: true }).waitFor();
+    await more.click();
+    await page.getByRole("menuitem", { name: "清空所有网站", exact: true }).waitFor();
+    await page.keyboard.press(key);
+    await page.getByRole("menuitem", { name: "清空所有网站", exact: true }).waitFor({ state: "detached" });
+    assert.equal(await panel.count(), 1, key + " closed the panel with its menu");
+    await more.click();
+    await page.getByRole("menuitem", { name: "清空所有网站", exact: true }).click();
+    const question = page.getByRole("dialog", { name: "清空所有网站的 Cookie？", exact: true });
+    await question.waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await panel.count(), 1, "its own question closed the panel");
+    assert.ok(await onTop(question.getByRole("button", { name: "清空", exact: true })), "the panel covers its question");
+    await page.keyboard.press(key);
+    await question.waitFor({ state: "detached" });
+    await focusOn(page, "更多").catch(() => assert.fail(key + ": the focus did not go back to the panel's ⋯"));
+    await panel.getByRole("button", { name: "新增 Cookie", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "新增 Cookie", exact: true });
+    await editor.waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await panel.count(), 1, "its own editor closed the panel");
+    assert.ok(await focusIn(page, ".cookie-editor-layer"), "the focus is not in the editor");
+    await page.keyboard.press(key);
+    await editor.waitFor({ state: "detached" });
+    await focusOn(page, "新增 Cookie").catch(() => assert.fail(key + ": the focus did not go back to 新增"));
+    await page.keyboard.press(key);
+    await panel.waitFor({ state: "detached" });
+    await focusOn(page, "浏览器菜单").catch(() => assert.fail(key + ": the focus did not go back to ⋯"));
+  }
   assert.equal(state.requests.filter(({ path }) => path === "/browser/close").length, 0, "the tab closed too");
 });
 

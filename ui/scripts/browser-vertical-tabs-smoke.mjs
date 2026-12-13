@@ -24,11 +24,11 @@ async function closeSettings() {
   await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
 }
-async function drag(from, to) {
+async function drag(from, to, across = 0.5) {
   const a = await from.boundingBox(), b = await to.boundingBox();
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.move(b.x + b.width * across, b.y + b.height / 2, { steps: 12 });
   await page.mouse.up();
 }
 try {
@@ -45,14 +45,18 @@ try {
   const surface = await page.locator(".remote-view").elementHandle();
   await openSettings();
   const picker = page.getByRole("combobox", { name: "标签栏布局", exact: true });
-  const help = settings.getByText("浏览器设置页跟随 Cage 当前的字体与配色。", { exact: true });
-  await settings.locator('.browser-settings-section').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-  const before = await help.boundingBox();
+  // The sentence under the picker was removed in 34318f19 (names and states only); the
+  // section holding the picker is measured instead: floating options must not grow it.
+  const section = settings.locator(".browser-settings-section").filter({ has: picker });
+  await section.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+  const before = await section.boundingBox();
   await picker.click();
-  const expanded = await help.boundingBox();
-  assert.ok(Math.abs(expanded.y - before.y) < 1, "floating options must not move the following content");
+  await page.getByRole("option", { name: "竖排（左侧）", exact: true }).waitFor();
+  const expanded = await section.boundingBox();
+  assert.ok(Math.abs(expanded.y + expanded.height - (before.y + before.height)) < 1, "floating options must not move the following content");
   await page.keyboard.press("Escape");
-  assert.ok(Math.abs((await help.boundingBox()).y - before.y) < 1, "closing options restores the layout");
+  const closed = await section.boundingBox();
+  assert.ok(Math.abs(closed.y + closed.height - (before.y + before.height)) < 1, "closing options restores the layout");
   await picker.click();
   await page.getByRole("option", { name: "竖排（左侧）", exact: true }).click();
   await shot("browser-settings");
@@ -97,7 +101,12 @@ try {
   checks.push("横排默认值；设置下拉内嵌展开与收起；竖排切换保留画面组件；上下键和 Home/End；拖动排序、置顶、刷新保留、新建和关闭");
 
   // Drag from the rail into the page to exercise native dual-browser splitting.
-  await drag(tabs.getByRole("tab", { name: "测试网页 3", exact: true }), page.locator(".browser-lane .pane-body"));
+  // A dragged tab goes beside what the screen shows (4c2dc888), so the page on screen is
+  // another tab; the middle of the page no longer splits (c85679ad: no hint, no drop), the
+  // right half does.
+  await tabs.getByRole("tab", { name: "测试网页 1", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-tab-id="tab-1"] [role="tab"]').getAttribute("aria-selected") === "true");
+  await drag(tabs.getByRole("tab", { name: "测试网页 3", exact: true }), page.locator(".browser-lane .pane-body"), 0.8);
   await page.waitForFunction(() => document.querySelectorAll(".browser-header-cell").length === 2);
   assert.equal(await rail.count(), 1);
   assert.equal(await tabs.count(), 1);

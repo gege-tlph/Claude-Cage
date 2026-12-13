@@ -21,6 +21,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var webView: WKWebView!
     private var nativeInput: CageNativeInput!
     private var accountDeviceBusy = false
+    private var systemAccountBusy = false
     private var expectedPort = 0
     private var allowQuit = false
     private var bootstrapGeneration = 0
@@ -573,6 +574,55 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     } catch {
                         await MainActor.run { self.accountDeviceBusy = false; replyHandler(nil,error.localizedDescription) }
                     }
+                }
+            }
+        // verifySystemAccount, as on Windows: the Mac confirms its
+        // signed-in user (Touch ID or the login password) in place of a
+        // forgotten Cage password; only then does the launcher ask the
+        // workload for a one-time proof. A Mac account without a password is
+        // verified by having none. UNTESTED: written on Windows, never built.
+        case "verifySystemAccount":
+            let operation = body["operation"] as? String ?? ""
+            if operation == "status" { replyHandler(["available": true], nil); return }
+            guard operation == "verify", !systemAccountBusy, !controllerNeedsUpdate else { replyHandler(nil, "系统账户验证操作无效"); return }
+            systemAccountBusy = true
+            var reason = (body["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if reason.isEmpty || reason.count > 200 { reason = "Cage lite" }
+            let finish: (Any?, String?) -> Void = { value, error in
+                DispatchQueue.main.async { self.systemAccountBusy = false; replyHandler(value, error) }
+            }
+            let mint: () -> Void = {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let executable = Bundle.main.url(forResource: "cage", withExtension: nil) else { finish(nil, "系统账户验证未通过"); return }
+                    let process = Process(), output = Pipe()
+                    process.executableURL = executable
+                    process.arguments = ["account-proof", "--json"]
+                    process.standardOutput = output
+                    process.standardError = FileHandle.nullDevice
+                    do {
+                        try process.run()
+                        let data = output.fileHandleForReading.readDataToEndOfFile()
+                        process.waitUntilExit()
+                        let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                        if process.terminationStatus == 0, let proof = reply?["proof"] as? String, proof.count == 64 {
+                            finish(["verified": true, "proof": proof], nil)
+                        } else {
+                            finish(nil, reply?["message"] as? String ?? "系统账户验证未通过")
+                        }
+                    } catch { finish(nil, error.localizedDescription) }
+                }
+            }
+            let context = LAContext()
+            var policyError: NSError?
+            if !context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) {
+                if policyError?.code == LAError.passcodeNotSet.rawValue { mint() } else { finish(["verified": false], nil) }
+                return
+            }
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { verified, error in
+                if verified { mint(); return }
+                switch (error as? LAError)?.code {
+                case .userCancel?, .appCancel?, .systemCancel?: finish(["verified": false, "cancelled": true], nil)
+                default: finish(["verified": false], nil)
                 }
             }
         case "exportDiagnostics":

@@ -36,6 +36,8 @@ func TestInstallFailureNamesTheStep(t *testing.T) {
 			"原因是安装 Linux 基础软件包时下载连接中断", []string{"start", "log"}},
 		{"apt dpkg", "安装 Linux 基础软件包", "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'\n" + apt,
 			"原因是安装 Linux 基础软件包时，上次中断的安装没能补完（dpkg）", []string{"start", "log"}},
+		{"apt half installed", "安装 Linux 基础软件包", "E: The package gh needs to be reinstalled, but I can't find an archive for it.\n" + apt,
+			"原因是安装 Linux 基础软件包时，软件包 gh 停在上次被打断的半安装状态，软件源里没有它的安装包", []string{"start", "log"}},
 		{"apt fetch", "安装 Linux 基础软件包", "E: Failed to fetch http://deb.debian.org/debian/pool/main/g/git/git_2.47.deb  404  Not Found\n" + apt,
 			"原因是安装 Linux 基础软件包时没能从软件源下载部分文件", []string{"settings:network", "start"}},
 		{"apt unknown", "安装 Python", "something odd happened\n" + apt,

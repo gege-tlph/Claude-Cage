@@ -1,0 +1,74 @@
+/* An update's steps in its card on 设置 › 关于 (job-steps.jsx), under the
+   row whose button started it; the rows follow .about-tools. */
+.job-steps { padding: 0 18px 10px; }
+.job-steps-head { margin: 0 0 4px 10px; color: var(--muted); font-size: var(--s-xs); font-variant-numeric: tabular-nums; }
+.job-steps.finished .job-steps-head { color: var(--success); }
+.job-steps.failed .job-steps-head { color: var(--danger); }
+.job-steps ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.job-steps li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: var(--s-sm);
+}
+.job-steps-mark { display: grid; place-items: center; width: 16px; height: 16px; }
+.job-steps-mark > i { width: 12px; height: 12px; border: 1.5px solid color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 50%; }
+.job-steps li.done { color: var(--ink); }
+.job-steps li.done .job-steps-mark { color: var(--success); }
+.job-steps li.running { background: var(--hover); color: var(--strong); font-weight: 560; }
+.job-steps li.running .job-steps-mark { color: var(--accent); }
+.job-steps li.stalled { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.job-steps li.stalled .job-steps-mark { color: var(--warning); }
+.job-steps li.stalled .job-steps-mark .spin { animation-duration: 2.4s; }
+.job-steps li.failed { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--strong); }
+.job-steps li.failed .job-steps-mark { color: var(--danger); }
+.job-steps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-steps-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--s-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.job-steps li.stalled .job-steps-detail { color: var(--warning); }
+.job-steps li.failed .job-steps-detail, .job-desktop.failed .job-steps-detail, .job-desktop.failed .job-steps-label { color: var(--danger); }
+.settings-page .settings-content .job-steps-log {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Claude Desktop's install or update: the step, percent and a bar. */
+.job-desktop { padding: 0 18px 12px; }
+.job-desktop-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--s-sm); color: var(--ink); }
+.job-desktop.finished .job-steps-label { color: var(--success); }
+.job-desktop-bar { position: relative; height: 4px; margin-top: 8px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.job-desktop-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent); transition: width 400ms var(--ease-out, ease-out); }
+
+/* The home card: · 2/8 · 3:12 after the step, and a thin bar on its edge. */
+.job-step-count { color: var(--muted); font-variant-numeric: tabular-nums; white-space: pre; }
+.start-project-box { position: relative; }
+.job-steps-edge { position: absolute; inset: auto 0 0; height: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.job-steps-edge > span, .job-steps-edge > i { position: absolute; top: 0; bottom: 0; transition: width 400ms var(--ease-out, ease-out), left 400ms var(--ease-out, ease-out); }
+.job-steps-edge > span { left: 0; background: var(--accent); }
+.job-steps-edge > i { background: color-mix(in srgb, var(--accent) 45%, transparent); animation: job-step-breathe 1.8s ease-in-out infinite; }
+@keyframes job-step-breathe { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  .job-steps-edge > i { animation: none; }
+  .job-steps-edge > span, .job-steps-edge > i, .job-desktop-bar > span { transition: none; }
+}

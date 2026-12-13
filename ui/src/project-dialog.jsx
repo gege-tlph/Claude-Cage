@@ -1,13 +1,33 @@
 import { isWindows, isMac } from "./platform.mjs";
 import React, { useEffect, useState } from "react";
-import { FolderOpen, LoaderCircle, PencilLine, Plus, Trash2 } from "lucide-react";
+import { Folder, FolderOpen, LoaderCircle, PencilLine, Plus, Trash2 } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { Modal } from "./views";
 import { ProjectRecovery } from "./project-recovery";
 import { projectGroups, projectName, projectSaveOpens, rememberClientProjectName } from "./workspace-state.mjs";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
+import { lockBusy } from "./desktop-install-job.mjs";
 import { useTranslation } from "./interface-language.mjs";
+
+// What removing a project does, as names and states (no sentences,
+// no footer repeating 会话历史保留): its folders stop being
+// shared; the files and the conversation history stay (the history comes
+// back with the same folder); what must be closed first.
+function ProjectRemoveSummary({ name, folders }) {
+  const tr = useTranslation();
+  return <div className="project-remove-summary">
+    <p className="project-remove-name"><Folder size={16} aria-hidden="true" />{name}</p>
+    <div className="project-remove-group" role="group" aria-label={tr("将解除共享")}>
+      <h3>{tr("将解除共享")}</h3>
+      <ul>{folders.map((folder) => <li key={folder}><FolderOpen size={15} aria-hidden="true" /><span><strong>{projectName(folder)}</strong><small>{folder}</small></span></li>)}</ul>
+    </div>
+    <dl className="project-remove-facts">
+      <div><dt>{tr("保留")}</dt><dd>{tr("原文件、会话历史")}<small>{tr("重新添加后恢复")}</small></dd></div>
+      <div><dt>{tr("需先关闭")}</dt><dd>{tr("终端、运行中会话、编辑器")}</dd></div>
+    </dl>
+  </div>;
+}
 
 export function ProjectDialog({
   status,
@@ -94,7 +114,12 @@ export function ProjectDialog({
     setFolders(targetGroup.folders); setPath(""); setAdding(true); setError("");
   };
   const selectedShare = shares.find((item) => item.guest_path === path);
-  const busy = submitting || Boolean(status.job?.running);
+  // Saving, opening and removing a project run during a Claude Desktop
+  // install (lockBusy, desktop-install-job.mjs); its progress is the Desktop
+  // page's, so its step is not shown here. 共享本机项目 waits for any job.
+  const jobBusy = lockBusy(status.job);
+  const busy = submitting || jobBusy;
+  const shareBusy = submitting || Boolean(status.job?.running);
   const remove = async () => {
     if (busy || !removeTarget) return;
     setSubmitting(true); setError("");
@@ -117,9 +142,7 @@ export function ProjectDialog({
         onClose={busy ? undefined : onClose}
         footer={
           <>
-            <span className="save-note">
-              {busy ? submitting ? tr("正在移除项目…") : status.job?.message : tr("会话历史保留")}
-            </span>
+            {busy && <span className="save-note">{submitting ? tr("正在移除项目…") : status.job?.message}</span>}
             <button disabled={busy} onClick={onClose}>
               {tr("取消")}
             </button>
@@ -130,14 +153,13 @@ export function ProjectDialog({
               onClick={remove}
             >
               {busy ? <LoaderCircle className="spin" size={15} /> : <Trash2 size={15} />}
-              {tr("确认移除项目")}
+              {tr("移除项目")}
             </button>
           </>
         }
       >
         <div className="modal-body project-form">
-          <p>{tr("移除“")}{displayName(directRemoveTarget)}{tr("”将解除所有绑定文件夹的共享。原文件和会话历史保留，重新添加相同目录后可继续使用历史。")}</p>
-          <p className="field-help">{tr("请先保存文件，并关闭此项目的终端、运行中会话和编辑器。移除当前项目后选中剩余项目；移除最后一个项目后，可重新添加文件夹。")}</p>
+          <ProjectRemoveSummary name={displayName(directRemoveTarget)} folders={groups.find(group => group.workspace === directRemoveTarget)?.folders || [directRemoveTarget]} />
           {error && (
             <div className="error-message" role="alert">
               <SafetyMessage message={error} />
@@ -215,7 +237,7 @@ export function ProjectDialog({
           <span className="save-note">
             {busy
               ? submitting ? removeTarget ? tr("正在移除项目…") : tr("正在连接项目…") : status.job?.message
-              : adding ? editing ? tr("会话历史保留") : tr("首个文件夹为默认目录") : tr("使用已授权的项目")}
+              : adding && !editing ? tr("首个文件夹为默认目录") : ""}
           </span>
           <button disabled={busy} onClick={onClose}>
             {tr("取消")}
@@ -242,10 +264,10 @@ export function ProjectDialog({
         onSubmit={open}
       >
         {canShare && <>
-          <button type="button" className="quiet-button project-picker-add" onClick={() => { setSharing(!sharing); setWriteAccess(false); }} disabled={busy} aria-expanded={sharing}>
+          <button type="button" className="quiet-button project-picker-add" onClick={() => { setSharing(!sharing); setWriteAccess(false); }} disabled={shareBusy} aria-expanded={sharing}>
             <FolderOpen size={16} />{tr("共享本机项目…")}
           </button>
-          {sharing && <fieldset className="project-picker-list project-permissions" disabled={busy}>
+          {sharing && <fieldset className="project-picker-list project-permissions" disabled={shareBusy}>
             <legend>{tr("共享给")}{context.name || tr("当前云端 Cage lite")}</legend>
             <label>{tr("允许云端修改和删除本机项目文件")}<input type="checkbox" role="switch" checked={writeAccess} onChange={(e) => setWriteAccess(e.target.checked)} /></label>
             <button type="button" onClick={share}>{tr("选择本机文件夹…")}</button>
@@ -277,11 +299,10 @@ export function ProjectDialog({
           </fieldset>
           {selectedShare && <button type="button" disabled={submitting} onClick={() => revoke(selectedShare)}>{tr("停止共享本机项目（")}{selectedShare.readonly ? tr("只读") : tr("读写")}）</button>}
           {removeTarget && <section className="project-remove-confirm" aria-label={tr("确认移除项目")}>
-            <p>{tr("移除“")}{displayName(removeTarget)}{tr("”将解除所有绑定文件夹的共享。原文件和会话历史保留，重新添加相同目录后可继续使用历史。")}</p>
-            <p className="field-help">{tr("请先保存文件，并关闭此项目的终端、运行中会话和编辑器。移除当前项目后选中剩余项目；移除最后一个项目后，可重新添加文件夹。")}</p>
+            <ProjectRemoveSummary name={displayName(removeTarget)} folders={groups.find(group => group.workspace === removeTarget)?.folders || [removeTarget]} />
             <div className="project-remove-actions">
               <button type="button" disabled={busy} onClick={() => { setRemoveTarget(""); setError(""); }}>{tr("取消移除")}</button>
-              <button type="button" className="primary danger" disabled={busy} onClick={remove}>{tr("确认移除项目")}</button>
+              <button type="button" className="primary danger" disabled={busy} onClick={remove}>{tr("移除项目")}</button>
             </div>
           </section>}
           <button type="button" className="quiet-button project-picker-add" onClick={add} disabled={busy || Boolean(removeTarget) || !status.ready}><Plus size={16} />{remote ? tr("添加云端项目…") : tr("添加本机项目…")}</button>

@@ -90,8 +90,8 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
       !custom &&
       !(await onConfirm({
         title: "连接 Cage 官方中继？",
-        body: `${officialRelay} · ${tr("直连")}`,
-        confirm: "连接",
+        body: tr("手机配对将通过 Cage 官方中继（{0}），从本机网络直接连接。", officialRelay),
+        confirm: "连接中继",
       }))
     )
       return;

@@ -1,7 +1,7 @@
 // The network popup's 出口 value (#804): the address on one line, the place
 // on the next. While hidden, the address never reaches the page, so
 // screenshots, screen sharing and assistive tools all miss it; the place is
-// not private and stays (user 12-08). States that reveal nothing stay as
+// not private and stays. States that reveal nothing stay as
 // they are.
 export function statusExitLines(status, hidden, tr) {
   if (status?.network_error) return [tr("出口待确认")];

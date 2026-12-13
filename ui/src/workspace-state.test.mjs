@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  batchCloseRows,
   isClientProjectPath,
   mergeBrowserTabs,
+  splitTab,
+  paneDropSide,
+  halfDropSide,
   mergeTabs,
   orderedProjects,
   persistProjectAppearance,
@@ -136,3 +140,57 @@ test("projectSaveOpens skips activation only for a direct sidebar edit", () => {
   assert.equal(projectSaveOpens("browse", ""), true);
   assert.equal(projectSaveOpens("edit", ""), true);
 });
+
+test("a tab goes beside what the screen shows, never a hidden tab", () => {
+  // Only the dragged terminal on screen: nothing to put it beside (12-11).
+  assert.deepEqual(splitTab({ active: "terminal:1", other: "web:1", side: "right" }, ["terminal:1"], "terminal:1", "left"),
+    { active: "terminal:1", other: "web:1", side: "right" });
+  assert.deepEqual(splitTab({ active: "terminal:1" }, ["terminal:1"], "terminal:1", "right"), { active: "terminal:1" });
+  // The browser on screen: the terminal goes beside it.
+  assert.deepEqual(splitTab({ active: "web:1" }, ["web:1"], "terminal:1", "right"),
+    { active: "terminal:1", other: "web:1", side: "right" });
+  // A split on screen: the side dropped on is replaced, the other stays.
+  assert.deepEqual(splitTab({ active: "web:1", other: "terminal:2", side: "left" }, ["web:1", "terminal:2"], "terminal:3", "left"),
+    { active: "terminal:3", other: "terminal:2", side: "left" });
+});
+
+test("the drop hint keeps its side in the middle and where two edges meet", () => {
+  // Plainly near an edge: that edge.
+  assert.equal(paneDropSide(0.9, 0.5), "right");
+  assert.equal(paneDropSide(0.5, 0.1), "top");
+  // The middle changes nothing: the side shown stays; none shown, none.
+  assert.equal(paneDropSide(0.5, 0.5, "right"), "right");
+  assert.equal(paneDropSide(0.62, 0.38, "left"), "left");
+  assert.equal(paneDropSide(0.5, 0.5), null);
+  // Where right and top meet, the side shown stays until the other edge is
+  // clearly nearer.
+  assert.equal(paneDropSide(0.86, 0.13, "right"), "right");
+  assert.equal(paneDropSide(0.87, 0.14, "top"), "top");
+  assert.equal(paneDropSide(0.95, 0.25, "top"), "right");
+  assert.equal(paneDropSide(0.75, 0.05, "right"), "top");
+  // Halves: near the line the side shown stays.
+  assert.equal(halfDropSide(0.2), "left");
+  assert.equal(halfDropSide(0.8), "right");
+  assert.equal(halfDropSide(0.53, 0.5, "left"), "left");
+  assert.equal(halfDropSide(0.47, 0.5, "right"), "right");
+  assert.equal(halfDropSide(0.5, 0.5), null);
+  assert.equal(halfDropSide(0.62, 0.5, "left"), "right");
+});
+
+test("batch close rows skip pinned tabs and the tab the menu is on", () => {
+  const tabs = ["a", "b", "c", "d", "e"].map(id => ({ id }));
+  const saved = { a: { pinned: true } };
+  const ids = rows => rows.map(([key, label, list]) => [key, label, list.map(tab => tab.id)]);
+  assert.deepEqual(ids(batchCloseRows(tabs, tabs[2], saved)), [
+    ["others", "关闭其他标签", ["b", "d", "e"]],
+    ["before", "关闭左侧标签", ["b"]],
+    ["after", "关闭右侧标签", ["d", "e"]],
+  ]);
+  assert.deepEqual(ids(batchCloseRows(tabs, tabs[1], saved, true)), [
+    ["others", "关闭其他标签", ["c", "d", "e"]],
+    ["above", "关闭上方标签", []],
+    ["below", "关闭下方标签", ["c", "d", "e"]],
+  ]);
+  assert.deepEqual(ids(batchCloseRows([tabs[0]], tabs[0], saved)).map(([, , list]) => list), [[], [], []]);
+});
+

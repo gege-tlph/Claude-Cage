@@ -49,37 +49,49 @@ type controlFile struct {
 	Controller ControllerIdentity `json:"controller"`
 }
 type Server struct {
-	ferryWatch                                       ferryWatchState
-	ferryBeat                                        ferryBeatState
-	ferryStateMu                                     sync.Mutex
-	ferryEvents                                      ferryEventsState
-	ferryCleanup                                     ferryCleanupState
-	ferryRevokedAt                                   atomic.Int64
-	shellLoginWatch                                  shellLoginWatchState
-	desktopCatalogRevision                           atomic.Uint64
-	desktopLoginWatch                                desktopWatchState
-	desktopAction                                    func(context.Context, string, claudeAccount, string) error
-	accountBrowserSend                               func(context.Context, claudeAccount, string) error
-	desktopUnitState                                 func(string) (string, error)
-	claudeDesktopHooks                               *claudeDesktopTestHooks
-	desktopViews                                     displayViewDemand
-	desktopDisplayUpdate                             func(bool) error
-	browserViews                                     displayViewDemand
-	desktopStatus                                    desktopStatusCache
-	agentNativeQueue                                 agentNativeQueue
-	clipboardSelections                              clipboardSelections
-	clipboardCancel                                  context.CancelFunc
-	clipboardDone                                    chan struct{}
-	clipboardDesktop                                 string
-	clipboardGuestSession                            string
-	phones                                           mobilePairing
-	instanceID                                       string
-	clientOnly                                       bool
-	desktopEntry                                     bool
-	appUpdateConfigPath                              string
-	windowOwners                                     map[int]bool
-	remote                                           *remoteGateway
-	account                                          *localAccount
+	ferryWatch             ferryWatchState
+	ferryBeat              ferryBeatState
+	ferryStateMu           sync.Mutex
+	ferryEvents            ferryEventsState
+	ferryHop               ferryHopCache
+	ferryCleanup           ferryCleanupState
+	ferryRevokedAt         atomic.Int64
+	shellLoginWatch        shellLoginWatchState
+	desktopCatalogRevision atomic.Uint64
+	versionsRevision       atomic.Uint64
+	versionsMu             sync.Mutex
+	versions               *versionsReading
+	desktopLoginWatch      desktopWatchState
+	desktopAction          func(context.Context, string, claudeAccount, string) error
+	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	desktopUnitState       func(string) (string, error)
+	claudeDesktopHooks     *claudeDesktopTestHooks
+	desktopViews           displayViewDemand
+	desktopDisplayUpdate   func(bool) error
+	browserTabReload       func(context.Context) error
+	browserReloads         int // error-page tab reloads still running after a grant (browser_reload.go)
+	browserViews           displayViewDemand
+	desktopStatus          desktopStatusCache
+	agentNativeQueue       agentNativeQueue
+	clipboardSelections    clipboardSelections
+	clipboardCancel        context.CancelFunc
+	clipboardDone          chan struct{}
+	clipboardDesktop       string
+	clipboardGuestSession  string
+	phones                 mobilePairing
+	instanceID             string
+	clientOnly             bool
+	desktopEntry           bool
+	appUpdateConfigPath    string
+	windowOwners           map[int]bool
+	remote                 *remoteGateway
+	account                *localAccount
+	// systemProofs are the system sign-ins the native launcher vouched for
+	// (account_proof.go).
+	systemProofs systemProofs
+	// accountWipeGuest replaces the environment's part of a keyless reset
+	// or a deletion in tests.
+	accountWipeGuest                                 func(context.Context) error
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool
@@ -103,7 +115,8 @@ type Server struct {
 	browserTabOpenSince                              time.Time // when the first of them began; s.mu
 	browserTabOpenUntil                              time.Time // grace after the last one ended; s.mu
 	guestLink                                        guestLink
-	op                                               sync.Mutex
+	op                                               sync.RWMutex // shared only by the Claude Desktop install and the short operations beside it (op_shared.go)
+	opShared                                         sync.Mutex   // one shared short operation at a time (op_shared.go)
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
 	preferences                                      Preferences
@@ -143,6 +156,7 @@ type Server struct {
 	// hostToolsConfigMu orders writes of the clients' entry (applyHostToolsConfig).
 	hostToolsConfigMu sync.Mutex
 	hostMarket        hostMarketCache
+	hostMarketStats   hostMarketStatsCache
 	hostGrants        *hostGrants
 	hostGrantsOnce    sync.Once
 	uiApprovals       uiApprovalBroker
@@ -308,6 +322,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if err != nil {
 			return err
 		}
+		// A keyless reset or a deletion cut short finishes clearing the
+		// sign-ins this computer keeps before anything reads them.
+		s.resumeAccountWipe()
 		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
 		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
@@ -459,6 +476,7 @@ func (s *Server) handler() http.Handler {
 	} else {
 		mux.HandleFunc("POST /api/handoff", s.handoff)
 		mux.HandleFunc("POST /api/desktop-local/trusted-login", s.localTrustedLogin)
+		mux.HandleFunc("POST /api/desktop-local/system-proof", s.localSystemProof)
 		mux.HandleFunc("POST /api/desktop-local/{action}", s.desktopLocalControl)
 	}
 	if s.desktopEntry {
@@ -512,6 +530,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/host-tools", s.setHostTools)
 	mux.HandleFunc("POST /api/host-tools/call", s.callHostTool)
 	mux.HandleFunc("GET /api/host-tools/market", s.getHostMarket)
+	mux.HandleFunc("GET /api/host-tools/market/stats", s.getHostMarketStats)
 	mux.HandleFunc("GET /api/host-tools/drafts", s.getHostPluginDrafts)
 	mux.HandleFunc("GET /api/host-tools/drafts/file", s.getHostPluginDraftFile)
 	mux.HandleFunc("POST /api/host-tools/drafts/install", s.installHostPluginDraft)
@@ -581,6 +600,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/start", s.start)
 	mux.HandleFunc("POST /api/stop", s.stop)
 	mux.HandleFunc("POST /api/environment/restart", s.restartEnvironment)
+	mux.HandleFunc("POST /api/environment/restart/discard", s.discardRestartPending)
 	mux.HandleFunc("POST /api/safety/check", s.safetyCheck)
 	mux.HandleFunc("POST /api/safety/close", s.pauseNetwork)
 	mux.HandleFunc("GET /api/safety/report", s.safetyExport)
@@ -607,6 +627,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}", s.browserDownload)
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}/{action}", s.browserDownload)
 	mux.HandleFunc("GET /api/browser/files/saved", s.savedBrowserDownloads)
+	mux.HandleFunc("GET /api/browser/files/removed", s.removedBrowserDownloads)
+	mux.HandleFunc("POST /api/browser/files/remove", s.removeBrowserDownloads)
 	mux.HandleFunc("GET /api/vnc-credentials", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -630,6 +652,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-desktop/vnc-credentials", s.claudeDesktopCredentials)
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.claudeDesktopVNC)
 	mux.HandleFunc("POST /api/claude-desktop/resize", s.claudeDesktopResize)
+	mux.HandleFunc("POST /api/claude-desktop/cancel", s.claudeDesktopCancel)
 	mux.HandleFunc("POST /api/claude-desktop/{action}", s.claudeDesktopAction)
 	mux.HandleFunc("GET /api/terminals", s.listTerminals)
 	mux.HandleFunc("GET /api/audio", s.audio)
@@ -689,6 +712,15 @@ func (s *Server) handler() http.Handler {
 			c, e := r.Cookie(s.cookieName())
 			if e != nil || !equalSecret(c.Value, s.session) {
 				http.Error(w, "请从 Cage lite 应用重新打开工作台", 401)
+				return
+			}
+			// The desktop entry serves this computer's own window only, never
+			// a web browser: the window proof, which only the
+			// native launcher's ticket and processes holding this entry's
+			// private record carry (controllerClient.openSession), is needed
+			// for every request past the bootstrap above.
+			if s.desktopEntry && !s.hasTrustedView(r) {
+				http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
 				return
 			}
 		}
@@ -937,6 +969,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	view := map[string]any{
 		"account_desktops_supported": s.accountDesktopsSupported(),
 		"desktop_catalog_revision":   s.desktopCatalogRevision.Load(),
+		"versions_revision":          s.versionsRevision.Load(),
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
 		"workspace": s.workspaceLocked(), "environment_directory": s.environmentDir(),
 		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),
@@ -953,6 +986,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// the page says so once.
 		"ferry_revoked": s.ferryRevokedAt.Load(),
 	}
+	// The veil over the browser waits for the reload after a grant.
+	view["browser_reloading"] = s.browserReloads > 0
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
 	}
@@ -1304,10 +1339,6 @@ func (s *Server) startAfterSettingAside(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
-	s.requestStop(w, r, false)
-}
-
-func (s *Server) requestStop(w http.ResponseWriter, r *http.Request, logout bool) {
 	if err := s.requireStorageReady(); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -1323,11 +1354,7 @@ func (s *Server) requestStop(w http.ResponseWriter, r *http.Request, logout bool
 		_ = cage.RequestJobStop(s.profile, jobID)
 	}
 	_ = s.pauseNetworkNow("正在停止环境")
-	kind := "stop"
-	if logout {
-		kind = "logout"
-	}
-	s.launchFrom(w, initiator, kind, s.stopEnvironment)
+	s.launchFrom(w, initiator, "stop", s.stopEnvironment)
 }
 
 func (s *Server) cookieName() string { u, _ := url.Parse(s.origin); return cookieName + "_" + u.Port() }

@@ -43,7 +43,6 @@ export const tailnetText = {
   searchDevices: "搜索设备",
   searchNameOrAddress: "搜索设备名称或地址",
   devicesAfterConnection: "连接后查看你的设备",
-  deviceListAfterLogin: "在浏览器完成登录，设备清单会自动出现。",
   noOtherDevices: "私网已连接，还没有发现其他设备",
   addOtherDevices: "在电脑或手机安装 Tailscale，并加入同一网络。这里只显示此网络允许 Cage lite 发现的设备。",
   noMatches: "没有匹配的设备，请尝试其他名称或地址。",

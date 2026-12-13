@@ -119,8 +119,7 @@ func UploadHostFilesForConnection(configPath, connectionID, target, id string, p
 		return nil, err
 	}
 	defer client.close()
-	entry, _ := url.Parse(client.launch.URL)
-	status, err := client.call("POST", "/api/session", map[string]string{"token": entry.Fragment}, nil)
+	status, err := client.openSession()
 	if err != nil || status != http.StatusOK {
 		return nil, errors.New("无法连接文件上传会话")
 	}

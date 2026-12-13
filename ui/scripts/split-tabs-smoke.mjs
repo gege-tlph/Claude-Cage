@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const { page, state, browser, errors } = await createWorkbench();
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const { page, state, browser, errors } = await createWorkbench({ launchOptions: { args: ["--disable-webgl", "--disable-3d-apis"] } });
 try {
   await page.getByRole("button", { name: "启动环境", exact: true }).click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
@@ -112,7 +114,8 @@ try {
     const snapshot = structuredClone(state.terminals);
     staleList.resolve();
     await releaseList.promise;
-    await route.fulfill({ json: snapshot });
+    // A held poll the page gave up on meanwhile cannot be answered any more.
+    await route.fulfill({ json: snapshot }).catch(error => { if (!/already handled/.test(error.message)) throw error; });
   };
   await page.route(terminalRoute, holdList);
   await staleList.promise;
@@ -127,7 +130,9 @@ try {
   const thirdID = state.terminals.at(-1).id;
   const freshList = page.waitForResponse(async response => {
     if (new URL(response.url()).pathname !== "/api/terminals" || response.request().method() !== "GET") return false;
-    return (await response.json()).some(row => row.id === thirdID);
+    // A poll the page dropped has no body.
+    const rows = await response.json().catch(() => []);
+    return rows.some(row => row.id === thirdID);
   });
   releaseList.resolve();
   await freshList;

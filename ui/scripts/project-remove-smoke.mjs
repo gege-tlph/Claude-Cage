@@ -26,11 +26,11 @@ try {
       assert.ok(state.status.projects.includes(project));
       state.failRemove = true;
       await dialog.getByRole("button", { name: "移除 alpha", exact: true }).click();
-      await dialog.getByRole("button", { name: "确认移除项目" }).click();
+      await dialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await dialog.getByRole("alert").waitFor();
       assert.ok(state.status.projects.includes(project));
       state.failRemove = false;
-      await dialog.getByRole("button", { name: "确认移除项目" }).click();
+      await dialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await dialog.getByRole("radio", { name: /alpha/ }).waitFor({ state: "detached" });
       assert.deepEqual(state.status.projects, [defaultProject, other]);
       assert.equal(state.settings.workspace, defaultProject);
@@ -44,11 +44,11 @@ try {
       await dialog.getByRole("radio", { name: /beta/ }).check();
       assert.equal(await dialog.getByRole("button", { name: "打开项目", exact: true }).isDisabled(), true);
       await dialog.getByRole("button", { name: "移除 beta", exact: true }).click();
-      await dialog.getByRole("button", { name: "确认移除项目" }).click();
+      await dialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await dialog.getByRole("radio", { name: /beta/ }).waitFor({ state: "detached" });
       assert.deepEqual(state.status.projects, [defaultProject]);
       await dialog.getByRole("button", { name: "移除 .claude-cage-workspace", exact: true }).click();
-      await dialog.getByRole("button", { name: "确认移除项目" }).click();
+      await dialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await dialog.getByRole("radio").waitFor({ state: "detached" });
       assert.deepEqual(state.status.projects, []);
       assert.equal(state.settings.workspace, "");

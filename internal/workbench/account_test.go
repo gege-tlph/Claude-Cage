@@ -3,7 +3,6 @@ package workbench
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -215,33 +214,13 @@ func TestLoginRequiresValidPasswordBeforeProtectedAPIs(t *testing.T) {
 	}
 }
 
-func TestLogoutJoinsActiveStopAndLocksOnlyOnSuccess(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "success", true: "failure"}[failed], func(t *testing.T) {
-			s := testServer(t)
-			started, finish := make(chan struct{}), make(chan struct{})
-			s.launch(httptest.NewRecorder(), "stop", func() error {
-				close(started)
-				<-finish
-				if failed {
-					return errors.New("stop failed")
-				}
-				return nil
-			})
-			<-started
-			w := request(s, "POST", "/api/account/logout", s.origin, "{}", true)
-			if w.Code != 200 {
-				t.Fatal(w.Code, w.Body.String())
-			}
-			if !s.account.view().Unlocked {
-				t.Fatal("logout locked before stop completed")
-			}
-			close(finish)
-			s.op.Lock()
-			defer s.op.Unlock()
-			if s.account.view().Unlocked != failed {
-				t.Fatal("logout did not follow the active stop result")
-			}
-		})
+// One account per computer: there is no sign-out, only 锁定.
+func TestAccountHasNoLogout(t *testing.T) {
+	s := testServer(t)
+	if w := request(s, "POST", "/api/account/logout", s.origin, "{}", true); w.Code != http.StatusNotFound {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if !s.account.view().Unlocked {
+		t.Fatal("a refused sign-out locked the account")
 	}
 }

@@ -6,8 +6,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { browser: "Open browser", trigger: "Browser downloads", panel: "Download file", empty: "No downloads" }
-  : { browser: "打开浏览器", trigger: "浏览器下载", panel: "下载文件", empty: "暂无下载" };
+  ? { browser: "Open browser", trigger: "Browser downloads", menu: "Browser menu", panel: "Download file", empty: "No downloads" }
+  : { browser: "打开浏览器", trigger: "浏览器下载", menu: "浏览器菜单", panel: "下载文件", empty: "暂无下载" };
 const { browser, page, state, errors } = await createWorkbench({
   beforeNavigate: async (page, fixture) => {
     fixture.status.ready = fixture.status.vm_running = true;
@@ -18,7 +18,11 @@ const { browser, page, state, errors } = await createWorkbench({
 });
 try {
   await page.getByRole("button", { name: t.browser, exact: true }).click();
-  await page.getByRole("button", { name: t.trigger, exact: true }).click();
+  // Nothing downloaded: no 下载 on the toolbar; ⋯ › 下载 opens it.
+  await page.getByRole("button", { name: t.menu, exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: t.trigger, exact: true }).count(), 0, "下载 on the toolbar with nothing downloaded");
+  await page.getByRole("button", { name: t.menu, exact: true }).click();
+  await page.getByRole("menuitem", { name: t.trigger, exact: true }).click();
   const panel = page.getByRole("dialog", { name: t.panel, exact: true });
   await panel.waitFor();
   const empty = panel.locator(".browser-download-empty");

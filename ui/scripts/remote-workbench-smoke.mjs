@@ -1,7 +1,7 @@
 // UI contract fixture: remote paths, generation binding and client-only quit.
 // SSH, cookies and streaming use the real protocol tests in internal/remotehost.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const connection = "test-remote-connection";
 const instance = "a".repeat(64);
@@ -46,7 +46,7 @@ try {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.equal(state.settings.workspace, "/srv/projects/research");
   assert.equal(directoryRequests, 2);
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "通用", exact: true }).click();
   const macKeyboard = page.getByRole("radio", { name: /Mac 快捷键/ });
   assert.equal(await macKeyboard.isChecked(), true, "Mac client defaults must not follow Linux server keyboard mode");
@@ -79,22 +79,28 @@ try {
   assert.equal(state.requests.some((item) => item.path === "/stop"), false);
   const downloadID = "de30b5c6-5460-4ebe-bdc6-343cd850ce47";
   let saved = [];
-  await page.route("**/api/input/files/desktop/requests", (route) => route.fulfill({ json: { uploads: [], downloads: [{ id: downloadID, name: "report.pdf", path: "/srv/cage/Downloads/report.pdf", state: "saved", target: "desktop" }] } }));
+  // A browser download on the remote host: the browser's 下载 lists it.
+  await page.route("**/api/browser/tabs", (route) => route.fulfill({ json: { tabs: state.tabs, active: state.active, downloads: [{ id: downloadID, name: "report.pdf", path: "/srv/cage/Downloads/report.pdf", state: "saved" }] } }));
   await page.route("**/api/browser/files/saved", (route) => route.fulfill({ json: saved }));
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
+  // A download already there at the first reading counts as seen, so the
+  // toolbar's 下载 waits for a new one; ⋯ › 下载 is always there.
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  await page.getByRole("menu", { name: "浏览器菜单", exact: true }).getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
   const downloads = page.getByRole("dialog", { name: "下载文件" });
   await downloads.getByText("已保存到云端", { exact: true }).waitFor();
-  assert.equal(await downloads.getByRole("button", { name: "打开文件", exact: true }).count(), 0, "cloud path must not offer a local open action");
+  assert.equal(await downloads.locator(".download-open").count(), 0, "cloud path must not offer a local open action");
   saved = [{ id: downloadID, name: "report.pdf", path: "/tmp/cage-ui/report.pdf", instance_id: instance }];
   await page.evaluate(() => window.dispatchEvent(new Event("cage-download-saved")));
   await downloads.getByText("已保存到本机", { exact: true }).waitFor();
-  await downloads.getByRole("button", { name: "打开文件", exact: true }).click();
+  await downloads.locator(".download-open").click();
   assert.ok(nativeCalls.some((item) => item.action === "browserDownloadAction" && item.connection_id === connection));
   state.account.unlocked = false;
   await page.reload();
-  await page.getByText("账户资料保存在当前云端主机", { exact: true }).waitFor();
+  // The lock screen names where the account is kept (38300da0: 存于云端主机, not 仅存于本机).
+  await page.getByRole("region", { name: "解锁 Cage lite", exact: true }).getByText("存于云端主机", { exact: true }).waitFor();
+  assert.equal(await page.getByText("仅存于本机", { exact: true }).count(), 0, "a remote lock screen must not say the account is on this computer");
   assert.ok(nativeCalls.filter((item) => item.action === "accountDevice").every((item) => item.connection_id === connection));
   assert.deepEqual(errors, []);
   console.log("PASS: remote directories, client-scoped keyboard, container resource limits, HTTP/SSE/native-account generation binding, local/cloud download distinction, password fallback and quit preserving cloud tasks");

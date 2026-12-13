@@ -546,6 +546,11 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return s.synchronizeEnvironment()
 		}
 		if attachErr == nil {
+			// A keyless reset or a deletion while the environment was stopped
+			// clears its sign-ins now, before the gate can open.
+			if err := s.runPendingGuestWipe(s.attach); err != nil {
+				return err
+			}
 			client, gateErr := s.gateClient()
 			if gateErr == nil {
 				state, e := client.Status(context.Background())
@@ -639,6 +644,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return s.operationContext().Err()
 		}
 		if err = s.attach(); err == nil {
+			if err = s.runPendingGuestWipe(s.attach); err != nil {
+				return err
+			}
 			return s.checkNetworkIfWanted()
 		}
 		time.Sleep(time.Second)
@@ -998,13 +1006,31 @@ func (s *Server) runNetworkMonitorTick(ctx context.Context, skipped *int) {
 		timing.result = "cancelled"
 		return
 	}
+	ran := false
 	s.withNetworkMonitorLock(timing, skipped, func() {
+		ran = true
 		if ctx.Err() != nil {
 			timing.result = "cancelled"
 			return
 		}
 		s.monitorNetworkTick(observed, timing)
 	})
+	// The Claude Desktop install holds the lock shared for its whole run, so
+	// the tick above never ran then, and with it the Ferry exit watcher, the
+	// heartbeat (Ferry showed the computer offline) and the revoke cleanup
+	// (Ferry audit 12-12 L7). They take no lock: they read files, talk to
+	// Ferry and submit jobs, which wait for the install as any job does.
+	if !ran && ctx.Err() == nil && s.installRunsAlone() {
+		s.ferryWatchExit()
+		timing.stage("ferry_watch")
+	}
+}
+
+// installRunsAlone: the job that runs is the Claude Desktop install, the one
+// that holds the operation lock shared (sharedJobKind).
+func (s *Server) installRunsAlone() bool {
+	job := s.jobs.snapshot()
+	return job.Running && sharedJobKind(job.Kind)
 }
 
 func (s *Server) withNetworkMonitorLock(timing *monitorTiming, skipped *int, tick func()) {

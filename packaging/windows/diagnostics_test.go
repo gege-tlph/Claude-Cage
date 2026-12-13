@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -154,4 +155,174 @@ func sectionBody(t *testing.T, text, name string) string {
 		t.Fatalf("%s has no SectionEnd", name)
 	}
 	return rest[:end]
+}
+
+// Issue #1539: an update to 0.2.5 stopped at checking_destination with
+// application_file_in_use while another process held the bundled
+// resources\runtime\qemu\qemu-system-x86_64.exe. Cage's VMs were already
+// stopped, yet the only advice was to stop Cage. The record and the abort text
+// now name the known relative image; the probe cannot identify an owner, so no
+// process is named, and the three-field record is unchanged otherwise.
+func TestBusyApplicationImageIsReported(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if !strings.Contains(text, "\nVar BusyImageJson\n") {
+		t.Fatal("missing the JSON spelling of the busy image")
+	}
+	if strings.Index(text, "\nVar BusyImageJson\n") > strings.Index(text, `!include "CageInstallerLanguages.nsh"`) {
+		t.Fatal("busy image variables must exist before the language strings that use them")
+	}
+
+	probe := macroBody(t, text, "ProbeStopped FILE")
+	if !strings.Contains(probe, `!searchreplace CAGE_BUSY_IMAGE_JSON "${FILE}" "\" "\\"`) ||
+		!strings.Contains(probe, `StrCpy $BusyImageJson "${CAGE_BUSY_IMAGE_JSON}"`) ||
+		!strings.Contains(probe, `StrCpy $BusyImage "${FILE}"`) {
+		t.Fatal("ProbeStopped does not keep a JSON-escaped copy of the busy relative image")
+	}
+	for _, forbidden := range []string{"OpenProcess", "TerminateProcess", "EnumProcesses", "taskkill", "Restart Manager", "RmGetList"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("installer must not enumerate or stop other processes (%s)", forbidden)
+		}
+	}
+	for _, name := range []string{"CheckStopped FILE", "ProbeApplicationStopped"} {
+		body := macroBody(t, text, name)
+		reset := strings.Index(body, `StrCpy $BusyImageJson ""`)
+		first := strings.Index(body, "!insertmacro ProbeStopped")
+		if reset < 0 || first < 0 || reset > first {
+			t.Fatalf("%s must clear the previous busy image before probing", name)
+		}
+	}
+	check := macroBody(t, text, "CheckStopped FILE")
+	if !strings.Contains(check, "!ifdef __UNINSTALL__\n    ; un.onInit has no failure callback after Abort; record the busy file here.\n    StrCpy $InstallOutcome \"failed\"\n    Call un.WriteInstallDiagnostic\n!endif") {
+		t.Fatal("the uninstaller does not record the busy image before its onInit abort")
+	}
+	if !strings.Contains(check, `Abort "$(CageSetupStop)"`) || !strings.Contains(check, `StrCpy $HelperExit "application_file_in_use"`) {
+		t.Fatal("CheckStopped changed its helperExit or still allows replacement of a busy image")
+	}
+
+	images := probedImages(t, macroBody(t, text, "ProbeApplicationStopped"))
+	if len(images) != 4 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` {
+		t.Fatalf("unexpected probed images %q", images)
+	}
+	for _, image := range images {
+		if strings.ContainsAny(image, "\":/$\r\n\t") || strings.HasPrefix(image, `\`) || strings.Contains(image, "..") {
+			t.Fatalf("%q is not a plain relative application path", image)
+		}
+		if !strings.Contains(text, `!insertmacro CheckStopped "`+image+`"`) {
+			t.Fatalf("%q is rechecked but not checked at checking_destination", image)
+		}
+	}
+	updater, err := os.ReadFile("../../desktop/windows/UpdateInstaller.cs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range images {
+		literal := `"` + image + `"`
+		if strings.Contains(image, `\`) {
+			literal = `@"` + image + `"`
+		}
+		if !strings.Contains(string(updater), literal) {
+			t.Fatalf("UpdateInstaller.ProbedApplicationFiles does not accept %q", image)
+		}
+	}
+
+	// The installer's record also carries the fork's unpack report (#488).
+	for name, unpack := range map[string]string{"WriteInstallDiagnostic": "$UnpackReport", "un.WriteInstallDiagnostic": ""} {
+		busy := `{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"` + unpack + `,"busyFile":"$BusyImageJson"}`
+		plain := `{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"` + unpack + `}`
+		body := functionBody(t, text, name)
+		guard := strings.Index(body, `${If} $BusyImageJson != ""`)
+		withFile := strings.Index(body, busy)
+		without := strings.Index(body, plain)
+		if guard < 0 || withFile < guard || without < withFile {
+			t.Fatalf("%s must add busyFile only while an image is busy and keep the plain record otherwise", name)
+		}
+	}
+	// NSIS substitutes the variables verbatim; the result must stay valid JSON
+	// and decode back to the relative Windows path. $UnpackReport is empty
+	// unless the payload did not unpack.
+	busyRecord := `{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"$UnpackReport,"busyFile":"$BusyImageJson"}`
+	for _, image := range images {
+		escaped := strings.ReplaceAll(image, `\`, `\\`)
+		for _, helperExit := range []string{"application_file_in_use", "application_file_in_use/complete:1"} {
+			record := strings.NewReplacer("$InstallPhase", "rechecking_running_application", "$InstallOutcome", "failed",
+				"$HelperExit", helperExit, "$UnpackReport", "", "$BusyImageJson", escaped).Replace(busyRecord)
+			var decoded map[string]string
+			if err := json.Unmarshal([]byte(record), &decoded); err != nil {
+				t.Fatalf("record for %q is not JSON: %v", image, err)
+			}
+			if decoded["busyFile"] != image || decoded["helperExit"] != helperExit || decoded["phase"] != "rechecking_running_application" || decoded["status"] != "failed" || len(decoded) != 4 {
+				t.Fatalf("record for %q decoded as %v", image, decoded)
+			}
+			if len(record)+2 > 16384 {
+				t.Fatal("record exceeds the consumer byte limit")
+			}
+		}
+	}
+
+	section := sectionBody(t, text, `Section "Cage" Main`)
+	recheck := strings.Index(section, `!insertmacro InstallPhase "rechecking_running_application"`)
+	probeAgain := strings.Index(section, "!insertmacro ProbeApplicationStopped")
+	inUse := strings.Index(section, `StrCpy $HelperExit "application_file_in_use"`)
+	if inUse < 0 {
+		t.Fatal("rechecking_running_application no longer reports application_file_in_use")
+	}
+	written := strings.Index(section[inUse:], "Call WriteInstallDiagnostic")
+	finish := strings.Index(section[inUse:], "Call FinishCancelledUpgrade")
+	abort := strings.Index(section[inUse:], `Abort "$(CageSetupStop)"`)
+	if recheck < 0 || probeAgain < recheck || inUse < probeAgain || written < 0 || finish < written || abort < finish {
+		t.Fatal("rechecking_running_application must record the busy image before cancelling the upgrade")
+	}
+	destination := strings.Index(section, `!insertmacro InstallPhase "checking_destination"`)
+	if destination < 0 || !strings.Contains(section[destination:], "Call CheckDestination") {
+		t.Fatal("checking_destination no longer runs CheckDestination")
+	}
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops := 0
+	for _, line := range strings.Split(string(languages), "\n") {
+		if strings.HasPrefix(line, "LangString CageSetupStop ") {
+			stops++
+			if strings.Count(line, "$BusyImage") != 1 || !strings.Contains(line, "Cage") {
+				t.Fatalf("CageSetupStop must name the busy image once: %s", line)
+			}
+		}
+	}
+	// Counts both MUI_LANGUAGE and MUI_LANGUAGEEX.
+	if count := strings.Count(string(languages), "!insertmacro MUI_LANGUAGE"); stops != count {
+		t.Fatalf("CageSetupStop has %d translations for %d languages", stops, count)
+	}
+}
+
+func macroBody(t *testing.T, text, name string) string {
+	t.Helper()
+	marker := "!macro " + name + "\n"
+	start := strings.Index(text, marker)
+	if start < 0 {
+		t.Fatalf("missing %s", strings.TrimSpace(marker))
+	}
+	rest := text[start:]
+	end := strings.Index(rest, "\n!macroend")
+	if end < 0 {
+		t.Fatalf("%s has no !macroend", name)
+	}
+	return rest[:end]
+}
+
+func probedImages(t *testing.T, body string) []string {
+	t.Helper()
+	var images []string
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, `!insertmacro ProbeStopped "`); ok {
+			images = append(images, strings.TrimSuffix(rest, `"`))
+		}
+	}
+	return images
 }

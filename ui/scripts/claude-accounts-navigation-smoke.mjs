@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const capture = process.env.CAGE_TEST_CAPTURE;
 if (capture) await mkdir(capture, { recursive: true });
@@ -64,7 +64,8 @@ for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], 
     await nav.getByRole("button", { name: "Claude Desktop", exact: true }).click();
     await page.locator(".claude-desktop-view").waitFor();
     await openAccounts();
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    // Each Claude account card has its own 设置 toggle (6aaa1f78); the app settings are the sidebar's avatar menu.
+    await openSettings(page, { within: sidebar });
     await page.getByRole("navigation", { name: "设置分组" }).waitFor();
     await page.locator("#settings-back").click();
     await accountPage.waitFor();

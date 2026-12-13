@@ -404,3 +404,4 @@ test("Linux fractional DPI follows short and narrow browser panes without enlarg
     assert.deepEqual(requests.at(-1), {width: 171, height: 800, scale: 1.0625});
   } finally { sizing.dispose(); }
 });
+

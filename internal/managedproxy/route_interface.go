@@ -24,7 +24,7 @@ import (
 
 // serverDNSRoundBudget bounds all node lookups of one binding pass (a network
 // monitor round, or a core start): a node not resolved by then keeps its last
-// result for this round (review 1203b B1, user 2026-12-03). Tests shorten it.
+// result for this round (review 1203b B1). Tests shorten it.
 var serverDNSRoundBudget = 3 * time.Second
 
 const (
@@ -597,13 +597,12 @@ type NodeScope struct {
 	// AccountRoutes are the account routes in use (AccountRouteID).
 	AccountRoutes []string
 	// Tested are the nodes, by ID, a latency test is about to measure: the
-	// user asked for them, so they count for that one check and binding.
+	// test names them, so they count for that one check and binding.
 	Tested []string
 }
 
 // nodesInUse names the proxies of a runtime config that something dials, the
-// only ones whose domains the host resolves (review 1203b B2, user
-// 2026-12-03):
+// only ones whose domains the host resolves (review 1203b B2):
 //   - the environment's route, from the CAGE group through every hop and
 //     前置 group (all of its candidates);
 //   - each account route in use (AccountRouteID), from its rule;
@@ -903,7 +902,7 @@ func publicNodeAddr(addr netip.Addr) bool {
 
 // familyAnswers gathers one record type's answers from a node domain's
 // resolvers. Which resolver answers first must not decide the node's route
-// (review 1203b B2, user 2026-12-03):
+// (review 1203b B2):
 //   - a public answer from any resolver is used at once: a public address
 //     keeps the node on the physical uplink whatever the others say;
 //   - a private address is used only when two resolvers gave that same

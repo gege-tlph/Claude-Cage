@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -46,6 +48,14 @@ type Job struct {
 	// Failure is the failure in three lines (level, reason, next step,
 	// tools) when the error carries one; Error stays its joined text.
 	Failure *usererror.Failure `json:"failure,omitempty"`
+	// Steps, ElapsedMs and QuietMs: job_steps.go. QuietMs is how long no
+	// output came, while the job runs.
+	Steps     []JobStep `json:"steps,omitempty"`
+	ElapsedMs int64     `json:"elapsed_ms,omitempty"`
+	QuietMs   int64     `json:"quiet_ms,omitempty"`
+	started   time.Time
+	ended     time.Time
+	outputAt  time.Time
 }
 
 var (
@@ -116,10 +126,11 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 		previous.CanceledBy = m.cancelBy
 	}
 	m.cancelBy = ""
-	m.state = Job{ID: randomToken()[:12], Kind: kind, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind)}
+	started := time.Now()
+	m.state = Job{ID: randomToken()[:12], Kind: kind, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started}
 	m.previous = supersededJob(previous, m.state)
 	m.log.begin(m.previous, m.state)
-	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion}
+	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion, shared: sharedJobKind(kind)}
 	execution.log = diagnostics.NewStreamWithConsumer(diagnostics.Default(), "task/"+kind, "info", func(line string) {
 		if m.state.ID == execution.id {
 			m.state.Log += line
@@ -129,6 +140,21 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 		}
 	}, func(line string) bool {
 		if m.state.ID == execution.id {
+			m.state.outputAt = time.Now()
+			if m.stepLine(line) {
+				return true
+			}
+			if previous := m.state.SetupProgress; previous != nil && previous.Phase == desktopInstallPhase {
+				if p := parseDesktopInstallProgress(line, previous); p != nil {
+					m.state.SetupProgress = p
+					execution.progressUpdated = time.Now()
+					// Each step once in the operation log.
+					if p.Label != previous.Label {
+						m.log.add(m.state, p.Label, "")
+					}
+				}
+				return desktopInstallStatusLine(line)
+			}
 			if m.state.SetupProgress != nil {
 				if p := parseSetupProgress(line); p != nil {
 					previous := m.state.SetupProgress
@@ -218,6 +244,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 	cancelBy := m.cancelBy
 	m.cancelBy = ""
 	m.state.Running = false
+	m.finishStepsLocked(err == nil)
 	switch {
 	case errors.Is(err, context.Canceled):
 		m.state.Canceled = true
@@ -265,7 +292,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		if m.state.Recovery == "" && errors.As(original, &recoveryFailure) {
 			m.state.Recovery = recoveryFailure.Recovery
 		}
-		m.state.Message = jobName(m.state.Kind) + "失败"
+		m.state.Message = jobNameBefore(m.state.Kind) + "失败"
 		var networkFailure networkCheckError
 		var draftPending staticDraftPendingError
 		if (m.state.Kind == "start" || m.state.Kind == "rebuild") && errors.As(original, &networkFailure) {
@@ -294,12 +321,23 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 func jobName(kind string) string {
 	names := map[string]string{
 		"rebuild": "重建本机虚拟机",
-		"start":   "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目文件夹", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-update": "更新订阅", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具", "claude-desktop-install": "安装 Claude Desktop", "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-start": "打开 Claude Desktop", "claude-desktop-stop": "关闭 Claude Desktop", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境",
+		"start":   "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目文件夹", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-update": "更新订阅", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具", "claude-desktop-install": "安装 Claude Desktop", "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-start": "打开 Claude Desktop", "claude-desktop-stop": "关闭 Claude Desktop", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境", "account-delete": "删除全部数据",
 	}
 	if name := names[kind]; name != "" {
 		return name
 	}
 	return "本次操作"
+}
+
+// jobNameBefore is jobName with Chinese text to follow: a name ending in a
+// Latin letter or digit (安装 Claude Desktop) keeps a space before it, as the
+// rest of the interface writes 「Claude Desktop 已…」.
+func jobNameBefore(kind string) string {
+	name := jobName(kind)
+	if last := name[len(name)-1]; last < utf8.RuneSelf && (unicode.IsLetter(rune(last)) || unicode.IsDigit(rune(last))) {
+		return name + " "
+	}
+	return name
 }
 
 // supersededJob keeps the replaced job queryable, so a caller polling its own
@@ -316,9 +354,9 @@ func supersededJob(previous, next Job) Job {
 		if previous.CanceledBy == "" && next.Initiator != "" {
 			previous.CanceledBy = next.Initiator
 		}
-		previous.Message = "已取消：已被" + jobName(next.Kind) + "替换"
+		previous.Message = "已取消：已被" + jobNameBefore(next.Kind) + "替换"
 		if previous.SettingsSaved {
-			previous.Message = "设置已保存，后续操作已被" + jobName(next.Kind) + "取消"
+			previous.Message = "设置已保存，后续操作已被" + jobNameBefore(next.Kind) + "取消"
 		}
 		logMsg := previous.Kind + " canceled; superseded by " + next.Kind
 		if previous.CanceledBy != "" {
@@ -346,12 +384,28 @@ func (m *jobManager) find(id string) (Job, bool) {
 func (m *jobManager) snapshot() Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state
+	return m.state.withTimes(time.Now())
 }
 
 // execution returns the operation that is actually running, including an old
-// operation that has been cancelled by a stop but has not returned yet.
+// operation that has been cancelled by a stop but has not returned yet. Not a
+// shared job's (sharedJobKind): short operations run beside it, and must
+// neither end with its context nor write into its log and progress; they get
+// the empty execution, as when no job runs. The shared job itself uses
+// ownExecution.
 func (m *jobManager) execution() *jobExecution {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && !m.active.shared {
+		return m.active
+	}
+	return &jobExecution{owner: m, ctx: context.Background()}
+}
+
+// ownExecution is execution() for the running job's own code, shared or not:
+// while its run function runs, the active execution is its own (another job's
+// worker becomes active only after this one has returned).
+func (m *jobManager) ownExecution() *jobExecution {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != nil {
@@ -379,6 +433,23 @@ func (m *jobManager) cancelRunningBy(source string) string {
 	return ""
 }
 
+// cancelRunningKind cancels the running job only when it is of kind and, when
+// id is given, that very job. The check and the cancel share the manager's
+// lock with admission, so a job admitted meanwhile is never the one canceled.
+// false: no such job runs, and nothing changed.
+func (m *jobManager) cancelRunningKind(kind, id, source string) (Job, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.state.Running || m.state.Kind != kind || m.cancel == nil || (id != "" && m.state.ID != id) {
+		return Job{}, false
+	}
+	if source != "" && m.cancelBy == "" {
+		m.cancelBy = source
+	}
+	m.cancel()
+	return m.state, true
+}
+
 // close seals admission before waiting, so no worker can be added concurrently
 // with Wait. Superseded workers are included even while waiting for operation.
 func (m *jobManager) close() {
@@ -399,6 +470,7 @@ type jobExecution struct {
 	id              string
 	ctx             context.Context
 	pauseVersion    uint64
+	shared          bool // holds the operation lock shared (sharedJobKind)
 	log             *diagnostics.Stream
 	progressUpdated time.Time
 	// savedAnnounced: the first progress after the settings were saved said

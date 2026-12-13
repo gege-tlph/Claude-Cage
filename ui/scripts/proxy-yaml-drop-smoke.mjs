@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const engine = process.env.CAGE_TEST_BROWSER || "chromium";
 const output = path.resolve(process.env.CAGE_YAML_QA_OUTPUT || "/tmp/cage-yaml-drop-qa", engine);
@@ -22,17 +22,17 @@ try {
     return route.fulfill({ json: job });
   });
   const open = async () => {
-    await page.getByRole("button", { name: /^设置/ }).click();
+    await openSettings(page);
     await page.getByRole("button", { name: "网络与代理", exact: true }).click();
     await page.getByRole("tab", { name: "订阅", exact: true }).click();
-    await page.getByRole("button", { name: "添加来源", exact: true }).click();
-    await page.getByRole("button", { name: "本地 YAML", exact: true }).click();
+    await page.getByRole("button", { name: "添加订阅", exact: true }).click();
+    await page.getByRole("button", { name: "节点配置", exact: true }).click();
   };
   await open();
   const region = page.locator(".proxy-yaml-input");
   const dropzone = page.locator(".proxy-yaml-dropzone");
-  const editor = page.getByRole("textbox", { name: "节点 YAML", exact: true });
-  const name = page.getByLabel("来源名称", { exact: true });
+  const editor = page.getByRole("textbox", { name: "节点配置", exact: true });
+  const name = page.getByLabel("订阅名称", { exact: true });
   const submit = page.getByRole("button", { name: "导入并验证", exact: true });
   const expectText = async (locator, value) => {
     await locator.filter({ hasText: value }).waitFor();
@@ -70,7 +70,7 @@ try {
   const secondChooser = page.waitForEvent("filechooser");
   await dropzone.press("Space");
   await (await secondChooser).setFiles(payload());
-  await page.waitForFunction((expected) => document.querySelector('[aria-label="节点 YAML"]').value === expected, yaml);
+  await page.waitForFunction((expected) => document.querySelector('[aria-label="节点配置"]').value === expected, yaml);
   await name.fill("我的来源");
 
   // Nested drag events must keep the highlight until the pointer leaves the region.
@@ -129,12 +129,12 @@ try {
   await expectText(region.getByRole("status"), "正在读取");
   await page.getByRole("button", { name: "订阅链接", exact: true }).click();
   await page.evaluate(() => window.finishSlowRead("stale content"));
-  await page.getByRole("button", { name: "本地 YAML", exact: true }).click();
+  await page.getByRole("button", { name: "节点配置", exact: true }).click();
   assert.equal(await editor.inputValue(), "");
   await page.evaluate(() => { File.prototype.text = window.originalFileText; });
 
   const origin = page.url();
-  await drop([{ name: "outside.yaml", content: yaml }], page.locator("h4").filter({ hasText: "添加节点来源" }));
+  await drop([{ name: "outside.yaml", content: yaml }], page.locator("h4").filter({ hasText: "添加订阅" }));
   assert.equal(page.url(), origin);
   assert.equal(await editor.inputValue(), "");
   await drop([{ name: "最终配置.yaml", content: yaml }]);
@@ -161,7 +161,24 @@ try {
   assert.equal(imports[0].content, yaml + "# 已编辑\n");
   assert.equal(imports[0].name, "我的来源");
   assert.equal(imports[0].interval_hours, 0);
+  // An import opens 节点 on the new nodes (d6ef14b8); the source is listed under 订阅.
+  await page.getByRole("tab", { name: "节点", exact: true, selected: true }).waitFor();
+  await page.getByRole("button", { name: "选择节点 本地测试", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "订阅", exact: true }).click();
   await expectText(page.locator(".proxy-source"), "我的来源");
+  // A subscription link is a plain text field: 导入并验证 waits for it, and
+  // a bare host goes as HTTPS, with no bubble of the browser's own (UI scan 12-14).
+  await page.getByRole("button", { name: "添加订阅", exact: true }).click();
+  await page.getByRole("button", { name: "订阅链接", exact: true }).click();
+  const link = page.getByLabel("订阅链接", { exact: true });
+  assert.equal(await link.getAttribute("type"), "text");
+  await name.fill("链接来源");
+  assert.equal(await submit.isDisabled(), true, "导入并验证 with no link");
+  await link.fill("sub.example.test/link?token=fixture");
+  await submit.click();
+  for (let i = 0; i < 100 && imports.length < 2; i++) await page.waitForTimeout(50);
+  assert.equal(imports.length, 2);
+  assert.equal(imports[1].url, "https://sub.example.test/link?token=fixture");
   assert.deepEqual(errors, []);
   const result = { engine, passed: true, imports: imports.length, browserErrors: errors, scope: "Synthetic browser file drops and file chooser; mocked API. Native OS drag and backend validation are outside this check." };
   await fs.writeFile(path.join(output, "result.json"), JSON.stringify(result, null, 2));

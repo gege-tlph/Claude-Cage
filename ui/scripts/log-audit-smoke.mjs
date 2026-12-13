@@ -44,7 +44,8 @@ try {
   });
   state.status.ready = state.status.vm_running = true;
   await page.reload();
-  await page.getByText(failure, { exact: false }).waitFor();
+  // The status announcer repeats it for screen readers: wait for the shown one.
+  await page.locator("p", { hasText: failure }).first().waitFor();
   assert.equal(polls, 1, "real file-service failure is visible to the user");
   await page.clock.fastForward(2500);
   assert.equal(polls, 1, "failed poll backs off instead of retrying at 1.5 seconds");
@@ -60,9 +61,10 @@ try {
   assert.ok(polls > recovered, "normal polling cadence returns after recovery");
 
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  const trigger = page.getByRole("button", { name: "浏览器下载", exact: true });
+  // Nothing downloaded: 下载 is under ⋯.
   for (let round = 0; round < 4; round++) {
-    await trigger.click();
+    await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+    await page.getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
     await page.getByRole("dialog", { name: "下载文件", exact: true }).waitFor();
     await page.getByRole("button", { name: "首页", exact: true }).click();
     await page.setViewportSize({ width: 950 + round * 25, height: 720 });

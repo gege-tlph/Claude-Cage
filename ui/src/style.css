@@ -344,6 +344,17 @@ select,
 textarea {
   font: inherit;
 }
+/* WebView2 (Edge) adds its own eye, and a clear ×, to a focused field;
+   our password fields have their own eye (two eyes otherwise). */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+/* The same on the Mac (WKWebView): Safari's AutoFill key and contact card
+   inside a field, next to our eye (UI scan 12-14; Mac not built). One rule
+   each: a selector the engine does not know drops its whole rule. */
+input::-webkit-credentials-auto-fill-button { display: none !important; visibility: hidden; pointer-events: none; }
+input::-webkit-contacts-auto-fill-button { display: none !important; visibility: hidden; pointer-events: none; }
 button {
   display: inline-flex;
   align-items: center;
@@ -725,24 +736,38 @@ button.large {
   gap: 3px 6px;
 }
 .sidebar-footer-actions > .sidebar-link { flex: 1; min-width: 0; }
+/* 有新版本 (as in Codex): a plain disc a size under the
+   avatar, in the ink colour, at the end of the account row; no text, its
+   state is in the hint over it. */
 .app-update-button {
-  position: relative; flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 0;
+  position: relative; flex: 0 0 24px; width: 24px; height: 24px; min-height: 24px; padding: 0;
+  margin-inline: 4px 8px; align-self: center;
   display: grid; place-items: center; border: 0; border-radius: 50%;
-  background: linear-gradient(145deg, #c69608, #a47800); color: #fff; cursor: pointer;
-  box-shadow: 0 2px 6px rgb(164 120 0 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  background: var(--strong); color: var(--paper); cursor: pointer;
+  transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out);
 }
-.app-update-button:hover:not(:disabled) {
-  background: linear-gradient(145deg, #d19f0a, #b08100);
-  box-shadow: 0 3px 10px rgb(164 120 0 / 0.38), inset 0 1px 0 rgb(255 255 255 / 0.28);
-}
-.app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.app-update-button:disabled { opacity: 1; cursor: progress; }
-.app-update-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.app-update-ring circle { fill: none; stroke-width: 2; }
-.app-update-ring-track { stroke: #ffffff40; }
-.app-update-ring-value { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
+/* Above the generic button hover, which would take the disc away. */
+.sidebar-footer-actions .app-update-button:hover { background: var(--strong); }
+.sidebar-footer-actions .app-update-button.failed:hover { background: var(--warning); }
+.app-update-button:hover:not([aria-disabled="true"]) { transform: scale(1.08); }
+.app-update-button:active:not([aria-disabled="true"]) { transform: scale(0.96); }
+.app-update-button.failed { background: var(--warning); color: #fff; }
+.app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.app-update-button[aria-disabled="true"] { cursor: progress; }
+/* The hover belongs to the button: its hint carries the percent. */
+.app-update-ring { width: 20px; height: 20px; transform: rotate(-90deg); pointer-events: none; }
+.app-update-ring circle { fill: none; stroke-width: 2.4; }
+.app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
+.app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
-.app-update-percent { font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
+/* In the status bar (sidebar collapsed): the same disc a size smaller,
+   above the bar's plain-button rules that would take its colour away. */
+.status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button:hover:not(:disabled) { background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button.failed,
+.status-bar button.app-update-button.failed:hover:not(:disabled) { background: var(--warning); color: #fff; }
+.status-bar .app-update-ring { width: 15px; height: 15px; }
+.status-bar .app-update-button > svg:not(.app-update-ring) { width: 11px; height: 11px; }
 .app-update-error {
   position: fixed; left: 18px; bottom: 82px; z-index: 50;
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;
@@ -765,25 +790,60 @@ button.large {
 }
 .browser-download-heading { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line); }
 .browser-download-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--strong); }
+/* 清空列表 before 关闭面板, at the heading's end; greyed with nothing to clear. */
+.browser-download-heading .browser-download-clear { margin-inline: auto 4px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 0.8571rem; }
+.browser-download-heading .browser-download-clear:hover:not(:disabled) { border: 0; background: var(--hover); color: var(--strong); }
 .browser-download-list { max-height: 520px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 8px; }
+.browser-download-panel:focus { outline: none; }
 .browser-download-item { position: relative; display: flex; gap: 12px; padding: 10px; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
 .browser-download-item:hover { background: var(--chrome); }
 .browser-download-item + .browser-download-item { margin-top: 2px; }
 .browser-download-file-icon { flex: none; margin-top: 2px; color: var(--muted); }
 .browser-download-content { flex: 1; min-width: 0; }
-.browser-download-content > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 500; color: var(--strong); }
+.browser-download-content strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 500; color: var(--strong); }
 .browser-download-item p { margin: 4px 0; font-size: 0.8571rem; color: var(--muted); overflow-wrap: anywhere; }
 .download-status { display: flex; align-items: baseline; gap: 8px; }
 .download-state { flex: none; }
 .browser-download-item .download-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; user-select: text; font-size: 0.7857rem; }
-.browser-download-item progress { display: block; width: 100%; height: 4px; margin: 8px 0; accent-color: var(--accent); }
+.browser-download-item .download-bar { position: relative; height: 4px; margin: 8px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
+.browser-download-item .download-bar > span { position: absolute; inset: 0; border-radius: inherit; background: var(--accent); transform-origin: left center; transition: transform 900ms linear; will-change: transform; }
+.browser-download-item .download-bar.indeterminate > span { right: auto; width: 30%; transition: none; animation: download-bar-slide 1.4s ease-in-out infinite; }
+@keyframes download-bar-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
+@media (prefers-reduced-motion: reduce) {
+  .browser-download-item .download-bar > span { transition: none; }
+  .browser-download-item .download-bar.indeterminate > span { animation: none; transform: none; }
+}
+[data-reduced-motion="true"] .browser-download-item .download-bar > span { transition: none; }
+[data-reduced-motion="true"] .browser-download-item .download-bar.indeterminate > span { animation: none; transform: none; }
 .browser-download-item [role="status"] { color: var(--danger, #b42318); }
-.download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.download-actions { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .browser-download-item .download-text-action { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; border-radius: 2px; background: transparent; color: var(--strong); font-size: 0.8571rem; }
 .browser-download-item .download-text-action:hover { text-decoration: underline; }
-.download-actions .download-reveal { width: 26px; height: 26px; margin-left: auto; }
+/* 从列表移除 at the row's end, by the name; a deleted file's name is greyed. */
+/* 在文件夹中显示 and 从列表移除 on the entry's right, shown on the entry
+   under the pointer or holding the focus; without a hovering pointer (touch)
+   they stay. */
+/* The entry's name opens the file; its box covers the whole entry. */
+.browser-download-item .download-open { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: start; }
+.browser-download-item .download-open:hover:not(:disabled) { background: transparent; }
+.browser-download-item .download-open:active:not(:disabled) { transform: none; }
+.browser-download-item .download-open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.browser-download-item .download-open:focus-visible { outline: none; }
+.browser-download-item .download-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 0; }
+.browser-download-item .download-hover-actions { position: relative; z-index: 1; flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-right: -4px; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+.browser-download-item:is(:hover, :focus-within, [data-busy]) .download-hover-actions { opacity: 1; }
+@media (hover: none) { .browser-download-item .download-hover-actions { opacity: 1; } }
+.browser-download-item .download-hover-actions .icon-button { width: 30px; height: 30px; min-height: 30px; color: var(--muted); }
+.browser-download-item .download-hover-actions .icon-button:is(:hover, :focus-visible) { color: var(--strong); }
+.browser-download-item[data-missing] .browser-download-content strong { color: var(--muted); }
 .browser-download-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--muted); }
 .browser-download-empty strong { color: var(--strong); font-size: 0.9286rem; font-weight: 500; }
+/* 自动另存为 under the list: the name, its line below, the switch at the end,
+   both edges in line with the rows' (8px list padding + 10px row padding). */
+.browser-download-footer { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
+.browser-download-prompt { padding-block: 6px; }
+.browser-download-prompt-copy { display: grid; gap: 2px; min-width: 0; }
+.browser-download-prompt-copy small { color: var(--muted); font-size: 0.7857rem; line-height: 1.4; }
 .browser-download-button { flex: none; }
 .browser-download-button.icon-button { position: relative; }
 .browser-download-warning { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--danger, #b42318); }
@@ -968,9 +1028,13 @@ button.large {
 .status-network-speed-down {
   margin-left: 7px;
 }
-.status-network-speed-empty {
-  color: var(--muted);
+/* No data: latency and speed grey out alike, icon and text, as a disabled
+   button, on the bar and in the popups. */
+.status-latency.is-empty,
+.status-network-speed.is-empty {
+  opacity: 0.42;
 }
+.status-latency.is-empty:hover:not(:disabled) { opacity: 1; }
 .status-feedback {
   max-width: 48vw;
   overflow: hidden;
@@ -1083,6 +1147,15 @@ button.large {
   border-bottom: 1px solid var(--line);
   flex: none;
 }
+/* A movable dialog (Modal movable): its head is the handle. */
+.modal.movable .modal-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.modal.movable .modal-head.dragging {
+  cursor: grabbing;
+}
 .modal h2 {
   font-size: 1.2143rem;
   font-weight: 620;
@@ -1143,7 +1216,10 @@ button.large {
 }
 .modal-check:has(> input[role="switch"]) { justify-content: space-between; }
 .modal-check input { margin: 0; accent-color: var(--accent, currentColor); }
-.anchored-modal-scrim {
+/* A dialog under its button leaves the page as it is, in either theme
+   (the dark scrim rule above is more specific than this class alone). */
+.anchored-modal-scrim,
+:root[data-theme="dark"] .anchored-modal-scrim {
   background: transparent;
   backdrop-filter: none;
   animation: none;
@@ -1198,7 +1274,7 @@ button.large {
   margin-bottom: 17px;
   color: var(--ink);
 }
-.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input),
+.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
 .settings-content select,
 .settings-content .inline-select-trigger {
   height: 36px;
@@ -1347,11 +1423,12 @@ button.large {
   color: var(--ink);
   margin-top: 5px;
 }
+/* Sizes: controls.css. */
 .toggle-row input {
   appearance: none;
-  width: 33px;
-  height: 19px;
-  border-radius: 20px;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--muted) 32%, var(--line));
   position: relative;
   cursor: var(--control-cursor, default);
@@ -1361,11 +1438,11 @@ button.large {
 .toggle-row input:after {
   content: "";
   position: absolute;
-  width: 13px;
-  height: 13px;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
   border-radius: 50%;
-  top: 3px;
-  left: 3px;
+  top: var(--switch-inset);
+  left: var(--switch-inset);
   background: var(--paper);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
   transition: transform 160ms var(--ease-out);
@@ -1375,7 +1452,7 @@ button.large {
 }
 .toggle-row input:checked:after {
   background: var(--accent-ink, var(--paper));
-  transform: translateX(14px);
+  transform: translateX(var(--switch-travel));
 }
 .inline-info {
   display: flex;
@@ -1605,7 +1682,7 @@ button.large {
 .modal-footer button {
   font-size: 1rem;
 }
-.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input),
+.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
 .settings-content select,
 .settings-content .inline-select-trigger {
   height: 39px;
@@ -1691,6 +1768,12 @@ button.large {
 }
 .remote-pair-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 24px 0 0; }
 .remote-pair-actions button { min-height: 44px; padding: 10px 20px; font-size: 1rem; }
+/* Same as the Claude Desktop page: a faint fill so it reads as tall as the primary (12-11). */
+.remote-pair-actions button:not(.primary) {
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+}
+.remote-pair-actions button:not(.primary):hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
 .remote-pair-privacy { margin: 16px 0 0; color: var(--muted); font-size: 0.8571rem; line-height: 1.7; }
 .remote-pair-card [role="status"] { margin: 16px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
 .remote-relay-settings { margin-top: 32px; }
@@ -2430,6 +2513,11 @@ svg {
   padding: 4px 10px 4px 24px;
   margin: 0;
 }
+/* With no project at all, the line stands alone under 项目: centred. */
+.sidebar-empty.sidebar-empty-projects {
+  padding: 4px 10px;
+  text-align: center;
+}
 .sidebar-session-error {
   display: grid;
   gap: 12px;
@@ -2713,7 +2801,7 @@ svg {
   object-fit: contain;
   margin: 0 auto 14px;
   /* No tile on the home page: the welcome gradient is not the paper colour,
-     so the mark's tile and a shadow read as a box (user 12-08). */
+     so the mark's tile and a shadow read as a box. */
   --cage-mark-tile: transparent;
 }
 .welcome h1 {
@@ -2812,7 +2900,7 @@ svg {
   gap: 16px;
   padding: 16px 18px;
 }
-.start-project-row .primary {
+.start-project-row .primary, .start-project-row .home-job-details {
   flex: none;
   border-radius: 9px;
   padding: 8px 16px;
@@ -3034,6 +3122,24 @@ svg {
 .project-remove-confirm p {
   margin: 0;
 }
+/* 移除项目 as names and states. */
+.project-remove-summary { display: grid; gap: 14px; }
+.project-remove-name { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--strong); }
+.project-remove-name > svg { flex: none; color: var(--muted); }
+.project-remove-group h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; color: var(--danger); }
+.project-remove-group ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.project-remove-group li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
+.project-remove-group li + li { box-shadow: inset 0 1px 0 var(--line); }
+.project-remove-group li > svg { flex: none; color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.project-remove-group li > span { min-width: 0; display: grid; gap: 2px; }
+.project-remove-group strong { font-size: 13px; font-weight: 500; color: var(--ink); }
+.project-remove-group small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.project-remove-facts { display: grid; gap: 6px; margin: 0; font-size: 13px; }
+.project-remove-facts > div { display: flex; gap: 10px; align-items: baseline; }
+.project-remove-facts dt { flex: none; min-width: 4.5em; font-weight: 600; color: var(--muted); }
+.project-remove-facts > div:first-child dt { color: var(--success); }
+.project-remove-facts dd { margin: 0; color: var(--ink); }
+.project-remove-facts dd > small { margin-left: 8px; font-size: 12px; color: var(--muted); }
 .project-remove-actions {
   display: flex;
   justify-content: flex-end;
@@ -3158,7 +3264,7 @@ svg {
   font-weight: 500;
   margin: 28px 0 14px;
 }
-.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input),
+.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input),
 .settings-content .inline-select-trigger {
   border-color: var(--line);
   background: var(--paper);
@@ -3553,6 +3659,9 @@ svg {
 .favorites-empty span { font-size: 0.9286rem; }
 .favorite-form { display: grid; gap: 16px; padding: 20px 24px; }
 .favorite-form label { display: grid; gap: 8px; }
+/* Under its button the form lines up with the dialog's title. */
+.anchored-modal-scrim .favorite-form { gap: 12px; padding: 4px 12px 14px; }
+.anchored-modal-scrim .favorite-form label { gap: 6px; }
 .favorite-form input, .favorite-form .inline-select-trigger { width: 100%; min-width: 0; }
 .favorites-error { color: var(--danger); white-space: normal; }
 .favorites-error button { margin-top: 8px; }
@@ -3623,6 +3732,10 @@ svg {
 
 .audio-controls { position: relative; display: flex; align-items: center; flex-shrink: 0; }
 .status-bar .audio-controls > button { border: 0; padding: 0; }
+/* As tall as the bar's content box, the button centred: the volume panel
+   stands 6px above the bar's top border (7px over the slot), not on it. */
+.status-bar .status-slot[data-fold-key="audio"],
+.status-bar .audio-controls { align-self: stretch; }
 .mic-indicator {
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 5px; border-radius: var(--radius-sm);
@@ -3641,7 +3754,7 @@ svg {
   .mic-dot { animation: none; }
 }
 .audio-volume-panel {
-  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 20;
+  position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%); z-index: 20;
   display: flex; justify-content: center; padding: 12px 10px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper);
   box-shadow: var(--shadow-md);
@@ -3673,8 +3786,8 @@ svg {
 .pane-lane { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
 .pane-lane[hidden] { display: none; }
 .pane-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.workspace-split > .split-left, .split-drop.split-left { right: calc(100% - var(--split-left)); }
-.workspace-split > .split-right, .split-drop.split-right { left: var(--split-left); }
+.workspace-split > .split-left { right: calc(100% - var(--split-left)); }
+.workspace-split > .split-right { left: var(--split-left); }
 .workspace-split > .pane-lane.split-right, .browser-header-cell + .browser-header-cell { border-left: 1px solid var(--line); }
 .browser-headers { display: flex; min-width: 0; background: var(--chrome); }
 .browser-header-cell { flex: 1; min-width: 0; }
@@ -3769,62 +3882,101 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .browser-more-trigger[aria-expanded="true"] { background: var(--selected); color: var(--strong); }
 .browser-private-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 7px; border-radius: 999px; background: var(--selected); color: var(--strong); font-size: 0.78rem; font-weight: 550; }
 .browser-private-note { margin: 0; padding: 3px 12px 6px; color: var(--muted); font-size: 0.8rem; }
-.browser-cookies { margin: 0 12px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 0.86rem; }
-.cookie-heading, .cookie-toolbar, .cookie-pagination, .cookie-record-heading, .cookie-confirm, .cookie-selection { display: flex; align-items: center; gap: 8px; }
-.cookie-heading { margin-bottom: 8px; }
-.cookie-heading > span, .cookie-pagination > span { color: var(--muted); margin-right: auto; }
-.cookie-toolbar { flex-wrap: wrap; align-items: flex-start; }
-.cookie-toolbar > .inline-select { min-width: 130px; }
-.cookie-toolbar > input { flex: 1; min-width: 140px; width: 0; }
-.browser-cookies button { font-size: inherit; }
-.cookie-toolbar > button, .cookie-confirm > button, .cookie-pagination > button, .cookie-record-heading > button, .cookie-selection > button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; flex: none; }
-.cookie-selection { margin-top: 8px; flex-wrap: wrap; }
-.cookie-selection > label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.cookie-selection > span { color: var(--muted); margin-right: auto; }
-.cookie-selection input, .cookie-record-heading > input { width: 16px; height: 16px; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
-.cookie-selection-note { color: var(--muted); margin: 8px 0; }
-.cookie-list { max-height: min(25vh, 220px); overflow: auto; margin-top: 8px; }
-.cookie-list > p { color: var(--muted); margin: 8px 0; }
-.cookie-record { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.cookie-record-heading > strong { margin-right: auto; min-width: 0; }
-.cookie-metadata { color: var(--muted); line-height: 1.6; }
-.cookie-value { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; background: var(--hover); max-height: 100px; overflow: auto; user-select: text; }
-.cookie-pagination { margin-top: 8px; flex-wrap: wrap; }
-.cookie-confirm { margin-top: 8px; padding: 8px; background: var(--hover); flex-wrap: wrap; }
-.cookie-confirm > span { flex: 1 1 240px; }
-.cookie-error { color: var(--danger, #b42318); margin: 8px 0; }
-.cookie-editor { display: grid; gap: 6px; margin-top: 8px; padding: 8px; background: var(--hover); }
-.cookie-editor > label { display: grid; gap: 3px; }
-.cookie-editor textarea { resize: vertical; font-family: inherit; }
-.cookie-editor .cookie-secret { -webkit-text-security: disc; }
-.cookie-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.cookie-editor-row > label:not(.cookie-check), .cookie-editor-row > span { display: inline-flex; align-items: center; gap: 6px; }
-.cookie-editor-row > button { padding: 6px 10px; }
-.cookie-editor .cookie-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.cookie-editor .cookie-check > input:not([role="switch"]) { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
-.cookie-editor .cookie-check:has(> input[role="switch"]) { gap: 8px; }
-.cookie-editor-note { color: var(--muted); margin: 0; }
-.browser-more-menu .vault-browser {
-  border-top: 1px solid var(--line);
-  padding: 2px 0 0;
-  margin-top: 2px;
+.browser-more-trigger.panel-open { background: var(--selected); color: var(--strong); }
+/* Cookie 管理 (browser-cookies.jsx): a panel under ⋯, as 收藏夹 and 浏览历史;
+   浏览器设置 shows the same content in its section. */
+.cookie-panel { width: min(440px, calc(100vw - 32px)); }
+/* The editor stands in for the panel while it is open; the panel's buttons
+   stay focusable for the way back. */
+.cookie-panel.behind { opacity: 0; pointer-events: none; }
+.cookie-manager { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.cookie-manager > header h2 { flex: none; }
+.cookie-session { margin-right: auto; color: var(--muted); font-size: 0.8571rem; }
+.cookie-manager > header .icon-button, .cookie-tools > .icon-button { color: var(--muted); }
+.cookie-manager .icon-button[aria-expanded="true"] { background: var(--selected); color: var(--strong); }
+.cookie-scope { align-self: flex-start; }
+.cookie-tools { display: flex; align-items: center; gap: 8px; }
+.cookie-tools .favorites-search { flex: 1; min-width: 0; min-height: 34px; }
+.cookie-tools .quiet-button { height: 34px; gap: 6px; flex: none; }
+.cookie-error { margin: 0; font-size: 0.8571rem; }
+.cookie-list-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; color: var(--muted); font-size: 0.8571rem; border-bottom: 1px solid var(--line-subtle, var(--line)); }
+.cookie-list-head label { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--ink); }
+.cookie-list-head .cookie-delete { min-height: 26px; padding: 2px 10px; font-size: 0.8571rem; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.cookie-list-head .cookie-delete:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, var(--paper)); border-color: var(--danger); }
+.cookie-manager input[type="checkbox"]:not([role="switch"]) { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+.cookie-rows { display: grid; gap: 1px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
+.cookie-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 6px; }
+.cookie-row:hover { background: var(--hover); }
+.cookie-row > input[type="checkbox"]:not([role="switch"]) { margin-top: 3px; }
+.cookie-row-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.cookie-row-copy strong, .cookie-row-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cookie-row-copy strong { font-weight: 500; color: var(--strong); }
+.cookie-row-copy small { font-size: 0.8571rem; color: var(--muted); }
+.cookie-value { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--chrome); color: var(--strong); font-family: var(--code-font-family); font-size: 0.8571rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto; user-select: text; }
+.cookie-row-actions { flex: none; display: flex; gap: 2px; margin-top: -4px; color: var(--muted); }
+.cookie-row-actions .icon-button { width: 28px; height: 28px; min-height: 28px; }
+.cookie-row-actions .icon-button[aria-pressed="true"] { background: var(--selected); color: var(--strong); }
+.cookie-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 0.8571rem; }
+.cookie-pager > span:last-child { display: flex; gap: 2px; }
+.cookie-pager .icon-button { color: var(--ink); }
+.popup-menu.cookie-menu { min-width: 200px; }
+/* Its editor and questions sit over the panel (.favorites-panel is 36). */
+.cookie-layer .modal-scrim { z-index: 40; }
+.cookie-question-layer .modal { width: min(440px, 100%); }
+.cookie-editor-layer .modal { width: min(400px, calc(100vw - 16px)); }
+/* Under its button the form lines up with the dialog's title (添加收藏). */
+.cookie-form { display: grid; gap: 12px; padding: 4px 12px 14px; overflow-y: auto; }
+.cookie-form label, .cookie-field { display: grid; gap: 6px; min-width: 0; }
+.cookie-form input:not([type="checkbox"]), .cookie-form .inline-select-trigger {
+  min-height: 34px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--input); color: var(--ink); font: inherit;
 }
-.browser-more-menu .vault-browser-heading {
-  display: grid;
-  gap: 4px;
-}
-.browser-more-menu .vault-picker,
-.browser-more-menu .vault-save,
-.browser-more-menu .vault-browser-heading > span { padding: 8px 12px; }
-.browser-more-menu .vault-account-choice { flex-wrap: wrap; }
+.cookie-form input:not([type="checkbox"]) { width: 100%; min-width: 0; }
+.cookie-form input:not([type="checkbox"]):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.cookie-form .password-input input { padding-right: 36px; }
+.cookie-form .password-input > .icon-button { right: 3px; width: 28px; height: 28px; min-height: 28px; color: var(--muted); }
+.cookie-form .cookie-secret { -webkit-text-security: disc; }
+.cookie-pair { display: grid; grid-template-columns: 1.6fr 1fr; gap: 10px; }
+.cookie-switches { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line-subtle, var(--line)); }
+.cookie-form .cookie-switches .modal-check { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0; min-height: 34px; font-size: 0.9286rem; }
+.cookie-form .cookie-switches .cookie-expiry input { width: auto; min-height: 30px; padding: 3px 8px; font-size: 0.8571rem; }
+.cookie-form .cookie-samesite { cursor: default; }
+.cookie-form .cookie-samesite .inline-select-trigger { min-height: 30px; padding: 3px 8px 3px 10px; gap: 6px; font-size: 0.8571rem; }
+.cookie-form .favorites-error { margin: 0; font-size: 0.8571rem; }
 .split-chrome .navigation-row { flex-wrap: wrap; height: auto; min-height: var(--workbench-header-height); gap: 3px; padding: 3px 6px; }
 .split-chrome .browser-tab-bar, .workspace-split .content-heading { padding-inline: 6px; gap: 2px; }
 .workspace-split .content-breadcrumb > button { max-width: 45%; }
 .expand-pane { margin-left: auto; }
+/* Dragging a tab: the zone marks the workbench it can go to, the hint where
+   it goes. The hint fades in and out in place and glides between places. */
+.split-drop-zone {
+  position: absolute; inset: 0; z-index: 10; pointer-events: none;
+  border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+}
+.split-drop-zone.shown { opacity: 1; visibility: visible; transition: opacity .12s ease; }
 .split-drop {
-  position: absolute; inset: 0; z-index: 10; display: grid; place-items: center;
+  position: absolute; inset: 0; z-index: 11; display: grid; place-items: center;
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   border: 2px solid var(--accent); color: var(--accent); pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+}
+.split-drop.shown { opacity: 1; visibility: visible; transition: opacity .12s ease; }
+.split-drop.shown.glides {
+  transition: opacity .12s ease, left .12s ease, top .12s ease, width .12s ease, height .12s ease;
+}
+.split-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none;
+  display: flex; align-items: center; gap: 6px; max-width: 220px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--strong);
+  font-size: 13px; box-shadow: 0 4px 14px #00000033; opacity: .92;
+}
+.split-ghost > svg, .split-ghost > img { flex: none; }
+.split-ghost > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .split-drop, .split-drop.shown, .split-drop.shown.glides, .split-drop-zone, .split-drop-zone.shown { transition: none; }
 }
 
 .environment-storage .setting-summary-row strong,
@@ -3875,3 +4027,22 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .terminal-divider-y::after { height: 1px; width: 100%; }
 .terminal-divider:hover, .terminal-divider:focus-visible, .terminal-divider:active { background: var(--accent); }
 .terminal-divider:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+/* A collapsed project holding the terminal on screen: a marker, not a selection. */
+.project-disclosure > .project-screen-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.project-disclosure > .project-screen-dot + .project-pin { margin-left: 0; }
+.project-disclosure > span + .project-screen-dot { margin-left: -4px; }
+/* A value out of its range (resources, a remote host's port) shows it on the
+   field, as a wrong password does; the save stays off meanwhile. No browser
+   bubble. */
+input[aria-invalid="true"],
+input[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}

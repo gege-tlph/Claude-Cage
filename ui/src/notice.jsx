@@ -11,8 +11,9 @@ import "./notice.css";
 // Notice is the block above the status bar that says what just happened. It
 // goes away by itself, but not while the pointer or the focus is on it. count
 // grows with each notice, so the same one again stays its full time. Mount it
-// only while there is a text. StatusActivity reads it out.
-export function Notice({ text, tone, count, onClose }) {
+// only while there is a text. StatusActivity reads it out. action, when
+// given, is one step back ({ label, run }), e.g. 恢复 after closing tabs.
+export function Notice({ text, tone, count, action, onClose }) {
   const tr = useTranslation();
   const [held, setHeld] = useState(false);
   const close = useRef(onClose);
@@ -25,7 +26,7 @@ export function Notice({ text, tone, count, onClose }) {
   }, [text, count, held, state]);
   const { title, body } = noticeParts(text);
   return createPortal(
-    <div className="notice" data-state={state}
+    <div className={action ? "notice has-action" : "notice"} data-state={state}
       onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
       <StatusIcon state={state} />
@@ -34,6 +35,9 @@ export function Notice({ text, tone, count, onClose }) {
         {body && <p>{localizeBackendMessage(body, tr)}</p>}
         <SafetyChecklistButton message={text} />
       </div>
+      {/* The step back sits on the notice's line, before its X. */}
+      {action && <button type="button" className="notice-action"
+        onClick={() => { close.current(); action.run(); }}>{tr(action.label)}</button>}
       <button type="button" className="icon-button" aria-label={tr("关闭")} onClick={() => close.current()}><X size={15} /></button>
     </div>,
     document.body,

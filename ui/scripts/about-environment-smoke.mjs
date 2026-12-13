@@ -1,7 +1,7 @@
 // 设置 › 关于 › 环境组件 and 诊断, against fixture data: what each state
 // shows, which buttons a running job holds, and that 诊断 never waits.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const versions = ({ running, componentsCurrent }) => ({
   vm_running: running, controller: { version: "0.2.9" },
@@ -38,7 +38,7 @@ async function open({ running = true, componentsCurrent = false, remote = false,
     },
   });
   const { page } = fixture;
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
   const environment = page.getByRole("region", { name: "环境组件", exact: true });
   const diagnostics = page.getByRole("region", { name: "诊断", exact: true });
@@ -58,7 +58,8 @@ async function open({ running = true, componentsCurrent = false, remote = false,
     await table.getByText("→ 4.106.3", { exact: true }).waitFor();
     await table.getByText("→ 1.19.34", { exact: true }).waitFor();
     assert.equal(await table.getByText("浏览器", { exact: true }).count(), 0, "current rows start folded");
-    await table.getByRole("button", { name: "其余 5 项" }).click();
+    // 详情 › beside 环境工具 opens the rest.
+    await environment.getByRole("button", { name: "详情", exact: true }).click();
     await table.getByText("浏览器", { exact: true }).waitFor();
     await table.getByText("Debian 安全更新", { exact: true }).waitFor();
     await table.getByText("官方最新版", { exact: true }).waitFor();
@@ -89,15 +90,16 @@ async function open({ running = true, componentsCurrent = false, remote = false,
 {
   const { browser, environment, errors } = await open({ running: false });
   try {
-    await environment.getByRole("status").filter({ hasText: "需要环境运行" }).waitFor();
-    await environment.getByText("7 项", { exact: true }).waitFor();
+    await environment.getByRole("status").filter({ hasText: "环境未运行" }).waitFor();
+    assert.equal(await environment.getByRole("table", { name: "环境工具" }).count(), 0, "all tools folded");
+    await environment.getByRole("button", { name: "详情", exact: true }).click();
     const table = environment.getByRole("table", { name: "环境工具" });
-    await table.getByRole("button", { name: "全部 7 项" }).click();
+    await table.getByText("浏览器", { exact: true }).waitFor();
     assert.equal(await table.getByText(/^→ /).count(), 0);
     assert.equal(await table.getByText("最新", { exact: true }).count(), 0, "a stopped environment confirms nothing");
     assert.equal(await environment.getByRole("button", { name: "更新环境工具", exact: true }).isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log("PASS: stopped: 需要环境运行, nothing marked, all tools folded");
+    console.log("PASS: stopped: 环境未运行, nothing marked, all tools folded");
   } finally { await browser.close(); }
 }
 

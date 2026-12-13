@@ -13,6 +13,24 @@ import { supportsCursorURIs, isTouchDevice } from './browser.js';
 const finePointer = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 const useFallback = !supportsCursorURIs || (isTouchDevice && !finePointer);
 
+// Cage: how tall the guest's arrow shows, in CSS pixels: a little taller
+// than the Windows arrow, 18 at any display scale (27 device pixels at 150 %).
+// The guest's apps pick their cursor size themselves, from the DPI or the
+// screen's size, so the same app sends 24, 30 or 48 sized images depending on
+// the density and the pane (measured 12-13 and 12-14: the browser 30 and
+// Claude Desktop 24 at 2x, the other way round at 1.5x). The arrow they send
+// tells the size: every image is shown that much smaller, never larger.
+const ARROW_CSS_HEIGHT = 20;
+
+// Cage: an image shaped like the arrow (TigerVNC crops it to what shows):
+// about 0.7 as wide as tall, its hotspot at the top left corner. The arrow
+// with a badge (progress, copy, help) is wider; the hand's hotspot is on its
+// finger, the others' in their middle.
+function arrowHeight(w, h, hotx, hoty) {
+    const aspect = w / h;
+    return h >= 12 && aspect >= 0.6 && aspect <= 0.8 && hotx <= h * 0.15 && hoty <= h * 0.1 ? h : 0;
+}
+
 export default class Cursor {
     constructor(fallback = 'none') {
         this._target = null;
@@ -34,6 +52,9 @@ export default class Cursor {
 
         this._position = { x: 0, y: 0 };
         this._hotSpot = { x: 0, y: 0 };
+        // Cage: remote pixels per CSS pixel of the cursor images, from the
+        // last arrow the server sent (0: none yet).
+        this._arrowRatio = 0;
 
         this._eventHandlers = {
             'mouseover': this._handleMouseOver.bind(this),
@@ -88,6 +109,17 @@ export default class Cursor {
             this.clear();
             return;
         }
+        // Cage: the arrow sets the size of every image after it; before the
+        // first one, an image's longer side stands in for the arrow's height.
+        const arrow = arrowHeight(w, h, hotx, hoty);
+        if (arrow) {
+            this._arrowRatio = arrow / ARROW_CSS_HEIGHT;
+        }
+        const wanted = this._arrowRatio || Math.max(w, h) / ARROW_CSS_HEIGHT;
+        const ratio = wanted > 1.001 ? Math.round(1000 * wanted) / 1000 : 1;
+        const rawHotx = hotx, rawHoty = hoty;
+        hotx /= ratio;
+        hoty /= ratio;
 
         this._position.x = this._position.x + this._hotSpot.x - hotx;
         this._position.y = this._position.y + this._hotSpot.y - hoty;
@@ -106,11 +138,23 @@ export default class Cursor {
         if (useFallback) {
             // The canvas shows the cursor: the system one goes, as the
             // fallback of an empty cursor may have shown it.
+            this._canvas.style.width = (w / ratio) + 'px';
+            this._canvas.style.height = (h / ratio) + 'px';
             this._target.style.cursor = 'none';
             this._updatePosition();
+        } else if (ratio > 1) {
+            // Cage: the image at its density: the browser shows it at
+            // w / ratio CSS pixels; the hotspot is in CSS pixels.
+            // -webkit-image-set: an older WebKitGTK (Linux) knows only that
+            // name. A browser that refuses both keeps the image at its size.
+            let url = this._canvas.toDataURL();
+            this._target.style.cursor = '-webkit-image-set(url(' + url + ') ' + ratio + 'x) ' + hotx + ' ' + hoty + ', default';
+            if (!this._target.style.cursor.includes('image-set')) {
+                this._target.style.cursor = 'url(' + url + ')' + rawHotx + ' ' + rawHoty + ', default';
+            }
         } else {
             let url = this._canvas.toDataURL();
-            this._target.style.cursor = 'url(' + url + ')' + hotx + ' ' + hoty + ', default';
+            this._target.style.cursor = 'url(' + url + ')' + rawHotx + ' ' + rawHoty + ', default';
         }
     }
 

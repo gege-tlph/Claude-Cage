@@ -1,11 +1,11 @@
-// The status bar's own parts (design agreed 2026-12-07, notes/ui-demo-2026-12-07).
+// The status bar's own parts (notes/ui-demo-2026-12-07).
 // Fixed items keep their place at both ends; items that come and go sit
 // together between the message and the right-hand fixed items, so they take
 // the message's room and push no fixed button. What does not fit folds into
 // 「⋯」, which also chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState } from "react";
-import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2 } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
@@ -16,7 +16,7 @@ import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
 // Items the bar can show. The exit's place is not among them: it sits in the
-// network item, folds last when space runs out (user, 2026-12-07) and is
+// network item, folds last when space runs out and is
 // never masked (the mask hides addresses only, 12-08).
 // Latency and speed live in the network popup; a switch pins either to the bar.
 export const STATUS_ITEM_DEFAULTS = { latency: false, speed: false, clock: true, audio: true };
@@ -162,12 +162,15 @@ export function MoreMenu({ folded, items, setItem, rows }) {
 }
 
 // RestartButton: the one place that says 待重启 for the whole app. It lists
-// what waits and offers 立即重启.
-export function RestartButton({ pending, busy, onRestart }) {
+// what waits and offers 立即重启, or 放弃修改: the settings go back to what
+// the environment runs with and nothing waits.
+// usable: 立即重启 and 放弃修改 can be sent (action-availability.mjs
+// canRestartNow: the environment runs, no job does, the backend is in reach).
+export function RestartButton({ pending, usable, onRestart, onDiscard }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   return <>
-    <button className="status-restart-pending" disabled={busy} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
+    <button className="status-restart-pending" disabled={!usable} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
       <RefreshCw size={12} />
       <span>{tr("待重启")}</span>
@@ -177,8 +180,11 @@ export function RestartButton({ pending, busy, onRestart }) {
         {pending.map(id => <div key={id} className="status-menu-row status-menu-strong">{tr(restartSettingNames[id] ?? id)}</div>)}
       </MenuGroup>
       <div className="status-menu-sep" />
-      <button type="button" className="popup-menu-item" onClick={() => { setAnchor(null); onRestart(); }}>
+      <button type="button" className="popup-menu-item" disabled={!usable} onClick={() => { setAnchor(null); onRestart(); }}>
         <RefreshCw size={14} /><span>{tr("立即重启")}</span>
+      </button>
+      <button type="button" className="popup-menu-item" disabled={!usable} onClick={() => { setAnchor(null); onDiscard(); }}>
+        <Undo2 size={14} /><span>{tr("放弃修改")}</span>
       </button>
     </PopupMenu>}
   </>;

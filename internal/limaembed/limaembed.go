@@ -54,10 +54,10 @@ func Run(args []string) bool {
 		if allocation, err := cage.LoadResourceAllocation(path); err == nil {
 			driver.PreallocateMemory = allocation.Preallocate && cage.PreallocationSupported()
 		}
-		// Memory taken at start also stays in RAM (user, 2026-12-04).
+		// Memory taken at start also stays in RAM.
 		driver.ReserveMemory = recordReserveFailure(cage.ReserveProcessMemory, os.Stderr)
 		// Swap beyond zram, like the Windows page file, without keeping disk
-		// space after the VM stops (user, 2026-12-04).
+		// space after the VM stops.
 		driver.SpillDiskSize = cage.SpillDiskSize
 		hostagent.ManageResources = func(ctx context.Context, dir string, cfg *limatype.LimaYAML, balloon driver.MemoryBalloon, read func(context.Context, string) ([]byte, error)) func() {
 			maximum, err := units.RAMInBytes(*cfg.Memory)

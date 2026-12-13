@@ -1,4 +1,4 @@
-// The install's overall progress (design agreed 2026-11-28, demo v6–v8):
+// The install's overall progress (demo v6–v8):
 // about a dozen steps, each weighted by how long it usually takes, read from
 // the progress labels the backend sends (internal/workbench setup_progress.go).
 // The download step is refined by its bytes. The number only moves forward.

@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 // A Claude terminal's account sits in its title bar; its options float over
-// the terminal and the hand-over asks first (2026-11-30: a row above the
-// terminal pushed it down and nobody knew what 「会话绑定」 was for).
+// the terminal and the hand-over asks first (a row above the
+// terminal used to push it down).
 const out = new URL("../../docs/test-reports/2026-11-30-session-account/", import.meta.url);
 await mkdir(out, { recursive: true });
 const workspace = "/projects/sample";

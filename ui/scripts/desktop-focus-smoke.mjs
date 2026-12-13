@@ -30,6 +30,8 @@ try {
   }, desktopFocus);
   await notify(true);
   await page.getByRole("region", { name: "Claude Desktop", exact: true }).waitFor();
+  // 关闭应用 is a row action of the sidebar's Claude Desktop row, shown on hover or focus (0a2d70ae).
+  await page.locator(".account-desktop-row").filter({ hasText: "Claude Desktop" }).first().hover();
   await page.getByRole("button", { name: "关闭应用", exact: true }).waitFor();
   assert.equal(state.requests.some((r) => r.path === "/claude-desktop/start"), false);
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();

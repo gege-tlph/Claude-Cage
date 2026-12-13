@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
+import { chooseInline, createWorkbench, openSettings } from "./workbench-fixture.mjs";
 import {
   presets,
   themeCatalog,
@@ -24,7 +24,7 @@ const { browser, page, state, errors } = await createWorkbench({
 });
 const checks = [];
 const open = async () => {
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "外观", exact: true }).click();
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
 };
@@ -98,11 +98,18 @@ try {
     await page.evaluate(() => document.documentElement.dataset.translucent),
     "false",
   );
-  for (const label of ["浅色主题状态配色预览", "深色主题状态配色预览"]) {
-    const preview = page.getByLabel(label, { exact: true });
-    for (const text of ["成功", "警告", "错误"])
-      await preview.getByText(text, { exact: true }).waitFor();
-    assert.equal(await preview.locator("svg").count(), 3);
+  // The 状态配色预览 strip was replaced on 11-22 (6aaa1f78) by three status
+  // dots in each card's miniature: danger, warning, success.
+  for (const label of ["浅色主题", "深色主题"]) {
+    const dots = page
+      .getByRole("region", { name: label, exact: true })
+      .locator(".mini-status-dots em");
+    assert.equal(await dots.count(), 3);
+    const colors = await dots.evaluateAll((items) =>
+      items.map((item) => getComputedStyle(item).backgroundColor),
+    );
+    assert.equal(new Set(colors).size, 3, `${label} status dots: ${colors}`);
+    if (label === "浅色主题") assert.equal(colors[2], "rgb(0, 90, 156)");
   }
   assert.equal(
     await page.evaluate(() =>
@@ -155,7 +162,7 @@ try {
   );
   assert.ok(sameTheme(state.appearance, snapshot));
   checks.push(
-    "蓝橙状态图标与文字、高对比不透明窗口、跨预设清除旧覆盖、命名保存/导出/刷新读回",
+    "蓝橙状态色、高对比不透明窗口、跨预设清除旧覆盖、命名保存/导出/刷新读回",
   );
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("builtin-minimum");

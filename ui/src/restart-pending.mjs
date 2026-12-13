@@ -13,7 +13,7 @@ export const restartSettingNames = {
 export function restartDialog(pending, tr) {
   return {
     title: "重启环境以应用更改",
-    body: [pending.map((id) => tr(restartSettingNames[id] ?? id)).join(" · "), "终端会话会结束，文件会保留。"],
+    body: [pending.map((id) => tr(restartSettingNames[id] ?? id)).join(" · "), "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。"],
     confirm: "立即重启",
   };
 }

@@ -960,6 +960,24 @@ class ChannelTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertEqual(project_file.read_text(), "project content")
 
+    def test_purge_finishes_terminal_session_that_never_wrote_history(self):
+        # Claude Code writes <id>.jsonl only after the first turn. A terminal
+        # opened and closed without a conversation leaves only its channel.
+        config = channel.config_directory("default").resolve()
+        (config / "projects").mkdir(parents=True)
+        state = self.root / str(uuid.uuid4()) / "state.json"
+        channel.save(state, {"cli_id": self.session, "config": str(config), "workspace": self.project, "closed": True})
+        request = {"cli_id": self.session, "account": "default", "workspace": self.project, "expect_history": True}
+        other = self.home / "other-config"
+        (other / "projects").mkdir(parents=True)
+        with patch.object(channel, "active_session", return_value=False):
+            # The channel proves only its own config; another one still fails.
+            with self.assertRaisesRegex(ValueError, "未找到原始会话"):
+                channel.purge_session({**request, "config": str(other)})
+            self.assertEqual(channel.purge_session(request), {"ok": True})
+            self.assertEqual(channel.purge_session(request), {"ok": True})
+        self.assertFalse(state.parent.exists())
+
     def test_only_cage_default_policy_is_migrated(self):
         policy = self.home / "managed-settings.json"
         original = {"permissions": {"defaultMode": "bypassPermissions"}, "tui": "fullscreen"}

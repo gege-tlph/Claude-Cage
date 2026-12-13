@@ -111,7 +111,7 @@ internal sealed class MainWindow : Form
         };
         // Header with the environment's state, then: open, start or stop the
         // environment, updates, 关于 (设置 → 关于 in the window), reload, quit
-        // (user, 2026-12-01: design A).
+        // (design A).
         var trayMenu = new TrayMenu();
         trayHeader = new TrayHeaderItem();
         trayMenu.Items.Add(trayHeader);
@@ -317,7 +317,7 @@ internal sealed class MainWindow : Form
     }
 
     private bool ConfirmStop() => MessageBox.Show(this,
-        InterfaceLanguage.Text("环境会停止，终端任务会结束。"),
+        InterfaceLanguage.Text("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。"),
         InterfaceLanguage.Text("完成更新"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
 
     // A start of this App made by the update helper finds this one running
@@ -424,10 +424,10 @@ internal sealed class MainWindow : Form
         updateTrayItem.Text = newer == null ? InterfaceLanguage.Text("检查更新") : InterfaceLanguage.Format("有新版本 {0}", newer);
     }
 
-    // The tray icon follows the environment: the crab alone, grey when
-    // stopped, with a dot while busy (orange), on an error (red) or when a
-    // newer release is out (blue) (user, 2026-12-01: T3). Its tooltip names
-    // the state as the menu's header does.
+    // The tray icon follows the environment: the app icon, its
+    // crab grey when stopped, with a dot while busy (orange), on an error
+    // (red) or when a newer release is out (blue) (tray T3).
+    // Its tooltip names the state as the menu's header does.
     private void UpdateTrayIcon()
     {
         if (InvokeRequired) { BeginInvoke(UpdateTrayIcon); return; }
@@ -1027,6 +1027,17 @@ internal sealed class MainWindow : Form
                 case "accountDevice":
                     if (request.Text("operation") != "status") throw new InvalidDataException("此平台暂不支持快捷登录");
                     result = new { supported = false }; break;
+                case "verifySystemAccount":
+                    if (request.Text("operation") == "status") { result = SystemAccount.Status(); break; }
+                    if (request.Text("operation") != "verify") throw new InvalidDataException("系统账户验证操作无效");
+                    if (controllerNeedsUpdate) throw new IOException("当前应用启动器需要更新，请重新安装完整的 Cage lite 应用");
+                    result = await SystemAccount.Verify(Handle, request.Text("reason"), async () =>
+                    {
+                        var (proofExit, proofData) = await Backend.Json(["account-proof", "--json"], lifetime.Token, TimeSpan.FromSeconds(30));
+                        if (proofExit != 0) throw new IOException(proofData.Text("message"));
+                        return proofData.Text("proof");
+                    });
+                    break;
                 case "notificationStatus":
                 case "requestNotificationPermission":
                     // Balloon sounds follow Windows' own notification settings.

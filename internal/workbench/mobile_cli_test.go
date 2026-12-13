@@ -152,21 +152,21 @@ func TestDesktopCLIViewUsesOnlyItsLocalWorkload(t *testing.T) {
 	d := gateway.remote.desktop
 	generation := chooseLocal(t, d, d.context().ConnectionID)
 	path := "/api/mobile/cli/projects"
-	if w := gatewayRequest(gateway, path, generation); w.Code != http.StatusOK || local.commands.Load() != 1 {
+	if w := windowGatewayRequest(gateway, path, generation); w.Code != http.StatusOK || local.commands.Load() != 1 {
 		t.Fatalf("desktop local view failed: %d, requests %d", w.Code, local.commands.Load())
 	}
 	for _, id := range []string{"", "stale-generation"} {
-		if w := gatewayRequest(gateway, path, id); w.Code != http.StatusConflict || local.commands.Load() != 1 {
+		if w := windowGatewayRequest(gateway, path, id); w.Code != http.StatusConflict || local.commands.Load() != 1 {
 			t.Fatalf("stale view reached workload: %d", w.Code)
 		}
 	}
 	d.mu.Lock()
 	d.active.mode = "remote"
 	d.mu.Unlock()
-	if w := gatewayRequest(gateway, path, generation); w.Code != http.StatusForbidden || local.commands.Load() != 1 {
+	if w := windowGatewayRequest(gateway, path, generation); w.Code != http.StatusForbidden || local.commands.Load() != 1 {
 		t.Fatalf("mobile operation sent to SSH workload: %d", w.Code)
 	}
-	if w := gatewayRequest(gateway, "/api/mobile-pair", generation); w.Code != http.StatusForbidden || local.commands.Load() != 1 {
+	if w := windowGatewayRequest(gateway, "/api/mobile-pair", generation); w.Code != http.StatusForbidden || local.commands.Load() != 1 {
 		t.Fatalf("phone pairing management reached the SSH workload: %d", w.Code)
 	}
 }

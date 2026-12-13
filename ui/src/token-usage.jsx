@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronDown, ListFilter, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
-import { InlineSelect } from "./inline-select";
+import { InfoButton } from "./info-button";
+import { MenuGroup, PopupMenu, RadioItem } from "./popup-menu";
+import { StatusIcon } from "./status-icon";
 import { compactTokens, heatLevel, heatmapTooltipPosition, localToday, metricValue, summarizeUsage, tokenFields, tokenMetrics, usageBreakdown, usageClient, usageClients, usageSeries, yearCalendar } from "./token-usage.mjs";
 import "./token-usage.css";
 import { useTranslation } from "./interface-language.mjs";
@@ -76,7 +78,89 @@ function UsageCurve({ series, mode, metric }) {
   </>;
 }
 
-export function TokenUsagePanel({ onConfirm }) {
+// A choice that floats under its button, the chosen row marked with the
+// StatusIcon dot (popup-menu.jsx RadioItem). The button is the text of the
+// heading it sits in (display), or the value; its name is the tooltip.
+function MenuSelect({ label, value, options, onChange, display, className = "" }) {
+  const [anchor, setAnchor] = useState(null);
+  const current = options.find(([key]) => key === value);
+  const choose = (next) => { anchor?.focus(); setAnchor(null); if (next !== value) onChange(next); };
+  return <>
+    <button type="button" className={`token-heading-trigger ${className}`} aria-label={display ? undefined : label} title={label}
+      aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+      <span>{display ?? current?.[1] ?? value}</span>
+      <ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {anchor && <PopupMenu anchor={anchor} label={label} align="start" className="token-menu" onClose={() => setAnchor(null)}>
+      <div className="popup-menu-scroll">
+        {options.map(([key, text]) => <RadioItem key={key} value={key} checked={key === value} title={text} onSelect={() => choose(key)}>{text}</RadioItem>)}
+      </div>
+    </PopupMenu>}
+  </>;
+}
+
+// 筛选: model, log source and entry point in one popup, each a group of
+// choices; it stays open while they are set. The button counts the filters
+// on, and its tooltip names them.
+function FilterMenu({ groups }) {
+  const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
+  const on = groups.filter((group) => group.value !== "all");
+  const names = on.map((group) => group.options.find(([key]) => key === group.value)?.[1] ?? group.value);
+  return <>
+    <button type="button" className={`token-heading-trigger token-filter-trigger${on.length ? " is-on" : ""}`} title={names.length ? names.join(" · ") : tr("筛选")}
+      aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+      <ListFilter size={14} aria-hidden="true" />
+      <span>{tr("筛选")}</span>
+      {on.length > 0 && <span className="token-filter-count">{on.length}</span>}
+    </button>
+    {anchor && <PopupMenu anchor={anchor} label={tr("筛选")} className="token-menu token-filter-menu" onClose={() => setAnchor(null)}>
+      <div className="popup-menu-scroll">
+        {groups.map((group, index) => <React.Fragment key={group.label}>
+          {index > 0 && <div className="popup-menu-separator" role="separator" />}
+          <MenuGroup label={group.label}>
+            {group.options.map(([key, text]) => <RadioItem key={key} value={key} checked={key === group.value} title={text}
+              onSelect={() => group.onChange(key)}>{text}</RadioItem>)}
+          </MenuGroup>
+        </React.Fragment>)}
+      </div>
+    </PopupMenu>}
+  </>;
+}
+
+// The states of the statistics, most pressing first: a short name each, the
+// explanation in its tooltip.
+function usageStates(data, rows, tr) {
+  if (!data) return [];
+  const states = [];
+  const invalid = data.snapshot?.invalid_records || 0;
+  if (!data.available) states.push({ level: "warn", text: rows.length ? tr("环境尚未就绪") + " · " + tr("显示上次结果") : tr("环境尚未就绪"),
+    tip: tr("环境尚未就绪，显示上次保存的统计。启动环境并完成组件更新后可刷新。") });
+  if (!data.enabled) states.push({ level: "idle", text: tr("已暂停"), tip: tr("统计已暂停，已保存的计数继续保留。") });
+  if (data.snapshot?.pending) states.push({ level: "info", text: tr("部分记录待读取"), tip: tr("部分记录尚未读完，将在后续采集中继续处理。") });
+  if (invalid > 0) states.push({ level: "warn", text: tr("{0} 条记录无法解析", invalid.toLocaleString()), tip: tr("有 {0} 条记录无法解析，当前统计可能不完整。", invalid.toLocaleString()) });
+  if (!rows.length) states.push({ level: "idle", text: tr("无记录"), tip: tr("尚无可统计的 Token 记录") });
+  return states;
+}
+
+function statusLevel(states, error) {
+  if (error) return "fail";
+  return ["warn", "info", "idle"].find((level) => states.some((state) => state.level === level)) || "done";
+}
+
+function PrivacyInfo({ snapshot }) {
+  const tr = useTranslation();
+  return <InfoButton label={tr("统计范围与隐私")}>
+    <p>{tr("仅提取时间、模型、入口分类及四类 Token 计数，不保存对话、代码或密钥。总量包含输入、输出、缓存读取和缓存写入；它不能直接换算成订阅剩余额度或实际费用。")}</p>
+    <p>{snapshot?.timezone ? tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计（{0}）。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。", snapshot.timezone) : tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。")}</p>
+    <p>{tr("运行入口依据每条用量记录中的客户端标识，表示请求的发起入口，不代表实际执行机器。缺少标识、无法识别或同一请求的标识冲突时归入“未知入口”。升级前已采集但原日志已删除的计数继续保留，无法补分入口。")}</p>
+    <p className="info-popover-note">{tr("工作台运行、环境就绪且已解锁时约每分钟采集一次。暂停后停止读取，重新启用会补读仍保留的日志。")}</p>
+  </InfoButton>;
+}
+
+// held: the backend does not take its requests now (out of reach, or the
+// storage recovery, which refuses them).
+export function TokenUsagePanel({ onConfirm, held = false }) {
   const tr = useTranslation();
   const [data,setData] = useState(null), [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -193,21 +277,49 @@ export function TokenUsagePanel({ onConfirm }) {
     const next=calendar[index+delta];
     if (next && next.date<=today) document.getElementById("token-day-"+next.date)?.focus();
   };
+  const filterGroups=[
+    models.length>0 && {label:tr("模型"),value:model,onChange:setModel,options:[["all",tr("全部模型")],...models.map(value=>[value,value])]},
+    sources.length>0 && {label:tr("日志来源"),value:source,onChange:setSource,options:[["all",tr("全部来源")],...sources.map(value=>[value,data?.sources?.[value] ? localizeBackendMessage(data.sources[value], tr) : tr("未知配置")])]},
+    clients.length>0 && {label:tr("运行入口"),value:client,onChange:setClient,options:[["all",tr("全部入口")],...clients.map(([key,label])=>[key,tr(label)])]},
+  ].filter(Boolean);
+  const states=usageStates(data,rows,tr);
+  const level=statusLevel(states,"");
+  const collected=[snapshot?.updated_at?tr("上次采集：{0}", new Date(snapshot.updated_at*1000).toLocaleString()):tr("尚未完成采集"),
+    data?.cutoff>0 ? tr("仅统计 {0} 之后的请求", new Date(data.cutoff*1000).toLocaleString()) : ""].filter(Boolean).join(" · ");
   const clear=async()=>{
     if (await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
   };
   return <section className="token-usage" aria-label={tr("Claude 本地用量")}>
-    {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
+    {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy || held} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
     {!data && <p className="token-loading" role="status">{tr("正在读取本地统计…")}</p>}
     {data && <>
-      <dl className="token-totals">
-        <div><dd>{compactTokens(total)}</dd><dt>{tr("全年已记录 Token")}</dt></div>
-        <div><dd>{compactTokens(sums.output_tokens)}</dd><dt>{tr("输出 Token")}</dt></div>
-        <div><dd>{sums.requests.toLocaleString()}</dd><dt>{tr("已记录请求")}</dt></div>
-        <div><dd>{activeDays}<small>{" " + tr("天")}</small></dd><dt>{tr("活跃天数")}</dt></div>
-      </dl>
+      {/* Option C: each control sits on what it changes. The totals card
+          carries the state of the numbers in it and 刷新统计; year, 口径 and
+          筛选 are the heading of the calendar. */}
+      <div className="token-summary">
+        <dl className="token-totals">
+          <div><dd>{compactTokens(total)}</dd><dt>{tr("全年已记录 Token")}</dt></div>
+          <div><dd>{compactTokens(sums.output_tokens)}</dd><dt>{tr("输出 Token")}</dt></div>
+          <div><dd>{sums.requests.toLocaleString()}</dd><dt>{tr("已记录请求")}</dt></div>
+          <div><dd>{activeDays}<small>{" " + tr("天")}</small></dd><dt>{tr("活跃天数")}</dt></div>
+        </dl>
+        <div className="token-summary-status">
+          <StatusIcon state={error ? "fail" : level} size={14}/>
+          {error ? <span className="token-status-text token-status-failed" role="alert">{tr(error)}<button type="button" className="text-button" disabled={busy || held} onClick={()=>load(data.enabled && data.available?{action:"refresh"}:undefined)}>{tr("重试")}</button></span>
+            : <span className="token-status-text" role="status">{states.length ? states.map((state,index)=><React.Fragment key={state.text}>{index>0 && <span aria-hidden="true">{" · "}</span>}<span title={state.tip}>{state.text}</span></React.Fragment>) : tr("已启用")}</span>}
+          <span className="token-status-time">{collected}</span>
+          <button type="button" className="icon-button token-icon-button token-refresh" aria-label={tr("刷新统计")} title={busy?tr("正在读取…"):tr("刷新统计")}
+            disabled={busy || held || !data.enabled || !data.available} onClick={()=>load({action:"refresh"})}><RefreshCw size={14} aria-hidden="true" className={busy?"token-spinning":""}/></button>
+        </div>
+      </div>
       <section className="token-activity" ref={activityRef} aria-labelledby="token-heatmap-title">
-        <div className="token-section-heading"><h3 id="token-heatmap-title">{tr("{0} 年活动", activeYear)}</h3><span>{activeMetricLabel}</span></div>
+        <div className="token-section-heading">
+          <h3 id="token-heatmap-title"><MenuSelect label={tr("统计年份")} display={tr("{0} 年活动", activeYear)} className="token-year" value={activeYear} onChange={setYear} options={years.map(value=>[value,tr("{0} 年", value)])}/></h3>
+          <div className="token-heading-tools">
+            {filterGroups.length>0 && <FilterMenu groups={filterGroups}/>}
+            <MenuSelect label={tr("统计口径")} value={metric} onChange={setMetric} options={tokenMetrics.map(([key,label])=>[key,tr(label)])}/>
+          </div>
+        </div>
         <div className="token-heat-scroll" ref={heatScroll} onScroll={clearHoverNow}><div className="token-heatmap" style={{"--token-weeks":calendar.at(-1).column+1}} onPointerLeave={clearHoverNow}>
           {calendar.filter(item=>item.date.endsWith("-01")).map(item=><span className="token-month" key={item.date} style={{gridColumn:item.column+1}}>{new Date(2000, Number(item.date.slice(5,7))-1, 1).toLocaleDateString(document.documentElement.lang || undefined, {month:"short"})}</span>)}
           {calendar.map((item,index)=>{const value=metricValue(days.get(item.date),metric);const future=item.date>today;return <button key={item.date} id={"token-day-"+item.date}
@@ -249,40 +361,27 @@ export function TokenUsagePanel({ onConfirm }) {
         <div className="token-section-heading"><h3 id="token-trend-title">{tr("用量趋势")}</h3><div className="token-segments" role="group" aria-label={tr("曲线周期")}>{[["daily",tr("每天")],["weekly",tr("每周")],["cumulative",tr("累计总量")]].map(([key,label])=><button key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{label}</button>)}</div></div>
         <UsageCurve key={chartKey} series={series} mode={mode} metric={metric}/>
       </section>
-      <div className="token-controls-section">
-        <div className="token-controls-bar">
-          <div className="token-filters">
-            <label>{tr("年份")}<InlineSelect inline aria-label={tr("统计年份")} value={activeYear} onValueChange={setYear}>{years.map(value=><option key={value} value={value}>{tr("{0} 年", value)}</option>)}</InlineSelect></label>
-            <label>{tr("统计口径")}<InlineSelect inline aria-label={tr("统计口径")} value={metric} onValueChange={setMetric}>{tokenMetrics.map(([key,label])=><option key={key} value={key}>{tr(label)}</option>)}</InlineSelect></label>
-            {models.length>0 && <label>{tr("模型")}<InlineSelect inline aria-label={tr("筛选模型")} value={model} onValueChange={setModel}><option value="all">{tr("全部模型")}</option>{models.map(value=><option key={value} value={value}>{value}</option>)}</InlineSelect></label>}
-            {sources.length>0 && <label>{tr("日志来源")}<InlineSelect inline aria-label={tr("筛选日志来源")} value={source} onValueChange={setSource}><option value="all">{tr("全部来源")}</option>{sources.map(value=><option key={value} value={value}>{data.sources?.[value] ? localizeBackendMessage(data.sources[value], tr) : tr("未知配置")}</option>)}</InlineSelect></label>}
-            {clients.length>0 && <label>{tr("运行入口")}<InlineSelect inline aria-label={tr("筛选运行入口")} value={client} onValueChange={setClient}><option value="all">{tr("全部入口")}</option>{clients.map(([key,label])=><option key={key} value={key}>{tr(label)}</option>)}</InlineSelect></label>}
-          </div>
-          <button className="token-refresh" disabled={busy || !data?.enabled || !data?.available} onClick={()=>load({action:"refresh"})}><RefreshCw size={14} className={busy?"token-spinning":""}/> {busy?tr("正在读取…"):tr("刷新统计")}</button>
-        </div>
-        {error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy} onClick={()=>load(data?.enabled && data?.available?{action:"refresh"}:undefined)}>{tr("重试")}</button></p>}
-        {!data.available && <p className="token-notice" role="status">{tr("环境尚未就绪，显示上次保存的统计。启动环境并完成组件更新后可刷新。")}</p>}
-        {!data.enabled && <p className="token-notice" role="status">{tr("统计已暂停，已保存的计数继续保留。")}</p>}
-        {snapshot?.pending && <p className="token-notice" role="status">{tr("部分记录尚未读完，将在后续采集中继续处理。")}</p>}
-        {snapshot?.invalid_records>0 && <p className="token-notice" role="status">{tr("有 {0} 条记录无法解析，当前统计可能不完整。", snapshot.invalid_records.toLocaleString())}</p>}
-        {rows.length===0 && <p className="token-empty">{tr("尚无可统计的 Token 记录")}</p>}
-      </div>
       {breakdown.length>0 && <section className="token-breakdown" aria-labelledby="token-breakdown-title">
         <div className="token-section-heading"><h3 id="token-breakdown-title">{tr("按运行入口分布")}</h3><span>{tr("{0} 年", activeYear)} · {tr(tokenMetrics.find(([key])=>key===metric)?.[1])}</span></div>
         <table aria-label={tr("运行入口用量")}><thead><tr><th scope="col">{tr("入口")}</th><th scope="col">{tr("Token / 占比")}</th><th scope="col">{tr("请求")}</th></tr></thead>
           <tbody>{breakdown.map(item=>{const share=classifiedTotal>0?item.value/classifiedTotal*100:0;return <tr key={item.client}>
-            <th scope="row"><button onClick={()=>setClient(item.client)} aria-label={tr("只看{0}", tr(usageClients.find(([key])=>key===item.client)?.[1]))}>{tr(usageClients.find(([key])=>key===item.client)?.[1])}</button><div className="token-client-track" aria-hidden="true"><span style={{width:`${share}%`}}/></div></th>
+            <th scope="row"><span className="token-client-name">{tr(usageClients.find(([key])=>key===item.client)?.[1])}</span><div className="token-client-track" aria-hidden="true"><span style={{width:`${share}%`}}/></div></th>
             <td aria-label={tr("{0} Token，占比 {1}%", (item.value.toLocaleString()), (share.toFixed(1)))}>{compactTokens(item.value)}<small>{share.toFixed(1)}%</small></td><td>{item.requests.toLocaleString()}</td>
           </tr>;})}</tbody></table>
       </section>}
-      <details className="token-settings"><summary>{tr("统计范围与隐私")}</summary>
-        <p>{tr("仅提取时间、模型、入口分类及四类 Token 计数，不保存对话、代码或密钥。总量包含输入、输出、缓存读取和缓存写入；它不能直接换算成订阅剩余额度或实际费用。")}</p>
-        <p>{snapshot?.timezone ? tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计（{0}）。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。", snapshot.timezone) : tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。")}</p>
-        <p>{tr("运行入口依据每条用量记录中的客户端标识，表示请求的发起入口，不代表实际执行机器。缺少标识、无法识别或同一请求的标识冲突时归入“未知入口”。升级前已采集但原日志已删除的计数继续保留，无法补分入口。")}</p>
-        <p>{tr("工作台运行、环境就绪且已解锁时约每分钟采集一次。暂停后停止读取，重新启用会补读仍保留的日志。")}</p>
-        <div className="token-settings-actions"><label className="check-line">{tr("启用本地统计")}<input type="checkbox" role="switch" checked={data.enabled} disabled={busy} onChange={event=>load({action:"configure",enabled:event.target.checked})}/></label><button disabled={busy || !data.available} onClick={clear}>{tr("清除统计")}</button></div>
-      </details>
-      <p className="token-updated">{snapshot?.updated_at?tr("上次采集：{0}", (new Date(snapshot.updated_at*1000).toLocaleString())):tr("尚未完成采集")}{data.cutoff>0?" · " + tr("仅统计 {0} 之后的请求", new Date(data.cutoff*1000).toLocaleString()):""}</p>
+      {/* 本地统计: one settings row, as the cards below it. */}
+      <div className="settings-card token-local-card">
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <strong className="token-local-title">{tr("本地统计")}<PrivacyInfo snapshot={snapshot}/></strong>
+          </div>
+          <div className="settings-row-control token-local-controls">
+            <button type="button" className="quiet-button" disabled={busy || held || !data.available} onClick={clear}>{tr("清除统计")}</button>
+            <input type="checkbox" role="switch" aria-label={tr("启用本地统计")} title={tr("启用本地统计")} checked={data.enabled} disabled={busy || held}
+              onChange={event=>load({action:"configure",enabled:event.target.checked})}/>
+          </div>
+        </div>
+      </div>
     </>}
   </section>;
 }

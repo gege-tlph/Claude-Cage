@@ -11,7 +11,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
-// One conversation history for all accounts (user decision, 2026-11-30).
+// One conversation history for all accounts.
 // In the environment, an account's projects/ and file-history/ are bind
 // mounts of ~/.claude's (claude-account share_history), so every login and
 // every entry point (workbench, cage claude, cage run, a shell's claude)

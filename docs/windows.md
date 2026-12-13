@@ -34,7 +34,7 @@ DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 
 Windows 快捷键以 `Ctrl` 为主：`Ctrl+O` 打开项目、`Ctrl+T` 新建网页、`Ctrl+L` 定位地址栏、`Ctrl+W` 关闭标签，`Ctrl+Shift+Enter` 新建终端。终端使用 `Ctrl+Shift+C/V` 复制粘贴，`Ctrl+C` 中断命令。
 
-网页输入框短暂失焦时，工作台会尝试恢复同一标签和窗格的键盘输入。恢复期间的点击、按键、切换标签、打开设置或切换窗口会取消这次自动恢复，保留用户选择的焦点。如果网页仍不接收按键，可重新点击输入框；尚未确认的输入法组合文字会在失焦时取消。用 Alt+Tab 等方式切到其他窗口再回到 Cage 时，Cage 浏览器等远程画面里的输入框继续接收键盘和输入法输入，无需重新点击；切走前仍按住的按键（如 Alt）会在环境中松开。
+网页输入框短暂失焦时，工作台会尝试恢复同一标签和窗格的键盘输入。恢复期间的点击、按键、切换标签、打开设置或切换窗口会取消这次自动恢复，保留用户选择的焦点。如果网页仍不接收按键，可重新点击输入框；尚未确认的输入法组合文字会在失焦时取消。用 Alt+Tab 等方式切到其他窗口再回到 Cage 时，Cage 浏览器等远程画面里的输入框继续接收键盘和输入法输入，无需重新点击；切走前仍按住的按键（如 Alt）会在环境中松开。Cage 窗口里的浏览器标签和账号桌面在页面内完成中文组字，和 Claude Desktop 一样，微软拼音可以连续输入；英文按键和终端里的中文输入不经过这条路径。
 
 窗口仅保留系统标题栏，工作台直接占据下方区域。文件、项目和设置操作使用工作台入口与快捷键；检查应用更新和版本信息可从托盘图标的右键菜单打开。窗口首次打开时按当前屏幕的可用区域居中，并适配 Windows 显示缩放。手动调整后的窗口尺寸和最大化状态会保存；换屏或降低分辨率时，窗口保持在当前屏幕内。后台启动与版本检测不显示命令行窗口。
 
@@ -174,3 +174,5 @@ $env:Path = "$(Join-Path $tools 'nsis-3.13');$env:Path"
 `/DIAGNOSTICS=<文件>` 让安装程序把当前阶段（`phase`）、结果（`status`）和 `helperExit` 写进这个 JSON 文件，每进入一个阶段更新一次。`/S` 或 `/UPDATE` 没有这个参数时，同一条记录写到临时目录的 `Cage-setup-diagnostics.json`。解包时 `helperExit` 为 `unpack_files`；写出 `Uninstall.exe` 时阶段是 `writing_uninstaller`，`helperExit` 为 `write_uninstaller`。解压程序文件失败时（`phase` 为 `unpacking_application`），文件里还有 `unpack`：`file` 是第一个大小不对（`state` 为 `size`）或缺失（`state` 为 `missing`）的文件，路径相对于程序目录；`written` 和 `total` 是完整写入的文件数和文件总数；`freeBytes` 是安装目录所在盘的剩余空间。
 
 在部分受限的自动化环境或沙箱里，`/S` 静默安装会在 NSIS 初始化之前退出：退出码为 2，诊断文件也没有生成。同样的环境里最小的 NSIS 安装包也会这样退出，与 Cage 的安装脚本无关。这种环境可以用 7-Zip 解开安装包（`7z x Cage-<版本>-windows-amd64-setup.exe -o<目录>`），解出的 `$_<数字>_` 目录就是程序目录，直接运行其中的 `Cage.exe` 即可。这样得到的副本没有登记为安装，不能在应用内更新，也不会出现在“应用和功能”里；换版本时重新解包，删除时直接删除目录。电脑上没有 WebView2 运行时的话，先运行目录中的 `resources\runtime\MicrosoftEdgeWebView2RuntimeInstallerX64.exe`。
+
+安装或卸载前，安装器会以独占方式打开 `Cage.exe`、`resources\cage.exe`、`resources\mihomo.exe` 和 `resources\runtime\qemu\qemu-system-x86_64.exe`，确认它们没有被使用。阶段 `checking_destination`、更新中的 `rechecking_running_application` 或卸载的 `checking_stopped_processes` 中任一文件仍被打开时，`helperExit` 为 `application_file_in_use`，记录里多一个 `busyFile`，值为该文件相对安装目录的路径，例如 `{"phase":"checking_destination","status":"failed","helperExit":"application_file_in_use","busyFile":"resources\\runtime\\qemu\\qemu-system-x86_64.exe"}`。安装器无法判断是哪个进程打开了文件，所以不记录、也不结束任何进程。环境已停止时，关闭仍在使用该文件的程序（例如另开的 QEMU、杀毒软件扫描或调试工具）再重试。应用内更新失败时，更新结果也会写出这个文件。

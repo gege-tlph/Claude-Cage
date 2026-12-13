@@ -120,10 +120,12 @@ try {
   await renameDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "主力桌面", exact: true }).waitFor();
 
-  // Start the bound instance so its pane is open, then verify sidebar collapse/expand and rename.
+  // Show the bound instance (its row starts nothing: 未启动 and 打开),
+  // start it with 打开, then verify sidebar collapse/expand and rename.
   await page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).click();
   const pane = page.locator(`#desktop-pane-${instanceA}`);
   await pane.waitFor();
+  await pane.locator(".desktop-not-started").getByRole("button", { name: "打开", exact: true }).click();
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   const runningRowButton = page.getByRole("button", { name: "#01 工作账号 · 运行中", exact: true });
@@ -182,10 +184,13 @@ try {
   assert.equal(await flatDesktopButton.getAttribute("aria-expanded"), null);
   assert.equal(await flatDesktopButton.getAttribute("title"), "Claude Desktop · 待登录 Desktop");
 
-  // Clicking the flat row opens the sole remaining instance directly.
+  // Clicking the flat row shows the sole remaining instance directly; 打开
+  // starts it.
   await flatDesktopButton.click();
   const pendingPane = page.locator(`#desktop-pane-${pendingB}`);
   await pendingPane.waitFor();
+  await pendingPane.locator(".desktop-not-started").getByRole("button", { name: "打开", exact: true }).click();
+  await pendingPane.locator(".desktop-not-started").waitFor({ state: "detached" });
 
   // Hovering the flat row shows stop + create actions (no delete/rename).
   await flatDesktopButton.hover();
@@ -197,7 +202,14 @@ try {
 
   // Account remains available when creating a second Desktop from flat mode, and creating transitions back to expanded tree mode.
   await flatActions.getByRole("button", { name: "新建 Desktop", exact: true }).click();
+  // The account list floats under its button: 打开 Desktop stays where it was.
+  const openDesktop = page.getByRole("button", { name: "打开 Desktop", exact: true });
+  const openBefore = await openDesktop.boundingBox();
   await page.getByRole("combobox", { name: "Desktop 所属账号" }).click();
+  const accountList = page.getByRole("listbox", { name: "Desktop 所属账号选项" });
+  await accountList.waitFor();
+  assert.deepEqual(await openDesktop.boundingBox(), openBefore, "the account list pushed the form down");
+  assert.equal(await accountList.evaluate((node) => getComputedStyle(node).position), "fixed");
   await page.getByRole("option", { name: "#01 工作账号" }).click();
   await page.getByRole("button", { name: "打开 Desktop", exact: true }).click();
   await page.locator(".account-desktop-list").waitFor();
@@ -215,7 +227,7 @@ try {
   assert.ok(restoreBox.y >= openBox.y + openBox.height, "恢复默认 Desktop sits on its own row under 打开 Desktop");
   await restoreButton.click();
   const restore = page.getByRole("dialog", { name: "恢复默认 Desktop？", exact: true });
-  await restore.getByText("旧应用资料会归档。", { exact: true }).waitFor();
+  await restore.getByText("默认 Desktop 将重新创建，并且需要重新登录，旧的应用资料将移到归档文件夹。", { exact: true }).waitFor();
   await restore.getByRole("button", { name: "取消", exact: true }).click();
   await restore.waitFor({ state: "hidden" });
   assert.equal(defaultRemoved, true);

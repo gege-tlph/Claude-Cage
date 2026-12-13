@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/env"
 	"github.com/Lee-xeo/Claude-Cage/internal/gitx"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -54,7 +55,7 @@ func (f envFile) write(data []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	if err := os.Rename(tmp.Name(), f.path); err != nil {
+	if err := durable.Replace(tmp.Name(), f.path); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}

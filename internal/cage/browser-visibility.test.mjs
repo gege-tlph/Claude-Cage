@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BrowserVisibility, openedInNewWindow, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
+import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 
 test("closing a popup returns to its opener rather than the oldest tab", () => {
   const unrelated = { targetId: "unrelated" }, opener = { targetId: "login" };
@@ -182,4 +182,41 @@ test("a tab in a window of its own is followed, a background tab is not", async 
   assert.equal(await openedInNewWindow(cdp, "background", "active"), false);
   assert.equal(await openedInNewWindow(cdp, "active", "active"), false);
   assert.equal(await openedInNewWindow(cdp, "shifted", ""), false);
+});
+
+test("opening the network reloads only the tabs on an error page and waits for them", async () => {
+  const pages = new Map([
+    ["site", { unreachableUrl: "https://example.org/" }],
+    ["fine", {}],
+    ["editor", { unreachableUrl: "http://127.0.0.1:18080/" }],
+    ["down", { unreachableUrl: "https://down.example/" }],
+  ]);
+  const calls = [];
+  let clock = 0;
+  const cdp = async (method, params, sid) => {
+    calls.push(`${method} ${sid}`);
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: sid, ...pages.get(sid) } } };
+    if (method === "Page.reload" && sid === "site") pages.set("site", {});
+    return {};
+  };
+  const result = await reloadUnreachableTabs({
+    tabs: [{ targetId: "site" }, { targetId: "fine" }, { targetId: "editor" }, { targetId: "down" }, { targetId: "gone" }],
+    cdp, session: async id => { if (id === "gone") throw new Error("Tab no longer exists"); return id; },
+    skip: tab => tab.targetId === "editor",
+    timeout: 1000, now: () => clock, wait: async ms => { clock += ms; },
+  });
+  assert.deepEqual(result, { reloaded: 2, unreachable: 1 });
+  assert.deepEqual(calls.filter(call => call.startsWith("Page.reload")), ["Page.reload site", "Page.reload down"]);
+  assert.ok(!calls.includes("Page.getFrameTree editor"));
+  assert.ok(clock >= 1000, "a site still down is waited for until the time is up");
+});
+
+test("no tab on an error page returns at once", async () => {
+  let waited = false;
+  const result = await reloadUnreachableTabs({
+    tabs: [{ targetId: "a" }], cdp: async () => ({ frameTree: { frame: {} } }), session: async id => id,
+    wait: async () => { waited = true; },
+  });
+  assert.deepEqual(result, { reloaded: 0, unreachable: 0 });
+  assert.equal(waited, false);
 });

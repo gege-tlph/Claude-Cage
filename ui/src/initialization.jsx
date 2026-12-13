@@ -92,7 +92,7 @@ function Initialization({ initial, onComplete }) {
   const storageRedirected = useRef(false);
   const [status, setStatus] = useState(null);
   const [proxy, setProxy] = useState(null);
-  // Only after 从 Ferry 配置 (user, 2026-11-29): the chain the Ferry setup
+  // Only after 从 Ferry 配置: the chain the Ferry setup
   // applied ends at a Ferry exit; when it answers, 系统与存储 goes straight on
   // to the install, skipping 网络代理. 从 Cage 配置 always shows that step.
   // 上一步 from the install still opens it.
@@ -240,7 +240,7 @@ function Initialization({ initial, onComplete }) {
     });
   }
   async function stop() {
-    if (!await confirm({ title: "停止当前安装？", body: "安装进度、已下载文件和虚拟磁盘会保留。你可以在此界面继续安装。", confirm: "停止安装" })) return TOOL_CANCELED;
+    if (!await confirm({ title: "停止当前安装？", body: "下次可从停下的地方继续安装，确认停止当前安装吗？", confirm: "停止安装" })) return TOOL_CANCELED;
     await run(async () => { const accepted = await setupApi("/stop", {}); setStatus(current => ({ ...current, job: { ...accepted, running: true } })); });
   }
   async function waitForJob(accepted, kind) {
@@ -261,7 +261,7 @@ function Initialization({ initial, onComplete }) {
   // stop. Confirm first, then start only after the accepted stop has finished.
   async function restart() {
     const running = status.vm_running;
-    if (!await confirm({ title: running ? tr("重启环境并检查？") : tr("启动环境并检查？"), body: tr("当前终端会话会结束。检查通过前外网保持关闭。"), confirm: running ? tr("重启并检查") : tr("启动并检查") })) return TOOL_CANCELED;
+    if (!await confirm({ title: running ? tr("重启环境并检查？") : tr("启动环境并检查？"), body: running ? tr("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。") : "", confirm: running ? tr("重启并检查") : tr("启动并检查") })) return TOOL_CANCELED;
     await run(async () => {
       const current = await setupApi("/status");
       if (!alive.current) return;
@@ -295,7 +295,7 @@ function Initialization({ initial, onComplete }) {
     });
   }
   async function back() {
-    if (step === "proxy" && proxyDirty && !await confirm({ title: "放弃尚未应用的代理修改？", body: "已经保存并应用的代理会保留，当前未应用的表单修改会丢弃。", confirm: "放弃修改" })) return;
+    if (step === "proxy" && proxyDirty && !await confirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" })) return;
     setProxyDirty(false);
     setStep(step === "install" ? "proxy" : pending && !canReselect || account?.guest_system ? "install" : "system");
   }
@@ -436,6 +436,6 @@ function Initialization({ initial, onComplete }) {
       {(status || connectionError) && navigation && !busy && <div className="initialization-support"><button className="text-button" onClick={() => navigation.open()}>{tr("只连接 SSH 主机")}</button></div>}
     </section>
     {details && <Modal title={tr("最近一次检查结果")} onClose={() => setDetails(false)}><InitializationDetails status={status} /></Modal>}
-    {dialog && <Modal title={dialog.title} onClose={() => settleDialog(false)} footer={<><button onClick={() => settleDialog(false)}>{tr("取消")}</button><button className="primary" onClick={() => settleDialog(true)}>{tr(dialog.confirm)}</button></>}><div className="modal-body"><p>{tr(dialog.body)}</p></div></Modal>}
+    {dialog && <Modal title={dialog.title} onClose={() => settleDialog(false)} footer={<><button onClick={() => settleDialog(false)}>{tr("取消")}</button><button className="primary" onClick={() => settleDialog(true)}>{tr(dialog.confirm)}</button></>}><div className="modal-body">{dialog.body && <p>{tr(dialog.body)}</p>}</div></Modal>}
   </InitializationFrame>;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeAccountRoute, ferryNode, nodeName, startLoginOnRoute, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
+import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, ferryNode, nodeName, startLoginOnRoute, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
 
 const sources = [
   { id: "airport", name: "iKuuu", nodes: [{ id: "hk", name: "香港 01" }, { id: "old", name: "台湾", blocked_reason: "legacy" }] },
@@ -59,8 +59,8 @@ test("a route that restarts the core is sent again only after the user agreed, t
   await assert.rejects(changeAccountRoute({ send: async () => { throw new Error("请先关闭该账号的终端"); }, confirm: async () => assert.fail("asked") }, {}), /请先关闭/);
 });
 
-// An account whose Desktop runs, with its browser or without (user and
-// cage-7d, 2026-12-03): the one question names the closing windows, and the
+// An account whose Desktop runs, with its browser or without:
+// the one question names the closing windows, and the
 // reply agrees to what it named, nothing more.
 test("a route that closes the account's windows is agreed to as asked", async () => {
   for (const [recovery, consent] of [
@@ -129,4 +129,32 @@ test("a sign-in waits for its route to be applied, and starts only once the user
 test("nodes are named across sources", () => {
   assert.equal(nodeName(sources, "us"), "洛杉矶");
   assert.equal(nodeName(sources, "gone"), "");
+});
+
+test("撤销添加 asks once, naming what closes, and the reply agrees to close it (live test 12-13)", async () => {
+  const run = async (closes, unknown, replies, backend) => {
+    const asked = [], sent = [];
+    const done = await undoAccountDraft({
+      ask: async (what) => { asked.push(what); return replies.shift(); },
+      send: async (input) => { sent.push(input); return backend(input); },
+    }, closes, unknown);
+    return { done, asked, sent };
+  };
+  const opens = (input) => {
+    if (!input.confirm_close) throw Object.assign(new Error("仍在运行"), { recovery: DRAFT_CLOSE_RECOVERY });
+  };
+  // The page knows the browser runs: one question names it.
+  assert.deepEqual(await run("browser", "browser", [true], opens), { done: true, asked: ["browser"], sent: [{ confirm_close: true }] });
+  // Nothing runs: no consent is sent.
+  assert.deepEqual(await run("", "browser", [true], () => {}), { done: true, asked: [""], sent: [{}] });
+  // No: nothing is sent.
+  assert.deepEqual(await run("desktop", "desktop", [false], opens), { done: false, asked: ["desktop"], sent: [] });
+  // Open when the page thought not: asked once more, naming it.
+  assert.deepEqual(await run("", "desktop", [true, true], opens), { done: true, asked: ["", "desktop"], sent: [{}, { confirm_close: true }] });
+  assert.deepEqual(await run("", "browser", [true, false], opens), { done: false, asked: ["", "browser"], sent: [{}] });
+  // Agreed already: the failure is not a question.
+  const stays = () => { throw Object.assign(new Error("仍在运行"), { recovery: DRAFT_CLOSE_RECOVERY }); };
+  await assert.rejects(run("browser", "browser", [true, true], stays), /仍在运行/);
+  await assert.rejects(run("", "browser", [true, true], stays), /仍在运行/);
+  await assert.rejects(run("", "browser", [true], () => { throw new Error("其他"); }), /其他/);
 });

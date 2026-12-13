@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -157,5 +158,5 @@ func writePrivateJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return durable.Replace(file.Name(), path)
 }

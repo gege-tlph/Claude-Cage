@@ -584,6 +584,19 @@ printf '%s\\n' "$@"
                                 text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout), {"flags": [], "subject": self.subject})
 
+    def test_unrunnable_browser_launcher_reports_the_cause(self):
+        # Upstream c85276bc (#1652): a launcher the system refuses to run
+        # stops the login with its cause instead of waiting forever.
+        runtime = runpy.run_path(source.with_name("client_runtime.py"), init_globals={"_controller_context": self.env})
+        with patch.object(os, "access", return_value=False):
+            with self.assertRaises(runtime["LauncherNotExecutable"]):
+                runtime["launcher"]("/bin/true", executable=True)
+        with patch.object(helper, "main", side_effect=helper._runtime["LauncherNotExecutable"]()):
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output):
+                self.assertEqual(helper.entrypoint(["login", FIRST]), 1)
+        self.assertIn("打开授权页失败，原因是环境的临时目录和主目录缓存都不允许执行程序。解决建议：", output.getvalue())
+
     def test_installed_account_symlink_finds_its_versioned_runtime(self):
         installed = self.home / "version"
         (installed / "bin").mkdir(parents=True)

@@ -3,13 +3,15 @@ import { api } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
+import { resourceOutOfRange, resourceRestart } from "./settings-pending.mjs";
+import { keepReading, lastReading } from "./last-reading.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
 function resourceNames(draft, data, preallocate) {
   const names = [];
   if (!draft.automatic) {
-    if (draft.memory_gib !== data.memory_gib) names.push("内存上限");
     if (draft.cpus !== data.cpus) names.push("CPU 上限");
+    if (draft.memory_gib !== data.memory_gib) names.push("内存上限");
     if (draft.disk_gib !== data.disk_gib) names.push("硬盘上限");
   }
   if (preallocate !== Boolean(data.preallocate)) names.push("启动时分配全部内存");
@@ -18,6 +20,7 @@ function resourceNames(draft, data, preallocate) {
 }
 
 const gib = (bytes) => `${(bytes / 1073741824).toFixed(1)} GiB`;
+
 const allocationFrom = (data) => ({
   automatic: data.automatic,
   memory_gib: data.memory_gib,
@@ -30,18 +33,25 @@ const allocationFrom = (data) => ({
 // The settings page commits these through its one submit bar (onPending):
 // while the environment runs, 应用并重启 or 下次启动生效 (design 2026-12-07).
 // One measure of the running environment: its name, the value, the limit
-// this start runs with, and a bar when the value is a share.
-function ResourceTile({ name, value, limit, ratio }) {
+// this start runs with, and a bar when the value is a share. With no
+// reading (stopped, or no sample yet) the tile stays, a dash and an empty
+// bar, so nothing moves when one comes; waiting, the bar
+// breathes.
+function ResourceTile({ name, value, limit, ratio, bar = false, waiting = false }) {
   const share = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
   return <div className="resource-tile">
     <span className="resource-tile-name">{name}</span>
-    <strong>{value}</strong>
-    {share !== null && <span className="resource-tile-bar" role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><span style={{ width: `${share * 100}%` }} /></span>}
+    {value == null ? <strong className="resource-tile-none" aria-label={waiting ? undefined : name}>—</strong> : <strong>{value}</strong>}
+    {share !== null ? <span className="resource-tile-bar" role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><span style={{ width: `${share * 100}%` }} /></span>
+      : bar && <span className={`resource-tile-bar${waiting ? " waiting" : ""}`} aria-hidden="true" />}
     {limit && <small>{limit}</small>}
   </div>;
 }
 
-export function ResourceSettings({ status, onConfirm, onPending }) {
+// startWay: what a start does now (startRoute, settings.jsx): the apply below
+// starts the environment, so it goes only when that is "start"; "network"
+// (no proxy yet) leads there by onStartRoute, as home's 启动环境 does.
+export function ResourceSettings({ status, onConfirm, onPending, startWay = "start", onStartRoute }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const [data, setData] = useState(null);
@@ -49,16 +59,23 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const [readError, setReadError] = useState("");
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
+  const shown = useRef(null);
   useEffect(() => {
     if (data && data.runtime !== "container") {
-      setDraft((current) => !current || (current.automatic && data.automatic) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
+      const previous = shown.current;
+      shown.current = data;
+      // A draft nobody edited follows the saved allocation, also when it
+      // changed elsewhere (放弃修改 in the status bar's 待重启).
+      const untouched = (current) => previous && current.preallocate === undefined &&
+        ["automatic", "memory_gib", "cpus", "disk_gib"].every((key) => current[key] === previous[key]);
+      setDraft((current) => !current || (current.automatic && data.automatic) || untouched(current) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
     }
   }, [data]);
-  const form = useRef(null);
-  // save stores the allocation without a restart; true when stored. Values
-  // out of range stay in the form with the browser's own notice.
+  // save stores the allocation without a restart; true when stored. A value
+  // out of range is not sent: the submit bar waits (ready below) and the
+  // field says so (aria-invalid), its help text naming the range.
   const save = async () => {
-    if (form.current && !form.current.reportValidity()) return false;
+    if (outOfRange.length) return false;
     setStarting(true);
     try {
       await api("/environment/resources", { allocation: draft });
@@ -92,11 +109,11 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const apply = async () => {
     if (!(await onConfirm(shrinkingDisk ? {
       title: tr("应用配置并缩小虚拟硬盘？"),
-      body: tr("正在运行的命令会结束，环境会重启以安全检查并缩小文件系统、释放多余主机磁盘空间。项目文件、账户和登录数据都会保留，失败会自动恢复原磁盘。"),
+      body: tr("停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。应用配置并调整虚拟硬盘，如果失败将自动恢复原硬盘大小。"),
       confirm: tr("确认并调整硬盘"),
     } : {
       title: "重启并应用已保存的资源配置？",
-      body: "正在运行的命令会结束，浏览器和编辑器会重启。请先保存内容；项目文件和登录数据保留。手动暂停的网络仍保持暂停。",
+      body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
       confirm: "重启并应用",
     }))) return;
     setStarting(true);
@@ -106,12 +123,20 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   };
   const observation = data?.observation;
   const guest = observation?.guest;
-  const fresh = observation && Date.now() - Date.parse(observation.observed_at) < 10000;
+  const fresh = Boolean(data?.running && observation && Date.now() - Date.parse(observation.observed_at) < 10000);
+  // The environment's disk keeps its contents while stopped: its last
+  // reading still holds then.
+  const freshDisk = fresh && guest?.disk_total_bytes ? { used: guest.disk_used_bytes, total: guest.disk_total_bytes } : null;
+  useEffect(() => { if (freshDisk) keepReading("environment-disk", freshDisk); }, [freshDisk?.used, freshDisk?.total]);
+  const disk = freshDisk || (!data?.running && lastReading("environment-disk")) || null;
   const resourceError = error || readError || data?.resource_error;
   const resourcesVerified = data?.resources_verified === true && !resourceError;
   const busy = starting || status.job?.running;
   const preallocate = Boolean(draft?.preallocate ?? data?.preallocate);
   const minMemory = Math.max(data?.min_memory_gib || 2, preallocate ? data?.min_preallocated_gib || 0 : 0);
+  // No bubble of the browser's own for a value out of range (UI scan 12-14).
+  const outOfRange = draft && data ? resourceOutOfRange(draft, data, preallocate) : [];
+  const invalid = (key) => outOfRange.includes(key) || undefined;
   const switchPreallocate = (on) => {
     setDraft((current) => ({
       ...current,
@@ -123,10 +148,13 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   const saveRef = useRef(save);
   saveRef.current = save;
   const names = dirty ? resourceNames(draft, data, preallocate) : [];
+  // Whether the draft differs from what the running environment uses: set
+  // back to that, it is saved without a restart.
+  const restart = Boolean(dirty && data.running && resourceRestart(draft, data, preallocate));
   useEffect(() => {
     if (!onPending) return;
-    onPending(dirty ? { names, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
-  }, [onPending, dirty, names.join(), data]);
+    onPending(dirty ? { names, restart, ready: !outOfRange.length, save: () => saveRef.current(), undo: () => setDraft(allocationFrom(data)) } : null);
+  }, [onPending, dirty, restart, names.join(), data, outOfRange.join()]);
   useEffect(() => () => onPending?.(null), [onPending]);
   const edit = (key, value) => {
     setDraft((current) => ({ ...current, automatic: false, [key]: value === "" ? "" : Number(value) }));
@@ -147,31 +175,54 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
   if (data?.runtime === "container") return <section className="environment-versions" aria-label={tr("计算资源")}>
     <h4>{tr("服务器容器资源上限")}</h4>
     <div className="setting-summary-row"><span>{tr("资源限制核验")}</span><strong>{data.running ? resourcesVerified ? tr("已核验") : tr("未通过核验") : tr("环境未运行")}</strong></div>
-    <div className="setting-summary-row"><span>{tr("容器内存上限")}</span><strong>{data.running ? resourcesVerified ? gib(data.configured_memory_bytes) : tr("未核验") : gib(data.recommended_memory_bytes)}</strong></div>
     <div className="setting-summary-row"><span>{tr("容器 CPU 上限")}</span><strong>{data.running ? resourcesVerified ? tr("{0} 个逻辑核心", (data.configured_cpus)) : tr("未核验") : tr("{0} 个逻辑核心", (data.recommended_cpus))}</strong></div>
+    <div className="setting-summary-row"><span>{tr("容器内存上限")}</span><strong>{data.running ? resourcesVerified ? gib(data.configured_memory_bytes) : tr("未核验") : gib(data.recommended_memory_bytes)}</strong></div>
     <div className="setting-summary-row"><span>{tr("进程与线程总数上限")}</span><strong>{data.running ? resourcesVerified ? data.pids_limit : tr("未核验") : tr("运行后核验")}</strong></div>
     <p className="field-help">{data.running ? resourcesVerified ? tr("已从服务器核验容器所属资源组的实际限制。实时内存与 CPU 用量尚未提供。") : tr("无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。") : tr("环境尚未运行，当前显示部署配置中的资源上限。")}</p>
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
-    {/* 恢复默认 sits on the heading: one row less (user, 2026-12-07). */}
+    {/* 当前运行 first and always: the same four tiles stopped
+        or running, the limits it starts with. */}
+    {/* Stopped, the limits are what it starts with next: the saved ones. */}
+    {data && <div className="resource-runtime">
+      <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5>{!data.running && <small>{tr("环境未运行")}</small>}</div>
+      {/* Four tiles instead of eight rows: what is used, of what,
+          and the limit this start runs with. CPU first, as in the form. */}
+      <div className="resource-tiles">
+        <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.running ? data.configured_cpus : data.cpus))}
+          value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : null}
+          ratio={fresh && Number.isFinite(observation.cpu_percent) ? observation.cpu_percent / 100 : null} bar waiting={data.running && !fresh} />
+        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.running ? data.configured_memory_bytes : data.memory_gib * 1073741824))}
+          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : null}
+          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} bar waiting={data.running && !fresh} />
+        {(data.configured_disk_bytes > 0 || data.disk_gib > 0) && <ResourceTile name={tr("环境硬盘")} limit={tr("上限 {0}", gib(data.running || !data.disk_gib ? data.configured_disk_bytes : data.disk_gib * 1073741824))}
+          value={disk ? `${gib(disk.used)} / ${gib(disk.total)}` : null}
+          ratio={disk ? disk.used / disk.total : null} bar waiting={data.running && !fresh} />}
+        <ResourceTile name={tr("本机占用")} value={data.host_disk_allocated_bytes > 0 ? gib(data.host_disk_allocated_bytes) : null} />
+      </div>
+      {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
+      {fresh && observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
+      {fresh && !observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
+    </div>}
+    {/* 恢复默认 sits on the heading: one row less. */}
     <div className="resource-heading">
       <h4>{tr("计算资源")}</h4>
       {draft && data?.runtime !== "container" && <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>}
     </div>
-    {draft ? <form ref={form} className="resource-allocation" onSubmit={(event) => event.preventDefault()}>
+    {draft ? <form className="resource-allocation" noValidate onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
-        <label><span>{tr("内存上限")}</span>
-          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" required value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
-          <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
-        </label>
         <label><span>{tr("CPU 上限")}</span>
-          <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" required value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
+          <span className="resource-input"><input aria-label={tr("CPU 逻辑核心数")} aria-describedby="resource-cpu-help" type="number" min={data.min_cpus || 1} max={data.max_cpus} step="1" aria-invalid={invalid("cpus")} value={draft.cpus} onChange={(e) => edit("cpus", e.target.value)} /><span aria-hidden="true">{tr("逻辑核心")}</span></span>
           <small id="resource-cpu-help">{tr("默认") + " "}{data.recommended_cpus}{" " + tr("个 · 可调") + " "}{data.min_cpus || 1}–{data.max_cpus}{" " + tr("个")}</small>
         </label>
+        <label><span>{tr("内存上限")}</span>
+          <span className="resource-input"><input aria-label={tr("内存上限（GiB）")} aria-describedby="resource-memory-help" type="number" min={minMemory} max={data.max_memory_gib} step="1" aria-invalid={invalid("memory_gib")} value={draft.memory_gib} onChange={(e) => edit("memory_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
+          <small id="resource-memory-help">{tr("默认") + " "}{gib(data.recommended_memory_bytes)}{" " + tr("· 可调") + " "}{minMemory}–{data.max_memory_gib} GiB</small>
+        </label>
         <label><span>{tr("硬盘上限")}</span>
-          <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" required value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
+          <span className="resource-input"><input aria-label={tr("硬盘上限（GiB）")} aria-describedby="resource-disk-help" type="number" min={data.min_disk_gib || 16} max={data.max_disk_gib || 256} step="1" aria-invalid={invalid("disk_gib")} value={draft.disk_gib ?? ""} onChange={(e) => edit("disk_gib", e.target.value)} /><span aria-hidden="true">GiB</span></span>
           <small id="resource-disk-help">{tr("默认") + " "}{gib(data.recommended_disk_bytes || 24 * 1073741824)}{" " + tr("· 可调") + " "}{data.min_disk_gib || 16}–{data.max_disk_gib || 256} GiB</small>
         </label>
       </fieldset>
@@ -182,32 +233,13 @@ export function ResourceSettings({ status, onConfirm, onPending }) {
       </label>}
       {!data.running && data.disk_change_pending && !dirty && (
         <div className="resource-actions">
-          <button className="text-button" type="button" disabled={busy} onClick={apply}>
+          <button className="text-button" type="button" disabled={busy || !["start", "network"].includes(startWay)}
+            onClick={startWay === "start" ? apply : () => onStartRoute?.(startWay)}>
             {shrinkingDisk ? tr("立即应用并缩小硬盘") : tr("立即应用并启动环境")}
           </button>
         </div>
       )}
     </form> : !resourceError && <p role="status" className="field-help">{tr("正在读取资源配置…")}</p>}
-    {data?.running && <div className="resource-runtime">
-      <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5></div>
-      {/* Four tiles instead of eight rows (user 12-08): what is used, of what,
-          and the limit this start runs with. */}
-      <div className="resource-tiles">
-        <ResourceTile name={tr("内存")} limit={tr("上限 {0}", gib(data.configured_memory_bytes))}
-          value={fresh && guest ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}` : tr("等待采样")}
-          ratio={fresh && guest ? (guest.total_bytes - guest.available_bytes) / guest.total_bytes : null} />
-        <ResourceTile name="CPU" limit={tr("上限 {0}", tr("{0} 个逻辑核心", data.configured_cpus))}
-          value={fresh && Number.isFinite(observation.cpu_percent) ? `${observation.cpu_percent.toFixed(0)}%` : tr("等待采样")}
-          ratio={fresh && Number.isFinite(observation.cpu_percent) ? observation.cpu_percent / 100 : null} />
-        {data.configured_disk_bytes > 0 && <ResourceTile name={tr("环境硬盘")} limit={tr("上限 {0}", gib(data.configured_disk_bytes))}
-          value={fresh && guest?.disk_total_bytes ? `${gib(guest.disk_used_bytes)} / ${gib(guest.disk_total_bytes)}` : tr("等待采样")}
-          ratio={fresh && guest?.disk_total_bytes ? guest.disk_used_bytes / guest.disk_total_bytes : null} />}
-        {data.host_disk_allocated_bytes > 0 && <ResourceTile name={tr("本机占用")} value={gib(data.host_disk_allocated_bytes)} />}
-      </div>
-      {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
-      {observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
-      {!observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
-    </div>}
     {(resourceError || observation?.error) && <p role="alert" className="error-message"><SafetyMessage message={resourceError || observation.error} /></p>}
   </section>;
 }

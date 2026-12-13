@@ -1,6 +1,6 @@
 import { InlineSelect } from "./inline-select";
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Folder,
@@ -16,6 +16,11 @@ import { Modal } from "./views";
 import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { placeUnder } from "./place-under.mjs";
+import { withHttps } from "./web-address.mjs";
+
+// The folder list's last entry: a new folder, named in the list's place.
+const NEW_FOLDER = "\u0000new-folder";
 
 // The saved page is primary, folder context secondary, management actions quiet.
 // Reuse paper/strong/muted/line tokens, 8/12/16px spacing and existing modal forms.
@@ -31,6 +36,12 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const search = useRef();
   const toggle = useRef();
   const editorNode = useRef();
+  // The button an editor opened from: it floats under it (the
+  // star's 添加收藏 used to open in the middle of the window). Kept apart from the
+  // editor, whose fields go to the backend.
+  const [editorAnchor, setEditorAnchor] = useState(null);
+  const star = useRef();
+  const panelNode = useRef();
   const savingRef = useRef(false);
   const state = useRef();
   const favorite = data?.items.find((item) => item.url === current?.url);
@@ -56,6 +67,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const addCurrent = () => {
     if (!canSave || !data) return;
     setError("");
+    setEditorAnchor(star.current || null);
     setEditor({
       kind: "item",
       ...(favorite || {
@@ -117,6 +129,14 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
       if (!focusGiven) focusButton();
     };
   }, [open, returnFocusRef]);
+  // The panel floats under 收藏夹 (place-under.mjs), as the ⋯ menu does.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => placeUnder(toggle.current, panelNode.current);
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
   // Ctrl+W closes one layer: the editor, which listens itself, then the panel.
   const editing = Boolean(editor);
   useEffect(() => {
@@ -142,8 +162,14 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
       setSaving(false);
     }
   };
+  // 保存 waits for a name and, for a favorite, its address; a bare host is
+  // saved as an HTTPS address (UI scan 12-14: no bubble of the browser's own).
+  // 新建收藏夹 in the folder list puts a name field in its place (newFolder
+  // set): the favourite saves once that has a name too.
+  const editorReady = Boolean(editor?.title?.trim() && (editor.kind === "folder" || (editor.url?.trim() && (editor.newFolder === undefined || editor.newFolder.trim()))));
   const save = (event) => {
     event.preventDefault();
+    if (!editorReady) return;
     void run(async () => {
       if (editor.kind === "folder") {
         await mutation({
@@ -159,17 +185,17 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
             title: editor.newFolder.trim(),
           });
           folderID = next.folders.at(-1).id;
-          setEditor((draft) => ({
+          // Made: a retry saves into it, the list shows it again.
+          setEditor(({ newFolder: _made, ...draft }) => ({
             ...draft,
             folder_id: folderID,
-            newFolder: "",
           }));
         }
         await mutation({
           action: "save",
           id: editor.id || "",
           title: editor.title,
-          url: editor.url,
+          url: withHttps(editor.url),
           folder_id: folderID,
         });
       }
@@ -192,11 +218,12 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
     <>
       <div className="favorites-actions">
         {current && <button
+          ref={star}
           className={`${menu ? "browser-menu-item" : "icon-button"} favorite-star ${favorite ? "saved" : ""}`}
           role={menu ? "menuitem" : undefined}
           aria-label={favorite ? tr("编辑此页收藏") : tr("收藏此页")}
           title={`${favorite ? tr("编辑此页收藏") : tr("收藏此页")} ${shortcut("⌘D")}`}
-          disabled={!canSave || !data}
+          disabled={!canSave || !data || !ready}
           onClick={(event) => {
             event.currentTarget.focus();
             addCurrent();
@@ -228,6 +255,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
               }}
             />
             <section
+              ref={panelNode}
               className="favorites-panel"
               role="dialog"
               aria-label={tr("收藏夹")}
@@ -240,8 +268,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                   aria-label={tr("新建收藏夹")}
                   title={tr("新建收藏夹")}
                   disabled={!data || saving}
-                  onClick={() => {
+                  onClick={(event) => {
                     setError("");
+                    setEditorAnchor(event.currentTarget);
                     setEditor({ kind: "folder", title: "" });
                   }}
                 >
@@ -286,8 +315,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       aria-label={tr("重命名收藏夹")}
                       title={tr("重命名收藏夹")}
                       disabled={saving}
-                      onClick={() => {
+                      onClick={(event) => {
                         setError("");
+                        setEditorAnchor(event.currentTarget);
                         setEditor({ kind: "folder", ...selectedFolder });
                       }}
                     >
@@ -319,11 +349,6 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                   <div className="favorites-empty">
                     <Star size={24} />
                     <p>{query ? tr("没有匹配的收藏") : tr("这里还没有收藏")}</p>
-                    <span>
-                      {query
-                        ? tr("试试其他名称或网址。")
-                        : tr("点击地址栏旁的星标，保存常用网页。")}
-                    </span>
                   </div>
                 )}
                 {visible.map((item) => (
@@ -349,8 +374,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       aria-label={tr("编辑收藏 {0}", (item.title))}
                       title={tr("编辑收藏")}
                       disabled={saving}
-                      onClick={() => {
+                      onClick={(event) => {
                         setError("");
+                        setEditorAnchor(event.currentTarget);
                         setEditor({ kind: "item", ...item });
                       }}
                     >
@@ -372,6 +398,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
         createPortal(
           <div ref={editorNode} className="favorite-editor" data-browser-dialog>
             <Modal
+              anchor={editorAnchor?.isConnected ? editorAnchor : undefined}
               title={
                 editor.kind === "folder"
                   ? editor.id
@@ -413,7 +440,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     className="primary"
                     type="submit"
                     form="favorite-form"
-                    disabled={saving}
+                    disabled={saving || !editorReady}
                   >
                     {saving ? tr("保存中…") : tr("保存")}
                   </button>
@@ -423,13 +450,13 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
               <form
                 id="favorite-form"
                 className="favorite-form"
+                noValidate
                 onSubmit={save}
               >
                 <label>
                   {tr("名称")}
                   <input
                     aria-label={tr("收藏名称")}
-                    required
                     maxLength={250}
                     value={editor.title}
                     onChange={(event) =>
@@ -443,8 +470,10 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       {tr("网址")}
                       <input
                         aria-label={tr("收藏网址")}
-                        type="url"
-                        required
+                        type="text"
+                        inputMode="url"
+                        spellCheck={false}
+                        autoCapitalize="off"
                         value={editor.url}
                         onChange={(event) =>
                           setEditor({ ...editor, url: event.target.value })
@@ -453,39 +482,54 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     </label>
                     <label>
                       {tr("收藏夹")}
-                      <InlineSelect
-                        aria-label={tr("保存到收藏夹")}
-                        value={editor.folder_id}
-                        disabled={Boolean(editor.newFolder)}
-                        onValueChange={(next) =>
-                          setEditor({
-                            ...editor,
-                            folder_id: next,
-                          })
-                        }
-                      >
-                        <option value="">{tr("未分类")}</option>
-                        {data?.folders.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </InlineSelect>
-                    </label>
-                    <label>
-                      {tr("新建收藏夹（可选）")}
-                      <input
-                        aria-label={tr("新收藏夹名称")}
-                        maxLength={250}
-                        placeholder={tr("填写名称后，将收藏保存到新文件夹")}
-                        value={editor.newFolder || ""}
-                        onChange={(event) =>
-                          setEditor({
-                            ...editor,
-                            newFolder: event.target.value,
-                          })
-                        }
-                      />
+                      {editor.newFolder === undefined ? (
+                        <InlineSelect
+                          aria-label={tr("保存到收藏夹")}
+                          value={editor.folder_id}
+                          onValueChange={(next) =>
+                            setEditor(
+                              next === NEW_FOLDER
+                                ? { ...editor, newFolder: "" }
+                                : { ...editor, folder_id: next },
+                            )
+                          }
+                        >
+                          <option value="">{tr("未分类")}</option>
+                          {data?.folders.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.title}
+                            </option>
+                          ))}
+                          <option value={NEW_FOLDER}>{tr("新建收藏夹")}</option>
+                        </InlineSelect>
+                      ) : (
+                        <span className="favorites-folder-select">
+                          <input
+                            aria-label={tr("新收藏夹名称")}
+                            autoFocus
+                            maxLength={250}
+                            placeholder={tr("收藏夹名称")}
+                            value={editor.newFolder}
+                            onChange={(event) =>
+                              setEditor({
+                                ...editor,
+                                newFolder: event.target.value,
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={tr("取消新建收藏夹")}
+                            title={tr("取消新建收藏夹")}
+                            onClick={() =>
+                              setEditor(({ newFolder: _dropped, ...draft }) => draft)
+                            }
+                          >
+                            <X size={15} />
+                          </button>
+                        </span>
+                      )}
                     </label>
                   </>
                 )}

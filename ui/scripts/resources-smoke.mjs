@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const { browser, page, errors } = await createWorkbench();
 const windowsRuntime = process.env.CAGE_RESOURCE_RUNTIME === "hyperv";
@@ -26,7 +26,7 @@ async function saved(count) {
   assert.equal(saves.length, count, "the submit bar saved the resources");
 }
 async function open() {
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
   await page.getByLabel("内存上限（GiB）", { exact: true }).waitFor();
 }
@@ -38,8 +38,7 @@ try {
     assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).getAttribute("min"), "4");
     assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).getAttribute("min"), "2");
     await page.getByLabel("内存上限（GiB）", { exact: true }).fill("3");
-    await saveButton.click();
-    await page.waitForTimeout(300);
+    assert.equal(await saveButton.isDisabled(), true, "保存 with the memory under its range");
     assert.equal(saves.length, 0);
 
   }
@@ -47,7 +46,7 @@ try {
   await page.getByLabel("CPU 逻辑核心数", { exact: true }).fill("2");
   assert.equal(await page.getByText("没有未保存的修改", { exact: true }).count(), 0);
   // ← stays while changes wait; the submit bar names them and flashes.
-  await bar.getByText("内存上限 · CPU 上限", { exact: true }).waitFor();
+  await bar.getByText("CPU 上限 · 内存上限", { exact: true }).waitFor();
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("dialog").count(), 0, "no dialog while changes wait");
@@ -62,11 +61,32 @@ try {
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");
   assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).inputValue(), "2");
   const count = saves.length;
-  await page.getByLabel("内存上限（GiB）", { exact: true }).fill("13");
-  await saveButton.click();
-  await page.waitForTimeout(300);
+  // Out of range or empty: the field says so and the bar's 保存 waits, its
+  // tooltip naming the state, with no bubble of the browser's own (UI scan 12-14).
+  const memory = page.getByLabel("内存上限（GiB）", { exact: true });
+  await memory.fill("13");
+  assert.equal(await memory.getAttribute("aria-invalid"), "true");
+  assert.equal(await saveButton.isDisabled(), true, "保存 with the memory over its range");
+  assert.equal(await saveButton.getAttribute("title"), "计算资源超出可调范围");
+  // Red on the field too, focused or not: the settings' input rules outrank
+  // style.css input[aria-invalid] (live test B-A5-1, 12-14).
+  const danger = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
+  // The border eases to its colour: wait for it to settle.
+  const redBorder = state => memory.evaluate((input, color) => new Promise(resolve => {
+    const started = performance.now();
+    const check = () => getComputedStyle(input).borderTopColor === color || performance.now() - started > 2000 ? resolve(getComputedStyle(input).borderTopColor) : requestAnimationFrame(check);
+    check();
+  }), danger).then(color => assert.equal(color, danger, `out-of-range field border ${state}`));
+  await redBorder("while focused");
+  await memory.blur();
+  await redBorder("after leaving it");
+  await memory.focus();
+  await memory.press("Enter");
+  await memory.fill("");
+  assert.equal(await saveButton.isDisabled(), true, "保存 with an empty field");
   assert.equal(saves.length, count);
-  await page.getByLabel("内存上限（GiB）", { exact: true }).fill("6");
+  await memory.fill("6");
+  assert.equal(await memory.getAttribute("aria-invalid"), null);
   rejectSave = true;
   await saveButton.click();
   await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).waitFor();

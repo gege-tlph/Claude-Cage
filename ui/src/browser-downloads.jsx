@@ -4,6 +4,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -16,12 +17,23 @@ import {
 import { api, native, nativeAvailable } from "./api";
 import {
   assertConnection,
+  clientStorageKey,
   getClientContext,
   isRemoteClient,
   runtimeURL,
 } from "./client-context.mjs";
+import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
+import {
+  downloadPromptDecision,
+  readDownloadPrompt,
+  savedDownloadListed,
+  subscribeDownloadPrompt,
+  writeDownloadPrompt,
+} from "./download-prompt.mjs";
+// The switch row's look (.popup-menu-switch).
+import "./popup-menu.css";
 
 export function useDownloadNotifications(
   downloads = [],
@@ -33,6 +45,7 @@ export function useDownloadNotifications(
   const observed = useRef(new Set()),
     prompted = useRef(new Set()),
     queue = useRef(Promise.resolve());
+  const prompts = { browser: useDownloadPrompt("browser"), desktop: useDownloadPrompt("desktop") };
   useEffect(() => {
     for (const item of downloads) {
       if (
@@ -52,23 +65,20 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading")
-          onStatus(translate("正在下载“{0}”，可在浏览器右上角的下载列表查看", item.name));
+          onStatus(translate("正在下载“{0}”", item.name));
         if (item.state === "saved")
           onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
         onStatus(`“${item.name}”${item.openError}`, "error");
-      if (
-        nativeAvailable() &&
-        !uploading &&
-        item.autoPrompt !== false &&
-        observed.current.has(item.id) &&
-        !prompted.current.has(item.id) &&
-        (item.state === "saved" ||
-          (item.target !== "desktop" &&
-            item.state === "failed" &&
-            item.retryable))
-      ) {
+      // A saved download opens Save As when its kind's switch is on
+      // (download-prompt.mjs); otherwise it stays in its 下载 list. A failed
+      // one never does: 重试保存 is in the list.
+      const decision = observed.current.has(item.id) && !prompted.current.has(item.id)
+        ? downloadPromptDecision(item, { prompts, native: nativeAvailable(), uploading })
+        : null;
+      if (decision === "skip") prompted.current.add(item.id);
+      if (decision === "prompt") {
         prompted.current.add(item.id);
         queue.current = queue.current
           .then(() => saveDownload(item))
@@ -76,7 +86,11 @@ export function useDownloadNotifications(
       }
     }
     previous.current = new Map(downloads.map((item) => [item.id, { state: item.state, openError: item.openError }]));
-  }, [downloads, uploading]);
+  }, [downloads, uploading, prompts.browser, prompts.desktop]);
+}
+
+export function useDownloadPrompt(kind) {
+  return useSyncExternalStore(subscribeDownloadPrompt, () => readDownloadPrompt(kind), () => false);
 }
 
 export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible = true) {
@@ -213,21 +227,100 @@ async function saveDownload(item) {
   return result;
 }
 
+// The downloads a 下载 panel has shown (the toolbar button shows
+// only while there is something to see). Shared by every browser header and
+// kept across restarts; null before the first reading, when what is there
+// already counts as seen.
+const SEEN_KEY = "browser-downloads-seen";
+function readSeen() {
+  try {
+    const raw = localStorage.getItem(clientStorageKey(SEEN_KEY));
+    return raw === null ? null : new Set(JSON.parse(raw));
+  } catch {
+    return new Set();
+  }
+}
+function keepSeen(ids) {
+  const list = [...ids].slice(-300);
+  try { localStorage.setItem(clientStorageKey(SEEN_KEY), JSON.stringify(list)); } catch { /* memory only */ }
+  window.dispatchEvent(new Event("cage-downloads-seen"));
+  return new Set(list);
+}
+
+// downloadButtonShown: the toolbar's 下载 shows while a download runs, one
+// finished that the panel has not shown yet, or one that needs handling, and
+// while its panel is open; ⋯ › 下载 is always there.
+export function downloadButtonShown(items, seen, open = false) {
+  return open || items.some((item) => item.state === "downloading" || item.state === "saving" ||
+    item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
+}
+
+// DownloadBar is a download's progress: the known share grows smoothly
+// between two readings (a transform, not a jump), an unknown size slides a
+// short segment. The native <progress> jumped at each reading.
+function DownloadBar({ item, label }) {
+  const known = item.totalBytes > 0;
+  const share = known ? Math.min(1, Math.max(0, item.receivedBytes / item.totalBytes)) : 0;
+  return <div className={`download-bar${known ? "" : " indeterminate"}`} role="progressbar" aria-label={label}
+    aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined}>
+    <span style={known ? { transform: `scaleX(${share})` } : undefined} />
+  </div>;
+}
+
+// The downloads taken off a list (从列表移除, 清空列表), by list: the
+// controller keeps them (/browser/files/removed); the environment's own
+// records stay and are left out here.
+function removedLists(value) {
+  return {
+    browser: Array.isArray(value?.browser) ? value.browser : [],
+    desktop: Array.isArray(value?.desktop) ? value.desktop : [],
+  };
+}
+
+// finishedDownload: what 从列表移除 and 清空列表 take, everything but a
+// download or save under way.
+function finishedDownload(item) {
+  return Boolean(item.missing) || ["saved", "failed", "canceled"].includes(item.state);
+}
+
+// desktop: the Desktop whose list this is ("default" or an instance's id,
+// a Desktop's title bar); without it, the browser's.
+// prompt: the downloads whose Save As switch the panel holds, "browser" or
+// "desktop" (download-prompt.mjs).
+// always: the button stays with nothing to list, so its panel's switch can
+// be reached at any time (a Desktop's title bar).
 export function BrowserDownloads({
   downloads = [],
   ready,
   onStatus,
   menu = false,
   anchorRef,
+  fallbackFocusRef,
+  label = "浏览器下载",
+  desktop,
+  prompt = "browser",
+  always = false,
 }) {
   const tr = useTranslation();
   const remote = isRemoteClient();
+  const promptOn = useDownloadPrompt(prompt);
   const panelId = useId();
   const trigger = useRef(),
     panel = useRef();
   const [open, setOpen] = useState(false),
     [retrying, setRetrying] = useState("");
   const [saved, setSaved] = useState([]);
+  const [savedRead, setSavedRead] = useState(false);
+  const [removed, setRemoved] = useState(() => removedLists());
+  const kind = desktop ? "desktop" : "browser";
+  const [seen, setSeen] = useState(readSeen);
+  const hidesOnClose = useRef(false);
+  const openedByKeyboard = useRef(false);
+  useEffect(() => {
+    const sync = () => setSeen(readSeen());
+    window.addEventListener("cage-downloads-seen", sync);
+    return () => window.removeEventListener("cage-downloads-seen", sync);
+  }, []);
   useLayoutEffect(() => {
     if (!open) return;
     const content = panel.current;
@@ -235,22 +328,17 @@ export function BrowserDownloads({
     const anchor = anchorRef?.current || trigger.current;
     const restoreFocus = () => {
       setOpen(false);
-      anchor?.focus();
+      // The toolbar's button goes once nothing is left to see: the focus
+      // goes to the ⋯ button then.
+      (!menu && hidesOnClose.current ? fallbackFocusRef?.current : anchor)?.focus();
     };
-    const position = () => {
-      const toolbar = anchor?.closest(".navigation-row");
-      const bounds = toolbar?.getBoundingClientRect();
-      const width = content.getBoundingClientRect().width;
-      const top = Math.min(
-        bounds ? bounds.bottom + 8 : 56,
-        Math.max(12, window.innerHeight - 160),
-      );
-      content.style.top = `${top}px`;
-      content.style.left = `${Math.max(12, Math.min((bounds?.right || window.innerWidth) - width - 12, window.innerWidth - width - 12))}px`;
-      content.style.maxHeight = `${Math.max(0, window.innerHeight - top - 12)}px`;
-    };
+    // Under the button that opened it (place-under.mjs), as the ⋯ menu.
+    const position = () => placeUnder(anchor, content);
     position();
-    content.querySelector("button")?.focus();
+    // Opened by the keyboard, the focus starts on 关闭; by the pointer, on the
+    // panel itself, so no focus ring or hint shows on 关闭.
+    if (openedByKeyboard.current) content.querySelector(".browser-download-close")?.focus();
+    else content.focus({ preventScroll: true });
     const dismiss = (event) => {
       if (
         !content.contains(event.target) &&
@@ -278,15 +366,23 @@ export function BrowserDownloads({
     };
   }, [open, anchorRef]);
   useEffect(() => {
-    const refresh = () =>
-      api("/browser/files/saved")
-        .then((value) => setSaved(Array.isArray(value) ? value : []))
+    // The saved records come with whether each file is still there
+    // (missing, 已删除), looked at on each reading.
+    const refresh = () => {
+      api("/browser/files/removed")
+        .then((value) => setRemoved(removedLists(value)))
         .catch(() => {});
+      return api("/browser/files/saved")
+        .then((value) => setSaved(Array.isArray(value) ? value : []))
+        .catch(() => {})
+        .finally(() => setSavedRead(true));
+    };
     refresh();
     window.addEventListener("cage-download-saved", refresh);
     return () => window.removeEventListener("cage-download-saved", refresh);
   }, [open]);
-  const items = downloads.map((item) => {
+  const hidden = new Set(removed[kind]);
+  const items = downloads.filter((item) => !hidden.has(item.id)).map((item) => {
     const local = saved.find((entry) => entry.id === item.id);
     return local
       ? {
@@ -300,9 +396,62 @@ export function BrowserDownloads({
       : item;
   });
   for (const item of saved)
-    if (!items.some((entry) => entry.id === item.id))
+    if (savedDownloadListed(item, desktop) && !hidden.has(item.id) && !items.some((entry) => entry.id === item.id))
       items.push({ ...item, localSaved: true, state: "saved" });
+  const finished = items.filter(finishedDownload);
+  // Off this list at once; the controller's answer, or its refusal, follows.
+  // The files stay where they are.
+  const takeOff = async (ids) => {
+    setRemoved((previous) => ({ ...previous, [kind]: [...new Set([...previous[kind], ...ids])] }));
+    try {
+      for (let start = 0; start < ids.length; start += 500)
+        setRemoved(removedLists(await api("/browser/files/remove", { target: kind, ids: ids.slice(start, start + 500) })));
+    } catch (error) {
+      setRemoved((previous) => ({ ...previous, [kind]: previous[kind].filter((id) => !ids.includes(id)) }));
+      onStatus?.(error.message, "error");
+    }
+    // The other lists on this computer read it again.
+    window.dispatchEvent(new Event("cage-download-saved"));
+  };
+  // The removed row's button goes: the focus moves to the next row's, or
+  // to 关闭面板 with none left.
+  const focusAfterRemoval = (index) => requestAnimationFrame(() => {
+    const content = panel.current;
+    const buttons = [...(content?.querySelectorAll(".download-remove") || [])];
+    (buttons[Math.min(index, buttons.length - 1)] || content?.querySelector(".browser-download-close"))?.focus();
+  });
   const failed = items.some((item) => item.state === "failed" || item.openError);
+  const ids = items.map((item) => item.id).join("\n");
+  // The first reading on this computer: what is there already counts as
+  // seen. The panel shown: all it lists is seen.
+  useEffect(() => {
+    if (!savedRead || (seen !== null && !open)) return;
+    const all = new Set([...(seen || []), ...items.map((item) => item.id)]);
+    if (seen === null || all.size !== seen.size) setSeen(keepSeen(all));
+  }, [savedRead, open, ids]);
+  hidesOnClose.current = !always && !downloadButtonShown(items, new Set(items.map((item) => item.id)));
+  if (!menu && !always && !downloadButtonShown(items, seen, open)) return null;
+  // 打开文件 / 在文件夹中显示 through the app, for a file saved here.
+  const revealable = (item) => nativeAvailable() && item.state === "saved" && !item.missing && (!remote || item.localSaved);
+  // 另存为… for a saved file, or a browser download whose saving failed.
+  const saveable = (item) => !item.missing && (item.state === "saved" || (item.retryable && item.target !== "desktop"));
+  const saveAs = async (item) => {
+    setRetrying(`save:${item.id}`);
+    try {
+      await saveDownload(item);
+    } catch (error) {
+      onStatus(error.message, "error");
+    } finally {
+      setRetrying("");
+    }
+  };
+  const fileAction = async (item, operation) => {
+    try {
+      await native("browserDownloadAction", { operation, id: item.id });
+    } catch (error) {
+      onStatus(error.message, "error");
+    }
+  };
   const labels = {
     downloading: "正在下载",
     saving: remote ? "正在保存到云端" : "正在保存到本机",
@@ -320,16 +469,20 @@ export function BrowserDownloads({
             : "icon-button browser-download-button"
         }
         role={menu ? "menuitem" : undefined}
-        aria-label={tr("浏览器下载")}
+        aria-label={tr(label)}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title={failed ? tr("有下载需要处理，点击查看") : tr("下载文件")}
-        onClick={() => setOpen((value) => !value)}
+        onClick={(event) => {
+          openedByKeyboard.current = event.detail === 0;
+          setOpen((value) => !value);
+        }}
       >
         <ArrowDownToLine size={16} />
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
-        {menu && <span>{tr("下载")}</span>}
+        {/* The list, not the verb: a context key (message-catalog.mjs). */}
+        {menu && <span>{tr("下载\u0004列表")}</span>}
       </button>
       {open &&
         createPortal(
@@ -338,13 +491,25 @@ export function BrowserDownloads({
             id={panelId}
             className="browser-download-panel"
             role="dialog"
+            tabIndex={-1}
             aria-label={tr("下载文件")}
             data-browser-dialog
           >
             <header className="browser-download-heading">
-              <h2>{tr("下载")}</h2>
+              <h2>{tr("下载\u0004列表")}</h2>
+              {/* Every finished row of this list; what runs stays. */}
               <button
-                className="icon-button"
+                className="browser-download-clear"
+                disabled={!finished.length}
+                onClick={() => {
+                  void takeOff(finished.map((item) => item.id));
+                  focusAfterRemoval(0);
+                }}
+              >
+                {tr("清空列表")}
+              </button>
+              <button
+                className="icon-button browser-download-close"
                 aria-label={tr("关闭面板")}
                 title={tr("关闭下载")}
                 onClick={() => {
@@ -363,17 +528,32 @@ export function BrowserDownloads({
                 </div>
               )}
               {items.map((item) => (
-                <article key={item.id} className="browser-download-item">
+                <article key={item.id} className="browser-download-item" data-missing={item.missing ? "" : undefined}
+                  data-busy={retrying === `save:${item.id}` ? "" : undefined}>
                   <File
                     size={22}
                     className="browser-download-file-icon"
                     aria-hidden="true"
                   />
                   <div className="browser-download-content">
-                    <strong title={item.name}>{item.name}</strong>
+                    {/* A click anywhere on the entry opens the file. */}
+                    {revealable(item) ? (
+                      <button
+                        type="button"
+                        className="download-open"
+                        title={item.path ? `${item.name}\n${item.path}` : item.name}
+                        onClick={() => fileAction(item, "open")}
+                      >
+                        <strong>{item.name}</strong>
+                      </button>
+                    ) : (
+                      <strong title={item.name}>{item.name}</strong>
+                    )}
                     <p className="download-status">
                       <span className="download-state">
-                        {item.localSaved
+                        {item.missing
+                          ? tr("已删除")
+                          : item.localSaved
                           ? tr("已保存到本机")
                           : labels[item.state] ? tr(labels[item.state]) : tr("状态待确认")}
                         {item.state === "downloading" &&
@@ -392,101 +572,39 @@ export function BrowserDownloads({
                       )}
                     </p>
                     {item.state === "downloading" && (
-                      <progress
-                        aria-label={tr("{0} 下载进度", (item.name))}
-                        value={
-                          item.totalBytes > 0 ? item.receivedBytes : undefined
-                        }
-                        max={item.totalBytes > 0 ? item.totalBytes : 1}
-                      />
+                      <DownloadBar item={item} label={tr("{0} 下载进度", item.name)} />
                     )}
                     {item.error && <p role="status">{item.error}</p>}
                     {item.openError && <p role="status">{item.openError}</p>}
-                    {(item.state === "saved" || item.retryable) && (
+                    {item.retryable && !item.missing && (
                       <div className="download-actions">
-                        {(item.state === "saved" ||
-                          item.target !== "desktop") && (
-                          <button
-                            className="download-text-action"
-                            disabled={Boolean(retrying)}
-                            onClick={async () => {
-                              setRetrying(item.id);
-                              try {
-                                await saveDownload(item);
-                              } catch (error) {
-                                onStatus(error.message, "error");
-                              } finally {
-                                setRetrying("");
-                              }
-                            }}
-                          >
-                            <Save size={13} />
-                            {retrying === item.id ? tr("正在保存…") : tr("另存为…")}
-                          </button>
-                        )}
-                        {nativeAvailable() &&
-                          item.state === "saved" &&
-                          (!remote || item.localSaved) &&
-                          [
-                            ["open", "打开文件"],
-                            ["reveal", "在文件夹中显示"],
-                          ].map(([operation, label]) => (
-                            <button
-                              className={
-                                operation === "open"
-                                  ? "download-text-action"
-                                  : "icon-button download-reveal"
-                              }
-                              key={operation}
-                              aria-label={tr(label)}
-                              title={tr(label)}
-                              onClick={async () => {
-                                try {
-                                  await native("browserDownloadAction", {
-                                    operation,
-                                    id: item.id,
-                                  });
-                                } catch (error) {
-                                  onStatus(error.message, "error");
-                                }
-                              }}
-                            >
-                              {operation === "reveal" ? (
-                                <FolderOpen size={16} />
-                              ) : (
-                                tr(label)
-                              )}
-                            </button>
-                          ))}
-                        {item.retryable && (
-                          <button
-                            className="download-text-action"
-                            disabled={!ready || Boolean(retrying)}
-                            onClick={async () => {
-                              setRetrying(item.id);
-                              try {
-                                await api(
-                                  item.target === "desktop"
-                                    ? "/input/files/download-retry"
-                                    : "/browser/download-retry",
-                                  {
-                                    id: item.id,
-                                    ...(item.target === "desktop"
-                                      ? { target: "desktop" }
-                                      : {}),
-                                  },
-                                );
-                              } catch (error) {
-                                onStatus(error.message, "error");
-                              } finally {
-                                setRetrying("");
-                              }
-                            }}
-                          >
-                            {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
-                          </button>
-                        )}
-                        {item.retryable && item.target !== "desktop" && (
+                        <button
+                          className="download-text-action"
+                          disabled={!ready || Boolean(retrying)}
+                          onClick={async () => {
+                            setRetrying(item.id);
+                            try {
+                              await api(
+                                item.target === "desktop"
+                                  ? "/input/files/download-retry"
+                                  : "/browser/download-retry",
+                                {
+                                  id: item.id,
+                                  ...(item.target === "desktop"
+                                    ? { target: "desktop" }
+                                    : {}),
+                                },
+                              );
+                            } catch (error) {
+                              onStatus(error.message, "error");
+                            } finally {
+                              setRetrying("");
+                            }
+                          }}
+                        >
+                          {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
+                        </button>
+                        {item.target !== "desktop" && (
                           <button
                             className="download-text-action"
                             disabled={!ready || Boolean(retrying)}
@@ -511,9 +629,76 @@ export function BrowserDownloads({
                       </div>
                     )}
                   </div>
+                  {/* 另存为…, 在文件夹中显示 and 从列表移除 on the right, shown on
+                      the entry under the pointer or holding the focus. */}
+                  {(saveable(item) || revealable(item) || finishedDownload(item)) && (
+                    <div className="download-hover-actions">
+                      {saveable(item) && (
+                        <button
+                          className="icon-button download-save-as"
+                          aria-label={tr("另存为…")}
+                          title={retrying === `save:${item.id}` ? tr("正在保存…") : tr("另存为…")}
+                          aria-busy={retrying === `save:${item.id}` || undefined}
+                          disabled={Boolean(retrying)}
+                          onClick={() => saveAs(item)}
+                        >
+                          <Save size={16} />
+                        </button>
+                      )}
+                      {revealable(item) && (
+                        <button
+                          className="icon-button download-reveal"
+                          aria-label={tr("在文件夹中显示")}
+                          title={tr("在文件夹中显示")}
+                          onClick={() => fileAction(item, "reveal")}
+                        >
+                          <FolderOpen size={16} />
+                        </button>
+                      )}
+                      {finishedDownload(item) && (
+                        <button
+                          className="icon-button download-remove"
+                          aria-label={tr("从列表移除")}
+                          title={tr("从列表移除")}
+                          onClick={(event) => {
+                            const index = [...panel.current.querySelectorAll(".download-remove")].indexOf(event.currentTarget);
+                            void takeOff([item.id]);
+                            focusAfterRemoval(index);
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
+            {/* Only the app's native bridge opens Save As by itself. */}
+            {nativeAvailable() && (
+              <footer className="browser-download-footer">
+                <label className="popup-menu-switch browser-download-prompt">
+                  <span className="browser-download-prompt-copy">
+                    <span>{tr("自动另存为")}</span>
+                    <small id={`${panelId}-prompt`}>{tr("开启后自动另存为安全的文件类型")}</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={tr("自动另存为")}
+                    aria-describedby={`${panelId}-prompt`}
+                    checked={promptOn}
+                    onChange={(event) => {
+                      try {
+                        writeDownloadPrompt(prompt, event.target.checked);
+                      } catch {
+                        onStatus?.(tr("未能保存界面偏好，请检查本地存储空间。"), "error");
+                      }
+                    }}
+                  />
+                </label>
+              </footer>
+            )}
           </section>,
           document.body,
         )}

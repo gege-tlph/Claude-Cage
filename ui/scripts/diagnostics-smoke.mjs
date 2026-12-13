@@ -5,13 +5,16 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { openSettings } from "./workbench-fixture.mjs";
 const run = promisify(execFile);
 const cage = path.resolve(process.argv[2] || "_output/diagnostics-qa/cage-backend");
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "cage-diagnostics-"));
 const profile = path.join(root, "profile");
-const env = { ...process.env, CLAUDE_CAGE_CONFIG: path.join(profile, "config.json") };
+// The smoke stands in for the native window and owns the desktop entry the
+// way a launcher does (CAGE_DESKTOP_OWNER_PID): only that window is served.
+const env = { ...process.env, CLAUDE_CAGE_CONFIG: path.join(profile, "config.json"), CAGE_DESKTOP_OWNER_PID: String(process.pid) };
 let browser;
 const reportDirectory = process.env.CAGE_DIAGNOSTIC_REPORT
   ? path.resolve(process.env.CAGE_DIAGNOSTIC_REPORT)
@@ -36,7 +39,7 @@ try {
   await (await keyFile).saveAs(path.join(root, "recovery-key.txt"));
   await page.getByLabel("我已安全保存完整恢复密钥").check();
   await page.getByRole("button", { name: "继续使用 Cage lite", exact: true }).click();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("region", { name: "诊断" }).waitFor();
   // Exercise browser event handlers, the actual authenticated endpoint and disk.

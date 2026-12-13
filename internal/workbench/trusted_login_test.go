@@ -259,10 +259,17 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	if err = workload.account.trustedLogin("create", "", filepath.Join(base, "Cage", "trusted-local")); err != nil {
 		t.Fatal(err)
 	}
-	read := gatewayRequest(gateway, "/api/account", d.generation)
+	read := windowGatewayRequest(gateway, "/api/account", d.generation)
 	var view accountView
 	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &view) != nil || !view.Unlocked || !view.TrustedLocal {
 		t.Fatalf("local gateway cannot see unlocked account: %s", read.Body.String())
+	}
+	// A caller without the window proof, forwarded marked (by a gateway that
+	// still forwards one), does not see the 受信任的本机 account open.
+	read = gatewayRequest(gateway, "/api/account", d.generation)
+	var marked accountView
+	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &marked) != nil || !marked.Exists || marked.Unlocked {
+		t.Fatalf("a caller without the window proof saw the account open: %s", read.Body.String())
 	}
 	workload.account.lock()
 	body, _ = json.Marshal(trustedLoginRequest{Action: "resume", ConnectionID: d.generation})
@@ -277,6 +284,41 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("password account %s: %d %s", action, w.Code, w.Body.String())
 		}
+	}
+	// A wrong password: 400, which the page says in its password field.
+	body, _ = json.Marshal(trustedLoginRequest{Action: "disable", ConnectionID: d.generation})
+	_ = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
+	body, _ = json.Marshal(trustedLoginRequest{Action: "enable", Password: "wrong-password", ConnectionID: d.generation})
+	if w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "密码不正确") || workload.account.view().TrustedLogin {
+		t.Fatalf("wrong password: %d %s", w.Code, w.Body.String())
+	}
+	// 记住我 with the system's sign-in in place of the password:
+	// from this computer's window only, once a proof.
+	body, _ = json.Marshal(trustedLoginRequest{Action: "disable", ConnectionID: d.generation})
+	if w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true); w.Code != http.StatusOK || workload.account.view().TrustedLogin {
+		t.Fatalf("disable: %d %s", w.Code, w.Body.String())
+	}
+	proof := workload.systemProofs.mint()
+	body, _ = json.Marshal(trustedLoginRequest{Action: "enable", SystemProof: proof, ConnectionID: d.generation})
+	if w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true); w.Code != http.StatusForbidden || workload.account.view().TrustedLogin {
+		t.Fatalf("proof from a browser turned on 记住我: %d %s", w.Code, w.Body.String())
+	}
+	if w = windowRequest(gateway, "POST", "/api/client/trusted-login", string(body), ""); w.Code != http.StatusOK || !workload.account.view().TrustedLogin {
+		t.Fatalf("proof from the window: %d %s", w.Code, w.Body.String())
+	}
+	body, _ = json.Marshal(trustedLoginRequest{Action: "disable", ConnectionID: d.generation})
+	_ = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
+	body, _ = json.Marshal(trustedLoginRequest{Action: "enable", SystemProof: proof, ConnectionID: d.generation})
+	if w = windowRequest(gateway, "POST", "/api/client/trusted-login", string(body), ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errSystemProofInvalid.Error()) || workload.account.view().TrustedLogin {
+		t.Fatalf("proof accepted twice: %d %s", w.Code, w.Body.String())
+	}
+	body, _ = json.Marshal(trustedLoginRequest{Action: "protect", SystemProof: workload.systemProofs.mint(), Password: "other-password", ConnectionID: d.generation})
+	if w = windowRequest(gateway, "POST", "/api/client/trusted-login", string(body), ""); w.Code != http.StatusConflict {
+		t.Fatalf("proof accepted for another action: %d %s", w.Code, w.Body.String())
+	}
+	body, _ = json.Marshal(trustedLoginRequest{Action: "enable", SystemProof: workload.systemProofs.mint(), ConnectionID: d.generation})
+	if w = windowRequest(gateway, "POST", "/api/client/trusted-login", string(body), ""); w.Code != http.StatusOK {
+		t.Fatalf("enable again: %d %s", w.Code, w.Body.String())
 	}
 	workload.account.lock()
 	workload.account, err = loadLocalAccount(workload.profile)

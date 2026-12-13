@@ -27,3 +27,10 @@ export function reconcileTerminalAccount({ account, accounts, manual }) {
     ? account
     : defaultTerminalAccount(accounts);
 }
+
+// An account with its own browser that is not signed in: choosing it starts
+// its sign-in, which rewrites the Desktop's files and so waits for a Claude
+// Desktop install (the backend admits it only exclusively, op_shared.go).
+export function browserSignIn(account) {
+  return Boolean(account?.browser_profile) && (account.status !== "ready" || Boolean(account.code_unlinked));
+}

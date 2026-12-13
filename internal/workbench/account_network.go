@@ -653,8 +653,8 @@ func (s *Server) applyLoginExit(in claudeAccountInput) (string, error) {
 }
 
 // nextAccountVia is the 前置 an account gets with exit: the one asked for, or
-// else the one it has, so changing the exit never turns it off by itself
-// (user, 2026-12-01). There is none without an exit of its own, nor with a
+// else the one it has, so changing the exit never turns it off by itself.
+// There is none without an exit of its own, nor with a
 // Ferry exit, which goes through the environment's. The route is checked.
 func (s *Server) nextAccountVia(exit, current string, asked *string) (string, error) {
 	if exit == "" {
@@ -689,7 +689,11 @@ func (s *Server) validateAccountNode(exit, via string) error {
 		return errors.New("代理节点无效，请重新选择")
 	}
 	store.ViaRelaySources = s.ferryRelaySources(store)
-	return store.CheckAccountRoute(exit, via)
+	err = store.CheckAccountRoute(exit, via)
+	if errors.Is(err, managedproxy.ErrAccountExitGone) && s.ferryExitStopped(store, exit) {
+		return errFerryExitStopped
+	}
+	return err
 }
 
 // accountRoutes are what the store needs to render every account's route:
@@ -719,7 +723,7 @@ func (s *Server) accountRoutes(p managedproxy.Store) ([]string, []managedproxy.A
 // accountRoutesInUse are the account routes (managedproxy.AccountRouteID) the
 // accounts and a pending sign-in use now; ok is false when the account list
 // cannot be read. Only their nodes and the environment's route get their
-// domains resolved for the host route (review 1203b B2, user 2026-12-03).
+// domains resolved for the host route (review 1203b B2).
 // An account changing its exit does not apply the store, so the network
 // monitor asks this each round: a new exit routed by another interface is
 // rebound then.
@@ -757,15 +761,15 @@ func (s *Server) ferryRelaySources(p managedproxy.Store) []string {
 
 // errAccountRouteConfirm: the running core lacks the route, and putting it in
 // restarts the core, which cuts every connection. Nothing was changed. The
-// page asks the user first, then sends the request again with confirm_apply
-// (user, 2026-12-01); accountRouteConfirm is its X-Cage-Recovery.
+// page asks the user first, then sends the request again with confirm_apply;
+// accountRouteConfirm is its X-Cage-Recovery.
 var errAccountRouteConfirm = errors.New("应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开）。解决建议：重新操作，并在提示中确认。")
 
 const accountRouteConfirm = "account-route-confirm"
 
 // accountRouteConfirmError is errAccountRouteConfirm for an account whose
 // Desktop unit runs: its Desktop, and its browser when it has one, close with
-// the change (user and cage-7d, 2026-12-03). restart: the core restarts too.
+// the change. restart: the core restarts too.
 // restored: the restored default Desktop runs as the account and closes too
 // (review S4). The page names them in one 「应用账号线路？」.
 type accountRouteConfirmError struct{ restart, close, browser, restored bool }
@@ -920,8 +924,9 @@ type accountWindows struct {
 	open     []accountDesktop
 }
 
-// closeAccountWindows stops every Desktop unit that runs as the account. All
-// are asked to stop; one that does not keeps the route as it was.
+// closeAccountWindows stops every Desktop unit that runs as the account,
+// before its route changes or its adding is undone. All are asked to stop;
+// one that does not keeps the account as it was.
 func (s *Server) closeAccountWindows(parent context.Context, w accountWindows) error {
 	var failed []accountDesktop
 	for _, d := range w.desktops {
@@ -938,7 +943,7 @@ func (s *Server) closeAccountWindows(parent context.Context, w accountWindows) e
 			err = errors.New("invalid Desktop instance")
 		}
 		if err != nil {
-			diagnostics.Log("warn", "account-network", fmt.Sprintf("close before route change failed unit=%s err=%v", d.unit, err))
+			diagnostics.Log("warn", "account-network", fmt.Sprintf("close account windows failed unit=%s err=%v", d.unit, err))
 			failed = append(failed, d)
 		}
 	}
@@ -1132,7 +1137,7 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 		if len(open) > 0 {
 			// The account's Desktops, and its browser, close first once the
 			// user agreed in 「应用账号线路？」; the background never agrees
-			// for the user (user, 2026-12-03, version B; cage-7d, 2026-12-03:
+			// for the user (version B; cage-7d, 2026-12-03:
 			// for every account, not only those with a browser, and for the
 			// restored default Desktop signed in as the account too).
 			restart := s.accountRouteRestarts(node, via)

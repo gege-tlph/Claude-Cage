@@ -230,6 +230,16 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	return runMaintenanceScript(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), stdout, stderr)
 }
 
+// stopMaintenanceUnit stops the guest's maintenance unit once its operation
+// is canceled (停止环境, 停止安装): the SSH session ends with the context, the
+// unit's apt and dpkg would run on. Tests replace it.
+var stopMaintenanceUnit = func(profile string) {
+	cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	defer finish()
+	s := &Server{profile: profile}
+	_, _ = s.guest(cleanup, "sudo systemctl stop maintenance-operation.service")
+}
+
 func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
 	cfg, err := cage.Load(configPath)
 	if err != nil {
@@ -274,9 +284,7 @@ func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Confi
 	cmd.Stderr = output.writer(stderr)
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
-			defer finish()
-			_, _ = s.guest(cleanup, "sudo systemctl stop maintenance-operation.service")
+			stopMaintenanceUnit(profile)
 			return ctx.Err()
 		}
 		diagnostics.Log("error", "maintenance", fmt.Sprintf("software installation error=%v", err))

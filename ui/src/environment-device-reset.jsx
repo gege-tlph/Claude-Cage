@@ -12,7 +12,7 @@ import { useMaintenanceJob } from "./use-maintenance-job";
 import "./environment-device-reset.css";
 
 // The last reset's summary stays until it is closed, and comes back with the
-// next reset (user, 2026-11-30: 「加个关闭按钮」).
+// next reset.
 const summaryClosedKey = "cage-device-reset-summary-closed";
 const summaryKey = (result) => (result ? `${result.mode}:${result.completed_at}` : "");
 function readSummaryClosed() {
@@ -104,8 +104,20 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     if (finishedID) void load();
   }, [finishedID, load]);
 
+  // Ready (the backend's s.ready) changes without a job too: the environment
+  // stops, the browser goes. The page reads its sizes and 执行快速换机 again
+  // then, and the status says no at once (audit A5: they followed info.ready,
+  // read at the last job's end or 刷新状态).
+  const statusReady = Boolean(status.ready);
+  const seenReady = useRef(statusReady);
+  useEffect(() => {
+    if (seenReady.current === statusReady) return;
+    seenReady.current = statusReady;
+    void load();
+  }, [statusReady, load]);
+  const ready = Boolean(info?.ready) && statusReady;
   const busy = loading || working || generating || Boolean(status.job?.running) || Boolean(maintenance.job?.running);
-  const quickDisabled = busy || !info?.ready;
+  const quickDisabled = busy || !ready;
   const targets = info?.targets || [];
   const lastResult = info?.last_result;
   const skippedItems = lastResult?.skipped_items || [];
@@ -357,7 +369,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                       <small>{tr(item.description)}</small>
                     </span>
                     <span className="cache-size">
-                      {info.ready ? (
+                      {ready ? (
                         <>
                           {formatBytes(item.bytes)}
                           <small>{item.files}{" " + tr("个文件")}</small>
@@ -374,7 +386,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   {tr("提示：你取消勾选了部分包含登录态或设备标识的资料，换机后该部分可能仍与旧环境存在关联。")}
                 </p>
               )}
-              {!info.ready && (
+              {!ready && (
                 <p className="field-help">{tr("原地快速换机需要当前环境处于运行就绪状态；你可以先启动环境，或直接选择「彻底换新机」。")}</p>
               )}
             </>
@@ -431,7 +443,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   {tr("图形渲染后端")}
                   <InlineSelect
-                    inline
                     aria-label={tr("图形渲染后端")}
                     value={customProfile.graphics_backend || "auto"}
                     onValueChange={(value) => updateCustomField("graphics_backend", value)}
@@ -449,7 +460,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   <label>
                     {tr("虚拟 GPU")}
                     <InlineSelect
-                      inline
                       aria-label={tr("虚拟 GPU")}
                       value={customProfile.gpu_backend || "default"}
                       onValueChange={(value) => updateCustomField("gpu_backend", value)}
@@ -462,7 +472,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   WebGL
                   <InlineSelect
-                    inline
                     aria-label="WebGL"
                     value={customProfile.webgl || "native"}
                     onValueChange={(value) => updateCustomField("webgl", value)}
@@ -474,7 +483,6 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <label>
                   {tr("Canvas 图像读取")}
                   <InlineSelect
-                    inline
                     aria-label={tr("Canvas 图像读取")}
                     value={customProfile.canvas || "native"}
                     onValueChange={(value) => updateCustomField("canvas", value)}
@@ -637,12 +645,12 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   </span>
                   <span className="device-reset-archive-actions">
                     <button
-                      disabled={busy || !info.ready}
+                      disabled={busy || !ready}
                       onClick={() => restoreRecord("batch", batch.id, batch.id, batch.kind)}
                     >
                       {tr("恢复此批资料")}
                     </button>
-                    <button disabled={busy || !info.ready} onClick={() => deleteRecord("batch", batch.id)}>
+                    <button disabled={busy || !ready} onClick={() => deleteRecord("batch", batch.id)}>
                       {tr("删除副本")}
                     </button>
                   </span>

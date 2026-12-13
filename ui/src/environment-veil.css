@@ -1,0 +1,107 @@
+/* The veil over the browser and Claude Desktop pages (environment-veil.jsx).
+   It covers its page; the glow and the dots come from startup-splash.css,
+   the crab's moods from crab-motion.css. */
+.environment-veil {
+  /* The splash's own colours for its glow and dots (startup-splash.css). */
+  --splash-crab: #ee6e45;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--paper);
+  color: var(--muted);
+  text-align: center;
+}
+/* On the browser page the veil covers the web page only (D-63-3): its
+   z-index stays within the page's body, so the header (.chrome, z-index 5)
+   and the menus it opens, such as 浏览器菜单, float over it (12-12). The
+   Desktop page's veil covers the whole page, header included. */
+.browser-lane > .pane-body { isolation: isolate; }
+.environment-veil-stage {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  display: grid;
+  place-items: center;
+}
+.environment-veil .startup-splash-glow { inset: -24px; }
+.environment-veil .cage-mark {
+  --cage-mark-tile: transparent;
+  position: relative;
+  width: 88px;
+  height: 88px;
+  overflow: visible;
+}
+/* Following another veil, the title is already there. */
+.environment-veil.continued h2 { animation: none; }
+.environment-veil h2 {
+  margin: 22px 0 0;
+  font-size: 1.1429rem;
+  font-weight: 550;
+  color: var(--strong);
+  animation: splash-status-in 260ms ease-out;
+}
+.environment-veil-detail {
+  height: 1.5em;
+  margin: 6px 0 0;
+  font-size: 0.9286rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.environment-veil-detail > span { display: inline-block; animation: splash-status-in 260ms ease-out; }
+/* The dots, the bar and the button share one slot, so none moves the text. */
+.environment-veil-foot {
+  position: relative;
+  height: 36px;
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* A button that ends the wait (停止安装) hangs under the slot, out of the
+   flow: the title, the step and the bar keep their place with or without it. */
+.environment-veil-control {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 10px;
+  white-space: nowrap;
+}
+/* Under the primary it is as tall as the primary, in the same type, with a
+   faint fill and a clear edge, so it does not read as a smaller button:
+   停止安装, 重新打开 Claude Desktop. */
+.environment-veil-control > button {
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: inherit;
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+}
+.environment-veil-control > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 11%, var(--paper));
+}
+.environment-veil-bar {
+  inline-size: min(240px, 60vw);
+  block-size: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  overflow: hidden;
+}
+.environment-veil-bar > i {
+  display: block;
+  block-size: 100%;
+  background: var(--splash-crab);
+  border-radius: inherit;
+  transition: inline-size 600ms ease;
+}
+/* Claude Desktop 未启动: 打开 and 更新 / 修复安装 side by side, one height. */
+.desktop-not-started .environment-veil-foot { gap: 10px; }
+.desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; }
+.desktop-not-started .environment-veil-foot > button.primary { min-height: 34px; }

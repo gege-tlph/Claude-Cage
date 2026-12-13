@@ -58,3 +58,13 @@ export function accountName(account, masked) {
   if (label && label !== email && !label.includes("@")) return label;
   return MASKED_NAME;
 }
+
+// The name of an account in a sentence, such as the title of 撤销添加: an
+// account with neither a name nor an email (one added by 账号浏览器 that has
+// not signed in) is named by its list number, 「#01」, as its card and its
+// pane are. Nothing is hidden then, masked or not.
+export function accountNameOrNumber(account, masked) {
+  const named = String(account?.label || "").trim() || String(account?.email || "").trim();
+  if (!named && account?.number) return "#" + String(account.number).padStart(2, "0");
+  return accountName(account, masked);
+}

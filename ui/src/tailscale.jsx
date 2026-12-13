@@ -4,6 +4,7 @@ import { api, writeClipboard } from "./api";
 import { tailnetText } from "./tailscale-text.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
+import { withHttps } from "./web-address.mjs";
 import "./tailscale.css";
 
 const labels = { Running: tailnetText.connected, NeedsLogin: tailnetText.needsLogin, NeedsMachineAuth: tailnetText.needsApproval, Starting: tailnetText.connecting, Stopped: tailnetText.disconnected, NotInstalled: tailnetText.notInstalled };
@@ -96,13 +97,15 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
     loginRequested.current = false;
     if (await act(logout ? "logout" : "disconnect")) { setSelected(""); setSSHOpen(false); }
   };
+  // A bare host is an HTTPS address (UI scan 12-14: a plain text field, no
+  // bubble of the browser's own); empty is the official service.
   const saveControlServer = async nextURL => {
-    const trimmed = nextURL.trim();
+    const trimmed = withHttps(nextURL);
     const current = state?.control_url || "";
     if (state?.enabled && trimmed !== current) {
       if (!await onConfirm({
         title: tr("切换控制服务器？"),
-        body: tr("当前私网连接会断开，需要重新登录目标服务器。官方服务与各处自建服务器的设备身份和 SSH 公钥分别保留；切换不会在原服务器上注销本机，它仍留在原服务器的设备列表中。如需在原服务器上注销本机，请先取消，在当前服务器点击「退出登录」后再切换。"),
+        body: tr("私网连接将断开，需要在新服务器上重新登录。本机仍留在原服务器的设备列表里，要移除请先在原服务器退出登录。"),
         confirm: tr("保存并切换"),
       })) return;
     }
@@ -116,6 +119,11 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       setNotice(result.control_url ? tr("已保存自建控制服务器地址") : tr("已恢复使用 Tailscale 官方控制服务器"));
     }
   };
+  // The reading line only while no state has been read; a state without a
+  // line of its own (NotInstalled) renders no line.
+  const description = !ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork
+    : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink
+    : descriptions[state?.backend] || (state ? "" : tailnetText.readingTailscaleStatus);
   return <div className="tailscale-panel">
       <div className={`tailscale-overview${connected ? " connected" : ""}`}>
         <div className="tailscale-state" role="status">
@@ -125,7 +133,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           </div>
           <button className="icon-button" aria-label={tr(tailnetText.refreshStatus)} disabled={!ready || busy} onClick={refresh}><RefreshCw size={16} /></button>
         </div>
-        <p className="field-help">{tr(!ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink : descriptions[state?.backend] || tailnetText.readingTailscaleStatus)}</p>
+        {description && <p className="field-help">{tr(description)}</p>}
         {state?.account && connected && <p className="tailscale-account">{tr(tailnetText.accountLabel, state.account)}</p>}
         {/* The row keeps its height while the state loads, so the sections below do not jump. */}
         {ready && <div className="tailscale-actions">
@@ -152,7 +160,9 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           <div className="tailscale-connect-form">
             <input
               id="tailscale-control-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="off"
               value={controlURL}
               onChange={e => setControlURL(e.target.value)}
               placeholder="https://headscale.example.com"
@@ -160,7 +170,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               autoComplete="off"
               maxLength={256}
             />
-            <button className="quiet-button" disabled={busy || controlURL.trim() === (state?.control_url || "")} onClick={() => saveControlServer(controlURL)}>
+            <button className="quiet-button" disabled={busy || withHttps(controlURL) === (state?.control_url || "")} onClick={() => saveControlServer(controlURL)}>
               {state?.enabled ? tr("保存并切换") : tr("保存")}
             </button>
             {state?.control_url && <button className="quiet-button" disabled={busy} onClick={() => saveControlServer("")}>
@@ -183,7 +193,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       <section className="tailscale-section tailscale-devices" aria-labelledby="tailscale-devices-title">
         <div className="tailscale-section-heading"><h3 id="tailscale-devices-title">{tr(tailnetText.devices)}{connected && <span>{peers.length}</span>}</h3>{connected && peers.length > 0 && <span className="field-help">{tr(tailnetText.onlineCount, peers.filter(peer => peer.online).length)}</span>}</div>
         {connected && peers.length > 0 && <label className="tailscale-search"><Search size={16} /><input aria-label={tr(tailnetText.searchDevices)} type="search" placeholder={tr(tailnetText.searchNameOrAddress)} value={query} onChange={e => setQuery(e.target.value)} /></label>}
-        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.devicesAfterConnection)}</strong><p>{tr(tailnetText.deviceListAfterLogin)}</p></div>
+        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.devicesAfterConnection)}</strong></div>
           : peers.length === 0 ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.noOtherDevices)}</strong><p>{tr(tailnetText.addOtherDevices)}</p></div>
           : visible.length === 0 ? <p className="tailscale-empty">{tr(tailnetText.noMatches)}</p>
           : <div className="tailscale-peers">{visible.map(peer => <article className="tailscale-peer" key={peer.id || peer.ip}>

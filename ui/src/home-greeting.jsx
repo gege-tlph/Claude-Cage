@@ -1,7 +1,7 @@
-// Home page greeting and recent sessions (user 12-08). The greeting shows in
+// Home page greeting and recent sessions. The greeting shows in
 // every calm or passing state once set up; see main.jsx (greeting).
 import React, { useEffect, useMemo, useState } from "react";
-import { Archive, EyeOff, ListX, Pencil, Pin, TerminalSquare } from "lucide-react";
+import { Archive, EyeOff, ListX, Pencil, Pin, PinOff, TerminalSquare } from "lucide-react";
 import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
@@ -9,7 +9,7 @@ import { CageLogo } from "./cage-logo.jsx";
 import { reducedMotion } from "./status-phase.mjs";
 import "./home-greeting.css";
 
-// Microcopy: the one place exempt from "names and states only" (user 12-08).
+// Microcopy: the one place exempt from "names and states only".
 // Ours, not Claude's; some lean on the cage.
 const LINES = [
   "今天想做点什么？",
@@ -22,7 +22,7 @@ const LINES = [
   "又见面了",
   "慢慢来，比较快",
   "写点能跑的东西吧",
-  // Nonsense (user 12-08: 胡言乱语).
+  // Nonsense.
   "今天的 bug 看起来很好吃",
   "键盘已预热至 37°C",
   "据说多敲几下回车，代码会自己跑起来",
@@ -73,42 +73,72 @@ function timeGreeting(hour) {
   return "夜深了";
 }
 
-// Typed out a character at a time behind a caret (user 12-08). The rest of
+// The typing rhythm.
+// The caret fades in and waits a moment, the line types at an easy pace
+// with a breath at punctuation, each character easing in; then the caret
+// blinks slowly three times and fades. home-greeting.css takes the caret
+// timings from these through custom properties.
+export const TYPING = {
+  leadMs: 650,
+  charMs: [70, 120],
+  pauseMs: 280,
+  blinkMs: 1200,
+  blinks: 3,
+  fadeMs: 800,
+};
+
+// Typed out a character at a time behind a caret. The rest of
 // the line holds its place unseen, so centred text does not drift while it
-// types; the caret blinks a little after the end, then goes. Reduced motion
-// (the system setting or 外观's own switch) shows the whole line at once. Screen readers get the whole line.
+// types. The caret stays solid while it types, as an editor's does.
+// Reduced motion (the system setting or 外观's own switch) shows the whole
+// line at once, with no caret. Screen readers get the whole line.
 function Typed({ text }) {
   const characters = useMemo(() => Array.from(text), [text]);
   const reduce = reducedMotion();
   const [count, setCount] = useState(reduce ? characters.length : 0);
-  const [caret, setCaret] = useState(!reduce);
+  // "typing", "blink", "fade", or false once gone.
+  const [caret, setCaret] = useState(reduce ? false : "typing");
   useEffect(() => {
     if (reduce) { setCount(characters.length); setCaret(false); return undefined; }
     setCount(0);
-    setCaret(true);
+    setCaret("typing");
     let shown = 0, timer;
+    const [fastest, slowest] = TYPING.charMs;
     const step = () => {
       shown += 1;
       setCount(shown);
-      if (shown < characters.length) timer = setTimeout(step, /[，。？！、,.?!]/.test(characters[shown - 1]) ? 220 : 55 + Math.random() * 45);
-      else timer = setTimeout(() => setCaret(false), 1600);
+      if (shown < characters.length) {
+        timer = setTimeout(step, /[，。？！、；：,.?!;:]/.test(characters[shown - 1]) ? TYPING.pauseMs : fastest + Math.random() * (slowest - fastest));
+        return;
+      }
+      setCaret("blink");
+      timer = setTimeout(() => {
+        setCaret("fade");
+        timer = setTimeout(() => setCaret(false), TYPING.fadeMs);
+      }, TYPING.blinkMs * TYPING.blinks);
     };
-    timer = setTimeout(step, 380);
+    timer = setTimeout(step, TYPING.leadMs);
     return () => clearTimeout(timer);
   }, [characters, reduce]);
-  return <span className="typed" aria-label={text} role="text">
-    <span aria-hidden="true">{characters.slice(0, count).join("")}</span>
-    {caret && <span className="typed-caret" aria-hidden="true" />}
+  // The newest character eases in on its own; the ones before it are plain.
+  const typed = characters.slice(0, count);
+  const newest = !reduce && count > 0 ? typed.pop() : "";
+  return <span className="typed" aria-label={text} role="text" style={{
+    "--caret-blink": `${TYPING.blinkMs}ms`, "--caret-blinks": TYPING.blinks, "--caret-fade": `${TYPING.fadeMs}ms`,
+  }}>
+    <span aria-hidden="true">{typed.join("")}{newest && <span key={count} className="typed-new">{newest}</span>}</span>
+    {caret && <span className={`typed-caret ${caret}`} aria-hidden="true" />}
     <span className="typed-rest" aria-hidden="true">{characters.slice(count).join("")}</span>
   </span>;
 }
 
 // Logo, 「晚上好，名字」 large, a quip muted under it. A new quip each time
 // the home page is entered (the component mounts again); none in between,
-// and no button to change it (user 12-08). While the environment stops,
+// and no button to change it. While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
-// the same quip comes back after.
-export function HomeGreeting({ name, status }) {
+// the same quip comes back after. mood, arrival: the crab's
+// (cage-logo.jsx: its mood, the arrival it waves for).
+export function HomeGreeting({ name, status, mood, arrival }) {
   const tr = useTranslation();
   const [line] = useState(() => {
     // Never the same quip twice in a row, or a return reads as no change.
@@ -119,7 +149,7 @@ export function HomeGreeting({ name, status }) {
   useEffect(() => { lastLine = line; }, [line]);
   const hello = tr(timeGreeting(new Date().getHours())) + (name ? tr("，") + name : "");
   return <div className="home-greeting">
-    <CageLogo className="welcome-logo" label="Cage lite" />
+    <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />
     <h1>{hello}</h1>
     <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
   </div>;
@@ -184,14 +214,15 @@ export function recentRows(sessions, prefs) {
 
 // How far the home block rises for the list below it: about a third of the
 // list's height, so the whole sits a little above the middle; nothing with no
-// rows (user 12-08: 100px was too much, and empty below after 清空).
+// rows (a fixed 100px rose too far, and left the space below empty after
+// 清空).
 export function recentLift(rows) {
   return rows > 0 ? Math.round((54 + 38 * rows) * 0.35) : 0;
 }
 
 // Up to four sessions, newest first; a click resumes one. The row carries
 // nothing else: a right click (or the menu key) opens its menu under it,
-// with the sidebar's own session actions and 从最近会话移除 (user 12-08).
+// with the sidebar's own session actions and 从最近会话移除.
 // 清空 empties the list. With nothing left the section is not shown.
 export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRename, onPin, onArchive }) {
   const tr = useTranslation();
@@ -241,7 +272,7 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
       {[
         [TerminalSquare, "继续会话", () => onOpen(menu.session), Boolean(opening)],
         [Pencil, "重命名", () => onRename(menu.session)],
-        [Pin, menu.session.pinned ? "取消置顶" : "置顶", () => onPin(menu.session)],
+        [menu.session.pinned ? PinOff : Pin, menu.session.pinned ? "取消置顶" : "置顶", () => onPin(menu.session)],
         [Archive, "归档会话", () => onArchive(menu.session, menu.anchor)],
       ].map(([Icon, label, act, disabled]) => <button key={label} type="button" role="menuitem" className="popup-menu-item" disabled={disabled}
         onClick={() => { setMenu(null); act(); }}><Icon size={14} /><span>{tr(label)}</span></button>)}

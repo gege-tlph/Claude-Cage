@@ -85,7 +85,7 @@ export function SafetyPanel({
       !canRecheck &&
       !(await onConfirm({
         title: safety.gate ? "重启并检查" : "重启环境并加载检测组件？",
-        body: "当前终端会话将结束。请先保存文件，浏览器登录与项目文件会保留。",
+        body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
         confirm: "重启并检查",
       }))
     )

@@ -81,7 +81,7 @@ test("the welcome line decides the checklist link on the Chinese reason in every
 
 test("the welcome card hands the Chinese source to SafetyMessage, which decides the link on it", () => {
   const main = readFileSync(new URL("./main.jsx", import.meta.url), "utf8");
-  assert.match(main, /<SafetyMessage \{\.\.\.welcomeStatus\(status, busy, network, tr\)\} \/>/);
+  assert.match(main, /<SafetyMessage \{\.\.\.welcomeStatus\(status, environmentBusy, network, tr\)\} \/>/);
   const component = readFileSync(new URL("./safety-message.jsx", import.meta.url), "utf8");
   assert.match(component, /function SafetyMessage\(\{ message, source = message \}\)[^}]*?isSafetyCheckMessage\(source\)/);
 });

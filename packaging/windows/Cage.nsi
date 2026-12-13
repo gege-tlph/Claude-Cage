@@ -28,7 +28,7 @@ ManifestSupportedOS all
   !error "OUTPUT_FILE is required"
 !endif
 ; UPDATE_ONLY builds the update installer of a release
-; (Cage-<version>-windows-amd64-update.exe, user 2026-12-01): no payload of
+; (Cage-<version>-windows-amd64-update.exe): no payload of
 ; its own; it installs the folder the App patched from the installed one
 ; (/STAGE=, internal/appupdate/patch), after checking that folder against its
 ; embedded list (FILE_MANIFEST). Otherwise it is this installer, run only by
@@ -94,6 +94,9 @@ Var UnpackInspected
 Var BusyImage
 ; Windows PowerShell for the installation helper; see SelectWindowsPowerShell.
 Var PowerShell
+; JSON spelling of $BusyImage. Both only ever hold one of the fixed relative
+; images in ProbeApplicationStopped, never a user-chosen path or process name.
+Var BusyImageJson
 
 !include "CageInstallerLanguages.nsh"
 !include "CageInstallerLanguageSelection.nsh"
@@ -117,7 +120,13 @@ Function WriteInstallDiagnostic
     ClearErrors
     FileOpen $2 "$4" w
     ${IfNot} ${Errors}
-      FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"$UnpackReport}$\r$\n'
+      ; busyFile is added only while an application image is in use
+      ; (upstream #1690), so every other record keeps its fields.
+      ${If} $BusyImageJson != ""
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"$UnpackReport,"busyFile":"$BusyImageJson"}$\r$\n'
+      ${Else}
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"$UnpackReport}$\r$\n'
+      ${EndIf}
       FileClose $2
     ${EndIf}
     ${If} $3 == 1
@@ -191,7 +200,11 @@ Function un.WriteInstallDiagnostic
     ClearErrors
     FileOpen $2 "$DiagnosticFile" w
     ${IfNot} ${Errors}
-      FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ${If} $BusyImageJson != ""
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit","busyFile":"$BusyImageJson"}$\r$\n'
+      ${Else}
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ${EndIf}
       FileClose $2
     ${EndIf}
     ${If} $3 == 1
@@ -427,7 +440,14 @@ FunctionEnd
     Pop $2
     Pop $1
     ${If} $0 == -1
+      ; Only the known relative image is reported. A failed exclusive open
+      ; does not identify which process holds it, so none is named.
       StrCpy $BusyImage "${FILE}"
+      ; JSON needs each Windows separator escaped; the fixed names contain no
+      ; quotes or control characters.
+      !searchreplace CAGE_BUSY_IMAGE_JSON "${FILE}" "\" "\\"
+      StrCpy $BusyImageJson "${CAGE_BUSY_IMAGE_JSON}"
+      !undef CAGE_BUSY_IMAGE_JSON
     ${Else}
       System::Call 'kernel32::CloseHandle(p r0)'
     ${EndIf}
@@ -436,9 +456,15 @@ FunctionEnd
 
 !macro CheckStopped FILE
   StrCpy $BusyImage ""
+  StrCpy $BusyImageJson ""
   !insertmacro ProbeStopped "${FILE}"
   ${If} $BusyImage != ""
     StrCpy $HelperExit "application_file_in_use"
+!ifdef __UNINSTALL__
+    ; un.onInit has no failure callback after Abort; record the busy file here.
+    StrCpy $InstallOutcome "failed"
+    Call un.WriteInstallDiagnostic
+!endif
     SetErrorLevel 2
     Abort "$(CageSetupStop)"
   ${EndIf}
@@ -446,6 +472,7 @@ FunctionEnd
 
 !macro ProbeApplicationStopped
   StrCpy $BusyImage ""
+  StrCpy $BusyImageJson ""
   !insertmacro ProbeStopped "Cage.exe"
   !insertmacro ProbeStopped "resources\cage.exe"
   !insertmacro ProbeStopped "resources\mihomo.exe"

@@ -17,8 +17,8 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
-// A scheduled subscription update must not cut off what runs (user,
-// 2026-12-01): unchanged nodes keep the core; changed nodes wait until the
+// A scheduled subscription update must not cut off what runs:
+// unchanged nodes keep the core; changed nodes wait until the
 // core carries no connection; a closed network takes them at once.
 func quietRefreshServer(t *testing.T, subscription string) (*Server, *cage.EgressGate, *int, *bool) {
 	t.Helper()

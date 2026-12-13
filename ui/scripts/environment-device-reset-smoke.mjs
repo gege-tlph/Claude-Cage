@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const screenshotDir = process.env.CAGE_SCREENSHOT_DIR || "";
 
@@ -201,7 +201,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
 
   const { page, browser, errors } = fixture;
   try {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page
       .getByRole("navigation", { name: "设置分组" })
       .getByRole("button", { name: "环境与恢复", exact: true })
@@ -316,7 +316,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     await summary.getByRole("button", { name: "关闭", exact: true }).click();
     await summary.waitFor({ state: "detached" });
     await page.reload();
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await openResetPanel();
     assert.equal(await summary.count(), 0, "a closed summary came back after a reload");
 

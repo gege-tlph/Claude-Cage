@@ -126,7 +126,9 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 	retry := []string{usererror.ToolStart, usererror.ToolLog}
 	network := []string{usererror.ToolSettingsNetwork, usererror.ToolStart}
 	var f *usererror.Failure
-	switch {
+	switch pkg, halfInstalled := halfInstalledPackage(tail); {
+	case halfInstalled:
+		f = usererror.Because("原因是"+stage+"时，软件包 "+pkg+" 停在上次被打断的半安装状态，软件源里没有它的安装包", "继续安装，不要手动删除 dpkg 的状态文件", cause, retry...)
 	case strings.Contains(lower, "dpkg was interrupted"):
 		f = usererror.Because("原因是"+stage+"时，上次中断的安装没能补完（dpkg）", "继续安装，不要手动删除 dpkg 的锁文件", cause, retry...)
 	case containsAny(lower, "temporary failure resolving", "could not resolve", "name or service not known", "something wicked happened resolving", "no address associated with hostname"):

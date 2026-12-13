@@ -38,7 +38,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const before = starts();
     await panel.getByRole("button", { name: "重启并检查" }).click();
     const confirm = page.getByRole("dialog", { name: "重启并检查", exact: true });
-    await confirm.getByText(/当前终端会话将结束/).waitFor();
+    await confirm.getByText(/^停止环境时终端里正在运行的命令/).waitFor();
     await confirm.getByRole("button", { name: "取消" }).click();
     assert.equal(starts(), before, "cancelling a restart must leave sessions running");
     assert.deepEqual(errors, []);

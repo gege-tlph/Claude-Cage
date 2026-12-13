@@ -29,6 +29,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/lima-vm/lima/v2/pkg/imgutil/nativeimgutil"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
@@ -106,11 +107,22 @@ func UserLimaHome() string {
 	return userLimaHome
 }
 
+// Environ is os.Environ for a program this process starts. withLimaHomeAt sets
+// LIMA_HOME and CAGE_LOGICAL_LIMA_HOME for a while, under limaHomeMu: the
+// snapshot is taken under it too, so a program started meanwhile never
+// inherits those passing values.
+func Environ() []string {
+	limaHomeMu.Lock()
+	defer limaHomeMu.Unlock()
+	return os.Environ()
+}
+
 // ChildEnv is this process's environment for another agent-vm process. The
 // LIMA_HOME NewLima set is for Lima's packages here only: a child would take
 // it for the user's own and refuse to share it with its VMs. The snapshot is
 // taken under limaHomeMu with NewLima's record, so a NewLima running
-// meanwhile cannot slip its LIMA_HOME into an environment read as unset.
+// meanwhile cannot slip its LIMA_HOME into an environment read as unset;
+// like Environ, it never holds the values withLimaHomeAt sets for a while.
 func ChildEnv() []string {
 	limaHomeMu.Lock()
 	set, user := limaHomeSet, userLimaHome
@@ -210,7 +222,21 @@ func (l *Lima) Get(ctx context.Context, name string) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fromLima(inst), nil
+	out := fromLima(inst)
+	if out.Status != Running {
+		out.DiskFormat = diskFormat(inst.Dir)
+	}
+	return out, nil
+}
+
+// diskFormat is the format of the disk in the instance folder dir, empty
+// when there is none yet or it cannot be read.
+func diskFormat(dir string) string {
+	format, err := nativeimgutil.DetectFormat(filepath.Join(dir, filenames.Disk))
+	if err != nil {
+		return ""
+	}
+	return format
 }
 
 func (l *Lima) inspect(ctx context.Context, name string) (*limatype.Instance, error) {
@@ -624,7 +650,7 @@ func (l *Lima) RotateIdentity(ctx context.Context, name string, next *guestident
 	if err = f.Close(); err != nil {
 		return nil, false, err
 	}
-	if err = os.Rename(tempPath, path); err != nil {
+	if err = durable.Replace(tempPath, path); err != nil {
 		return nil, false, err
 	}
 	cleanup = false
@@ -718,7 +744,7 @@ func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
 		err = os.Chmod(tmp, 0o644)
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = durable.Replace(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)

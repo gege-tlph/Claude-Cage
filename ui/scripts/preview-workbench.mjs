@@ -21,7 +21,14 @@ const { browser, page } = await createWorkbench({
   launchOptions: { headless: false, args: ["--window-size=1400,900"] },
   clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
   beforeNavigate: async (page, state) => {
-    Object.assign(state.status, { ready: true, vm_running: true });
+    // Internet open, as after a start: without it the home page names that
+    // state (外网状态待确认) in place of the greeting's typed line (12-10).
+    Object.assign(state.status, { ready: true, vm_running: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 3600000).toISOString() } } });
+    // A real account has a recovery key (made with the account); the mock's
+    // is state.recoveryKey (workbench-fixture.mjs), for 忘记密码 › 重置密码.
+    state.account.recovery_ready = true;
+    // 设置 › 通用 shows these switches only when the backend sends them.
+    Object.assign(state.settings, { reuse_claude_login: false, balanced_display: false, project_file_cache: true });
     await page.route("**/api/client/language", async (route) => {
       const request = route.request();
       if (request.method() === "POST") {

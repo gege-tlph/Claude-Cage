@@ -102,6 +102,10 @@ func TestCheckFailureNamesTheItem(t *testing.T) {
 			"原因是出口 IP 与地区未能确认（电脑本机和浏览器没有取到出口）", "重新检测", []string{"recheck", "checklist", "diagnostics"}},
 		{SafetyCheck{ID: "browser_settings", Title: "浏览器时区与语言", State: CheckFailed, Evidence: "浏览器语言与设置不一致。第二句。", Remedy: "更新环境组件，再重新检测"},
 			"原因是浏览器时区与语言未通过（浏览器语言与设置不一致）", "更新环境组件，再重新检测", []string{"recheck", "checklist", "diagnostics"}},
+		{SafetyCheck{ID: "filesystem_boundary", State: CheckFailed, Evidence: "项目共享目录已断开：环境里看不到宿主刚写入的共享探针", Remedy: "保存工作后重启环境"},
+			"原因是项目目录共享未通过（项目共享目录已断开：环境里看不到宿主刚写入的共享探针）", "保存工作后重启环境", []string{"restart", "checklist", "diagnostics"}},
+		{SafetyCheck{ID: "filesystem_boundary", State: CheckFailed, Evidence: "挂载范围不符合预期", Remedy: "检查共享目录；不要共享主目录或 Cage lite 配置目录"},
+			"原因是项目目录共享未通过（挂载范围不符合预期）", "检查共享目录；不要共享主目录或 Cage lite 配置目录", []string{"recheck", "checklist", "diagnostics"}},
 	} {
 		f := checkFailure(tc.check)
 		if f.Lead != "联网检查未通过" || f.Reason != tc.reason || f.Next != tc.next || !reflect.DeepEqual(f.Tools, tc.tools) {

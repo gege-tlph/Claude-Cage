@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { CageLogo } from "./cage-logo.jsx";
+import { setSplashShowing } from "./crab-motion.mjs";
 import "./startup-splash.css";
 
 // One splash covers the whole startup. Each loading stage (connecting to the
@@ -83,6 +84,9 @@ export function StartupSplash() {
     }, LEAVE_DURATION);
     return () => clearTimeout(timer);
   }, [phase]);
+  // The home page's crab waits for the splash to go before it waves.
+  useLayoutEffect(() => setSplashShowing(phase !== "gone"), [phase]);
+  useLayoutEffect(() => () => setSplashShowing(false), []);
   if (phase === "gone") return null;
   return (
     <div
@@ -93,7 +97,7 @@ export function StartupSplash() {
     >
       <div className="startup-splash-stage">
         <div className="startup-splash-glow" aria-hidden="true" />
-        <CageLogo />
+        <CageLogo mood="work" intro />
       </div>
       <div className="startup-splash-status">
         <span key={status}>{status}</span>

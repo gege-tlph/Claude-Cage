@@ -12,6 +12,8 @@ import (
 // and name the locale when it cannot. Unlike upstream, a locale still missing
 // after locale-gen does not stop the start (the network check reports it and
 // keeps internet access closed), and an unreadable locale -a is not a failure.
+// A locale listed by locale -a that libc cannot load is generated again
+// (upstream 5efcbf51).
 func TestGuestEnvGeneratesConfiguredLocale(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	if _, err := exec.LookPath("bash"); err != nil {
@@ -27,14 +29,20 @@ func TestGuestEnvGeneratesConfiguredLocale(t *testing.T) {
 		generates    bool
 		wantWarn     bool
 		wantGen      bool
+		// unloadable: libc cannot load the locale until locale-gen runs;
+		// never: not even then.
+		unloadable, never bool
 	}{
-		{"already generated", "C\nC.utf8\nPOSIX\nen_US.utf8\n", true, false, false},
-		{"generated on demand", "C\nC.utf8\nPOSIX\n", true, false, true},
+		{name: "already generated", listed: "C\nC.utf8\nPOSIX\nen_US.utf8\n", generates: true},
+		{name: "generated on demand", listed: "C\nC.utf8\nPOSIX\n", generates: true, wantGen: true},
 		// A different territory and a case-folded name are not the locale.
-		{"only similar names", "C.utf8\nen_GB.utf8\nen_us.utf8\n", true, false, true},
-		{"locale-gen produced nothing", "C\nC.utf8\nPOSIX\n", false, true, true},
+		{name: "only similar names", listed: "C.utf8\nen_GB.utf8\nen_us.utf8\n", generates: true, wantGen: true},
+		{name: "locale-gen produced nothing", listed: "C\nC.utf8\nPOSIX\n", wantWarn: true, wantGen: true},
 		// locale -a fails (empty list in this fake): generate, carry on, no warning.
-		{"locale -a unreadable", "", false, false, true},
+		{name: "locale -a unreadable", wantGen: true},
+		// Listed but libc cannot load it: generate again.
+		{name: "listed, not loadable", listed: "C\nen_US.utf8\n", generates: true, wantGen: true, unloadable: true},
+		{name: "listed, never loadable", listed: "C\nen_US.utf8\n", generates: true, wantGen: true, unloadable: true, never: true, wantWarn: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -57,6 +65,15 @@ func TestGuestEnvGeneratesConfiguredLocale(t *testing.T) {
 				generated = `echo en_US.utf8 >> "$LOCALE_LIST"` + "\n"
 			}
 			write("locale-gen", `touch "$GEN_MARKER"`+"\n"+generated)
+			// libc loads the locale once generated, unless the case says not.
+			loadable := "exit 0\n"
+			switch {
+			case tc.never:
+				loadable = "exit 1\n"
+			case tc.unloadable:
+				loadable = `[ -e "$GEN_MARKER" ] || exit 1` + "\n"
+			}
+			write("python3", loadable)
 			if err := os.WriteFile(list, []byte(tc.listed), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +87,7 @@ func TestGuestEnvGeneratesConfiguredLocale(t *testing.T) {
 			if err != nil || !strings.Contains(string(output), "locale-ok:unset") {
 				t.Fatalf("locale step stopped the script or left its helper variable: %v %s", err, output)
 			}
-			if warned := strings.Contains(string(output), "Warning: locale en_US.UTF-8 was not generated (locale -a lacks en_US.utf8)"); warned != tc.wantWarn {
+			if warned := strings.Contains(string(output), "Warning: locale en_US.UTF-8 is not available (expected en_US.utf8 in locale -a, loadable by libc)"); warned != tc.wantWarn {
 				t.Fatalf("warning=%t want %t: %s", warned, tc.wantWarn, output)
 			}
 			if _, err := os.Stat(marker); (err == nil) != tc.wantGen {

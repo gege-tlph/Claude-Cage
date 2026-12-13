@@ -48,8 +48,8 @@ func (s *Server) tailnetPluginInstalled() bool {
 }
 
 // ensureTailnetPlugin writes the plugin's folder once the program is
-// installed in the environment, and reports whether anything changed. The
-// user asked for Tailscale by installing it, so its actions are not asked
+// installed in the environment, and reports whether anything changed. Installing
+// Tailscale is consent to it, so its actions are not asked
 // about again; the grant can be taken back on the plugin's page like any
 // other.
 func (s *Server) ensureTailnetPlugin() (bool, error) {

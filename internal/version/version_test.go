@@ -79,3 +79,14 @@ func TestAtLeastBash(t *testing.T) {
 		}
 	}
 }
+
+// A build without vcs settings (a copy of the source) reports the commit the
+// linker set; a test binary has no vcs.revision.
+func TestCurrentBuildUsesLinkedCommit(t *testing.T) {
+	saved := Commit
+	defer func() { Commit = saved }()
+	Commit = "0123456789abcdef0123456789abcdef01234567"
+	if got := CurrentBuild().Commit; got != Commit {
+		t.Fatalf("commit = %q, want %q", got, Commit)
+	}
+}

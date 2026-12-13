@@ -83,6 +83,8 @@ jobs:
           sudo iptables -I FORWARD -d 10.200.0.0/24 -j ACCEPT
           sudo mkdir -p /etc/netns/cage-exit
           printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee /etc/netns/cage-exit/resolv.conf > /dev/null
+          # The log goes to the runner's own temp folder: no root needed for it.
+          # shellcheck disable=SC2024
           sudo ip netns exec cage-exit python3 -I scripts/offline-data-exit-proxy.py --port 1080 > "$RUNNER_TEMP/exit-proxy.log" 2>&1 &
           for _ in $(seq 1 20); do grep -q listening "$RUNNER_TEMP/exit-proxy.log" && break; sleep 0.5; done
           curl -fsS -o /dev/null --socks5-hostname 10.200.0.2:1080 https://deb.debian.org/debian/dists/trixie/InRelease

@@ -2,6 +2,8 @@
 import { createRequire } from "node:module";
 import { defaultAppearance, presets } from "../src/appearance-state.mjs";
 const require = createRequire(import.meta.url);
+// What GET /api/audio and the socket's first message carry (internal/workbench/audio.go).
+const audioFormat = { format: "s16le", sample_rate: 48000, channels: 2 };
 export async function createWorkbench({
   viewport = { width: 1280, height: 850 },
   recordVideo,
@@ -15,6 +17,9 @@ export async function createWorkbench({
   cliRequest,
   beforeNavigate,
   launchOptions = {},
+  // false: a plain browser page, without the app's native bridge
+  // (nativeAvailable() is false; no 退出 Cage lite in the avatar menu).
+  nativeBridge = true,
   startupFailure = false,
   waitForReady = true,
   initialization = { required: false },
@@ -47,6 +52,7 @@ export async function createWorkbench({
       },
     },
     failAppearance: false,
+    language: { language: "system", active: "zh-CN", system: "zh-CN" },
     chosenFolder: "/Users/shihao/Projects/design-lab",
     failSave: false,
     failJob: false,
@@ -56,6 +62,7 @@ export async function createWorkbench({
     initialization: structuredClone(initialization),
     account: { exists: true, unlocked: true, username: "林间工作室", avatar: "" },
     accountPassword: "fixture-password",
+    recoveryKey: "8F3A2C1D-4B7E9F60-A1D2C3B4-E5F60718-293A4B5C-6D7E8F90-0A1B2C3D-4E5F6071",
     failAccountSave: false,
     settings: {
       workspace: "/Users/shihao/.claude-cage-workspace",
@@ -85,8 +92,11 @@ export async function createWorkbench({
     sequence: 0,
   };
   await context.exposeFunction("chooseTestFolder", () => state.chosenFolder);
-  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
-  await context.addInitScript(() => {
+  // The system account check of 忘记密码: there is one, and it passes,
+  // unless a test answers it.
+  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body)
+    : body?.action === "verifySystemAccount" ? (body.operation === "status" ? { available: true } : { verified: true, proof: "fixture-system-proof" }) : null);
+  if (nativeBridge) await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
         cage: {
@@ -108,6 +118,10 @@ export async function createWorkbench({
           "\r\n\u001b[1mCage\u001b[0m  ·  Linux terminal\r\n\r\n~/Projects/design-lab  $ ",
         ),
       );
+    } else if (new URL(socket.url()).pathname === "/api/audio") {
+      // An idle guest: the format, then nothing until something plays. A
+      // closed socket made every page give up and toast an audio error.
+      socket.send(JSON.stringify(audioFormat));
     } else socket.close();
   });
   await context.route("**/api/**", async (route) => {
@@ -117,16 +131,27 @@ export async function createWorkbench({
     state.requests.push({ path, method: request.method(), body: path.startsWith("/account") ? undefined : body });
     if (clientRequest && path.startsWith("/client/")) return clientRequest(route, path, body);
     if (path === "/client/context") return route.fulfill({ json: clientContext });
+    // The interface language (client/language.go): the system's until one is
+    // chosen (时区与语言, the avatar menu's 中文 / EN).
+    if (path === "/client/language") {
+      if (request.method() === "POST") state.language = { ...state.language, language: body.language, active: body.language === "system" ? state.language.system : body.language };
+      return route.fulfill({ json: state.language });
+    }
     if (path === "/environment/initialization") {
       if (body?.action === "install") state.initialization.started = true;
       if (body?.action === "complete") state.initialization.required = false;
       return route.fulfill({ json: state.initialization });
     }
+    const newRecoveryKey = () => Array.from({ length: 8 }, () => Math.floor(Math.random() * 2 ** 32).toString(16).toUpperCase().padStart(8, "0")).join("-");
+    // The account password, or the system's sign-in in its place, or on a
+    // computer without one the account name (AccountProof).
+    const proven = (body) => body.password === state.accountPassword
+      || body.system_proof === "fixture-system-proof" || (body.username !== undefined && body.username === state.account.username);
     const accountView = () => ({ ...state.account, background_running: state.status.vm_running });
     if (path === "/account") return route.fulfill({ json: accountView() });
     if (path.startsWith("/account/")) {
       const action = path.split("/").at(-1);
-      if (!["create", "unlock"].includes(action) && !state.account.unlocked) return route.fulfill({ status: 423, body: "请先解锁 Cage lite" });
+      if (!["create", "unlock", "recovery-check", "recovery-reset", "forgot-reset"].includes(action) && !state.account.unlocked) return route.fulfill({ status: 423, body: "请先解锁 Cage lite" });
       if (action === "create") {
         if (state.account.exists || !body.username?.trim() || body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "账户信息无效" });
         Object.assign(state.account, { exists: true, unlocked: true, username: body.username.trim(), avatar: body.avatar || "" });
@@ -135,24 +160,48 @@ export async function createWorkbench({
         if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         state.account.unlocked = true;
         state.account.require_authentication = false;
+      } else if (action === "recovery-check") {
+        // The mock's recovery key; any spacing, hyphens or case.
+        if (body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
+      } else if (action === "recovery-reset" || action === "forgot-reset") {
+        if (action === "recovery-reset" && body.recovery_key?.replace(/[^0-9a-f]/gi, "").toUpperCase() !== state.recoveryKey.replace(/-/g, "")) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "恢复密钥不正确或已失效，请核对保存的最新密钥" });
+        // Without the key: the system's sign-in (its proof) or, on a computer
+        // without one, the account name confirmed it (the backend's rule).
+        if (action === "forgot-reset" && body.system_proof !== "fixture-system-proof" && !(body.username !== undefined && body.username === state.account.username)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "系统账户验证已失效，请重新验证" });
+        if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "新密码至少 8 位，且两次一致" });
+        state.accountPassword = body.password;
+        state.account.recovery_ready = true;
+        state.account.devices = {};
+        state.recoveryKey = newRecoveryKey();
+        // The binding stays the same on later reads, as the backend's does:
+        // a different one drops the new key's screen.
+        state.account.device_binding ??= "fixture";
+        return route.fulfill({ json: { ...accountView(), recovery_key: state.recoveryKey } });
+      } else if (action === "recovery-generate") {
+        if (!proven(body)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        state.recoveryKey = newRecoveryKey();
+        state.account.recovery_ready = true;
+        state.account.device_binding ??= "fixture";
+        return route.fulfill({ json: { ...accountView(), recovery_key: state.recoveryKey } });
+      } else if (action === "delete") {
+        // The account alone, or with everything (scope "all"): a first run.
+        if (!proven(body)) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: body.username !== undefined ? "账户名不一致" : "密码不正确" });
+        if (body.scope === "all") { Object.assign(state.status, { ready: false, vm_running: false }); state.terminals = []; }
+        state.account = { exists: false, unlocked: false, username: "", avatar: "" };
+        delete state.accountPassword;
       } else if (action === "profile") {
         if (state.failAccountSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资料未能保存，请重试" });
         Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
+      } else if (action === "verify-password") {
+        // 修改密码's first step: the current password only; nothing changes.
+        if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        return route.fulfill({ json: { ok: true } });
       } else if (action === "password") {
-        if (body.old_password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
+        if (!proven({ ...body, password: body.old_password })) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "新密码无效" });
         state.accountPassword = body.password;
       } else if (action === "lock") { state.account.unlocked = false; state.account.require_authentication = true; }
       else if (action === "suspend") state.account.unlocked = false;
-      else if (action === "logout") {
-        Object.assign(state.status, { ready: false, vm_running: false });
-        state.account.unlocked = false;
-        state.account.devices = {};
-        state.account.require_authentication = true;
-        state.terminals = [];
-        state.status.job = { id: "account-logout", kind: "stop", running: false };
-        return route.fulfill({ json: state.status.job });
-      }
       return route.fulfill({ json: accountView() });
     }
     if (!state.account.unlocked && !["/session", "/launch", "/appearance"].includes(path)) return route.fulfill({ status: 423, body: "Cage lite 已锁定，请先登录" });
@@ -165,6 +214,10 @@ export async function createWorkbench({
     }
     if (startupFailure && path === "/status") return route.fulfill({ status: 503, body: "测试：控制服务暂不可用" });
     let result = {};
+    // Without the format, every page with audio on toasted 「声音格式不兼容」 (12-10).
+    if (path === "/audio") return route.fulfill({ json: audioFormat });
+    // An empty vault: without it 设置 › 密码保险箱 had no lists (12-13).
+    if (path === "/vault" && request.method() === "GET") return route.fulfill({ json: { entries: [], blocked: [] } });
     if (path === "/favorites") {
       if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
       return route.fulfill({ json: { items: [], folders: [] } });
@@ -438,7 +491,55 @@ export async function createWorkbench({
   return { browser, context, page, state, errors };
 }
 
+// 设置 and its account pages open from the avatar menu (account.jsx
+// AccountMenu); the sidebar footer has no 设置 button of its own any more
+// (695d9f45). lang: "en" for the English UI. within: where the
+// sidebar is, the page by default. The menu's 设置 is named with its
+// shortcut (设置⌘, or 设置Ctrl+,).
+const accountMenuNames = {
+  zh: { trigger: /^账户菜单，/, menu: /^(本地|云端)账户菜单$/, settings: /^设置\s*(⌘|Ctrl\+),$/ },
+  en: { trigger: /^Account menu, /, menu: /^(Local|Cloud) account menu$/, settings: /^Settings\s*(⌘|Ctrl\+),$/ },
+};
+export const accountMenuSettings = (lang) => accountMenuNames[lang === "en" ? "en" : "zh"].settings;
+export function accountMenuTrigger(page, { lang, within = page } = {}) {
+  return within.getByRole("button", { name: accountMenuNames[lang === "en" ? "en" : "zh"].trigger });
+}
+export async function openAccountMenu(page, { lang, within = page } = {}) {
+  const trigger = accountMenuTrigger(page, { lang, within });
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+  const menu = within.getByRole("menu", { name: accountMenuNames[lang === "en" ? "en" : "zh"].menu });
+  await menu.waitFor();
+  return menu;
+}
+// name: the item's name, a string or a RegExp.
+export async function chooseAccountMenuItem(page, name, options = {}) {
+  const menu = await openAccountMenu(page, options);
+  await menu.getByRole("menuitem", { name, exact: typeof name === "string" }).click();
+}
+// 设置 › 通用, as the footer's gear opened it.
+export async function openSettings(page, options = {}) {
+  await chooseAccountMenuItem(page, accountMenuSettings(options.lang), options);
+}
+
 export async function chooseInline(picker, value) {
   await picker.click();
   await picker.page().getByRole("option").and(picker.page().locator(`[data-value=${JSON.stringify(String(value))}]`)).click();
+}
+
+// Brings a Desktop pane's unpinned title bar down (desktop-title-bar.jsx) as
+// a user does: the pointer rests at the pane's top edge, off its tab. Its
+// buttons can be clicked then. A pinned bar is a row already there.
+// 向右拆分 on a Desktop's title bar, then the Desktop to open on the right.
+// name: the menu item's name, a string or a RegExp.
+export async function splitDesktopRight(page, pane, name, label = "向右拆分") {
+  await revealDesktopTitleBar(page, pane);
+  await pane.getByRole("button", { name: label, exact: true }).click();
+  await page.getByRole("menu", { name: label, exact: true }).getByRole("menuitem", { name, exact: typeof name === "string" }).click();
+}
+
+export async function revealDesktopTitleBar(page, pane) {
+  if (await pane.locator(":scope > header.desktop-title-bar").count()) return;
+  const box = await pane.boundingBox();
+  await page.mouse.move(box.x + 16, box.y + 2);
+  await pane.locator(":scope > .desktop-title-float[data-shown] > header").waitFor();
 }

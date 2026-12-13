@@ -311,7 +311,7 @@ func (s *Server) proxyBindingCheckKey() string {
 // ensureProxyInterfaceBeforeUse verifies that an active, running proxy core is
 // still bound to the host's current physical uplink before an explicit probe or
 // latency test. tested are the nodes a latency test is about to measure: the
-// user asked for them, so their domains are resolved and bound too. Concurrent
+// test names them, so their domains are resolved and bound too. Concurrent
 // callers share one check that covers their nodes. It runs detached from the
 // request, so a cancelled request cannot abort a rebind that stopped the core.
 func (s *Server) ensureProxyInterfaceBeforeUse(ctx context.Context, tested ...string) error {

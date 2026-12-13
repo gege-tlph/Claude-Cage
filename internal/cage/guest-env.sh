@@ -5,23 +5,26 @@ printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
 # glibc lists a generated locale by its normalized name (en_US.UTF-8 is
 # en_US.utf8). Compare that exact name: the language and territory are
 # case-sensitive, and a substring or case-folded match can skip generation.
-# Status 2: locale -a itself could not be read.
+# Listed is not enough: libc must also load it, which locale-gen can leave
+# undone (upstream 5efcbf51, #1504). Status 2: locale -a itself could not be
+# read.
 cage_locale_generated() {
   local available
-  available=$(locale -a 2>/dev/null) || return 2
-  grep -qxF "${CAGE_LOCALE%%.*}.utf8" <<< "$available"
+  available=$(LC_ALL=C locale -a 2>/dev/null) || return 2
+  grep -qxF "${CAGE_LOCALE%%.*}.utf8" <<< "$available" || return 1
+  LC_ALL=C python3 -I -c 'import locale, sys; locale.setlocale(locale.LC_ALL, sys.argv[1])' "$CAGE_LOCALE" 2>/dev/null || return 1
 }
 if ! cage_locale_generated; then
   if ! grep -qxF "$CAGE_LOCALE UTF-8" /etc/locale.gen 2>/dev/null; then
     printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
   fi
-  sudo locale-gen >/dev/null
+  sudo env LC_ALL=C locale-gen >/dev/null
   # A locale still missing does not stop the start: the network check names
   # it and keeps internet access closed (workbench/safety.go guestLocaleIssue).
   cage_locale_status=0
   cage_locale_generated || cage_locale_status=$?
   if [ "$cage_locale_status" -eq 1 ]; then
-    printf 'Warning: locale %s was not generated (locale -a lacks %s)\n' "$CAGE_LOCALE" "${CAGE_LOCALE%%.*}.utf8" >&2
+    printf 'Warning: locale %s is not available (expected %s in locale -a, loadable by libc)\n' "$CAGE_LOCALE" "${CAGE_LOCALE%%.*}.utf8" >&2
   fi
   unset cage_locale_status
 fi

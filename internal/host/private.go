@@ -81,7 +81,7 @@ func CreatePrivateFile(path string, data []byte) error {
 	if err = claim.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(temporary, path); err != nil {
+	if err = durable.Replace(temporary, path); err != nil {
 		return err
 	}
 	return durable.SyncDir(dir)

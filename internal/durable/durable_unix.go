@@ -24,3 +24,6 @@ func syncDir(dir string) error {
 	}
 	return err
 }
+
+// replaceBusy: a rename here does not wait for readers.
+func replaceBusy(error) bool { return false }

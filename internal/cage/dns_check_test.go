@@ -1,6 +1,7 @@
 package cage
 
 import (
+	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -90,5 +92,42 @@ func TestCheckDNSEndpointsClassifiesEachEndpoint(t *testing.T) {
 	}
 	if connects.Load() == 0 {
 		t.Fatal("endpoints were not reached through the proxy")
+	}
+}
+
+// An endpoint whose handshake stalls through a working node reports a TLS
+// "timeout", which the workbench treats like a cut-off handshake when it
+// offers Quad9 (upstream a1d7a093, #1662).
+func TestCheckDNSReportsAStalledHandshakeAsTimeout(t *testing.T) {
+	stalled, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stalled.Close() })
+	go func() {
+		for {
+			conn, err := stalled.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	p, _ := testProxy(t)
+	defer p.Close()
+	c := DefaultConfig()
+	c.ProxyURL, c.DNSURL = p.URL, "https://"+stalled.Addr().String()+"/dns-query"
+	// Only the stalled endpoint: no public fallback is tried.
+	c.DNS = NewDNSOptions(nil, nil, false)
+	e, err := NewEgress(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	checks := e.CheckDNSEndpoints(ctx, DNSCheckHost)
+	if len(checks) != 1 || checks[0].Result != "connection" || checks[0].TLS != "timeout" || checks[0].Interface {
+		t.Fatalf("a stalled handshake must read as a TLS timeout: %+v", checks)
 	}
 }

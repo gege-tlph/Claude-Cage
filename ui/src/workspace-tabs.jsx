@@ -2,6 +2,11 @@ import { shortcut } from "./platform.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowDownToLine,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ArrowUpToLine,
+  ListX,
   FileCode2,
   Archive,
   LoaderCircle,
@@ -16,17 +21,30 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { dropAfter, tabName } from "./workspace-state.mjs";
+import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { tabActions } from "./action-availability.mjs";
 
-export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
+const batchIcons = {
+  others: ListX,
+  before: ArrowLeftToLine,
+  after: ArrowRightToLine,
+  above: ArrowUpToLine,
+  below: ArrowDownToLine,
+};
+
+// Terminals are drawn at 20 in the tab strip; in the sidebar they take the
+// project folder's 16 (a row under a project no bigger than the
+// project's own icon), passed as terminalSize.
+export function TabIcon({ kind, favicon, agent, accountNumber, size = 16, terminalSize }) {
   const [failed, setFailed] = useState("");
-  if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={Math.max(20, size)} />;
-  if (kind === "terminal") return <TerminalSquare size={Math.max(20, size)} />;
+  const terminal = terminalSize ?? Math.max(20, size);
+  if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={terminal} />;
+  if (kind === "terminal") return <TerminalSquare size={terminal} />;
   if (kind === "editor") return <FileCode2 size={size} />;
   if (kind === "browser-settings") return <Settings size={size} />;
   if (typeof favicon === "string" && favicon.length <= 8192 &&
@@ -53,10 +71,13 @@ export function WorkspaceTabs({
   label,
   horizontal = false,
   vertical = false,
-  busy,
-  ready,
+  // availability: the workbench's state; what a tab or row offers (show it,
+  // close, pin, rename, 用其他账号继续) is tabActions of it
+  // (action-availability.mjs), the same answer as the keys and the menus.
+  availability,
   onSelect,
   onClose,
+  onCloseMany,
   onRename,
   onPin,
   onReorder,
@@ -68,6 +89,7 @@ export function WorkspaceTabs({
   afterTabs,
 }) {
   const tr = useTranslation();
+  const allowed = tab => tabActions(availability, tab);
   const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null);
   // The 搜索标签页 button while its popup is open.
@@ -110,9 +132,8 @@ export function WorkspaceTabs({
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
-  const firstFocusable = tabs.findIndex(tab => tab.historySession
-    ? !busy && openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere
-    : ready || tab.kind === "terminal");
+  const firstFocusable = tabs.findIndex(tab => allowed(tab).select &&
+    (!tab.historySession || openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere));
   const sidebarDrop = (clientX, clientY, from) => {
     const row = document.elementFromPoint(clientX, clientY)?.closest("[data-tab-id]");
     const to = row?.dataset.tabId;
@@ -157,7 +178,8 @@ export function WorkspaceTabs({
   useEffect(() => () => splitDrag.clear(), []);
   const startDrag = (event, tab) => {
     suppressClick.current = false;
-    if (busy || (!ready && tab.kind !== "terminal") || event.button !== 0 ||
+    // A terminal or a session row only moves here; a page is shown once dropped.
+    if ((tab.kind !== "terminal" && !allowed(tab).select) || event.button !== 0 ||
         !event.isPrimary || event.target.closest(".tab-close, .terminal-row-actions, .session-owner")) return;
     const items = [...list.current.querySelectorAll(":scope > [data-tab-id]")].map((node) => ({
       id: node.dataset.tabId,
@@ -180,9 +202,11 @@ export function WorkspaceTabs({
     if (!current.moved && Math.hypot(dx, event.clientY - current.startY) < 5) return;
     current.moved = true;
     const dropSide = tabs.find(tab => tab.id === current.id)?.historySession ? null : splitDrag.hover(current.id, event.clientX, event.clientY);
+    // Off the strip the tab itself stays put; a copy of it follows the pointer.
+    const ghost = { x: event.clientX, y: event.clientY };
     if (!horizontal || dropSide) {
       const drop = onSidebarReorder && !dropSide ? sidebarDrop(event.clientX, event.clientY, current.id) : null;
-      setDrag({ id: current.id, drop, offsets: {}, widths: {} });
+      setDrag({ id: current.id, drop, offsets: {}, widths: {}, ghost });
       return;
     }
     const item = current.items.find(item => item.id === current.id);
@@ -232,10 +256,12 @@ export function WorkspaceTabs({
     }
     trigger.current = event.currentTarget;
     const rect = event.currentTarget.getBoundingClientRect();
+    // Room for the three batch rows and their divider below the first three.
+    const height = onCloseMany ? 272 : 152;
     setMenu({
       tab,
       left: Math.max(8, Math.min(rect.left, window.innerWidth - 224)),
-      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 152)),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height)),
     });
   };
   useEffect(() => {
@@ -266,25 +292,29 @@ export function WorkspaceTabs({
       role="menu" aria-label={tr("标签操作")}>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).rename}
                 onClick={() => {
                   setMenu(null);
                   onRename(menu.tab);
                 }}
               >
+                <Pencil size={14} />
                 {tr("重命名标签")}
               </button>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).pin}
                 onClick={() => {
                   setMenu(null);
                   onPin(menu.tab.id);
                 }}
               >
-                <Pin size={14} />
+                {saved[menu.tab.id]?.pinned ? <PinOff size={14} /> : <Pin size={14} />}
                 {saved[menu.tab.id]?.pinned ? tr("取消置顶") : tr("置顶标签")}
               </button>
               <button
                 role="menuitem"
+                disabled={!allowed(menu.tab).close}
                 onClick={() => {
                   setMenu(null);
                   onClose(menu.tab);
@@ -293,7 +323,30 @@ export function WorkspaceTabs({
                 <X size={15} />
                 {tr("关闭标签")}<kbd>{shortcut("⌘W")}</kbd>
               </button>
+              {onCloseMany && <>
+                <div className="popup-menu-separator" role="separator" />
+                {batchCloseRows(tabs, menu.tab, saved, vertical).map(([key, text, list]) => {
+                  const Icon = batchIcons[key];
+                  return <button key={key} role="menuitem" disabled={!list.length || !allowed(menu.tab).close}
+                    onClick={() => { setMenu(null); onCloseMany(list, menu.tab); }}>
+                    <Icon size={14} />
+                    {tr(text)}
+                  </button>;
+                })}
+              </>}
     </div>
+  );
+  const ghostTab = drag?.ghost && tabs.find(tab => tab.id === drag.id);
+  const ghost = ghostTab && createPortal(
+    <div className="split-ghost" aria-hidden="true" style={{
+      transform: `translate(${Math.min(drag.ghost.x + 14, window.innerWidth - 236)}px, ${Math.min(drag.ghost.y + 12, window.innerHeight - 36)}px)`,
+    }}>
+      <TabIcon kind={ghostTab.kind} favicon={ghostTab.favicon} size={15}
+        agent={ghostTab.terminalKind === "claude" || ghostTab.terminalKind === "claude-login" || Boolean(ghostTab.cli_session_id) || Boolean(ghostTab.claude_account_id)}
+        accountNumber={ghostTab.claudeAccountNumber} />
+      <span>{tabName(ghostTab, saved, undefined, tr)}</span>
+    </div>,
+    document.body,
   );
   const tabList = (
     <div
@@ -326,6 +379,7 @@ export function WorkspaceTabs({
         const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
         const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
         const errorID = `session-open-error-${tab.cli_session_id}`;
+        const actions = allowed(tab);
         return (
           <React.Fragment key={tab.id}>
           <div
@@ -373,7 +427,7 @@ export function WorkspaceTabs({
                   ? 0
                   : -1
               }
-              disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
+              disabled={!actions.select || (tab.historySession && (opening || runningElsewhere))}
               title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
               onClick={() => onSelect(tab.id)}
               onContextMenu={(event) => showMenu(tab, event)}
@@ -395,7 +449,7 @@ export function WorkspaceTabs({
                 if (event.key === "F2" && !horizontal && !vertical && !event.repeat &&
                     !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                   event.preventDefault();
-                  if (!busy) onRename(tab);
+                  if (actions.rename) onRename(tab);
                   return;
                 }
                 if (event.key === "F10" && event.shiftKey) {
@@ -422,7 +476,7 @@ export function WorkspaceTabs({
                 if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
               }}
             >
-              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
+              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15} terminalSize={horizontal || vertical ? undefined : 16}
                 agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
                 accountNumber={tab.claudeAccountNumber} />
               <span>{title}</span>
@@ -441,7 +495,7 @@ export function WorkspaceTabs({
               <button
                 className="tab-close icon-button"
                 aria-label={tr("关闭 {0}", (title))}
-                disabled={busy}
+                disabled={!actions.close}
                 onClick={(event) => {
                   // The second click of a double click would close the tab
                   // that moved under the pointer; separate clicks each close one.
@@ -454,12 +508,12 @@ export function WorkspaceTabs({
             ) : (
               <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", (title))}>
                 {tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id && (
-                  <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={() => onSessionAccount(tab.historySession)} />
+                  <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={!actions.account || opening} onClick={() => onSessionAccount(tab.historySession)} />
                 )}
                 <TerminalAction label={saved[tab.id]?.pinned ? tr("取消置顶") : tr("置顶")}
-                  icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
-                <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
-                <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={busy} onClick={event => onClose(tab, event.currentTarget)} />
+                  icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={!actions.pin} onClick={() => onPin(tab.id)} />
+                <TerminalAction label={tr("重命名")} icon={Pencil} disabled={!actions.rename} onClick={() => onRename(tab)} />
+                <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={!actions.close} onClick={event => onClose(tab, event.currentTarget)} />
               </div>
             )}
           </div>
@@ -472,6 +526,7 @@ export function WorkspaceTabs({
   return (
     <>
       {horizontal ? <div className="browser-tab-strip" ref={strip}>{tabList}{afterTabs}</div> : tabList}
+      {ghost}
       {horizontal && (
         <div className="browser-all-tabs">
           <button
@@ -500,7 +555,7 @@ export function WorkspaceTabs({
                   // input method composes, Enter commits its letters instead.
                   if (event.key !== "Enter" || composingKey(event.nativeEvent)) return;
                   event.preventDefault();
-                  const first = matchingTabs[0];
+                  const first = matchingTabs.find(tab => allowed(tab).select);
                   if (!first) return;
                   setAllAnchor(null);
                   onSelect(first.id);
@@ -516,6 +571,7 @@ export function WorkspaceTabs({
                     type="button"
                     className="popup-menu-item"
                     title={tab.url}
+                    disabled={!allowed(tab).select}
                     onClick={() => {
                       setAllAnchor(null);
                       onSelect(tab.id);

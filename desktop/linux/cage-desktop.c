@@ -1132,6 +1132,11 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
     } else if (!strcmp(name, "accountDevice")) {
         if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"supported\":false}");
         else reply_error(reply, "Linux 版本使用账户密码解锁。");
+    } else if (!strcmp(name, "verifySystemAccount")) {
+        /* No system sign-in to ask for here: the page asks for the account
+           name in its place. */
+        if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"available\":false}");
+        else reply_json(reply, context, "{\"verified\":false}");
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
         const char *uri = !strcmp(kind, "source") ? "https://github.com/gege-tlph/Claude-Cage/commits/main"
@@ -1498,7 +1503,7 @@ static void existing_clicked(GtkButton *button, gpointer data) { (void)button; (
 static void complete_clicked(GtkButton *button, gpointer data) {
     (void)button; (void)data;
     GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(app.window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
-        "%s", ui_text("请先保存文件。继续后将停止环境并完成后台更新，终端任务会结束，项目和登录状态会保留。"));
+        "%s", ui_text("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。"));
     gboolean accepted = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (accepted) bootstrap("--complete-update");

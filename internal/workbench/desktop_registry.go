@@ -288,7 +288,11 @@ func (s *Server) newAccountDesktop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "此环境尚未支持独立 Desktop", 501)
 		return
 	}
-	s.op.Lock()
+	// Polling, not a blocking Lock() (op_shared.go). A client that has gone
+	// gets no reply, and nothing is created.
+	if s.waitOpLock(r.Context(), false) != nil {
+		return
+	}
 	defer s.op.Unlock()
 	m := &s.claudeAccounts
 	m.mu.Lock()
@@ -546,6 +550,15 @@ func (list *claudeAccountList) accountForDesktopLogin(target *claudeAccount, obs
 	return target
 }
 
+// environmentSettled reports an environment that has finished starting and
+// is not stopping (stopEnvironment clears ready before it closes the guest
+// links). Only then does a guest read that fails mean the guest is wrong.
+func (s *Server) environmentSettled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ready && !s.closing
+}
+
 func (s *Server) inspectDesktops(ctx context.Context) (map[string]desktopObservation, error) {
 	data, err := s.guest(ctx, "exec /usr/bin/python3 -I -c "+shellescape.Quote(desktopInspection))
 	var observations map[string]desktopObservation
@@ -655,6 +668,14 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var err error
 		observed, err = s.inspectDesktops(ctx)
+		if err != nil && !s.environmentSettled() {
+			// Starting, stopping or restarting: the guest's SSH is expected
+			// to be away. 409 keeps the last catalog on the page without a
+			// failure (account-desktops.jsx refresh); 502 is left for a
+			// running environment that cannot be read.
+			http.Error(w, "环境尚未就绪", http.StatusConflict)
+			return
+		}
 		if err == nil && canReconcile {
 			err = s.reconcileDesktops(ctx, observed)
 		}

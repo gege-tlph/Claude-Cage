@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 const warning = "WARNING: Loading development channels\r\nChannels: server:cage\r\n1. I am using this for local development\r\nEnter to confirm";
 for (const platform of ["darwin", "windows", "linux"]) {
   const fixture = await createWorkbench({
+    launchOptions: domRenderer,
     mockWebSockets: false,
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
     beforeNavigate: page => page.clock.install(),
@@ -54,19 +58,31 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.keyboard.type("hello");
     await page.waitForFunction(() => document.querySelector(".xterm-helper-textarea") === document.activeElement);
 
-    // A new attachment can be waiting for login. It must become interactive
-    // without channel readiness, and the user can reveal it immediately.
-    terminalSocket.close();
-    await page.getByRole("button", { name: "重新连接", exact: true }).click();
-    await page.getByText("正在准备 Claude 会话…", { exact: true }).waitFor();
+    // A dropped stream reattaches by itself after 0.5 s and resumes in place
+    // (ff981d66, terminal-reconnect.mjs): the screen stays shown, with no
+    // 重新连接 and no new preparation.
+    const previous = terminalSocket;
+    previous.close();
+    for (let i = 0; i < 100 && terminalSocket === previous; i++) await page.waitForTimeout(100);
+    assert.notEqual(terminalSocket, previous, "the dropped terminal stream did not reattach");
+    await page.locator(".terminal-host").waitFor({ state: "visible" });
+    assert.equal(await page.getByText("正在准备 Claude 会话…", { exact: true }).count(), 0);
+
+    // A new attachment (here: the workbench opened again) can be waiting for
+    // login. It must become interactive without channel readiness, and the
+    // user can reveal it immediately.
+    const attachAgain = async () => {
+      await page.reload();
+      await page.getByRole("tab", { name: "Claude 1" }).first().click();
+      await page.getByText("正在准备 Claude 会话…", { exact: true }).waitFor();
+    };
+    await attachAgain();
     terminalSocket.send(Buffer.from("\x1b[2J\x1b[HSelect login method\r\n1. Claude account"));
     await page.clock.fastForward(8100);
     await page.clock.resume();
     await page.locator(".terminal-host").waitFor({ state: "visible" });
     assert.ok((await page.locator(".xterm-rows").textContent()).includes("Select login method"));
-    terminalSocket.close();
-    await page.getByRole("button", { name: "重新连接", exact: true }).click();
-    await page.getByText("正在准备 Claude 会话…", { exact: true }).waitFor();
+    await attachAgain();
     await page.getByRole("button", { name: "显示启动过程", exact: true }).click();
     await page.locator(".terminal-host").waitFor({ state: "visible" });
     assert.deepEqual(fixture.errors, []);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { openSettings } from "./workbench-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
@@ -49,7 +50,7 @@ try {
   await page.getByLabel("确认密码", { exact: true }).fill("isolated-subscription-qa-password");
   await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
   const enter = async () => {
-    await page.getByRole("button", { name: /^设置/ }).click();
+    await openSettings(page);
     await page.getByRole("button", { name: "网络与代理", exact: true }).click();
     await page.getByRole("heading", { name: "内置代理", exact: true }).waitFor();
     await page.getByRole("tab", { name: "订阅", exact: true }).click();

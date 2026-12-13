@@ -13,6 +13,7 @@ export const DESKTOP_MIN_WIDTH = 800;
 // page with heavy effects (bing.com) runs at about 48 frames per second instead
 // of 25–30 (notes/vnc-scroll-measure-1204.md). Screens at 125% or lower stay 1:1.
 export const FLUENT_DENSITY = 1.25;
+
 export function displayGeometry({ width, height }, { desktop = false, zoom = 1, density = 2, pixelRatio, minWidth = 0, hostScale = 1 } = {}) {
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;

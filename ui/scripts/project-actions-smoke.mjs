@@ -135,7 +135,7 @@ try {
       await page.getByRole("button", { name: "alpha 的操作", exact: true }).click();
       await page.getByRole("menuitem", { name: "移除项目", exact: true }).click();
       let removeDialog = page.getByRole("dialog", { name: "移除项目", exact: true });
-      await removeDialog.getByRole("button", { name: "确认移除项目", exact: true }).click();
+      await removeDialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await removeDialog.getByRole("alert").waitFor();
       await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
       await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
@@ -149,7 +149,7 @@ try {
       await secondPage.getByRole("button", { name: "alpha 的操作", exact: true }).click();
       await secondPage.getByRole("menuitem", { name: "移除项目", exact: true }).click();
       removeDialog = secondPage.getByRole("dialog", { name: "移除项目", exact: true });
-      await removeDialog.getByRole("button", { name: "确认移除项目", exact: true }).click();
+      await removeDialog.getByRole("button", { name: "移除项目", exact: true }).click();
       await secondPage.getByRole("region", { name: "项目 alpha", exact: true }).waitFor({ state: "detached" });
       await secondPage.close();
       await page.reload();

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -258,7 +259,7 @@ func TestJobManagerFinalizationAndOutput(t *testing.T) {
 	outside := manager.execution()
 	_, _ = outside.Write([]byte("unowned output"))
 	outside.message("unowned message")
-	if manager.snapshot() != (Job{}) {
+	if !reflect.DeepEqual(manager.snapshot(), Job{}) {
 		t.Fatal("output without an execution changed state")
 	}
 	const setupHint = "run cage agent call network.check --wait 5m"
@@ -304,7 +305,7 @@ func TestJobManagerRejectedPreparationDoesNotPublishJob(t *testing.T) {
 		return nil
 	})
 	manager.close()
-	if !errors.Is(err, context.Canceled) || manager.snapshot() != (Job{}) {
+	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(manager.snapshot(), Job{}) {
 		t.Fatalf("failed preparation published a job: %+v %v", manager.snapshot(), err)
 	}
 }

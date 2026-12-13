@@ -217,6 +217,9 @@ try {
   await tabs.getByRole("tab", { name: "设计文档 3", exact: true }).click();
   await page.getByRole("button", { name: "收藏此页", exact: true }).click();
   await page.getByLabel("收藏名称", { exact: true }).fill("Cage 设计资料");
+  // 新建收藏夹 is the folder list's last entry; a name field takes its place.
+  await page.getByRole("combobox", { name: "保存到收藏夹", exact: true }).click();
+  await page.getByRole("option", { name: "新建收藏夹", exact: true }).click();
   await page.getByLabel("新收藏夹名称", { exact: true }).fill("工作资料");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page
@@ -273,6 +276,8 @@ try {
     .getByRole("button", { name: "编辑收藏 待重试的收藏", exact: true })
     .click();
   await chooseInline(page.getByLabel("保存到收藏夹", { exact: true }), "");
+  // A bare host is saved as an HTTPS address (UI scan 12-14).
+  await page.getByLabel("收藏网址", { exact: true }).fill("example.com/3");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page
     .getByRole("dialog", { name: "编辑收藏", exact: true })
@@ -281,6 +286,7 @@ try {
     await fs.readFile(path.join(profile, "favorites.json"), "utf8"),
   );
   assert.equal(saved.items[0].folder_id, "");
+  assert.equal(saved.items[0].url, "https://example.com/3");
   await page.getByLabel("搜索收藏", { exact: true }).fill("");
   await chooseInline(page
     .getByLabel("筛选收藏夹", { exact: true }), saved.folders[0].id);

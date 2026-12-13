@@ -32,6 +32,10 @@
 .status-menu-key { flex: none; width: 72px; color: var(--muted); white-space: nowrap; }
 .status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
 .status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
+/* The network popup keeps its width as the rates change (it
+   used to shake, centred on its button): each rate holds room for its longest label,
+   「1023.9 KiB/s」. */
+.status-menu-value .status-network-speed-up, .status-menu-value .status-network-speed-down { min-width: 12.5ch; }
 /* Latency in the popup reads like the rows around it; a click still measures again. */
 .status-menu-value button.status-latency { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
 .status-menu-value button.status-latency:hover:not(:disabled) { background: none; color: var(--strong); text-decoration: underline; text-underline-offset: 3px; }
@@ -51,6 +55,5 @@
 .popup-menu-item > span.status-menu-glyph { flex: none; display: inline-flex; }
 
 /* The message sits 1px high: the eye levels it against the 操作日志 icon
-   beside it, and centred CJK text reads low there (chosen by eye at 150% by
-   the user, 2026-12-07). */
+   beside it, and centred CJK text reads low there (chosen by eye at 150%). */
 .status-bar .status-message-text { translate: 0 -1px; }

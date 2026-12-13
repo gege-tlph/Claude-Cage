@@ -97,7 +97,7 @@ Invoke-BuildTool (Get-BuildCommand @('node.exe', 'node')) @(
 )
 if ($signed) { Sign-CageFile $artifact $signTool }
 if ((Get-Item -LiteralPath $artifact).Length -gt 512MB) { throw 'Installer exceeds the application updater 512 MiB limit.' }
-# The update installer (user, 2026-12-01): the same script and list without
+# The update installer: the same script and list without
 # a payload. It installs the folder the App patched from the previous
 # version (package-windows-patches.ps1, internal/appupdate/patch).
 $updater = Join-Path $OutputDirectory "Cage-$version-windows-amd64-update$suffix.exe"

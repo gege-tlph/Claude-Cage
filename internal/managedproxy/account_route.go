@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// Account exits and their 前置 (user, 2026-12-01).
+// Account exits and their 前置.
 //
 // An account exit is a node a Claude account goes out through instead of
 // the environment's route. It used to be the node as imported, so a Ferry
@@ -30,7 +30,7 @@ var (
 	ErrAccountViaFerry      = errors.New("Ferry 出口不能当前置")
 	ErrAccountViaIsExit     = errors.New("更改账号线路失败，原因是出口和前置是同一个节点。解决建议：重新选择前置或出口。")
 	ErrAccountViaNotApplied = errors.New("使用账号失败，原因是它的线路还没有应用。解决建议：稍后再试，或在账号设置里点「应用」。")
-	errAccountExitGone      = errors.New("账号绑定的代理节点已移除，请重新选择")
+	ErrAccountExitGone      = errors.New("账号绑定的代理节点已移除，请重新选择")
 )
 
 // AccountRouteID names an account's route: the exit itself without a 前置,
@@ -86,7 +86,7 @@ func (s Store) RelayedNode(id string) bool {
 // account's route in this store.
 func (s Store) CheckAccountRoute(exit, via string) error {
 	if _, ok := s.Find(exit); !ok {
-		return errAccountExitGone
+		return ErrAccountExitGone
 	}
 	blocked := s.BlockedNodes()
 	if blocked[exit] != "" || s.LocalRelay(exit) {

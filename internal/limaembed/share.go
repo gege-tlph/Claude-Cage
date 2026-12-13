@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 )
 
 // Share is Lima's share/lima, written out of the binary.
@@ -87,7 +89,7 @@ func writeIfChanged(dst string, want []byte) error {
 	if err := os.WriteFile(tmp, want, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return durable.Replace(tmp, dst)
 }
 
 // guestArch is this host's architecture as Lima names guest agents.

@@ -385,6 +385,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
       title={title}
       wide
       scrimClassName="theme-editor-scrim"
+      movable
       onClose={onClose}
       footer={naming ? (
         <>

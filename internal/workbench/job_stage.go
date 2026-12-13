@@ -64,7 +64,9 @@ var jobStages = []struct{ prefix, stage string }{
 	// Environment components and apps.
 	{messagePrefix("正在重启浏览器与编辑器组件"), "重启组件"},
 	{messagePrefix("正在恢复环境组件"), "恢复组件"},
-	{messagePrefix("正在更新 Chromium、编辑器和开发工具"), "更新组件"},
+	// Its steps then name themselves (job_steps.go); the status bar says the
+	// job with n/m.
+	{messagePrefix("正在更新环境工具"), "更新环境工具"},
 	{messagePrefix("正在下载并安装 Claude Desktop"), "安装 Claude Desktop"},
 	{messagePrefix("正在下载并更新 Claude Desktop"), "更新 Claude Desktop"},
 	{messagePrefix("正在关闭 Claude Desktop"), "关闭 Claude Desktop"},
@@ -72,6 +74,9 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在安装 Tailscale"), "安装 Tailscale"},
 	{messagePrefix("正在停止旧 Ubuntu 环境"), "停止环境"},
 	{messagePrefix("正在把旧 Ubuntu 环境原样移到"), "移走旧环境"},
+	// After a reset without the recovery key or a deleted account.
+	{messagePrefix("正在清除环境内的登录"), "清除登录"},
+	{messagePrefix("正在删除环境"), "删除环境"},
 	{messagePrefix("正在准备 "), "准备镜像"},
 }
 
@@ -102,5 +107,5 @@ func finishedStage(job Job) string {
 	case strings.Contains(job.Message, "联网检查未通过"):
 		return "联网检查未通过"
 	}
-	return jobName(job.Kind) + "失败"
+	return jobNameBefore(job.Kind) + "失败"
 }

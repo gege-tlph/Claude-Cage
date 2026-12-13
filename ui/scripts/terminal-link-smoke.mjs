@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 // A link a program prints in the terminal (OSC 8) comes from the guest. After
 // the user confirms, it opens in the environment's browser: the desktop shell
 // blocks window.open, and the host browser would leave the isolation.
-const fixture = await createWorkbench({ mockWebSockets: false });
+const fixture = await createWorkbench({ launchOptions: domRenderer, mockWebSockets: false });
 const { page } = fixture;
 const opened = [];
 const dialogs = [];

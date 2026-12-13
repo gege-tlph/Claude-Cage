@@ -723,7 +723,7 @@ func TestWindowsAutomaticMemoryIsAtLeast4GiB(t *testing.T) {
 	}
 }
 
-// 启动时分配全部内存 (user, 2026-12-01): a start that cannot take all of its
+// 启动时分配全部内存: a start that cannot take all of its
 // memory and leave the host its reserve does not happen.
 func TestPreallocatedStartNeedsAllItsMemoryFree(t *testing.T) {
 	oldMem, oldCPU := host.MemGiB, host.CPUs

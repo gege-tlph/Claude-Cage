@@ -77,7 +77,7 @@ try {
     $qemuBuilt = & (Join-Path $PSScriptRoot 'build-qemu-windows.ps1') -DependencyCache $DependencyCache -UseFingerprintCache
     Invoke-BuildTool $node @('scripts/bundle-cloud-kit.mjs', '--prefetch')
     if (-not $SkipUI) {
-        Invoke-BuildTool $tools['npm'] @('--prefix', 'ui', 'ci', '--no-audit', '--no-fund')
+        Invoke-BuildTool $tools['npm'] @('--prefix', 'ui', 'ci', '--include=dev', '--no-audit', '--no-fund')
         Invoke-BuildTool $tools['npm'] @('run', '--prefix', 'ui', 'build')
     } else {
         Invoke-BuildTool $node @('ui/scripts/verify-build.mjs')
@@ -115,6 +115,11 @@ try {
     $env:GOOS = 'windows'
     $tags = 'external_hcs,external_wsl2,yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell'
     $ldflags = "-s -w -X github.com/Lee-xeo/Claude-Cage/internal/version.Version=$version -X github.com/lima-vm/lima/v2/pkg/version.Version=$limaVersion"
+    # A build from a copy without .git (a test package) names its commit.
+    if ($env:CAGE_BUILD_COMMIT) {
+        if ($env:CAGE_BUILD_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'CAGE_BUILD_COMMIT must be a full 40-character lowercase commit hash.' }
+        $ldflags += " -X github.com/Lee-xeo/Claude-Cage/internal/version.Commit=$env:CAGE_BUILD_COMMIT"
+    }
     Invoke-BuildTool $go @('build', '-trimpath', '-tags', $tags, '-ldflags', $ldflags, '-o', (Join-Path $resources 'cage.exe'), './cmd/cage')
     $savedVerifyTemp = $env:TEMP; $savedVerifyTmp = $env:TMP
     try {

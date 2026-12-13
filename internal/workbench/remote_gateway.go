@@ -18,6 +18,15 @@ import (
 
 const connectionHeader = "X-Cage-Connection"
 
+// notWindowHeader marks a request the desktop gateway forwards for a caller
+// that is not this computer's own window: a browser or a phone. The local
+// transport adds the window proof to every request it carries, so the
+// controller would otherwise take the account name or a system sign-in from
+// it as from the window (live test 12-13, F2). The desktop entry refuses such
+// callers before this; the mark stays for any request still
+// forwarded without the window proof. Its presence alone counts.
+const notWindowHeader = "X-Cage-Not-Window"
+
 // gatewayRefusal is a reply the gateway does not pass on.
 type gatewayRefusal string
 
@@ -157,6 +166,9 @@ func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request) {
 	if path == "commit" || path == "disconnect" || path == "local" {
 		defer g.drainClosedClientShares()
 		defer g.drainClosedRemotePluginServices()
+	}
+	if path == "trusted-login" {
+		r = r.WithContext(context.WithValue(r.Context(), localWindowKey{}, s.fromLocalWindow(r)))
 	}
 	if g.desktop != nil && g.desktop.handle(path, w, r) {
 		return
@@ -321,6 +333,17 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "请在本机 Cage lite 窗口处理授权请求", http.StatusForbidden)
 		return true
 	}
+	// The local transport carries this computer's window proof for any
+	// caller: a keyless reset and 删除账户 pass only from that window, and
+	// never to another computer. Any other caller is marked
+	// below (notWindowHeader).
+	window := s.hasTrustedView(r)
+	if r.URL.Path == "/api/account/forgot-reset" || r.URL.Path == "/api/account/delete" {
+		if remote || !window || requestInitiator(r) == jobInitiatorAgent {
+			http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
+			return true
+		}
+	}
 	// A remote host's questions reach this computer over its approval
 	// channel, never as a window's event stream.
 	if remote && (r.URL.Path == "/api/projects/client-share" || strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") || r.URL.Path == "/api/host-tools/client-bridge") {
@@ -372,13 +395,23 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "请切换到这台电脑的本机环境，再管理手机配对", http.StatusForbidden)
 		return true
 	}
-	if remote && r.Method == "GET" && r.URL.Path == "/api/browser/files/saved" {
+	// The files saved on this computer and what was taken off the 下载
+	// lists are this computer's, kept per remote instance.
+	if remote && ((r.Method == "GET" && (r.URL.Path == "/api/browser/files/saved" || r.URL.Path == "/api/browser/files/removed")) ||
+		(r.Method == "POST" && r.URL.Path == "/api/browser/files/remove")) {
 		profile, err := clientDownloadProfile(s.profile, ClientContext{Mode: "remote", InstanceID: session.Ref.InstanceID})
 		if err != nil {
 			requestError(w, err)
 			return true
 		}
-		serveSavedDownloads(w, profile)
+		switch r.URL.Path {
+		case "/api/browser/files/saved":
+			serveSavedDownloads(w, profile)
+		case "/api/browser/files/removed":
+			jsonReply(w, readRemovedDownloads(profile))
+		default:
+			serveRemoveDownloads(w, r, profile)
+		}
 		return true
 	}
 	target, err := url.Parse(session.Origin)
@@ -396,6 +429,10 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 			p.SetURL(target)
 			p.Out.Host = target.Host
 			p.Out.Header.Del(connectionHeader)
+			p.Out.Header.Del(notWindowHeader)
+			if !window {
+				p.Out.Header.Set(notWindowHeader, "1")
+			}
 			query := p.Out.URL.Query()
 			query.Del("connection")
 			p.Out.URL.RawQuery = query.Encode()

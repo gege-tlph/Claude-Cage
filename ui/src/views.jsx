@@ -17,6 +17,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
+import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
@@ -33,16 +34,24 @@ import { followDisplaySize } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
+import { useAfterUnlock } from "./account-lock.js";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
 export const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
 
+// The remote screen (noVNC) of the browser and Claude Desktop pages. What it
+// shows while its connection comes and goes is screen-connection.mjs's call:
+// nothing for a quick connection, the last frame under 正在重新连接 through a
+// blip, the veil 画面连接已断开 when the screen stays away.
+// onDisconnect: a connection that worked dropped (the page may read its
+// state again). onReopen: offered on the veil after REOPEN_AFTER.
 export const RemoteView = forwardRef(function RemoteView(
-  { visible, retainWhileHidden = false, focused = true, keyboard, systemClipboard = true, tabId, copyScope = tabId, onStatus, onFallback, desktop = false, zoom = 1, minWidth = 0 },
+  { visible, retainWhileHidden = false, focused = true, keyboard, systemClipboard = true, tabId, copyScope = tabId, onStatus, onFallback, onDisconnect, onReopen, desktop = false, zoom = 1, minWidth = 0 },
   ref,
 ) {
+  const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const screenVisible = visible && windowVisible;
   const box = useRef(),
@@ -51,13 +60,14 @@ export const RemoteView = forwardRef(function RemoteView(
     current = useRef({ visible, keyboard, onStatus, onFallback }),
     displayResize = useRef();
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom, minWidth };
-  const failures = useRef(0);
-  const [connection, setConnection] = useState("connecting"),
-    [attempt, setAttempt] = useState(0),
-    [sizeError, setSizeError] = useState(false);
+  const [sizeError, setSizeError] = useState(false);
+  // Focus on the Desktop's title bar (desktop-title-bar.jsx) stays there.
+  const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus: desktop ? ".chrome, .desktop-title-bar" : undefined, onStatus, onDisconnect });
+  const { attempt, shown } = screen;
   const [warm, setWarm] = useState(false);
-  const retain = retainWhileHidden && windowVisible && connection === "connected";
+  const retain = retainWhileHidden && windowVisible && shown.connected;
   const streamWanted = screenVisible || (retain && warm);
+  useScreenWanted(screen, streamWanted);
   useEffect(() => {
     if (!retain) { setWarm(false); return; }
     if (screenVisible) { setWarm(true); return; }
@@ -71,7 +81,7 @@ export const RemoteView = forwardRef(function RemoteView(
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
   useImperativeHandle(ref, () => ({
-    focus: () => screenVisible && rfb.current?.focus(),
+    focus: () => screenVisible && screen.focus(),
     edit: (action) =>
       screenVisible && input.current?.focused()
         ? input.current?.edit(action)
@@ -79,31 +89,21 @@ export const RemoteView = forwardRef(function RemoteView(
     copy: () => screenVisible && input.current?.copy(),
     receiveCopy: (value) => screenVisible && input.current?.receiveCopy(value),
     paste: () => screenVisible && input.current?.readAndPaste(),
-    pasteText: (text) => screenVisible && input.current?.paste(text),
+    pasteText: (text) => Boolean(screenVisible && input.current?.paste(text)),
     transfer: () =>
       screenVisible && onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
   }));
   useEffect(() => {
-    if (!streamWanted) return;
+    if (!streamWanted || !screen.wants(attempt)) return;
     const container = box.current;
     if (!container) return;
+    const link = screen.link(attempt, container);
     let disposed = false,
       client,
       sizing,
       keys,
-      stopMotion,
-      reconnectTimer;
-    setConnection("connecting");
+      stopMotion;
     setSizeError(false);
-    const retry = () => {
-      if (disposed) return;
-      setConnection("disconnected");
-      clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(
-        () => setAttempt((v) => v + 1),
-        Math.min(1000 * 2 ** failures.current++, 5000),
-      );
-    };
     const desktopPrefix = desktop ? "/claude-desktop" : "";
     api(`${desktopPrefix}/vnc-credentials`)
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
@@ -137,8 +137,7 @@ export const RemoteView = forwardRef(function RemoteView(
         if (!stopMotion) client.qualityLevel = STILL_QUALITY;
         client.addEventListener("connect", () => {
           if (disposed) return;
-          failures.current = 0;
-          setConnection("connected");
+          link.connected(client);
           sizing = followDisplaySize({
             client, container, desktop, density: display_scale, follow: dynamic_scale === true,
             zoom: () => current.current.zoom,
@@ -172,7 +171,6 @@ export const RemoteView = forwardRef(function RemoteView(
             runKeyAction: action => client.cageRunInput(action),
           }, container, {
             systemClipboard: () => current.current.systemClipboard,
-            claudeDesktop: desktop,
             copyText: !desktop
               ? (_sendCopy, valid, { id, context, key }) => {
                 if (current.current.systemClipboard !== false) return undefined;
@@ -203,10 +201,11 @@ export const RemoteView = forwardRef(function RemoteView(
                     : sendImage(payload, desktop ? "desktop" : "browser", id, { prepared });
                 }, valid, !desktop && !current.current.systemClipboard ? text => prepared.send({ text }) : undefined);
             },
-            insertText: desktop ? desktopText.insert : (text) => {
-              const id = current.current.tabId;
+            insertText: desktop ? desktopText.insert : (text, { committed = false, target } = {}) => {
+              const id = target || current.current.tabId;
               return client.cageRunInput(() => {
-                if (disposed || !current.current.visible || current.current.tabId !== id)
+                // A coalesced phrase belongs to the tab that accepted the keys.
+                if (disposed || (!committed && (!current.current.visible || current.current.tabId !== id)))
                   throw new Error("输入位置已切换，请重新输入");
                 return api("/browser/insert-text", { id, text });
               });
@@ -233,29 +232,29 @@ export const RemoteView = forwardRef(function RemoteView(
             onStatus: (text, tone) => current.current.onStatus(text, tone),
             onFallback: (...args) => current.current.onFallback(...args),
           });
-          if (current.current.visible && !document.activeElement?.closest(".chrome")) client.focus();
+          if (current.current.visible && link.focusNow()) client.focus();
         });
         client.addEventListener("disconnect", () => {
           keys?.stop();
           if (disposed) return;
-          input.current?.dispose();
-          input.current = null;
-          sizing?.dispose();
-          displayResize.current = null;
-          retry();
+          link.drop({
+            inputFocused: Boolean(input.current?.focused()),
+            release: () => {
+              input.current?.dispose();
+              input.current = null;
+              sizing?.dispose();
+              displayResize.current = null;
+            },
+          });
         });
-        client.addEventListener("securityfailure", () => {
-          retry();
-        });
+        client.addEventListener("securityfailure", link.fail);
       })
-      .catch(() => {
-        retry();
-      });
+      .catch(link.fail);
     return () => {
       disposed = true;
+      link.close();
       sizing?.dispose();
       displayResize.current = null;
-      clearTimeout(reconnectTimer);
       input.current?.dispose();
       input.current = null;
       keys?.stop();
@@ -264,40 +263,16 @@ export const RemoteView = forwardRef(function RemoteView(
       rfb.current = null;
     };
   }, [attempt, streamWanted, desktop]);
-  useEffect(() => {
-    if (focused && screenVisible && connection === "connected") {
-      const t = setTimeout(() => { if (!document.activeElement?.closest(".chrome")) rfb.current?.focus(); }, 80);
-      return () => clearTimeout(t);
-    }
-  }, [focused, screenVisible, connection]);
   return (
-    <div className={`remote-view ${visible ? "" : "concealed"}`}>
+    <div {...screen.rootProps} className={`remote-view ${visible ? "" : "concealed"}`}>
       <div className="remote-canvas" ref={box} />
-      {sizeError && connection === "connected" && (
+      {sizeError && shown.shown && (
         <div className="remote-size-warning connection-banner" role="alert">
-          {translate("画面尺寸未能同步，显示比例可能不准确。")}
-          <button onClick={() => displayResize.current?.retry()}>{translate("重试调整")}</button>
+          {tr("画面尺寸未能同步，显示比例可能不准确。")}
+          <button onClick={() => displayResize.current?.retry()}>{tr("重试调整")}</button>
         </div>
       )}
-      {connection !== "connected" && (
-        // Once an attempt has failed, retries (automatic or from the button)
-        // only spin the icon: the title and button stay put instead of
-        // swapping with "connecting" on every attempt.
-        <div className="view-overlay">
-          <RefreshCw className={connection === "connecting" ? "spin" : ""} />
-          <h3>
-            {connection === "connecting" && failures.current === 0 ? translate("正在连接画面") : translate("画面连接已断开")}
-          </h3>
-          {(connection === "disconnected" || failures.current > 0) && (
-            <button
-              className="primary"
-              onClick={() => setAttempt((v) => v + 1)}
-            >
-              {translate("重新连接画面")}
-            </button>
-          )}
-        </div>
-      )}
+      <ScreenCover screen={screen} onReopen={onReopen} />
     </div>
   );
 });
@@ -314,6 +289,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
   const revealStartup = useRef();
   const reconnectNow = useRef();
+  useAfterUnlock(() => reconnectNow.current?.());
   const hostInput = useRef(false);
   hostInput.current = Boolean(session.host_input);
   const paused = useRef(false);

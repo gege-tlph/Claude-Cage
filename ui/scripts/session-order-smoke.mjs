@@ -62,7 +62,18 @@ try {
   const designProject = page.getByRole("region", { name: `项目 ${thirdProject}` });
   const docs = projectHeader(secondProject);
   const first = projectHeader(firstProject);
+  // Home: a click on another project makes it current (home follows); a
+  // click on the current one closes it.
   await docs.click();
+  assert.equal(await docs.getAttribute("aria-current"), "true");
+  assert.equal(await first.getAttribute("aria-current"), null);
+  assert.equal(await docs.getAttribute("aria-expanded"), "true");
+  await docs.click();
+  assert.equal(await docs.getAttribute("aria-expanded"), "false");
+  // ArrowRight opens, ArrowLeft closes.
+  await docs.press("ArrowRight");
+  assert.equal(await docs.getAttribute("aria-expanded"), "true");
+  await docs.press("ArrowLeft");
   assert.equal(await docs.getAttribute("aria-expanded"), "false");
   await startDrag(docs, design, 0.75);
   await designProject.and(page.locator("[data-drop-position='after']")).waitFor();

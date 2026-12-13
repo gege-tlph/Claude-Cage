@@ -1,11 +1,11 @@
-// 选节点引导 (user 12-08) in 设置 · 网络与代理, against isolated API fixtures:
+// 选节点引导 in 设置 · 网络与代理, against isolated API fixtures:
 // 单节点 has an 出口 slot like a chain's rows; choosing a mode or a slot names
 // what to pick in the 节点 heading (选择出口 / 选择前置) and flashes it once;
 // picking a node in the list fills the slot and the heading reads 节点 again.
 // CAGE_SHOTS=<folder> also saves light and dark screenshots there.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const shots = process.env.CAGE_SHOTS;
 if (shots) await fs.mkdir(shots, { recursive: true });
@@ -16,7 +16,7 @@ for (const theme of ["light", "dark"]) {
     const { page } = f;
     await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "网络与代理", exact: true }).click();
     const settings = page.getByRole("region", { name: "设置", exact: true });
     const modes = settings.getByRole("group", { name: "连接方式" });

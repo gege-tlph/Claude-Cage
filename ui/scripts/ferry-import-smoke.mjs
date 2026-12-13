@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
+import { FERRY_SERVER, LINK_A, LINK_B, ferryBackend, routeCalls } from "./ferry-fixture.mjs";
+
+// The 「从 Ferry 导入」 card of 网络与代理 (ferry-import.jsx, inline
+// ferry-setup.jsx) against ferry-fixture.mjs (audit 12-12, UI H1, H2, M1, M2,
+// M4, R1). Nothing here reaches a running Cage or a Ferry server.
+const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 900 } });
+const timeout = 20_000;
+// CAGE_FERRY_CASE runs one case by its name (wrong-password, unreachable,
+// silent, relay-change, english, leave, sign-out, put-back-fails,
+// relay-is-ferry, account-relay).
+const only = process.env.CAGE_FERRY_CASE || "";
+const ran = [];
+const wanted = (name) => (!only || only === name) && Boolean(ran.push(name));
+
+// A computer signed in before whose session ended (the password was reset):
+// the relay subscription, the Ferry exits and route as given.
+const setup = async ({ route = ["a2", "fj"], own = false, signedIn = false, maxDevices = 0, lang = "zh-CN" } = {}) => {
+  // Each setup's routes are registered after the last ones, so they win.
+  const { m, install } = ferryBackend(page, state);
+  m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: m.links[LINK_A].map((n) => ({ ...n })) });
+  m.sources.push({ id: "ferry", name: "Ferry", remote: true, host: "ferry.example", interval_hours: 12, nodes: m.ferryNodes.map((n) => ({ ...n })) });
+  if (own) m.sources.push({ id: "own", name: "自建", remote: false, nodes: [{ id: "own1", name: "🇺🇸 自建 VPS", type: "ss" }] });
+  m.route = route;
+  m.running = true;
+  Object.assign(m.ferry, { server: FERRY_SERVER, user: "张三", source: "ferry", relay_source: "relayA", exits: [{ name: "🇯🇵 JP", region: "JP" }],
+    signed_in: signedIn, session_ended: !signedIn, max_devices: maxDevices });
+  await install();
+  await page.route("**/api/client/language", (r) => r.fulfill({ json: { language: lang, active: lang === "zh-CN" ? "zh-CN" : lang } }));
+  state.status = { ...state.status, ready: true, vm_running: false, job: { running: false } };
+  await page.reload();
+  const en = lang === "en";
+  await openSettings(page, { lang });
+  await page.getByRole("button", { name: en ? "Network and proxy" : "网络与代理", exact: true }).click();
+  await page.getByRole("tab", { name: en ? "Import" : "外部导入", exact: true }).click();
+  const card = page.locator(".ferry-import").first();
+  await card.waitFor({ timeout });
+  return { m, card };
+};
+const signIn = async (card, password) => {
+  await card.getByRole("button", { name: /^(登录 Ferry|Sign in to Ferry)$/ }).click();
+  const form = page.locator(".ferry-setup");
+  await form.locator("input[type=password]").fill(password);
+  return form;
+};
+const submit = (form) => form.locator("button.account-submit");
+
+try {
+  // A wrong password through the route in use: nothing is applied before
+  // Ferry checked the password, and the route stays (H2).
+  if (wanted("wrong-password")) {
+    const { m, card } = await setup();
+    m.login = () => ({ status: 422, body: "Ferry 用户名或密码错误" });
+    const form = await signIn(card, "wrong-password");
+    await form.getByText(/已导入前置订阅/).waitFor({ timeout });
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "Ferry 用户名或密码错误" }).waitFor({ timeout });
+    assert.deepEqual(routeCalls(m), [], "the route changed before the password was checked");
+    assert.deepEqual(m.route, ["a2", "fj"]);
+    assert.equal(await form.locator("input[type=password]").getAttribute("aria-invalid"), "true");
+  }
+  // Ferry not reached through the route in use: once more through the best
+  // relay, and when the password is wrong after all, the route goes back.
+  if (wanted("unreachable")) {
+    const { m, card } = await setup({ route: ["own1"], own: true });
+    let tries = 0;
+    m.login = () => (++tries === 1
+      ? { status: 502, body: "无法连接 Ferry：经前置连不上 Ferry 服务器", recovery: "ferry-unreachable" }
+      : { status: 422, body: "Ferry 用户名或密码错误" });
+    const form = await signIn(card, "wrong-password");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "Ferry 用户名或密码错误" }).waitFor({ timeout });
+    assert.deepEqual(routeCalls(m), ["a1", "own1"], "the route in use was not put back");
+    assert.deepEqual(m.route, ["own1"]);
+    assert.equal(tries, 2);
+  }
+  // No silent buttons: a short password and an http:// link disable the
+  // button and say why (M4).
+  if (wanted("silent")) {
+    const { card } = await setup();
+    const form = await signIn(card, "short");
+    assert.equal(await submit(form).isDisabled(), true);
+    await form.getByText("密码至少 8 个字符").waitFor({ timeout });
+    await form.getByRole("button", { name: "更换", exact: true }).click();
+    await form.locator("input[inputmode=url]").fill("http://airport-b.example/sub/b");
+    await form.getByText("需要 HTTPS 订阅链接").waitFor({ timeout });
+    assert.equal(await submit(form).isDisabled(), true);
+    assert.equal(await form.locator("input[inputmode=url]").getAttribute("aria-invalid"), "true");
+  }
+  // A new relay link while the route goes through the old relay: imported as
+  // its own source, the chain moves to it, then the old one goes (H1).
+  if (wanted("relay-change")) {
+    const { m, card } = await setup();
+    const form = await signIn(card, "correct-horse");
+    await form.getByRole("button", { name: "更换", exact: true }).click();
+    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await submit(form).click();
+    await form.locator("input[type=password]").waitFor({ timeout });
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.equal(m.calls.some((call) => ["/proxy/edit", "/proxy/refresh"].includes(call.path) && call.body.id === "relayA"), false, "the old relay was updated in place");
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.deepEqual(m.sources.map((source) => source.id).sort(), ["ferry", "src-3"], "the replaced relay stayed");
+    assert.equal(m.calls.find((call) => call.path === "/proxy/import")?.body.url, LINK_B);
+  }
+  // English page: Ferry refuses the relay as its own link. The page knows by
+  // the code, not the Chinese text, and goes back to the relay link (M1).
+  if (wanted("english")) {
+    const { m, card } = await setup({ lang: "en" });
+    m.login = () => ({ status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" });
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.locator("input[inputmode=url]").waitFor({ timeout });
+    assert.equal(await form.locator("input[type=password]").count(), 0, "the sign-in page stayed");
+    await form.getByText(/can't be the Ferry subscription link/).first().waitFor({ timeout });
+  }
+  // Leaving the card while the chain is tried: no further pair is applied,
+  // and the route in use before goes back (M2).
+  if (wanted("leave")) {
+    const { m, card } = await setup({ route: ["own1"], own: true });
+    m.routeHold = 1500;
+    m.pairWorks = (relay) => relay !== "a2";
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    for (const deadline = Date.now() + timeout; !routeCalls(m).includes("a2>fj"); await page.waitForTimeout(50)) {
+      assert.ok(Date.now() < deadline, "the chain was not tried");
+    }
+    await page.getByRole("tab", { name: "节点", exact: true }).click();
+    await page.waitForTimeout(5000);
+    assert.deepEqual(routeCalls(m), ["a2>fj", "own1"], "a pair was applied after the card was left");
+    assert.deepEqual(m.route, ["own1"]);
+  }
+  // 退出 Ferry on a limited account asks in one sentence (R1).
+  if (wanted("sign-out")) {
+    const { card } = await setup({ signedIn: true, maxDevices: 2 });
+    await card.getByRole("button", { name: "退出 Ferry", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
+    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  }
+  // The route to put back is gone (its node removed meanwhile) when no pair
+  // works: the best measured relay keeps the network, not the last failed
+  // pair (review 12-12 #2).
+  if (wanted("put-back-fails")) {
+    const { m, card } = await setup({ route: ["own1"], own: true });
+    m.pairWorks = () => false;
+    m.failSelect.add("own1");
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
+    assert.deepEqual(routeCalls(m).slice(-2), ["own1", "a2"], "no fallback after the put-back failed");
+    assert.deepEqual(m.route, ["a2"]);
+  }
+  // Ferry refuses the relay as its own link; the corrected link is imported
+  // once, the sign-in goes through it, and the wrong one goes (review 12-12
+  // #3: it looped, importing a copy each time).
+  if (wanted("relay-is-ferry")) {
+    const { m, card } = await setup();
+    const wrong = m.sources.find((source) => source.id === "relayA");
+    m.login = () => (m.route.some((id) => wrong.nodes.some((node) => node.id === id))
+      ? { status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" } : undefined);
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.locator("input[inputmode=url]").waitFor({ timeout });
+    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await submit(form).click();
+    await form.locator("input[type=password]").waitFor({ timeout });
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.equal(m.calls.filter((call) => call.path === "/proxy/import").length, 1, "the corrected link was imported more than once");
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.equal(m.sources.some((source) => source.id === "relayA"), false, "the wrong relay stayed");
+  }
+  // A Claude account goes through the old relay: it stays (review 12-12 #11).
+  if (wanted("account-relay")) {
+    const { m, card } = await setup();
+    await page.route("**/api/claude-accounts*", (r) => (r.request().method() === "GET"
+      ? r.fulfill({ json: { accounts: [{ id: "a".repeat(24), proxy_node_id: "fj", proxy_via_id: "a1" }] } }) : r.fallback()));
+    const form = await signIn(card, "correct-horse");
+    await form.getByRole("button", { name: "更换", exact: true }).click();
+    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await submit(form).click();
+    await form.locator("input[type=password]").waitFor({ timeout });
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.equal(m.sources.some((source) => source.id === "relayA"), true, "the relay an account uses was removed");
+  }
+  assert.deepEqual(errors, []);
+  console.log(`PASS ferry import (${ran.join(", ")}):`, "wrong password keeps the route, unreachable retries through the relay and puts the route back, no silent buttons, relay link change, English relay-is-Ferry, leaving mid-chain, one-sentence sign-out");
+} catch (error) {
+  await page.screenshot({ path: path.join(os.tmpdir(), "ferry-import-smoke-failure.png") }).catch(() => {});
+  console.error(await page.locator("body").innerText().catch(() => ""));
+  throw error;
+} finally {
+  await browser.close();
+}

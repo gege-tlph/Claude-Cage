@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -51,12 +52,14 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 		return Job{}, err
 	}
 	var afterSuccess func() error
-	if kind == "logout" {
-		kind = "stop"
-		afterSuccess = func() error { return s.account.lockAccess(true) }
-	}
 	intentFailed := false
-	job, err := s.jobs.submitWithInitiator(&s.op, kind, initiator, s.safety.pauseVersion, func() error {
+	// The Claude Desktop install holds the operation lock shared, so the short
+	// operations of op_shared.go run beside it; every other job exclusively.
+	operation := sync.Locker(&s.op)
+	if sharedJobKind(kind) {
+		operation = s.op.RLocker()
+	}
+	job, err := s.jobs.submitWithInitiator(operation, kind, initiator, s.safety.pauseVersion, func() error {
 		if kind == "safety" || (kind == "start" || kind == "restore") {
 			if err := s.saveNetworkIntentLocked(false); err != nil {
 				intentFailed = true
@@ -67,7 +70,12 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 			s.monitorCancel()
 		}
 		return nil
-	}, afterSuccess, func() error { return s.describeFailure(kind, initiator, run()) })
+	}, afterSuccess, func() error {
+		// Whatever a job did may have changed what is installed: the kept
+		// version reading is read anew (environment_versions.go).
+		defer s.versionsRevision.Add(1)
+		return s.describeFailure(kind, initiator, run())
+	})
 	if err == nil && agentInstall {
 		// A window opened after admission may follow this job. Its polls must
 		// not take the Agent's lease, including while the Agent handles a retry.
@@ -80,6 +88,12 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 	return job, err
 }
 
+// setMessage, operationContext and jobs.execution() reach the running job
+// from any goroutine, which is right while the job holds the lock
+// exclusively: nothing else runs then. The shared install's execution is not
+// reached this way (execution()): a short operation beside it gets the
+// lifetime context and writes into no job; the install uses its own
+// execution (installClaudeDesktop).
 func (s *Server) setMessage(message string) { s.jobs.execution().message(message) }
 
 func (s *Server) operationContext() context.Context {

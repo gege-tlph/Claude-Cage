@@ -1,5 +1,5 @@
 // Package patch builds and applies Cage lite's Windows update patches
-// (user, 2026-12-01: an update downloads what changed, not the 400 MB
+// (an update downloads what changed, not the 400 MB
 // installer).
 //
 // A patch takes one release's installed program folder to the next's. It is

@@ -25,6 +25,21 @@ test("Cage's interface languages are Chinese and English, with first-run transla
   }
 });
 
+test("a key with a context reads its text alone without a translation", async () => {
+  const { setMessages, translate } = await import("./message-catalog.mjs");
+  try {
+    // 下载 the verb and 下载 the list are two keys.
+    setMessages({});
+    assert.equal(translate("下载\u0004列表"), "下载");
+    assert.equal(translate("下载"), "下载");
+    // A non-string source is returned as it is (tr(undefined) renders nothing).
+    assert.equal(translate(undefined), undefined);
+    setMessages(JSON.parse(read("./locales/en.json")));
+    assert.equal(translate("下载\u0004列表"), "Downloads");
+    assert.equal(translate("下载"), "Download");
+  } finally { setMessages({}); }
+});
+
 test("every locale catalog has the same key set and cover every translated UI and backend text", async () => {
   const { tailnetText } = await import("./tailscale-text.mjs");
   const { errorText } = await import("./error-message.mjs");

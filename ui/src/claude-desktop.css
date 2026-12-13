@@ -39,6 +39,19 @@
   gap: 10px;
   padding: 8px 0;
 }
+/* Beside the solid primary, a bare outline read as a smaller button:
+   the same size and type as the primary, a faint fill, a clear edge.
+   A button under a veil's primary looks the same (environment-veil.css). */
+.desktop-actions .quiet-button {
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: inherit;
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+}
+.desktop-actions .quiet-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 11%, var(--paper));
+}
 .desktop-progress {
   display: flex;
   align-items: center;
@@ -70,6 +83,9 @@
 }
 
 .account-desktop-nav {min-width:0;}
+/* The chevron's 7px of ink centred on the line box sat 1px above the
+   capitals' middle (cap top to baseline): it goes down to it. */
+.account-desktop-nav .sidebar-disclosure {position:relative;top:1px;}
 .account-desktop-list {padding-inline-start:14px;}
 .account-desktop-row,.account-desktop-panes,.account-desktop-pane header {display:flex;}
 .account-desktop-row {position:relative;align-items:center;border-radius:8px;margin-bottom:2px;min-height:38px;transition:background-color var(--duration-fast) var(--ease-out);}
@@ -93,11 +109,56 @@
 .account-desktop-pane + .account-desktop-pane {border-inline-start:1px solid var(--line);}
 .account-desktop-pane > header {align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);}
 .split-default-pane > .claude-desktop-view {flex:1;min-height:0;height:auto;}
-.account-desktop-row > .desktop-split-action {flex:none;margin-inline-end:3px;}
 .account-desktop-title {display:flex;align-items:center;gap:10px;min-width:0;}
-.account-desktop-screen {min-height:0;flex:1;overflow:hidden;}
-.account-desktop-screen > div {overflow:hidden !important;}
+/* The panel's screen holds noVNC's (.remote-canvas, as on the Desktop page)
+   and its cover: the frozen frame and the veils (remote-screen.jsx). */
+.account-desktop-screen {position:relative;min-height:0;flex:1;overflow:hidden;}
 .account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
+/* Each pane's title bar (desktop-title-bar.jsx, 方案 1): the
+   title first, the buttons after it, the pin last. */
+.account-desktop-pane header.desktop-title-bar {justify-content:flex-start;}
+.desktop-title-bar > .account-desktop-title {margin-inline-end:auto;}
+.account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;color:var(--muted);}
+.desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
+.desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
+/* 向右拆分, 移出分屏 and 退出分屏 as the pin; 退出分屏 does not
+   take the free space here as on a terminal's header (style.css). */
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .browser-download-button) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .browser-download-button):is(:hover, :focus-visible) {color:var(--strong);}
+/* The icon buttons in a row stand 6px apart, evenly. */
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .browser-download-button) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .browser-download-button) {margin-inline-start:-4px;}
+/* The title's leading icon as 关闭实例: the icon's own box, the cross on
+   hover or focus. */
+.desktop-title-close {display:inline-grid;place-items:center;flex:none;width:26px;height:26px;min-height:0;margin:-3px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;}
+.desktop-title-close > * {grid-area:1/1;}
+.desktop-title-close > .desktop-title-close-idle {display:inline-flex;}
+.desktop-title-close > .desktop-title-close-cross {visibility:hidden;}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) {color:var(--danger);background:var(--hover);}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) > .desktop-title-close-idle {visibility:hidden;}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) > .desktop-title-close-cross {visibility:visible;}
+.desktop-title-close:disabled {cursor:default;opacity:1;}
+.account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
+.desktop-split-menu .popup-menu-item > .account-desktop-status {flex:none;}
+/* With the split buttons icons, a half with no text button (the default Desktop, a
+   stopped instance) is as tall as one with 关闭: a text button's line, its
+   padding and border, then the header's padding and rule. 48px where lh is
+   not known. */
+.account-desktop-panes > .account-desktop-pane > header {min-height:48px;min-height:calc(1lh + 29px);}
+/* Unpinned, the bar waits above the pane's top edge and slides down over the
+   screen, centred and as wide as its content, without resizing the screen;
+   it goes back up more slowly. The screens are isolated (screen-connection.css),
+   so the bar is over their veils too. The tab under it: the Desktop's name in
+   a split, a short handle alone. */
+.desktop-title-float {position:absolute;inset:0 0 auto;z-index:7;height:0;pointer-events:none;}
+.desktop-title-float > header {position:absolute;top:0;align-items:center;gap:10px;left:12px;right:12px;width:fit-content;max-width:calc(100% - 24px);margin-inline:auto;min-height:44px;padding:5px 10px 5px 14px;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:var(--paper);box-shadow:0 8px 24px rgb(0 0 0 / .18);opacity:0;transform:translateY(calc(-100% - 12px));pointer-events:none;transition:transform 280ms var(--ease-out), opacity 280ms var(--ease-out);}
+.desktop-title-float[data-shown] > header {opacity:1;transform:none;pointer-events:auto;transition-duration:180ms;}
+.desktop-title-tag {position:absolute;top:0;left:24px;right:24px;width:fit-content;max-width:calc(100% - 48px);margin-inline:auto;padding:1px 12px 3px;border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;background:color-mix(in srgb, var(--paper) 90%, transparent);color:var(--muted);font-size:.75rem;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;transition:opacity 180ms var(--ease-out);}
+.desktop-title-tag.desktop-title-handle {width:44px;height:9px;padding:0;}
+.desktop-title-handle::after {content:"";position:absolute;left:12px;right:12px;top:3px;height:2px;border-radius:999px;background:var(--muted);opacity:.6;}
+.desktop-title-float[data-shown] > .desktop-title-tag {opacity:0;pointer-events:none;}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-title-float > header, .desktop-title-tag {transition:none;}
+}
 
 .desktop-create-fields {display:grid;gap:8px;padding:6px 8px 10px;}
 .desktop-create-fields.desktop-create-flat {margin:4px 0 6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface, var(--paper));}
@@ -124,3 +185,5 @@
 .account-browser-actions {display:flex;align-items:center;gap:6px;margin-inline-start:auto;}
 .account-browser-actions > button {display:inline-flex;align-items:center;gap:4px;flex:none;}
 .account-desktop-pane > .account-browser-header > .account-desktop-title {flex:0 1 auto;}
+.desktop-title-float > .account-browser-header {gap:8px 10px;}
+.desktop-title-float > .account-browser-header > .account-desktop-title {flex:0 1 auto;}

@@ -1,9 +1,13 @@
 // Replay IME direct commits against the workbench and inspect what the shell receives.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+// Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
+// .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
+const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
 const inputs = [];
 const { browser, page, errors } = await createWorkbench({
+  launchOptions: domRenderer,
   mockWebSockets: false,
   async beforeNavigate(page) {
     await page.routeWebSocket("**/api/**", socket => {

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createWorkbench } from './workbench-fixture.mjs';
+import { createWorkbench, openSettings } from './workbench-fixture.mjs';
 
 const output = path.resolve(process.env.CAGE_CHAIN_QA_OUTPUT || 'ui/.oil-ui/proxy-chain-20261128/shots');
 await fs.mkdir(output, { recursive: true });
@@ -33,7 +33,7 @@ const bar = page.locator('.settings-submit-bar');
 const apply = bar.getByRole('button', { name: /^(保存|应用)$/ });
 const node = (name) => page.getByRole('button', { name: `选择节点 ${name}`, exact: true });
 const enter = async()=>{
- await page.getByRole('button',{name:/^设置/}).click();
+ await openSettings(page);
  await page.getByRole('button',{name:'网络与代理',exact:true}).click();
  await page.getByRole('tab',{name:'节点',exact:true}).waitFor();
 };
@@ -91,10 +91,10 @@ try {
  // Remove, undo, single node.
  await hops.nth(1).getByRole('button',{name:'移除前置',exact:true}).click();
  assert.equal(await hops.count(),2);
- await bar.getByRole('button',{name:'撤销修改',exact:true}).click();
+ await bar.getByRole('button',{name:'放弃修改',exact:true}).click();
  assert.equal(await hops.count(),3);
  await page.getByRole('button',{name:'单节点',exact:true}).click();
- // 单节点 keeps one 出口 slot (user 12-08); the chain's rows are gone.
+ // 单节点 keeps one 出口 slot; the chain's rows are gone.
  assert.equal(await hops.count(),1);
  assert.equal(await page.getByRole('list',{name:'链式代理'}).count(),0);
  await apply.click(); await settle();

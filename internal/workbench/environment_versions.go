@@ -87,11 +87,62 @@ for name,args in {'chromium':['/usr/bin/chromium','--version'],'code_server':['c
 print(json.dumps({'manifest':manifest,'tools':versions}))
 CAGE_VERSIONS`
 
+// The About page reads versions each time it opens; reading the environment
+// each time ran some ten version commands in it, so it is read lazily.
+// The last reading is given again until a job ends (installing,
+// updating, starting or stopping changes what is installed: versionsRevision,
+// in status as versions_revision), the environment's running state differs
+// from the reading's, or versionsMaxAge has passed (Claude Code updates
+// itself inside). ?refresh=1 reads anew. One reading at a time: a request
+// that waited for one takes it. A reading that could not reach the
+// environment is not kept.
+const versionsMaxAge = 6 * time.Hour
+
+type versionsReading struct {
+	revision   uint64
+	running    bool
+	at         time.Time
+	components componentVersions
+	tools      map[string]toolVersion
+	detail     string
+}
+
 // Version commands run only for this explicit request, never in status polling.
 func (s *Server) environmentVersions(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
+	reading := s.environmentVersionsReading(r.URL.Query().Get("refresh") == "1")
+	s.mu.Lock()
+	busy := s.jobs.snapshot().Running
+	allowed := s.toolsNetworkAllowedLocked()
+	identity := s.identity
+	s.mu.Unlock()
+	jsonReply(w, map[string]any{"vm_running": reading.running, "busy": busy, "components": reading.components, "controller": identity, "tools": reading.tools,
+		"tools_update_allowed": allowed && reading.components.Status == "current" && !busy, "error": reading.detail, "read_at": reading.at.UTC().Format(time.RFC3339)})
+}
+
+func (s *Server) environmentVersionsReading(refresh bool) *versionsReading {
+	asked := time.Now()
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
+	revision := s.versionsRevision.Load()
 	running := s.vmRunning()
+	if kept := s.versions; kept != nil && kept.revision == revision && kept.running == running && time.Since(kept.at) < versionsMaxAge &&
+		(!refresh || kept.at.After(asked)) {
+		return kept
+	}
+	reading := s.readEnvironmentVersions(running)
+	reading.revision = revision
+	s.versions = nil
+	if reading.components.Status != "unknown" {
+		s.versions = reading
+	}
+	return reading
+}
+
+// readEnvironmentVersions reads the environment, beyond the request that
+// asked: requests waiting for it take its result.
+func (s *Server) readEnvironmentVersions(running bool) *versionsReading {
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 25*time.Second)
+	defer cancel()
 	components := componentVersions{Status: "stopped", Required: cage.RequiredGuestManifest()}
 	tools := map[string]toolVersion{}
 	for name, required := range cage.RequiredToolVersions() {
@@ -148,12 +199,7 @@ func (s *Server) environmentVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tools["proxy"] = toolVersion{Current: proxy.Version, Required: requiredProxy}
-	s.mu.Lock()
-	busy := s.jobs.snapshot().Running
-	allowed := s.toolsNetworkAllowedLocked()
-	identity := s.identity
-	s.mu.Unlock()
-	jsonReply(w, map[string]any{"vm_running": running, "busy": busy, "components": components, "controller": identity, "tools": tools, "tools_update_allowed": allowed && components.Status == "current" && !busy, "error": detail})
+	return &versionsReading{running: running, at: time.Now(), components: components, tools: tools, detail: detail}
 }
 
 // setGuestUpdateLocked records whether the guest components must be updated.
@@ -178,7 +224,10 @@ func (s *Server) noteGuestUpdateRequired(generation uint64) {
 }
 
 func (s *Server) updateEnvironment(w http.ResponseWriter, r *http.Request) {
-	s.launchRequest(w, r, "environment-update", s.synchronizeEnvironment)
+	s.launchRequest(w, r, "environment-update", func() error {
+		s.jobs.execution().planSteps("restart", "network")
+		return s.synchronizeEnvironment()
+	})
 }
 func (s *Server) updateEnvironmentTools(w http.ResponseWriter, r *http.Request) {
 	s.launchRequest(w, r, "environment-tools", s.upgradeEnvironmentTools)
@@ -207,14 +256,12 @@ func (s *Server) synchronizeEnvironment() error {
 	s.ready = false
 	s.setGuestUpdateLocked(true, message+"；失败时可以重试。")
 	s.mu.Unlock()
+	s.jobs.execution().beginStep("restart")
 	s.setMessage("正在重启浏览器与编辑器组件，工作台终端保持运行…")
 	if recovering {
 		s.setMessage("正在恢复环境组件并重建清单，工作台终端保持运行…")
 	}
-	if err := s.runCage("vm-start"); err != nil {
-		return err
-	}
-	if err := s.attach(); err != nil {
+	if err := restartComponents(s.operationContext(), func() error { return s.runCage("vm-start") }, s.attach); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -223,7 +270,24 @@ func (s *Server) synchronizeEnvironment() error {
 	if paused {
 		return nil
 	}
+	s.jobs.execution().beginStep("network")
 	return s.runSafetyCheck()
+}
+
+// restartComponents runs vm-start in the running environment, which restarts
+// the browser and the editor, and returns once attach finds the restarted
+// browser controller answering. vm-start ends when the guest reports its
+// services ready, yet the controller can still go down and come back right
+// after: one attach then met 「浏览器组件未接受连接」 and the whole update
+// failed at its last step (exit-during-update check, run 49041076293, 1 s
+// after vm-start). As after the other restarts (waitBrowserControl), only the
+// browser not answering yet is waited for, at most browserControlRestartWait;
+// any other failure, and a stop, end the wait at once.
+func restartComponents(ctx context.Context, boot, attach func() error) error {
+	if err := boot(); err != nil {
+		return err
+	}
+	return waitBrowserControl(ctx, attach, browserControlRestartWait)
 }
 
 func (s *Server) toolsNetworkAllowedLocked() bool {
@@ -270,7 +334,9 @@ func (s *Server) upgradeEnvironmentTools() error {
 		s.mu.Unlock()
 		<-monitorDone
 	}
-	s.setMessage("正在更新 Chromium、编辑器和开发工具，工作台终端与磁盘保持运行…")
+	execution := s.jobs.execution()
+	execution.planSteps("sources", "chromium", "display", "devtools", "editor", "claude", "restart", "network")
+	s.setMessage("正在更新环境工具")
 	err := s.runCage("update-tools")
 	finishMonitor()
 	if err != nil {

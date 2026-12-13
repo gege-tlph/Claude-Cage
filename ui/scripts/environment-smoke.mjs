@@ -21,9 +21,11 @@ try {
     await page.getByRole("button", { name: "添加项目", exact: true }).isDisabled(),
     false,
   );
+  // The browser opens while stopped too, under the environment's veil
+  // (10a, environment-veil-smoke.mjs).
   assert.equal(
     await page.getByRole("button", { name: /^打开浏览器/ }).isDisabled(),
-    true,
+    false,
   );
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   assert.equal(await page.locator(".recent-projects").count(), 0);
@@ -32,8 +34,8 @@ try {
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
-  // The sidebar's status row became a dot on the account avatar (user
-  // 12-08, option B); the home card keeps its shield and state.
+  // The sidebar's status row became a dot on the account avatar
+  // (option B); the home card keeps its shield and state.
   await page.locator(".account-status-dot.open").waitFor();
   assert.equal(await page.locator(".account-trigger").getAttribute("title"), "环境运行正常");
   assert.equal(await page.locator(".sidebar-status").count(), 0);
@@ -57,7 +59,11 @@ try {
   assert.equal(state.tabs[0].url, "https://www.bing.com/");
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
-  await page.getByLabel("新标签页地址", { exact: true }).fill("https://example.com/start");
+  // 保存地址 waits for an address; a bare host is saved as HTTPS, with no
+  // bubble of the browser's own (UI scan 12-14).
+  await page.getByLabel("新标签页地址", { exact: true }).fill("");
+  assert.equal(await page.getByRole("button", { name: "保存地址", exact: true }).isDisabled(), true);
+  await page.getByLabel("新标签页地址", { exact: true }).fill("example.com/start");
   assert.equal(
     await page.getByRole("button", { name: "应用并重启", exact: true }).count(),
     0,

@@ -106,7 +106,16 @@ try {
         }
         await page.reload();
         await page.waitForTimeout(2500);
-        const settings = page.locator(".workspace-sidebar button.icon-button:has(svg.lucide-settings)").first();
+        // 设置 is in the avatar menu (695d9f45); by class, as the scan runs
+        // in any language.
+        const trigger = page.locator(".workspace-sidebar .account-trigger").first();
+        const settings = {
+          isVisible: () => trigger.isVisible(),
+          click: async (options) => {
+            if ((await trigger.getAttribute("aria-expanded", options)) !== "true") await trigger.click(options);
+            await page.locator('.account-menu [role="menuitem"]:has(svg.lucide-settings)').click(options);
+          },
+        };
         await step(page, tag, "open settings", () => settings.click({ timeout: 3000 }));
         const tabs = page.locator(".settings-sidebar nav button");
         const tabLabels = (await tabs.allInnerTexts()).map((text) => text.trim().replace(/\s+/g, " "));

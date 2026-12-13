@@ -71,13 +71,21 @@ test("only a job that starts the environment is shown as starting it", () => {
     assert.deepEqual(state({ vm_running: true, ready: true, job: running(kind) }), { environment: "busy", status: "应用中" }, kind + " before it stops the environment");
     assert.deepEqual(state({ vm_running: false, job: { ...running(kind), running: false, error: "失败" } }), { environment: "stopped", status: "已停止" }, kind + " failed");
   }
-  for (const kind of ["proxy", "proxy-update", "proxy-network", "storage", "storage-recovery", "settings", "project", "device-reset", "logout", ""])
+  for (const kind of ["proxy", "proxy-update", "proxy-network", "storage", "storage-recovery", "settings", "project", "device-reset", "account-delete", ""])
     assert.deepEqual(state({ vm_running: false, job: running(kind) }), { environment: "busy", status: "应用中" }, kind);
   assert.deepEqual(state({ vm_running: false, job: running("safety") }), { environment: "busy", status: "检查中" });
   assert.deepEqual(state({ vm_running: true, job: running("start") }), { environment: "busy", status: "应用中" });
   assert.deepEqual(state({ vm_running: true, job: running("start") }, { networkMode: "checking" }), { environment: "busy", status: "检查中" });
   assert.deepEqual(state({ vm_running: true, ready: true, job: running("stop") }, { networkMode: "checking" }), { environment: "stopping", status: "停止中" });
   assert.deepEqual(state({ vm_running: false, job: { running: false, kind: "start", error: "失败" } }), { environment: "stopped", status: "已停止" });
+});
+
+test("a Claude Desktop install, update or opening leaves the environment as it is", () => {
+  for (const kind of ["claude-desktop-install", "claude-desktop-update", "claude-desktop-start"]) {
+    assert.deepEqual(state({ vm_running: true, ready: true, job: running(kind) }, { networkMode: "open" }), { environment: "running", status: "运行中" }, kind);
+    assert.deepEqual(state({ vm_running: true, job: running(kind) }), { environment: "running", status: "浏览器待恢复" }, kind);
+  }
+  assert.deepEqual(state({ vm_running: true, ready: true, job: running("claude-desktop-stop") }, { networkMode: "open" }), { environment: "busy", status: "应用中" });
 });
 
 test("a running environment is named as the sidebar names it", () => {

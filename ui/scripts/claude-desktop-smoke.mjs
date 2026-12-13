@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 const output = new URL(
   "../../docs/test-reports/2026-11-02-claude-desktop/",
   import.meta.url,
@@ -67,7 +67,19 @@ try {
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-install.png", output)),
   });
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  // An install starts behind one sentence: 取消 sends nothing,
+  // 下载并安装 there sends the install.
+  const installDialog = page.getByRole("dialog", { name: "安装 Claude Desktop？", exact: true });
+  const confirmInstall = async (cancel) => {
+    await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+    assert.equal((await installDialog.locator(".modal-body").innerText()).trim(), "安装过程中部分功能将暂时不可用。");
+    await installDialog.getByRole("button", { name: cancel ? "取消" : "下载并安装", exact: true }).click();
+    await installDialog.waitFor({ state: "detached" });
+  };
+  await confirmInstall(true);
+  await page.waitForTimeout(500);
+  assert.deepEqual(actions, [], "取消 starts no install");
+  await confirmInstall(false);
   await page
     .getByRole("alert")
     .filter({ hasText: "安装源暂时不可用" })
@@ -80,7 +92,7 @@ try {
   assert.deepEqual(actions, ["install"]);
   assert.equal(desktop.installed, false);
   failInstall = false;
-  await page.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await confirmInstall(false);
   const desktopButton = page.getByRole("button", { name: "Claude Desktop", exact: true });
   const desktopView = page.locator(".claude-desktop-view");
   const desktopCanvas = page.locator(".claude-desktop-view .remote-canvas");
@@ -118,22 +130,22 @@ try {
     .getByRole("dialog")
     .getByRole("button", { name: "关闭应用", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "打开 Claude Desktop", exact: true })
-    .waitFor();
+  // A closed app: 未启动 and 打开 over the page.
+  const notStarted = desktopView.locator(".desktop-not-started");
+  await notStarted.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
+  await notStarted.getByRole("button", { name: "打开", exact: true }).waitFor();
   assert.equal(desktop.running, false);
   const stoppedActions = actions.length;
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await desktopButton.click();
-  await page
-    .getByRole("button", { name: "打开 Claude Desktop", exact: true })
-    .waitFor();
+  await notStarted.getByRole("button", { name: "打开", exact: true }).waitFor();
+  await page.waitForTimeout(1500);
   assert.equal(
     actions.length,
     stoppedActions,
     "revisiting a stopped app must not reopen it",
   );
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page
     .getByLabel("Claude 终端启动命令", { exact: true })
     .fill("claude --continue --model sonnet");
