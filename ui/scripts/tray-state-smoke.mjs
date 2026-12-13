@@ -325,6 +325,11 @@ for (const offline of [false, true]) {
     await page.getByRole("button", { name: "添加远程主机", exact: true }).click();
     const host = page.getByRole("dialog", { name: "添加远程主机", exact: true });
     await host.waitFor();
+    // 保存主机 waits for a complete form (12-14).
+    await host.getByLabel("主机名称", { exact: true }).fill("东京开发机");
+    await host.getByLabel("服务器地址", { exact: true }).fill("203.0.113.8");
+    await host.getByLabel("SSH 用户名", { exact: true }).fill("cage");
+    await host.getByLabel("本机私钥文件", { exact: true }).fill("C:\\Users\\cage\\.ssh\\id_ed25519");
     await page.evaluate(() => document.querySelector(".remote-host-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await host.locator("fieldset:disabled").waitFor();
     await page.keyboard.press("Escape");

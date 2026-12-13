@@ -736,24 +736,38 @@ button.large {
   gap: 3px 6px;
 }
 .sidebar-footer-actions > .sidebar-link { flex: 1; min-width: 0; }
+/* 有新版本 (user 12-14, Codex as the model): a plain disc a size under the
+   avatar, in the ink colour, at the end of the account row; no text, its
+   state is in the hint over it. */
 .app-update-button {
-  position: relative; flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 0;
+  position: relative; flex: 0 0 24px; width: 24px; height: 24px; min-height: 24px; padding: 0;
+  margin-inline: 4px 8px; align-self: center;
   display: grid; place-items: center; border: 0; border-radius: 50%;
-  background: linear-gradient(145deg, #c69608, #a47800); color: #fff; cursor: pointer;
-  box-shadow: 0 2px 6px rgb(164 120 0 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  background: var(--strong); color: var(--paper); cursor: pointer;
+  transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out);
 }
-.app-update-button:hover:not(:disabled) {
-  background: linear-gradient(145deg, #d19f0a, #b08100);
-  box-shadow: 0 3px 10px rgb(164 120 0 / 0.38), inset 0 1px 0 rgb(255 255 255 / 0.28);
-}
-.app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.app-update-button:disabled { opacity: 1; cursor: progress; }
-.app-update-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.app-update-ring circle { fill: none; stroke-width: 2; }
-.app-update-ring-track { stroke: #ffffff40; }
-.app-update-ring-value { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
+/* Above the generic button hover, which would take the disc away. */
+.sidebar-footer-actions .app-update-button:hover { background: var(--strong); }
+.sidebar-footer-actions .app-update-button.failed:hover { background: var(--warning); }
+.app-update-button:hover:not([aria-disabled="true"]) { transform: scale(1.08); }
+.app-update-button:active:not([aria-disabled="true"]) { transform: scale(0.96); }
+.app-update-button.failed { background: var(--warning); color: #fff; }
+.app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.app-update-button[aria-disabled="true"] { cursor: progress; }
+/* The hover belongs to the button: its hint carries the percent. */
+.app-update-ring { width: 20px; height: 20px; transform: rotate(-90deg); pointer-events: none; }
+.app-update-ring circle { fill: none; stroke-width: 2.4; }
+.app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
+.app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
-.app-update-percent { font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
+/* In the status bar (sidebar collapsed): the same disc a size smaller,
+   above the bar's plain-button rules that would take its colour away. */
+.status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button:hover:not(:disabled) { background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button.failed,
+.status-bar button.app-update-button.failed:hover:not(:disabled) { background: var(--warning); color: #fff; }
+.status-bar .app-update-ring { width: 15px; height: 15px; }
+.status-bar .app-update-button > svg:not(.app-update-ring) { width: 11px; height: 11px; }
 .app-update-error {
   position: fixed; left: 18px; bottom: 82px; z-index: 50;
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;

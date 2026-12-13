@@ -519,6 +519,7 @@
   "安装后始终允许它的工具，不再逐次询问": "Always allow its tools after installing; don't ask each time",
   "安装尚未开始，请重试。": "Installation hasn't started. Try again.",
   "安装已下载的更新": "Install downloaded update",
+  "{0} 已下载，点击安装": "{0} downloaded. Click to install.",
   "安装已停止，可以继续": "Installation stopped. You can resume.",
   "安装已停止，已有下载和磁盘会保留。点击「继续安装」接着完成。": "Installation stopped. Downloads and disks are kept. Click \"Resume installation\" to finish.",
   "安装并检查环境": "Install and check the environment",

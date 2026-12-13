@@ -18,22 +18,23 @@ const fixture = await createWorkbench({ nativeRequest: async (body) => {
 const { browser, page, state, errors } = fixture;
 const checks = [];
 try {
-  await page.getByRole("button", { name: "下载更新", exact: true }).waitFor();
-  const button = page.getByRole("button", { name: "下载更新", exact: true });
-  // Since 4129aa21 the update no longer stops the environment itself: it asks first.
-  assert.match(await button.getAttribute("title"), /^更新至 0\.2\.0-alpha\.2。.*手动停止环境/);
+  // A newer version downloads by itself (user 12-14, Codex as the model).
+  await page.getByRole("progressbar", { name: "更新下载进度" }).waitFor();
+  assert.equal(calls.filter((call) => call.operation === "install").length, 1);
+  assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), "50");
+  const button = page.locator(".app-update-button");
   const bounds = await button.boundingBox();
   assert.ok(bounds.x < 248 && bounds.y > 700, "update action is not in the bottom-left sidebar");
   await page.screenshot({ path: join(output, "update-available.png") });
-  await button.click();
-  assert.equal(calls.filter((call) => call.operation === "install").length, 1);
-  await page.getByRole("progressbar", { name: "更新下载进度" }).waitFor();
-  assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), "50");
   assert.equal(await page.getByRole("dialog", { name: "Cage 更新" }).count(), 0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("cage-app-update", { detail: { phase: "failed", latestVersion: "0.2.0-alpha.2", message: "更新源暂不可访问，仓库尚未公开", retryable: true } })));
-  await page.getByRole("button", { name: "重试更新", exact: true }).waitFor();
-  await page.getByRole("alert").filter({ hasText: "更新源暂不可访问，仓库尚未公开" }).waitFor();
-  checks.push("bottom-left update affordance", "single install request without a dialog", "inline ring progress", "private source failure visible");
+  const retry = page.getByRole("button", { name: "重试更新", exact: true });
+  await retry.waitFor();
+  // A download nobody asked for fails into the button's hint, not a popup.
+  for (let attempt = 0; attempt < 50 && !/仓库尚未公开/.test(await retry.getAttribute("title") || ""); attempt++) await page.waitForTimeout(100);
+  assert.match(await retry.getAttribute("title"), /更新源暂不可访问，仓库尚未公开/);
+  assert.equal(await page.getByRole("alert").filter({ hasText: "仓库尚未公开" }).count(), 0);
+  checks.push("bottom-left update affordance", "downloads by itself without a dialog", "inline ring progress", "private source failure in the hint");
 
   const downloads = [{ id: "qa-download", name: "report.txt", state: "failed", error: "目标目录暂时无法写入", retryable: true }];
   let retries = 0, editorRestarts = 0, componentUpdates = 0;

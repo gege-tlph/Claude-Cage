@@ -51,18 +51,15 @@ try {
   await page.clock.fastForward(5 * 60 * 1000 + 60000);
   await page.waitForFunction(async () => await window.updateCheckCount() === 3);
   assert.equal(count("check"), 3, "a failed background check retries after the proxy can recover");
+  // A newer version downloads by itself (user 12-14, Codex as the model).
   await publish({ phase: "available", currentVersion: "0.1.3-alpha.1", latestVersion: "0.1.3-alpha.2" });
-  const button = page.getByRole("button", { name: "下载更新", exact: true });
-  await button.waitFor();
-  assert.match(await button.getAttribute("title"), /0.1.3-alpha.2.*先下载并验证.*保存工作.*手动停止环境/);
-  await page.screenshot({ path: `${output}/available.png` });
-  await button.click();
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
-  assert.equal(count("install"), 1);
+  assert.equal(count("install"), 1, "a newer version downloads without a click");
   assert.equal(await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"), "50");
-  assert.equal(await page.locator(".app-update-percent").innerText(), "50%");
+  // The ring carries no text (user 12-14): the percent is in its name and hint.
+  assert.equal((await page.locator(".app-update-button").innerText()).trim(), "");
   assert.equal(await page.getByRole("dialog", { name: "Cage 更新" }).count(), 0);
-  assert.ok(await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).isDisabled());
+  assert.equal(await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).getAttribute("aria-disabled"), "true");
   await page.screenshot({ path: `${output}/downloading.png` });
   await publish({ ...update, receivedBytes: 110 });
   await page.getByRole("button", { name: "正在下载更新 100%", exact: true }).waitFor();
@@ -73,13 +70,19 @@ try {
   assert.equal(fixture.state.requests.filter(request => request.path === "/stop").length, 0, "downloading and verification must leave the environment running");
   await publish({ ...update, phase: "ready" });
   const prompt = page.getByRole("dialog", { name: "安装 " + update.latestVersion });
+  const resume = page.getByRole("button", { name: "安装已下载的更新", exact: true });
+  await resume.waitFor();
+  assert.match(await titleOf(resume, /已下载/), /0.1.3-alpha.2 已下载，点击安装/);
+  await page.waitForTimeout(300);
+  assert.equal(await prompt.count(), 0, "a download nobody asked for waits for the click");
+  await page.screenshot({ path: `${output}/ready.png` });
+  await resume.click();
   await prompt.waitFor();
   await prompt.screenshot({ path: `${output}/stop-before-install.png`, animations: "disabled" });
   assert.equal(count("complete"), 0, "download completion must wait for the user");
   await prompt.getByRole("button", { name: "取消", exact: true }).click();
   await prompt.waitFor({ state: "hidden" });
   assert.equal(count("complete"), 0, "cancel must preserve the prepared update without installing");
-  const resume = page.getByRole("button", { name: "安装已下载的更新", exact: true });
   await resume.click();
   await prompt.waitFor();
   assert.equal(count("install"), 1, "resuming a verified update must not download again");
@@ -157,9 +160,24 @@ try {
   assert.deepEqual(references, ["releases", "releases", "releases"], "an unsigned macOS build opens the release page");
   assert.equal(count("install"), installs, "an unsigned macOS build must not start an automatic installation");
   await publish({ phase: "available", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
+  await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
+  assert.equal(count("install"), installs + 1, "a newer version downloads without a click");
+  // After a failed download the same version waits for the user.
+  await publish({ phase: "failed", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true, message: "下载中断，请检查代理后重试", retryable: true });
+  await page.getByRole("button", { name: "重试更新", exact: true }).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByRole("alert").filter({ hasText: "下载中断" }).count(), 0, "a download nobody asked for fails without a popup");
+  await publish({ phase: "available", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
   const upgradeButton = page.getByRole("button", { name: "下载更新", exact: true });
   await upgradeButton.waitFor();
-  assert.match(await upgradeButton.getAttribute("title"), /0.2.1.*本地未签名构建.*官方签名发行版/);
+  assert.match(await titleOf(upgradeButton, /0.2.1/), /0.2.1.*本地未签名构建.*官方签名发行版/);
+  await page.screenshot({ path: `${output}/available.png` });
+  await page.waitForTimeout(300);
+  assert.equal(count("install"), installs + 1, "the same version is not fetched again by itself");
+  await upgradeButton.click();
+  await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
+  assert.equal(count("install"), installs + 2);
+  // Asked for by the user: the install prompt opens when it is ready.
   await publish({ phase: "ready", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
   const upgradePrompt = page.getByRole("dialog", { name: "安装 0.2.1" });
   await upgradePrompt.waitFor();
@@ -167,7 +185,7 @@ try {
   await upgradePrompt.getByRole("button", { name: "取消", exact: true }).click();
   await upgradePrompt.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
-  const result = { checks: ["automatic startup and periodic checks", "failed background check retry", "latest version hidden", "download before confirmation", "ring and percentage", "indeterminate progress", "manual stop card, cancellation and resume without download", "stop failure blocks install; retry waits for shutdown", "visible failure and retry", "collapsed sidebar", "Linux manual update remains separate", "Linux newer package opens the release page", "unsigned Windows build opens the release page without installation", "unsigned macOS build opens the release page without installation", "eligible unsigned source build explains switch to official signed release"], calls };
+  const result = { checks: ["automatic startup and periodic checks", "failed background check retry", "latest version hidden", "download by itself, install on click", "user-asked download opens the prompt", "quiet failure without popup, no second fetch of the same version", "ring and percentage", "indeterminate progress", "manual stop card, cancellation and resume without download", "stop failure blocks install; retry waits for shutdown", "visible failure and retry", "collapsed sidebar", "Linux manual update remains separate", "Linux newer package opens the release page", "unsigned Windows build opens the release page without installation", "unsigned macOS build opens the release page without installation", "eligible unsigned source build explains switch to official signed release"], calls };
   await fs.writeFile(`${output}/checks.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally { await browser.close(); }
@@ -197,6 +215,7 @@ const remote = await createWorkbench({
 });
 try {
   const dialog = remote.page.getByRole("dialog", { name: "安装 0.2.0" });
+  await remote.page.getByRole("button", { name: "安装已下载的更新", exact: true }).click();
   await dialog.getByRole("button", { name: "停止环境并安装" }).click();
   await dialog.getByRole("alert").filter({ hasText: "先切回本机工作台" }).waitFor();
   assert.equal(remote.state.requests.filter(request => request.path === "/stop").length, 0);
