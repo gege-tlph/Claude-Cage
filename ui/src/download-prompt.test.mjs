@@ -6,6 +6,7 @@ import {
   downloadPromptDecision,
   downloadPromptKind,
   readDownloadPrompt,
+  savedDownloadListed,
   subscribeDownloadPrompt,
   writeDownloadPrompt,
 } from "./download-prompt.mjs";
@@ -83,4 +84,20 @@ test("a saved download prompts only under its own switch, with a safe type", () 
   assert.equal(downloadPromptDecision(browser, { ...all, uploading: true }), "wait");
   for (const state of ["downloading", "saving", "failed", "canceled"])
     assert.equal(downloadPromptDecision({ ...browser, state, retryable: true }, all), null, state);
+});
+
+test("a saved file is in its own 下载 list only", () => {
+  const instance = "b".repeat(24);
+  const records = {
+    browser: { id: "1", target: "browser" },
+    legacy: { id: "2" },
+    defaultDesktop: { id: "3", target: "desktop", desktop: "default" },
+    instanceDesktop: { id: "4", target: "desktop", desktop: instance },
+    desktopWithoutDesktop: { id: "5", target: "desktop" },
+  };
+  const listed = (desktop) => Object.entries(records).filter(([, record]) => savedDownloadListed(record, desktop)).map(([name]) => name);
+  assert.deepEqual(listed(undefined), ["browser", "legacy"]);
+  assert.deepEqual(listed("default"), ["defaultDesktop", "desktopWithoutDesktop"]);
+  assert.deepEqual(listed(instance), ["instanceDesktop"]);
+  assert.deepEqual(listed("c".repeat(24)), []);
 });

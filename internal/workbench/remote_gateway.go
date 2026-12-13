@@ -395,13 +395,23 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "请切换到这台电脑的本机环境，再管理手机配对", http.StatusForbidden)
 		return true
 	}
-	if remote && r.Method == "GET" && r.URL.Path == "/api/browser/files/saved" {
+	// The files saved on this computer and what was taken off the 下载
+	// lists are this computer's, kept per remote instance.
+	if remote && ((r.Method == "GET" && (r.URL.Path == "/api/browser/files/saved" || r.URL.Path == "/api/browser/files/removed")) ||
+		(r.Method == "POST" && r.URL.Path == "/api/browser/files/remove")) {
 		profile, err := clientDownloadProfile(s.profile, ClientContext{Mode: "remote", InstanceID: session.Ref.InstanceID})
 		if err != nil {
 			requestError(w, err)
 			return true
 		}
-		serveSavedDownloads(w, profile)
+		switch r.URL.Path {
+		case "/api/browser/files/saved":
+			serveSavedDownloads(w, profile)
+		case "/api/browser/files/removed":
+			jsonReply(w, readRemovedDownloads(profile))
+		default:
+			serveRemoveDownloads(w, r, profile)
+		}
 		return true
 	}
 	target, err := url.Parse(session.Origin)

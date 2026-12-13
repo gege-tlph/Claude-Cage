@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -241,23 +242,25 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: testBrowserFileID, Name: "page.pdf", Path: filepath.Join(directory, "page.pdf")}, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
+	const instance = "bbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", Desktop: instance, ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
 		t.Fatal(err)
 	}
-	// A rewrite that does not name the producing service keeps the record's.
+	// A rewrite that does not name the producing service or Desktop keeps
+	// the record's.
 	chosen := filepath.Join(directory, "另存报告.docx")
 	if err := rememberDownload(s.profile, SavedDownload{ID: desktopID, Name: "另存报告.docx", Path: chosen}, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := readSavedDownload(s.profile, desktopID)
-	if err != nil || got.Target != "desktop" || got.Path != chosen {
-		t.Fatal("Save As lost the record's target", got, err)
+	if err != nil || got.Target != "desktop" || got.Desktop != instance || got.Path != chosen {
+		t.Fatal("Save As lost the record's target or Desktop", got, err)
 	}
 	// A default save after it changes nothing.
 	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = readSavedDownload(s.profile, desktopID); got.Target != "desktop" || got.Path != chosen {
+	if got, _ = readSavedDownload(s.profile, desktopID); got.Target != "desktop" || got.Desktop != instance || got.Path != chosen {
 		t.Fatal("a first-only write replaced the record", got)
 	}
 	// A record written before the field existed is read unchanged.
@@ -269,6 +272,9 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 		t.Fatal("legacy record", got, err)
 	}
 
+	// With the environment stopped the list still names each record's
+	// service and Desktop.
+	s.ready = false
 	w := request(s, "GET", "/api/browser/files/saved", "", "", true)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -277,21 +283,175 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
 		t.Fatal(err)
 	}
-	targets := map[string]any{}
+	targets, desktops := map[string]any{}, map[string]any{}
 	for _, item := range listed {
 		targets[item["id"].(string)] = item["target"]
+		desktops[item["id"].(string)] = item["desktop"]
 	}
-	if len(listed) != 3 || targets[testBrowserFileID] != "browser" || targets[desktopID] != "desktop" {
+	if len(listed) != 3 || targets[testBrowserFileID] != "browser" || targets[desktopID] != "desktop" || desktops[desktopID] != instance {
 		t.Fatal("saved list targets", w.Body.String())
 	}
-	if value, ok := targets[legacyID]; !ok || value != nil {
+	if desktops[testBrowserFileID] != nil {
+		t.Fatal("a browser record named a Desktop", w.Body.String())
+	}
+	if value, ok := targets[legacyID]; !ok || value != nil || desktops[legacyID] != nil {
 		t.Fatal("legacy record listed with a target", w.Body.String())
 	}
-	// The download's own record names its service too.
+	// The download's own record names its service and Desktop too.
 	w = request(s, "GET", "/api/browser/files/downloads/"+desktopID, "", "", true)
 	var info browserDownloadInfo
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.State != "saved" {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.Desktop != instance || info.State != "saved" {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDownloadListRemovalSticksAndKeepsFiles(t *testing.T) {
+	s := testServer(t)
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": directory}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(directory, "Downloads"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		taken = testBrowserFileID
+		kept  = "34e399c1-78fe-4cf1-93b0-d7fef431b221"
+		gone  = "34e399c1-78fe-4cf1-93b0-d7fef431b222"
+		desk  = "34e399c1-78fe-4cf1-93b0-d7fef431b223"
+	)
+	downloaded := func(name string, write bool) string {
+		path := filepath.Join(directory, "Downloads", name)
+		if write {
+			if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return path
+	}
+	for _, record := range []SavedDownload{
+		{Target: "browser", ID: taken, Name: "video.mp4", Path: downloaded("video.mp4", true)},
+		{Target: "browser", ID: kept, Name: "kept.pdf", Path: downloaded("kept.pdf", true)},
+		{Target: "browser", ID: gone, Name: "gone.zip", Path: downloaded("gone.zip", false)},
+		{Target: "desktop", Desktop: "default", ID: desk, Name: "desk.docx", Path: downloaded("desk.docx", true)},
+	} {
+		if err = rememberDownload(s.profile, record, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func() map[string]map[string]any {
+		w := request(s, "GET", "/api/browser/files/saved", "", "", true)
+		var list []map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		byID := map[string]map[string]any{}
+		for _, item := range list {
+			byID[item["id"].(string)] = item
+		}
+		return byID
+	}
+	// A file no longer where it was saved is listed as missing (已删除).
+	listed := saved()
+	if len(listed) != 4 || listed[gone]["missing"] != true || listed[kept]["missing"] != nil {
+		t.Fatal("missing files", listed)
+	}
+	remove := func(body string) *httptest.ResponseRecorder {
+		return request(s, "POST", "/api/browser/files/remove", s.origin, body, true)
+	}
+	for _, body := range []string{`{"target":"other","ids":["` + taken + `"]}`, `{"target":"browser","ids":["../x"]}`, `{"target":"browser","ids":[]}`} {
+		if w := remove(body); w.Code != 400 {
+			t.Fatal(body, w.Code, w.Body.String())
+		}
+	}
+	// Off the browser's list: the records go, the files stay.
+	w := remove(`{"target":"browser","ids":["` + taken + `","` + gone + `"]}`)
+	var removed removedDownloads
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &removed) != nil || len(removed.Browser) != 2 || len(removed.Desktop) != 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, err = os.Stat(savedDownloadPath(s.profile, taken)); !os.IsNotExist(err) {
+		t.Fatal("the record stayed", err)
+	}
+	if _, err = os.Stat(downloaded("video.mp4", false)); err != nil {
+		t.Fatal("removing from the list deleted the file", err)
+	}
+	if listed = saved(); listed[taken] != nil || listed[gone] != nil || listed[kept] == nil || listed[desk] == nil {
+		t.Fatal("saved list after removal", listed)
+	}
+	// The environment's next report of it records nothing again.
+	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []browserDownloadInfo{{ID: taken, Name: "video.mp4", State: "saved", Path: guestPath(downloaded("video.mp4", false))}}})
+	if _, err = s.browserStateForHost(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = readSavedDownload(s.profile, taken); err == nil {
+		t.Fatal("a removed download was recorded again")
+	}
+	// Another list's removal leaves this list's record.
+	if w = remove(`{"target":"desktop","ids":["` + kept + `"]}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, err = readSavedDownload(s.profile, kept); err != nil || saved()[kept] == nil {
+		t.Fatal("the Desktop's list took a browser record", err)
+	}
+	// A Desktop's download: off its list, recorded nothing again.
+	if w = remove(`{"target":"desktop","ids":["` + desk + `"]}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	item := map[string]any{"id": desk, "name": "desk.docx", "state": "saved", "desktop": "default",
+		"path": strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/desk.docx"}
+	s.rememberDesktopDownloads(map[string]any{"downloads": []any{item}})
+	if _, err = readSavedDownload(s.profile, desk); err == nil {
+		t.Fatal("a removed Desktop download was recorded again")
+	}
+	if item["path"] != downloaded("desk.docx", false) || item["state"] != "saved" {
+		t.Fatal("the Desktop's download lost its place", item)
+	}
+	w = request(s, "GET", "/api/browser/files/removed", "", "", true)
+	removed = removedDownloads{}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &removed) != nil ||
+		strings.Join(removed.Browser, ",") != taken+","+gone || strings.Join(removed.Desktop, ",") != kept+","+desk {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDownloadListRemovalKeepsTheNewest(t *testing.T) {
+	profile := t.TempDir()
+	id := func(n int) string { return fmt.Sprintf("%08x-0000-4000-8000-000000000000", n) }
+	for start := 0; start < 1200; start += 400 {
+		ids := []string{}
+		for n := start; n < start+400; n++ {
+			ids = append(ids, id(n))
+		}
+		if _, err := removeDownloads(profile, "desktop", ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed := readRemovedDownloads(profile)
+	if len(removed.Desktop) != removedDownloadsLimit || removed.Desktop[0] != id(200) || !removed.has("desktop", id(1199)) || removed.has("browser", id(1199)) {
+		t.Fatal(len(removed.Desktop), removed.Desktop[0])
+	}
+	if _, err := removeDownloads(profile, "browser", make([]string, 501)); err == nil {
+		t.Fatal("an oversized removal accepted")
+	}
+}
+
+func TestSavedDownloadDesktopOnlyForValidDesktops(t *testing.T) {
+	for _, c := range []struct{ target, desktop, want string }{
+		{"desktop", "default", "default"},
+		{"desktop", "bbbbbbbbbbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbbbbbbbbbb"},
+		{"desktop", "../default", ""},
+		{"desktop", "BBBBBBBBBBBBBBBBBBBBBBBB", ""},
+		{"desktop", "", ""},
+		{"browser", "default", ""},
+		{"", "default", ""},
+	} {
+		if got := downloadDesktop(c.target, c.desktop); got != c.want {
+			t.Errorf("downloadDesktop(%q, %q) = %q, want %q", c.target, c.desktop, got, c.want)
+		}
 	}
 }
 
@@ -366,11 +526,11 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
+	if err = rememberDownload(s.profile, SavedDownload{Target: "desktop", Desktop: "default", ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := BrowserFile(s.configPath, "save", testBrowserFileID, destination)
-	if err != nil || result.Path != destination || result.Target != "desktop" {
+	if err != nil || result.Path != destination || result.Target != "desktop" || result.Desktop != "default" {
 		t.Fatal(result, err)
 	}
 	saved, _ := os.ReadFile(destination)
@@ -379,8 +539,8 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 		t.Fatal("save changed source or bytes")
 	}
 	record, err := readSavedDownload(s.profile, testBrowserFileID)
-	if err != nil || record.Path != destination || record.Target != "desktop" {
-		t.Fatal("chosen path or target not persisted", record, err)
+	if err != nil || record.Path != destination || record.Target != "desktop" || record.Desktop != "default" {
+		t.Fatal("chosen path, target or Desktop not persisted", record, err)
 	}
 	s.account.lock()
 	refused := filepath.Join(directory, "locked.mp4")

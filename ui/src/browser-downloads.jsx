@@ -28,6 +28,7 @@ import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
+  savedDownloadListed,
   subscribeDownloadPrompt,
   writeDownloadPrompt,
 } from "./download-prompt.mjs";
@@ -254,10 +255,24 @@ export function downloadButtonShown(items, seen, open = false) {
     item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
 }
 
-// scoped: the list holds only the downloads given (a Desktop's title bar),
-// not every file saved on this computer. Unscoped (the browser's), it adds
-// the files saved on this computer that are not the Desktops' (a record's
-// target; one without is the browser's).
+// The downloads taken off a list (从列表移除, 清空列表), by list: the
+// controller keeps them (/browser/files/removed); the environment's own
+// records stay and are left out here.
+function removedLists(value) {
+  return {
+    browser: Array.isArray(value?.browser) ? value.browser : [],
+    desktop: Array.isArray(value?.desktop) ? value.desktop : [],
+  };
+}
+
+// finishedDownload: what 从列表移除 and 清空列表 take, everything but a
+// download or save under way.
+function finishedDownload(item) {
+  return Boolean(item.missing) || ["saved", "failed", "canceled"].includes(item.state);
+}
+
+// desktop: the Desktop whose list this is ("default" or an instance's id,
+// a Desktop's title bar); without it, the browser's.
 // prompt: the downloads whose Save As switch the panel holds, "browser" or
 // "desktop" (download-prompt.mjs).
 // always: the button stays with nothing to list, so its panel's switch can
@@ -270,7 +285,7 @@ export function BrowserDownloads({
   anchorRef,
   fallbackFocusRef,
   label = "浏览器下载",
-  scoped = false,
+  desktop,
   prompt = "browser",
   always = false,
 }) {
@@ -284,6 +299,8 @@ export function BrowserDownloads({
     [retrying, setRetrying] = useState("");
   const [saved, setSaved] = useState([]);
   const [savedRead, setSavedRead] = useState(false);
+  const [removed, setRemoved] = useState(() => removedLists());
+  const kind = desktop ? "desktop" : "browser";
   const [seen, setSeen] = useState(readSeen);
   const hidesOnClose = useRef(false);
   useEffect(() => {
@@ -305,7 +322,7 @@ export function BrowserDownloads({
     // Under the button that opened it (place-under.mjs), as the ⋯ menu.
     const position = () => placeUnder(anchor, content);
     position();
-    content.querySelector("button")?.focus();
+    content.querySelector(".browser-download-close")?.focus();
     const dismiss = (event) => {
       if (
         !content.contains(event.target) &&
@@ -333,16 +350,23 @@ export function BrowserDownloads({
     };
   }, [open, anchorRef]);
   useEffect(() => {
-    const refresh = () =>
-      api("/browser/files/saved")
+    // The saved records come with whether each file is still there
+    // (missing, 已删除), looked at on each reading.
+    const refresh = () => {
+      api("/browser/files/removed")
+        .then((value) => setRemoved(removedLists(value)))
+        .catch(() => {});
+      return api("/browser/files/saved")
         .then((value) => setSaved(Array.isArray(value) ? value : []))
         .catch(() => {})
         .finally(() => setSavedRead(true));
+    };
     refresh();
     window.addEventListener("cage-download-saved", refresh);
     return () => window.removeEventListener("cage-download-saved", refresh);
   }, [open]);
-  const items = downloads.map((item) => {
+  const hidden = new Set(removed[kind]);
+  const items = downloads.filter((item) => !hidden.has(item.id)).map((item) => {
     const local = saved.find((entry) => entry.id === item.id);
     return local
       ? {
@@ -355,10 +379,31 @@ export function BrowserDownloads({
         }
       : item;
   });
-  if (!scoped)
-    for (const item of saved)
-      if (item.target !== "desktop" && !items.some((entry) => entry.id === item.id))
-        items.push({ ...item, localSaved: true, state: "saved" });
+  for (const item of saved)
+    if (savedDownloadListed(item, desktop) && !hidden.has(item.id) && !items.some((entry) => entry.id === item.id))
+      items.push({ ...item, localSaved: true, state: "saved" });
+  const finished = items.filter(finishedDownload);
+  // Off this list at once; the controller's answer, or its refusal, follows.
+  // The files stay where they are.
+  const takeOff = async (ids) => {
+    setRemoved((previous) => ({ ...previous, [kind]: [...new Set([...previous[kind], ...ids])] }));
+    try {
+      for (let start = 0; start < ids.length; start += 500)
+        setRemoved(removedLists(await api("/browser/files/remove", { target: kind, ids: ids.slice(start, start + 500) })));
+    } catch (error) {
+      setRemoved((previous) => ({ ...previous, [kind]: previous[kind].filter((id) => !ids.includes(id)) }));
+      onStatus?.(error.message, "error");
+    }
+    // The other lists on this computer read it again.
+    window.dispatchEvent(new Event("cage-download-saved"));
+  };
+  // The removed row's button goes: the focus moves to the next row's, or
+  // to 关闭面板 with none left.
+  const focusAfterRemoval = (index) => requestAnimationFrame(() => {
+    const content = panel.current;
+    const buttons = [...(content?.querySelectorAll(".download-remove") || [])];
+    (buttons[Math.min(index, buttons.length - 1)] || content?.querySelector(".browser-download-close"))?.focus();
+  });
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const ids = items.map((item) => item.id).join("\n");
   // The first reading on this computer: what is there already counts as
@@ -411,8 +456,19 @@ export function BrowserDownloads({
           >
             <header className="browser-download-heading">
               <h2>{tr("下载\u0004列表")}</h2>
+              {/* Every finished row of this list; what runs stays. */}
               <button
-                className="icon-button"
+                className="browser-download-clear"
+                disabled={!finished.length}
+                onClick={() => {
+                  void takeOff(finished.map((item) => item.id));
+                  focusAfterRemoval(0);
+                }}
+              >
+                {tr("清空列表")}
+              </button>
+              <button
+                className="icon-button browser-download-close"
                 aria-label={tr("关闭面板")}
                 title={tr("关闭下载")}
                 onClick={() => {
@@ -431,7 +487,7 @@ export function BrowserDownloads({
                 </div>
               )}
               {items.map((item) => (
-                <article key={item.id} className="browser-download-item">
+                <article key={item.id} className="browser-download-item" data-missing={item.missing ? "" : undefined}>
                   <File
                     size={22}
                     className="browser-download-file-icon"
@@ -441,7 +497,9 @@ export function BrowserDownloads({
                     <strong title={item.name}>{item.name}</strong>
                     <p className="download-status">
                       <span className="download-state">
-                        {item.localSaved
+                        {item.missing
+                          ? tr("已删除")
+                          : item.localSaved
                           ? tr("已保存到本机")
                           : labels[item.state] ? tr(labels[item.state]) : tr("状态待确认")}
                         {item.state === "downloading" &&
@@ -470,7 +528,7 @@ export function BrowserDownloads({
                     )}
                     {item.error && <p role="status">{item.error}</p>}
                     {item.openError && <p role="status">{item.openError}</p>}
-                    {(item.state === "saved" || item.retryable) && (
+                    {(item.state === "saved" || item.retryable) && !item.missing && (
                       <div className="download-actions">
                         {(item.state === "saved" ||
                           item.target !== "desktop") && (
@@ -579,6 +637,20 @@ export function BrowserDownloads({
                       </div>
                     )}
                   </div>
+                  {finishedDownload(item) && (
+                    <button
+                      className="icon-button download-remove"
+                      aria-label={tr("从列表移除")}
+                      title={tr("从列表移除")}
+                      onClick={(event) => {
+                        const index = [...panel.current.querySelectorAll(".download-remove")].indexOf(event.currentTarget);
+                        void takeOff([item.id]);
+                        focusAfterRemoval(index);
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </article>
               ))}
             </div>

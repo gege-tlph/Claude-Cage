@@ -197,6 +197,16 @@ func TestRemoteDownloadsAreScopedToPersistentInstance(t *testing.T) {
 	if _, err := readSavedDownload(two, saved.ID); !os.IsNotExist(err) {
 		t.Fatal("another host inherited the local file", err)
 	}
+	// Taking it off the list is this host's too.
+	if _, err := removeDownloads(one, "browser", []string{saved.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if !readRemovedDownloads(one).has("browser", saved.ID) || readRemovedDownloads(two).has("browser", saved.ID) {
+		t.Fatal("a removal reached another host's list")
+	}
+	if _, err := readSavedDownload(one, saved.ID); !os.IsNotExist(err) {
+		t.Fatal("the removed record stayed", err)
+	}
 	if _, err := clientDownloadProfile(profile, ClientContext{Mode: "remote", InstanceID: "../../private"}); err == nil {
 		t.Fatal("invalid instance path accepted")
 	}

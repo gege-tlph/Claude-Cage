@@ -790,6 +790,9 @@ button.large {
 }
 .browser-download-heading { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line); }
 .browser-download-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--strong); }
+/* 清空列表 before 关闭面板, at the heading's end; greyed with nothing to clear. */
+.browser-download-heading .browser-download-clear { margin-inline: auto 4px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 0.8571rem; }
+.browser-download-heading .browser-download-clear:hover:not(:disabled) { border: 0; background: var(--hover); color: var(--strong); }
 .browser-download-list { max-height: 520px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 8px; }
 .browser-download-item { position: relative; display: flex; gap: 12px; padding: 10px; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
 .browser-download-item:hover { background: var(--chrome); }
@@ -807,6 +810,10 @@ button.large {
 .browser-download-item .download-text-action { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; border-radius: 2px; background: transparent; color: var(--strong); font-size: 0.8571rem; }
 .browser-download-item .download-text-action:hover { text-decoration: underline; }
 .download-actions .download-reveal { width: 26px; height: 26px; margin-left: auto; }
+/* 从列表移除 at the row's end, by the name; a deleted file's name is greyed. */
+.browser-download-item .download-remove { align-self: flex-start; width: 26px; height: 26px; min-height: 26px; margin: -3px -4px 0 0; color: var(--muted); }
+.browser-download-item .download-remove:is(:hover, :focus-visible) { color: var(--strong); }
+.browser-download-item[data-missing] .browser-download-content > strong { color: var(--muted); }
 .browser-download-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--muted); }
 .browser-download-empty strong { color: var(--strong); font-size: 0.9286rem; font-weight: 500; }
 /* 自动另存为 under the list: the name, its line below, the switch at the end,
