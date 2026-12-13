@@ -16,7 +16,9 @@
 .client-loading { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; color:var(--muted); }
 .client-error { display:flex; align-items:center; gap:12px; justify-content:space-between; margin:12px; }
 .ssh-sidebar { width:var(--sidebar-width); flex:0 0 var(--sidebar-width); min-width:0; }
-.ssh-sidebar-body { overflow:auto; min-height:0; padding-bottom:16px; }
+/* The list scrolls 4px into the sidebar's padding on each side, its content
+   where it was: room for the focus ring (2px + 2px) of a button at an edge. */
+.ssh-sidebar-body { overflow:auto; min-height:0; padding:0 4px 16px; margin-inline:-4px; }
 .ssh-list-heading { margin:12px 0 4px; padding-left:6px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:.82rem; }
 .ssh-list-heading > span { margin-inline-end:auto; }
 .ssh-list-heading button { flex:none; }
