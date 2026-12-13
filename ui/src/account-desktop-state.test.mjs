@@ -65,7 +65,7 @@ test("shared audio and microphone stay enabled while viewing numbered account de
   assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
 });
 
-test("Desktop title bars default to unpinned and remember pinning per instance (user 12-13)", () => {
+test("Desktop title bars default to unpinned and remember pinning per instance", () => {
   const values = new Map();
   const storage = {
     getItem: (key) => (values.has(key) ? values.get(key) : null),
