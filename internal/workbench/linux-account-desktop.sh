@@ -403,4 +403,14 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
   /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action"
+# The unit is ready once its session bus starts, before its account browser
+# takes pages: the page sent next found none (live test 12-13, 添加账号 →
+# 账号浏览器). Its socket is awaited for as long as the unit runs; a session
+# whose browser does not start ends, and so does the unit.
+if [[ $profile == persistent ]]; then
+  until [[ -S $runtime/account-browser.sock ]]; do
+    systemctl is-active --quiet "$unit.service" || exit 1
+    sleep .1
+  done
+fi
 ok=1

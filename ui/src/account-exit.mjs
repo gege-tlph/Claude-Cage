@@ -97,6 +97,28 @@ export async function startLoginOnRoute({ start, send, confirm, waitJob }) {
   return start();
 }
 
+// The backend asks before it undoes a draft whose browser or Desktop runs
+// (draftCloseRecovery in claude_accounts_http.go); confirm_close lets them
+// close first.
+export const DRAFT_CLOSE_RECOVERY = "account-cancel-confirm-close";
+
+// undoAccountDraft is 撤销添加 with one question (live test 12-13: the refusal
+// came only after the user had agreed). closes is what the page knows runs:
+// "browser", "desktop" or ""; the question names it, and the reply agrees to
+// close it. Open when the page thought it closed, the backend asks, and the
+// question names unknown. false: the user said no, and nothing changed.
+export async function undoAccountDraft({ send, ask }, closes = "", unknown = "browser") {
+  if (!(await ask(closes))) return false;
+  try {
+    await send(closes ? { confirm_close: true } : {});
+  } catch (error) {
+    if (closes || error?.recovery !== DRAFT_CLOSE_RECOVERY) throw error;
+    if (!(await ask(unknown))) return false;
+    await send({ confirm_close: true });
+  }
+  return true;
+}
+
 // The nodes an account may use as the 前置 of exit, by source.
 export function viaChoices(sources, exit) {
   return sources

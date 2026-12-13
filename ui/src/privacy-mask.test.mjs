@@ -6,7 +6,20 @@ globalThis.localStorage = {
   getItem: (key) => (stored.has(key) ? stored.get(key) : null),
   setItem: (key, value) => stored.set(key, String(value)),
 };
-const { MASKED_NAME, accountName, privacyMasked, setPrivacyMasked } = await import("./privacy-mask.mjs");
+const { MASKED_NAME, accountName, accountNameOrNumber, privacyMasked, setPrivacyMasked } = await import("./privacy-mask.mjs");
+
+test("an account with neither a name nor an email is named by its number (撤销添加「#01」？)", () => {
+  for (const masked of [false, true]) {
+    assert.equal(accountNameOrNumber({ number: 1, label: "", email: "" }, masked), "#01");
+    assert.equal(accountNameOrNumber({ number: 12, label: "  " }, masked), "#12");
+    assert.equal(accountNameOrNumber({ number: 2, label: "工作号", email: "" }, masked), "工作号");
+  }
+  assert.equal(accountNameOrNumber({ number: 3, email: "lin@example.com" }, false), "lin@example.com");
+  assert.equal(accountNameOrNumber({ number: 3, email: "lin@example.com" }, true), MASKED_NAME);
+  // Without a number it is accountName.
+  assert.equal(accountNameOrNumber({}, false), "");
+  assert.equal(accountNameOrNumber(null, true), MASKED_NAME);
+});
 
 test("accountName hides emails while masked and keeps names the user gave (#836)", () => {
   const email = { email: "lin@example.com", label: "lin@example.com", organization: "Example Co" };

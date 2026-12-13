@@ -924,8 +924,9 @@ type accountWindows struct {
 	open     []accountDesktop
 }
 
-// closeAccountWindows stops every Desktop unit that runs as the account. All
-// are asked to stop; one that does not keeps the route as it was.
+// closeAccountWindows stops every Desktop unit that runs as the account,
+// before its route changes or its adding is undone. All are asked to stop;
+// one that does not keeps the account as it was.
 func (s *Server) closeAccountWindows(parent context.Context, w accountWindows) error {
 	var failed []accountDesktop
 	for _, d := range w.desktops {
@@ -942,7 +943,7 @@ func (s *Server) closeAccountWindows(parent context.Context, w accountWindows) e
 			err = errors.New("invalid Desktop instance")
 		}
 		if err != nil {
-			diagnostics.Log("warn", "account-network", fmt.Sprintf("close before route change failed unit=%s err=%v", d.unit, err))
+			diagnostics.Log("warn", "account-network", fmt.Sprintf("close account windows failed unit=%s err=%v", d.unit, err))
 			failed = append(failed, d)
 		}
 	}

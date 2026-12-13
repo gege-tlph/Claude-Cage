@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -486,6 +487,73 @@ func TestClaudeDraftCancelChecksTheDesktopItRunsAs(t *testing.T) {
 	cancel("")
 	if list, _ := s.loadClaudeAccounts(); list.find(draft) != nil {
 		t.Fatal("the stopped draft stayed")
+	}
+}
+
+// 撤销添加 with the draft's browser open (live test 12-13: the refusal came
+// only after the question): the window is asked first; once the user agreed,
+// the browser closes, then the draft goes. cage agent's consent does not
+// count, and a browser that does not close keeps the draft.
+func TestClaudeDraftCancelClosesItsBrowserOnceAgreed(t *testing.T) {
+	s := testServer(t)
+	draft, instance := strings.Repeat("a", 24), strings.Repeat("c", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: draft, Source: "managed", Status: "signed_out", BrowserProfile: true, DesktopInstanceID: instance}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	s.claudeAccounts.discardProfile = func(context.Context, string) error { return nil }
+	unit := "desktop-" + instance + ".service"
+	states := map[string]string{unit: "active"}
+	s.desktopUnitState = func(unit string) (string, error) {
+		state, ok := states[unit]
+		if !ok {
+			t.Errorf("unit %s", unit)
+		}
+		return state, nil
+	}
+	var calls []string
+	stop := func() error { return nil }
+	s.desktopAction = func(_ context.Context, id string, _ claudeAccount, action string) error {
+		calls = append(calls, action+":"+id)
+		return stop()
+	}
+	refusal := draftWindowsOpenError{browser: true}.Error()
+	kept := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != draftCloseRecovery || !strings.Contains(w.Body.String(), refusal) {
+			t.Fatal(w.Code, w.Header(), w.Body.String())
+		}
+		if list, _ := s.loadClaudeAccounts(); list.find(draft) == nil {
+			t.Fatal("the draft was removed with its browser open")
+		}
+	}
+	ask := map[string]any{"action": "cancel", "id": draft}
+	agreed := map[string]any{"action": "cancel", "id": draft, "confirm_close": true}
+
+	// Not agreed yet: nothing closes.
+	kept(changeAccounts(s, ask))
+	kept(agentChangeAccounts(s, agreed))
+	if len(calls) != 0 {
+		t.Fatalf("closed before the user agreed: %v", calls)
+	}
+	// Agreed, but the browser does not close, or stays open.
+	stop = func() error { return errors.New("ssh") }
+	kept(changeAccounts(s, agreed))
+	stop = func() error { return nil }
+	kept(changeAccounts(s, agreed))
+	if strings.Join(calls, ",") != "stop:"+instance+",stop:"+instance {
+		t.Fatalf("calls %v", calls)
+	}
+	// Agreed, and it closes: the draft goes.
+	calls = nil
+	stop = func() error { states[unit] = "inactive"; return nil }
+	if w := changeAccounts(s, agreed); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if list, _ := s.loadClaudeAccounts(); list.find(draft) != nil || strings.Join(calls, ",") != "stop:"+instance {
+		t.Fatalf("draft kept or not closed: %v %v", list.Accounts, calls)
 	}
 }
 
