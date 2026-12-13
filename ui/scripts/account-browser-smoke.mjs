@@ -200,7 +200,7 @@ try {
 
   // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code,
   // 向右拆分 (other Desktops are there), the pin of its title bar (user
-  // 12-13) and 关闭 last, a power button (user 12-14), read by their
+  // 12-13) and 关闭 last, a power button, read by their
   // accessible names. The bar is unpinned: it comes down when the pointer
   // rests at the pane's top.
   await revealDesktopTitleBar(page, pane);

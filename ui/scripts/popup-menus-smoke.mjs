@@ -344,7 +344,7 @@ for (const [name, { button, open }] of Object.entries(panels)) {
     }
     assert.equal(state.requests.filter(({ path }) => path === "/stop").length, 0);
     // It floats under its button (place-under.mjs): 浏览历史 under ⋯, also
-    // when opened by Ctrl+H (user 12-14: it opened lower, off the button).
+    // when opened by Ctrl+H.
     await open(page);
     await panel.waitFor();
     await page.waitForTimeout(200);

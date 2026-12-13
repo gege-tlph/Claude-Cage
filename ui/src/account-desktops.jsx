@@ -74,8 +74,7 @@ const keepsFocus = ".chrome, .desktop-title-bar";
 function DesktopSplitRight({ choices, disabled, onChoose }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
-  // With no other Desktop it stays, greyed (user 12-14: the default Desktop's
-  // bar had no split button).
+  // With no other Desktop it stays, greyed.
   const none = choices.length === 0;
   return <>
     <button type="button" className="icon-button desktop-split-right" aria-label={tr("向右拆分")} title={tr(none ? "没有其他 Desktop" : "向右拆分")}
@@ -94,9 +93,8 @@ function DesktopSplitRight({ choices, disabled, onChoose }) {
   </>;
 }
 
-// 关闭实例 as a power button at the title bar's right end, after the pin
-// (user 12-14: 「放到最右边…做成一个关机的图标」); its confirmation floats
-// under it.
+// 关闭实例 as a power button at the title bar's right end, after the pin;
+// its confirmation floats under it.
 function DesktopCloseButton({ label, disabled, onClick }) {
   const tr = useTranslation();
   return <button type="button" className="icon-button desktop-close" aria-label={tr(label)} title={tr(label)}

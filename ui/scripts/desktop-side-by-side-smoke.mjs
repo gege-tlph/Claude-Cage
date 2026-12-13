@@ -146,22 +146,27 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await shownBar(defaultPane).count(), 0, "a pointer passing the top edge brings no bar down");
 
-  // Pinned, a bar is a row above its screen, per half; both pinned, the two
-  // screens start on one line again. Nothing reconnects (a remount would put
-  // new screen containers in place).
+  // Pinned, a bar stays down over the top of its half after the
+  // pointer leaves, per half, and takes no row: the screens keep their place.
+  // Nothing reconnects (a remount would put new screen containers in place).
   for (const pane of [defaultPane, instancePane]) {
     await revealDesktopTitleBar(page, pane);
     await pane.getByTitle(t.pin, { exact: true }).click();
-    await pane.locator(":scope > header").waitFor();
-    assert.equal(await pane.getByTitle(t.unpin, { exact: true }).getAttribute("aria-pressed"), "true");
+    // The pinned bar's pin is a new button under the pointer, whose title
+    // the tooltip holds while hovered: found by its state.
+    await pane.locator('.desktop-toolbar-pin[aria-pressed="true"]').waitFor();
   }
-  const [leftHeader, rightHeader] = [await defaultPane.locator(":scope > header").boundingBox(), await instancePane.locator(":scope > header").boundingBox()];
-  assert.equal(leftHeader.height, rightHeader.height, `pinned: title bars differ in height (${leftHeader.height} / ${rightHeader.height})`);
+  await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
+  await page.waitForTimeout(1500);
+  for (const pane of [defaultPane, instancePane]) {
+    assert.equal(await shownBar(pane).count(), 1, "a pinned bar went up");
+    assert.equal(await pane.locator(":scope > header").count(), 0, "a pinned bar is a row");
+  }
   const [pinnedLeft, pinnedRight] = [await defaultPane.locator(".remote-canvas").boundingBox(), await instancePane.locator(".account-desktop-screen").boundingBox()];
   assert.equal(pinnedLeft.y, pinnedRight.y, `pinned: the screens start at different heights (${pinnedLeft.y} / ${pinnedRight.y})`);
-  assert.ok(pinnedLeft.y >= leftHeader.y + leftHeader.height - 1, "pinned: the screen is under its bar");
+  assert.equal(pinnedLeft.y, (await defaultPane.boundingBox()).y, "pinned: the screen moved under a bar");
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-pinned.png` });
-  for (const pane of [defaultPane, instancePane]) await pane.getByTitle(t.unpin, { exact: true }).click();
+  for (const pane of [defaultPane, instancePane]) await pane.locator('.desktop-toolbar-pin[aria-pressed="true"]').click();
   // Unpinned, the bar first stays where the row was, then goes up.
   await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
   await page.waitForFunction(() => !document.querySelector(".desktop-title-float[data-shown]"));

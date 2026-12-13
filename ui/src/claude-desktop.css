@@ -122,10 +122,9 @@
    take the free space here as on a terminal's header (style.css). */
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close):is(:hover, :focus-visible) {color:var(--strong);}
-/* The icon buttons in a row stand 6px apart, evenly (user 12-14: the pin
-   sat 4px nearer 向右拆分 than 关闭实例). */
+/* The icon buttons in a row stand 6px apart, evenly. */
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) {margin-inline-start:-4px;}
-/* 关闭实例 last, after the pin (user 12-14). */
+/* 关闭实例 last, after the pin. */
 .account-desktop-pane header > .desktop-close:is(:hover, :focus-visible) {color:var(--danger);}
 .account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
 .desktop-split-menu .popup-menu-item > .account-desktop-status {flex:none;}

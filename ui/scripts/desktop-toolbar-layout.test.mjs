@@ -6,15 +6,14 @@ const { CAGE_BROWSER_TEST_PLAYWRIGHT, CAGE_BROWSER_TEST_CHROMIUM } = process.env
 const css = (name) => fileURLToPath(new URL(`../src/${name}`, import.meta.url));
 
 // Mirrors the markup DesktopTitleBar (desktop-title-bar.jsx) renders in a
-// numbered account Desktop's pane: pinned, a header row above the screen;
-// unpinned, a floating bar and its tab over the screen's top.
+// numbered account Desktop's pane: a floating bar and its tab over the
+// screen's top; pinned, the bar is down for good, no row.
 const bar = `<strong class="account-desktop-title">#01 Work</strong>
   <span class="account-browser-actions"><button>Browser</button></span>
   <button>Close</button>
   <button class="icon-button desktop-toolbar-pin" aria-label="Pin">p</button>`;
-const pane = ({ pinned, shown = false, split = false }) => pinned
-  ? `<header class="desktop-title-bar account-browser-header">${bar}</header><div class="account-desktop-screen"></div>`
-  : `<div class="desktop-title-float"${shown ? " data-shown" : ""}>
+const pane = ({ pinned = false, shown = pinned, split = false }) =>
+  `<div class="desktop-title-float"${shown ? " data-shown" : ""}>
       <header class="desktop-title-bar account-browser-header">${bar}</header>
       ${split ? `<span class="desktop-title-tag">#01 Work</span>` : `<span class="desktop-title-tag desktop-title-handle"></span>`}
     </div>
@@ -27,7 +26,7 @@ const page1 = (opts, rtl = false) => `
     </div>
   </div>`;
 
-test("a Desktop title bar is a row when pinned and floats over the screen's top when not (user 12-13)", {
+test("a Desktop title bar floats over the screen's top, pinned too", {
   skip: !CAGE_BROWSER_TEST_PLAYWRIGHT || !CAGE_BROWSER_TEST_CHROMIUM,
 }, async (t) => {
   const { chromium } = await import(pathToFileURL(CAGE_BROWSER_TEST_PLAYWRIGHT));
@@ -40,11 +39,14 @@ test("a Desktop title bar is a row when pinned and floats over the screen's top 
     await page.addStyleTag({ path: css("claude-desktop.css") });
   };
 
+  // Pinned: the bar down over the screen's top, which keeps the full height.
   await load(page1({ pinned: true }));
   const pinnedScreen = await page.locator(".account-desktop-screen").boundingBox();
   const header = await page.locator("header").boundingBox();
-  assert.ok(header.height > 0 && pinnedScreen.y >= header.height, "the pinned bar sits above the screen");
-  assert.equal(header.width, 960, "the pinned bar is a full row");
+  assert.equal(header.y, 0, "the pinned bar is down");
+  assert.ok(header.width < 960 - 24 + 1, "the pinned bar is no full row");
+  assert.equal(pinnedScreen.y, 0, "the pinned bar takes no row");
+  assert.equal(pinnedScreen.height, 640);
 
   for (const rtl of [false, true]) {
     await load(page1({ pinned: false }, rtl));
@@ -71,7 +73,7 @@ test("a Desktop title bar is a row when pinned and floats over the screen's top 
   }
 
   // A split: each half has its own tab, with the name, over its own screen;
-  // a pinned half and an unpinned half keep their own heights.
+  // a pinned half's screen starts at the top as the other's.
   await load(`
     <style>body { margin: 0; height: 100vh; } .account-desktop-shell { height: 100vh; }</style>
     <div class="account-desktop-shell">
@@ -82,13 +84,13 @@ test("a Desktop title bar is a row when pinned and floats over the screen's top 
     </div>
   `);
   const [left, right] = await page.locator(".account-desktop-pane").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
-  const tab = await page.locator(".desktop-title-tag").boundingBox();
+  const tab = await page.locator(".split-default-pane .desktop-title-tag").boundingBox();
   assert.ok(tab.x >= left.x && tab.x + tab.width <= left.x + left.width, "the tab stays over its own half");
   assert.ok(Math.abs(tab.x + tab.width / 2 - (left.x + left.width / 2)) <= 1, "the tab is centred on its half");
-  assert.equal(await page.locator(".desktop-title-tag").textContent(), "#01 Work");
+  assert.equal(await page.locator(".split-default-pane .desktop-title-tag").textContent(), "#01 Work");
   const [leftScreen, rightScreen] = await page.locator(".account-desktop-screen").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
   assert.equal(leftScreen.y, 0);
   assert.equal(leftScreen.height, 640);
-  assert.ok(rightScreen.y > 0 && rightScreen.y < 64, "the pinned half keeps its row");
+  assert.equal(rightScreen.y, 0, "the pinned half takes no row");
   assert.ok(right.x >= left.x + left.width - 1);
 });

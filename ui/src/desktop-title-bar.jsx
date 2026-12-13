@@ -4,8 +4,9 @@ import { useTranslation } from "./interface-language.mjs";
 import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-desktop-state.mjs";
 
 // Each Desktop pane's title bar (user 12-13, 方案 1), as the full-screen bars
-// of VMware and Remote Desktop behave. Pinned, it is a row above the screen.
-// Unpinned, it is out of sight: when the pointer rests at the pane's top edge
+// of VMware and Remote Desktop behave. Pinned, it stays down over the top of
+// the screen and never goes up; it takes no row of its own. Unpinned, it
+// is out of sight: when the pointer rests at the pane's top edge
 // it slides down over the top of the screen, centred, without resizing it,
 // and goes back up a moment after the pointer leaves it. An unpinned pane
 // keeps a small tab at its top: in a split the Desktop's name, so the two
@@ -42,7 +43,7 @@ export function useDesktopToolbar(storageKey) {
 }
 
 // children: the bar's content before the pin (title, actions, the split
-// buttons); end: after the pin, at the bar's right end (关闭实例, user 12-14).
+// buttons); end: after the pin, at the bar's right end (关闭实例).
 export function DesktopTitleBar({ toolbar, name, split = false, className, end, children }) {
   const tr = useTranslation();
   const pin = <button type="button" ref={toolbar.pinButton}
@@ -50,26 +51,28 @@ export function DesktopTitleBar({ toolbar, name, split = false, className, end, 
     aria-label={tr("钉住 {0} 的工具栏", name)} aria-pressed={toolbar.pinned}
     title={tr(toolbar.pinned ? "取消钉住" : "钉住工具栏")}
     onClick={() => toolbar.setPinned(!toolbar.pinned)}>
-    {/* Pinned, it offers 取消钉住: the pin struck through (user 12-14). */}
+    {/* Pinned, it offers 取消钉住: the pin struck through. */}
     {toolbar.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
   </button>;
   const classes = ["desktop-title-bar", className].filter(Boolean).join(" ");
-  if (toolbar.pinned) return <header className={classes}>{children}{pin}{end}</header>;
   const shownFirst = toolbar.justUnpinned.current;
   toolbar.justUnpinned.current = false;
-  return <FloatingTitleBar name={name} split={split} className={classes} shownFirst={shownFirst}>
+  // A new bar on each change: pinned, it is down from the start and listens
+  // for nothing; unpinned, it first stays where the pinned one was.
+  return <FloatingTitleBar key={toolbar.pinned ? "pinned" : "floating"} pinned={toolbar.pinned}
+    name={name} split={split} className={classes} shownFirst={shownFirst}>
     {children}{pin}{end}
   </FloatingTitleBar>;
 }
 
-function FloatingTitleBar({ name, split, className, shownFirst, children }) {
+function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, children }) {
   const layer = useRef(null);
   const bar = useRef(null);
-  const [shown, setShown] = useState(shownFirst);
+  const [shown, setShown] = useState(shownFirst || pinned);
   useEffect(() => {
     const own = layer.current;
     const pane = own?.parentElement;
-    if (!pane) return undefined;
+    if (!pane || pinned) return undefined;
     let showing = shownFirst;
     let over = false;
     let timer = 0;
