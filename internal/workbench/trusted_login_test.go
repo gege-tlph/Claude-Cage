@@ -259,10 +259,17 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	if err = workload.account.trustedLogin("create", "", filepath.Join(base, "Cage", "trusted-local")); err != nil {
 		t.Fatal(err)
 	}
-	read := gatewayRequest(gateway, "/api/account", d.generation)
+	read := windowGatewayRequest(gateway, "/api/account", d.generation)
 	var view accountView
 	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &view) != nil || !view.Unlocked || !view.TrustedLocal {
 		t.Fatalf("local gateway cannot see unlocked account: %s", read.Body.String())
+	}
+	// A caller without the window proof, forwarded marked (by a gateway that
+	// still forwards one), does not see the 受信任的本机 account open.
+	read = gatewayRequest(gateway, "/api/account", d.generation)
+	var marked accountView
+	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &marked) != nil || !marked.Exists || marked.Unlocked {
+		t.Fatalf("a caller without the window proof saw the account open: %s", read.Body.String())
 	}
 	workload.account.lock()
 	body, _ = json.Marshal(trustedLoginRequest{Action: "resume", ConnectionID: d.generation})

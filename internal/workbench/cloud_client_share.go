@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,8 +51,7 @@ func ShareNativeCloudProject(configPath, connection, path string, readonly bool)
 		return result, err
 	}
 	defer client.close()
-	entry, _ := url.Parse(client.launch.URL)
-	code, err := client.call("POST", "/api/session", map[string]string{"token": entry.Fragment}, nil)
+	code, err := client.openSession()
 	if err != nil || code != http.StatusOK {
 		return result, errors.New("无法连接本机 Cage lite")
 	}

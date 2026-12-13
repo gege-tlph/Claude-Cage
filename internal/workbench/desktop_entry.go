@@ -96,14 +96,16 @@ func DesktopEntry(fullConfig string, opts DesktopOptions) (DesktopResult, error)
 	if err != nil || code != http.StatusOK {
 		return DesktopResult{}, errors.New("无法关联桌面窗口和连接服务")
 	}
-	if result.Status != "ready" {
-		// Older entries reject the unknown trusted_view field.
-		return result, nil
-	}
 	// Only the native window that owns this entry receives the trusted-view
-	// proof. `cage desktop` without a window opens a browser and stays untrusted.
+	// proof; the entry serves nothing else (user 12-14). An entry kept from
+	// another build ("existing") is asked as well: only entries older than
+	// the proof refuse the unknown trusted_view field, and they still serve
+	// the plain session.
 	var launch launchResponse
 	code, err = c.call("POST", "/api/launch", map[string]any{"token": c.record.Token, "trusted_view": true}, &launch)
+	if result.Status != "ready" && err == nil && code == http.StatusBadRequest {
+		return result, nil
+	}
 	if err != nil || code != http.StatusOK || launch.Controller.PID != result.Controller.PID {
 		return DesktopResult{}, errors.New("无法为桌面窗口建立本机会话")
 	}

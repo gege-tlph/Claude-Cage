@@ -712,6 +712,15 @@ func (s *Server) handler() http.Handler {
 				http.Error(w, "请从 Cage lite 应用重新打开工作台", 401)
 				return
 			}
+			// The desktop entry serves this computer's own window only, never
+			// a web browser (user 12-14): the window proof, which only the
+			// native launcher's ticket and processes holding this entry's
+			// private record carry (controllerClient.openSession), is needed
+			// for every request past the bootstrap above.
+			if s.desktopEntry && !s.hasTrustedView(r) {
+				http.Error(w, errProofLocalOnly.Error(), http.StatusForbidden)
+				return
+			}
 		}
 		// Shell preferences and metadata belong to this computer, even while an
 		// SSH workload is selected. They use local session authentication.

@@ -80,7 +80,7 @@ cage claude mcp --help                # 查看 Claude 的 MCP 子命令
 | `cage update` | Windows 和 macOS 上只检查，安装在 Cage lite 的「设置 > 关于」。Linux 系统包会下载并校验新版，确认后安装，脚本可用 `--yes` 确认 |
 | `cage serve` | 在当前终端前台运行本机控制服务，虚拟机保持当前状态 |
 | `cage agent service.start` | 为外部 Agent 在后台启动或复用本机控制服务，虚拟机保持当前状态 |
-| `cage desktop` | 在系统浏览器中打开网页工作台 |
+| `cage desktop` | 不再打开系统浏览器：工作台只在本机的 Cage lite 应用窗口中使用，请打开应用或运行 `cage up` |
 
 已经配置好的本机环境可以离线启动。`cage start` 确认虚拟机和环境服务就绪后返回，外网仍须通过工作台的联网检查。终端提示「外网尚未放行」时，可以使用本地文件和终端，联网原因可在工作台查看。首次配置或解锁尚待完成时，交互式命令会打开工作台等待，脚本会收到错误和提示。
 

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +59,8 @@ cage restart       Restart the local Cage service and environment using the exis
                    Running tasks are interrupted.
 ` + updateHelp + `cage update-tools  Update the tools installed inside the environment
 cage install-cli   Install the terminal command for this user
-cage desktop       Open the unified Cage workbench (desktop launcher)
+cage desktop --json  Start the workbench entry for the Cage lite app window;
+                   the workbench opens only in the app (cage up)
 cage agent         Discover and use the versioned, JSON-only external Agent interface
 cage serve         Run its private localhost control service
 cage server-entry --json  Issue a private SSH remote connection entry
@@ -547,42 +547,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "desktop" {
-		options := workbench.DesktopOptions{}
-		returnJSON := false
-		for _, argument := range args[1:] {
-			switch argument {
-			case "--json":
-				returnJSON = true
-			case "--complete-update":
-				options.CompleteUpdate = true
-			case "--existing":
-				options.UseExisting = true
-			default:
-				return fail(fmt.Errorf("unknown desktop option: %s", argument))
-			}
-		}
-		entry, err := workbench.DesktopEntry(path, options)
-		if err != nil {
-			if returnJSON {
-				diagnostics.Log("error", "command", err.Error())
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
-				return 1
-			}
-			return fail(err)
-		}
-		// Native launchers consume this on a pipe, never in a shared log.
-		if returnJSON {
-			_ = json.NewEncoder(os.Stdout).Encode(entry)
-		} else {
-			if entry.URL == "" {
-				return fail(fmt.Errorf("%s", entry.Message))
-			}
-			if err := openWorkbench(entry.URL); err != nil {
-				return fail(err)
-			}
-			fmt.Println("Cage workbench opened.")
-		}
-		return 0
+		return desktopCommand(path, args[1:], os.Stdout)
 	}
 	if args[0] == "prepare-update" {
 		stop, returnJSON := false, false
@@ -930,15 +895,43 @@ func fail(err error) int {
 	return 1
 }
 
-func openWorkbench(address string) error {
-	if runtime.GOOS == "windows" {
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", address).Start()
+// errDesktopNeedsApp answers `cage desktop` without --json: the workbench
+// opens only in this computer's Cage lite window, never in a web browser
+// (user 12-14). `cage up` opens that window.
+var errDesktopNeedsApp = errors.New("请在 Cage lite 应用中使用工作台（打开应用或运行 cage up）")
+
+// desktopEntry starts or reuses the desktop entry; tests replace it.
+var desktopEntry = workbench.DesktopEntry
+
+// desktopCommand is `cage desktop --json`, which the native launchers run
+// for their window's entry. Without --json it starts nothing.
+func desktopCommand(path string, args []string, stdout io.Writer) int {
+	options := workbench.DesktopOptions{}
+	returnJSON := false
+	for _, argument := range args {
+		switch argument {
+		case "--json":
+			returnJSON = true
+		case "--complete-update":
+			options.CompleteUpdate = true
+		case "--existing":
+			options.UseExisting = true
+		default:
+			return fail(fmt.Errorf("unknown desktop option: %s", argument))
+		}
 	}
-	command := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		command = "open"
+	if !returnJSON {
+		return fail(errDesktopNeedsApp)
 	}
-	return exec.Command(command, address).Run()
+	entry, err := desktopEntry(path, options)
+	if err != nil {
+		diagnostics.Log("error", "command", err.Error())
+		_ = json.NewEncoder(stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
+		return 1
+	}
+	// Native launchers consume this on a pipe, never in a shared log.
+	_ = json.NewEncoder(stdout).Encode(entry)
+	return 0
 }
 
 // Relay owns stdout/stderr capture outside the child so a Go runtime panic or

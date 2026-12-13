@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,12 +152,7 @@ func exportDiagnostics(configPath, connectionID, destination string, agentLocal 
 		}
 		defer c.close()
 		if !agentLocal {
-			parsed, e := url.Parse(c.launch.URL)
-			if e != nil {
-				return e
-			}
-			ticket := parsed.Fragment
-			code, e := c.call("POST", "/api/session", map[string]string{"token": ticket}, nil)
+			code, e := c.openSession()
 			if e != nil || code != 200 {
 				return errors.New("无法创建诊断导出会话，请重新打开 Cage lite")
 			}

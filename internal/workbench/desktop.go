@@ -152,6 +152,23 @@ func (c *controllerClient) setTrustedViewCookie(origin *url.URL) {
 	}})
 }
 
+// openSession redeems the launch ticket for a session, as the native
+// helpers do for their window. The desktop entry serves only this
+// computer's window (user 12-14): there the session also carries the window
+// proof from the entry's private record, which a browser never has. A
+// workload controller keeps the plain session.
+func (c *controllerClient) openSession() (int, error) {
+	u, err := url.Parse(c.launch.URL)
+	if err != nil {
+		return 0, err
+	}
+	status, err := c.call("POST", "/api/session", map[string]string{"token": u.Fragment}, nil)
+	if err == nil && status == http.StatusOK && c.launch.DesktopGateway {
+		c.setTrustedViewCookie(u)
+	}
+	return status, err
+}
+
 // Shutdown removes the record before releasing the profile lock. A new window
 // can arrive in that interval; wait for retirement or a ready service without
 // spawning a replacement against an occupied lock.

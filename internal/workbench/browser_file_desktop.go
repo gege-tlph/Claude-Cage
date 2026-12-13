@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -122,8 +121,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 	}
 	defer client.close()
 	client.client.Timeout = 30 * time.Minute
-	entry, _ := url.Parse(client.launch.URL)
-	status, err := client.call("POST", "/api/session", map[string]string{"token": entry.Fragment}, nil)
+	status, err := client.openSession()
 	if err != nil || status != 200 {
 		return result, errors.New("无法连接下载会话")
 	}

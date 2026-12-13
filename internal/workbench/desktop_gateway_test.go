@@ -88,8 +88,21 @@ func candidateState(t *testing.T, d *desktopGateway, want string) *desktopCandid
 }
 
 func gatewayRequest(s *Server, path, generation string) *httptest.ResponseRecorder {
+	return gatewayRequestAs(s, path, generation, false)
+}
+
+// windowGatewayRequest is gatewayRequest from this computer's own window,
+// which carries the window proof (the desktop entry serves nothing else).
+func windowGatewayRequest(s *Server, path, generation string) *httptest.ResponseRecorder {
+	return gatewayRequestAs(s, path, generation, true)
+}
+
+func gatewayRequestAs(s *Server, path, generation string, window bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", s.origin+path, nil)
 	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	if window {
+		r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+	}
 	if generation != "" {
 		r.Header.Set(connectionHeader, generation)
 	}

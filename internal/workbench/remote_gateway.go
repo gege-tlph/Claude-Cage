@@ -22,7 +22,9 @@ const connectionHeader = "X-Cage-Connection"
 // that is not this computer's own window: a browser or a phone. The local
 // transport adds the window proof to every request it carries, so the
 // controller would otherwise take the account name or a system sign-in from
-// it as from the window (live test 12-13, F2). Its presence alone counts.
+// it as from the window (live test 12-13, F2). The desktop entry refuses such
+// callers before this (user 12-14); the mark stays for any request still
+// forwarded without the window proof. Its presence alone counts.
 const notWindowHeader = "X-Cage-Not-Window"
 
 // gatewayRefusal is a reply the gateway does not pass on.
