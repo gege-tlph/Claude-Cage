@@ -12,12 +12,10 @@ import {
 } from "./interface-language.mjs";
 import "./language-settings.css";
 
-export function LanguageSettings({ compact = false, row = false }) {
-  const t = useTranslation();
+// useLanguageChoice saves an interface language: 时区与语言 and the avatar
+// menu's 中文 / EN (user 12-14) both choose through it.
+export function useLanguageChoice() {
   const { language, active } = useInterfaceLanguage();
-  const systemName = compact && language === systemLanguage
-    ? languages.find(({ id }) => id === active)?.name
-    : undefined;
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
@@ -42,6 +40,15 @@ export function LanguageSettings({ compact = false, row = false }) {
       setSaving(false);
     }
   }
+  return { language, active, saving, error, choose };
+}
+
+export function LanguageSettings({ compact = false, row = false }) {
+  const t = useTranslation();
+  const { language, active, saving, error, choose } = useLanguageChoice();
+  const systemName = compact && language === systemLanguage
+    ? languages.find(({ id }) => id === active)?.name
+    : undefined;
   if (row) {
     return (
       <>

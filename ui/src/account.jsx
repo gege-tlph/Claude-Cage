@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import {
+  Archive,
   ArrowRight,
   Pencil,
   Check,
@@ -21,23 +22,32 @@ import {
   Folder,
   Globe2,
   HardDrive,
+  Info,
   KeyRound,
+  Languages,
   LoaderCircle,
   LockKeyhole,
+  LogOut,
   Monitor,
+  Moon,
   Network,
+  Palette,
   Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   SquareTerminal,
+  Sun,
   UserRound,
 } from "lucide-react";
 import { api, holdWorkbenchRequests, native, nativeAvailable, writeClipboard } from "./api";
 import { ActionButton, usePhase } from "./action-button.jsx";
 import { getClientContext, isRemoteClient } from "./client-context.mjs";
 import { CageLogo } from "./cage-logo.jsx";
+import { useAppearance } from "./appearance.jsx";
+import { useLanguageChoice } from "./language-settings.jsx";
+import { shortcut } from "./platform.mjs";
 import { StartupBrand } from "./startup-brand.jsx";
 import "./account.css";
 import { Modal } from "./modal";
@@ -1133,6 +1143,16 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   }, [deviceNotice]);
   const [open, setOpen] = useState(false);
   const root = useRef();
+  // The menu holds the way to settings, its account pages, the look and the
+  // language, and leaving; the footer's own 设置 button went (user 12-14,
+  // mock B). The look and the language switch in place, the menu open.
+  const { appearance, update: updateAppearance } = useAppearance();
+  const language = useLanguageChoice();
+  useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
+  const go = (section) => { setOpen(false); onSettings(section); };
+  // 本地账户 said nothing most of the time: the line under the name names
+  // only a state to mind (user 12-14).
+  const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";
   useEffect(() => {
     if (!open) return;
     root.current.querySelector('[role="menuitem"]').focus();
@@ -1180,7 +1200,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
         {environment?.label && <span id="account-environment-state" hidden>{environment.label}</span>}
         <span className="account-trigger-name">
           <strong>{account.username}</strong>
-          <small>{account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : tr("本地账户")}</small>
+          {subtitle && <small>{subtitle}</small>}
         </span>
         <ChevronDown size={15} />
       </button>
@@ -1194,25 +1214,46 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
             items[(items.indexOf(event.target) + step + items.length) % items.length].focus();
           }}
         >
-          <div className="account-menu-label">{tr("你的 Cage lite")}</div>
-          <button
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onSettings("account");
-            }}
-          >
-            <Settings size={16} />
-            {tr("设置")}
-          </button>
-          {account.trusted_local ? <button role="menuitem" onClick={() => { setOpen(false); onSettings("account"); }}>
-            <LockKeyhole size={16} />{" " + tr("设置账户密码")}
-          </button> : <>
+          <button role="menuitem" onClick={() => go("account")}><UserRound size={16} />{tr("账户")}</button>
+          <button role="menuitem" onClick={() => go("vault")}><KeyRound size={16} />{tr("密码保险箱")}</button>
+          <button role="menuitem" onClick={() => go("archived-sessions")}><Archive size={16} />{tr("已归档会话")}</button>
           <div className="account-menu-divider" />
-          <button role="menuitem" onClick={() => perform("lock")}>
-            <LockKeyhole size={16} />
-            {tr("锁定 Cage lite")}
-          </button></>}
+          <div className="account-menu-choice">
+            <Palette size={16} aria-hidden="true" />
+            <span>{tr("外观")}</span>
+            <div role="group" aria-label={tr("外观")} className="account-menu-segments">
+              {[["light", "浅色", Sun], ["dark", "深色", Moon], ["system", "跟随系统", Monitor]].map(([mode, label, Icon]) => (
+                <button key={mode} role="menuitemradio" aria-checked={appearance.mode === mode} aria-label={tr(label)} title={tr(label)}
+                  onClick={() => { if (appearance.mode !== mode) void updateAppearance((previous) => ({ ...previous, mode })); }}>
+                  <Icon size={14} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="account-menu-choice">
+            <Languages size={16} aria-hidden="true" />
+            <span>{tr("语言")}</span>
+            <div role="group" aria-label={tr("界面语言")} className="account-menu-segments">
+              {[["zh-CN", "中文"], ["en", "EN"]].map(([id, label]) => (
+                <button key={id} role="menuitemradio" aria-checked={language.active === id} aria-busy={language.saving || undefined}
+                  disabled={language.saving} onClick={() => { if (language.active !== id) void language.choose(id); }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="account-menu-divider" />
+          <button role="menuitem" onClick={() => go("keyboard")}><Settings size={16} />{tr("设置")}<small>{shortcut("⌘,")}</small></button>
+          <button role="menuitem" onClick={() => go("about")}><Info size={16} />{tr("关于 Cage lite")}</button>
+          <div className="account-menu-divider" />
+          {account.trusted_local
+            ? <button role="menuitem" onClick={() => go("account")}><LockKeyhole size={16} />{tr("设置账户密码")}</button>
+            : <button role="menuitem" onClick={() => perform("lock")}><LockKeyhole size={16} />{tr("锁定 Cage lite")}</button>}
+          {nativeAvailable() && (
+            <button role="menuitem" onClick={() => { setOpen(false); void window.cageWorkbenchAction?.("quit"); }}>
+              <LogOut size={16} />{tr("退出 Cage lite")}
+            </button>
+          )}
         </div>
       )}
     </div>

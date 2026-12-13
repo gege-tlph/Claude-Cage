@@ -1,6 +1,5 @@
 import { AccountBrowserRows, DesktopList } from "./account-desktops";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
-import { shortcut } from "./platform.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,7 +19,6 @@ import {
   Plus,
   Power,
   RefreshCw,
-  Settings,
   Server,
   SquareTerminal,
   Trash2,
@@ -740,7 +738,6 @@ export function WorkspaceSidebar({
         <div className="sidebar-footer-actions">
           <AccountMenu onSettings={onSettings} onStatus={onAccountStatus}
             environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
-          <button className="icon-button" aria-label={tr("设置")} title={`${tr("设置")} ${shortcut("⌘,")}`} onClick={() => onSettings("keyboard")}><Settings size={17} /></button>
           {updateAction}
         </div>
       </div>
