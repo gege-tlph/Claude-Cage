@@ -119,8 +119,8 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       setNotice(result.control_url ? tr("已保存自建控制服务器地址") : tr("已恢复使用 Tailscale 官方控制服务器"));
     }
   };
-  // 正在读取 only while nothing has been read: a state without a line of its
-  // own (尚未安装) shows its name alone (live test 12-14).
+  // The reading line only while no state has been read; a state without a
+  // line of its own (NotInstalled) renders no line.
   const description = !ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork
     : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink
     : descriptions[state?.backend] || (state ? "" : tailnetText.readingTailscaleStatus);

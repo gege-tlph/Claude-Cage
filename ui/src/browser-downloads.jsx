@@ -371,7 +371,7 @@ export function BrowserDownloads({
       >
         <ArrowDownToLine size={16} />
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
-        {/* The list, not the verb: Downloads (live test E-2). */}
+        {/* The list, not the verb: a context key (message-catalog.mjs). */}
         {menu && <span>{tr("下载\u0004列表")}</span>}
       </button>
       {open &&

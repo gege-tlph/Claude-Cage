@@ -78,8 +78,8 @@ const shot = async (name, theme = "light") => {
 };
 const row = () => page.locator(".vault-row").filter({ hasText: "https://mail.example.test" });
 const blur = () => page.evaluate(() => window.dispatchEvent(new Event("blur")));
-// A fill, a save or another answer to the prompt gives the keyboard back to
-// the page's screen, not to the document's body (live test B3-2, 12-14).
+// After a fill, a save or another answer to the prompt the focus is on the
+// page's screen (.remote-view), not on the document's body.
 const focusOnPage = async what => {
   const there = await page.waitForFunction(() => Boolean(document.activeElement?.closest(".remote-view")), null, { timeout: 2000 })
     .then(() => true, () => false);

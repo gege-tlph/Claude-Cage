@@ -118,7 +118,7 @@ try {
   await page.keyboard.press("Escape");
   await favorites.waitFor({ state: "hidden" });
   assert.equal(await folder.evaluate(el => el === document.activeElement), true);
-  // In English one account is singular (live test E-1).
+  // English: one account takes the singular key.
   vaultEntries = [{ id: "one", origin: "https://example.test", username: "alice" }];
   state.language = { ...state.language, language: "en", active: "en" };
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -134,8 +134,8 @@ try {
   assert.equal(await englishMenu.locator(".browser-passwords-item .browser-menu-shortcut").textContent(), "1 account");
   vaultEntries = [...vaultEntries, { id: "two", origin: "https://example.test", username: "bob" }];
   await page.waitForFunction(() => document.querySelector(".browser-passwords-item .browser-menu-shortcut")?.textContent === "2 accounts");
-  // 下载 in the menu and over its panel is the list, Downloads (E-2); the
-  // verb keeps its own key, Download.
+  // 下载 in the menu and over its panel uses the list's context key
+  // (Downloads); the verb keeps its own key (Download).
   const englishDownloads = englishMenu.getByRole("menuitem", { name: "Browser downloads", exact: true });
   assert.equal(await englishDownloads.textContent(), "Downloads");
   await englishDownloads.click();

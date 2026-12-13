@@ -59,9 +59,8 @@ const siteHost = (tab, origin) => {
 const accountName = (tr, value) => value || tr("未填写用户名");
 // fallbackFocus: where the focus goes when the panel closes and the key goes
 // with it (no account, nothing to save): the ⋯ menu's button. onPageFocus:
-// gives the keyboard back to the page's screen (RemoteView), where it goes
-// after a fill, a save or another answer to the prompt: the user goes on
-// typing in the page without a click first (live test B3-2, 12-14).
+// focuses the page's screen (RemoteView); called after a request of the
+// panel succeeds.
 export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus, onPageFocus }) {
   const tr = useTranslation();
   const { state, act } = vault;
@@ -105,8 +104,9 @@ export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, o
   };
   // Buttons are not disabled while a request runs: a disabled button drops
   // the focus, and Esc would no longer reach the panel. A second click waits.
-  // Done, the panel goes with the button that had the focus: the keyboard
-  // goes to the page (the key or the ⋯ button while the screen is away).
+  // The panel unmounts with the focused button, which leaves the focus on
+  // the body: move it to the page's screen, or to the key (the ⋯ button)
+  // when the screen is not shown.
   const backToPage = () => setTimeout(() => {
     onPageFocus?.();
     const active = document.activeElement;
@@ -183,7 +183,7 @@ export function BrowserPasswordMenuItem({ tab, vault, onOpen }) {
   return <button className="browser-menu-item browser-passwords-item" role="menuitem" onClick={() => onOpen("user")}>
     <KeyRound size={16} /><span>{tr("密码")}</span>
     {pending && <span className="vault-menu-dot" aria-hidden="true" />}
-    {/* One account is singular in English (live test E-1), as 1 行 is. */}
+    {/* A separate key for one, as 1 行: English has a singular. */}
     {count > 0 && <span className="browser-menu-shortcut">{count === 1 ? tr("1 个账号") : tr("{0} 个账号", count)}</span>}
   </button>;
 }

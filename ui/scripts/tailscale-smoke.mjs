@@ -8,7 +8,7 @@ await mkdir(output, { recursive: true });
 const controlURLs = [];
 let copied = "", fail = false, delayed = false, failKey = false, failService = false, failBrowser = true;
 const stopped = { installed: true, version: "1.104.5", enabled: false, backend: "Stopped", ips: [], peers: [], keys: [], forwards: [], user: "cage", ssh_port: 22 };
-// Not installed (tailnet.go): the name alone, no 正在读取 line (live test 12-14).
+// Not installed (tailnet.go): the state's name without the reading line.
 let tail = { installed: false, enabled: false, backend: "NotInstalled", ips: [], peers: [], keys: [] };
 const { browser, page, state, errors } = await createWorkbench({ beforeNavigate: (_page, fixture) => { fixture.status.ready = fixture.status.vm_running = true; }, nativeRequest: body => { if (body.action === "clipboardWrite") { copied = body.text; return true; } } });
 const checks = [];
@@ -54,7 +54,7 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.equal(await panel.locator("textarea").count(), 0);
   await panel.getByText("连接后查看你的设备", { exact: true }).waitFor();
-  // Names and states only: the two lines under the list and the page are gone, no empty element left.
+  // No line under the empty device list or at the page's end, and no empty paragraph.
   assert.equal(await panel.locator(".tailscale-empty p").count(), 0);
   assert.equal(await panel.locator("p:empty").count(), 0);
   // 控制服务器 is a plain text field: a bare host is saved as HTTPS, with no
