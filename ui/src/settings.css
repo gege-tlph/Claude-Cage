@@ -958,6 +958,13 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
 }
 .settings-page .settings-content .password-input.wrong.wrong input::placeholder { color: var(--danger); opacity: 1; }
+/* A value out of range (style.css input[aria-invalid]) too, e.g. 计算资源
+   (live test B-A5-1, 12-14). */
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input)[aria-invalid="true"],
+.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input):not(.vault-search-input)[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
 
 /* ── Password vault ──────────────────────────────────────── */
 /* Its search field draws its own box (password-vault.css). */

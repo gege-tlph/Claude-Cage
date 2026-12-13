@@ -68,6 +68,19 @@ try {
   assert.equal(await memory.getAttribute("aria-invalid"), "true");
   assert.equal(await saveButton.isDisabled(), true, "保存 with the memory over its range");
   assert.equal(await saveButton.getAttribute("title"), "计算资源超出可调范围");
+  // Red on the field too, focused or not: the settings' input rules outrank
+  // style.css input[aria-invalid] (live test B-A5-1, 12-14).
+  const danger = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
+  // The border eases to its colour: wait for it to settle.
+  const redBorder = state => memory.evaluate((input, color) => new Promise(resolve => {
+    const started = performance.now();
+    const check = () => getComputedStyle(input).borderTopColor === color || performance.now() - started > 2000 ? resolve(getComputedStyle(input).borderTopColor) : requestAnimationFrame(check);
+    check();
+  }), danger).then(color => assert.equal(color, danger, `out-of-range field border ${state}`));
+  await redBorder("while focused");
+  await memory.blur();
+  await redBorder("after leaving it");
+  await memory.focus();
   await memory.press("Enter");
   await memory.fill("");
   assert.equal(await saveButton.isDisabled(), true, "保存 with an empty field");
