@@ -3838,41 +3838,67 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .browser-more-trigger[aria-expanded="true"] { background: var(--selected); color: var(--strong); }
 .browser-private-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 7px; border-radius: 999px; background: var(--selected); color: var(--strong); font-size: 0.78rem; font-weight: 550; }
 .browser-private-note { margin: 0; padding: 3px 12px 6px; color: var(--muted); font-size: 0.8rem; }
-.browser-cookies { margin: 0 12px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 0.86rem; }
-.cookie-heading, .cookie-toolbar, .cookie-pagination, .cookie-record-heading, .cookie-confirm, .cookie-selection { display: flex; align-items: center; gap: 8px; }
-.cookie-heading { margin-bottom: 8px; }
-.cookie-heading > span, .cookie-pagination > span { color: var(--muted); margin-right: auto; }
-.cookie-toolbar { flex-wrap: wrap; align-items: flex-start; }
-.cookie-toolbar > .inline-select { min-width: 130px; }
-.cookie-toolbar > input { flex: 1; min-width: 140px; width: 0; }
-.browser-cookies button { font-size: inherit; }
-.cookie-toolbar > button, .cookie-confirm > button, .cookie-pagination > button, .cookie-record-heading > button, .cookie-selection > button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; flex: none; }
-.cookie-selection { margin-top: 8px; flex-wrap: wrap; }
-.cookie-selection > label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.cookie-selection > span { color: var(--muted); margin-right: auto; }
-.cookie-selection input, .cookie-record-heading > input { width: 16px; height: 16px; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
-.cookie-selection-note { color: var(--muted); margin: 8px 0; }
-.cookie-list { max-height: min(25vh, 220px); overflow: auto; margin-top: 8px; }
-.cookie-list > p { color: var(--muted); margin: 8px 0; }
-.cookie-record { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.cookie-record-heading > strong { margin-right: auto; min-width: 0; }
-.cookie-metadata { color: var(--muted); line-height: 1.6; }
-.cookie-value { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; background: var(--hover); max-height: 100px; overflow: auto; user-select: text; }
-.cookie-pagination { margin-top: 8px; flex-wrap: wrap; }
-.cookie-confirm { margin-top: 8px; padding: 8px; background: var(--hover); flex-wrap: wrap; }
-.cookie-confirm > span { flex: 1 1 240px; }
-.cookie-error { color: var(--danger, #b42318); margin: 8px 0; }
-.cookie-editor { display: grid; gap: 6px; margin-top: 8px; padding: 8px; background: var(--hover); }
-.cookie-editor > label { display: grid; gap: 3px; }
-.cookie-editor textarea { resize: vertical; font-family: inherit; }
-.cookie-editor .cookie-secret { -webkit-text-security: disc; }
-.cookie-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.cookie-editor-row > label:not(.cookie-check), .cookie-editor-row > span { display: inline-flex; align-items: center; gap: 6px; }
-.cookie-editor-row > button { padding: 6px 10px; }
-.cookie-editor .cookie-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.cookie-editor .cookie-check > input:not([role="switch"]) { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
-.cookie-editor .cookie-check:has(> input[role="switch"]) { gap: 8px; }
-.cookie-editor-note { color: var(--muted); margin: 0; }
+.browser-more-trigger.panel-open { background: var(--selected); color: var(--strong); }
+/* Cookie 管理 (browser-cookies.jsx): a panel under ⋯, as 收藏夹 and 浏览历史;
+   浏览器设置 shows the same content in its section. */
+.cookie-panel { width: min(440px, calc(100vw - 32px)); }
+/* The editor stands in for the panel while it is open; the panel's buttons
+   stay focusable for the way back. */
+.cookie-panel.behind { opacity: 0; pointer-events: none; }
+.cookie-manager { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.cookie-manager > header h2 { flex: none; }
+.cookie-session { margin-right: auto; color: var(--muted); font-size: 0.8571rem; }
+.cookie-manager > header .icon-button, .cookie-tools > .icon-button { color: var(--muted); }
+.cookie-manager .icon-button[aria-expanded="true"] { background: var(--selected); color: var(--strong); }
+.cookie-scope { align-self: flex-start; }
+.cookie-tools { display: flex; align-items: center; gap: 8px; }
+.cookie-tools .favorites-search { flex: 1; min-width: 0; min-height: 34px; }
+.cookie-tools .quiet-button { height: 34px; gap: 6px; flex: none; }
+.cookie-error { margin: 0; font-size: 0.8571rem; }
+.cookie-list-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; color: var(--muted); font-size: 0.8571rem; border-bottom: 1px solid var(--line-subtle, var(--line)); }
+.cookie-list-head label { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--ink); }
+.cookie-list-head .cookie-delete { min-height: 26px; padding: 2px 10px; font-size: 0.8571rem; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.cookie-list-head .cookie-delete:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, var(--paper)); border-color: var(--danger); }
+.cookie-manager input[type="checkbox"]:not([role="switch"]) { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+.cookie-rows { display: grid; gap: 1px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
+.cookie-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 6px; }
+.cookie-row:hover { background: var(--hover); }
+.cookie-row > input[type="checkbox"]:not([role="switch"]) { margin-top: 3px; }
+.cookie-row-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.cookie-row-copy strong, .cookie-row-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cookie-row-copy strong { font-weight: 500; color: var(--strong); }
+.cookie-row-copy small { font-size: 0.8571rem; color: var(--muted); }
+.cookie-value { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--chrome); color: var(--strong); font-family: var(--code-font-family); font-size: 0.8571rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto; user-select: text; }
+.cookie-row-actions { flex: none; display: flex; gap: 2px; margin-top: -4px; color: var(--muted); }
+.cookie-row-actions .icon-button { width: 28px; height: 28px; min-height: 28px; }
+.cookie-row-actions .icon-button[aria-pressed="true"] { background: var(--selected); color: var(--strong); }
+.cookie-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 0.8571rem; }
+.cookie-pager > span:last-child { display: flex; gap: 2px; }
+.cookie-pager .icon-button { color: var(--ink); }
+.popup-menu.cookie-menu { min-width: 200px; }
+/* Its editor and questions sit over the panel (.favorites-panel is 36). */
+.cookie-layer .modal-scrim { z-index: 40; }
+.cookie-question-layer .modal { width: min(440px, 100%); }
+.cookie-editor-layer .modal { width: min(400px, calc(100vw - 16px)); }
+/* Under its button the form lines up with the dialog's title (添加收藏). */
+.cookie-form { display: grid; gap: 12px; padding: 4px 12px 14px; overflow-y: auto; }
+.cookie-form label, .cookie-field { display: grid; gap: 6px; min-width: 0; }
+.cookie-form input:not([type="checkbox"]), .cookie-form .inline-select-trigger {
+  min-height: 34px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--input); color: var(--ink); font: inherit;
+}
+.cookie-form input:not([type="checkbox"]) { width: 100%; min-width: 0; }
+.cookie-form input:not([type="checkbox"]):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.cookie-form .password-input input { padding-right: 36px; }
+.cookie-form .password-input > .icon-button { right: 3px; width: 28px; height: 28px; min-height: 28px; color: var(--muted); }
+.cookie-form .cookie-secret { -webkit-text-security: disc; }
+.cookie-pair { display: grid; grid-template-columns: 1.6fr 1fr; gap: 10px; }
+.cookie-switches { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line-subtle, var(--line)); }
+.cookie-form .cookie-switches .modal-check { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0; min-height: 34px; font-size: 0.9286rem; }
+.cookie-form .cookie-switches .cookie-expiry input { width: auto; min-height: 30px; padding: 3px 8px; font-size: 0.8571rem; }
+.cookie-form .cookie-samesite { cursor: default; }
+.cookie-form .cookie-samesite .inline-select-trigger { min-height: 30px; padding: 3px 8px 3px 10px; gap: 6px; font-size: 0.8571rem; }
+.cookie-form .favorites-error { margin: 0; font-size: 0.8571rem; }
 .split-chrome .navigation-row { flex-wrap: wrap; height: auto; min-height: var(--workbench-header-height); gap: 3px; padding: 3px 6px; }
 .split-chrome .browser-tab-bar, .workspace-split .content-heading { padding-inline: 6px; gap: 2px; }
 .workspace-split .content-breadcrumb > button { max-width: 45%; }
