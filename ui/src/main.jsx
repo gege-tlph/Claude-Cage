@@ -2796,6 +2796,7 @@ function App() {
               keyboard={status.keyboard}
               systemClipboard={browser.capabilities?.systemClipboard !== false}
               uploads={desktopFiles.uploads}
+              downloads={desktopFiles.downloads}
               status={status}
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}

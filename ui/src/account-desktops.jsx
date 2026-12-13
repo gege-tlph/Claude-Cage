@@ -17,6 +17,7 @@ import { InlineSelect } from "./inline-select";
 import { api, native, nativeAvailable } from "./api";
 import { AccountIconNumber } from "./agent-icon";
 import { BrowserUploads } from "./browser-uploads";
+import { BrowserDownloads } from "./browser-downloads";
 import { ProjectDialog } from "./project-dialog";
 import { sendFiles } from "./file-transfer";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
@@ -741,6 +742,8 @@ function DesktopPane({
   closeLabel = "关闭实例",
   // splitActions: 向右拆分 alone, 移出分屏 and 退出分屏 in a split.
   splitActions,
+  // downloadActions: the 下载 button of this Desktop's files, before them.
+  downloadActions,
   ready = true,
   visible,
   windowVisible = true,
@@ -1006,6 +1009,7 @@ function DesktopPane({
           {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
         {headerActions}
+        {downloadActions}
         {splitActions}
       </DesktopTitleBar>
       {/* The screen keeps its place among the children, so collapsing never
@@ -1037,6 +1041,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     keyboard,
     systemClipboard = true,
     uploads = [],
+    // downloads: the Desktops' files saved to this computer (useDesktopFiles),
+    // each naming its Desktop ("default" or an instance's id).
+    downloads = [],
     status,
     onProjectOpened,
     onStatus,
@@ -1168,6 +1175,10 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     ? <><LeavePane onClick={() => model.hidePane(id)} /><ExpandPane onClick={() => model.onlyPane(id)} /></>
     : catalog?.supported && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
       onChoose={(account) => void model.act(account, "show", true)} />;
+  // A Desktop's 下载 button shows while one of its files downloads, one
+  // finished has not been seen or one failed (downloadButtonShown).
+  const desktopDownloads = (id) => <BrowserDownloads scoped label="Desktop 下载" ready={ready}
+    downloads={downloads.filter((item) => item.desktop === id)} onStatus={onStatus} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -1216,6 +1227,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               end={defaultRunning && onDefaultStop && <DesktopCloseButton label="关闭实例"
                 disabled={!canDesktopAction(availability)} onClick={(anchor) => void onDefaultStop(null, anchor)} />}>
               <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
+              {desktopDownloads(a.id)}
               {splitActions(a.id)}
             </DesktopTitleBar>
             {renderDefault?.(activePaneID === a.id, panes.length > 1)}
@@ -1226,6 +1238,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             account={a}
             {...(a.browser_profile ? accountBrowserHeader(a) : {})}
             splitActions={splitActions(a.id)}
+            downloadActions={a.browser_profile ? null : desktopDownloads(a.id)}
             ready={ready && !(desktopUpdating && !a.browser_only)}
             visible={visible}
             windowVisible={windowVisible}

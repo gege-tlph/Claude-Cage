@@ -54,7 +54,7 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading")
-          onStatus(translate("正在下载“{0}”，可在浏览器右上角的下载列表查看", item.name));
+          onStatus(translate("正在下载“{0}”", item.name));
         if (item.state === "saved")
           onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
       }
@@ -66,10 +66,10 @@ export function useDownloadNotifications(
         item.autoPrompt !== false &&
         observed.current.has(item.id) &&
         !prompted.current.has(item.id) &&
-        (item.state === "saved" ||
-          (item.target !== "desktop" &&
-            item.state === "failed" &&
-            item.retryable))
+        // Only a Desktop's file asks where to save it: the browser's stay in
+        // its 下载 list until they are saved or opened from there.
+        item.target === "desktop" &&
+        item.state === "saved"
       ) {
         prompted.current.add(item.id);
         queue.current = queue.current
@@ -243,6 +243,8 @@ export function downloadButtonShown(items, seen, open = false) {
     item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
 }
 
+// scoped: the list holds only the downloads given (a Desktop's title bar),
+// not every file saved on this computer.
 export function BrowserDownloads({
   downloads = [],
   ready,
@@ -250,6 +252,8 @@ export function BrowserDownloads({
   menu = false,
   anchorRef,
   fallbackFocusRef,
+  label = "浏览器下载",
+  scoped = false,
 }) {
   const tr = useTranslation();
   const remote = isRemoteClient();
@@ -331,9 +335,10 @@ export function BrowserDownloads({
         }
       : item;
   });
-  for (const item of saved)
-    if (!items.some((entry) => entry.id === item.id))
-      items.push({ ...item, localSaved: true, state: "saved" });
+  if (!scoped)
+    for (const item of saved)
+      if (!items.some((entry) => entry.id === item.id))
+        items.push({ ...item, localSaved: true, state: "saved" });
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const ids = items.map((item) => item.id).join("\n");
   // The first reading on this computer: what is there already counts as
@@ -362,7 +367,7 @@ export function BrowserDownloads({
             : "icon-button browser-download-button"
         }
         role={menu ? "menuitem" : undefined}
-        aria-label={tr("浏览器下载")}
+        aria-label={tr(label)}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}

@@ -120,10 +120,10 @@
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
 /* 向右拆分, 移出分屏 and 退出分屏 as the pin; 退出分屏 does not
    take the free space here as on a terminal's header (style.css). */
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close):is(:hover, :focus-visible) {color:var(--strong);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close, .browser-download-button) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close, .browser-download-button):is(:hover, :focus-visible) {color:var(--strong);}
 /* The icon buttons in a row stand 6px apart, evenly. */
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) {margin-inline-start:-4px;}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close, .browser-download-button) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close, .browser-download-button) {margin-inline-start:-4px;}
 /* 关闭实例 last, after the pin. */
 .account-desktop-pane header > .desktop-close:is(:hover, :focus-visible) {color:var(--danger);}
 .account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
