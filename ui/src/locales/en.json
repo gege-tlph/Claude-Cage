@@ -1618,6 +1618,7 @@
   "该终端中的交互命令可能被中断。网页和其他终端不受影响。": "Interactive commands in this terminal may be interrupted. Pages and other terminals aren't affected.",
   "请与服务器管理员核对“": "Check the host fingerprint of \"",
   "请从 Cage lite 应用打开，或在终端运行": "Open it from the Cage lite app, or run this in a terminal:",
+  "请在 Cage lite 应用中使用工作台（打开应用或运行 cage up）": "Use the workbench in the Cage lite app (open the app or run cage up)",
   "请从 Cage lite 应用重新打开工作台": "Reopen the workbench from the Cage lite app",
   "请保存新的恢复密钥。": "Save the new recovery key. ",
   "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。": "Save your work in the app first. Updating closes Claude Desktop, installs the available version from the official source, then reopens it; sign-in data is kept.",
