@@ -188,6 +188,18 @@ LogNamespace=services
 Restart=on-failure
 RestartSec=2
 UNIT
+# The host's SSH connections are login sessions (session-N.scope): bridges,
+# helpers, project mounts and terminals. At power off systemd sends their
+# processes SIGTERM and SIGHUP and then waits with the default stop timeout,
+# 90 s, so one process that outlives SIGTERM held the whole shutdown. They
+# get 10 s to exit before SIGKILL; what they wrote is in the page cache and
+# is synced before power off. Services (browser, editor, Desktop, journal)
+# are not session scopes and keep their own timeouts.
+sudo install -d -m 0755 /etc/systemd/system/session-.scope.d
+sudo tee /etc/systemd/system/session-.scope.d/stop-timeout.conf >/dev/null <<'UNIT'
+[Scope]
+TimeoutStopSec=10s
+UNIT
 sudo systemctl daemon-reload
 
 if ! grep -q 'WORKBENCH_TERMINAL_PROMPT' /home/cage/.bashrc; then
