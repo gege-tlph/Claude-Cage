@@ -89,9 +89,11 @@ test("a held button is followed in framebuffer pixels until it is released", () 
 test("a held button is released once on the new connection, where it was", () => {
   const sent = [];
   const messages = { pointerEvent: (sock, x, y, mask) => sent.push([sock, x, y, mask]) };
-  const client = { _rfbConnectionState: "connected", _sock: "socket" };
+  const noted = [];
+  const client = { _rfbConnectionState: "connected", _sock: "socket", cageNotePointer: (x, y) => noted.push([x, y]) };
   assert.equal(releasePointer(client, { x: 12, y: 34 }, messages), true);
   assert.deepEqual(sent, [["socket", 12, 34, 0]]);
+  assert.deepEqual(noted, [[12, 34]], "the next connection repeats where it was released");
   assert.equal(releasePointer(client, null, messages), false, "nothing held, nothing sent");
   assert.equal(releasePointer({ ...client, _rfbConnectionState: "connecting" }, { x: 1, y: 1 }, messages), false);
   assert.equal(sent.length, 1);

@@ -47,6 +47,16 @@ const DEFAULT_BACKGROUND = 'rgb(40, 40, 40)';
 // Minimum wait (ms) between two mouse moves
 const MOUSE_MOVE_DELAY = 17;
 
+// Cage: where this page last put each display's pointer, in framebuffer
+// pixels, by the display's address. TigerVNC paints the pointer into the
+// picture of a client whose last pointer event is not where the pointer is
+// (VNCSConnectionST::needRenderedCursor), and a new connection starts with
+// none sent (as at 0,0): after each reconnect the guest's arrow showed drawn
+// into the page until the mouse crossed the picture. A new connection repeats
+// the last position, which does not move the pointer (Xvnc ignores a pointer
+// event at the position it has).
+const cagePointers = new Map();
+
 // Wheel thresholds
 const WHEEL_STEP = 50; // Pixels needed for one step
 const WHEEL_LINE_HEIGHT = 19; // Assumed pixels for one line step
@@ -1236,13 +1246,31 @@ export default class RFB extends EventTargetMixin {
 
         let extendedMouseButtons = mask & 0x7f80;
 
+        const absX = this._display.absX(x), absY = this._display.absY(y);
         if (this._extendedPointerEventSupported && extendedMouseButtons) {
-            RFB.messages.extendedPointerEvent(this._sock, this._display.absX(x),
-                                              this._display.absY(y), mask);
+            RFB.messages.extendedPointerEvent(this._sock, absX, absY, mask);
         } else {
-            RFB.messages.pointerEvent(this._sock, this._display.absX(x),
-                                      this._display.absY(y), mask);
+            RFB.messages.pointerEvent(this._sock, absX, absY, mask);
         }
+        this.cageNotePointer(absX, absY);
+    }
+
+    // Cage: x and y in framebuffer pixels, sent to this display by any path
+    // (screen-frame.mjs releasePointer sends one of its own).
+    cageNotePointer(x, y) {
+        if (this._url) cagePointers.set(this._url, { x, y });
+    }
+
+    // Cage: after the server init, the position this page last sent to the
+    // display, without buttons; see cagePointers. Inside a framebuffer that
+    // has shrunk since, it is where the X server has put the pointer.
+    _cageRepeatPointer() {
+        const last = this._url && cagePointers.get(this._url);
+        if (!last || this._viewOnly || !(this._fbWidth > 0 && this._fbHeight > 0)) return;
+        const x = Math.max(0, Math.min(last.x, this._fbWidth - 1));
+        const y = Math.max(0, Math.min(last.y, this._fbHeight - 1));
+        RFB.messages.pointerEvent(this._sock, x, y, 0);
+        cagePointers.set(this._url, { x, y });
     }
 
     _handleWheel(ev) {
@@ -2321,6 +2349,7 @@ export default class RFB extends EventTargetMixin {
         RFB.messages.pixelFormat(this._sock, this._fbDepth, true);
         this._sendEncodings();
         RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
+        this._cageRepeatPointer();
 
         this._updateConnectionState('connected');
         return true;
