@@ -7,8 +7,9 @@ const { browser, page, state, errors } = await createWorkbench();
 page.setDefaultTimeout(10000);
 const output = process.env.CAGE_MENU_CAPTURE || `/tmp/cage-browser-menu-${browser.browserType().name()}`;
 await fs.mkdir(output, { recursive: true });
+let vaultEntries = [];
 await page.route("**/api/vault/browser", route => route.fulfill({ json: {
-  available: true, entries: [], candidates: [], origin: "https://example.test",
+  available: true, entries: vaultEntries, candidates: [], origin: "https://example.test",
 } }));
 try {
   state.status.ready = state.status.vm_running = true;
@@ -117,6 +118,31 @@ try {
   await page.keyboard.press("Escape");
   await favorites.waitFor({ state: "hidden" });
   assert.equal(await folder.evaluate(el => el === document.activeElement), true);
+  // English: one account takes the singular key.
+  vaultEntries = [{ id: "one", origin: "https://example.test", username: "alice" }];
+  state.language = { ...state.language, language: "en", active: "en" };
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+  await page.getByRole("button", { name: "Open browser", exact: true }).click();
+  const englishTrigger = page.getByRole("button", { name: "Browser menu", exact: true });
+  const englishMenu = page.getByRole("menu", { name: "Browser menu", exact: true });
+  await page.locator(".browser-chrome .vault-key").waitFor();
+  await englishTrigger.click();
+  await englishMenu.waitFor();
+  assert.equal(await englishMenu.locator(".browser-passwords-item .browser-menu-shortcut").textContent(), "1 account");
+  vaultEntries = [...vaultEntries, { id: "two", origin: "https://example.test", username: "bob" }];
+  await page.waitForFunction(() => document.querySelector(".browser-passwords-item .browser-menu-shortcut")?.textContent === "2 accounts");
+  // 下载 in the menu and over its panel uses the list's context key
+  // (Downloads); the verb keeps its own key (Download).
+  const englishDownloads = englishMenu.getByRole("menuitem", { name: "Browser downloads", exact: true });
+  assert.equal(await englishDownloads.textContent(), "Downloads");
+  await englishDownloads.click();
+  const englishPanel = page.getByRole("dialog", { name: "Download file", exact: true });
+  assert.equal(await englishPanel.getByRole("heading", { level: 2 }).textContent(), "Downloads");
+  await englishPanel.getByRole("button", { name: "Close panel", exact: true }).click();
+  await englishPanel.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log(`PASS: favorites toolbar at 1280/375, direct and keyboard access, focus restoration, browser menu, downloads, passwords and favorites shortcuts. Screenshots: ${output}`);
 } finally { await browser.close(); }

@@ -1229,7 +1229,7 @@ function App() {
         !tab.closed &&
         !(await confirm({
           title: "关闭这个终端会话？",
-          body: "此操作将结束终端里正在运行的命令。",
+          body: "终端里正在运行的命令将结束，请确认你的工作已保存。",
           confirm: "关闭终端",
         }))
       )
@@ -2407,7 +2407,7 @@ function App() {
     onCloseBrowser={closeBrowser}
     downloads={downloads} onStatus={notify}
     onEditor={() => openEditor(tab.workspace || workspace)} recoveringEditor={recoveringEditor}
-    onRecover={() => recoverEditor(tab)} />;
+    onRecover={() => recoverEditor(tab)} onPageFocus={() => remote.current?.focus()} />;
   const dialogs = (
     <>
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />

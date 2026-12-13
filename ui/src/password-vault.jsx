@@ -58,8 +58,10 @@ const siteHost = (tab, origin) => {
 };
 const accountName = (tr, value) => value || tr("未填写用户名");
 // fallbackFocus: where the focus goes when the panel closes and the key goes
-// with it (no account, nothing to save): the ⋯ menu's button.
-export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus }) {
+// with it (no account, nothing to save): the ⋯ menu's button. onPageFocus:
+// focuses the page's screen (RemoteView); called after a request of the
+// panel succeeds.
+export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, onManage, fallbackFocus, onPageFocus }) {
   const tr = useTranslation();
   const { state, act } = vault;
   const entries = state.tab === tab.id ? state.entries : [];
@@ -102,10 +104,18 @@ export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, o
   };
   // Buttons are not disabled while a request runs: a disabled button drops
   // the focus, and Esc would no longer reach the panel. A second click waits.
+  // The panel unmounts with the focused button, which leaves the focus on
+  // the body: move it to the page's screen, or to the key (the ⋯ button)
+  // when the screen is not shown.
+  const backToPage = () => setTimeout(() => {
+    onPageFocus?.();
+    const active = document.activeElement;
+    if (!active || active === document.body) (key.current || fallbackFocus?.current)?.focus();
+  }, 0);
   const run = async (input, where) => {
     if (running.current) return;
     running.current = true; setBusy(true); setFailure(null);
-    try { await act(input); onClose(); }
+    try { await act(input); onClose(); backToPage(); }
     catch (error) { setFailure({ where, text: localizeBackendMessage(error.message, tr) }); }
     finally { running.current = false; setBusy(false); }
   };
@@ -173,7 +183,8 @@ export function BrowserPasswordMenuItem({ tab, vault, onOpen }) {
   return <button className="browser-menu-item browser-passwords-item" role="menuitem" onClick={() => onOpen("user")}>
     <KeyRound size={16} /><span>{tr("密码")}</span>
     {pending && <span className="vault-menu-dot" aria-hidden="true" />}
-    {count > 0 && <span className="browser-menu-shortcut">{tr("{0} 个账号", count)}</span>}
+    {/* A separate key for one, as 1 行: English has a singular. */}
+    {count > 0 && <span className="browser-menu-shortcut">{count === 1 ? tr("1 个账号") : tr("{0} 个账号", count)}</span>}
   </button>;
 }
 

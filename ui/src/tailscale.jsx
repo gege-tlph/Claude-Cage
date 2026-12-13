@@ -119,6 +119,11 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       setNotice(result.control_url ? tr("已保存自建控制服务器地址") : tr("已恢复使用 Tailscale 官方控制服务器"));
     }
   };
+  // The reading line only while no state has been read; a state without a
+  // line of its own (NotInstalled) renders no line.
+  const description = !ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork
+    : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink
+    : descriptions[state?.backend] || (state ? "" : tailnetText.readingTailscaleStatus);
   return <div className="tailscale-panel">
       <div className={`tailscale-overview${connected ? " connected" : ""}`}>
         <div className="tailscale-state" role="status">
@@ -128,7 +133,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           </div>
           <button className="icon-button" aria-label={tr(tailnetText.refreshStatus)} disabled={!ready || busy} onClick={refresh}><RefreshCw size={16} /></button>
         </div>
-        <p className="field-help">{tr(!ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink : descriptions[state?.backend] || tailnetText.readingTailscaleStatus)}</p>
+        {description && <p className="field-help">{tr(description)}</p>}
         {state?.account && connected && <p className="tailscale-account">{tr(tailnetText.accountLabel, state.account)}</p>}
         {/* The row keeps its height while the state loads, so the sections below do not jump. */}
         {ready && <div className="tailscale-actions">
@@ -188,7 +193,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       <section className="tailscale-section tailscale-devices" aria-labelledby="tailscale-devices-title">
         <div className="tailscale-section-heading"><h3 id="tailscale-devices-title">{tr(tailnetText.devices)}{connected && <span>{peers.length}</span>}</h3>{connected && peers.length > 0 && <span className="field-help">{tr(tailnetText.onlineCount, peers.filter(peer => peer.online).length)}</span>}</div>
         {connected && peers.length > 0 && <label className="tailscale-search"><Search size={16} /><input aria-label={tr(tailnetText.searchDevices)} type="search" placeholder={tr(tailnetText.searchNameOrAddress)} value={query} onChange={e => setQuery(e.target.value)} /></label>}
-        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.devicesAfterConnection)}</strong><p>{tr(tailnetText.deviceListAfterLogin)}</p></div>
+        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.devicesAfterConnection)}</strong></div>
           : peers.length === 0 ? <div className="tailscale-empty"><Monitor size={26} /><strong>{tr(tailnetText.noOtherDevices)}</strong><p>{tr(tailnetText.addOtherDevices)}</p></div>
           : visible.length === 0 ? <p className="tailscale-empty">{tr(tailnetText.noMatches)}</p>
           : <div className="tailscale-peers">{visible.map(peer => <article className="tailscale-peer" key={peer.id || peer.ip}>
@@ -226,7 +231,6 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
         <button className="tailscale-disclosure" aria-expanded={appsOpen} aria-controls="tailnet-apps" onClick={() => setAppsOpen(!appsOpen)}><span><Network size={16} />{tr(tailnetText.applicationAccess)}</span><ChevronDown size={16} /></button>
         {appsOpen && <div id="tailnet-apps" className="tailscale-detail"><p className="field-help">{tr(tailnetText.applicationAccessDetails)}</p><button className="quiet-button" onClick={() => copy(state.proxy_url, tailnetText.copiedNetworkProxy)}>{tr(tailnetText.copyNetworkProxy)}</button><p className="field-help">{tr(tailnetText.networkProxyDetails)}</p></div>}
       </section>}
-      <p className="field-help tailscale-footer">{tr(tailnetText.accessRules)}</p>
       {notice && <p className="tailscale-notice" role="status"><Check size={14} />{tr(notice)}</p>}
     </div>;
 }

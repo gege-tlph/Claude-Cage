@@ -43,7 +43,6 @@ export const tailnetText = {
   searchDevices: "搜索设备",
   searchNameOrAddress: "搜索设备名称或地址",
   devicesAfterConnection: "连接后查看你的设备",
-  deviceListAfterLogin: "在浏览器完成登录，设备清单会自动出现。",
   noOtherDevices: "私网已连接，还没有发现其他设备",
   addOtherDevices: "在电脑或手机安装 Tailscale，并加入同一网络。这里只显示此网络允许 Cage lite 发现的设备。",
   noMatches: "没有匹配的设备，请尝试其他名称或地址。",
@@ -80,5 +79,4 @@ export const tailnetText = {
   copiedNetworkProxy: "已复制私网 HTTP 代理地址（含本地访问凭据）",
   copyNetworkProxy: "复制私网代理地址",
   networkProxyDetails: "代理地址含本地访问凭据，请仅用于 Cage lite 内的应用。此接入方式支持 TCP 服务；UDP、系统 VPN 和子网路由未启用。",
-  accessRules: "其他设备需安装 Tailscale 并加入同一网络。设备访问受网络权限控制；暂停 Cage lite 联网或停止环境会中断私网连接。",
 };

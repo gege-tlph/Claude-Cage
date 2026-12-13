@@ -341,6 +341,8 @@ try {
   await deleteTab.hover();
   await remove.click();
   const confirmClose = page.getByRole("dialog", { name: "关闭这个终端会话？" });
+  // The confirmation's body.
+  await confirmClose.getByText("终端里正在运行的命令将结束，请确认你的工作已保存。", { exact: true }).waitFor();
   await confirmClose.getByRole("button", { name: "取消" }).click();
   assert.equal(state.terminals.length, 3);
   await deleteTab.hover();
