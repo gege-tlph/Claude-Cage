@@ -731,7 +731,7 @@ export function WorkspaceSidebar({
           </section>
         )}
         {!projects.length && (
-          <p className="sidebar-empty">{tr("打开本地文件夹开始工作")}</p>
+          <p className="sidebar-empty sidebar-empty-projects">{tr("打开本地文件夹开始工作")}</p>
         )}
       </div>
       <div className="sidebar-bottom">

@@ -2484,6 +2484,11 @@ svg {
   padding: 4px 10px 4px 24px;
   margin: 0;
 }
+/* With no project at all, the line stands alone under 项目: centred. */
+.sidebar-empty.sidebar-empty-projects {
+  padding: 4px 10px;
+  text-align: center;
+}
 .sidebar-session-error {
   display: grid;
   gap: 12px;
