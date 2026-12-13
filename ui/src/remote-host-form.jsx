@@ -28,9 +28,16 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
       [field]: value,
       ...(["host", "port"].includes(field) ? { host_key: undefined } : {}),
     }));
+  // 保存主机 waits for the name, address, a port in 1–65535, the user name
+  // and, with a key file, its path: until then the button stays off, with
+  // no bubble of the browser's own (UI scan 12-14).
+  const port = Number(form.port);
+  const portValid = String(form.port ?? "").trim() !== "" && Number.isInteger(port) && port >= 1 && port <= 65535;
+  const ready = Boolean(form.name?.trim() && form.host?.trim() && portValid && form.user?.trim() &&
+    (form.auth?.kind !== "key_file" || form.auth.identity_file?.trim()));
   async function save(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !ready) return;
     setBusy(true);
     setError("");
     try {
@@ -51,7 +58,7 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
       title={form.id ? tr("编辑远程主机") : tr("添加远程主机")}
       onClose={busy ? undefined : onClose}
     >
-      <form className="remote-host-form" onSubmit={save}>
+      <form className="remote-host-form" noValidate onSubmit={save}>
         {error && (
           <p className="error-message" role="alert">
             {tr(error)}
@@ -61,7 +68,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
           <label>
             {tr("主机名称")}
             <input
-              required
               value={form.name}
               onChange={(event) => update("name", event.target.value)}
               placeholder={tr("例如：东京开发机")}
@@ -72,7 +78,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
             <label>
               {tr("服务器地址")}
               <input
-                required
                 value={form.host}
                 onChange={(event) => update("host", event.target.value)}
                 placeholder={tr("IP 地址或域名")}
@@ -83,10 +88,10 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
             <label className="remote-port">
               {tr("SSH 端口")}
               <input
-                required
                 type="number"
                 min="1"
                 max="65535"
+                aria-invalid={!portValid || undefined}
                 value={form.port}
                 onChange={(event) => update("port", event.target.value)}
               />
@@ -106,7 +111,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
           <label>
             {tr("SSH 用户名")}
             <input
-              required
               value={form.user}
               onChange={(event) => update("user", event.target.value)}
               placeholder="cage"
@@ -138,7 +142,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
               {tr("本机私钥文件")}
               <input
                 aria-label={tr("本机私钥文件")}
-                required
                 value={form.auth.identity_file}
                 onChange={(event) =>
                   update("auth", {
@@ -204,7 +207,7 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
             </div>
           </details>
           <div className="remote-button-row">
-            <button className="primary" type="submit">
+            <button className="primary" type="submit" disabled={!ready}>
               {tr("保存主机")}
             </button>
             <button type="button" onClick={onClose}>

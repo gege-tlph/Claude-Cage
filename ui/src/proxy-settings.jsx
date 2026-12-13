@@ -48,6 +48,7 @@ import { RouteText } from "./route-text";
 import { choose, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { canTestLatency } from "./action-availability.mjs";
+import { withHttps } from "./web-address.mjs";
 
 const bytes = (v) => {
   const n = Math.max(0, Number(v) || 0);
@@ -455,7 +456,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       // Pasted node data has no file name to borrow; an empty name used to
       // leave "导入并验证" disabled with no visible reason (#410).
       name: form.name.trim() || (mode === "file" && !form.id ? tr("本地导入") : form.name),
-      url: form.url,
+      // A bare host is an HTTPS link; one with a scheme goes as typed, for
+      // the backend to take or refuse (UI scan 12-14).
+      url: withHttps(form.url),
       content: form.content,
       interval_hours: form.interval_hours,
       host_download: hostDownload === true || form.host_download,
@@ -1305,7 +1308,10 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                     {form.id ? tr("新订阅链接（留空保留）") : tr("订阅链接")}
                     <input
                       value={form.url}
-                      type="url"
+                      type="text"
+                      inputMode="url"
+                      spellCheck={false}
+                      autoCapitalize="off"
                       autoComplete="off"
                       onChange={(e) =>
                         setForm({ ...form, url: e.target.value })
@@ -1557,7 +1563,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                     readingFile ||
                     (!form.id &&
                       (mode === "url"
-                        ? !form.url || !form.name
+                        ? !form.url.trim() || !form.name
                         : mode === "file"
                           ? !form.content.trim()
                           : !manualValid))

@@ -4,6 +4,7 @@ import { api, writeClipboard } from "./api";
 import { tailnetText } from "./tailscale-text.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
+import { withHttps } from "./web-address.mjs";
 import "./tailscale.css";
 
 const labels = { Running: tailnetText.connected, NeedsLogin: tailnetText.needsLogin, NeedsMachineAuth: tailnetText.needsApproval, Starting: tailnetText.connecting, Stopped: tailnetText.disconnected, NotInstalled: tailnetText.notInstalled };
@@ -96,8 +97,10 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
     loginRequested.current = false;
     if (await act(logout ? "logout" : "disconnect")) { setSelected(""); setSSHOpen(false); }
   };
+  // A bare host is an HTTPS address (UI scan 12-14: a plain text field, no
+  // bubble of the browser's own); empty is the official service.
   const saveControlServer = async nextURL => {
-    const trimmed = nextURL.trim();
+    const trimmed = withHttps(nextURL);
     const current = state?.control_url || "";
     if (state?.enabled && trimmed !== current) {
       if (!await onConfirm({
@@ -152,7 +155,9 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           <div className="tailscale-connect-form">
             <input
               id="tailscale-control-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="off"
               value={controlURL}
               onChange={e => setControlURL(e.target.value)}
               placeholder="https://headscale.example.com"
@@ -160,7 +165,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               autoComplete="off"
               maxLength={256}
             />
-            <button className="quiet-button" disabled={busy || controlURL.trim() === (state?.control_url || "")} onClick={() => saveControlServer(controlURL)}>
+            <button className="quiet-button" disabled={busy || withHttps(controlURL) === (state?.control_url || "")} onClick={() => saveControlServer(controlURL)}>
               {state?.enabled ? tr("保存并切换") : tr("保存")}
             </button>
             {state?.control_url && <button className="quiet-button" disabled={busy} onClick={() => saveControlServer("")}>

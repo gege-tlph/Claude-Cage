@@ -63,6 +63,15 @@ try {
   await name().press("Escape");
   assert.equal(await name().inputValue(), "sarah");
   assert.equal(mutations.length, 0);
+  // Emptied: 保存名称 off and Enter does nothing, with no bubble of the
+  // browser's own (UI scan 12-14).
+  await name().fill("");
+  assert.equal(await card().getByRole("button", { name: "保存名称" }).isDisabled(), true);
+  await name().press("Enter");
+  assert.equal(await card().locator("form:invalid").count(), 0);
+  assert.equal(mutations.length, 0);
+  await name().press("Escape");
+  assert.equal(await name().inputValue(), "sarah");
 
   await name().fill("OPS");
   await name().press("Enter");

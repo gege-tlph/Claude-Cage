@@ -56,9 +56,16 @@ try {
   await page.getByRole("button", { name: "确认移除", exact: true }).click();
   await sidebar.getByText("还没有远程主机", { exact: true }).waitFor();
   await page.getByRole("button", { name: "添加远程主机" }).click();
+  // 保存主机 waits for the fields it needs and a port in 1–65535, with no
+  // bubble of the browser's own (UI scan 12-14).
+  const saveHost = page.getByRole("button", { name: "保存主机", exact: true });
+  assert.equal(await saveHost.isDisabled(), true, "保存主机 with nothing typed");
   await page.getByLabel("主机名称", { exact: true }).fill("隔离 UI 测试主机");
   await page.getByLabel("服务器地址", { exact: true }).fill("127.0.0.1");
+  await page.getByLabel("SSH 端口", { exact: true }).fill("70000");
+  assert.equal(await page.getByLabel("SSH 端口", { exact: true }).getAttribute("aria-invalid"), "true");
   await page.getByLabel("SSH 端口", { exact: true }).fill("9");
+  assert.equal(await page.getByLabel("SSH 端口", { exact: true }).getAttribute("aria-invalid"), null);
   await page.getByLabel("SSH 用户名", { exact: true }).fill("cage-test");
   const auth = page.getByRole("combobox", { name: "SSH 登录方式" });
   const keyField = page.getByLabel("本机私钥文件", { exact: true });
@@ -89,6 +96,9 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "mobile form should not overflow horizontally");
   await page.screenshot({ path: join(artifacts, "remote-host-form-mobile.png"), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 850 });
+  assert.equal(await saveHost.isDisabled(), true, "保存主机 without the key file");
+  await page.getByLabel("本机私钥文件", { exact: true }).press("Enter");
+  assert.equal(await page.locator("form:invalid").count(), 0);
   await page.getByLabel("本机私钥文件", { exact: true }).fill(join(profile, "missing-test-key"));
   await page.getByRole("button", { name: "保存主机", exact: true }).click();
   await page.getByText("隔离 UI 测试主机", { exact: true }).waitFor();

@@ -327,7 +327,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
   const [draft, setDraft] = useState(null);
   const saved = profile.name || "";
   const value = draft ?? saved;
-  return <form className="claude-account-setting-form" onSubmit={event => {
+  return <form className="claude-account-setting-form" noValidate onSubmit={event => {
     event.preventDefault();
     if (!busy && value.trim() && value !== saved) perform(async () => {
       const accounts = (await change({ action: "update", id: profile.id, name: value }))?.accounts;
@@ -338,7 +338,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
     });
   }}>
     <label><span>{tr("账号命令名")}</span>
-      <input dir="auto" autoCapitalize="none" autoComplete="off" spellCheck={false} required
+      <input dir="auto" autoCapitalize="none" autoComplete="off" spellCheck={false}
         placeholder="sarah" value={value} readOnly={busy} onChange={event => setDraft(event.target.value)}
         onKeyDown={event => { if (event.key === "Escape" && !busy && !event.nativeEvent.isComposing) { event.preventDefault(); setDraft(null); } }} />
     </label>

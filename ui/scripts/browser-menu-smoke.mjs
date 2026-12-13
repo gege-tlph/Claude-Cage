@@ -78,6 +78,16 @@ try {
   const editor = page.getByRole("dialog", { name: "添加收藏", exact: true });
   await editor.waitFor();
   await menu.waitFor({ state: "hidden" });
+  // 保存 waits for a name and an address; the address is a plain text
+  // field: no bubble of the browser's own (UI scan 12-14).
+  const saveFavorite = editor.getByRole("button", { name: "保存", exact: true });
+  assert.equal(await saveFavorite.isEnabled(), true);
+  assert.equal(await editor.getByLabel("收藏网址", { exact: true }).getAttribute("type"), "text");
+  await editor.getByLabel("收藏网址", { exact: true }).fill("");
+  assert.equal(await saveFavorite.isDisabled(), true, "保存 with no address");
+  await editor.getByLabel("收藏网址", { exact: true }).fill("example.test");
+  await editor.getByLabel("收藏名称", { exact: true }).fill(" ");
+  assert.equal(await saveFavorite.isDisabled(), true, "保存 with no name");
   await editor.getByRole("button", { name: "取消", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
   assert.equal(await star.evaluate(el => el === document.activeElement), true);

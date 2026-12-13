@@ -59,7 +59,11 @@ try {
   assert.equal(state.tabs[0].url, "https://www.bing.com/");
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
-  await page.getByLabel("新标签页地址", { exact: true }).fill("https://example.com/start");
+  // 保存地址 waits for an address; a bare host is saved as HTTPS, with no
+  // bubble of the browser's own (UI scan 12-14).
+  await page.getByLabel("新标签页地址", { exact: true }).fill("");
+  assert.equal(await page.getByRole("button", { name: "保存地址", exact: true }).isDisabled(), true);
+  await page.getByLabel("新标签页地址", { exact: true }).fill("example.com/start");
   assert.equal(
     await page.getByRole("button", { name: "应用并重启", exact: true }).count(),
     0,

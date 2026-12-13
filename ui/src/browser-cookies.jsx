@@ -3,7 +3,7 @@ import { ChevronLeft, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
-import { cookieEditable, cookieForm, cookieFromForm, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
+import { cookieEditable, cookieForm, cookieFormReady, cookieFromForm, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
 
 // The value field is masked until shown and is never logged; the form is
 // discarded on close so the value does not outlive the editor.
@@ -11,27 +11,28 @@ function CookieEditor({ editor, busy, onChange, onSave, onCancel }) {
   const tr = useTranslation();
   const [revealed, setRevealed] = useState(false);
   const { form } = editor;
+  const ready = cookieFormReady(form);
   const field = (name, label, extra = {}) => <label>{label}<input value={form[name]} disabled={busy} spellCheck={false}
     autoComplete="off" autoCapitalize="off" onChange={event => onChange({ ...form, [name]: event.target.value })} {...extra} /></label>;
   const check = (name, label) => <label className="cookie-check">{label}<input type="checkbox" role="switch" checked={form[name]} disabled={busy}
     onChange={event => onChange({ ...form, [name]: event.target.checked })} /></label>;
-  return <form className="cookie-editor" aria-label={editor.key ? tr("编辑 Cookie") : tr("新增 Cookie")}
-    onSubmit={event => { event.preventDefault(); onSave(); }}>
+  return <form className="cookie-editor" aria-label={editor.key ? tr("编辑 Cookie") : tr("新增 Cookie")} noValidate
+    onSubmit={event => { event.preventDefault(); if (ready) onSave(); }}>
     <strong>{editor.key ? tr("编辑 Cookie") : tr("新增 Cookie")}</strong>
-    {field("name", tr("名称"), { required: true, maxLength: 4096, autoFocus: true })}
+    {field("name", tr("名称"), { maxLength: 4096, autoFocus: true })}
     <label>{tr("值")}<textarea className={revealed ? "" : "cookie-secret"} value={form.value} disabled={busy} rows={2}
       spellCheck={false} autoComplete="off" autoCapitalize="off" maxLength={4096} data-sensitive="true"
       onChange={event => onChange({ ...form, value: event.target.value })} /></label>
     <label className="cookie-check">{tr("显示值")}<input type="checkbox" role="switch" checked={revealed} onChange={event => setRevealed(event.target.checked)} /></label>
-    {field("domain", tr("域名"), { required: true, maxLength: 254 })}
-    {field("path", tr("路径"), { required: true, maxLength: 1024 })}
+    {field("domain", tr("域名"), { maxLength: 254 })}
+    {field("path", tr("路径"), { maxLength: 1024 })}
     <div className="cookie-editor-row">{check("secure", "Secure")}{check("httpOnly", "HttpOnly")}
       <span>SameSite<InlineSelect aria-label="SameSite" value={form.sameSite} disabled={busy} onValueChange={sameSite => onChange({ ...form, sameSite })}>
         <option value="">{tr("未指定")}</option><option value="Lax">Lax</option><option value="Strict">Strict</option><option value="None">None</option>
       </InlineSelect></span></div>
     <div className="cookie-editor-row">{check("session", tr("会话结束时过期"))}
-      {!form.session && field("expires", tr("过期时间"), { type: "datetime-local", required: true })}</div>
-    <div className="cookie-editor-row"><button type="submit" disabled={busy}>{tr("保存")}</button>
+      {!form.session && field("expires", tr("过期时间"), { type: "datetime-local" })}</div>
+    <div className="cookie-editor-row"><button type="submit" disabled={busy || !ready}>{tr("保存")}</button>
       <button type="button" disabled={busy} onClick={onCancel}>{tr("取消")}</button></div>
   </form>;
 }

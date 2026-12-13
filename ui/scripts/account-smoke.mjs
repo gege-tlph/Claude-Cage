@@ -56,10 +56,18 @@ try {
   await page.getByRole('heading',{name:'创建本地账户',exact:true}).waitFor();
   await page.waitForFunction(async (previous) => await window.fixtureLaunchAcks() > previous, previousAcks);
   await page.screenshot({path:output+'create.png'});
+  // 创建 waits for the name and both passwords; Enter before that does
+  // nothing, with no bubble of the browser's own (UI scan 12-14).
+  const create=page.getByRole('button',{name:'创建本地账户',exact:true});
+  assert.ok(await create.isDisabled(),'创建 with nothing typed');
   await page.getByLabel('用户名',{exact:true}).fill('林间工作室');
   await page.getByLabel('设置密码',{exact:true}).fill('fixture-password');
+  assert.ok(await create.isDisabled(),'创建 without the confirmation');
+  await page.getByLabel('设置密码',{exact:true}).press('Enter');
+  assert.equal(state.requests.filter(r=>r.path==='/account/create').length,0,'Enter sent the form');
+  assert.equal(await page.locator('form:invalid').count(),0,'a form left to the browser\'s own check');
   await page.getByLabel('确认密码',{exact:true}).fill('fixture-password');
-  await page.getByRole('button',{name:'创建本地账户',exact:true}).click();
+  await create.click();
   await accountMenu().waitFor();
   await checkMenuLayout();
   await accountMenu().press('Enter');
@@ -72,6 +80,11 @@ try {
   await groups.getByRole('button',{name:'通用',exact:true}).click();
   await page.getByRole('heading',{name:'键盘习惯',exact:true}).waitFor();
   await groups.getByRole('button',{name:'账户',exact:true}).click();
+  // An emptied name: 保存资料 off, Enter does nothing (UI scan 12-14).
+  await page.getByLabel('用户名',{exact:true}).fill('');
+  assert.ok(await page.getByRole('button',{name:'保存资料',exact:true}).isDisabled(),'保存资料 with no name');
+  await page.getByLabel('用户名',{exact:true}).press('Enter');
+  assert.equal(state.requests.filter(r=>r.path==='/account/profile').length,0,'Enter saved an empty name');
   await page.getByLabel('用户名',{exact:true}).fill('山雀的工作室');
   await page.getByLabel('选择头像图片').setInputFiles(fileURLToPath(new URL('../src/logo.png',import.meta.url)));
   state.failAccountSave=true;

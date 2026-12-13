@@ -67,6 +67,21 @@ try {
   await page.getByRole('menuitem', { name: '管理 Cookie', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Cookie 管理' });
   await panel.getByText('fixture-session', { exact: true }).waitFor();
+  // 新增 Cookie: 保存 waits for a name and, off the session, an expiry
+  // time, with no bubble of the browser's own (UI scan 12-14).
+  await panel.getByRole('button', { name: '新增 Cookie', exact: true }).click();
+  const cookieEditor = panel.getByRole('form', { name: '新增 Cookie', exact: true });
+  const saveCookie = cookieEditor.getByRole('button', { name: '保存', exact: true });
+  assert.equal(await saveCookie.isDisabled(), true, '保存 with no name');
+  await cookieEditor.getByLabel('名称', { exact: true }).fill('draft-cookie');
+  assert.equal(await saveCookie.isEnabled(), true);
+  await cookieEditor.getByRole('switch', { name: '会话结束时过期', exact: true }).uncheck();
+  await cookieEditor.getByLabel('过期时间', { exact: true }).fill('');
+  assert.equal(await saveCookie.isDisabled(), true, '保存 with no expiry');
+  await cookieEditor.getByLabel('过期时间', { exact: true }).press('Enter');
+  assert.equal(await cookieEditor.locator('input:invalid').count(), 0);
+  await cookieEditor.getByRole('button', { name: '取消', exact: true }).click();
+  await cookieEditor.waitFor({ state: 'hidden' });
   assert.equal(await panel.getByText('unrelated', { exact: true }).count(), 0);
   await panel.getByRole('button', { name: '查看值', exact: true }).click();
   await panel.getByText('fixture-only-value', { exact: true }).waitFor();

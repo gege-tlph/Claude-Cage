@@ -17,6 +17,7 @@ import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { withHttps } from "./web-address.mjs";
 
 // The saved page is primary, folder context secondary, management actions quiet.
 // Reuse paper/strong/muted/line tokens, 8/12/16px spacing and existing modal forms.
@@ -158,8 +159,12 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
       setSaving(false);
     }
   };
+  // 保存 waits for a name and, for a favorite, its address; a bare host is
+  // saved as an HTTPS address (UI scan 12-14: no bubble of the browser's own).
+  const editorReady = Boolean(editor?.title?.trim() && (editor.kind === "folder" || editor.url?.trim()));
   const save = (event) => {
     event.preventDefault();
+    if (!editorReady) return;
     void run(async () => {
       if (editor.kind === "folder") {
         await mutation({
@@ -185,7 +190,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
           action: "save",
           id: editor.id || "",
           title: editor.title,
-          url: editor.url,
+          url: withHttps(editor.url),
           folder_id: folderID,
         });
       }
@@ -435,7 +440,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     className="primary"
                     type="submit"
                     form="favorite-form"
-                    disabled={saving}
+                    disabled={saving || !editorReady}
                   >
                     {saving ? tr("保存中…") : tr("保存")}
                   </button>
@@ -445,13 +450,13 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
               <form
                 id="favorite-form"
                 className="favorite-form"
+                noValidate
                 onSubmit={save}
               >
                 <label>
                   {tr("名称")}
                   <input
                     aria-label={tr("收藏名称")}
-                    required
                     maxLength={250}
                     value={editor.title}
                     onChange={(event) =>
@@ -465,8 +470,10 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                       {tr("网址")}
                       <input
                         aria-label={tr("收藏网址")}
-                        type="url"
-                        required
+                        type="text"
+                        inputMode="url"
+                        spellCheck={false}
+                        autoCapitalize="off"
                         value={editor.url}
                         onChange={(event) =>
                           setEditor({ ...editor, url: event.target.value })
