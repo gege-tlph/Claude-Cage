@@ -35,7 +35,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.getByRole("button", { name: "网络与代理", exact: true }).click();
     await page.getByRole("tab", { name: "订阅", exact: true }).click();
     const open = async () => {
-      await page.getByRole("button", { name: "添加来源", exact: true }).click();
+      await page.getByRole("button", { name: "添加订阅", exact: true }).click();
       await page.getByRole("button", { name: "手动节点", exact: true }).click();
     };
     const submit = page.getByRole("button", { name: "导入并验证", exact: true });
@@ -52,12 +52,13 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const waitDone = () => page.locator(".proxy-import").waitFor({ state: "hidden" });
     await open();
 
-    // Both pointer and keyboard open an in-flow list and restore the layout.
+    // Both pointer and keyboard open a list floating over the form; the fields
+    // stay where they are (popup menus float, 72546538, user 12-13).
     const before = await top(server);
     await protocol.click();
     await page.getByRole("listbox", { name: "协议选项", exact: true }).waitFor();
-    assert.ok(await top(server) > before, "opening the protocol list must push later fields down");
-    assert.equal(await page.getByRole("listbox").evaluate(el => getComputedStyle(el).position), "static");
+    assert.equal(await top(server), before, "opening the protocol list moved the later fields");
+    assert.equal(await page.getByRole("listbox").evaluate(el => getComputedStyle(el).position), "fixed");
     await protocol.press("Escape");
     assert.equal(await top(server), before);
     assert.equal(await protocol.evaluate(el => el === document.activeElement), true);
@@ -78,7 +79,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const userTop = await top(username());
     await auth.click();
     await page.getByRole("listbox", { name: "认证方式选项" }).waitFor();
-    assert.ok(await top(username()) > userTop);
+    assert.equal(await top(username()), userTop, "opening the authentication list moved the later fields");
     await auth.press("Escape");
     assert.equal(await top(username()), userTop);
     await hostKey().fill("ssh-ed25519 fixture-first\n\nssh-rsa fixture-second\n");

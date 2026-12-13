@@ -83,7 +83,10 @@ try {
   await page.route("**/api/browser/files/saved", (route) => route.fulfill({ json: saved }));
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
+  // A download already there at the first reading counts as seen, so the
+  // toolbar's 下载 waits for a new one; ⋯ › 下载 is always there (user 12-14).
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  await page.getByRole("menu", { name: "浏览器菜单", exact: true }).getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
   const downloads = page.getByRole("dialog", { name: "下载文件" });
   await downloads.getByText("已保存到云端", { exact: true }).waitFor();
   assert.equal(await downloads.getByRole("button", { name: "打开文件", exact: true }).count(), 0, "cloud path must not offer a local open action");
@@ -94,7 +97,9 @@ try {
   assert.ok(nativeCalls.some((item) => item.action === "browserDownloadAction" && item.connection_id === connection));
   state.account.unlocked = false;
   await page.reload();
-  await page.getByText("账户资料保存在当前云端主机", { exact: true }).waitFor();
+  // The lock screen names where the account is kept (38300da0: 存于云端主机, not 仅存于本机).
+  await page.getByRole("region", { name: "解锁 Cage lite", exact: true }).getByText("存于云端主机", { exact: true }).waitFor();
+  assert.equal(await page.getByText("仅存于本机", { exact: true }).count(), 0, "a remote lock screen must not say the account is on this computer");
   assert.ok(nativeCalls.filter((item) => item.action === "accountDevice").every((item) => item.connection_id === connection));
   assert.deepEqual(errors, []);
   console.log("PASS: remote directories, client-scoped keyboard, container resource limits, HTTP/SSE/native-account generation binding, local/cloud download distinction, password fallback and quit preserving cloud tasks");

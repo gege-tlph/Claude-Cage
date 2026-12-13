@@ -8,6 +8,8 @@ await fs.mkdir(output, { recursive: true });
 const { browser, page, state, errors } = await createWorkbench();
 try {
   state.settings.auto_language = true;
+  // 现在检测 probes through the running environment (canProbeExit, 7be0997d).
+  Object.assign(state.status, { ready: true, vm_running: true });
   await page.reload();
   // The backend answers a failed lookup the way requestError does: plain text
   // (internal/exitpolicy/location.go), without a failure header.
@@ -37,7 +39,9 @@ try {
   await chooseInline(page.getByRole("combobox", { name: "系统语言", exact: true }), "ja_JP.UTF-8");
   await chooseInline(page.getByRole("combobox", { name: "网页首选语言", exact: true }), "ja-JP");
   await page.screenshot({ path: fileURLToPath(new URL("manual-settings.png", output)) });
-  await page.locator(".settings-submit-bar").getByRole("button", { name: /^(保存|应用)$/ }).click();
+  // With the environment running the time zone and languages apply with a restart, asked first.
+  await page.locator(".settings-submit-bar").getByRole("button", { name: "应用并重启", exact: true }).click();
+  await page.getByRole("dialog", { name: "应用设置并重启环境？", exact: true }).getByRole("button", { name: "保存并重启", exact: true }).click();
   await page.locator(".settings-submit.open").waitFor({ state: "detached" });
   assert.equal(state.settings.auto_timezone, false);
   assert.equal(state.settings.auto_language, false);

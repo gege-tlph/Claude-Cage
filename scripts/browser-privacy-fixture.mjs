@@ -1,7 +1,7 @@
 // Real production controller with test deployment paths, headless display,
 // mock keychain/basic password storage and a private test-driving CDP route.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -58,7 +58,11 @@ export async function createPrivacyController({ preferences, headless = true } =
   };
   const stop = async () => {
     if (agent?.exitCode === null) {
-      const done = once(agent, 'exit'); agent.kill('SIGTERM');
+      const done = once(agent, 'exit');
+      // Windows has no SIGTERM: the agent ends at once and its browser stays,
+      // holding the profile. End the whole tree the agent started.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(agent.pid), '/T', '/F'], { stdio: 'ignore' });
+      else agent.kill('SIGTERM');
       const kill = setTimeout(() => agent.kill('SIGKILL'), 5000);
       await done; clearTimeout(kill);
     }
@@ -67,7 +71,7 @@ export async function createPrivacyController({ preferences, headless = true } =
     await stop();
     site.closeAllConnections();
     await new Promise(resolve => site.close(resolve));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   try {
     const sourceDirectory = new URL('../internal/cage/', import.meta.url);
@@ -79,9 +83,12 @@ export async function createPrivacyController({ preferences, headless = true } =
     const marker = 'const input = JSON.parse(text || "{}");';
     assert.ok(source.includes(marker));
     assert.ok(source.includes('spawn(browserBinary, flags'), 'Update the isolated browser launch adapter');
-    const adapted = source.replaceAll('/home/cage-browser', directory)
-      .replace('/etc/workbench/browser-control.json', join(directory, 'control.json'))
-      .replace('/usr/local/lib/cage-split', join(directory, 'extension'))
+    // Written into string literals of the agent: forward slashes, so a Windows
+    // path keeps its separators (Node takes C:/... as it is).
+    const literal = path => path.replaceAll('\\', '/');
+    const adapted = source.replaceAll('/home/cage-browser', literal(directory))
+      .replace('/etc/workbench/browser-control.json', literal(join(directory, 'control.json')))
+      .replace('/usr/local/lib/cage-split', literal(join(directory, 'extension')))
       .replace('spawn(browserBinary, flags', `spawn(${JSON.stringify(browserPath)}, [...flags, "--use-mock-keychain", "--password-store=basic"]`)
       .replace('"--start-fullscreen",', headless ? '"--headless=new", "--disable-background-networking",' : '"--start-fullscreen", "--disable-background-networking",')
       .replace('server.listen(18500, "127.0.0.1");', 'server.listen(0,"127.0.0.1",()=>console.log("PORT="+server.address().port));')

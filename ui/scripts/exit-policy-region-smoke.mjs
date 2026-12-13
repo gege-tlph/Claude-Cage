@@ -8,6 +8,8 @@ await fs.mkdir(output, { recursive: true });
 const { browser, page, state, errors } = await createWorkbench();
 try {
   state.settings.exit_policy = { mode: "dynamic", scope: "city", country_code: "JP", region: "Kanagawa", city: "Yokohama" };
+  // 检测出口 probes through the running environment (canProbeExit, 7be0997d).
+  Object.assign(state.status, { ready: true, vm_running: true });
   await page.reload();
   await page.route("**/api/settings/probe", route => route.fulfill({ json: {
     ip: "192.0.2.10", country: "Japan", country_code: "JP", region: "Kanagawa", city: "Kawasaki",
@@ -49,7 +51,9 @@ try {
   await page.getByText("Japan · Kanagawa · Kawasaki", { exact: true }).waitFor();
   await page.getByRole("button", { name: "用检测结果填写", exact: true }).click();
   await page.screenshot({ path: fileURLToPath(new URL("region-settings.png", output)), fullPage: true });
-  await page.locator(".settings-submit-bar").getByRole("button", { name: /^(保存|应用)$/ }).click();
+  // With the environment running the exit rules apply with a restart, asked first.
+  await page.locator(".settings-submit-bar").getByRole("button", { name: "应用并重启", exact: true }).click();
+  await page.getByRole("dialog", { name: "应用设置并重启环境？", exact: true }).getByRole("button", { name: "保存并重启", exact: true }).click();
   await page.locator(".settings-submit.open").waitFor({ state: "detached" });
   assert.equal(state.settings.exit_policy.scope, "region");
   assert.equal(state.settings.exit_policy.region, "Kanagawa");
