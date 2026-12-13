@@ -1,7 +1,7 @@
 // Another account's Claude Desktop panel (DesktopPane, account-desktops.jsx)
 // while its screen connection comes and goes: the same states, words and
-// look as the Desktop page (remote-screen.jsx, screen-connection-smoke.mjs;
-// user 12-12), over a real RFB server and Playwright's page clock.
+// look as the Desktop page (remote-screen.jsx, screen-connection-smoke.mjs),
+// over a real RFB server and Playwright's page clock.
 //   first connection hanging: nothing for 0.4 s, then 正在连接画面; given up,
 //     画面连接已断开 + 重新连接画面, which retries at once
 //   a blip: the last frame under 正在重新连接, no veil, nothing sent or kept,

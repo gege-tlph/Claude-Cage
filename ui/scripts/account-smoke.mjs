@@ -121,7 +121,7 @@ try {
   await passwordDialog.waitFor({state:'hidden'});
   assert.equal(await page.getByRole('button',{name:'修改密码',exact:true}).evaluate(el=>el===document.activeElement),true);
   await page.getByRole('button',{name:'修改密码',exact:true}).click();
-  // First the current password alone; 下一步 waits for it (user 12-13).
+  // First the current password alone; 下一步 waits for it.
   const current=passwordDialog.getByLabel('当前密码',{exact:true});
   const newPassword=passwordDialog.getByLabel('新密码',{exact:true});
   const confirmPassword=passwordDialog.getByLabel('确认新密码',{exact:true});
@@ -185,7 +185,7 @@ try {
   assert.equal(await confirmPassword.inputValue(),'changed-fixture-password');
   await passwordDialog.getByRole('button',{name:'保存密码',exact:true}).click();
   // The save says so on its own button, ✓ 完成, then the dialog closes; no
-  // line is left under the avatar (user 12-14).
+  // line is left under the avatar.
   await passwordDialog.getByRole('button',{name:'完成',exact:true}).waitFor();
   await page.screenshot({path:output+'password-saved.png'});
   await passwordDialog.waitFor({state:'hidden'});

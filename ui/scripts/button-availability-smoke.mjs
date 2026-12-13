@@ -193,7 +193,7 @@ const waitUntil = async (page, check, what) => {
     assert.deepEqual(renamed, ["default"], "the name is saved while the environment is stopped");
 
     // The default row only shows its page, as a numbered row does, so both
-    // stay while the environment starts or another job runs (user 12-13: the
+    // stay while the environment starts or another job runs (the
     // default was off while the others opened).
     const main = page.getByRole("button", { name: "主力桌面", exact: true });
     const work = page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true });

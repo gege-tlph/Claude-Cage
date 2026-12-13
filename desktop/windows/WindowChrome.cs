@@ -344,7 +344,7 @@ internal sealed partial class WindowChrome
                 bool destructive = e.Item.Tag is TrayItemMetadata { Destructive: true };
                 bool active = e.Item.Enabled && (e.Item.Selected || e.Item.Pressed);
 
-                // 退出 is red at rest too (user, 2026-12-01: design A).
+                // 退出 is red at rest too (design A).
                 Color textColor = !e.Item.Enabled
                     ? palette.IconMuted
                     : destructive

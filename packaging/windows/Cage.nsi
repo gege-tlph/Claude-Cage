@@ -28,7 +28,7 @@ ManifestSupportedOS all
   !error "OUTPUT_FILE is required"
 !endif
 ; UPDATE_ONLY builds the update installer of a release
-; (Cage-<version>-windows-amd64-update.exe, user 2026-12-01): no payload of
+; (Cage-<version>-windows-amd64-update.exe): no payload of
 ; its own; it installs the folder the App patched from the installed one
 ; (/STAGE=, internal/appupdate/patch), after checking that folder against its
 ; embedded list (FILE_MANIFEST). Otherwise it is this installer, run only by

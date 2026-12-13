@@ -215,7 +215,7 @@ async function saveDownload(item) {
   return result;
 }
 
-// The downloads a 下载 panel has shown (user 12-14: the toolbar button shows
+// The downloads a 下载 panel has shown (the toolbar button shows
 // only while there is something to see). Shared by every browser header and
 // kept across restarts; null before the first reading, when what is there
 // already counts as seen.

@@ -158,7 +158,7 @@ export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
 }
 
 // Each Desktop pane's title bar hides until the pointer rests at the pane's
-// top, unless it is pinned (user 12-13, 方案 1; it replaced #1529's collapse,
+// top, unless it is pinned (方案 1; it replaced #1529's collapse,
 // whose stored choice is not carried over). Pinning is a per-instance viewer
 // preference: unpinned unless this client stored "pinned" for the id.
 const desktopToolbarPrefix = "cage.desktop-toolbar-pinned:";

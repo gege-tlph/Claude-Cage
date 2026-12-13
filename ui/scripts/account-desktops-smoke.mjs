@@ -120,8 +120,8 @@ try {
   await renameDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "主力桌面", exact: true }).waitFor();
 
-  // Show the bound instance (its row starts nothing: 未启动 and 打开, user
-  // 12-12), start it with 打开, then verify sidebar collapse/expand and rename.
+  // Show the bound instance (its row starts nothing: 未启动 and 打开),
+  // start it with 打开, then verify sidebar collapse/expand and rename.
   await page.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true }).click();
   const pane = page.locator(`#desktop-pane-${instanceA}`);
   await pane.waitFor();
@@ -202,7 +202,7 @@ try {
 
   // Account remains available when creating a second Desktop from flat mode, and creating transitions back to expanded tree mode.
   await flatActions.getByRole("button", { name: "新建 Desktop", exact: true }).click();
-  // The account list floats under its button: 打开 Desktop stays where it was (user 12-13).
+  // The account list floats under its button: 打开 Desktop stays where it was.
   const openDesktop = page.getByRole("button", { name: "打开 Desktop", exact: true });
   const openBefore = await openDesktop.boundingBox();
   await page.getByRole("combobox", { name: "Desktop 所属账号" }).click();

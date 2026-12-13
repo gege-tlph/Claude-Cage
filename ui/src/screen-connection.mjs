@@ -1,5 +1,5 @@
 // The remote screen's connection as the viewer sees it (RemoteView in
-// views.jsx; user 12-12). A blip must not cover the screen: the last frame
+// views.jsx). A blip must not cover the screen: the last frame
 // stays, dimmed, under 正在重新连接, and only a connection that stays away
 // becomes the veil 画面连接已断开 with its button. An outage escalates once
 // (frozen frame, then veil) and never back; retries change nothing shown.

@@ -49,8 +49,7 @@ try {
   const versions = page.getByRole("region", { name: "环境组件" });
   await versions.getByText("v4.4212.0", { exact: true }).waitFor();
   await versions.getByRole("button", { name: "更新 Claude Desktop", exact: true }).click();
-  // The update keeps its own confirmation, without the install's sentence
-  // (user 12-12).
+  // The update keeps its own confirmation, without the install's sentence.
   const updateDialog = page.getByRole("dialog");
   assert.equal(await updateDialog.getAttribute("aria-label"), "更新 Claude Desktop？");
   assert.equal((await updateDialog.innerText()).includes("安装过程中部分功能将暂时不可用"), false, "no install notice before an update");

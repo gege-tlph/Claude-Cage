@@ -109,7 +109,7 @@ func entryRequest(s *Server, method, path, body string, cookies []*http.Cookie, 
 }
 
 // A web browser no longer uses this computer's workbench through the
-// desktop entry (user 12-14): with a session from a plain launch ticket it is
+// desktop entry: with a session from a plain launch ticket it is
 // refused before anything is forwarded or served, the account unlocked by
 // 记住我 included.
 func TestDesktopEntryRefusesABrowser(t *testing.T) {

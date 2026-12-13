@@ -64,7 +64,7 @@ export function ClaudeDesktop({
   const [jobID, setJobID] = useState("");
   // A Desktop job that failed while this page was not open (from home's
   // failure tools, 关于, another page): its failure shows here, as one that
-  // failed on the page does, and nowhere else (user 12-12).
+  // failed on the page does, and nowhere else.
   // Closed stays closed for that job when the page is left and opened again
   // (live test L41, 12-12): kept outside the page, for this window.
   const [closedFailure, setClosedFailureState] = useState(() => closedDesktopFailure);
@@ -95,7 +95,7 @@ export function ClaudeDesktop({
   const held = busy || offline;
   // Installing, updating or opening the app is a wait like the
   // environment's: the startup animation, the step, and for the install a
-  // bar (environment-veil.jsx, user 12-11). Before its state is first read
+  // bar (environment-veil.jsx). Before its state is first read
   // the page waits under its name.
   const ownWait = busy && ownJob && status.job.kind !== "claude-desktop-stop" ? status.job.kind : "";
   // The install alone can be stopped (停止安装): nothing of the user's is
@@ -110,7 +110,7 @@ export function ClaudeDesktop({
   }[ownWait] || (!desktop && !statusError && status.vm_running ? "Claude Desktop" : "");
   const installBar = desktopInstallProgress(status.job);
   // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
-  // the page starts nothing; 打开 alone does (user 12-12).
+  // the page starts nothing; 打开 alone does.
   const notStarted = Boolean(desktop?.installed && !desktop.running && status.vm_running && !waitTitle);
   const opening = startSent && (submitting || Boolean(jobID));
   // 打开, 下载并安装 and 更新 / 修复安装 each send a job of the page's own.

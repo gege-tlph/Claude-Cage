@@ -44,7 +44,7 @@ export const terminalAccountRequest = (path, options) => api("/cli" + path, opti
 // The remote screen (noVNC) of the browser and Claude Desktop pages. What it
 // shows while its connection comes and goes is screen-connection.mjs's call:
 // nothing for a quick connection, the last frame under 正在重新连接 through a
-// blip, the veil 画面连接已断开 when the screen stays away (user 12-12).
+// blip, the veil 画面连接已断开 when the screen stays away.
 // onDisconnect: a connection that worked dropped (the page may read its
 // state again). onReopen: offered on the veil after REOPEN_AFTER.
 export const RemoteView = forwardRef(function RemoteView(

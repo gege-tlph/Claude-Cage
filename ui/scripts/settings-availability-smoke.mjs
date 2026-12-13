@@ -61,7 +61,7 @@ try {
   await waitUntil(page, async () => !(await held("fieldset.settings-reach")), "密码保险箱 back with the connection");
 
   // A trusted-local account without a password: 查看密码 and 复制密码 take
-  // the system's sign-in in this computer's window (user 12-13, D3; was A7);
+  // the system's sign-in in this computer's window (D3; was A7);
   // from elsewhere they say 仅限在本机操作 (password-vault-smoke).
   const reveal = page.getByRole("button", { name: "查看密码", exact: true });
   await reveal.waitFor();

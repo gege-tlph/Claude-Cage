@@ -1,5 +1,5 @@
 // placeUnder floats a panel under the button that opened it, as Modal's
-// anchor and the ⋯ menu do (user 12-14: 收藏夹 and 下载 opened at fixed
+// anchor and the ⋯ menu do (收藏夹 and 下载 used to open at fixed
 // places of the window): its top 6px below the button, its right edge on the
 // button's, kept 8px inside the window; it grows no lower than the window.
 export const PLACE_GAP = 6;

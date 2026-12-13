@@ -13,7 +13,7 @@ import { desktopPercent, stepCount } from "./job-steps.mjs";
 // message stands for, for the safety checklist link. Opening the default
 // Claude Desktop says its step on the Desktop page only (desktop-install-job.mjs):
 // here the resting text stays. Its install and update say theirs here too,
-// with the percent (user 12-13: 更新 started on 设置 › 关于).
+// with the percent (also for 更新 started on 设置 › 关于).
 export function statusMessage({ job, running = false, ready = false, remote = false } = {}) {
   if (job?.running && (!desktopPageJob(job) || desktopInstallJob(job))) {
     const text = job.stage || job.message || "";

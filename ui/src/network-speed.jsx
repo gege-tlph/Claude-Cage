@@ -24,7 +24,7 @@ function speedLabel(value) {
 
 // One sampler for the whole status bar (useSpeedSampler in StatusBar): the
 // bar item, the 「⋯」 row and the network popup all show its last rate, so
-// opening any of them shows a number at once (user 12-08). It reads every
+// opening any of them shows a number at once. It reads every
 // second while one of them is on screen, every 5 s otherwise.
 let viewers = 0;
 const wakers = new Set();

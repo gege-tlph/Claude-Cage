@@ -10,7 +10,7 @@ import { useLayoutEffect } from "react";
 // stays on the workbench side of the sidebar, expanded or collapsed (12-08).
 // align "center": centred on the button, but never left of the button's
 // container (the status bar), so it still stays off the sidebar (the network
-// item, user 12-08).
+// item).
 export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;

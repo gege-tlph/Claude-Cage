@@ -8,7 +8,7 @@ import { FailureCard } from "./failure-card";
 import { updateFailure } from "./update-failure.mjs";
 import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
-// The app icon, not the workbench's cage mascot (user 12-14); drawn by
+// The app icon, not the workbench's cage mascot; drawn by
 // packaging/windows/make-icons.py from the icon's large design, one image per
 // display scale so the pixels are not resampled. Files, not inlined: Chrome
 // treats data: candidates as cached and always takes the largest.
@@ -49,7 +49,7 @@ function updaterResult(state) {
 const clockTime = (value) => new Date(value).toLocaleTimeString(activeInterfaceLanguage(), { hour: "2-digit", minute: "2-digit" });
 
 // The update state as one row: a status circle, its name, and the one action
-// that comes next (user, 2026-12-01: design A). With a failure card below, the
+// that comes next (design A). With a failure card below, the
 // card says why and the row only names the state.
 function updateRow(item, own, checking, failure, tr) {
   const phase = own?.state.phase;
@@ -159,7 +159,7 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
           <span>{build?.version ? `${version} · ${channel}` : version}</span>
-          {/* The build stays here; only the tray shows the version alone (user 12-14). */}
+          {/* The build stays here; only the tray shows the version alone. */}
           <span className="about-commit">{commit}{build?.modified && <span className="about-tag">{tr("含未提交修改")}</span>}</span>
         </div>
       </div>

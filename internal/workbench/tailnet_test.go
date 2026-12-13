@@ -89,7 +89,7 @@ func TestTailnetActionsGoToThePlugin(t *testing.T) {
 }
 
 // Until Tailscale is installed the panel is told so; installing registers
-// the plugin once and remembers that the user asked for it.
+// the plugin once and remembers that it was asked for.
 func TestTailnetPluginIsRegisteredOnce(t *testing.T) {
 	s := testServer(t)
 	s.ready = true

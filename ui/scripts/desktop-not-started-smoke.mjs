@@ -1,4 +1,4 @@
-// Showing a Claude Desktop never starts it (user 12-12): the Desktop page and
+// Showing a Claude Desktop never starts it: the Desktop page and
 // another account's panel show 未启动 and 打开 for an installed app that does
 // not run, send no start and open no screen connection; 打开 alone starts it,
 // and the screen then connects as before (a real RFB display,
@@ -140,7 +140,7 @@ try {
   assert.equal(starts(`/desktop-instances/${instance}/start`), 1);
 
   // 关闭实例: it asks and stops the instance; the panel stays, under 未启动
-  // and 打开, as the default Desktop's page does (user 12-13). 关闭实例 is on
+  // and 打开, as the default Desktop's page does. 关闭实例 is on
   // the pane's title bar, which comes down at the top edge (unpinned).
   await revealDesktopTitleBar(page, pane);
   await pane.getByRole("button", { name: "关闭实例", exact: true }).click();
@@ -176,7 +176,7 @@ try {
   assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
 
   // A numbered Desktop's row and 向右拆分 only show it, so they wait for
-  // nothing but the backend (canShowDesktop, user 12-12): usable while a job
+  // nothing but the backend (canShowDesktop): usable while a job
   // runs, where the panel's 打开 waits (canDesktopAction).
   const anyRow = sidebar.getByRole("button", { name: /^#01 工作账号 · / });
   state.status = { ...state.status, job: { id: "project-1", kind: "project", running: true, message: "正在打开项目" } };

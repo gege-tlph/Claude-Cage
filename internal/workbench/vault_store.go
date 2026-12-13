@@ -161,7 +161,7 @@ func (db *vaultData) save(entry vaultEntry) error {
 }
 
 // After 查看密码 or 复制密码 is verified, the same window shows or copies
-// again without asking for a minute (user 12-13, D1). A grace is a token the
+// again without asking for a minute (D1). A grace is a token the
 // page keeps in memory only: it forgets it when the window loses focus or is
 // left, and sends "forget" so it ends here too. Locking ends every grace (the
 // key goes; unlocking again rotates the lease it was bound to), and so does

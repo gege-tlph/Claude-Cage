@@ -56,8 +56,8 @@ export function SetupBack({ onClick, disabled }) {
   );
 }
 
-// What each page of the Ferry first run is for, behind its 「?」 (the user
-// asked for it, 2026-11-30): the page itself only names things.
+// What each page of the Ferry first run is for, behind its 「?」:
+// the page itself only names things.
 export const FERRY_HELP = {
   relay: ["前置订阅", [
     "前置订阅是你自己的代理订阅（例如机场订阅）。在国内直接连不上 Ferry，Cage 先经它连到外网，再经它连接 Ferry。",
@@ -243,7 +243,7 @@ const ferryUnreachable = (e) => e?.recovery === "ferry-unreachable";
 //
 // With an account already there (inline, the 「从 Ferry 导入」 card of the proxy
 // settings), the same pages run without the account. Either way what was
-// filled in before is kept (user, 2026-11-30): the relay subscription imported
+// filled in before is kept: the relay subscription imported
 // before is used again unless replaced (only its host is shown: the link is a
 // credential), and the Ferry address and user name last typed come from
 // ferry.json (last_server, last_user). The password never is.
@@ -656,8 +656,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     );
   };
   // A page's progress is its button alone (「正在登录 Ferry…」, 「正在导入出口…」):
-  // no list of steps above it (user, 2026-11-30: 「收到这个按钮里，不然页面
-  // 太杂了」). After a failure, the failed step and why.
+  // no list of steps above it. After a failure, the failed step and why.
   const progress = (keys) => {
     if (!error || busy) return null;
     const failed = keys.find((key) => states[key] === "failed");

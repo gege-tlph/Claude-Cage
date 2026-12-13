@@ -32,7 +32,7 @@ fixture=await createWorkbench({nativeRequest:async(body)=>{
 const {page,state,browser,errors}=fixture;
 const menu=()=>page.getByRole('button',{name:/^账户菜单，/});
 // 设置 › 账户 opens from the avatar menu's 账户 (its 设置 opens 通用 since 695d9f45).
-// A success says nothing: the switch is the answer (user 12-13, S9).
+// A success says nothing: the switch is the answer (S9).
 const settled=async(toggle,on)=>{
  for(let i=0;i<100&&!((await toggle.isChecked())===on&&await toggle.isEnabled());i++)await page.waitForTimeout(50);
  assert.equal(await toggle.isChecked(),on);

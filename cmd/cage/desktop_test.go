@@ -35,7 +35,7 @@ func captureStderr(t *testing.T, f func()) string {
 }
 
 // `cage desktop` without --json no longer opens the workbench in a web
-// browser (user 12-14): it says to use the app and starts nothing.
+// browser: it says to use the app and starts nothing.
 func TestDesktopWithoutJSONPointsToTheApp(t *testing.T) {
 	calls := 0
 	previous := desktopEntry

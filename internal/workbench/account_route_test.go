@@ -11,7 +11,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
-// Account exits and their 前置 (user, 2026-12-01): Ferry's exits go through
+// Account exits and their 前置: Ferry's exits go through
 // the environment's 前置, other nodes through one the account chose, and
 // accounts on a Ferry exit move with it.
 func accountRouteServer(t *testing.T) (*Server, map[string]string) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-// Project selection serves the home page only (user 12-11):
+// Project selection serves the home page only:
 // - home: the one highlight is the current project; a click on another
 //   project makes it current, a click on the current one opens/closes it;
 // - elsewhere: project rows carry no highlight and a click only opens/closes;

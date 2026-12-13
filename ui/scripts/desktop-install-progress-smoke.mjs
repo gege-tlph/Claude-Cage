@@ -1,7 +1,7 @@
-// A Claude Desktop install (and its opening) shows its progress on the Claude Desktop page alone
-// (user 12-12): the page's veil with the bar. The home page shows no install
+// A Claude Desktop install (and its opening) shows its progress on the Claude Desktop page alone:
+// the page's veil with the bar. The home page shows no install
 // card and no progress line, the browser no progress line; the status bar
-// says the install with its percent (user 12-13), its opening not; claude.ai, the browser, the Desktop entry and the project menu stay
+// says the install with its percent, its opening not; claude.ai, the browser, the Desktop entry and the project menu stay
 // usable. The install holds the backend's lock shared (方案 2, cage-6d
 // 12-12): 新建终端 and closing a terminal, 添加项目, 打开文件, 恢复编辑器,
 // 重命名, 编辑项目 and 移除项目 run during it, and their requests go out;
@@ -93,9 +93,9 @@ const addProject = sidebar.getByRole("button", { name: "添加项目", exact: tr
 const newTerminal = sidebar.getByRole("button", { name: /^在 .+ 新建终端$/ }).first();
 const statusText = page.locator(".status-bar .status-message");
 // The page's waits; an installed app that does not run shows 未启动 and 打开
-// in a veil of its own (.desktop-not-started, user 12-12).
+// in a veil of its own (.desktop-not-started).
 const installVeil = page.locator(".claude-desktop-view .environment-veil:not(.desktop-not-started)");
-// Every install and repair starts behind one sentence (user 12-12): the
+// Every install and repair starts behind one sentence: the
 // dialog's title, the sentence alone, and 取消 beside the action's button.
 // cancel: 取消 first, which sends nothing; the action's button sends one
 // install. The update has none of it (claude-desktop-update-smoke.mjs).
@@ -130,7 +130,7 @@ const assertQuietElsewhere = async (where, { install = true } = {}) => {
   assert.equal(await page.locator(".progress-line").count(), 0, `${where}: no progress line`);
   assert.equal(await page.locator(".setup-progress").count(), 0, `${where}: no install card`);
   assert.equal(await page.getByText("正在安装环境").count(), 0, `${where}: no 正在安装环境`);
-  // The install says itself in the status bar with its percent (user 12-13);
+  // The install says itself in the status bar with its percent;
   // the opening does not.
   if (install) assert.match(await statusText.innerText(), /^安装 Claude Desktop \d+%$/, `${where}: the status bar says the install`);
   else assert.equal(await statusText.filter({ hasText: "Claude Desktop" }).count(), 0, `${where}: the status bar says nothing of the opening`);
@@ -199,7 +199,7 @@ try {
   await installVeil.getByRole("heading", { name: "正在安装 Claude Desktop", exact: true }).waitFor();
   assert.deepEqual(posts, ["/claude-desktop/install"], "opening the page starts no job");
 
-  // Opening the default Desktop is the page's own too (user 12-12): its
+  // Opening the default Desktop is the page's own too: its
   // wait there, nothing elsewhere.
   state.status.job = { id: "open-1", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop…" };
   await installVeil.getByRole("heading", { name: "正在打开 Claude Desktop", exact: true }).waitFor();
@@ -218,8 +218,8 @@ try {
   assert.ok(await page.locator(".progress-line").count() > 0, "an environment job keeps the line");
   await statusText.filter({ hasText: "准备环境" }).waitFor();
   assert.ok(await claudeWeb.isDisabled(), "an environment job still holds claude.ai");
-  // The Desktop entry only shows the page, as a numbered Desktop's row does
-  // (user 12-13): it stays, and opening the page starts nothing.
+  // The Desktop entry only shows the page, as a numbered Desktop's row does:
+  // it stays, and opening the page starts nothing.
   assert.ok(await desktopEntry.isEnabled(), "the Desktop entry stays during an environment job");
   const postsDuringJob = posts.length;
   await desktopEntry.click();
@@ -229,7 +229,7 @@ try {
   await page.locator(".setup-progress").waitFor();
   await assertLockWaits("an environment job");
 
-  // 停止安装 (user 12-12): the install alone stops, nothing of the user's is
+  // 停止安装: the install alone stops, nothing of the user's is
   // lost, so no confirmation; the page is back where it was, and nothing
   // anywhere reads as a failure.
   state.status.job = { id: "setup-1", kind: "setup", running: false, message: "已完成", stage: "已完成" };
@@ -447,7 +447,7 @@ try {
   }
   state.status.job = { ...install, running: false, message: "已完成", stage: "已完成" };
 
-  // A failed install, update or opening (user 12-12): the Desktop page's
+  // A failed install, update or opening: the Desktop page's
   // own. Home shows no failure card; the status bar says 失败 with the red dot
   // on 操作日志, as for any failure; the Desktop page shows the failure though
   // it was not open when the job failed.

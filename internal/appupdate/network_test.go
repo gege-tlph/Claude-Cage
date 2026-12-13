@@ -178,7 +178,7 @@ func TestLiveAboutWithStoppedCageProxy(t *testing.T) {
 }
 
 // With a 前置 on the environment's route the update goes through it first,
-// then this computer's network, then the whole route (user, 2026-12-01).
+// then this computer's network, then the whole route.
 func TestUpdateTriesRelayThenHostThenWholeRoute(t *testing.T) {
 	type counts struct{ relay, host, managed int }
 	ok := func(n *int) http.RoundTripper {

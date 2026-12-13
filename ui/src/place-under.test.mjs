@@ -3,7 +3,7 @@ import test from "node:test";
 import { placementUnder } from "./place-under.mjs";
 
 // A panel opened from a toolbar button floats under it, its right edge on the
-// button's, inside the window (user 12-14).
+// button's, inside the window.
 test("a panel hangs under its button, right edges together", () => {
   const button = { right: 1156, bottom: 75 };
   assert.deepEqual(placementUnder(button, 380, { width: 1280, height: 800 }), { left: 776, top: 81, maxHeight: 711 });

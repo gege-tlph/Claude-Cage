@@ -746,7 +746,7 @@ func run() int {
 	if args[0] == "update-tools" {
 		// The interface asked first (更新环境工具) and has no terminal: a
 		// running environment whose project share fell off is restarted to
-		// remount it, as before #1636 (user D34, 12-12).
+		// remount it, as before #1636 (D34).
 		if result := cli.Main([]string{"--repair", "run", "true"}, cli.Stdio()); result != 0 {
 			return result
 		}
@@ -896,8 +896,8 @@ func fail(err error) int {
 }
 
 // errDesktopNeedsApp answers `cage desktop` without --json: the workbench
-// opens only in this computer's Cage lite window, never in a web browser
-// (user 12-14). `cage up` opens that window.
+// opens only in this computer's Cage lite window, never in a web browser.
+// `cage up` opens that window.
 var errDesktopNeedsApp = errors.New("请在 Cage lite 应用中使用工作台（打开应用或运行 cage up）")
 
 // desktopEntry starts or reuses the desktop entry; tests replace it.

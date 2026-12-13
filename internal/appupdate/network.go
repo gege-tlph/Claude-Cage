@@ -13,7 +13,7 @@ import (
 )
 
 // Application maintenance goes through the environment's 前置 first when its
-// route has one (user, 2026-12-01: in China the update source is reached the
+// route has one (in China the update source is reached the
 // way Ferry is), then host proxy settings, and opens the whole route only
 // after both failed to connect. HTTP errors retain their original meaning,
 // including release absence and update-source rate limits, except those that

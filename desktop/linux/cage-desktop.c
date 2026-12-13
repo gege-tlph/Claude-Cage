@@ -1134,7 +1134,7 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
         else reply_error(reply, "Linux 版本使用账户密码解锁。");
     } else if (!strcmp(name, "verifySystemAccount")) {
         /* No system sign-in to ask for here: the page asks for the account
-           name in its place (user 12-11). */
+           name in its place. */
         if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"available\":false}");
         else reply_json(reply, context, "{\"verified\":false}");
     } else if (!strcmp(name, "appReference")) {

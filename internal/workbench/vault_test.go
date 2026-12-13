@@ -192,7 +192,7 @@ func TestVaultOriginAndDuplicateUpdate(t *testing.T) {
 	}
 }
 
-// 查看密码 / 复制密码 (user 12-13): the system's sign-in stands for the
+// 查看密码 / 复制密码: the system's sign-in stands for the
 // password in this computer's own window only; after a verification the same
 // window shows again without asking for a minute (D1), until it forgets the
 // grace, the account locks, or the minute ends.
@@ -291,7 +291,7 @@ func TestVaultRevealSystemProofAndGrace(t *testing.T) {
 }
 
 // An account without a password (受信任的本机) shows and copies with the
-// system's sign-in, in this computer's own window only (user 12-13, D3).
+// system's sign-in, in this computer's own window only (D3).
 func TestVaultRevealTrustedLocalNeedsSystemSignIn(t *testing.T) {
 	s := testServer(t)
 	a, err := loadLocalAccount(s.profile)

@@ -3,7 +3,7 @@
    :where adds no weight, so a place with its own style keeps it. The phone
    page has no --accent or --ease-out: the fallbacks stand in. */
 
-/* One switch size everywhere (user 12-10): settings, popup menus, plugins,
+/* One switch size everywhere: settings, popup menus, plugins,
    Claude accounts. Every switch style reads these. The sizes are multiples of
    4 CSS px, so the knob lands on whole screen pixels at 100–200% display
    scale; a 3px inset is 4.5px at 150%, and the knob rounded to 4 on one side

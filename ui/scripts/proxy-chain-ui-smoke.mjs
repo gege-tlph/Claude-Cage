@@ -94,7 +94,7 @@ try {
  await bar.getByRole('button',{name:'放弃修改',exact:true}).click();
  assert.equal(await hops.count(),3);
  await page.getByRole('button',{name:'单节点',exact:true}).click();
- // 单节点 keeps one 出口 slot (user 12-08); the chain's rows are gone.
+ // 单节点 keeps one 出口 slot; the chain's rows are gone.
  assert.equal(await hops.count(),1);
  assert.equal(await page.getByRole('list',{name:'链式代理'}).count(),0);
  await apply.click(); await settle();

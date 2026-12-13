@@ -3,7 +3,7 @@
 
 /* While settings are open the status bar sits at the window's bottom
    (StatusBarHost), after the settings sidebar, which runs down to the
-   bottom, and under the submit bar (user, 2026-11-28; sidebar-edge.mjs). */
+   bottom, and under the submit bar (sidebar-edge.mjs). */
 .settings-page .settings-main { margin-bottom: var(--status-bar-height, 0px); }
 .status-bar-slot, .status-bar-host { display: contents; }
 .status-bar-slot.is-empty { display: block; flex: none; height: var(--status-bar-height, 0px); }

@@ -3,7 +3,7 @@
 // setting; nothing asks when they become pending; the status bar's 待重启
 // lists them and offers 立即重启, which sends one restart, or 放弃修改. A
 // setting set back to what the environment runs with is saved without a
-// restart (user 12-10).
+// restart.
 import assert from "node:assert/strict";
 import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 

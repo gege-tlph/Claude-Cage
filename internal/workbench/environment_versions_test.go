@@ -471,7 +471,7 @@ func TestMissingOrTruncatedManifestFailClosesAndRecoversOnReattach(t *testing.T)
 	}
 }
 
-// The About page's version reading is kept (user 12-13): opening the page
+// The About page's version reading is kept: opening the page
 // again reads nothing until a job ends or the page asks to refresh.
 func TestEnvironmentVersionsKeptUntilAJobEndsOrARefresh(t *testing.T) {
 	s := testServer(t)

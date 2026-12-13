@@ -1,5 +1,5 @@
 """Sign-ins the environment keeps, cleared after a keyless password reset or
-after the account is deleted (user 12-11).
+after the account is deleted.
 
 Cleared: Claude Code logins (every account), Claude Desktop logins and the
 keyrings sealed with the old account key, the browser's site cookies and

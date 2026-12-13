@@ -35,7 +35,7 @@ export function Notice({ text, tone, count, action, onClose }) {
         {body && <p>{localizeBackendMessage(body, tr)}</p>}
         <SafetyChecklistButton message={text} />
       </div>
-      {/* The step back sits on the notice's line, before its X (user 12-13). */}
+      {/* The step back sits on the notice's line, before its X. */}
       {action && <button type="button" className="notice-action"
         onClick={() => { close.current(); action.run(); }}>{tr(action.label)}</button>}
       <button type="button" className="icon-button" aria-label={tr("关闭")} onClick={() => close.current()}><X size={15} /></button>

@@ -1,4 +1,4 @@
-// Home page greeting and recent sessions (user 12-08). The greeting shows in
+// Home page greeting and recent sessions. The greeting shows in
 // every calm or passing state once set up; see main.jsx (greeting).
 import React, { useEffect, useMemo, useState } from "react";
 import { Archive, EyeOff, ListX, Pencil, Pin, PinOff, TerminalSquare } from "lucide-react";
@@ -9,7 +9,7 @@ import { CageLogo } from "./cage-logo.jsx";
 import { reducedMotion } from "./status-phase.mjs";
 import "./home-greeting.css";
 
-// Microcopy: the one place exempt from "names and states only" (user 12-08).
+// Microcopy: the one place exempt from "names and states only".
 // Ours, not Claude's; some lean on the cage.
 const LINES = [
   "今天想做点什么？",
@@ -22,7 +22,7 @@ const LINES = [
   "又见面了",
   "慢慢来，比较快",
   "写点能跑的东西吧",
-  // Nonsense (user 12-08: 胡言乱语).
+  // Nonsense.
   "今天的 bug 看起来很好吃",
   "键盘已预热至 37°C",
   "据说多敲几下回车，代码会自己跑起来",
@@ -73,7 +73,7 @@ function timeGreeting(hour) {
   return "夜深了";
 }
 
-// The typing rhythm (user 12-10: two quick blinks and gone felt hurried).
+// The typing rhythm.
 // The caret fades in and waits a moment, the line types at an easy pace
 // with a breath at punctuation, each character easing in; then the caret
 // blinks slowly three times and fades. home-greeting.css takes the caret
@@ -87,7 +87,7 @@ export const TYPING = {
   fadeMs: 800,
 };
 
-// Typed out a character at a time behind a caret (user 12-08). The rest of
+// Typed out a character at a time behind a caret. The rest of
 // the line holds its place unseen, so centred text does not drift while it
 // types. The caret stays solid while it types, as an editor's does.
 // Reduced motion (the system setting or 外观's own switch) shows the whole
@@ -134,7 +134,7 @@ function Typed({ text }) {
 
 // Logo, 「晚上好，名字」 large, a quip muted under it. A new quip each time
 // the home page is entered (the component mounts again); none in between,
-// and no button to change it (user 12-08). While the environment stops,
+// and no button to change it. While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
 // the same quip comes back after. mood, arrival: the crab's
 // (cage-logo.jsx: its mood, the arrival it waves for).
@@ -214,14 +214,15 @@ export function recentRows(sessions, prefs) {
 
 // How far the home block rises for the list below it: about a third of the
 // list's height, so the whole sits a little above the middle; nothing with no
-// rows (user 12-08: 100px was too much, and empty below after 清空).
+// rows (a fixed 100px rose too far, and left the space below empty after
+// 清空).
 export function recentLift(rows) {
   return rows > 0 ? Math.round((54 + 38 * rows) * 0.35) : 0;
 }
 
 // Up to four sessions, newest first; a click resumes one. The row carries
 // nothing else: a right click (or the menu key) opens its menu under it,
-// with the sidebar's own session actions and 从最近会话移除 (user 12-08).
+// with the sidebar's own session actions and 从最近会话移除.
 // 清空 empties the list. With nothing left the section is not shown.
 export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRename, onPin, onArchive }) {
   const tr = useTranslation();

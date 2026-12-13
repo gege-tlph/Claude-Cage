@@ -1,4 +1,4 @@
-// The avatar menu (account.jsx AccountMenu; user 12-14, mock B, 695d9f45):
+// The avatar menu (account.jsx AccountMenu; mock B, 695d9f45):
 // its items in their groups and order; 账户, 密码保险箱, 已归档会话, 设置 and
 // 关于 open their settings sections; 外观 and 语言 switch in place with the
 // menu open, and are saved; the line under the name names only a state to

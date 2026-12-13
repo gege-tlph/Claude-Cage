@@ -5,7 +5,7 @@ import { useTranslation } from "./interface-language.mjs";
 
 // One sampler for the whole status bar (useLatencySampler in StatusBar): the
 // bar item, the 「⋯」 row and the network popup all show its last sample, so
-// opening any of them shows a number at once (user 12-08). It probes the
+// opening any of them shows a number at once. It probes the
 // exit node only while one of them is on screen, every 30 s, as 0.2.9 did
 // (review 12-08 P-1); with none shown it waits, keeping the last sample. A
 // view opening measures at once when the last sample is 30 s old or more.
@@ -99,7 +99,7 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
 }
 
 // Without a sample (no environment, no proxy) it says 暂无数据, as the speed
-// item, and greys out with it (user 12-10; was 延迟 — on the bar). inMenu:
+// item, and greys out with it (was 延迟 — on the bar). inMenu:
 // the popup's row already says 延迟, so measuring drops the word (检测中…).
 // watch: false for a bar slot folded into 「⋯」, which stays mounted but is
 // not on screen.

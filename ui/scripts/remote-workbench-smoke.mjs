@@ -84,7 +84,7 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   // A download already there at the first reading counts as seen, so the
-  // toolbar's 下载 waits for a new one; ⋯ › 下载 is always there (user 12-14).
+  // toolbar's 下载 waits for a new one; ⋯ › 下载 is always there.
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menu", { name: "浏览器菜单", exact: true }).getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
   const downloads = page.getByRole("dialog", { name: "下载文件" });

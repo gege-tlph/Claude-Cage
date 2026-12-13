@@ -121,7 +121,7 @@ func (s *Server) vaultMutation(w http.ResponseWriter, r *http.Request) {
 // verifyVaultReveal confirms 查看密码 or 复制密码: the account password, or
 // in this computer's own window the system's sign-in (system_proof). An
 // account without a password (受信任的本机) has only the system's sign-in,
-// and only in that window (user 12-13, D3).
+// and only in that window (D3).
 func (s *Server) verifyVaultReveal(r *http.Request, password, systemProof string) error {
 	if systemProof != "" {
 		return s.checkProofWithoutPassword(r, accountProof{SystemProof: systemProof}, false)

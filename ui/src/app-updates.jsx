@@ -24,8 +24,8 @@ export function useAppUpdates() {
   current.current = state;
   const requestPending = useRef(false);
   const lastCheck = useRef(0);
-  // A newer version downloads by itself and then waits for a click (user
-  // 12-14, Codex as the model): a download nobody asked for neither opens
+  // A newer version downloads by itself and then waits for a click
+  // (as in Codex): a download nobody asked for neither opens
   // the install prompt when it is ready nor announces its failure.
   const [quiet, setQuiet] = useState(false);
   const autoDownloaded = useRef("");
@@ -168,7 +168,7 @@ export function AppUpdateDialog({ updates, onStatus }) {
     <button className="primary" disabled={stopping} onClick={install}>{error ? tr("重试") : tr("停止环境并安装")}</button>
   </>}>
     <div className="modal-body">
-      {/* One sentence naming what ends (user 12-11). */}
+      {/* One sentence naming what ends. */}
       <p>{tr("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。")}</p>
       {state.officialUpgrade && <p>{tr("将切换为官方签名版，本地源码改动不保留。")}</p>}
       {stopping && <p role="status"><LoaderCircle size={16} className="spin" />{" " + tr("正在停止环境…")}</p>}
@@ -221,8 +221,8 @@ export function AppUpdateButton({ updates }) {
     : state.officialUpgrade ? tr("更新至 {0}。当前为本地未签名构建，更新后将切换为官方签名发行版（配置、账户、项目和虚拟机磁盘会保留，本地源码改动不会保留）。", state.latestVersion)
     : tr("更新至 {0}。先下载并验证，安装前会提示你保存工作并手动停止环境。", state.latestVersion);
   // A small plain disc at the end of the account row, a size under the
-  // avatar, in the ink colour; its state is in the hint over it (user 12-14:
-  // the gold 32px disc was too loud; Codex as the model). No text inside, so
+  // avatar, in the ink colour; its state is in the hint over it (in
+  // place of a gold 32px disc; as in Codex). No text inside, so
   // the app's own hint shows the label (icon-hints.jsx).
   const circumference = 2 * Math.PI * 7;
   return (

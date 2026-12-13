@@ -36,8 +36,8 @@ func TestOnlyUsableAccountIsUsedOutsideAllocation(t *testing.T) {
 }
 
 // A verified shell login not added to scheduling is a choice the user may
-// mean: the one account outside rotation is not picked silently (user,
-// 2026-11-30); both are named instead.
+// mean: the one account outside rotation is not picked silently;
+// both are named instead.
 func TestShellLoginNotAddedStillCountsAsAChoice(t *testing.T) {
 	shell := claudeGuestSnapshot{LoggedIn: true, Email: "d@example.org", Organization: "home"}
 	s := allocationServer(t,

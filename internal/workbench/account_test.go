@@ -214,7 +214,7 @@ func TestLoginRequiresValidPasswordBeforeProtectedAPIs(t *testing.T) {
 	}
 }
 
-// One account per computer: there is no sign-out (user 12-11), only 锁定.
+// One account per computer: there is no sign-out, only 锁定.
 func TestAccountHasNoLogout(t *testing.T) {
 	s := testServer(t)
 	if w := request(s, "POST", "/api/account/logout", s.origin, "{}", true); w.Code != http.StatusNotFound {

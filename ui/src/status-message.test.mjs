@@ -26,7 +26,7 @@ test("opening Claude Desktop says its step on the Desktop page only; its install
   const opening = { id: "d", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop" };
   assert.deepEqual(statusMessage({ job: opening, running: true, ready: true }), { text: "", tone: "", raw: "" });
   assert.equal(statusMessage({ job: opening, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复");
-  // user 12-13: 更新 on 设置 › 关于 says itself in the status bar, with the percent.
+  // 更新 on 设置 › 关于 says itself in the status bar, with the percent.
   for (const [kind, stage] of [["claude-desktop-install", "安装 Claude Desktop"], ["claude-desktop-update", "更新 Claude Desktop"]]) {
     const job = { id: "d", kind, running: true, stage, message: "正在下载并安装 Claude Desktop…", setup_progress: { phase: "desktop", received: 455, total: 1000 } };
     assert.deepEqual(statusMessage({ job, running: true, ready: true }), { text: stage, tone: "busy", raw: "", count: "45%" }, kind);

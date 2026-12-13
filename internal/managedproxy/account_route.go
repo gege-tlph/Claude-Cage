@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// Account exits and their 前置 (user, 2026-12-01).
+// Account exits and their 前置.
 //
 // An account exit is a node a Claude account goes out through instead of
 // the environment's route. It used to be the node as imported, so a Ferry

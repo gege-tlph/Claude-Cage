@@ -1,4 +1,4 @@
-// The crab's moods wherever the mark moves (crab-motion.mjs, user 12-12):
+// The crab's moods wherever the mark moves (crab-motion.mjs):
 //   (a) the home page while stopped: asleep, three z's rising; no wave on
 //       arriving asleep; without motion (the system's or the app's setting)
 //       nothing moves and the z's stay in place

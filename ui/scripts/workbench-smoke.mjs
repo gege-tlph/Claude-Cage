@@ -257,7 +257,7 @@ try {
   await shot("settings-region-minimum");
   await page.keyboard.press("Escape");
   // Escape with changes in the submit bar stays and flashes the bar; after 放弃修改 the page
-  // is left by hand (settings submit bar, user 11-28: no dialog).
+  // is left by hand (settings submit bar: no dialog).
   await page.locator(".settings-submit-bar.is-attention").waitFor();
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   await page.locator(".settings-submit.open").waitFor({ state: "detached" });

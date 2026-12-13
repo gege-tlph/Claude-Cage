@@ -110,7 +110,7 @@ try {
   assert.equal(state.appearance.lightTheme.colors.chrome, originalChrome);
   await customize();
   checks.push("自定义弹窗：分组切换、即时生效、终端和 ANSI 独立覆盖、无效 HEX 不提交、Esc 关闭、我的主题位置不变");
-  // The head drags the dialog (user 12-12): it stays inside the window, a
+  // The head drags the dialog: it stays inside the window, a
   // double-click on the head puts it back, the close button still closes.
   {
     const head = editor().locator(".modal-head");

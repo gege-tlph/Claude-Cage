@@ -281,8 +281,8 @@ function accountCaption(profile, masked) {
 }
 
 // Asked before the core restarts for an account's route, or before the
-// account's Desktop, and its browser, close for it (user and cage-7d,
-// 2026-12-03); recovery is the backend's question (routeConsent in
+// account's Desktop, and its browser, close for it;
+// recovery is the backend's question (routeConsent in
 // account-exit.mjs).
 export const accountRouteDialog = (recovery = "account-route-confirm") => ({
   title: translate("应用账号线路？"),
@@ -479,7 +479,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     )}
     {configOpen && (
       <div className="claude-profile-config">
-        {/* 「单独保存历史」 at the top right, beside what identifies the account (user, 2026-11-30). */}
+        {/* 「单独保存历史」 at the top right, beside what identifies the account. */}
         <div className="claude-profile-config-head">
         <dl className="claude-account-details">
           {!!profile.number && <div><dt>{tr("Cage lite 编号")}</dt><dd><bdi>{accountNumber(profile.number)}</bdi></dd></div>}

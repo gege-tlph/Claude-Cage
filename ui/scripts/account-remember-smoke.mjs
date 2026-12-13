@@ -97,8 +97,7 @@ for (const platform of ["windows", "darwin", "linux"]) {
     assert.equal(actions.filter(a => a === "resume").length, 1);
     await login();
     await settings();
-    // 记住我 in 设置 › 账户: a switch; on asks in a dialog, off is at once
-    // (user 12-13, D2).
+    // 记住我 in 设置 › 账户: a switch; on asks in a dialog, off is at once (D2).
     const rememberSwitch = page.getByRole("switch", { name: "记住我", exact: true });
     const rememberDialog = page.getByRole("dialog", { name: "开启记住我", exact: true });
     const accountPassword = rememberDialog.getByLabel("账户密码", { exact: true });

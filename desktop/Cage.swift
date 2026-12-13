@@ -576,7 +576,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     }
                 }
             }
-        // verifySystemAccount (user 12-11), as on Windows: the Mac confirms its
+        // verifySystemAccount, as on Windows: the Mac confirms its
         // signed-in user (Touch ID or the login password) in place of a
         // forgotten Cage password; only then does the launcher ask the
         // workload for a one-time proof. A Mac account without a password is

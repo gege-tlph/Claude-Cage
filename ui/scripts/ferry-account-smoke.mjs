@@ -5,7 +5,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 import { FERRY_SERVER, LINK_A, ferryBackend } from "./ferry-fixture.mjs";
 
 // A Claude account on a Ferry exit after this computer was signed out of a
-// limited Ferry account (user, 2026-12-12): the account keeps its exit, its
+// limited Ferry account: the account keeps its exit, its
 // card names the state, 「Ferry 出口已停用」, and 「登录 Ferry」 opens the Ferry
 // sign-in in 网络与代理, once. Nothing here reaches a running Cage or Ferry.
 const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 900 } });

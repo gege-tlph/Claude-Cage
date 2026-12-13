@@ -241,7 +241,7 @@ func ferryNearestExit(old managedproxy.Node, nodes []managedproxy.Node, blocked 
 
 // ferryFollowAccounts moves the accounts whose exit an update of the Ferry
 // source dropped to Ferry's nearest new exit, as ferryFollowExit moves the
-// environment's route (user, 2026-12-01). before is the source's nodes
+// environment's route. before is the source's nodes
 // before the update; the store on disk has them after it, so an update put
 // off or not applied changes no account.
 func (s *Server) ferryFollowAccounts(sourceID string, before []managedproxy.Node) {
@@ -363,8 +363,8 @@ func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) error {
 var ferryNoteStopped = func(s *Server, src managedproxy.Source) error { return s.ferryNoteStoppedExits(src) }
 
 // ferryResumeStoppedExits puts the accounts on stopped Ferry exits on the
-// Ferry source imported again, only when it is clearly the same exit (the
-// user's reason for keeping them was the region, 2026-12-12): a sign-in to
+// Ferry source imported again, only when it is clearly the same exit (they
+// were kept for their region): a sign-in to
 // the same Ferry as the same user, and the exit of the same name, else one
 // of the same region. Otherwise the account stays on 「Ferry 出口已停用」
 // until the user picks; records of another Ferry or user wait for theirs.
@@ -438,8 +438,8 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 	if err != nil {
 		return
 	}
-	// Records an account came back from, or no account is on any more (the
-	// user chose another exit), go; the others stay.
+	// Records an account came back from, or no account is on any more (another
+	// exit was chosen), go; the others stay.
 	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
 		changed := false
 		for id := range state.StoppedExits {
@@ -506,7 +506,7 @@ type ferryState struct {
 	DeviceSeed string `json:"device_seed,omitempty"`
 	// LastServer and LastUser are what was last typed to sign in, kept even
 	// when the sign-in failed or the page was left, so the Ferry pages open
-	// with them filled in (user, 2026-11-30). Never the password.
+	// with them filled in. Never the password.
 	LastServer string `json:"last_server,omitempty"`
 	LastUser   string `json:"last_user,omitempty"`
 	// MaxDevices is how many computers the account may be signed in on at
@@ -528,7 +528,7 @@ type ferryState struct {
 	SubscriptionOff bool `json:"subscription_off,omitempty"`
 	// StoppedExits are the Ferry exits Claude accounts were on when this
 	// computer was signed out (node ID → name). The accounts keep them, not
-	// moved to a relay in another region (user, 2026-12-12): their card says
+	// moved to a relay in another region: their card says
 	// so, and the next sign-in puts them on Ferry's exits again.
 	StoppedExits map[string]ferryStoppedExit `json:"stopped_ferry_exits,omitempty"`
 }
@@ -722,7 +722,7 @@ func ferryParseDeviceLimit(raw []byte) (*ferryDeviceLimit, error) {
 var ferryHostname = os.Hostname
 
 // ferryDeviceName is how the Ferry console names this computer: its
-// computer name, as Windows settings show it (user, 2026-11-30). For display
+// computer name, as Windows settings show it. For display
 // only: Ferry tells computers apart by ferryDevice.
 func ferryDeviceName() string {
 	name, err := ferryHostname()
@@ -1489,7 +1489,7 @@ var (
 	}
 	// ferryUpdateNow updates the Ferry source in a job. urgent: the exit in
 	// use already failed, so the update goes in at once. Otherwise it keeps
-	// the scheduled update's rules (user, 2026-12-01: an update must not cut
+	// the scheduled update's rules (an update must not cut
 	// off what runs): it applies at once only when the exit in use or a fixed
 	// hop changed, else it waits until the core is idle. Ferry's exits_rev
 	// changes with any node of the department, most of them not this

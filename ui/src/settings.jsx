@@ -105,7 +105,7 @@ export function SettingsPanel({
   const [localKeyboard, setLocalKeyboard] = useState(() => clientKeyboard(current.keyboard));
   const [accountDirty, setAccountDirty] = useState(false);
   const [proxyDirty, setProxyDirty] = useState(false);
-  // 环境's tabs (user 12-08): 资源 / 清理 / 换机 / 恢复. "project:restore" opens
+  // 环境's tabs: 资源 / 清理 / 换机 / 恢复. "project:restore" opens
   // one directly; a storage that needs recovering opens 恢复.
   const [envTab, setEnvTab] = useState(() => (String(initialSection).startsWith("project:") && String(initialSection).split(":")[1]) || (status?.storage_recovery?.required ? "restore" : "resources"));
   // "network:ferry" opens 网络与代理 on the Ferry sign-in (an account's
@@ -194,7 +194,7 @@ export function SettingsPanel({
       return;
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
-    // leaves after 放弃修改 or the apply (user, 2026-11-28: no dialog).
+    // leaves after 放弃修改 or the apply; no dialog.
     if (changed || proxyPending || resourcePending) {
       setAttention((n) => n + 1);
       return;
@@ -362,7 +362,7 @@ export function SettingsPanel({
   const carrying = carryOn === "start" && !running && startWay === "start";
   // Only settings read at the next start changed: 应用并重启 now, or
   // 下次启动生效, which leaves 待重启 in the status bar. Set back to what the
-  // environment runs with, they are saved without a restart (user 12-10).
+  // environment runs with, they are saved without a restart.
   const deferrable = running && !carrying && !restartNeeded &&
     (Boolean(resourcePending?.restart) || restartTimeChanges(draft, current, status.restart_pending ?? []).length > 0);
   const submitLabel = carrying ? tr("保存并启动环境") : restartNeeded || deferrable ? tr("应用并重启") : running ? tr("应用") : tr("保存");

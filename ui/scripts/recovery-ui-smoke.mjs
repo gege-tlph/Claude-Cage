@@ -18,7 +18,7 @@ const fixture = await createWorkbench({ nativeRequest: async (body) => {
 const { browser, page, state, errors } = fixture;
 const checks = [];
 try {
-  // A newer version downloads by itself (user 12-14, Codex as the model).
+  // A newer version downloads by itself (as in Codex).
   await page.getByRole("progressbar", { name: "更新下载进度" }).waitFor();
   assert.equal(calls.filter((call) => call.operation === "install").length, 1);
   assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), "50");

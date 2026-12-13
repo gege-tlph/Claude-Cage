@@ -1,5 +1,5 @@
 // The crab's moods: one set of motion for every place the mark moves
-// (cage-logo.jsx draws them, crab-motion.css moves them; user 12-12).
+// (cage-logo.jsx draws them, crab-motion.css moves them).
 //   sleep  eyes shut, breathing, z's rising: a state that waits for the
 //          user (every resting veil, the home page while stopped)
 //   work   the startup animation: a wait (the splash, a waiting veil, the

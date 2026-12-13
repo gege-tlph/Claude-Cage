@@ -119,7 +119,7 @@ internal static class TrayMenuIcons
 
 // The tray menu's header: logo, Cage [lite], version, and below them the
 // environment's state as the sidebar names it, when there is one to name. Not
-// clickable (user, 2026-12-01: design A).
+// clickable (design A).
 internal sealed class TrayHeaderItem : ToolStripItem
 {
     internal const int HeightDip = 56;
@@ -162,15 +162,14 @@ internal sealed class TrayHeaderItem : ToolStripItem
         // The drop-down lays this item out from its padding, not from x 0 as
         // it does menu items, at the menu's full width: measured from the
         // menu's edges, the logo lines up with the item icons below and the
-        // version keeps its margin instead of running off the right (user
-        // 12-14: 「版本号飞出去了」).
+        // version keeps its margin instead of running off the right.
         var shift = Bounds.X;
         var right = Math.Min(Width, Owner.Width - Bounds.X);
         int logoSize = (int)Math.Round(LogoDip * scale);
         float left = LeftDip * scale - shift, logo = logoSize;
         var logoTop = (Height - logo) / 2f;
         var logoBox = new Rectangle((int)Math.Round(left), (int)Math.Round(logoTop), logoSize, logoSize);
-        // The app icon, as the tray shows it (user 12-14); in high contrast
+        // The app icon, as the tray shows it; in high contrast
         // the mark in the menu's ink, since the icon's colours are fixed.
         var appIcon = contrast ? null : AppIcon(logoSize);
         if (appIcon is null) DrawLogo(g, logoBox, ink);
@@ -236,8 +235,8 @@ internal sealed class TrayHeaderItem : ToolStripItem
     // The app icon at a pixel size, from Resources/tray-menu.ico: one image
     // per display scale, drawn from the app icon's large design (the 16-32
     // ones in Cage.ico are the taskbar's simplified ones). The tray shows the
-    // app icon since ebd792e9 and the header still drew the bare mark (user
-    // 12-14). The smallest image at or above the size, else the largest; kept
+    // app icon since ebd792e9 and the header still drew the bare mark.
+    // The smallest image at or above the size, else the largest; kept
     // per size; null when the resource is missing.
     private static readonly Dictionary<int, Bitmap?> appIcons = [];
     internal static Bitmap? AppIcon(int size)

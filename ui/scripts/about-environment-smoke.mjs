@@ -58,7 +58,7 @@ async function open({ running = true, componentsCurrent = false, remote = false,
     await table.getByText("→ 4.106.3", { exact: true }).waitFor();
     await table.getByText("→ 1.19.34", { exact: true }).waitFor();
     assert.equal(await table.getByText("浏览器", { exact: true }).count(), 0, "current rows start folded");
-    // 详情 › beside 环境工具 opens the rest (user 12-11).
+    // 详情 › beside 环境工具 opens the rest.
     await environment.getByRole("button", { name: "详情", exact: true }).click();
     await table.getByText("浏览器", { exact: true }).waitFor();
     await table.getByText("Debian 安全更新", { exact: true }).waitFor();

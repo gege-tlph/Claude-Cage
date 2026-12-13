@@ -4,7 +4,7 @@ import { chooseInline, createWorkbench, revealDesktopTitleBar } from "./workbenc
 // The account browser (upstream 3fef1ebc, 67548fdf) in our UI: 添加账号 →
 // 账号浏览器 (version A), its pane with 打开 ▾ floating under its button
 // (version B), its card, and a route change while it runs, which names the
-// closing windows (version B; user, 2026-12-03). Also (cage-7d, 2026-12-03):
+// closing windows (version B). Also (cage-7d, 2026-12-03):
 // an ordinary account whose Desktop runs is asked the same way; 浏览器运行中
 // only while a window of the browser is open; an account in the list asks
 // before it becomes a browser account, a draft does not. 撤销添加 names the
@@ -179,7 +179,7 @@ try {
   assert.deepEqual(actions, ["browser"]);
 
   // Its row is under 浏览器, lit; Claude Desktop is not lit and does not list
-  // it; after another page the row brings the pane back (user 12-14).
+  // it; after another page the row brings the pane back.
   const nav = page.getByRole("navigation", { name: "主导航" });
   const browserRows = nav.getByRole("group", { name: "账号浏览器", exact: true });
   const row = browserRows.getByRole("button", { name: /^#02/ });
@@ -199,8 +199,8 @@ try {
   assert.equal(await row.getAttribute("aria-pressed"), "true");
 
   // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code,
-  // 向右拆分 (other Desktops are there), the pin of its title bar (user
-  // 12-13) and 关闭 last, a power button, read by their
+  // 向右拆分 (other Desktops are there), the pin of its title bar
+  // and 关闭 last, a power button, read by their
   // accessible names. The bar is unpinned: it comes down when the pointer
   // rests at the pane's top.
   await revealDesktopTitleBar(page, pane);

@@ -67,7 +67,7 @@ try {
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-install.png", output)),
   });
-  // An install starts behind one sentence (user 12-12): 取消 sends nothing,
+  // An install starts behind one sentence: 取消 sends nothing,
   // 下载并安装 there sends the install.
   const installDialog = page.getByRole("dialog", { name: "安装 Claude Desktop？", exact: true });
   const confirmInstall = async (cancel) => {
@@ -130,7 +130,7 @@ try {
     .getByRole("dialog")
     .getByRole("button", { name: "关闭应用", exact: true })
     .click();
-  // A closed app: 未启动 and 打开 over the page (user 12-12).
+  // A closed app: 未启动 and 打开 over the page.
   const notStarted = desktopView.locator(".desktop-not-started");
   await notStarted.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await notStarted.getByRole("button", { name: "打开", exact: true }).waitFor();

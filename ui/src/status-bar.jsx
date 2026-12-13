@@ -1,4 +1,4 @@
-// The status bar's own parts (design agreed 2026-12-07, notes/ui-demo-2026-12-07).
+// The status bar's own parts (notes/ui-demo-2026-12-07).
 // Fixed items keep their place at both ends; items that come and go sit
 // together between the message and the right-hand fixed items, so they take
 // the message's room and push no fixed button. What does not fit folds into
@@ -16,7 +16,7 @@ import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
 // Items the bar can show. The exit's place is not among them: it sits in the
-// network item, folds last when space runs out (user, 2026-12-07) and is
+// network item, folds last when space runs out and is
 // never masked (the mask hides addresses only, 12-08).
 // Latency and speed live in the network popup; a switch pins either to the bar.
 export const STATUS_ITEM_DEFAULTS = { latency: false, speed: false, clock: true, audio: true };
@@ -163,7 +163,7 @@ export function MoreMenu({ folded, items, setItem, rows }) {
 
 // RestartButton: the one place that says 待重启 for the whole app. It lists
 // what waits and offers 立即重启, or 放弃修改: the settings go back to what
-// the environment runs with and nothing waits (user 12-10).
+// the environment runs with and nothing waits.
 // usable: 立即重启 and 放弃修改 can be sent (action-availability.mjs
 // canRestartNow: the environment runs, no job does, the backend is in reach).
 export function RestartButton({ pending, usable, onRestart, onDiscard }) {

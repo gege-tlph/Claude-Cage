@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-// Browser tab menu: 关闭其他标签 / 关闭左侧标签 / 关闭右侧标签 (user 12-11).
+// Browser tab menu: 关闭其他标签 / 关闭左侧标签 / 关闭右侧标签.
 // Greyed when there is nothing to close; pinned tabs and the tab the menu is
 // on stay; editors in the batch get one save confirm; then 已关闭 N 个标签
 // with 恢复, which opens the same pages again.

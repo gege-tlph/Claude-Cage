@@ -94,7 +94,7 @@ func (s *Server) restartPendingLocked(running bool, now appliedSettings) []strin
 
 // restoreAppliedSettings saves back, for each setting the running environment
 // does not use yet (restart_pending), the value it started with: 放弃修改 in
-// the status bar's 待重启 (user 12-10). Nothing restarts. It returns what is
+// the status bar's 待重启. Nothing restarts. It returns what is
 // still pending, which is nothing unless a save failed.
 func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 	saved := s.savedRestartSettings()

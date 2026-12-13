@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-// The lock covers the workbench (user 12-10): the workbench stays on the page
+// The lock covers the workbench: the workbench stays on the page
 // beneath a veil, reads nothing and takes no command while locked, and is
 // the same workbench after unlocking. Signing out closes it. With CAGE_SHOTS
 // set to a folder, the lock is saved there as images.
@@ -106,7 +106,7 @@ try {
   await page.waitForTimeout(1500);
   assert.ok(statusReads() > reads, "reads again after unlocking");
 
-  // One account per install: the menu locks, it does not sign out (user 12-11).
+  // One account per install: the menu locks, it does not sign out.
   await accountMenu().click();
   await page.getByRole("menuitem", { name: "锁定 Cage lite", exact: true }).waitFor();
   assert.equal(await page.getByRole("menuitem", { name: "退出账户", exact: true }).count(), 0, "the account menu still offers 退出账户");

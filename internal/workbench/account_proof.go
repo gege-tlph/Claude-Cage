@@ -13,7 +13,7 @@ import (
 
 // A system proof stands for the system's own sign-in (Windows Hello or the
 // Windows password, Touch ID or the Mac's password) in place of the Cage
-// password (user 12-11). Only the native launcher mints one, after the
+// password. Only the native launcher mints one, after the
 // system has checked its user: it holds the controller token, which the page
 // never sees. The page receives the proof once and sends it with the one
 // action it was asked for. Each proof is accepted once, for a short while,

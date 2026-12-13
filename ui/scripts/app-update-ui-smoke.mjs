@@ -51,12 +51,12 @@ try {
   await page.clock.fastForward(5 * 60 * 1000 + 60000);
   await page.waitForFunction(async () => await window.updateCheckCount() === 3);
   assert.equal(count("check"), 3, "a failed background check retries after the proxy can recover");
-  // A newer version downloads by itself (user 12-14, Codex as the model).
+  // A newer version downloads by itself (as in Codex).
   await publish({ phase: "available", currentVersion: "0.1.3-alpha.1", latestVersion: "0.1.3-alpha.2" });
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), 1, "a newer version downloads without a click");
   assert.equal(await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"), "50");
-  // The ring carries no text (user 12-14): the percent is in its name and hint.
+  // The ring carries no text: the percent is in its name and hint.
   assert.equal((await page.locator(".app-update-button").innerText()).trim(), "");
   assert.equal(await page.getByRole("dialog", { name: "Cage 更新" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).getAttribute("aria-disabled"), "true");
@@ -177,7 +177,7 @@ try {
   await upgradeButton.click();
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), installs + 2);
-  // Asked for by the user: the install prompt opens when it is ready.
+  // A download asked for by a click: the install prompt opens when it is ready.
   await publish({ phase: "ready", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
   const upgradePrompt = page.getByRole("dialog", { name: "安装 0.2.1" });
   await upgradePrompt.waitFor();

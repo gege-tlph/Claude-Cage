@@ -9,7 +9,7 @@ import {
 
 // VerifyButton asks the system to verify its user (Windows Hello or the
 // Windows password; Touch ID or the Mac's password), for AccountProof, the
-// keyless reset, the password vault and 记住我 (user 12-13). A failure or a
+// keyless reset, the password vault and 记住我. A failure or a
 // cancel shows in the button itself, never on a line of its own: a red
 // shield and the reason, kept until the next click, which retries; under the
 // pointer or the keyboard focus it says 重新验证.

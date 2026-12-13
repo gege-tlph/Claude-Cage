@@ -614,8 +614,8 @@ func TestFerryCageOnlySubscription(t *testing.T) {
 	}
 }
 
-// Accounts on a Ferry exit keep it when this computer is signed out (user,
-// 2026-12-12: not moved to a relay in another region): using one says the
+// Accounts on a Ferry exit keep it when this computer is signed out (not
+// moved to a relay in another region): using one says the
 // Ferry exit stopped, the account list marks it, and signing in again puts
 // it on Ferry's exit of the same name.
 func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
@@ -687,7 +687,7 @@ func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
 // A stopped Ferry exit comes back only when it is clearly the same: a
 // sign-in to the same Ferry as the same user, and the exit of the same name
 // or the same region. Never another region, never another user's sign-in;
-// those records stay (review 12-12, the user's reason was the region).
+// those records stay (review 12-12).
 func TestFerryStoppedExitsResumeOnlyTheSameExit(t *testing.T) {
 	setup := func(t *testing.T, exits string, signedIn ferryState) (*Server, managedproxy.Store) {
 		s := testServer(t)

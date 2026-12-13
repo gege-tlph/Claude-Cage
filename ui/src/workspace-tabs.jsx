@@ -38,8 +38,8 @@ const batchIcons = {
 };
 
 // Terminals are drawn at 20 in the tab strip; in the sidebar they take the
-// project folder's 16 (user 12-14: a row under a project bigger than the
-// project's own icon looked off), passed as terminalSize.
+// project folder's 16 (a row under a project no bigger than the
+// project's own icon), passed as terminalSize.
 export function TabIcon({ kind, favicon, agent, accountNumber, size = 16, terminalSize }) {
   const [failed, setFailed] = useState("");
   const terminal = terminalSize ?? Math.max(20, size);

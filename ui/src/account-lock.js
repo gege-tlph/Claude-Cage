@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 
-// The lock covers the workbench instead of replacing it (user 12-10): the
+// The lock covers the workbench instead of replacing it: the
 // workbench stays on the page, with its tabs and panes as they were. Locking
 // ends every connection it holds (the backend cancels the unlock epoch), so
 // while locked it reads nothing, and at unlock it connects again at once

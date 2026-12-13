@@ -97,7 +97,7 @@ func DesktopEntry(fullConfig string, opts DesktopOptions) (DesktopResult, error)
 		return DesktopResult{}, errors.New("无法关联桌面窗口和连接服务")
 	}
 	// Only the native window that owns this entry receives the trusted-view
-	// proof; the entry serves nothing else (user 12-14). An entry kept from
+	// proof; the entry serves nothing else. An entry kept from
 	// another build ("existing") is asked as well: only entries older than
 	// the proof refuse the unknown trusted_view field, and they still serve
 	// the plain session.

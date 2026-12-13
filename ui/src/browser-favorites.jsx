@@ -36,8 +36,8 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const search = useRef();
   const toggle = useRef();
   const editorNode = useRef();
-  // The button an editor opened from: it floats under it (user 12-14: the
-  // star's 添加收藏 opened in the middle of the window). Kept apart from the
+  // The button an editor opened from: it floats under it (the
+  // star's 添加收藏 used to open in the middle of the window). Kept apart from the
   // editor, whose fields go to the backend.
   const [editorAnchor, setEditorAnchor] = useState(null);
   const star = useRef();

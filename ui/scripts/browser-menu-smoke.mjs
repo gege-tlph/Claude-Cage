@@ -53,7 +53,7 @@ try {
     assert.equal(await menu.getByRole("menuitem", { name: "关闭浏览器", exact: true }).evaluate(el => el === document.activeElement), true);
     await page.screenshot({ path: `${output}/menu-${width}.png` });
     // 密码 opens the address bar key's panel in place of the menu: one popup
-    // at a time, floating, inside the window (user 12-13).
+    // at a time, floating, inside the window.
     await menu.getByRole("menuitem", { name: "密码", exact: true }).focus();
     await page.keyboard.press("Enter");
     const panel = page.getByRole("dialog", { name: "密码", exact: true });

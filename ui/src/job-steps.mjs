@@ -1,7 +1,7 @@
 // A long job's steps (job_steps.go): how far it is, its clock, and when it
 // has gone quiet. Pure, for job-steps.jsx, the card and the status bar.
 
-// After two minutes without output the running step says so (user 12-13):
+// After two minutes without output the running step says so:
 // an honest 已 N 分钟没有新进展 instead of a spinner that never changes.
 export const STALL_MS = 120000;
 
@@ -12,7 +12,7 @@ export const STEP_JOB_NAMES = {
   "environment-update": "更新环境组件",
 };
 
-// The jobs whose details are on 设置 › 关于 (user 12-13): the home card's
+// The jobs whose details are on 设置 › 关于: the home card's
 // 查看详情 goes there.
 export const ABOUT_JOBS = ["environment-tools", "environment-update", "claude-desktop-install", "claude-desktop-update"];
 

@@ -345,7 +345,7 @@ textarea {
   font: inherit;
 }
 /* WebView2 (Edge) adds its own eye, and a clear ×, to a focused field;
-   our password fields have their own eye (user 12-13: two eyes). */
+   our password fields have their own eye (two eyes otherwise). */
 input::-ms-reveal,
 input::-ms-clear {
   display: none;
@@ -736,7 +736,7 @@ button.large {
   gap: 3px 6px;
 }
 .sidebar-footer-actions > .sidebar-link { flex: 1; min-width: 0; }
-/* 有新版本 (user 12-14, Codex as the model): a plain disc a size under the
+/* 有新版本 (as in Codex): a plain disc a size under the
    avatar, in the ink colour, at the end of the account row; no text, its
    state is in the hint over it. */
 .app-update-button {
@@ -994,7 +994,7 @@ button.large {
   margin-left: 7px;
 }
 /* No data: latency and speed grey out alike, icon and text, as a disabled
-   button, on the bar and in the popups (user 12-10). */
+   button, on the bar and in the popups. */
 .status-latency.is-empty,
 .status-network-speed.is-empty {
   opacity: 0.42;
@@ -2761,7 +2761,7 @@ svg {
   object-fit: contain;
   margin: 0 auto 14px;
   /* No tile on the home page: the welcome gradient is not the paper colour,
-     so the mark's tile and a shadow read as a box (user 12-08). */
+     so the mark's tile and a shadow read as a box. */
   --cage-mark-tile: transparent;
 }
 .welcome h1 {
@@ -3082,7 +3082,7 @@ svg {
 .project-remove-confirm p {
   margin: 0;
 }
-/* 移除项目 as names and states (user 12-11). */
+/* 移除项目 as names and states. */
 .project-remove-summary { display: grid; gap: 14px; }
 .project-remove-name { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--strong); }
 .project-remove-name > svg { flex: none; color: var(--muted); }
@@ -3996,7 +3996,7 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 .project-disclosure > span + .project-screen-dot { margin-left: -4px; }
 /* A value out of its range (resources, a remote host's port) shows it on the
    field, as a wrong password does; the save stays off meanwhile. No browser
-   bubble (user 12-14). */
+   bubble. */
 input[aria-invalid="true"],
 input[aria-invalid="true"]:focus-visible {
   border-color: var(--danger);

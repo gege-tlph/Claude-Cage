@@ -136,7 +136,7 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		restart, closing, err = s.updateClaudeAccounts(r.Context(), input)
 		if closing != nil {
 			// The user agreed: the account's Desktops, and its browser,
-			// close first, then its route changes (user, 2026-12-03).
+			// close first, then its route changes.
 			if err = s.closeAccountWindows(s.operationContext(), *closing); err == nil {
 				var still *accountWindows
 				restart, still, err = s.updateClaudeAccounts(r.Context(), input)
