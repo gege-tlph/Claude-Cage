@@ -183,7 +183,8 @@ export function BrowserPasswordMenuItem({ tab, vault, onOpen }) {
   return <button className="browser-menu-item browser-passwords-item" role="menuitem" onClick={() => onOpen("user")}>
     <KeyRound size={16} /><span>{tr("密码")}</span>
     {pending && <span className="vault-menu-dot" aria-hidden="true" />}
-    {count > 0 && <span className="browser-menu-shortcut">{tr("{0} 个账号", count)}</span>}
+    {/* One account is singular in English (live test E-1), as 1 行 is. */}
+    {count > 0 && <span className="browser-menu-shortcut">{count === 1 ? tr("1 个账号") : tr("{0} 个账号", count)}</span>}
   </button>;
 }
 
