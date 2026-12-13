@@ -606,7 +606,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
       >
         <Monitor size={17} />
         Claude Desktop{" "}
-        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {expanded ? <ChevronDown size={14} className="sidebar-disclosure" /> : <ChevronRight size={14} className="sidebar-disclosure" />}
       </button>
       {expanded && (
         <div className="account-desktop-list">

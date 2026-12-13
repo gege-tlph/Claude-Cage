@@ -83,6 +83,9 @@
 }
 
 .account-desktop-nav {min-width:0;}
+/* The chevron's 7px of ink centred on the line box sat 1px above the
+   capitals' middle (cap top to baseline): it goes down to it. */
+.account-desktop-nav .sidebar-disclosure {position:relative;top:1px;}
 .account-desktop-list {padding-inline-start:14px;}
 .account-desktop-row,.account-desktop-panes,.account-desktop-pane header {display:flex;}
 .account-desktop-row {position:relative;align-items:center;border-radius:8px;margin-bottom:2px;min-height:38px;transition:background-color var(--duration-fast) var(--ease-out);}
