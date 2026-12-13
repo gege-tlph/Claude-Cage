@@ -144,6 +144,10 @@ func TestUpdateRepairsToolPackagesBeforeAPTRuns(t *testing.T) {
 	if complete < 0 || complete < strings.LastIndex(script, "apt-get update </dev/null") || complete > strings.LastIndex(script, "\ncage_install_chromium\n") {
 		t.Error("interrupted repository packages are not completed between apt-get update and the Chromium step")
 	}
+	// What the update wrote outside dpkg is on disk before the update reports done.
+	if claude, sync := strings.LastIndex(script, "\ncage_install_tool claude\n"), strings.LastIndex(script, "\nsync\n"); claude < 0 || sync < claude {
+		t.Error("the update does not sync after installing Claude Code")
+	}
 }
 
 func toolVersionValue(t *testing.T, name string) string {
