@@ -11,8 +11,8 @@ import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./wor
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { split: "Split right", leave: "Remove from split view", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", pin: "Pin toolbar", unpin: "Unpin", defaultName: "Default Desktop" }
-  : { split: "向右拆分", leave: "移出分屏", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", pin: "钉住工具栏", unpin: "取消钉住", defaultName: "默认 Desktop" };
+  ? { split: "Split right", leave: "Remove from split view", exit: "Exit split view", collapse: "Collapse sidebar", expand: "Expand sidebar", running: "· running", pin: "Pin toolbar", unpin: "Unpin", defaultName: "Default Desktop", downloads: "Desktop downloads", pinOf: /^Pin the toolbar of .+$/ }
+  : { split: "向右拆分", leave: "移出分屏", exit: "退出分屏", collapse: "收起侧栏", expand: "展开侧栏", running: "· 运行中", pin: "钉住工具栏", unpin: "取消钉住", defaultName: "默认 Desktop", downloads: "Desktop 下载", pinOf: /^钉住 .+ 的工具栏$/ };
 const instanceA = "b".repeat(24);
 const accounts = [{ id: "a".repeat(24), account_id: "a".repeat(24), number: 1, label: "工作账号", running: true, dedicated: false }];
 // The backend names an unrenamed default Desktop this way in every language.
@@ -87,11 +87,17 @@ try {
     assert.ok(sockets.includes(path), `no screen connection to ${path}: ${sockets}`);
   }
   // Two halves at most: no 向右拆分 in a split; each half has 移出分屏 and
-  // 退出分屏, in that order, as a terminal's header.
+  // 退出分屏, in that order, as a terminal's header. Its 下载 (always
+  // there) comes before them, the pin last.
   for (const pane of [defaultPane, instancePane]) {
     assert.equal(await pane.getByRole("button", { name: t.split, exact: true }).count(), 0);
     const names = await pane.locator(":is(.leave-pane, .expand-pane)").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
     assert.deepEqual(names, [t.leave, t.exit]);
+    const buttons = await pane.locator(":scope > .desktop-title-float > header").evaluate((header) =>
+      [...header.querySelectorAll(":scope > button")].map((node) => node.getAttribute("aria-label")));
+    assert.deepEqual(buttons.slice(0, 3), [t.downloads, t.leave, t.exit], `title bar buttons: ${buttons}`);
+    assert.equal(buttons.length, 4, `title bar buttons: ${buttons}`);
+    assert.match(buttons[3], t.pinOf);
   }
 
   // A collapsed sidebar leaves one reveal button, not one per pane: in the

@@ -33,6 +33,14 @@ const downloads = [
   })),
 ];
 let records = downloads;
+// Claude Desktop's downloads (under way, failed, saved to this computer with
+// target desktop): its title bar lists them, never the browser's 下载.
+const desktopDownloads = [
+  { id: "desktop-running", name: "桌面导出.pdf", state: "downloading", target: "desktop", desktop: "default", startedAt: new Date(0).toISOString(), receivedBytes: 1, totalBytes: 4 },
+  { id: "desktop-failed", name: "桌面失败.zip", state: "failed", target: "desktop", desktop: "default", startedAt: new Date(0).toISOString(), retryable: true, error: "共享目录暂时不可写" },
+];
+const desktopSaved = [{ id: "desktop-saved", name: "桌面报告.docx", path: "/Users/test/Cage/Downloads/桌面报告.docx", target: "desktop" }];
+let desktopRecords = [], savedRecords = [], desktopPolls = 0;
 const output = process.env.CAGE_DOWNLOAD_CAPTURE || "/tmp/cage-download-panel";
 await fs.mkdir(output, { recursive: true });
 for (const platform of ["darwin", "win32", "linux"]) {
@@ -54,14 +62,20 @@ for (const platform of ["darwin", "win32", "linux"]) {
   });
   try {
     records = downloads;
+    desktopRecords = [];
+    savedRecords = [];
     await page.route("**/api/browser/tabs", (route) =>
       route.fulfill({
         json: { tabs: state.tabs, active: state.active, downloads: records },
       }),
     );
     await page.route("**/api/browser/files/saved", (route) =>
-      route.fulfill({ json: [] }),
+      route.fulfill({ json: savedRecords }),
     );
+    await page.route("**/api/input/files/desktop/requests", (route) => {
+      desktopPolls++;
+      return route.fulfill({ json: { uploads: [], downloads: desktopRecords } });
+    });
     await page.route("**/api/browser/download-retry", (route) => {
       calls.push({ action: "retry", ...route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true } });
@@ -224,14 +238,22 @@ for (const platform of ["darwin", "win32", "linux"]) {
     );
     await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
     records = [];
+    desktopRecords = desktopDownloads;
+    savedRecords = desktopSaved;
     await page.reload();
     await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-    // Nothing downloaded: the toolbar has no 下载; ⋯ › 下载.
+    // Nothing downloaded by the browser, the Desktop's downloads under way,
+    // failed and saved: the toolbar has no 下载; ⋯ › 下载 lists none of them.
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).waitFor();
+    const polled = desktopPolls;
+    for (let tries = 0; desktopPolls === polled && tries < 100; tries++) await page.waitForTimeout(50);
+    assert.ok(desktopPolls > polled, "no Desktop file request read");
+    await page.waitForTimeout(500);
     assert.equal(await trigger.count(), 0, "下载 on the toolbar with nothing downloaded");
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
     await page.getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
     await panel.getByText("暂无下载", { exact: true }).waitFor();
+    assert.equal(await panel.locator(".browser-download-item").count(), 0, "a Desktop download in the browser's list");
     await page.screenshot({ path: `${output}/${platform}-empty.png` });
     assert.ok(
       calls.some(
@@ -252,7 +274,7 @@ for (const platform of ["darwin", "win32", "linux"]) {
     );
     assert.deepEqual(errors, []);
     console.log(
-      `PASS: ${platform} context, toolbar/menu downloads, 1280/375 layout, progress, scroll, empty state, file actions, retry, Escape/outside dismissal and gear icons.`,
+      `PASS: ${platform} context, toolbar/menu downloads, 1280/375 layout, progress, scroll, empty state (with the Desktop's downloads kept out), file actions, retry, Escape/outside dismissal and gear icons.`,
     );
   } finally {
     await browser.close();

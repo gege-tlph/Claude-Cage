@@ -1,8 +1,9 @@
-// Claude Desktop's downloads: each Desktop's title bar has a 下载 button
-// while it has downloads, listing only its own; its panel holds 自动另存为,
-// one switch for every Desktop, off by default and apart from the browser's.
-// On, a safe file the Desktop saved opens Save As once; an unsafe type and a
-// file another program wrote (autoPrompt false) stay in the list.
+// Claude Desktop's downloads: each Desktop's title bar always has a 下载
+// button, with the warning dot while one of its files failed, listing only
+// its own (暂无下载 with none); its panel holds 自动另存为, one switch for
+// every Desktop, off by default and apart from the browser's. On, a safe
+// file the Desktop saved opens Save As once; an unsafe type and a file
+// another program wrote (autoPrompt false) stay in the list.
 import assert from "node:assert/strict";
 import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./workbench-fixture.mjs";
 
@@ -71,6 +72,9 @@ const openPanel = async (pane) => {
   await downloadButton(pane).click();
   await panel.waitFor();
 };
+const warning = (pane) => downloadButton(pane).locator(".browser-download-warning");
+// A file the browser saved on this computer: never in a Desktop's list.
+const browserSaved = { id: uuid(9), name: "网页文件.zip", path: "/Users/test/Downloads/网页文件.zip", target: "browser" };
 const listed = async () => (await panel.locator(".browser-download-item > .browser-download-content > strong").allTextContents()).sort();
 const openDefault = async () => {
   await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
@@ -79,16 +83,36 @@ const openDefault = async () => {
 };
 try {
   await openDefault();
-  // No download: no 下载 button on the Desktop's title bar.
+  // No download: 下载 is on the title bar all the same; its panel shows
+  // 暂无下载 and the switch works.
+  saved = [browserSaved];
   await settle();
-  assert.equal(await downloadButton(defaultPane).count(), 0, "a Desktop without downloads shows a 下载 button");
+  assert.equal(await downloadButton(defaultPane).count(), 1, "a Desktop without downloads has no 下载 button");
+  assert.equal(await warning(defaultPane).count(), 0);
+  // 下载 between the name and 向右拆分; the pin last.
+  const order = await defaultPane.locator(":scope > .desktop-title-float > header").evaluate((header) =>
+    [...header.querySelectorAll(":scope > button")].map((button) => button.getAttribute("aria-label")));
+  assert.deepEqual(order.slice(0, 2), ["Desktop 下载", "向右拆分"], `title bar buttons: ${order}`);
+  assert.match(order.at(-1), /^钉住 .+ 的工具栏$/);
+  await openPanel(defaultPane);
+  await panel.locator(".browser-download-empty").getByText("暂无下载", { exact: true }).waitFor();
+  assert.equal(await panel.getByText(browserSaved.name).count(), 0, "a browser file in a Desktop's list");
+  assert.equal(await promptSwitch.isChecked(), false);
+  await promptSwitch.click();
+  assert.equal(await promptSwitch.isChecked(), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem("cage-download-prompt-desktop")), "1");
+  await promptSwitch.click();
+  assert.equal(await promptSwitch.isChecked(), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem("cage-download-prompt-desktop")), "0");
+  await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(await downloadButton(defaultPane).count(), 1, "下载 went with its panel closed");
 
   // The browser's switch on does not reach the Desktop's files.
   await page.evaluate(() => { localStorage.setItem("cage-download-prompt-browser", "1"); dispatchEvent(new Event("cage-download-prompt")); });
   const video = { id: uuid(1), name: "桌面视频.mp4", state: "saved", target: "desktop", desktop: "default", startedAt: fresh(), path: staged("桌面视频.mp4") };
-  saved = [{ id: video.id, name: video.name, path: video.path }];
+  saved = [{ id: video.id, name: video.name, path: video.path, target: "desktop" }, browserSaved];
   downloads = [video];
-  await downloadButton(defaultPane).waitFor();
   await settle();
   assert.equal(saves().length, 0, "the Desktop's switch is off by default, yet Save As opened");
 
@@ -123,29 +147,34 @@ try {
   const installerRow = panel.locator(".browser-download-item", { hasText: "installer.exe" });
   assert.equal(await installerRow.getByRole("button", { name: "另存为…", exact: true }).count(), 1, "an unsafe type cannot be saved by hand");
 
-  // Side by side: a title bar's 下载 shows for its own Desktop's downloads
-  // only and lists only those. All seen, the default's goes too.
+  // Side by side: each title bar has its 下载, listing its own Desktop's
+  // downloads only.
   await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
   await splitDesktopRight(page, defaultPane, "#01 工作账号 · 运行中");
   await instancePane.waitFor();
   await settle();
-  assert.equal(await downloadButton(instancePane).count(), 0, "a Desktop without downloads shows a 下载 button");
-  assert.equal(await downloadButton(defaultPane).count(), 0, "下载 stayed with everything seen");
+  assert.equal(await downloadButton(instancePane).count(), 1, "a Desktop without downloads has no 下载 button");
+  assert.equal(await downloadButton(defaultPane).count(), 1, "下载 went with everything seen");
+  await openPanel(instancePane);
+  await panel.locator(".browser-download-empty").getByText("暂无下载", { exact: true }).waitFor();
   const sheet = { id: uuid(5), name: "instance.csv", state: "downloading", target: "desktop", desktop: instanceA, startedAt: fresh(), receivedBytes: 1, totalBytes: 4 };
   downloads = [video, report, written, installer, sheet];
-  await downloadButton(instancePane).waitFor();
-  await settle();
-  assert.equal(await downloadButton(defaultPane).count(), 0, "another Desktop's download showed this one's 下载");
-  await openPanel(instancePane);
   await panel.getByText("instance.csv", { exact: true }).waitFor();
   assert.deepEqual(await listed(), ["instance.csv"]);
   // One switch for every Desktop.
   assert.equal(await promptSwitch.isChecked(), true);
+  // A failed file puts the warning dot on its own Desktop's 下载 only.
+  const broken = { id: uuid(7), name: "broken.zip", state: "failed", retryable: true, error: "共享目录暂时不可写", target: "desktop", desktop: instanceA, startedAt: fresh() };
+  downloads = [video, report, written, installer, sheet, broken];
+  await warning(instancePane).waitFor({ state: "attached" });
+  assert.equal(await warning(defaultPane).count(), 0, "another Desktop's failed download put the dot here");
+  downloads = [video, report, written, installer, sheet];
+  await warning(instancePane).waitFor({ state: "detached" });
   const second = { id: uuid(6), name: "second.pdf", state: "downloading", target: "desktop", desktop: "default", startedAt: fresh(), receivedBytes: 1, totalBytes: 4 };
   downloads = [video, report, written, installer, sheet, second];
-  await downloadButton(defaultPane).waitFor();
   await openPanel(defaultPane);
   await panel.getByText(video.path, { exact: true }).waitFor();
+  await panel.getByText(second.name, { exact: true }).waitFor();
   assert.deepEqual(await listed(), ["installer.exe", "notes.txt", "second.pdf", "报告.pdf", "桌面视频.mp4"].sort());
   // The instance's file saved opens Save As too: the switch is shared.
   downloads = [video, report, written, installer, { ...sheet, state: "saved", path: staged("instance.csv") }, second];
@@ -171,16 +200,18 @@ try {
   downloads = [video];
   await panel.getByText(openError, { exact: true }).waitFor({ state: "hidden" });
 
-  // The panel reads the files saved to this computer when it opens.
+  // The panel reads the files saved to this computer when it opens. A
+  // failed file puts the warning dot on its own Desktop's 下载 only.
   saved = [];
   downloads = [{ ...video, state: "failed", retryable: true, path: "", error: "共享目录暂时不可写" }];
   await settle();
   await openPanel(defaultPane);
+  assert.equal(await warning(defaultPane).count(), 1, "no warning dot for a failed download");
   await panel.getByText("共享目录暂时不可写", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "重试保存", exact: true }).click();
   await waitFor(() => retries === 1, "重试保存 did not reach the Desktop");
   assert.equal(await panel.getByRole("button", { name: "另存为…", exact: true }).count(), 0);
   assert.equal(saves().length, 2, "a failed download opened Save As");
   assert.deepEqual(errors, []);
-  console.log("PASS: Desktop title-bar 下载 per Desktop (hidden without downloads, lists only its own), 自动另存为 off by default and apart from the browser's, on opens Save As once for a safe file only (not .exe, not autoPrompt false, not files finished before), shared by every Desktop, kept across reload, reveal, open warning, failed export uses Desktop retry");
+  console.log("PASS: Desktop title-bar 下载 per Desktop (always there, before 向右拆分, 暂无下载 and a working switch without downloads, lists only its own, never the browser's saved files, warning dot on a failed one), 自动另存为 off by default and apart from the browser's, on opens Save As once for a safe file only (not .exe, not autoPrompt false, not files finished before), shared by every Desktop, kept across reload, reveal, open warning, failed export uses Desktop retry");
 } finally { await browser.close(); }

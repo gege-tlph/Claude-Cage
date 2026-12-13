@@ -48,19 +48,20 @@ func TestDesktopDownloadsRegisterOnlyCompletedFilesInSharedDownloadDirectory(t *
 	result := map[string]any{"downloads": []any{item}}
 	s.rememberDesktopDownloads(result)
 	saved, err := readSavedDownload(s.profile, testBrowserFileID)
-	if err != nil || saved.Path != filepath.Join(s.environmentDir(), "Downloads", name) {
+	if err != nil || saved.Path != filepath.Join(s.environmentDir(), "Downloads", name) || saved.Target != "desktop" {
 		t.Fatal(saved, err)
 	}
 	// A user-chosen host destination must survive later guest polling.
 	saved.Path = filepath.Join(t.TempDir(), name)
+	saved.Target = ""
 	if err := rememberDownload(s.profile, saved, false); err != nil {
 		t.Fatal(err)
 	}
 	item["path"] = strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/" + name
 	s.rememberDesktopDownloads(result)
 	again, _ := readSavedDownload(s.profile, testBrowserFileID)
-	if again.Path != saved.Path {
-		t.Fatal("poll replaced user destination", again)
+	if again.Path != saved.Path || again.Target != "desktop" {
+		t.Fatal("poll replaced user destination or Save As lost the target", again)
 	}
 	item["path"] = "/old-workspace/Downloads/" + name
 	s.rememberDesktopDownloads(result)

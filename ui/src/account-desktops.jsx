@@ -1182,10 +1182,10 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     ? <><LeavePane onClick={() => model.hidePane(id)} /><ExpandPane onClick={() => model.onlyPane(id)} /></>
     : catalog?.supported && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
       onChoose={(account) => void model.act(account, "show", true)} />;
-  // A Desktop's 下载 button shows while one of its files downloads, one
-  // finished has not been seen or one failed (downloadButtonShown). Its
-  // panel holds the Save As switch every Desktop shares.
-  const desktopDownloads = (id) => <BrowserDownloads scoped label="Desktop 下载" prompt="desktop" ready={ready}
+  // A Desktop's 下载 button is always on its title bar, with the warning dot
+  // while one of its files needs handling. Its panel lists only this
+  // Desktop's files and holds the Save As switch every Desktop shares.
+  const desktopDownloads = (id) => <BrowserDownloads scoped always label="Desktop 下载" prompt="desktop" ready={ready}
     downloads={downloads.filter((item) => item.desktop === id)} onStatus={onStatus} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));

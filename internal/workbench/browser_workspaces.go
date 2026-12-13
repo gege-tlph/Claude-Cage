@@ -39,7 +39,7 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 			}
 			hostPath := filepath.Join(root, "Downloads", item.Name)
 			if _, err := readSavedDownload(s.profile, item.ID); err != nil {
-				_ = rememberDownload(s.profile, SavedDownload{ID: item.ID, Name: item.Name, Path: hostPath}, true)
+				_ = rememberDownload(s.profile, SavedDownload{Target: "browser", ID: item.ID, Name: item.Name, Path: hostPath}, true)
 			}
 			if paths.Windows() && hostPath != item.Path {
 				record["path"], _ = json.Marshal(hostPath)

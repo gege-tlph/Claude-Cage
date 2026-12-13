@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testBrowserFileID = "34e399c1-78fe-4cf1-93b0-d7fef431b211"
@@ -232,6 +233,68 @@ func TestSavedDownloadLocationSurvivesDefaultSnapshot(t *testing.T) {
 	}
 }
 
+func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
+	s := testServer(t)
+	const desktopID = "769fca45-8026-44bc-8952-79a4501f6998"
+	const legacyID = "61c716bb-5e8f-4a32-b872-cfa099a695ef"
+	directory := t.TempDir()
+	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: testBrowserFileID, Name: "page.pdf", Path: filepath.Join(directory, "page.pdf")}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
+		t.Fatal(err)
+	}
+	// A rewrite that does not name the producing service keeps the record's.
+	chosen := filepath.Join(directory, "另存报告.docx")
+	if err := rememberDownload(s.profile, SavedDownload{ID: desktopID, Name: "另存报告.docx", Path: chosen}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSavedDownload(s.profile, desktopID)
+	if err != nil || got.Target != "desktop" || got.Path != chosen {
+		t.Fatal("Save As lost the record's target", got, err)
+	}
+	// A default save after it changes nothing.
+	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = readSavedDownload(s.profile, desktopID); got.Target != "desktop" || got.Path != chosen {
+		t.Fatal("a first-only write replaced the record", got)
+	}
+	// A record written before the field existed is read unchanged.
+	legacy := map[string]any{"id": legacyID, "name": "old.zip", "path": filepath.Join(directory, "old.zip"), "saved_at": time.Now().UTC()}
+	if err := writePrivate(savedDownloadPath(s.profile, legacyID), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = readSavedDownload(s.profile, legacyID); err != nil || got.Target != "" {
+		t.Fatal("legacy record", got, err)
+	}
+
+	w := request(s, "GET", "/api/browser/files/saved", "", "", true)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var listed []map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	targets := map[string]any{}
+	for _, item := range listed {
+		targets[item["id"].(string)] = item["target"]
+	}
+	if len(listed) != 3 || targets[testBrowserFileID] != "browser" || targets[desktopID] != "desktop" {
+		t.Fatal("saved list targets", w.Body.String())
+	}
+	if value, ok := targets[legacyID]; !ok || value != nil {
+		t.Fatal("legacy record listed with a target", w.Body.String())
+	}
+	// The download's own record names its service too.
+	w = request(s, "GET", "/api/browser/files/downloads/"+desktopID, "", "", true)
+	var info browserDownloadInfo
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.State != "saved" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
 func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 	s := testServer(t)
 	directory, err := filepath.EvalSymlinks(t.TempDir())
@@ -252,6 +315,9 @@ func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []browserDownloadInfo{{ID: testBrowserFileID, Name: "video.mp4", State: "saved", Path: guestPath(path)}}})
 	if _, err = s.browserStateForHost(snapshot); err != nil {
 		t.Fatal(err)
+	}
+	if record, err := readSavedDownload(s.profile, testBrowserFileID); err != nil || record.Target != "browser" {
+		t.Fatal("browser download recorded without its target", record, err)
 	}
 	s.ready = false
 	route := "/api/browser/files/downloads/" + testBrowserFileID + "/content"
@@ -300,11 +366,11 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = rememberDownload(s.profile, SavedDownload{ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
+	if err = rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := BrowserFile(s.configPath, "save", testBrowserFileID, destination)
-	if err != nil || result.Path != destination {
+	if err != nil || result.Path != destination || result.Target != "desktop" {
 		t.Fatal(result, err)
 	}
 	saved, _ := os.ReadFile(destination)
@@ -313,8 +379,8 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 		t.Fatal("save changed source or bytes")
 	}
 	record, err := readSavedDownload(s.profile, testBrowserFileID)
-	if err != nil || record.Path != destination {
-		t.Fatal("chosen path not persisted", err)
+	if err != nil || record.Path != destination || record.Target != "desktop" {
+		t.Fatal("chosen path or target not persisted", record, err)
 	}
 	s.account.lock()
 	refused := filepath.Join(directory, "locked.mp4")

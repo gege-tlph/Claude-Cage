@@ -732,7 +732,10 @@ function App() {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
   const desktopFiles = useDesktopFiles(liveReady, notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
-  const downloads = [...(browser.downloads || []), ...desktopFiles.downloads];
+  // Every download reaches the notices and 自动另存为; each 下载 list shows
+  // only its own: the browser's on its toolbar, a Desktop's on its title bar.
+  const browserDownloads = browser.downloads || [];
+  const downloads = [...browserDownloads, ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
   const refreshSettings = async () => {
     const results = await Promise.allSettled([api("/settings"), api("/proxy")]);
@@ -2404,7 +2407,7 @@ function App() {
     onReload={() => tab.kind === "browser-settings" ? setBrowserSettingsRevision(value => value + 1) : action("/browser/reload", { id: tab.id })}
     // Every pane's tools menu closes the browser, both panes side by side too.
     onCloseBrowser={closeBrowser}
-    downloads={downloads} onStatus={notify}
+    downloads={browserDownloads} onStatus={notify}
     onEditor={() => openEditor(tab.workspace || workspace)} recoveringEditor={recoveringEditor}
     onRecover={() => recoverEditor(tab)} onPageFocus={() => remote.current?.focus()} />;
   const dialogs = (
