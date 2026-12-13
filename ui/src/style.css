@@ -1181,7 +1181,10 @@ button.large {
 }
 .modal-check:has(> input[role="switch"]) { justify-content: space-between; }
 .modal-check input { margin: 0; accent-color: var(--accent, currentColor); }
-.anchored-modal-scrim {
+/* A dialog under its button leaves the page as it is, in either theme
+   (the dark scrim rule above is more specific than this class alone). */
+.anchored-modal-scrim,
+:root[data-theme="dark"] .anchored-modal-scrim {
   background: transparent;
   backdrop-filter: none;
   animation: none;
@@ -3616,6 +3619,9 @@ svg {
 .favorites-empty span { font-size: 0.9286rem; }
 .favorite-form { display: grid; gap: 16px; padding: 20px 24px; }
 .favorite-form label { display: grid; gap: 8px; }
+/* Under its button the form lines up with the dialog's title. */
+.anchored-modal-scrim .favorite-form { gap: 12px; padding: 4px 12px 14px; }
+.anchored-modal-scrim .favorite-form label { gap: 6px; }
 .favorite-form input, .favorite-form .inline-select-trigger { width: 100%; min-width: 0; }
 .favorites-error { color: var(--danger); white-space: normal; }
 .favorites-error button { margin-top: 8px; }

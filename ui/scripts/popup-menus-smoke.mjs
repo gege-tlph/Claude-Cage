@@ -343,6 +343,16 @@ for (const [name, { button, open }] of Object.entries(panels)) {
       if (action === "stopEnvironment") await focusOn(page, button).catch(() => assert.fail("the focus did not go back to the panel's button"));
     }
     assert.equal(state.requests.filter(({ path }) => path === "/stop").length, 0);
+    // It floats under its button (place-under.mjs): 浏览历史 under ⋯, also
+    // when opened by Ctrl+H (user 12-14: it opened lower, off the button).
+    await open(page);
+    await panel.waitFor();
+    await page.waitForTimeout(200);
+    const [panelBox, buttonBox] = await Promise.all([panel.boundingBox(), page.locator(".browser-chrome").getByRole("button", { name: button, exact: true }).boundingBox()]);
+    assert.ok(Math.abs(panelBox.x + panelBox.width - buttonBox.x - buttonBox.width) <= 1, `the panel's right edge is off its button's: ${JSON.stringify({ panelBox, buttonBox })}`);
+    assert.ok(Math.abs(panelBox.y - buttonBox.y - buttonBox.height - 6) <= 1, `the panel is not 6px under its button: ${JSON.stringify({ panelBox, buttonBox })}`);
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
     // Closed by itself, the focus goes back to its button too.
     for (const key of ["Escape", "Control+w"]) {
       await open(page);

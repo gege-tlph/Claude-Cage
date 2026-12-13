@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock, Globe2, History, Search, Trash2, X } from "lucide-react";
 import { api } from "./api";
@@ -7,6 +7,7 @@ import { cleanDisplayURL } from "./browser-omnibox.mjs";
 import { isMac } from "./platform.mjs";
 import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
+import { placeUnder } from "./place-under.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 
 function dayBucket(timestamp) {
@@ -50,6 +51,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
   const [range, setRange] = useState("hour");
   const searchRef = useRef();
   const triggerRef = useRef();
+  const panelRef = useRef();
   const seqRef = useRef(0);
   const stateRef = useRef();
 
@@ -119,6 +121,15 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
       if (!focusGiven) focusButton();
     };
   }, [open, returnFocusRef]);
+  // The panel floats under the button that opened it (place-under.mjs): the
+  // ⋯ button for the menu's entry and Ctrl+H, as 收藏夹 and 下载 do.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => placeUnder((menu && returnFocusRef?.current) || triggerRef.current, panelRef.current);
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, menu, returnFocusRef]);
 
   const removeItem = async (url) => {
     if (saving) return;
@@ -187,6 +198,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
               onClick={() => { if (!saving) setOpen(false); }}
             />
             <section
+              ref={panelRef}
               className="favorites-panel history-panel"
               role="dialog"
               aria-label={tr("浏览历史")}
