@@ -36,8 +36,10 @@ if (args is ["render-update-window", var renderDirectory])
     UpdateWaitTests.Render(renderDirectory);
     return;
 }
-if (args is ["render-tray-menu", var trayDirectory])
+if (args is ["render-tray-menu", var trayDirectory, ..var trayOptions])
 {
+    // --scaled: at the primary screen's scale, as the menu shows there.
+    if (trayOptions is ["--scaled"]) Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
     TrayMenuTests.Render(trayDirectory);
     return;
 }

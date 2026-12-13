@@ -29,7 +29,6 @@
     <EmbeddedResource Include="../../packaging/windows/verified-file-deletion.cs" LogicalName="Cage.VerifiedFileDeletion.cs" />
     <!-- Tray icons by state, drawn by packaging/windows/make-icons.py. -->
     <EmbeddedResource Include="Resources/tray-*.ico" LogicalName="Cage.Tray.%(Filename).ico" />
-    <EmbeddedResource Include="../../packaging/windows/Cage.ico" LogicalName="Cage.AppIcon.ico" />
   </ItemGroup>
   <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup>

@@ -159,19 +159,31 @@ internal sealed class TrayHeaderItem : ToolStripItem
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.None;
 
-        float left = LeftDip * scale, logo = LogoDip * scale;
+        // The drop-down lays this item out from its padding, not from x 0 as
+        // it does menu items, at the menu's full width: measured from the
+        // menu's edges, the logo lines up with the item icons below and the
+        // version keeps its margin instead of running off the right (user
+        // 12-14: 「版本号飞出去了」).
+        var shift = Bounds.X;
+        var right = Math.Min(Width, Owner.Width - Bounds.X);
+        int logoSize = (int)Math.Round(LogoDip * scale);
+        float left = LeftDip * scale - shift, logo = logoSize;
         var logoTop = (Height - logo) / 2f;
-        var logoBox = new RectangleF(left, logoTop, logo, logo);
+        var logoBox = new Rectangle((int)Math.Round(left), (int)Math.Round(logoTop), logoSize, logoSize);
         // The app icon, as the tray shows it (user 12-14); in high contrast
         // the mark in the menu's ink, since the icon's colours are fixed.
-        var appIcon = contrast ? null : AppIcon((int)Math.Ceiling(logo));
+        var appIcon = contrast ? null : AppIcon(logoSize);
         if (appIcon is null) DrawLogo(g, logoBox, ink);
         else
         {
             var interpolation = g.InterpolationMode;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            var offset = g.PixelOffsetMode;
+            // Drawn pixel for pixel when there is an image of this size.
+            g.InterpolationMode = appIcon.Width == logoSize ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
             g.DrawImage(appIcon, logoBox);
             g.InterpolationMode = interpolation;
+            g.PixelOffsetMode = offset;
         }
 
         using var name = NameFont(menu.Font);
@@ -194,7 +206,7 @@ internal sealed class TrayHeaderItem : ToolStripItem
         }
         TextRenderer.DrawText(g, "lite", tag, new Point(tagBox.X + (int)(3 * scale), tagBox.Y + (int)scale), muted, Flags);
         var versionSize = TextRenderer.MeasureText(g, Version, small, Size.Empty, Flags);
-        TextRenderer.DrawText(g, Version, small, new Point(Width - (int)(RightDip * scale) - versionSize.Width, lineTop + (nameSize.Height - versionSize.Height) / 2), muted, Flags);
+        TextRenderer.DrawText(g, Version, small, new Point(right - (int)(RightDip * scale) - versionSize.Width, lineTop + (nameSize.Height - versionSize.Height) / 2), muted, Flags);
         if (Status.Length == 0) return;
 
         var statusTop = lineTop + nameSize.Height + (int)(3 * scale);
@@ -221,25 +233,29 @@ internal sealed class TrayHeaderItem : ToolStripItem
         TextRenderer.DrawText(g, Status, small, new Point(x + (int)(14 * scale), statusTop), muted, Flags);
     }
 
-    // The app icon (packaging/windows/Cage.ico) at a pixel size: the tray
-    // shows it since ebd792e9 and the header still drew the bare mark (user
-    // 12-14: 「托盘菜单的顶部那个图标怎么没换」). Kept per size; null when the
-    // resource is missing, so the header falls back to the drawn mark.
+    // The app icon at a pixel size, from Resources/tray-menu.ico: one image
+    // per display scale, drawn from the app icon's large design (the 16-32
+    // ones in Cage.ico are the taskbar's simplified ones). The tray shows the
+    // app icon since ebd792e9 and the header still drew the bare mark (user
+    // 12-14). The smallest image at or above the size, else the largest; kept
+    // per size; null when the resource is missing.
     private static readonly Dictionary<int, Bitmap?> appIcons = [];
     internal static Bitmap? AppIcon(int size)
     {
         if (appIcons.TryGetValue(size, out var cached)) return cached;
         Bitmap? bitmap = null;
-        using (var stream = typeof(TrayHeaderItem).Assembly.GetManifestResourceStream("Cage.AppIcon.ico"))
+        using (var stream = typeof(TrayHeaderItem).Assembly.GetManifestResourceStream("Cage.Tray.tray-menu.ico"))
         {
             if (stream is not null)
             {
-                // The nearest image at or above the size, scaled down: Icon
-                // picks the closest, which may be smaller and would blur.
-                using var probe = new Icon(stream, new Size(size, size));
-                var pick = probe.Width >= size ? size : size * 2;
-                stream.Position = 0;
-                using var icon = new Icon(stream, new Size(pick, pick));
+                using var data = new MemoryStream();
+                stream.CopyTo(data);
+                var bytes = data.GetBuffer();
+                // ICONDIR: count at 4; 16-byte entries from 6, width at 0 (0 = 256).
+                var sizes = Enumerable.Range(0, BitConverter.ToUInt16(bytes, 4)).Select(i => bytes[6 + 16 * i] is 0 ? 256 : bytes[6 + 16 * i]).Order().ToList();
+                var pick = sizes.FirstOrDefault(s => s >= size, sizes.LastOrDefault());
+                data.Position = 0;
+                using var icon = new Icon(data, new Size(pick, pick));
                 bitmap = icon.ToBitmap();
             }
         }

@@ -9,8 +9,18 @@ import { updateFailure } from "./update-failure.mjs";
 import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
 // The app icon, not the workbench's cage mascot (user 12-14); drawn by
-// packaging/windows/make-icons.py with Cage.ico.
-import appIcon from "./app-icon.png";
+// packaging/windows/make-icons.py from the icon's large design, one image per
+// display scale so the pixels are not resampled.
+import appIcon64 from "./app-icon/64.png";
+import appIcon80 from "./app-icon/80.png";
+import appIcon96 from "./app-icon/96.png";
+import appIcon112 from "./app-icon/112.png";
+import appIcon128 from "./app-icon/128.png";
+import appIcon144 from "./app-icon/144.png";
+import appIcon160 from "./app-icon/160.png";
+import appIcon192 from "./app-icon/192.png";
+const appIconSet = [[appIcon64, 1], [appIcon80, 1.25], [appIcon96, 1.5], [appIcon112, 1.75], [appIcon128, 2], [appIcon144, 2.25], [appIcon160, 2.5], [appIcon192, 3]]
+  .map(([src, scale]) => `${src} ${scale}x`).join(", ");
 import { ProductName } from "./product-name.jsx";
 import { EnvironmentVersions } from "./environment-versions";
 import { DiagnosticsCard } from "./diagnostics.jsx";
@@ -144,7 +154,7 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
     <div className="section-title"><h3>{tr("关于")}</h3></div>
     <div className="settings-card">
       <div className="about-identity">
-        <img className="about-logo" src={appIcon} alt="" width={64} height={64} />
+        <img className="about-logo" src={appIcon64} srcSet={appIconSet} alt="" width={64} height={64} />
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
           <span>{build?.version ? `${version} · ${channel}` : version}</span>

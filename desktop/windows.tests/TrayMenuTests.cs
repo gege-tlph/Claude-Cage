@@ -8,13 +8,15 @@ internal static class TrayMenuTests
 {
     internal static void Run()
     {
-        // The header shows the app icon (user 12-14); without the resource it
-        // would fall back to the drawn mark unnoticed.
-        foreach (var size in new[] { 30, 45, 60 })
+        // The header shows the app icon (user 12-14), an image of its own size
+        // at each display scale; without the resource it would fall back to
+        // the drawn mark unnoticed.
+        foreach (var size in new[] { 30, 38, 45, 52, 60, 68, 75, 90 })
         {
             var icon = TrayHeaderItem.AppIcon(size) ?? throw new Exception("App icon missing from the tray menu header");
-            if (icon.Width < size) throw new Exception($"App icon for the tray menu header too small: {icon.Width} < {size}");
+            if (icon.Width != size) throw new Exception($"Tray menu header icon for {size} px is {icon.Width} px");
         }
+        if (TrayHeaderItem.AppIcon(33)?.Width != 38) throw new Exception("Tray menu header icon between sizes is not the next larger one");
         Exception? failure = null;
         var thread = new Thread(() =>
         {

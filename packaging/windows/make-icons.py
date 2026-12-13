@@ -5,8 +5,13 @@
 # packaging/windows/Cage.ico            the app icon: the crab behind two bars on
 #                                       a rounded cream plate (desktop, Start,
 #                                       taskbar, Explorer, installer)
-# ui/src/app-icon.png                   the app icon at 128 for 设置 › 关于 (user,
-#                                       2026-12-14: the cage mark is the
+# desktop/windows/Resources/tray-menu.ico  the app icon for the tray menu's
+#                                       header, one image per display scale
+#                                       (30 px at 100% up to 300%), all from the
+#                                       large design: the 16-32 hand-drawn ones
+#                                       are for the taskbar (user, 2026-12-14)
+# ui/src/app-icon/<n>.png               the same for 设置 › 关于 (64 px, 1x-3x)
+#                                       (user, 2026-12-14: the cage mark is the
 #                                       workbench's mascot; About and the tray
 #                                       menu show the app icon)
 # desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
@@ -21,6 +26,9 @@ from PIL import Image, ImageChops, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+SCALES = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3]
+MENU_SIZES = [round(30 * s) for s in SCALES]       # TrayHeaderItem.LogoDip
+ABOUT_SIZES = [round(64 * s) for s in SCALES]      # .about-logo
 TRAY_SIZES = [16, 20, 24, 32, 40, 48]
 
 ORANGE = (240, 112, 64, 255)
@@ -61,8 +69,8 @@ def snapper(k, ox, oy):
     return snap
 
 
-def app_parts(size):
-    if size in SMALL:
+def app_parts(size, small=True):
+    if small and size in SMALL:
         s = SMALL[size]
         return [s["body"]] + s["claws"] + s["legs"], s["eyes"], s["bars"]
     pad = size * 0.16
@@ -101,9 +109,9 @@ def plate(size):
     return img
 
 
-def app(size, crab_color=ORANGE):
+def app(size, crab_color=ORANGE, small=True):
     img = plate(size)
-    crab, eyes, bars = app_parts(size)
+    crab, eyes, bars = app_parts(size, small)
     rects(img, crab, crab_color)
     rects(img, eyes, EYE)
     rects(img, bars, INK)
@@ -132,7 +140,11 @@ def save_ico(path, images):
 
 
 save_ico(os.path.join(ROOT, "packaging", "windows", "Cage.ico"), [app(s) for s in APP_SIZES])
-app(128).save(os.path.join(ROOT, "ui", "src", "app-icon.png"), optimize=True)
-print(os.path.join(ROOT, "ui", "src", "app-icon.png"), 128)
+save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", "tray-menu.ico"), [app(s, small=False) for s in MENU_SIZES])
+about = os.path.join(ROOT, "ui", "src", "app-icon")
+os.makedirs(about, exist_ok=True)
+for s in ABOUT_SIZES:
+    app(s, small=False).save(os.path.join(about, f"{s}.png"), optimize=True)
+print(about, ABOUT_SIZES)
 for state in ("running", "stopped", "busy", "error", "update"):
     save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", f"tray-{state}.ico"), [tray(s, state) for s in TRAY_SIZES])
