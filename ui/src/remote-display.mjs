@@ -14,20 +14,6 @@ export const DESKTOP_MIN_WIDTH = 800;
 // of 25–30 (notes/vnc-scroll-measure-1204.md). Screens at 125% or lower stay 1:1.
 export const FLUENT_DENSITY = 1.25;
 
-// How much larger than the 1x one the default Claude Desktop's cursor images
-// are (noVNC shows them shrunk by this). The app runs with the configured
-// density forced (claude-desktop-session.sh) and takes its cursor size from
-// the DPI, 16/72 of it, at the nearest size the guest's Adwaita theme has.
-// The browser uses the 1x (24) size at any density. Measured 12-13 at 1.5:
-// Desktop's arrow 21x29 (size 30), the browser's 16x23. The account Desktops
-// (no forced density) were not measured and keep their cursor as it comes.
-const CURSOR_SIZES = [24, 30, 36, 48, 72, 96];
-export function desktopCursorDensity(density) {
-  if (!(density > 1)) return 1;
-  const wanted = 96 * density * 16 / 72;
-  const size = CURSOR_SIZES.reduce((best, s) => Math.abs(s - wanted) < Math.abs(best - wanted) ? s : best);
-  return size / 24;
-}
 export function displayGeometry({ width, height }, { desktop = false, zoom = 1, density = 2, pixelRatio, minWidth = 0, hostScale = 1 } = {}) {
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;

@@ -13,6 +13,24 @@ import { supportsCursorURIs, isTouchDevice } from './browser.js';
 const finePointer = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 const useFallback = !supportsCursorURIs || (isTouchDevice && !finePointer);
 
+// Cage: how tall the guest's arrow shows, in CSS pixels: the Windows arrow's
+// height at any display scale (measured 12-14: 27 device pixels at 150 %).
+// The guest's apps pick their cursor size themselves, from the DPI or the
+// screen's size, so the same app sends 24, 30 or 48 sized images depending on
+// the density and the pane (measured 12-13 and 12-14: the browser 30 and
+// Claude Desktop 24 at 2x, the other way round at 1.5x). The arrow they send
+// tells the size: every image is shown that much smaller, never larger.
+const ARROW_CSS_HEIGHT = 18;
+
+// Cage: an image shaped like the arrow (TigerVNC crops it to what shows):
+// about 0.7 as wide as tall, its hotspot at the top left corner. The arrow
+// with a badge (progress, copy, help) is wider; the hand's hotspot is on its
+// finger, the others' in their middle.
+function arrowHeight(w, h, hotx, hoty) {
+    const aspect = w / h;
+    return h >= 12 && aspect >= 0.6 && aspect <= 0.8 && hotx <= h * 0.15 && hoty <= h * 0.1 ? h : 0;
+}
+
 export default class Cursor {
     constructor(fallback = 'none') {
         this._target = null;
@@ -34,9 +52,9 @@ export default class Cursor {
 
         this._position = { x: 0, y: 0 };
         this._hotSpot = { x: 0, y: 0 };
-        // Cage: the density of the remote cursor images (setDensity).
-        this._ratio = 1;
-        this._last = null;
+        // Cage: remote pixels per CSS pixel of the cursor images, from the
+        // last arrow the server sent (0: none yet).
+        this._arrowRatio = 0;
 
         this._eventHandlers = {
             'mouseover': this._handleMouseOver.bind(this),
@@ -86,29 +104,19 @@ export default class Cursor {
         this._target = null;
     }
 
-    // Cage: remote pixels per CSS pixel of the cursor images the server
-    // sends: an app that picks a larger cursor for a dense screen sends it
-    // that much larger than the 1x one. The cursor shrinks by it, never grows;
-    // it does not follow the picture's scale.
-    setDensity(density) {
-        const ratio = density > 1.001 ? Math.round(1000 * density) / 1000 : 1;
-        if (Math.abs(ratio - this._ratio) < 0.001) {
-            return;
-        }
-        this._ratio = ratio;
-        if (this._last && this._target) {
-            this.change(...this._last);
-        }
-    }
-
     change(rgba, hotx, hoty, w, h) {
         if ((w === 0) || (h === 0)) {
-            this._last = null;
             this.clear();
             return;
         }
-        this._last = [rgba, hotx, hoty, w, h];
-        const ratio = this._ratio;
+        // Cage: the arrow sets the size of every image after it; before the
+        // first one, an image's longer side stands in for the arrow's height.
+        const arrow = arrowHeight(w, h, hotx, hoty);
+        if (arrow) {
+            this._arrowRatio = arrow / ARROW_CSS_HEIGHT;
+        }
+        const wanted = this._arrowRatio || Math.max(w, h) / ARROW_CSS_HEIGHT;
+        const ratio = wanted > 1.001 ? Math.round(1000 * wanted) / 1000 : 1;
         const rawHotx = hotx, rawHoty = hoty;
         hotx /= ratio;
         hoty /= ratio;
@@ -151,7 +159,6 @@ export default class Cursor {
     }
 
     clear() {
-        this._last = null;
         this._target.style.cursor = this._fallback;
         this._canvas.width = 0;
         this._canvas.height = 0;

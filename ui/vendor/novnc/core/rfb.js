@@ -245,8 +245,6 @@ export default class RFB extends EventTargetMixin {
 
         // Cursor
         this._cursor = new Cursor(options.cageBrowserDisplay || options.cageCursorFallback ? 'default' : 'none');
-        // Cage: the density of the server's cursor images (cursor.js setDensity).
-        this._cursor.setDensity(options.cageCursorDensity);
 
         // XXX: TightVNC 2.8.11 sends no cursor at all until Windows changes
         // it. Result: no cursor at all until a window border or an edit field
