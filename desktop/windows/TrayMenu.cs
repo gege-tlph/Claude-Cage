@@ -161,7 +161,18 @@ internal sealed class TrayHeaderItem : ToolStripItem
 
         float left = LeftDip * scale, logo = LogoDip * scale;
         var logoTop = (Height - logo) / 2f;
-        DrawLogo(g, new RectangleF(left, logoTop, logo, logo), ink);
+        var logoBox = new RectangleF(left, logoTop, logo, logo);
+        // The app icon, as the tray shows it (user 12-14); in high contrast
+        // the mark in the menu's ink, since the icon's colours are fixed.
+        var appIcon = contrast ? null : AppIcon((int)Math.Ceiling(logo));
+        if (appIcon is null) DrawLogo(g, logoBox, ink);
+        else
+        {
+            var interpolation = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(appIcon, logoBox);
+            g.InterpolationMode = interpolation;
+        }
 
         using var name = NameFont(menu.Font);
         using var tag = TagFont(menu.Font);
@@ -210,8 +221,34 @@ internal sealed class TrayHeaderItem : ToolStripItem
         TextRenderer.DrawText(g, Status, small, new Point(x + (int)(14 * scale), statusTop), muted, Flags);
     }
 
+    // The app icon (packaging/windows/Cage.ico) at a pixel size: the tray
+    // shows it since ebd792e9 and the header still drew the bare mark (user
+    // 12-14: 「托盘菜单的顶部那个图标怎么没换」). Kept per size; null when the
+    // resource is missing, so the header falls back to the drawn mark.
+    private static readonly Dictionary<int, Bitmap?> appIcons = [];
+    internal static Bitmap? AppIcon(int size)
+    {
+        if (appIcons.TryGetValue(size, out var cached)) return cached;
+        Bitmap? bitmap = null;
+        using (var stream = typeof(TrayHeaderItem).Assembly.GetManifestResourceStream("Cage.AppIcon.ico"))
+        {
+            if (stream is not null)
+            {
+                // The nearest image at or above the size, scaled down: Icon
+                // picks the closest, which may be smaller and would blur.
+                using var probe = new Icon(stream, new Size(size, size));
+                var pick = probe.Width >= size ? size : size * 2;
+                stream.Position = 0;
+                using var icon = new Icon(stream, new Size(pick, pick));
+                bitmap = icon.ToBitmap();
+            }
+        }
+        appIcons[size] = bitmap;
+        return bitmap;
+    }
+
     // The Cage mark on the 100-unit grid of ui/src/cage-logo.jsx: the cage in
-    // the menu's ink, the crab in its own colours.
+    // the menu's ink, the crab in its own colours (high contrast).
     private static void DrawLogo(Graphics g, RectangleF box, Color cage)
     {
         var k = box.Width / 100f;

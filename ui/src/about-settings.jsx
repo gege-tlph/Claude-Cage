@@ -8,7 +8,9 @@ import { FailureCard } from "./failure-card";
 import { updateFailure } from "./update-failure.mjs";
 import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
-import { CageLogo } from "./cage-logo.jsx";
+// The app icon, not the workbench's cage mascot (user 12-14); drawn by
+// packaging/windows/make-icons.py with Cage.ico.
+import appIcon from "./app-icon.png";
 import { ProductName } from "./product-name.jsx";
 import { EnvironmentVersions } from "./environment-versions";
 import { DiagnosticsCard } from "./diagnostics.jsx";
@@ -142,7 +144,7 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
     <div className="section-title"><h3>{tr("关于")}</h3></div>
     <div className="settings-card">
       <div className="about-identity">
-        <CageLogo className="about-logo" />
+        <img className="about-logo" src={appIcon} alt="" width={64} height={64} />
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
           <span>{build?.version ? `${version} · ${channel}` : version}</span>

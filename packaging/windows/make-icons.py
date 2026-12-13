@@ -5,6 +5,10 @@
 # packaging/windows/Cage.ico            the app icon: the crab behind two bars on
 #                                       a rounded cream plate (desktop, Start,
 #                                       taskbar, Explorer, installer)
+# ui/src/app-icon.png                   the app icon at 128 for 设置 › 关于 (user,
+#                                       2026-12-14: the cage mark is the
+#                                       workbench's mascot; About and the tray
+#                                       menu show the app icon)
 # desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
 #                                       grey when stopped; an orange, red or blue
 #                                       dot at the bottom right while busy, on an
@@ -128,5 +132,7 @@ def save_ico(path, images):
 
 
 save_ico(os.path.join(ROOT, "packaging", "windows", "Cage.ico"), [app(s) for s in APP_SIZES])
+app(128).save(os.path.join(ROOT, "ui", "src", "app-icon.png"), optimize=True)
+print(os.path.join(ROOT, "ui", "src", "app-icon.png"), 128)
 for state in ("running", "stopped", "busy", "error", "update"):
     save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", f"tray-{state}.ico"), [tray(s, state) for s in TRAY_SIZES])
