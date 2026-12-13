@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Pin } from "lucide-react";
+import { Pin, PinOff } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-desktop-state.mjs";
 
@@ -41,22 +41,24 @@ export function useDesktopToolbar(storageKey) {
   return { pinned, setPinned, pinButton, justUnpinned };
 }
 
-// children: the bar's content before the pin (title, actions, 关闭, the split buttons).
-export function DesktopTitleBar({ toolbar, name, split = false, className, children }) {
+// children: the bar's content before the pin (title, actions, the split
+// buttons); end: after the pin, at the bar's right end (关闭实例, user 12-14).
+export function DesktopTitleBar({ toolbar, name, split = false, className, end, children }) {
   const tr = useTranslation();
   const pin = <button type="button" ref={toolbar.pinButton}
     className="icon-button desktop-toolbar-pin"
     aria-label={tr("钉住 {0} 的工具栏", name)} aria-pressed={toolbar.pinned}
     title={tr(toolbar.pinned ? "取消钉住" : "钉住工具栏")}
     onClick={() => toolbar.setPinned(!toolbar.pinned)}>
-    <Pin size={15} aria-hidden="true" />
+    {/* Pinned, it offers 取消钉住: the pin struck through (user 12-14). */}
+    {toolbar.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
   </button>;
   const classes = ["desktop-title-bar", className].filter(Boolean).join(" ");
-  if (toolbar.pinned) return <header className={classes}>{children}{pin}</header>;
+  if (toolbar.pinned) return <header className={classes}>{children}{pin}{end}</header>;
   const shownFirst = toolbar.justUnpinned.current;
   toolbar.justUnpinned.current = false;
   return <FloatingTitleBar name={name} split={split} className={classes} shownFirst={shownFirst}>
-    {children}{pin}
+    {children}{pin}{end}
   </FloatingTitleBar>;
 }
 

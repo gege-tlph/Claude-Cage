@@ -309,7 +309,7 @@ export function WorkspaceTabs({
                   onPin(menu.tab.id);
                 }}
               >
-                <Pin size={14} />
+                {saved[menu.tab.id]?.pinned ? <PinOff size={14} /> : <Pin size={14} />}
                 {saved[menu.tab.id]?.pinned ? tr("取消置顶") : tr("置顶标签")}
               </button>
               <button

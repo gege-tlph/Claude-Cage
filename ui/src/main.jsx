@@ -2801,6 +2801,8 @@ function App() {
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}
               onFallback={(text, message) => setTransfer({ text, message })}
+              defaultRunning={defaultDesktopRunning}
+              onDefaultStop={stopDefaultDesktop}
               renderDefault={(focused, split) => <ClaudeDesktop
                 uploads={desktopFiles.uploads}
                 onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}

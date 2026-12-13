@@ -1,7 +1,7 @@
 // Home page greeting and recent sessions (user 12-08). The greeting shows in
 // every calm or passing state once set up; see main.jsx (greeting).
 import React, { useEffect, useMemo, useState } from "react";
-import { Archive, EyeOff, ListX, Pencil, Pin, TerminalSquare } from "lucide-react";
+import { Archive, EyeOff, ListX, Pencil, Pin, PinOff, TerminalSquare } from "lucide-react";
 import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
@@ -271,7 +271,7 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
       {[
         [TerminalSquare, "继续会话", () => onOpen(menu.session), Boolean(opening)],
         [Pencil, "重命名", () => onRename(menu.session)],
-        [Pin, menu.session.pinned ? "取消置顶" : "置顶", () => onPin(menu.session)],
+        [menu.session.pinned ? PinOff : Pin, menu.session.pinned ? "取消置顶" : "置顶", () => onPin(menu.session)],
         [Archive, "归档会话", () => onArchive(menu.session, menu.anchor)],
       ].map(([Icon, label, act, disabled]) => <button key={label} type="button" role="menuitem" className="popup-menu-item" disabled={disabled}
         onClick={() => { setMenu(null); act(); }}><Icon size={14} /><span>{tr(label)}</span></button>)}

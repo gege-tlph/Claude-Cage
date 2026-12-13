@@ -74,9 +74,12 @@ const keepsFocus = ".chrome, .desktop-title-bar";
 function DesktopSplitRight({ choices, disabled, onChoose }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
+  // With no other Desktop it stays, greyed (user 12-14: the default Desktop's
+  // bar had no split button).
+  const none = choices.length === 0;
   return <>
-    <button type="button" className="icon-button desktop-split-right" aria-label={tr("向右拆分")} title={tr("向右拆分")}
-      aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled}
+    <button type="button" className="icon-button desktop-split-right" aria-label={tr("向右拆分")} title={tr(none ? "没有其他 Desktop" : "向右拆分")}
+      aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled || none}
       onClick={(event) => { const next = event.currentTarget; setAnchor((current) => current ? null : next); }}>
       <Columns2 size={15} aria-hidden="true" />
     </button>
@@ -89,6 +92,17 @@ function DesktopSplitRight({ choices, disabled, onChoose }) {
       </button>)}
     </PopupMenu>}
   </>;
+}
+
+// 关闭实例 as a power button at the title bar's right end, after the pin
+// (user 12-14: 「放到最右边…做成一个关机的图标」); its confirmation floats
+// under it.
+function DesktopCloseButton({ label, disabled, onClick }) {
+  const tr = useTranslation();
+  return <button type="button" className="icon-button desktop-close" aria-label={tr(label)} title={tr(label)}
+    disabled={disabled} onClick={(event) => onClick(event.currentTarget)}>
+    <Power size={15} aria-hidden="true" />
+  </button>;
 }
 
 function DesktopAccountLabel({ account }) {
@@ -988,15 +1002,12 @@ function DesktopPane({
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}>
+      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}
+        end={running && <DesktopCloseButton label={closeLabel} disabled={busy} onClick={close} />}>
         <strong className="account-desktop-title" title={title(account)}>
           {heading ?? <DesktopAccountLabel account={account} />}
         </strong>
         {headerActions}
-        {/* A stopped instance has nothing to close. */}
-        {running && <button disabled={busy} onClick={close}>
-          {tr(closeLabel)}
-        </button>}
         {splitActions}
       </DesktopTitleBar>
       {/* The screen keeps its place among the children, so collapsing never
@@ -1033,6 +1044,10 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     onStatus,
     onFallback,
     renderDefault,
+    // The default Desktop runs (ClaudeDesktop's report) and how to close it
+    // (main.jsx stopDefaultDesktop: its confirmation, the job).
+    defaultRunning = false,
+    onDefaultStop,
     defaultControl,
     onActivePane,
     proxySources = [],
@@ -1153,7 +1168,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   ];
   const splitActions = (id) => panes.length > 1
     ? <><LeavePane onClick={() => model.hidePane(id)} /><ExpandPane onClick={() => model.onlyPane(id)} /></>
-    : choices.length > 0 && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
+    : catalog?.supported && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
       onChoose={(account) => void model.act(account, "show", true)} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
@@ -1199,7 +1214,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           <section key={a.id} id="desktop-pane-default"
             className="account-desktop-pane split-default-pane"
             onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
-            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header">
+            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header"
+              end={defaultRunning && onDefaultStop && <DesktopCloseButton label="关闭实例"
+                disabled={!canDesktopAction(availability)} onClick={(anchor) => void onDefaultStop(null, anchor)} />}>
               <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
               {splitActions(a.id)}
             </DesktopTitleBar>
@@ -1223,7 +1240,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onFallback={onFallback}
             onControl={setControl}
             busy={Boolean(model.pending) || !canDesktopAction(availability)}
-            close={() => model.act(a, "stop")}
+            close={(anchor) => model.act(a, "stop", false, false, anchor)}
             onOpen={() => model.act(a, "start")}
             opening={model.starting === a.id}
             openable={!model.pending && canDesktopAction(availability)}
