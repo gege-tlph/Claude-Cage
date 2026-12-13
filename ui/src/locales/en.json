@@ -408,6 +408,8 @@
   "受信任的本机": "Trusted computer",
   "受管版本": "Managed version",
   "另存为…": "Save as…",
+  "自动另存为": "Auto Save As",
+  "开启后自动另存为安全的文件类型": "When on, safe file types open Save As automatically.",
   "另存为主题": "Save as theme",
   "自定义…": "Customize…",
   "自定义浅色主题": "Customize light theme",

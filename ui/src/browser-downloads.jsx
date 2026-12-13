@@ -4,6 +4,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -24,6 +25,14 @@ import {
 import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
+import {
+  downloadPromptDecision,
+  readDownloadPrompt,
+  subscribeDownloadPrompt,
+  writeDownloadPrompt,
+} from "./download-prompt.mjs";
+// The switch row's look (.popup-menu-switch).
+import "./popup-menu.css";
 
 export function useDownloadNotifications(
   downloads = [],
@@ -35,6 +44,7 @@ export function useDownloadNotifications(
   const observed = useRef(new Set()),
     prompted = useRef(new Set()),
     queue = useRef(Promise.resolve());
+  const prompts = { browser: useDownloadPrompt("browser"), desktop: useDownloadPrompt("desktop") };
   useEffect(() => {
     for (const item of downloads) {
       if (
@@ -60,17 +70,14 @@ export function useDownloadNotifications(
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
         onStatus(`“${item.name}”${item.openError}`, "error");
-      if (
-        nativeAvailable() &&
-        !uploading &&
-        item.autoPrompt !== false &&
-        observed.current.has(item.id) &&
-        !prompted.current.has(item.id) &&
-        // Only a Desktop's file asks where to save it: the browser's stay in
-        // its 下载 list until they are saved or opened from there.
-        item.target === "desktop" &&
-        item.state === "saved"
-      ) {
+      // A saved download opens Save As when its kind's switch is on
+      // (download-prompt.mjs); otherwise it stays in its 下载 list. A failed
+      // one never does: 重试保存 is in the list.
+      const decision = observed.current.has(item.id) && !prompted.current.has(item.id)
+        ? downloadPromptDecision(item, { prompts, native: nativeAvailable(), uploading })
+        : null;
+      if (decision === "skip") prompted.current.add(item.id);
+      if (decision === "prompt") {
         prompted.current.add(item.id);
         queue.current = queue.current
           .then(() => saveDownload(item))
@@ -78,7 +85,11 @@ export function useDownloadNotifications(
       }
     }
     previous.current = new Map(downloads.map((item) => [item.id, { state: item.state, openError: item.openError }]));
-  }, [downloads, uploading]);
+  }, [downloads, uploading, prompts.browser, prompts.desktop]);
+}
+
+export function useDownloadPrompt(kind) {
+  return useSyncExternalStore(subscribeDownloadPrompt, () => readDownloadPrompt(kind), () => false);
 }
 
 export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible = true) {
@@ -245,6 +256,8 @@ export function downloadButtonShown(items, seen, open = false) {
 
 // scoped: the list holds only the downloads given (a Desktop's title bar),
 // not every file saved on this computer.
+// prompt: the downloads whose Save As switch the panel holds, "browser" or
+// "desktop" (download-prompt.mjs).
 export function BrowserDownloads({
   downloads = [],
   ready,
@@ -254,9 +267,11 @@ export function BrowserDownloads({
   fallbackFocusRef,
   label = "浏览器下载",
   scoped = false,
+  prompt = "browser",
 }) {
   const tr = useTranslation();
   const remote = isRemoteClient();
+  const promptOn = useDownloadPrompt(prompt);
   const panelId = useId();
   const trigger = useRef(),
     panel = useRef();
@@ -562,6 +577,31 @@ export function BrowserDownloads({
                 </article>
               ))}
             </div>
+            {/* Only the app's native bridge opens Save As by itself. */}
+            {nativeAvailable() && (
+              <footer className="browser-download-footer">
+                <label className="popup-menu-switch browser-download-prompt">
+                  <span className="browser-download-prompt-copy">
+                    <span>{tr("自动另存为")}</span>
+                    <small id={`${panelId}-prompt`}>{tr("开启后自动另存为安全的文件类型")}</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={tr("自动另存为")}
+                    aria-describedby={`${panelId}-prompt`}
+                    checked={promptOn}
+                    onChange={(event) => {
+                      try {
+                        writeDownloadPrompt(prompt, event.target.checked);
+                      } catch {
+                        onStatus?.(tr("未能保存界面偏好，请检查本地存储空间。"), "error");
+                      }
+                    }}
+                  />
+                </label>
+              </footer>
+            )}
           </section>,
           document.body,
         )}

@@ -809,6 +809,12 @@ button.large {
 .download-actions .download-reveal { width: 26px; height: 26px; margin-left: auto; }
 .browser-download-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--muted); }
 .browser-download-empty strong { color: var(--strong); font-size: 0.9286rem; font-weight: 500; }
+/* 自动另存为 under the list: the name, its line below, the switch at the end,
+   both edges in line with the rows' (8px list padding + 10px row padding). */
+.browser-download-footer { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
+.browser-download-prompt { padding-block: 6px; }
+.browser-download-prompt-copy { display: grid; gap: 2px; min-width: 0; }
+.browser-download-prompt-copy small { color: var(--muted); font-size: 0.7857rem; line-height: 1.4; }
 .browser-download-button { flex: none; }
 .browser-download-button.icon-button { position: relative; }
 .browser-download-warning { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--danger, #b42318); }
