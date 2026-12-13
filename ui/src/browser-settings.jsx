@@ -65,7 +65,7 @@ export function BrowserSettingsPage({ tab, tabs, currentHome, layout, onLayoutCh
           {item.id === 'appearance' && <><div className="browser-setting-row"><div><h3>{tr("标签栏布局")}</h3></div><InlineSelect aria-label={tr("标签栏布局")} value={layout} onValueChange={onLayoutChange}><option value="horizontal">{tr("横排（顶部）")}</option><option value="vertical">{tr("竖排（左侧）")}</option></InlineSelect></div></>}
           {item.id === 'privacy' && <>
             <div className="browser-setting-row"><div><h3>{tr("Cookie 与登录状态")}</h3></div><InlineSelect aria-label={tr("Cookie 浏览会话")} value={cookieSession} onValueChange={setCookieSession}><option value="normal">{tr("普通会话")}</option><option value="private" disabled={!privateTab}>{tr("无痕会话")}</option></InlineSelect></div>
-            <BrowserCookies key={cookieTab.id} tab={cookieTab} onClose={() => changeSection('general')} />
+            <BrowserCookies key={cookieTab.id} tab={cookieTab} />
             <div className="browser-settings-links"><button onClick={() => onInternal('permissions')}><ExternalLink size={15} />{tr("网站权限")}</button><button onClick={() => onInternal('clear')}><ExternalLink size={15} />{tr("清除普通会话浏览数据")}</button></div>
           </>}
           {item.id === 'extensions' && <><BrowserExtensions onInternal={onInternal} onOpenPage={onOpenPage} onConfirm={onConfirm} /></>}

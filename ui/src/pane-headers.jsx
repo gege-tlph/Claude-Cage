@@ -5,7 +5,7 @@ import { BrowserPasswordKey, BrowserPasswordMenuItem } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
 import { BrowserDownloads } from "./browser-downloads";
-import { BrowserCookies } from "./browser-cookies";
+import { BrowserCookiesPanel } from "./browser-cookies";
 import { BrowserHistory } from "./browser-history";
 import { BrowserAddressBar } from "./browser-address-bar";
 import { tabName } from "./workspace-state.mjs";
@@ -226,7 +226,8 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
           onOpen={openPasswords} onClose={() => setPasswordsOpen(false)} onManage={onManageVault} fallbackFocus={toolsTrigger} />} />
       <BrowserFavorites current={tab} shortcuts={focused} ready={usable} onOpen={onOpen} />
       <BrowserDownloads downloads={downloads} ready={usable} onStatus={onStatus} fallbackFocusRef={toolsTrigger} />
-      <button className="icon-button browser-more-trigger" aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}
+      {/* Lit while Cookie 管理 hangs under it too. */}
+      <button className={`icon-button browser-more-trigger${cookiesOpen ? " panel-open" : ""}`} aria-label={tr("浏览器菜单")} title={tr("浏览器菜单")}
         ref={toolsTrigger} aria-haspopup="menu"
         aria-expanded={toolsOpen} aria-controls={`browser-menu-${tab.id}`}
         onKeyDown={event => {
@@ -266,7 +267,8 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
           onClick={onCloseBrowser}><X size={16} />{tr("关闭浏览器")}</button>}</div>
     </div>
     </div>
-    {cookiesOpen && <BrowserCookies key={`${tab.id}:${tab.url}`} tab={tab} onClose={() => { setCookiesOpen(false); toolsTrigger.current?.focus(); }} />}
+    {/* Floats under ⋯ (browser-cookies.jsx); the page keeps its height. */}
+    {cookiesOpen && <BrowserCookiesPanel key={tab.id} tab={tab} anchorRef={toolsTrigger} onClose={() => setCookiesOpen(false)} />}
     {tab.incognito && null}
     {menu}
     {progress && <div className="progress-line" />}

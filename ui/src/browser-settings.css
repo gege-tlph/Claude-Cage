@@ -36,9 +36,13 @@
 .browser-settings-no-results { padding: 28px 0; }
 .browser-setting-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 12px; }
 .browser-setting-heading > div { min-width: 0; overflow-wrap: anywhere; }
-.browser-settings-section .browser-cookies { margin: 0; font-size: 1rem; border: 0; border-radius: 0; padding: 0; }
-.browser-settings-section .cookie-list { max-height: 300px; }
-.browser-settings-section .cookie-toolbar { gap: 8px; }
+/* Cookie 管理 in place, as under ⋯ (browser-cookies.jsx): no title and no
+   close; the list scrolls inside the section. */
+.browser-settings-section .cookie-manager.embedded { margin-bottom: 8px; }
+.browser-settings-section .cookie-manager.embedded .cookie-rows { max-height: 420px; }
+.browser-settings-section .cookie-manager p { margin: 0; line-height: normal; }
+.browser-settings-section .cookie-manager .favorites-empty p { margin: 12px 0 8px; color: var(--strong); }
+.browser-settings-section .cookie-manager .favorites-error { color: var(--danger); }
 .extension-item, .extension-install-preview, .extension-import { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-top: 16px; min-width: 0; background: var(--paper); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .extension-item:hover { border-color: color-mix(in srgb, var(--ink) 16%, var(--line)); box-shadow: var(--shadow-xs); }
 .extension-item .browser-setting-heading { margin-top: 0; flex-wrap: wrap; }
