@@ -5,7 +5,7 @@ using Windows.Security.Credentials.UI;
 
 namespace Cage.Windows;
 
-// verifySystemAccount (user 12-11): Windows confirms the signed-in user in
+// verifySystemAccount: Windows confirms the signed-in user in
 // place of a forgotten Cage password, with Windows Hello, or with the
 // Windows password where Hello is not set up. Only after that does the
 // launcher ask the workload for a one-time proof (cage account-proof), which

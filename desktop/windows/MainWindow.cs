@@ -111,7 +111,7 @@ internal sealed class MainWindow : Form
         };
         // Header with the environment's state, then: open, start or stop the
         // environment, updates, 关于 (设置 → 关于 in the window), reload, quit
-        // (user, 2026-12-01: design A).
+        // (design A).
         var trayMenu = new TrayMenu();
         trayHeader = new TrayHeaderItem();
         trayMenu.Items.Add(trayHeader);
@@ -424,9 +424,9 @@ internal sealed class MainWindow : Form
         updateTrayItem.Text = newer == null ? InterfaceLanguage.Text("检查更新") : InterfaceLanguage.Format("有新版本 {0}", newer);
     }
 
-    // The tray icon follows the environment: the app icon (user 12-13), its
+    // The tray icon follows the environment: the app icon, its
     // crab grey when stopped, with a dot while busy (orange), on an error
-    // (red) or when a newer release is out (blue) (user, 2026-12-01: T3).
+    // (red) or when a newer release is out (blue) (tray T3).
     // Its tooltip names the state as the menu's header does.
     private void UpdateTrayIcon()
     {

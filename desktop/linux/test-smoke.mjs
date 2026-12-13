@@ -79,7 +79,7 @@ try {
   });
   if (!authenticate.ok) throw new Error('Session authentication failed.');
   // The session and, from the owner's ticket, the window proof: the desktop
-  // entry serves this computer's window only (user 12-14).
+  // entry serves this computer's window only.
   const cookies = authenticate.headers.getSetCookie().map(value => value.split(';')[0]);
   if (!cookies.some(value => /^cage_session_\d+=/.test(value))) throw new Error('Authenticated response did not create a session cookie.');
   if (!cookies.some(value => /^cage_session_\d+-desktop=/.test(value))) throw new Error('The owner ticket did not carry the window proof.');

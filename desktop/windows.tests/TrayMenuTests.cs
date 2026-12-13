@@ -8,7 +8,7 @@ internal static class TrayMenuTests
 {
     internal static void Run()
     {
-        // The header shows the app icon (user 12-14), an image of its own size
+        // The header shows the app icon, an image of its own size
         // at each display scale; without the resource it would fall back to
         // the drawn mark unnoticed.
         foreach (var size in new[] { 30, 38, 45, 52, 60, 68, 75, 90 })

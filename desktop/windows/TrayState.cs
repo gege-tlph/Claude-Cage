@@ -66,7 +66,7 @@ internal sealed class TrayState
     internal string? StillOffered(string? command) => command == EnvironmentCommand ? command : null;
 
     // Updates are shown by the workbench. Without it, when an update may be
-    // what is needed, the row opens the release page (user, 2026-12-01).
+    // what is needed, the row opens the release page.
     internal TrayUpdate Update(bool newerRelease) => !Workbench ? TrayUpdate.ReleasePage
         : newerRelease ? TrayUpdate.Show : TrayUpdate.Check;
 
@@ -75,7 +75,7 @@ internal sealed class TrayState
     // into the browser when it went.
     internal TrayUpdate? StillOffered(TrayUpdate update) => update == TrayUpdate.ReleasePage || Workbench ? update : null;
 
-    // The tray icon (Resources/tray-*.ico, user's design T3).
+    // The tray icon (Resources/tray-*.ico, design T3).
     internal string Icon(bool newerRelease) => failed || Environment == TrayEnvironment.Error ? "error"
         : Environment is TrayEnvironment.Starting or TrayEnvironment.Stopping or TrayEnvironment.Busy ? "busy"
         : newerRelease ? "update"

@@ -1,5 +1,5 @@
-# Draws the Windows icons of Cage lite (user, 2026-12-01: plate C, tray T3;
-# 2026-12-13: the tray shows the app icon itself).
+# Draws the Windows icons of Cage lite (plate C, tray T3; the tray shows the
+# app icon itself).
 #   python -I packaging/windows/make-icons.py
 #
 # packaging/windows/Cage.ico            the app icon: the crab behind two bars on
@@ -9,9 +9,9 @@
 #                                       header, one image per display scale
 #                                       (30 px at 100% up to 300%), all from the
 #                                       large design: the 16-32 hand-drawn ones
-#                                       are for the taskbar (user, 2026-12-14)
+#                                       are for the taskbar
 # ui/src/app-icon/<n>.png               the same for 设置 › 关于 (64 px, 1x-3x)
-#                                       (user, 2026-12-14: the cage mark is the
+#                                       (the cage mark is the
 #                                       workbench's mascot; About and the tray
 #                                       menu show the app icon)
 # desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
