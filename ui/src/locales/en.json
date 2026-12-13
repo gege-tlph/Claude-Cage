@@ -7439,7 +7439,7 @@
   "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved.",
   "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。应用配置并调整虚拟硬盘，如果失败将自动恢复原硬盘大小。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved. The configuration will be applied and the virtual disk resized; if this fails, the original disk size will be restored automatically.",
   "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。选择保留则继续运行，稍后可在云端工作台手动停止。": "Stopping the environment will end the commands running in terminals, Claude Code sessions, the browser, the editor and Claude Desktop. Make sure your work is saved. If you keep it, it keeps running, and you can stop it later from the cloud workbench.",
-  "此操作将结束终端里正在运行的命令。": "This will end the commands running in the terminal.",
+  "终端里正在运行的命令将结束，请确认你的工作已保存。": "The commands running in the terminal will end. Make sure your work is saved.",
   "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。": "Unsaved work in Claude Desktop will be lost. Make sure your work is saved.",
   "Claude Desktop 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。": "Claude Desktop will close and update, then reopen when done. Make sure your work in the app is saved.",
   "即将重启浏览器和编辑器，编辑器里的终端将结束运行，请确认你的工作已保存。工作台终端继续运行。": "The browser and the editor are about to restart, and terminals in the editor will end. Make sure your work is saved. Workbench terminals keep running.",

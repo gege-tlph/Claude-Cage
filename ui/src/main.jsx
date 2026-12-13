@@ -1229,7 +1229,7 @@ function App() {
         !tab.closed &&
         !(await confirm({
           title: "关闭这个终端会话？",
-          body: "此操作将结束终端里正在运行的命令。",
+          body: "终端里正在运行的命令将结束，请确认你的工作已保存。",
           confirm: "关闭终端",
         }))
       )
