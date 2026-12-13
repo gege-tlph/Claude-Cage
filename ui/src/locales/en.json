@@ -2508,6 +2508,7 @@
   "连接后查看你的设备": "Connect to see your devices",
   "私网已连接，还没有发现其他设备": "Connected; no other devices found yet",
   "在电脑或手机安装 Tailscale，并加入同一网络。这里只显示此网络允许 Cage lite 发现的设备。": "Install Tailscale on a computer or phone and join the same network. Only devices this network lets Cage lite discover are shown.",
+  "其他设备需安装 Tailscale 并加入同一网络。设备访问受网络权限控制；暂停 Cage lite 联网或停止环境会中断私网连接。": "Other devices need Tailscale installed and must join the same network. Device access follows network permissions; pausing Cage lite's internet access or stopping the environment cuts the private connection.",
   "没有匹配的设备，请尝试其他名称或地址。": "No matching devices. Try another name or address.",
   "在线": "Online",
   "离线": "Offline",

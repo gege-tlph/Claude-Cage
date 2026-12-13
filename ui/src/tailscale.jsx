@@ -231,6 +231,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
         <button className="tailscale-disclosure" aria-expanded={appsOpen} aria-controls="tailnet-apps" onClick={() => setAppsOpen(!appsOpen)}><span><Network size={16} />{tr(tailnetText.applicationAccess)}</span><ChevronDown size={16} /></button>
         {appsOpen && <div id="tailnet-apps" className="tailscale-detail"><p className="field-help">{tr(tailnetText.applicationAccessDetails)}</p><button className="quiet-button" onClick={() => copy(state.proxy_url, tailnetText.copiedNetworkProxy)}>{tr(tailnetText.copyNetworkProxy)}</button><p className="field-help">{tr(tailnetText.networkProxyDetails)}</p></div>}
       </section>}
+      <p className="field-help tailscale-footer">{tr(tailnetText.accessRules)}</p>
       {notice && <p className="tailscale-notice" role="status"><Check size={14} />{tr(notice)}</p>}
     </div>;
 }
