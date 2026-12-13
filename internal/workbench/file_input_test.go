@@ -43,24 +43,25 @@ func TestFileInputBrowserGestureAuthorizationAndTarget(t *testing.T) {
 func TestDesktopDownloadsRegisterOnlyCompletedFilesInSharedDownloadDirectory(t *testing.T) {
 	s := testServer(t)
 	name := "视频.mp4"
-	item := map[string]any{"id": testBrowserFileID, "name": name, "state": "saved",
+	const instance = "bbbbbbbbbbbbbbbbbbbbbbbb"
+	item := map[string]any{"id": testBrowserFileID, "name": name, "state": "saved", "desktop": instance,
 		"path": strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/" + name}
 	result := map[string]any{"downloads": []any{item}}
 	s.rememberDesktopDownloads(result)
 	saved, err := readSavedDownload(s.profile, testBrowserFileID)
-	if err != nil || saved.Path != filepath.Join(s.environmentDir(), "Downloads", name) || saved.Target != "desktop" {
+	if err != nil || saved.Path != filepath.Join(s.environmentDir(), "Downloads", name) || saved.Target != "desktop" || saved.Desktop != instance {
 		t.Fatal(saved, err)
 	}
 	// A user-chosen host destination must survive later guest polling.
 	saved.Path = filepath.Join(t.TempDir(), name)
-	saved.Target = ""
+	saved.Target, saved.Desktop = "", ""
 	if err := rememberDownload(s.profile, saved, false); err != nil {
 		t.Fatal(err)
 	}
 	item["path"] = strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/" + name
 	s.rememberDesktopDownloads(result)
 	again, _ := readSavedDownload(s.profile, testBrowserFileID)
-	if again.Path != saved.Path || again.Target != "desktop" {
+	if again.Path != saved.Path || again.Target != "desktop" || again.Desktop != instance {
 		t.Fatal("poll replaced user destination or Save As lost the target", again)
 	}
 	item["path"] = "/old-workspace/Downloads/" + name
@@ -91,6 +92,42 @@ func TestDesktopDownloadsRegisterOnlyCompletedFilesInSharedDownloadDirectory(t *
 	}
 	if _, exists := item["path"]; exists {
 		t.Fatal("partial host path leaked")
+	}
+}
+
+func TestDesktopDownloadRecordsNameTheirDesktopAfterLeavingTheList(t *testing.T) {
+	s := testServer(t)
+	const instance = "bbbbbbbbbbbbbbbbbbbbbbbb"
+	const instanceFile = "769fca45-8026-44bc-8952-79a4501f6998"
+	downloads := filepath.Join(s.environmentDir(), "Downloads")
+	saved := func(id, name string) map[string]any {
+		return map[string]any{"id": id, "name": name, "state": "saved", "path": strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/" + name}
+	}
+	raw := map[string]any{"available": true, "sources": map[string]any{
+		"default": map[string]any{"available": true, "downloads": []any{saved(testBrowserFileID, "默认.pdf")}},
+		instance:  map[string]any{"available": true, "downloads": []any{saved(instanceFile, "实例.pdf")}},
+	}}
+	s.rememberDesktopDownloads(s.mergeDesktopFilePoll(raw))
+	for id, want := range map[string]string{testBrowserFileID: "default", instanceFile: instance} {
+		record, err := readSavedDownload(s.profile, id)
+		if err != nil || record.Target != "desktop" || record.Desktop != want || filepath.Dir(record.Path) != downloads {
+			t.Fatal(id, record, err)
+		}
+	}
+	// Both gone from the Desktops' lists and the environment stopped: the
+	// saved list still names each file's Desktop.
+	s.rememberDesktopDownloads(s.mergeDesktopFilePoll(map[string]any{"available": false}))
+	s.ready = false
+	w := request(s, "GET", "/api/browser/files/saved", "", "", true)
+	var listed []SavedDownload
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed) != 2 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, record := range listed {
+		want := map[string]string{testBrowserFileID: "default", instanceFile: instance}[record.ID]
+		if record.Target != "desktop" || record.Desktop != want {
+			t.Fatal("saved list lost a Desktop", w.Body.String())
+		}
 	}
 }
 

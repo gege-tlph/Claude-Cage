@@ -241,23 +241,25 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: testBrowserFileID, Name: "page.pdf", Path: filepath.Join(directory, "page.pdf")}, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
+	const instance = "bbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", Desktop: instance, ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
 		t.Fatal(err)
 	}
-	// A rewrite that does not name the producing service keeps the record's.
+	// A rewrite that does not name the producing service or Desktop keeps
+	// the record's.
 	chosen := filepath.Join(directory, "另存报告.docx")
 	if err := rememberDownload(s.profile, SavedDownload{ID: desktopID, Name: "另存报告.docx", Path: chosen}, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := readSavedDownload(s.profile, desktopID)
-	if err != nil || got.Target != "desktop" || got.Path != chosen {
-		t.Fatal("Save As lost the record's target", got, err)
+	if err != nil || got.Target != "desktop" || got.Desktop != instance || got.Path != chosen {
+		t.Fatal("Save As lost the record's target or Desktop", got, err)
 	}
 	// A default save after it changes nothing.
 	if err := rememberDownload(s.profile, SavedDownload{Target: "browser", ID: desktopID, Name: "report.docx", Path: filepath.Join(directory, "report.docx")}, true); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = readSavedDownload(s.profile, desktopID); got.Target != "desktop" || got.Path != chosen {
+	if got, _ = readSavedDownload(s.profile, desktopID); got.Target != "desktop" || got.Desktop != instance || got.Path != chosen {
 		t.Fatal("a first-only write replaced the record", got)
 	}
 	// A record written before the field existed is read unchanged.
@@ -269,6 +271,9 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 		t.Fatal("legacy record", got, err)
 	}
 
+	// With the environment stopped the list still names each record's
+	// service and Desktop.
+	s.ready = false
 	w := request(s, "GET", "/api/browser/files/saved", "", "", true)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -277,21 +282,41 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
 		t.Fatal(err)
 	}
-	targets := map[string]any{}
+	targets, desktops := map[string]any{}, map[string]any{}
 	for _, item := range listed {
 		targets[item["id"].(string)] = item["target"]
+		desktops[item["id"].(string)] = item["desktop"]
 	}
-	if len(listed) != 3 || targets[testBrowserFileID] != "browser" || targets[desktopID] != "desktop" {
+	if len(listed) != 3 || targets[testBrowserFileID] != "browser" || targets[desktopID] != "desktop" || desktops[desktopID] != instance {
 		t.Fatal("saved list targets", w.Body.String())
 	}
-	if value, ok := targets[legacyID]; !ok || value != nil {
+	if desktops[testBrowserFileID] != nil {
+		t.Fatal("a browser record named a Desktop", w.Body.String())
+	}
+	if value, ok := targets[legacyID]; !ok || value != nil || desktops[legacyID] != nil {
 		t.Fatal("legacy record listed with a target", w.Body.String())
 	}
-	// The download's own record names its service too.
+	// The download's own record names its service and Desktop too.
 	w = request(s, "GET", "/api/browser/files/downloads/"+desktopID, "", "", true)
 	var info browserDownloadInfo
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.State != "saved" {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.Desktop != instance || info.State != "saved" {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestSavedDownloadDesktopOnlyForValidDesktops(t *testing.T) {
+	for _, c := range []struct{ target, desktop, want string }{
+		{"desktop", "default", "default"},
+		{"desktop", "bbbbbbbbbbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbbbbbbbbbb"},
+		{"desktop", "../default", ""},
+		{"desktop", "BBBBBBBBBBBBBBBBBBBBBBBB", ""},
+		{"desktop", "", ""},
+		{"browser", "default", ""},
+		{"", "default", ""},
+	} {
+		if got := downloadDesktop(c.target, c.desktop); got != c.want {
+			t.Errorf("downloadDesktop(%q, %q) = %q, want %q", c.target, c.desktop, got, c.want)
+		}
 	}
 }
 
@@ -366,11 +391,11 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
+	if err = rememberDownload(s.profile, SavedDownload{Target: "desktop", Desktop: "default", ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := BrowserFile(s.configPath, "save", testBrowserFileID, destination)
-	if err != nil || result.Path != destination || result.Target != "desktop" {
+	if err != nil || result.Path != destination || result.Target != "desktop" || result.Desktop != "default" {
 		t.Fatal(result, err)
 	}
 	saved, _ := os.ReadFile(destination)
@@ -379,8 +404,8 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 		t.Fatal("save changed source or bytes")
 	}
 	record, err := readSavedDownload(s.profile, testBrowserFileID)
-	if err != nil || record.Path != destination || record.Target != "desktop" {
-		t.Fatal("chosen path or target not persisted", record, err)
+	if err != nil || record.Path != destination || record.Target != "desktop" || record.Desktop != "default" {
+		t.Fatal("chosen path, target or Desktop not persisted", record, err)
 	}
 	s.account.lock()
 	refused := filepath.Join(directory, "locked.mp4")

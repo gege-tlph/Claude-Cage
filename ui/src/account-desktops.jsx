@@ -1184,8 +1184,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
       onChoose={(account) => void model.act(account, "show", true)} />;
   // A Desktop's 下载 button is always on its title bar, with the warning dot
   // while one of its files needs handling. Its panel lists only this
-  // Desktop's files and holds the Save As switch every Desktop shares.
-  const desktopDownloads = (id) => <BrowserDownloads scoped always label="Desktop 下载" prompt="desktop" ready={ready}
+  // Desktop's files, those saved on this computer too once they left its
+  // list, and holds the Save As switch every Desktop shares.
+  const desktopDownloads = (id) => <BrowserDownloads desktop={id} always label="Desktop 下载" prompt="desktop" ready={ready}
     downloads={downloads.filter((item) => item.desktop === id)} onStatus={onStatus} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));

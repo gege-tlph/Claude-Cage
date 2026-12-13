@@ -17,6 +17,18 @@ export function downloadPromptKind(item) {
   return item?.target === "desktop" ? "desktop" : "browser";
 }
 
+// savedDownloadListed: whether a file saved on this computer
+// (/browser/files/saved) is in a 下载 list besides the downloads given. On
+// a Desktop's title bar (desktop: "default" or an instance's id) that
+// Desktop's: a record's target and desktop, a Desktop's record without
+// desktop being the default Desktop's. On the browser's (no desktop) every
+// other: a record without target is the browser's.
+export function savedDownloadListed(record, desktop) {
+  return desktop
+    ? record?.target === "desktop" && (record.desktop || "default") === desktop
+    : record?.target !== "desktop";
+}
+
 export function readDownloadPrompt(kind, storage = globalThis.localStorage) {
   try {
     return storage?.getItem(DOWNLOAD_PROMPT_KEYS[kind]) === "1";

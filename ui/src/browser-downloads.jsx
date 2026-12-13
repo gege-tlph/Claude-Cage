@@ -28,6 +28,7 @@ import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
+  savedDownloadListed,
   subscribeDownloadPrompt,
   writeDownloadPrompt,
 } from "./download-prompt.mjs";
@@ -254,10 +255,8 @@ export function downloadButtonShown(items, seen, open = false) {
     item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
 }
 
-// scoped: the list holds only the downloads given (a Desktop's title bar),
-// not every file saved on this computer. Unscoped (the browser's), it adds
-// the files saved on this computer that are not the Desktops' (a record's
-// target; one without is the browser's).
+// desktop: the Desktop whose list this is ("default" or an instance's id,
+// a Desktop's title bar); without it, the browser's.
 // prompt: the downloads whose Save As switch the panel holds, "browser" or
 // "desktop" (download-prompt.mjs).
 // always: the button stays with nothing to list, so its panel's switch can
@@ -270,7 +269,7 @@ export function BrowserDownloads({
   anchorRef,
   fallbackFocusRef,
   label = "浏览器下载",
-  scoped = false,
+  desktop,
   prompt = "browser",
   always = false,
 }) {
@@ -355,10 +354,9 @@ export function BrowserDownloads({
         }
       : item;
   });
-  if (!scoped)
-    for (const item of saved)
-      if (item.target !== "desktop" && !items.some((entry) => entry.id === item.id))
-        items.push({ ...item, localSaved: true, state: "saved" });
+  for (const item of saved)
+    if (savedDownloadListed(item, desktop) && !items.some((entry) => entry.id === item.id))
+      items.push({ ...item, localSaved: true, state: "saved" });
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const ids = items.map((item) => item.id).join("\n");
   // The first reading on this computer: what is there already counts as

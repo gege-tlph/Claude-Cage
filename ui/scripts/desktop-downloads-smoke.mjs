@@ -20,7 +20,7 @@ const fresh = () => new Date(Date.now() + 5).toISOString();
 const staged = (name) => `/Users/test/Cage/Downloads/${name}`;
 let downloads = [], saved = [];
 const calls = [];
-const { browser, page, errors } = await createWorkbench({
+const { browser, page, state, errors } = await createWorkbench({
   nativeRequest: async (body) => {
     if (["saveBrowserDownload", "browserDownloadAction"].includes(body.action)) calls.push(body);
     if (body.action === "saveBrowserDownload") return { canceled: true };
@@ -111,7 +111,7 @@ try {
   // The browser's switch on does not reach the Desktop's files.
   await page.evaluate(() => { localStorage.setItem("cage-download-prompt-browser", "1"); dispatchEvent(new Event("cage-download-prompt")); });
   const video = { id: uuid(1), name: "桌面视频.mp4", state: "saved", target: "desktop", desktop: "default", startedAt: fresh(), path: staged("桌面视频.mp4") };
-  saved = [{ id: video.id, name: video.name, path: video.path, target: "desktop" }, browserSaved];
+  saved = [{ id: video.id, name: video.name, path: video.path, target: "desktop", desktop: "default" }, browserSaved];
   downloads = [video];
   await settle();
   assert.equal(saves().length, 0, "the Desktop's switch is off by default, yet Save As opened");
@@ -212,6 +212,63 @@ try {
   await waitFor(() => retries === 1, "重试保存 did not reach the Desktop");
   assert.equal(await panel.getByRole("button", { name: "另存为…", exact: true }).count(), 0);
   assert.equal(saves().length, 2, "a failed download opened Save As");
+
+  // Saved to this computer, a file stays in its own Desktop's list once it
+  // left that Desktop's, the environment stopped too: never in the other
+  // Desktop's, nor in the browser's. A Desktop's record without desktop is
+  // the default Desktop's.
+  await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
+  const legacy = { id: uuid(8), name: "旧桌面文件.txt", path: staged("旧桌面文件.txt"), target: "desktop" };
+  saved = [
+    { id: video.id, name: video.name, path: video.path, target: "desktop", desktop: "default" },
+    { id: sheet.id, name: sheet.name, path: staged(sheet.name), target: "desktop", desktop: instanceA },
+    legacy,
+    browserSaved,
+  ];
+  downloads = [];
+  await settle();
+  await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
+  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
+  await page.getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
+  await panel.getByText(browserSaved.name, { exact: true }).waitFor();
+  assert.deepEqual(await listed(), [browserSaved.name], "a Desktop's saved file in the browser's list");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  // Back to the default Desktop: its row, the tree still open.
+  const defaultRow = page.locator(".account-desktop-row").first();
+  if (!(await defaultRow.isVisible())) await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
+  await defaultRow.getByRole("button").first().click();
+  await defaultPane.waitFor();
+  await splitDesktopRight(page, defaultPane, "#01 工作账号 · 运行中");
+  await instancePane.waitFor();
+  const savedIn = async (pane, names) => {
+    await openPanel(pane);
+    await panel.getByText(names[0], { exact: true }).waitFor();
+    assert.deepEqual(await listed(), [...names].sort());
+    assert.equal(await panel.getByText("已保存到本机", { exact: true }).count(), names.length);
+  };
+  await savedIn(defaultPane, [video.name, legacy.name]);
+  const videoRow = panel.locator(".browser-download-item", { hasText: video.name });
+  for (const name of ["另存为…", "打开文件", "在文件夹中显示"])
+    assert.equal(await videoRow.getByRole("button", { name, exact: true }).count(), 1, `${name} on a saved file`);
+  await videoRow.getByRole("button", { name: "打开文件", exact: true }).click();
+  await waitFor(() => calls.some((call) => call.action === "browserDownloadAction" && call.operation === "open" && call.id === video.id), "打开文件 did not reach the app");
+  await savedIn(instancePane, [sheet.name]);
+  if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-download-saved.png` });
+  // The environment stops with the panel open (the veil covers the
+  // Desktops' title bars): the saved file stays listed. Started again with
+  // the Desktops' lists empty, each title bar lists its own once more.
+  state.status = { ...state.status, vm_running: false, ready: false };
+  const veil = page.locator(".desktop-veil").getByRole("heading", { name: "环境已停止", exact: true });
+  await veil.waitFor();
+  await settle();
+  assert.deepEqual(await listed(), [sheet.name], "the environment stopped took a saved file from its Desktop's list");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  state.status = { ...state.status, vm_running: true, ready: true };
+  await veil.waitFor({ state: "detached" });
+  await savedIn(instancePane, [sheet.name]);
+  await savedIn(defaultPane, [video.name, legacy.name]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Desktop title-bar 下载 per Desktop (always there, before 向右拆分, 暂无下载 and a working switch without downloads, lists only its own, never the browser's saved files, warning dot on a failed one), 自动另存为 off by default and apart from the browser's, on opens Save As once for a safe file only (not .exe, not autoPrompt false, not files finished before), shared by every Desktop, kept across reload, reveal, open warning, failed export uses Desktop retry");
+  console.log("PASS: Desktop title-bar 下载 per Desktop (always there, before 向右拆分, 暂无下载 and a working switch without downloads, lists only its own, never the browser's saved files, warning dot on a failed one), 自动另存为 off by default and apart from the browser's, on opens Save As once for a safe file only (not .exe, not autoPrompt false, not files finished before), shared by every Desktop, kept across reload, reveal, open warning, failed export uses Desktop retry; a file saved to this computer stays in its own Desktop's list after leaving it and with the environment stopped (one without desktop in the default's), never in the other Desktop's or the browser's");
 } finally { await browser.close(); }

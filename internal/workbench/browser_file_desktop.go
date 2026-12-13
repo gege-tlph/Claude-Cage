@@ -16,10 +16,13 @@ import (
 // SavedDownload is a download's host copy. Target names the service that
 // produced it, "browser" or "desktop", so each download list shows only its
 // own; a record written before the field existed has none and counts as the
-// browser's.
+// browser's. Desktop names the Desktop a "desktop" record came from
+// ("default" or an instance's id); one without it counts as the default
+// Desktop's.
 type SavedDownload struct {
 	InstanceID string    `json:"instance_id,omitempty"`
 	Target     string    `json:"target,omitempty"`
+	Desktop    string    `json:"desktop,omitempty"`
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
@@ -33,6 +36,15 @@ func downloadTarget(target string) string {
 		return "desktop"
 	}
 	return "browser"
+}
+
+// downloadDesktop is the Desktop a new record names: only a Desktop's
+// download has one, and only a valid Desktop id is kept.
+func downloadDesktop(target, desktop string) string {
+	if target != "desktop" || !validDesktopInstance(desktop) {
+		return ""
+	}
+	return desktop
 }
 
 func savedDownloadPath(profile, id string) string {
@@ -88,9 +100,12 @@ func rememberDownload(profile string, saved SavedDownload, firstOnly bool) error
 			return nil
 		}
 		// A Save As rewrites the record: it stays in its own list even when
-		// the caller did not learn the producing service.
+		// the caller did not learn the producing service or Desktop.
 		if saved.Target == "" {
 			saved.Target = previous.Target
+		}
+		if saved.Desktop == "" && saved.Target == previous.Target {
+			saved.Desktop = previous.Desktop
 		}
 	}
 	saved.SavedAt = time.Now().UTC()
@@ -168,7 +183,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		if err != nil || status != 200 {
 			return result, errors.New("下载文件不可用，请确认 Cage lite 已解锁且下载已完成")
 		}
-		result = SavedDownload{ID: id, Target: item.Target, Name: item.Name, Path: item.Path}
+		result = SavedDownload{ID: id, Target: item.Target, Desktop: downloadDesktop(item.Target, item.Desktop), Name: item.Name, Path: item.Path}
 		if connection.Mode == "remote" {
 			result.Path = ""
 			result.InstanceID = connection.InstanceID
