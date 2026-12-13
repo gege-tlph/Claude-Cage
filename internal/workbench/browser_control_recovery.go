@@ -26,7 +26,7 @@ var (
 	browserControlPoll        = 2 * time.Second
 )
 
-// runManualSafetyCheck is the check the user asked for. A browser controller
+// runManualSafetyCheck is the check started by hand. A browser controller
 // that crashed half way or is stuck starting fails every check the same way,
 // and a check alone never rebuilds it. Restart it once, wait until it answers,
 // and only then check: a check started while it is still starting fails

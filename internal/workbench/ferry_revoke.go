@@ -18,9 +18,9 @@ import (
 )
 
 // A Ferry account may be limited to a number of computers signed in at once
-// (max_devices, user 2026-11-30): 「员工同时只能在X台设备上登录，当超过X台时，弹窗
-// 提示注销某台设备再继续……当设备被注销且联网时，立即断开并清除配置文件，回落到前置
-// 的某个单节点」. Each computer of a limited account has its own subscription
+// (max_devices): past the limit a sign-in asks to sign another computer out
+// first; a computer signed out while online disconnects at once, clears its
+// configuration and falls back to one node of its 前置. Each computer of a limited account has its own subscription
 // and exit credentials, so Ferry can stop one computer's exits alone.
 //
 //   - A sign-in when every place is taken is refused with the computers signed
@@ -429,7 +429,7 @@ func (s *Server) ferryCleanUp() (err error) {
 		return nil
 	}
 	if index := ferrySourceIndex(p, state); index >= 0 {
-		// Accounts on its exits keep them (user, 2026-12-12): their card
+		// Accounts on its exits keep them: their card
 		// says the Ferry exit stopped, and a sign-in brings them back.
 		if err := ferryNoteStopped(s, p.Sources[index]); err != nil {
 			return err

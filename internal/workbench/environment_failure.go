@@ -137,7 +137,7 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	case op == "up" && strings.Contains(output, vm.DirectoryProbeFailure):
 		return fail("原因是多次检查后仍无法确认环境里的共享目录", "重试启动", usererror.ToolStart, usererror.ToolDiagnostics)
 	// A running environment whose project share came off: the start does not
-	// stop it unasked (#1636, user D34). 重启环境 asks, then remounts it.
+	// stop it unasked (#1636, D34). 重启环境 asks, then remounts it.
 	case op == "up" && strings.Contains(output, vm.LostShareKept):
 		return fail("原因是环境里的项目共享目录已断开", "保存工作后重启环境", usererror.ToolRestart, usererror.ToolDiagnostics)
 	// Only `cage stop` says it (internal/cli/vms.go).
@@ -280,7 +280,7 @@ var notReservedNumbers = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryN
 var notResidentNumber = regexp.MustCompile(regexp.QuoteMeta(cage.StartupMemoryNotReserved) + `（需要 (\d+) GiB，Windows 拒绝常驻）`)
 
 // memoryNotReserved: 启动时分配全部内存 is on and the computer cannot give it
-// all (user, 2026-12-01). The numbers come from the start's own message: free
+// all. The numbers come from the start's own message: free
 // memory read again now may read as enough.
 func memoryNotReserved(action string, cause error, output string) *usererror.Failure {
 	reason := "原因是无法为启动环境预留足够的内存"
@@ -601,8 +601,8 @@ func browserNotReady(waited time.Duration) *usererror.Failure {
 var limaForcedKill = regexp.MustCompile(`QEMU did not exit in \S+?,? forcibly killing QEMU`)
 
 // noteForcedShutdown adds one line to the simple log when Lima had to kill
-// QEMU after the shutdown wait (C2): the stop still succeeded. The wording,
-// without the wait, is the user's (2026-11-28).
+// QEMU after the shutdown wait (C2): the stop still succeeded. The line names
+// no wait time.
 func (s *Server) noteForcedShutdown(output string) {
 	if limaForcedKill.MatchString(output) {
 		s.setMessage("虚拟机关闭时间超出预期，已强制结束")

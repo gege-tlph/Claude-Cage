@@ -23,7 +23,7 @@ const connectionHeader = "X-Cage-Connection"
 // transport adds the window proof to every request it carries, so the
 // controller would otherwise take the account name or a system sign-in from
 // it as from the window (live test 12-13, F2). The desktop entry refuses such
-// callers before this (user 12-14); the mark stays for any request still
+// callers before this; the mark stays for any request still
 // forwarded without the window proof. Its presence alone counts.
 const notWindowHeader = "X-Cage-Not-Window"
 
@@ -335,7 +335,7 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// The local transport carries this computer's window proof for any
 	// caller: a keyless reset and 删除账户 pass only from that window, and
-	// never to another computer (user 12-11). Any other caller is marked
+	// never to another computer. Any other caller is marked
 	// below (notWindowHeader).
 	window := s.hasTrustedView(r)
 	if r.URL.Path == "/api/account/forgot-reset" || r.URL.Path == "/api/account/delete" {

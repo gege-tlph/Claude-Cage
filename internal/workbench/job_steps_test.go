@@ -11,7 +11,7 @@ import (
 
 // A long job's steps follow the CAGE_STEP lines of its output and the steps
 // its own code begins; unplanned keys change nothing; the running step ends
-// done or failed with the job (user 12-13).
+// done or failed with the job.
 func TestJobStepsFollowOutputAndEndWithTheJob(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		var m jobManager

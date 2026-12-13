@@ -134,7 +134,7 @@ func routePendingInPanel(t *testing.T, s *Server) bool {
 }
 
 // A route the running core lacks is saved and applied only once the user
-// agreed (user, 2026-12-01); the saved one is what is applied (M1).
+// agreed; the saved one is what is applied (M1).
 func TestAccountRouteIsConfirmedSavedAndApplied(t *testing.T) {
 	running := true
 	s, ids := routeApplyServer(t, &running)
@@ -222,7 +222,7 @@ func TestAccountRouteNeedsNoConfirmationWithoutACore(t *testing.T) {
 
 // Changing the exit keeps the 前置; only "" turns it off. It goes away with
 // the exit, or with a Ferry exit, and must be chosen again when the new exit
-// is the 前置 itself (user, 2026-12-01).
+// is the 前置 itself.
 func TestAccountKeepsItsRelayWhenTheExitChanges(t *testing.T) {
 	running := false
 	s, ids := routeApplyServer(t, &running)

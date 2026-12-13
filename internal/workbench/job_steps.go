@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Long jobs name their steps (user 12-13: with one fixed sentence for many
+// Long jobs name their steps (with one fixed sentence for many
 // minutes, people cannot tell an update that works from one that hangs, and
 // may quit in the middle). The job plans the list; the guest script
 // (CAGE_STEP lines, guest.go) or the job itself begins each step. Status

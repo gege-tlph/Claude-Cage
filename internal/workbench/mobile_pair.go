@@ -482,7 +482,7 @@ func (s *Server) reportPhoneDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 // unpairAllPhones removes every paired phone and ends their rooms: 移除全部
-// in the pairing panel, and a keyless reset or 删除账户 (user 12-11).
+// in the pairing panel, and a keyless reset or 删除账户.
 func (s *Server) unpairAllPhones() error {
 	p := &s.phones
 	p.mu.Lock()

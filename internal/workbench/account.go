@@ -16,7 +16,7 @@ func (s *Server) accountView(r *http.Request) accountView {
 }
 
 // accountActions are the routes under /api/account/. There is no sign-out:
-// one account per computer, and 锁定 keeps it (user 12-11).
+// one account per computer, and 锁定 keeps it.
 var accountActions = []string{"create", "unlock", "profile", "password", "verify-password", "lock", "suspend", "device-enroll", "device-revoke", "device-unlock",
 	"recovery-generate", "recovery-check", "recovery-reset", "forgot-reset", "delete"}
 
@@ -160,7 +160,7 @@ func (s *Server) accountAction(w http.ResponseWriter, r *http.Request) {
 		// The Cage password is this computer's own; Ferry's is separate
 		// (2026-11-30) and is not changed here. Signed in, the data key is
 		// open: the system's sign-in may stand for a forgotten password, and
-		// nothing is lost (user 12-11).
+		// nothing is lost.
 		if input.OldPassword != "" {
 			err = s.account.changePassword(input.OldPassword, input.Password)
 		} else if err = validAccountPassword(input.Password); err == nil {
@@ -169,7 +169,7 @@ func (s *Server) accountAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "verify-password":
-		// 修改密码's first step (user 12-13): the current password, checked
+		// 修改密码's first step: the current password, checked
 		// and throttled as 解锁 checks it; nothing changes. The system's
 		// sign-in is checked at the save, which consumes it.
 		if err = s.account.checkPassword(input.Password); err == nil {

@@ -154,7 +154,7 @@ func (c *controllerClient) setTrustedViewCookie(origin *url.URL) {
 
 // openSession redeems the launch ticket for a session, as the native
 // helpers do for their window. The desktop entry serves only this
-// computer's window (user 12-14): there the session also carries the window
+// computer's window: there the session also carries the window
 // proof from the entry's private record, which a browser never has. A
 // workload controller keeps the plain session.
 func (c *controllerClient) openSession() (int, error) {

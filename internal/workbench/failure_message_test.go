@@ -113,7 +113,7 @@ func TestExecutionFailureNamesHalfInstalledPackage(t *testing.T) {
 
 // A VM killed while dpkg unpacked chromium left it half installed with
 // chromium-common still at the old version; the next update stopped at
-// "Unmet dependencies" and the user read 「程序提前结束（退出码 100），未返回
+// "Unmet dependencies" and the failure read 「程序提前结束（退出码 100），未返回
 // 可识别的原因」 (exit-during-update check K4). The text names the packages;
 // a completion the update refused because it would remove a package says so.
 func TestExecutionFailureNamesUnfinishedDependencies(t *testing.T) {

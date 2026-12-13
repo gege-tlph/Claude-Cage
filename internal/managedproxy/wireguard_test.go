@@ -22,7 +22,7 @@ func wireGuardKey(fill byte) string {
 }
 
 // Upstream #1629 (4e70fa12, 43a4a019, 322a37fa): an explicit udp: true on a
-// WireGuard node is kept (user D-e5-2, 12-12); other protocols stay TCP-only.
+// WireGuard node is kept (D-e5-2); other protocols stay TCP-only.
 func TestWireGuardImportPreservesInlineKeyUDPAndAmneziaOptions(t *testing.T) {
 	profile := t.TempDir()
 	s, err := Load(profile)

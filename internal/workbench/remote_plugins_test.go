@@ -251,7 +251,7 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	nextScope = desktop.Always
 	mu.Unlock()
 
-	// 2. A command offers Always (user decision 12-03): the answer is
+	// 2. A command offers Always: the answer is
 	// host mode's grant on the remote host, so its file operations and
 	// further commands are not asked about.
 	for range 2 {

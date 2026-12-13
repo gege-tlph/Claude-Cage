@@ -165,7 +165,7 @@ def identity_result(summary, stage):
     return result
 
 
-# One conversation history for all accounts (user decision, 2026-11-30): an
+# One conversation history for all accounts: an
 # account's projects/ and file-history/ are bind mounts of ~/.claude's, so a
 # new login, another account or a shell's own `claude` all list and resume
 # the same conversations. Credentials and settings stay per account. A

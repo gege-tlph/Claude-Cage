@@ -88,8 +88,8 @@ print(json.dumps({'manifest':manifest,'tools':versions}))
 CAGE_VERSIONS`
 
 // The About page reads versions each time it opens; reading the environment
-// each time ran some ten version commands in it (user 12-13: lazy, as is
-// textbook). The last reading is given again until a job ends (installing,
+// each time ran some ten version commands in it, so it is read lazily.
+// The last reading is given again until a job ends (installing,
 // updating, starting or stopping changes what is installed: versionsRevision,
 // in status as versions_revision), the environment's running state differs
 // from the reading's, or versionsMaxAge has passed (Claude Code updates

@@ -18,7 +18,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-// Review 1203b B1/B2 (user 2026-12-03): node domains are resolved within one
+// Review 1203b B1/B2: node domains are resolved within one
 // round's budget, can be cancelled, only for the nodes in use, and a private
 // answer counts only when two resolvers agree. Everything here runs on fake
 // interfaces and fake resolvers; nothing touches this computer's network.

@@ -431,7 +431,7 @@ func TestSystemProofChangesThePasswordWithoutLosingData(t *testing.T) {
 }
 
 // 修改密码's first step checks the current password and changes nothing; a
-// wrong one waits like 解锁 (user 12-13).
+// wrong one waits like 解锁.
 func TestVerifyPasswordChecksOnly(t *testing.T) {
 	s, _ := accountResetServer(t)
 	record := *s.account.record

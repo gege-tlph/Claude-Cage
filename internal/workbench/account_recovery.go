@@ -99,7 +99,7 @@ func (a *localAccount) openRecoveryLocked(code string) ([]byte, error) {
 var errRecoveryKeyWrong = errors.New("恢复密钥不正确或已失效，请核对保存的最新密钥")
 
 // checkRecovery is recovery-check: the key on its own, before the new
-// password is asked for (user 12-11). Nothing changes.
+// password is asked for. Nothing changes.
 func (a *localAccount) checkRecovery(code string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

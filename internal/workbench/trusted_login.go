@@ -68,7 +68,7 @@ type trustedLoginRequest struct {
 	InstanceID   string `json:"instance_id,omitempty"`
 	Password     string `json:"password,omitempty"`
 	// SystemProof stands for the password when 记住我 is turned on: the
-	// system's sign-in the native launcher verified (user 12-13). It is
+	// system's sign-in the native launcher verified. It is
 	// minted and consumed by the same workload controller.
 	SystemProof string `json:"system_proof,omitempty"`
 }
@@ -129,7 +129,7 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if reply.Error != "" {
 		// A wrong password is a 400 like every other password check, so the
-		// page says it in the password field (「开启记住我」, user 12-13).
+		// page says it in the password field (「开启记住我」).
 		status := http.StatusConflict
 		if reply.Error == "密码不正确" {
 			status = http.StatusBadRequest

@@ -16,7 +16,7 @@ import (
 )
 
 // The binding check resolves node domains only for the environment's route
-// and the account routes in use now (review 1203b B2, user 2026-12-03): an
+// and the account routes in use now (review 1203b B2): an
 // account's new exit is checked at the next round without an apply, the
 // apply saves the routes for core starts, and an unreadable account list
 // falls back to those.

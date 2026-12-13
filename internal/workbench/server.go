@@ -713,7 +713,7 @@ func (s *Server) handler() http.Handler {
 				return
 			}
 			// The desktop entry serves this computer's own window only, never
-			// a web browser (user 12-14): the window proof, which only the
+			// a web browser: the window proof, which only the
 			// native launcher's ticket and processes holding this entry's
 			// private record carry (controllerClient.openSession), is needed
 			// for every request past the bootstrap above.

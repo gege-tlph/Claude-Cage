@@ -139,7 +139,7 @@ func TestPreferenceSaveDoesNotRestartEnvironment(t *testing.T) {
 }
 
 // 放弃修改 in the status bar's 待重启 saves back what the running environment
-// started with, so nothing waits for a restart any more (user 12-10).
+// started with, so nothing waits for a restart any more.
 func TestDiscardRestartPendingRestoresAppliedSettings(t *testing.T) {
 	s := testServer(t)
 	if err := os.MkdirAll(s.instanceDir(), 0o700); err != nil {

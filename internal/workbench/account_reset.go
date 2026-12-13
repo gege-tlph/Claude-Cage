@@ -27,7 +27,7 @@ import (
 )
 
 // A password reset without the recovery key (忘记密码 → 没有恢复密钥) and
-// 删除账户 (user 12-11). The one who resets is this computer's system user,
+// 删除账户. The one who resets is this computer's system user,
 // not necessarily whoever signed in to Claude, the sites and the phone, so
 // every sign-in goes: Claude Code (all accounts), Claude Desktop, the
 // browser's site logins, the password vault, plugin secrets, the Tailscale

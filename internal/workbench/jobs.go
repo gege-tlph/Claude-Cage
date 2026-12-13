@@ -148,7 +148,7 @@ func (m *jobManager) submitWithInitiator(operation sync.Locker, kind, initiator 
 				if p := parseDesktopInstallProgress(line, previous); p != nil {
 					m.state.SetupProgress = p
 					execution.progressUpdated = time.Now()
-					// Each step once in the operation log (user 12-13).
+					// Each step once in the operation log.
 					if p.Label != previous.Label {
 						m.log.add(m.state, p.Label, "")
 					}

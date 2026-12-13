@@ -86,7 +86,7 @@ func AgentRequest(ctx context.Context, configPath string, target AgentTarget, me
 		return result, &AgentError{Code: "native_transport_required", Message: "Use native.submit with the same accountDevice or desktop action. Transport credentials are not exported.", NextAction: "native.submit"}
 	}
 	// A keyless reset and deleting the account are the user's own, in this
-	// computer's Cage lite window (user 12-11).
+	// computer's Cage lite window.
 	if u.Path == "/api/account/forgot-reset" || u.Path == "/api/account/delete" {
 		return result, &AgentError{Code: "user_action_required", Message: "Only the user can reset the password without a recovery key or delete the account, in the Cage lite window on this computer.", NextAction: "ask_user"}
 	}

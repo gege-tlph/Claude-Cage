@@ -66,7 +66,7 @@ type proxyInput struct {
 }
 
 // A scheduled subscription update whose nodes changed while the network was
-// in use (user, 2026-12-01: an update must not cut off what is running). The
+// in use (an update must not cut off what is running). The
 // download waits in memory, like pendingProxyRefresh, and is applied once
 // the core carries no connection, or at once when the network is not open.
 // updated is the source's last update when it was put off: any update since
@@ -620,8 +620,8 @@ func subscriptionURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
-// subscriptionsViaNode: the user chose to download subscriptions through
-// the selected node, and one is applied.
+// subscriptionsViaNode: subscriptions are set to download through the
+// selected node, and one is applied.
 func (s *Server) subscriptionsViaNode(cfg cage.Config) bool {
 	s.mu.Lock()
 	viaNode := s.preferences.SubscriptionsViaNode
@@ -882,7 +882,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if in.URL != "" && action != "import-local" && in.ConfirmRefresh == "" && in.deferred == nil {
 			s.setMessage("正在下载节点订阅…")
 			// The Ferry source goes through the relay hop; every other
-			// subscription over this computer's network unless the user chose
+			// subscription over this computer's network unless set to go through
 			// the selected node (and one is applied). host_download forces
 			// this computer's network, as the 「通过主机网络更新」 tool does.
 			client, viaRelay, e := s.ferrySourceClient(action, p, index, in)
@@ -1238,7 +1238,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		}
 	}
 	s.mu.Lock()
-	// Only a user request may resume networking, and a later pause wins even
+	// Only an explicit request may resume networking, and a later pause wins even
 	// when it arrived while subscription download or core startup was pending.
 	paused := s.networkPaused
 	s.proxyNetworkLost = false

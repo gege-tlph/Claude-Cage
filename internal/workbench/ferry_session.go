@@ -22,7 +22,7 @@ import (
 )
 
 // Ferry sign-in is the employee's identity in Cage, not only a way to fetch
-// the exits (user, 2026-11-29). A sign-in with this computer's ID gets a
+// the exits. A sign-in with this computer's ID gets a
 // session from Ferry; Cage reports to Ferry with it every few minutes, so the
 // Ferry console shows the computer online, its Cage version and its exit.
 // Ferry ends a session when an administrator signs the computer out, resets

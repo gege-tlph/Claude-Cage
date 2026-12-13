@@ -18,7 +18,7 @@ import (
 )
 
 // removedGuestsDir, in state, holds environments of systems Cage no longer
-// runs that the user chose to keep while starting a new Debian environment.
+// runs, kept by choice while starting a new Debian environment.
 // It is on the same disk as the environment, so setting one aside only
 // renames its files.
 const removedGuestsDir = "guests-removed"
