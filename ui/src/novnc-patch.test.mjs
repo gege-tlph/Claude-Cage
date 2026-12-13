@@ -246,3 +246,50 @@ test("a reader racing the application's read still completes once", async (t) =>
   p.fence("cage-paste-1-keys");
   await result;
 });
+
+// TigerVNC paints the pointer into the picture of a connection whose last
+// pointer event is not where the pointer is, and a new connection has sent
+// none. After the server init it repeats the last position this page sent to
+// the same display, without buttons.
+test("a new connection repeats the display's last pointer position", async (t) => {
+  const RFB = await loadRFB(t);
+  if (!RFB) return;
+  const client = (url, { width = 1527, height = 1023, viewOnly = false } = {}) => {
+    const packets = [];
+    let bytes = [];
+    const sock = {
+      sQpush8: (value) => bytes.push(value),
+      sQpush16: (value) => bytes.push((value >> 8) & 255, value & 255),
+      flush: () => { packets.push(bytes); bytes = []; },
+    };
+    const rfb = Object.assign(Object.create(RFB.prototype), {
+      _url: url, _sock: sock, _rfbConnectionState: "connected", _viewOnly: viewOnly,
+      _display: { absX: (x) => x, absY: (y) => y }, _fbWidth: width, _fbHeight: height,
+      _extendedPointerEventSupported: false, _cageInputChain: null,
+    });
+    return { rfb, packets };
+  };
+  const pointer = (x, y, mask = 0) => [5, mask, x >> 8, x & 255, y >> 8, y & 255];
+  const browser = "ws://127.0.0.1/api/vnc?pointer-test", desktop = "ws://127.0.0.1/api/claude-desktop/vnc?pointer-test";
+  const first = client(browser);
+  first.rfb._sendMouse(700, 500, 1);
+  first.rfb._sendMouse(700, 500, 0);
+  assert.deepEqual(first.packets, [pointer(700, 500, 1), pointer(700, 500)]);
+  const second = client(browser);
+  second.rfb._cageRepeatPointer();
+  assert.deepEqual(second.packets, [pointer(700, 500)], "the reconnect repeats the position, no button");
+  const other = client(desktop);
+  other.rfb._cageRepeatPointer();
+  assert.deepEqual(other.packets, [], "another display's position is its own");
+  const hidden = client(browser, { viewOnly: true });
+  hidden.rfb._cageRepeatPointer();
+  assert.deepEqual(hidden.packets, [], "a view-only connection sends no input");
+  const smaller = client(browser, { width: 640, height: 480 });
+  smaller.rfb._cageRepeatPointer();
+  assert.deepEqual(smaller.packets, [pointer(639, 479)], "inside a framebuffer that shrank");
+  // A release sent by screen-frame.mjs on its own is repeated as well.
+  smaller.rfb.cageNotePointer(12, 34);
+  const third = client(browser);
+  third.rfb._cageRepeatPointer();
+  assert.deepEqual(third.packets, [pointer(12, 34)]);
+});

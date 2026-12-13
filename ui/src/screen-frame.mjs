@@ -87,5 +87,7 @@ export function heldPointer(container, view = window) {
 export function releasePointer(client, held, messages) {
   if (!held || client?._rfbConnectionState !== "connected" || !client._sock || !messages?.pointerEvent) return false;
   messages.pointerEvent(client._sock, held.x, held.y, 0);
+  // The next connection repeats it (rfb.js cagePointers).
+  client.cageNotePointer?.(held.x, held.y);
   return true;
 }
