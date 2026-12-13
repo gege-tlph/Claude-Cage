@@ -481,22 +481,39 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 }
 
 // accountDataFiles are this computer's records that 删除账户 with all data
-// removes: the project list, the Claude account roster and usage, settings,
-// the proxies (Ferry included) and the environment's device identity, so the
-// next environment is created as a new device. The environment goes
-// separately; the user's own project folders, the downloaded setup files
-// (the image cache and the base template) and the logs stay.
+// removes: the project list, the Claude account roster and usage, settings
+// and the proxies (Ferry included). The environment goes separately and its
+// device identity is rotated (rotateGuestIdentity); the user's own project
+// folders, the downloaded setup files (the image cache and the base
+// template) and the logs stay.
 var accountDataFiles = []string{
 	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
 	"host-cli-account.json", "codex-desktop-projects.json", "network-intent.json",
 	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
 	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
-	guestprofile.Filename,
 }
 
 // accountDataDirs go with them: the browser's download records (file names
 // and source addresses) and the markers of stopped jobs.
 var accountDataDirs = []string{"browser-downloads", "stopped-jobs"}
+
+// rotateGuestIdentity gives the next environment a new device identity:
+// hostname, audio device, display and browser sizes, control extension. The
+// Linux accounts stay: the next environment is cloned from the kept base
+// template, which was built with them, and a profile naming other accounts
+// leaves its services without a user (systemd status 217/USER). Without a
+// saved profile there is nothing to rotate.
+func (s *Server) rotateGuestIdentity() error {
+	saved, err := guestprofile.Load(s.profile)
+	if err != nil || saved == nil {
+		return err
+	}
+	next, err := guestprofile.RotateInPlace(saved, guestprofile.Options{})
+	if err != nil || next == nil {
+		return err
+	}
+	return guestprofile.Replace(s.profile, next)
+}
 
 // removeAccountData is the job of 删除账户 with all data: the environment
 // stops, its disk goes, and the records above; the next start is a first
@@ -549,6 +566,9 @@ func (s *Server) removeAccountData() error {
 		if err := host.RemoveAllWritable(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)
 		}
+	}
+	if err := s.rotateGuestIdentity(); err != nil {
+		failures = append(failures, err)
 	}
 	proxyDir := managedproxy.Dir(s.profile)
 	for _, name := range []string{"sources.json", "config.yaml", "account-policy"} {

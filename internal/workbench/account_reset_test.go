@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 )
 
@@ -672,5 +673,38 @@ func TestGatewayTakesTheAccountNameOnlyFromThisComputersWindow(t *testing.T) {
 	}
 	if err := c.account.checkPassword("window-test-password"); err != nil {
 		t.Fatal("window's new password", err)
+	}
+}
+
+// 删除账户 with all data rotates the device identity in place: the Linux
+// accounts stay, as the kept base template was built with them; the
+// hostname changes. A profile naming other accounts left the next
+// environment's services without a user (exit status 217).
+func TestDeleteAllRotatesTheGuestIdentityKeepingItsAccounts(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	old, err := guestprofile.Create(s.profile, guestprofile.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rotateGuestIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := guestprofile.Load(s.profile)
+	if err != nil || next == nil {
+		t.Fatalf("profile after rotation: %v, %v", next, err)
+	}
+	if next.Username != old.Username || next.BrowserUsername != old.BrowserUsername || next.WorkHome != old.WorkHome || next.BrowserHome != old.BrowserHome {
+		t.Fatalf("accounts changed: %+v -> %+v", old.Options, next.Options)
+	}
+	if next.Hostname == old.Hostname {
+		t.Fatalf("hostname kept: %s", next.Hostname)
+	}
+	// No saved profile: nothing to rotate, nothing written.
+	empty := &Server{profile: t.TempDir()}
+	if err := empty.rotateGuestIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := guestprofile.Load(empty.profile); p != nil {
+		t.Fatal("a profile was written where none was saved")
 	}
 }
