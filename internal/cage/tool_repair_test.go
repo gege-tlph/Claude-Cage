@@ -57,7 +57,7 @@ printf '%s' "$state"
 `,
 				"apt-get": "#!/bin/sh\necho \"apt-get $*\" >> \"$AUDIT\"\nexit 100\n",
 				"curl": `#!/bin/sh
-echo "download" >> "$AUDIT"
+echo "curl fetch" >> "$AUDIT"
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) shift; artifact="$1";; esac
   shift
@@ -114,8 +114,8 @@ echo repaired
 					t.Fatalf("the repair is not in the log: %s", out)
 				}
 			}
-			if tc.wantDownload != strings.Contains(log, "download") {
-				t.Fatalf("download = %v, want %v:\n%s", strings.Contains(log, "download"), tc.wantDownload, log)
+			if tc.wantDownload != strings.Contains(log, "curl fetch") {
+				t.Fatalf("download = %v, want %v:\n%s", strings.Contains(log, "curl fetch"), tc.wantDownload, log)
 			}
 		})
 	}
