@@ -3698,6 +3698,10 @@ svg {
 
 .audio-controls { position: relative; display: flex; align-items: center; flex-shrink: 0; }
 .status-bar .audio-controls > button { border: 0; padding: 0; }
+/* As tall as the bar's content box, the button centred: the volume panel
+   stands 6px above the bar's top border (7px over the slot), not on it. */
+.status-bar .status-slot[data-fold-key="audio"],
+.status-bar .audio-controls { align-self: stretch; }
 .mic-indicator {
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 5px; border-radius: var(--radius-sm);
@@ -3716,7 +3720,7 @@ svg {
   .mic-dot { animation: none; }
 }
 .audio-volume-panel {
-  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 20;
+  position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%); z-index: 20;
   display: flex; justify-content: center; padding: 12px 10px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper);
   box-shadow: var(--shadow-md);

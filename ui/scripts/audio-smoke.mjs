@@ -8,7 +8,7 @@ const browserEngine = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright"
 const vite = await createServer({ root: fileURLToPath(new URL("..", import.meta.url)), configFile: fileURLToPath(new URL("../vite.config.js", import.meta.url)), server: { host: "127.0.0.1", port: 0 } });
 await vite.listen();
 const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
-const browser = await browserEngine.launch({ headless: true, ...(browserName === "chromium" ? { args: ["--autoplay-policy=user-gesture-required"] } : {}) });
+const browser = await browserEngine.launch({ headless: true, ...(browserName === "chromium" ? { args: ["--autoplay-policy=user-gesture-required"], ...(process.env.CAGE_TEST_BROWSER_PATH ? { executablePath: process.env.CAGE_TEST_BROWSER_PATH } : {}) } : {}) });
 const page = await browser.newPage();
 let connected = 0, open = 0;
 const timers = new Set(), errors = [];
