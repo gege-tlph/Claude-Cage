@@ -315,6 +315,7 @@ export function BrowserDownloads({
   const kind = desktop ? "desktop" : "browser";
   const [seen, setSeen] = useState(readSeen);
   const hidesOnClose = useRef(false);
+  const openedByKeyboard = useRef(false);
   useEffect(() => {
     const sync = () => setSeen(readSeen());
     window.addEventListener("cage-downloads-seen", sync);
@@ -334,7 +335,10 @@ export function BrowserDownloads({
     // Under the button that opened it (place-under.mjs), as the ⋯ menu.
     const position = () => placeUnder(anchor, content);
     position();
-    content.querySelector(".browser-download-close")?.focus();
+    // Opened by the keyboard, the focus starts on 关闭; by the pointer, on the
+    // panel itself, so no focus ring or hint shows on 关闭.
+    if (openedByKeyboard.current) content.querySelector(".browser-download-close")?.focus();
+    else content.focus({ preventScroll: true });
     const dismiss = (event) => {
       if (
         !content.contains(event.target) &&
@@ -458,7 +462,10 @@ export function BrowserDownloads({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title={failed ? tr("有下载需要处理，点击查看") : tr("下载文件")}
-        onClick={() => setOpen((value) => !value)}
+        onClick={(event) => {
+          openedByKeyboard.current = event.detail === 0;
+          setOpen((value) => !value);
+        }}
       >
         <ArrowDownToLine size={16} />
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
@@ -472,6 +479,7 @@ export function BrowserDownloads({
             id={panelId}
             className="browser-download-panel"
             role="dialog"
+            tabIndex={-1}
             aria-label={tr("下载文件")}
             data-browser-dialog
           >

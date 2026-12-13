@@ -794,6 +794,7 @@ button.large {
 .browser-download-heading .browser-download-clear { margin-inline: auto 4px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 0.8571rem; }
 .browser-download-heading .browser-download-clear:hover:not(:disabled) { border: 0; background: var(--hover); color: var(--strong); }
 .browser-download-list { max-height: 520px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 8px; }
+.browser-download-panel:focus { outline: none; }
 .browser-download-item { position: relative; display: flex; gap: 12px; padding: 10px; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
 .browser-download-item:hover { background: var(--chrome); }
 .browser-download-item + .browser-download-item { margin-top: 2px; }
