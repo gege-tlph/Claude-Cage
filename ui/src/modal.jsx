@@ -1,3 +1,4 @@
+import { anchoredLeft, regionOf } from "./place-under.mjs";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
@@ -86,7 +87,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       const rect = anchor.getBoundingClientRect();
       // Layout size: the opening animation scales the dialog (place-under.mjs).
       const box = { width: node.offsetWidth, height: node.offsetHeight };
-      const left = Math.max(8, Math.min(rect.right - box.width, window.innerWidth - box.width - 8));
+      const left = anchoredLeft(rect, box.width, window.innerWidth, regionOf(rect));
       const below = rect.bottom + 6;
       const top = below + box.height <= window.innerHeight - 8
         ? below : Math.max(8, rect.top - box.height - 6);
