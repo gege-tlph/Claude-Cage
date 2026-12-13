@@ -26,6 +26,26 @@ var aptEndpointNote = regexp.MustCompile(`\s*\[IP: (?:\[ip\]|[^\]])*\]`)
 
 var aptMissingPackage = regexp.MustCompile(`(?i)unable to locate package ([a-z0-9][a-z0-9+.-]*)|package '?([a-z0-9][a-z0-9+.-]*)'? has no installation candidate`)
 
+// aptHalfInstalled is APT refusing to run while a package an interrupted
+// unpack left half installed cannot be reinstalled: neither its installed
+// version nor a candidate can be downloaded (a local .deb such as
+// code-server's, exit-during-update check K2 and Q3).
+var aptHalfInstalled = regexp.MustCompile(`(?i)the package ([a-z0-9][a-z0-9+.:-]*) needs to be reinstalled, but i can't find an archive for it`)
+
+const (
+	halfInstalledReason = "软件包 {0} 上次安装被中途打断，停在半安装状态，软件源里也没有它的安装包"
+	halfInstalledNext   = "请在“设置 › 关于”中点「更新环境工具」重试；仍失败时在设置中导出诊断包。不要手动删除 dpkg 的状态或锁文件。"
+)
+
+// halfInstalledPackage names the package of an aptHalfInstalled refusal.
+func halfInstalledPackage(output string) (string, bool) {
+	m := aptHalfInstalled.FindStringSubmatch(output)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
 // aptEvidence is what the setup script reported about a failed apt-get call.
 type aptEvidence struct {
 	exit, command string
@@ -128,6 +148,9 @@ func packageInstallFailure(action string, cause error, log string) error {
 	next := "请查看下方输出末尾；仍无法判断时，导出诊断包并附上这些信息。"
 	lower := strings.ToLower(tail)
 	matched := false
+	if pkg, ok := halfInstalledPackage(tail); ok {
+		reason, next, matched = strings.Replace(halfInstalledReason, "{0}", pkg, 1), halfInstalledNext, true
+	}
 	for _, rule := range []struct {
 		patterns     []string
 		reason, next string
@@ -144,14 +167,14 @@ func packageInstallFailure(action string, cause error, log string) error {
 		// the selected proxy only.
 		{[]string{"failed to fetch", "unable to fetch some archives"}, "APT 未能从软件源下载部分文件", "请检查软件源和所选代理后重试安装。"},
 	} {
+		if matched {
+			break
+		}
 		for _, p := range rule.patterns {
 			if strings.Contains(lower, p) {
 				reason, next, matched = rule.reason, rule.next, true
 				break
 			}
-		}
-		if matched {
-			break
 		}
 	}
 	pkgs := strings.Join(ev.packages, " ")

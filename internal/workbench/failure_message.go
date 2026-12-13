@@ -78,6 +78,10 @@ func executionFailureOn(goos, action string, err error, output string) error {
 	if reason, next, ok := imageDownloadFailure(output); ok {
 		return usererror.New(action, reason, next, err)
 	}
+	// Before the rules: the same output also says the program ended early.
+	if pkg, ok := halfInstalledPackage(output); ok {
+		return usererror.New(action, strings.Replace(halfInstalledReason, "{0}", pkg, 1), halfInstalledNext, err)
+	}
 	lower := strings.ToLower(output)
 	for _, rules := range [][]failureRule{earlyFailureRules, hostFailureRules[goos], failureRules} {
 		for _, rule := range rules {

@@ -1,7 +1,9 @@
 package workbench
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -78,6 +80,34 @@ func TestExecutionFailureNamesInterruptedPackageInstallation(t *testing.T) {
 	message := executionFailure("启动环境", errors.New("exit status 100"), output).Error()
 	if !strings.Contains(message, "上次中断的软件安装未能自动补完") || strings.Contains(message, "可识别") {
 		t.Fatalf("%q", message)
+	}
+}
+
+// A VM killed while dpkg unpacked code-server left it half installed; every
+// later 更新环境工具 then ended 「程序提前结束（退出码 1），未返回可识别的原因」
+// (exit-during-update check K2 and Q3). The text names the package and the
+// retry, and has English through the catalog's template.
+func TestExecutionFailureNamesHalfInstalledPackage(t *testing.T) {
+	output := "Reading package lists...\nE: The package code-server needs to be reinstalled, but I can't find an archive for it.\n" +
+		"安装或更新环境软件失败：程序提前结束（退出码 100），未返回可识别的原因。打开“操作日志”查看最后的错误；仍无法判断时，在设置中导出诊断包，并附上出错时正在执行的操作。\n"
+	message := executionFailure("执行环境操作", errors.New("exit status 1"), output).Error()
+	want := "执行环境操作失败：软件包 code-server 上次安装被中途打断，停在半安装状态，软件源里也没有它的安装包。请在“设置 › 关于”中点「更新环境工具」重试；"
+	if !strings.HasPrefix(message, want) || strings.Contains(message, "可识别") {
+		t.Fatalf("%q", message)
+	}
+	data, err := os.ReadFile("../../ui/src/locales/en.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var english map[string]string
+	if err := json.Unmarshal(data, &english); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{halfInstalledReason, halfInstalledNext,
+		"原因是{0}时，软件包 {1} 停在上次被打断的半安装状态，软件源里没有它的安装包", "继续安装，不要手动删除 dpkg 的状态文件"} {
+		if english[key] == "" {
+			t.Errorf("no English for %q", key)
+		}
 	}
 }
 

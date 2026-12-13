@@ -21,6 +21,7 @@ func TestPackageInstallFailureClassification(t *testing.T) {
 		{"missing", "E: Unable to locate package ripgrep-x\n" + cmd, "找不到所需的软件包", "ripgrep-x"},
 		{"candidate", "E: Package 'fd-find' has no installation candidate\nnext line\n" + cmd, "找不到所需的软件包", "fd-find"},
 		{"interrupted", "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem.\n" + cmd, "上次中断的软件安装未能自动补完", "git curl ripgrep"},
+		{"half installed", "E: The package code-server needs to be reinstalled, but I can't find an archive for it.\n" + cmd, "软件包 code-server 上次安装被中途打断，停在半安装状态", "git curl ripgrep"},
 		{"unknown", "something odd happened\n" + cmd, "没有可识别的原因", "git curl ripgrep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
