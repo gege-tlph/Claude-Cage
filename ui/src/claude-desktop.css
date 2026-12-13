@@ -120,12 +120,20 @@
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
 /* 向右拆分, 移出分屏 and 退出分屏 as the pin; 退出分屏 does not
    take the free space here as on a terminal's header (style.css). */
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close, .browser-download-button) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close, .browser-download-button):is(:hover, :focus-visible) {color:var(--strong);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .browser-download-button) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .browser-download-button):is(:hover, :focus-visible) {color:var(--strong);}
 /* The icon buttons in a row stand 6px apart, evenly. */
-.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close, .browser-download-button) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close, .browser-download-button) {margin-inline-start:-4px;}
-/* 关闭实例 last, after the pin. */
-.account-desktop-pane header > .desktop-close:is(:hover, :focus-visible) {color:var(--danger);}
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .browser-download-button) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .browser-download-button) {margin-inline-start:-4px;}
+/* The title's leading icon as 关闭实例: the icon's own box, the cross on
+   hover or focus. */
+.desktop-title-close {display:inline-grid;place-items:center;flex:none;width:26px;height:26px;min-height:0;margin:-3px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;}
+.desktop-title-close > * {grid-area:1/1;}
+.desktop-title-close > .desktop-title-close-idle {display:inline-flex;}
+.desktop-title-close > .desktop-title-close-cross {visibility:hidden;}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) {color:var(--danger);background:var(--hover);}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) > .desktop-title-close-idle {visibility:hidden;}
+.desktop-title-close:is(:hover, :focus-visible):not(:disabled) > .desktop-title-close-cross {visibility:visible;}
+.desktop-title-close:disabled {cursor:default;opacity:1;}
 .account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
 .desktop-split-menu .popup-menu-item > .account-desktop-status {flex:none;}
 /* With the split buttons icons, a half with no text button (the default Desktop, a

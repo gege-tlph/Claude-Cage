@@ -42,9 +42,9 @@ export function useDesktopToolbar(storageKey) {
   return { pinned, setPinned, pinButton, justUnpinned };
 }
 
-// children: the bar's content before the pin (title, actions, the split
-// buttons); end: after the pin, at the bar's right end (关闭实例).
-export function DesktopTitleBar({ toolbar, name, split = false, className, end, children }) {
+// children: the bar's content before the pin, which is always last (title,
+// actions, the split buttons).
+export function DesktopTitleBar({ toolbar, name, split = false, className, children }) {
   const tr = useTranslation();
   const pin = <button type="button" ref={toolbar.pinButton}
     className="icon-button desktop-toolbar-pin"
@@ -61,7 +61,7 @@ export function DesktopTitleBar({ toolbar, name, split = false, className, end, 
   // for nothing; unpinned, it first stays where the pinned one was.
   return <FloatingTitleBar key={toolbar.pinned ? "pinned" : "floating"} pinned={toolbar.pinned}
     name={name} split={split} className={classes} shownFirst={shownFirst}>
-    {children}{pin}{end}
+    {children}{pin}
   </FloatingTitleBar>;
 }
 

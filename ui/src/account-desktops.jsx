@@ -4,7 +4,9 @@ import {
   ChevronRight,
   ExternalLink,
   Globe2,
+  GlobeX,
   Monitor,
+  MonitorX,
   Columns2,
   Pencil,
   Power,
@@ -94,22 +96,25 @@ function DesktopSplitRight({ choices, disabled, onChoose }) {
   </>;
 }
 
-// 关闭实例 as a power button at the title bar's right end, after the pin;
-// its confirmation floats under it.
-function DesktopCloseButton({ label, disabled, onClick }) {
+// A running pane's leading icon is its close button: on hover or focus it
+// turns into the same icon with a cross; its confirmation floats under it.
+// close: { label, disabled, onClose(anchor) }.
+function TitleCloseIcon({ icon, cross: Cross, label, disabled, onClose }) {
   const tr = useTranslation();
-  return <button type="button" className="icon-button desktop-close" aria-label={tr(label)} title={tr(label)}
-    disabled={disabled} onClick={(event) => onClick(event.currentTarget)}>
-    <Power size={15} aria-hidden="true" />
+  return <button type="button" className="desktop-title-close" aria-label={tr(label)} title={tr(label)}
+    disabled={disabled} onClick={(event) => onClose(event.currentTarget)}>
+    <span className="desktop-title-close-idle">{icon}</span>
+    <Cross size={20} strokeWidth={1.75} className="desktop-title-close-cross" aria-hidden="true" />
   </button>;
 }
 
-function DesktopAccountLabel({ account }) {
+function DesktopAccountLabel({ account, close }) {
   const masked = usePrivacyMask();
+  const icon = <Monitor size={20} strokeWidth={1.75} aria-hidden="true">
+    {account.number > 0 && <AccountIconNumber number={account.number} y={10} />}
+  </Monitor>;
   return <>
-    <Monitor size={20} strokeWidth={1.75} aria-hidden="true">
-      {account.number > 0 && <AccountIconNumber number={account.number} y={10} />}
-    </Monitor>
+    {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
     <span className="account-desktop-label">{desktopLabel(account, masked)}</span>
   </>;
 }
@@ -771,6 +776,7 @@ function DesktopPane({
   const tr = useTranslation();
   usePrivacyMask();
   const running = Boolean(account.running) && environment;
+  const closeIcon = running ? { label: closeLabel, disabled: busy, onClose: close } : undefined;
   const box = useRef(null);
   // Read at each resize: entering or leaving a split resizes the pane.
   const splitRef = useRef(split);
@@ -1003,10 +1009,10 @@ function DesktopPane({
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}
-        end={running && <DesktopCloseButton label={closeLabel} disabled={busy} onClick={close} />}>
+      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}>
         <strong className="account-desktop-title" title={title(account)}>
-          {heading ?? <DesktopAccountLabel account={account} />}
+          {/* A stopped instance has nothing to close: its icon stays an icon. */}
+          {typeof heading === "function" ? heading(closeIcon) : heading ?? <DesktopAccountLabel account={account} close={closeIcon} />}
         </strong>
         {headerActions}
         {downloadActions}
@@ -1129,8 +1135,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const openLabel = tr("打开 {0}", "").trim();
     return {
       closeLabel: "关闭",
-      heading: <span className="account-browser-heading">
-        <Globe2 size={18} strokeWidth={1.75} aria-hidden="true" />
+      heading: (close) => <span className="account-browser-heading">
+        {close ? <TitleCloseIcon icon={<Globe2 size={18} strokeWidth={1.75} aria-hidden="true" />} cross={GlobeX} {...close} />
+          : <Globe2 size={18} strokeWidth={1.75} aria-hidden="true" />}
         <span className="account-desktop-label">{name}</span>
         <span className={`account-browser-route${blocked ? " blocked" : ""}`} title={tr("账号出口")}>
           <Globe2 size={12} aria-hidden="true" />{route}
@@ -1223,10 +1230,10 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           <section key={a.id} id="desktop-pane-default"
             className="account-desktop-pane split-default-pane"
             onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
-            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header"
-              end={defaultRunning && onDefaultStop && <DesktopCloseButton label="关闭实例"
-                disabled={!canDesktopAction(availability)} onClick={(anchor) => void onDefaultStop(null, anchor)} />}>
-              <span className="account-desktop-title"><DesktopAccountLabel account={a} /></span>
+            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header">
+              <span className="account-desktop-title"><DesktopAccountLabel account={a}
+                close={defaultRunning && onDefaultStop ? { label: "关闭实例", disabled: !canDesktopAction(availability),
+                  onClose: (anchor) => void onDefaultStop(null, anchor) } : undefined} /></span>
               {desktopDownloads(a.id)}
               {splitActions(a.id)}
             </DesktopTitleBar>

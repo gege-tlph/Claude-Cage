@@ -198,11 +198,10 @@ try {
   await pane.waitFor();
   assert.equal(await row.getAttribute("aria-pressed"), "true");
 
-  // The pane: number, route as 前置 → 出口, then 打开 ▾, 授权 Code,
-  // 向右拆分 (other Desktops are there), the pin of its title bar
-  // and 关闭 last, a power button, read by their
-  // accessible names. The bar is unpinned: it comes down when the pointer
-  // rests at the pane's top.
+  // The pane: its icon (关闭 on hover), number, route as 前置 → 出口, then
+  // 打开 ▾, 授权 Code, 向右拆分 (other Desktops are there) and the pin of
+  // its title bar last, read by their accessible names. The bar is
+  // unpinned: it comes down when the pointer rests at the pane's top.
   await revealDesktopTitleBar(page, pane);
   const header = pane.locator("header");
   assert.equal(await header.locator(".account-desktop-label").textContent(), "#02");
@@ -210,9 +209,10 @@ try {
   const buttons = await header.evaluate((el) => [...el.querySelectorAll(":scope > .account-browser-actions > button, :scope > button")]
     .map((b) => b.getAttribute("aria-label") || b.textContent.trim()));
   assert.deepEqual(buttons.slice(0, 3), ["打开", "授权 Code", "向右拆分"]);
-  assert.equal(buttons.length, 5, `unexpected header buttons: ${buttons}`);
+  assert.equal(buttons.length, 4, `unexpected header buttons: ${buttons}`);
   assert.match(buttons[3], /^钉住 .+ 的工具栏$/);
-  assert.equal(buttons[4], "关闭");
+  // 关闭 is the title's leading icon; the pin stays last.
+  assert.equal(await header.locator(".account-desktop-title .desktop-title-close").getAttribute("aria-label"), "关闭");
   await shot("pane");
 
   // 打开 ▾ floats under its button and does not make the page longer.
