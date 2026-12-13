@@ -38,6 +38,32 @@ func TestDesktopCatalogUsesStableNumbersWithoutStartingGuest(t *testing.T) {
 	}
 }
 
+// While the environment starts, stops or restarts, its guest cannot be read.
+// The catalog then answers 409, which the page keeps quiet; the failure the
+// status bar shows is left for a running environment that cannot be read.
+func TestDesktopCatalogQuietWhileEnvironmentStartsOrStops(t *testing.T) {
+	s := testServer(t)
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.vmRunning() {
+		t.Fatal("fixture VM is not running")
+	}
+	setReady := func(ready bool) {
+		s.mu.Lock()
+		s.ready = ready
+		s.mu.Unlock()
+	}
+	setReady(false)
+	if w := request(s, "GET", "/api/desktop-instances", s.origin, "", true); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "无法读取 Desktop 运行状态") {
+		t.Fatalf("catalog while the environment is not ready: %d %s", w.Code, w.Body.String())
+	}
+	setReady(true)
+	if w := request(s, "GET", "/api/desktop-instances", s.origin, "", true); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "无法读取 Desktop 运行状态") {
+		t.Fatalf("catalog of a running environment that cannot be read: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestDesktopInstanceNeverFallsBackToNativeDefault(t *testing.T) {
 	s := testServer(t)
 	id := strings.Repeat("a", 24)
