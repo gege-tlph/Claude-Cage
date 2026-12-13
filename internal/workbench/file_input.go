@@ -653,7 +653,7 @@ func (s *Server) resolveSharedDesktopDownload(item map[string]any, id, name stri
 		return
 	}
 	hostPath := filepath.Join(root, "Downloads", name)
-	if err := rememberDownload(s.profile, SavedDownload{ID: id, Name: name, Path: hostPath}, true); err != nil {
+	if err := rememberDownload(s.profile, SavedDownload{Target: "desktop", ID: id, Name: name, Path: hostPath}, true); err != nil {
 		item["state"], item["retryable"], item["error"] = "failed", false, "无法记录这次下载的本机保存位置。"
 		return
 	}

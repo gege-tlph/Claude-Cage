@@ -134,7 +134,7 @@ func (s *Server) downloadInfo(ctx context.Context, id string) (browserDownloadIn
 		return browserDownloadInfo{}, errors.New("下载标识无效")
 	}
 	if saved, err := readSavedDownload(s.profile, id); err == nil {
-		return browserDownloadInfo{ID: id, Name: saved.Name, Path: saved.Path, State: "saved"}, nil
+		return browserDownloadInfo{Target: saved.Target, ID: id, Name: saved.Name, Path: saved.Path, State: "saved"}, nil
 	}
 	s.mu.Lock()
 	ready, token := s.ready, s.credentials.Token
@@ -153,7 +153,7 @@ func (s *Server) downloadInfo(ctx context.Context, id string) (browserDownloadIn
 			return browserDownloadInfo{}, errors.New("下载保存位置无效")
 		}
 		item.Path = filepath.Join(root, "Downloads", item.Name)
-		if err = rememberDownload(s.profile, SavedDownload{ID: id, Name: item.Name, Path: item.Path}, true); err != nil {
+		if err = rememberDownload(s.profile, SavedDownload{Target: downloadTarget(item.Target), ID: id, Name: item.Name, Path: item.Path}, true); err != nil {
 			return browserDownloadInfo{}, err
 		}
 	} else {

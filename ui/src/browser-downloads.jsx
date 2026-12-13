@@ -255,9 +255,13 @@ export function downloadButtonShown(items, seen, open = false) {
 }
 
 // scoped: the list holds only the downloads given (a Desktop's title bar),
-// not every file saved on this computer.
+// not every file saved on this computer. Unscoped (the browser's), it adds
+// the files saved on this computer that are not the Desktops' (a record's
+// target; one without is the browser's).
 // prompt: the downloads whose Save As switch the panel holds, "browser" or
 // "desktop" (download-prompt.mjs).
+// always: the button stays with nothing to list, so its panel's switch can
+// be reached at any time (a Desktop's title bar).
 export function BrowserDownloads({
   downloads = [],
   ready,
@@ -268,6 +272,7 @@ export function BrowserDownloads({
   label = "浏览器下载",
   scoped = false,
   prompt = "browser",
+  always = false,
 }) {
   const tr = useTranslation();
   const remote = isRemoteClient();
@@ -352,7 +357,7 @@ export function BrowserDownloads({
   });
   if (!scoped)
     for (const item of saved)
-      if (!items.some((entry) => entry.id === item.id))
+      if (item.target !== "desktop" && !items.some((entry) => entry.id === item.id))
         items.push({ ...item, localSaved: true, state: "saved" });
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const ids = items.map((item) => item.id).join("\n");
@@ -363,8 +368,8 @@ export function BrowserDownloads({
     const all = new Set([...(seen || []), ...items.map((item) => item.id)]);
     if (seen === null || all.size !== seen.size) setSeen(keepSeen(all));
   }, [savedRead, open, ids]);
-  hidesOnClose.current = !downloadButtonShown(items, new Set(items.map((item) => item.id)));
-  if (!menu && !downloadButtonShown(items, seen, open)) return null;
+  hidesOnClose.current = !always && !downloadButtonShown(items, new Set(items.map((item) => item.id)));
+  if (!menu && !always && !downloadButtonShown(items, seen, open)) return null;
   const labels = {
     downloading: "正在下载",
     saving: remote ? "正在保存到云端" : "正在保存到本机",

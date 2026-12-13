@@ -17,6 +17,14 @@ const download = {
   totalBytes: 100,
 };
 const downloads = [download];
+// Claude Desktop's downloads, one under way and one saved to this computer
+// (its record names the Desktop): never in the browser's list.
+const desktopDownloads = [
+  { id: "34e399c1-78fe-4cf1-93b0-d7fef431b221", name: "桌面导出.pdf", state: "downloading", target: "desktop", desktop: "default", startedAt: new Date(0).toISOString(), receivedBytes: 1, totalBytes: 4 },
+  { id: "34e399c1-78fe-4cf1-93b0-d7fef431b222", name: "桌面报告.docx", state: "saved", target: "desktop", desktop: "default", startedAt: new Date(0).toISOString(), path: "/Users/test/Cage/Downloads/桌面报告.docx" },
+];
+const desktopSaved = [{ id: desktopDownloads[1].id, name: "桌面报告.docx", path: "/Users/test/Cage/Downloads/桌面报告.docx", target: "desktop" }];
+let desktopPolls = 0;
 const fixture = await createWorkbench({
   nativeRequest: async (body) => {
     if (body.action === "chooseUploadFiles") { nativeCalls.push(body); return { fileSelection: "fixture-selection", count: 2 }; }
@@ -48,8 +56,12 @@ await page.route("**/api/browser/tabs", (route) =>
   }),
 );
 await page.route("**/api/browser/files/saved", (route) =>
-  route.fulfill({ json: saved }),
+  route.fulfill({ json: [...saved, ...desktopSaved] }),
 );
+await page.route("**/api/input/files/desktop/requests", (route) => {
+  desktopPolls++;
+  return route.fulfill({ json: { uploads: [], downloads: desktopDownloads } });
+});
 await page.route("**/api/browser/files/uploads/**", async (route) => {
   uploads.push({
     name: new URL(route.request().url()).searchParams.get("name"),
@@ -79,6 +91,12 @@ const settle = () => page.waitForTimeout(2500);
 const panel = page.getByRole("dialog", { name: "下载文件" });
 const promptSwitch = panel.getByRole("switch", { name: "自动另存为", exact: true });
 const row = (name) => panel.locator(".browser-download-item", { hasText: name });
+const listedNames = () => panel.locator(".browser-download-item > .browser-download-content > strong").allTextContents();
+const assertNoDesktopFiles = async () => {
+  const names = await listedNames();
+  for (const item of desktopDownloads)
+    assert.ok(!names.includes(item.name), `a Desktop download in the browser's list: ${names}`);
+};
 // The toolbar's 下载 goes once everything listed was seen; ⋯ › 下载 stays.
 const openPanel = async () => {
   if (await panel.count()) return;
@@ -99,7 +117,11 @@ try {
   await page.evaluate(() => { localStorage.setItem("cage-download-prompt-desktop", "1"); dispatchEvent(new Event("cage-download-prompt")); });
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await openPanel();
-  await page.getByText("正在下载", { exact: false }).waitFor();
+  // The Desktop's download under way has its own notice, outside the panel.
+  await row("video.mp4").getByText("正在下载", { exact: false }).waitFor();
+  await poll(() => desktopPolls > 0);
+  await settle();
+  await assertNoDesktopFiles();
   await panel.getByText("开启后自动另存为安全的文件类型", { exact: true }).waitFor();
   assert.equal(await promptSwitch.isChecked(), false, "自动另存为 is off by default");
   await closePanel();
@@ -206,9 +228,12 @@ try {
       nativeCalls.filter((call) => call.action === "browserDownloadAction")
         .length === 3,
   );
+  assert.deepEqual((await listedNames()).sort(), ["setup.exe", "报告.pdf", "视频.mp4"].sort());
+  await assertNoDesktopFiles();
+  assert.ok(saves().every((call) => !desktopDownloads.some((item) => item.id === call.id)), "a Desktop download opened Save As");
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: workbench native picker with opaque selection handle, multiple files, cancel; 自动另存为 off by default (finished download stays in the list), apart from the Desktop's and shared with another window; on, Save As waits for the upload chooser and opens once for the safe file only (not .exe, not one finished before); canceled Save As keeps fallback, saved path, Open/Reveal IDs",
+    "PASS: workbench native picker with opaque selection handle, multiple files, cancel; the browser's list holds no Desktop download (under way or saved with target desktop); 自动另存为 off by default (finished download stays in the list), apart from the Desktop's and shared with another window; on, Save As waits for the upload chooser and opens once for the safe file only (not .exe, not one finished before); canceled Save As keeps fallback, saved path, Open/Reveal IDs",
   );
 } finally {
   await browser.close();

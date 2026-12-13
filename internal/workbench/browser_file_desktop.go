@@ -13,12 +13,26 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
+// SavedDownload is a download's host copy. Target names the service that
+// produced it, "browser" or "desktop", so each download list shows only its
+// own; a record written before the field existed has none and counts as the
+// browser's.
 type SavedDownload struct {
 	InstanceID string    `json:"instance_id,omitempty"`
+	Target     string    `json:"target,omitempty"`
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
 	SavedAt    time.Time `json:"saved_at"`
+}
+
+// downloadTarget is the Target a new record gets: the producing service's,
+// the browser's when none is known.
+func downloadTarget(target string) string {
+	if target == "desktop" {
+		return "desktop"
+	}
+	return "browser"
 }
 
 func savedDownloadPath(profile, id string) string {
@@ -69,9 +83,14 @@ func rememberDownload(profile string, saved SavedDownload, firstOnly bool) error
 		time.Sleep(25 * time.Millisecond)
 	}
 	defer unlockController(lock)
-	if firstOnly {
-		if _, err = readSavedDownload(profile, saved.ID); err == nil {
+	if previous, readErr := readSavedDownload(profile, saved.ID); readErr == nil {
+		if firstOnly {
 			return nil
+		}
+		// A Save As rewrites the record: it stays in its own list even when
+		// the caller did not learn the producing service.
+		if saved.Target == "" {
+			saved.Target = previous.Target
 		}
 	}
 	saved.SavedAt = time.Now().UTC()
@@ -149,7 +168,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		if err != nil || status != 200 {
 			return result, errors.New("下载文件不可用，请确认 Cage lite 已解锁且下载已完成")
 		}
-		result = SavedDownload{ID: id, Name: item.Name, Path: item.Path}
+		result = SavedDownload{ID: id, Target: item.Target, Name: item.Name, Path: item.Path}
 		if connection.Mode == "remote" {
 			result.Path = ""
 			result.InstanceID = connection.InstanceID
