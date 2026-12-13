@@ -91,7 +91,7 @@ const settle = () => page.waitForTimeout(2500);
 const panel = page.getByRole("dialog", { name: "下载文件" });
 const promptSwitch = panel.getByRole("switch", { name: "自动另存为", exact: true });
 const row = (name) => panel.locator(".browser-download-item", { hasText: name });
-const listedNames = () => panel.locator(".browser-download-item > .browser-download-content > strong").allTextContents();
+const listedNames = () => panel.locator(".browser-download-item > .browser-download-content strong").allTextContents();
 const assertNoDesktopFiles = async () => {
   const names = await listedNames();
   for (const item of desktopDownloads)
@@ -189,7 +189,7 @@ try {
   await row("视频.mp4")
     .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
     .waitFor();
-  await row("视频.mp4").getByRole("button", { name: "打开文件", exact: true }).click();
+  await row("视频.mp4").locator(".download-open").click();
   await row("视频.mp4").getByRole("button", { name: "在文件夹中显示", exact: true }).click();
   await poll(
     () =>
@@ -222,7 +222,7 @@ try {
   await row("视频.mp4")
     .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
     .waitFor();
-  await row("视频.mp4").getByRole("button", { name: "打开文件", exact: true }).click();
+  await row("视频.mp4").locator(".download-open").click();
   await poll(
     () =>
       nativeCalls.filter((call) => call.action === "browserDownloadAction")

@@ -150,7 +150,10 @@ for (const platform of ["darwin", "win32", "linux"]) {
         "long file names and paths do not widen the panel",
       );
       const row = panel.locator("article").first();
-      await row.getByRole("button", { name: "打开文件", exact: true }).click();
+      // One click anywhere on a saved entry opens the file (here on its
+      // file icon); 另存为… sits with the entry's hover icons.
+      assert.equal(await row.getByRole("button", { name: "打开文件", exact: true }).count(), 0);
+      await row.click({ position: { x: 20, y: 20 } });
       await row
         .getByRole("button", { name: "在文件夹中显示", exact: true })
         .click();

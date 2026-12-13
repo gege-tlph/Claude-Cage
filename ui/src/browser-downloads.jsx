@@ -433,6 +433,18 @@ export function BrowserDownloads({
   if (!menu && !always && !downloadButtonShown(items, seen, open)) return null;
   // 打开文件 / 在文件夹中显示 through the app, for a file saved here.
   const revealable = (item) => nativeAvailable() && item.state === "saved" && !item.missing && (!remote || item.localSaved);
+  // 另存为… for a saved file, or a browser download whose saving failed.
+  const saveable = (item) => !item.missing && (item.state === "saved" || (item.retryable && item.target !== "desktop"));
+  const saveAs = async (item) => {
+    setRetrying(`save:${item.id}`);
+    try {
+      await saveDownload(item);
+    } catch (error) {
+      onStatus(error.message, "error");
+    } finally {
+      setRetrying("");
+    }
+  };
   const fileAction = async (item, operation) => {
     try {
       await native("browserDownloadAction", { operation, id: item.id });
@@ -516,14 +528,27 @@ export function BrowserDownloads({
                 </div>
               )}
               {items.map((item) => (
-                <article key={item.id} className="browser-download-item" data-missing={item.missing ? "" : undefined}>
+                <article key={item.id} className="browser-download-item" data-missing={item.missing ? "" : undefined}
+                  data-busy={retrying === `save:${item.id}` ? "" : undefined}>
                   <File
                     size={22}
                     className="browser-download-file-icon"
                     aria-hidden="true"
                   />
                   <div className="browser-download-content">
-                    <strong title={item.name}>{item.name}</strong>
+                    {/* A click anywhere on the entry opens the file. */}
+                    {revealable(item) ? (
+                      <button
+                        type="button"
+                        className="download-open"
+                        title={item.path ? `${item.name}\n${item.path}` : item.name}
+                        onClick={() => fileAction(item, "open")}
+                      >
+                        <strong>{item.name}</strong>
+                      </button>
+                    ) : (
+                      <strong title={item.name}>{item.name}</strong>
+                    )}
                     <p className="download-status">
                       <span className="download-state">
                         {item.missing
@@ -551,68 +576,35 @@ export function BrowserDownloads({
                     )}
                     {item.error && <p role="status">{item.error}</p>}
                     {item.openError && <p role="status">{item.openError}</p>}
-                    {(item.state === "saved" || item.retryable) && !item.missing && (
+                    {item.retryable && !item.missing && (
                       <div className="download-actions">
-                        {(item.state === "saved" ||
-                          item.target !== "desktop") && (
-                          <button
-                            className="download-text-action"
-                            disabled={Boolean(retrying)}
-                            onClick={async () => {
-                              setRetrying(item.id);
-                              try {
-                                await saveDownload(item);
-                              } catch (error) {
-                                onStatus(error.message, "error");
-                              } finally {
-                                setRetrying("");
-                              }
-                            }}
-                          >
-                            <Save size={13} />
-                            {retrying === item.id ? tr("正在保存…") : tr("另存为…")}
-                          </button>
-                        )}
-                        {nativeAvailable() &&
-                          item.state === "saved" &&
-                          (!remote || item.localSaved) &&
-                          (
-                            <button
-                              className="download-text-action"
-                              onClick={() => fileAction(item, "open")}
-                            >
-                              {tr("打开文件")}
-                            </button>
-                          )}
-                        {item.retryable && (
-                          <button
-                            className="download-text-action"
-                            disabled={!ready || Boolean(retrying)}
-                            onClick={async () => {
-                              setRetrying(item.id);
-                              try {
-                                await api(
-                                  item.target === "desktop"
-                                    ? "/input/files/download-retry"
-                                    : "/browser/download-retry",
-                                  {
-                                    id: item.id,
-                                    ...(item.target === "desktop"
-                                      ? { target: "desktop" }
-                                      : {}),
-                                  },
-                                );
-                              } catch (error) {
-                                onStatus(error.message, "error");
-                              } finally {
-                                setRetrying("");
-                              }
-                            }}
-                          >
-                            {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
-                          </button>
-                        )}
-                        {item.retryable && item.target !== "desktop" && (
+                        <button
+                          className="download-text-action"
+                          disabled={!ready || Boolean(retrying)}
+                          onClick={async () => {
+                            setRetrying(item.id);
+                            try {
+                              await api(
+                                item.target === "desktop"
+                                  ? "/input/files/download-retry"
+                                  : "/browser/download-retry",
+                                {
+                                  id: item.id,
+                                  ...(item.target === "desktop"
+                                    ? { target: "desktop" }
+                                    : {}),
+                                },
+                              );
+                            } catch (error) {
+                              onStatus(error.message, "error");
+                            } finally {
+                              setRetrying("");
+                            }
+                          }}
+                        >
+                          {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
+                        </button>
+                        {item.target !== "desktop" && (
                           <button
                             className="download-text-action"
                             disabled={!ready || Boolean(retrying)}
@@ -637,10 +629,22 @@ export function BrowserDownloads({
                       </div>
                     )}
                   </div>
-                  {/* 在文件夹中显示 and 从列表移除 on the right, shown on the
-                      entry under the pointer or holding the focus. */}
-                  {(revealable(item) || finishedDownload(item)) && (
+                  {/* 另存为…, 在文件夹中显示 and 从列表移除 on the right, shown on
+                      the entry under the pointer or holding the focus. */}
+                  {(saveable(item) || revealable(item) || finishedDownload(item)) && (
                     <div className="download-hover-actions">
+                      {saveable(item) && (
+                        <button
+                          className="icon-button download-save-as"
+                          aria-label={tr("另存为…")}
+                          title={retrying === `save:${item.id}` ? tr("正在保存…") : tr("另存为…")}
+                          aria-busy={retrying === `save:${item.id}` || undefined}
+                          disabled={Boolean(retrying)}
+                          onClick={() => saveAs(item)}
+                        >
+                          <Save size={16} />
+                        </button>
+                      )}
                       {revealable(item) && (
                         <button
                           className="icon-button download-reveal"

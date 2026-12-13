@@ -80,7 +80,7 @@ const { browser, page, errors } = await createWorkbench({
 const panel = page.getByRole("dialog", { name: "下载文件" });
 const rows = panel.locator(".browser-download-item");
 const row = (name) => panel.locator(".browser-download-item", { hasText: name });
-const listed = async () => (await panel.locator(".browser-download-item > .browser-download-content > strong").allTextContents()).sort();
+const listed = async () => (await panel.locator(".browser-download-item > .browser-download-content strong").allTextContents()).sort();
 const clear = panel.getByRole("button", { name: "清空列表", exact: true });
 const removeRow = (name) => row(name).getByRole("button", { name: "从列表移除", exact: true });
 const defaultPane = page.locator("#desktop-pane-default");
@@ -125,10 +125,11 @@ try {
   const deleted = row("已删文件.zip");
   await deleted.getByText("已删除", { exact: true }).waitFor();
   assert.equal(await deleted.getAttribute("data-missing"), "");
-  for (const name of ["另存为…", "打开文件", "在文件夹中显示", "重试保存"])
+  for (const name of ["另存为…", "在文件夹中显示", "重试保存"])
     assert.equal(await deleted.getByRole("button", { name, exact: true }).count(), 0, `${name} on a deleted file`);
+  assert.equal(await deleted.locator(".download-open").count(), 0, "a deleted file opens on a click");
   assert.equal(await removeRow("已删文件.zip").count(), 1);
-  const nameColor = (name) => row(name).locator(".browser-download-content > strong").evaluate((node) => getComputedStyle(node).color);
+  const nameColor = (name) => row(name).locator(".browser-download-content strong").evaluate((node) => getComputedStyle(node).color);
   assert.notEqual(await nameColor("已删文件.zip"), await nameColor("报告.pdf"), "a deleted file's name is not greyed");
   assert.equal(await removeRow("进行中.mp4").count(), 0, "从列表移除 on a download under way");
   for (const name of ["报告.pdf", "失败.zip", "取消.dmg", "历史.txt"]) assert.equal(await removeRow(name).count(), 1, `no 从列表移除 on ${name}`);

@@ -800,7 +800,7 @@ button.large {
 .browser-download-item + .browser-download-item { margin-top: 2px; }
 .browser-download-file-icon { flex: none; margin-top: 2px; color: var(--muted); }
 .browser-download-content { flex: 1; min-width: 0; }
-.browser-download-content > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 500; color: var(--strong); }
+.browser-download-content strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 500; color: var(--strong); }
 .browser-download-item p { margin: 4px 0; font-size: 0.8571rem; color: var(--muted); overflow-wrap: anywhere; }
 .download-status { display: flex; align-items: baseline; gap: 8px; }
 .download-state { flex: none; }
@@ -816,19 +816,26 @@ button.large {
 [data-reduced-motion="true"] .browser-download-item .download-bar > span { transition: none; }
 [data-reduced-motion="true"] .browser-download-item .download-bar.indeterminate > span { animation: none; transform: none; }
 .browser-download-item [role="status"] { color: var(--danger, #b42318); }
-.download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.download-actions { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .browser-download-item .download-text-action { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; border-radius: 2px; background: transparent; color: var(--strong); font-size: 0.8571rem; }
 .browser-download-item .download-text-action:hover { text-decoration: underline; }
 /* 从列表移除 at the row's end, by the name; a deleted file's name is greyed. */
 /* 在文件夹中显示 and 从列表移除 on the entry's right, shown on the entry
    under the pointer or holding the focus; without a hovering pointer (touch)
    they stay. */
-.browser-download-item .download-hover-actions { flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-right: -4px; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
-.browser-download-item:is(:hover, :focus-within) .download-hover-actions { opacity: 1; }
+/* The entry's name opens the file; its box covers the whole entry. */
+.browser-download-item .download-open { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: start; }
+.browser-download-item .download-open:hover:not(:disabled) { background: transparent; }
+.browser-download-item .download-open:active:not(:disabled) { transform: none; }
+.browser-download-item .download-open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.browser-download-item .download-open:focus-visible { outline: none; }
+.browser-download-item .download-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 0; }
+.browser-download-item .download-hover-actions { position: relative; z-index: 1; flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-right: -4px; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+.browser-download-item:is(:hover, :focus-within, [data-busy]) .download-hover-actions { opacity: 1; }
 @media (hover: none) { .browser-download-item .download-hover-actions { opacity: 1; } }
 .browser-download-item .download-hover-actions .icon-button { width: 30px; height: 30px; min-height: 30px; color: var(--muted); }
 .browser-download-item .download-hover-actions .icon-button:is(:hover, :focus-visible) { color: var(--strong); }
-.browser-download-item[data-missing] .browser-download-content > strong { color: var(--muted); }
+.browser-download-item[data-missing] .browser-download-content strong { color: var(--muted); }
 .browser-download-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--muted); }
 .browser-download-empty strong { color: var(--strong); font-size: 0.9286rem; font-weight: 500; }
 /* 自动另存为 under the list: the name, its line below, the switch at the end,

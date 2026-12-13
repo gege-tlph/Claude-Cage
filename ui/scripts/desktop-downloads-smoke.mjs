@@ -75,7 +75,7 @@ const openPanel = async (pane) => {
 const warning = (pane) => downloadButton(pane).locator(".browser-download-warning");
 // A file the browser saved on this computer: never in a Desktop's list.
 const browserSaved = { id: uuid(9), name: "网页文件.zip", path: "/Users/test/Downloads/网页文件.zip", target: "browser" };
-const listed = async () => (await panel.locator(".browser-download-item > .browser-download-content > strong").allTextContents()).sort();
+const listed = async () => (await panel.locator(".browser-download-item > .browser-download-content strong").allTextContents()).sort();
 const openDefault = async () => {
   await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
   await page.locator(".account-desktop-row").first().getByRole("button").first().click();
@@ -249,9 +249,9 @@ try {
   };
   await savedIn(defaultPane, [video.name, legacy.name]);
   const videoRow = panel.locator(".browser-download-item", { hasText: video.name });
-  for (const name of ["另存为…", "打开文件", "在文件夹中显示"])
+  for (const name of ["另存为…", "在文件夹中显示"])
     assert.equal(await videoRow.getByRole("button", { name, exact: true }).count(), 1, `${name} on a saved file`);
-  await videoRow.getByRole("button", { name: "打开文件", exact: true }).click();
+  await videoRow.locator(".download-open").click();
   await waitFor(() => calls.some((call) => call.action === "browserDownloadAction" && call.operation === "open" && call.id === video.id), "打开文件 did not reach the app");
   await savedIn(instancePane, [sheet.name]);
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-download-saved.png` });
