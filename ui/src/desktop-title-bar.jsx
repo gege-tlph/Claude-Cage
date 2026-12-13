@@ -102,7 +102,10 @@ function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, 
     const move = (event) => {
       if (own.contains(event.target)) return;
       if (showing) {
-        if (!timer) later(hide, HIDE_DELAY);
+        // Back at the top edge before the bar went up: it stays, as if the
+        // pointer had come to bring it down.
+        if (!event.buttons && atEdge(event)) clear();
+        else if (!timer) later(hide, HIDE_DELAY);
         return;
       }
       // A drag along the top (a held button) never brings the bar down.

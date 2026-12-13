@@ -137,6 +137,14 @@ try {
   assert.ok(bar.x >= right.x && bar.x + bar.width <= right.x + right.width, "the bar stays over its own half");
   assert.deepEqual(await instancePane.locator(".account-desktop-screen").boundingBox(), before, "the bar does not resize the screen");
   if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: `${process.env.CAGE_TEST_CAPTURE}/desktop-split-bar.png` });
+  // Off the bar and back to the top edge before it goes up: it stays, and
+  // goes up once the pointer leaves the edge.
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
+  await page.waitForTimeout(200);
+  await page.mouse.move(right.x + 20, right.y + 2);
+  await page.waitForTimeout(1500);
+  assert.equal(await shownBar(instancePane).count(), 1, "back at the top edge, the bar still went up");
   // A pass along the top that does not rest there brings nothing down.
   await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
   await instancePane.locator(":scope > .desktop-title-float:not([data-shown])").waitFor({ state: "attached" });
