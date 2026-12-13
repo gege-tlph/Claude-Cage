@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { openSettings } from "./workbench-fixture.mjs";
 const run = promisify(execFile);
 const cage = path.resolve(process.argv[2] || "_output/diagnostics-qa/cage-backend");
 const require = createRequire(import.meta.url);
@@ -38,7 +39,7 @@ try {
   await (await keyFile).saveAs(path.join(root, "recovery-key.txt"));
   await page.getByLabel("我已安全保存完整恢复密钥").check();
   await page.getByRole("button", { name: "继续使用 Cage lite", exact: true }).click();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("region", { name: "诊断" }).waitFor();
   // Exercise browser event handlers, the actual authenticated endpoint and disk.

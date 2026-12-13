@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { openSettings } from "./workbench-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const run = promisify(execFile);
@@ -61,7 +62,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(launch.url); console.log("QA: workbench loaded");
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "网络与代理", exact: true }).click();
   await page.getByRole("tab", { name: "节点", exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, "empty.png") });
@@ -104,7 +105,7 @@ try {
   await page.getByRole("button", { name: "保存来源", exact: true }).click();
   await page.getByText("QA imported", { exact: true }).waitFor();
   await page.reload();
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "网络与代理", exact: true }).click();
   await page.getByRole("tab", { name: "节点", exact: true }).click();
   assert.equal((await state()).selected, p.selected);

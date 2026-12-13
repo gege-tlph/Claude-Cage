@@ -1,12 +1,12 @@
 // #740: the official relay is contacted only after the user confirms its
 // address, and a paired phone shows which relay it keeps using.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const text = lang === "en"
-  ? { settings: "Settings", remote: "Remote connection", generate: "Generate pairing QR code", title: "Connect to the Cage official relay?", body: "Phone pairing will go through the Cage relay (43.142.88.90), connecting directly from this computer's network.", connect: "Connect to relay", cancel: "Cancel", relay: "Relay", reconnecting: "Reconnecting" }
-  : { settings: "设置", remote: "远程连接", generate: "生成配对二维码", title: "连接 Cage 官方中继？", body: "手机配对将通过 Cage 官方中继（43.142.88.90），从本机网络直接连接。", connect: "连接中继", cancel: "取消", relay: "中继", reconnecting: "正在重连" };
+  ? { remote: "Remote connection", generate: "Generate pairing QR code", title: "Connect to the Cage official relay?", body: "Phone pairing will go through the Cage relay (43.142.88.90), connecting directly from this computer's network.", connect: "Connect to relay", cancel: "Cancel", relay: "Relay", reconnecting: "Reconnecting" }
+  : { remote: "远程连接", generate: "生成配对二维码", title: "连接 Cage 官方中继？", body: "手机配对将通过 Cage 官方中继（43.142.88.90），从本机网络直接连接。", connect: "连接中继", cancel: "取消", relay: "中继", reconnecting: "正在重连" };
 let paired = false;
 const posts = [];
 const { browser, page, errors } = await createWorkbench({
@@ -27,7 +27,7 @@ const { browser, page, errors } = await createWorkbench({
   },
 });
 try {
-  await page.getByRole("button", { name: text.settings, exact: true }).click();
+  await openSettings(page, { lang });
   await page.getByRole("navigation").getByRole("button", { name: text.remote, exact: true }).click();
   const generate = page.getByRole("button", { name: text.generate, exact: true });
   await generate.waitFor();

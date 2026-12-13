@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 1000 });
@@ -128,7 +128,7 @@ try {
   assert.equal(display.stats.connections, connections, "resize recovery must preserve the active RFB connection");
   await page.setViewportSize({ width: 820, height: 558 });
   await matched();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("switch", { name: /优先流畅|流畅画质/ }).check();
   // Read at the next start: saved without a restart (下次启动生效).
   await page.locator(".settings-submit-bar").getByRole("button", { name: "下次启动生效", exact: true }).click();

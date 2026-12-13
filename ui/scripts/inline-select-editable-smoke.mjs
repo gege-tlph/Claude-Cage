@@ -2,7 +2,7 @@
 // value leaves only that row instead of every option, Enter keeps the text and
 // closes the list, and a click on the field still lists every option.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const { browser, page, state, errors } = await createWorkbench();
 const options = (name) => page.getByRole("listbox", { name: name + "选项" }).getByRole("option");
@@ -29,7 +29,7 @@ async function check(name, typedValue) {
 try {
   state.settings.auto_timezone = false;
   await page.reload();
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "时区与语言", exact: true }).click();
   await check("系统时区", "Asia/Tokyo");
 

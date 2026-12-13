@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 for (const system of ["macos", "windows-11", "debian"]) {
   const calls = [];
@@ -44,7 +44,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
   } });
   const { page, browser, errors } = fixture;
   try {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
     await page.getByRole("tab", { name: "清理", exact: true }).click();
     const panel = page.getByRole("region", { name: "环境清理" });
@@ -89,7 +89,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
     assert.deepEqual(calls.map(call => call.action), ["inventory", "clean", "inventory", "restore", "inventory", "inventory"]);
     fixture.state.status.ready = false;
     await page.reload();
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
     await page.getByRole("tab", { name: "清理", exact: true }).click();
     await panel.getByRole("button", { name: "查看环境磁盘用量", exact: true }).click();

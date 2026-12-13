@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({root, configFile:`${root}/vite.config.js`, server:{host:"127.0.0.1",port:0}});
@@ -38,7 +38,7 @@ try {
       assert.equal(state.projectRefreshes,1);
       assert.equal(await refresh.isEnabled(),true,"the button stays usable after a failure");
       // The setting is with the other general options and can be turned off.
-      await page.getByRole("button",{name:"设置",exact:true}).click();
+      await openSettings(page);
       const toggle = page.getByRole("switch",{name:/项目文件缓存/});
       assert.equal(await toggle.isChecked(),true);
       await page.screenshot({path:`${screenshots}/${platform}-setting.png`});
@@ -58,7 +58,7 @@ try {
       try {
         await page.getByRole("button",{name:"添加项目",exact:true}).waitFor();
         assert.equal(await page.getByRole("button",{name:"刷新项目文件",exact:true}).count(),0,`${system} shows the refresh button`);
-        await page.getByRole("button",{name:"设置",exact:true}).click();
+        await openSettings(page);
         await page.getByRole("region",{name:"设置",exact:true}).waitFor();
         assert.equal(await page.getByRole("switch",{name:/项目文件缓存/}).count(),0,`${system} shows the cache setting`);
         assert.deepEqual(errors,[]);

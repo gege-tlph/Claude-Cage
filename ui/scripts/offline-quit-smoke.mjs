@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { accountMenuTrigger, createWorkbench } from "./workbench-fixture.mjs";
 
 function desktopExitSignal() {
   const signals = new EventEmitter();
@@ -78,7 +78,7 @@ for (const stopError of ["", "测试：停止环境超时"]) {
   });
   try {
     const { page, state, errors } = fixture;
-    await page.getByRole("button", { name: "设置", exact: true }).first().waitFor();
+    await accountMenuTrigger(page).waitFor();
     await page.evaluate(() => window.cageNativeAction("quit"));
     await page.getByRole("button", { name: "停止环境并退出", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: stopError ? "未能完成退出" : "正在停止环境" });

@@ -32,7 +32,7 @@ const {browser,page,errors}=await createWorkbench({beforeNavigate:async page=>{
 try {
   assert.equal(await page.getByRole("button",{name:"Token 用量",exact:true}).count(),0);
   await page.getByRole("button",{name:/^账户菜单，/}).click();
-  await page.getByRole("menuitem",{name:"设置",exact:true}).click();
+  await page.getByRole("menuitem",{name:"账户",exact:true}).click();
   const main=page.getByRole("region",{name:"Claude 本地用量",exact:true});
   await main.getByRole("heading",{name:"2026 年活动"}).waitFor();
   await main.getByRole("button",{name:"刷新统计",exact:true}).waitFor();
@@ -152,7 +152,7 @@ try {
   await page.getByRole("button",{name: "返回",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"Token 用量",exact:true}).count(),0);
   await page.getByRole("button",{name:/^账户菜单，/}).click();
-  await page.getByRole("menuitem",{name:"设置",exact:true}).click();
+  await page.getByRole("menuitem",{name:"账户",exact:true}).click();
   await status.getByText("已暂停",{exact:true}).waitFor();
   assert.equal(await enable.isChecked(),false);
   await enable.click();

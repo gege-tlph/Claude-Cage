@@ -24,29 +24,33 @@ await page.exposeFunction('fixtureLaunchAcks', () => launchAcks);
 const accountMenu = () => page.getByRole('button', { name: /^账户菜单，/ });
 async function checkMenuLayout() {
   const trigger = accountMenu();
-  const settings = page.getByRole('button', { name: '设置', exact: true });
   const list = page.getByRole('menu', { name: '本地账户菜单' });
   const projects = page.locator('.sidebar-scroll');
-  const before = await Promise.all([trigger.boundingBox(), settings.boundingBox(), projects.boundingBox()]);
+  // The footer's own 设置 button went into this menu (695d9f45).
+  assert.equal(await page.locator('.sidebar-footer-actions').getByRole('button', { name: '设置', exact: true }).count(), 0);
+  const before = await Promise.all([trigger.boundingBox(), projects.boundingBox()]);
   await trigger.click();
   const menu = await list.boundingBox();
   assert.ok(menu.y >= 0 && menu.y + menu.height <= before[0].y);
   assert.deepEqual(await trigger.boundingBox(), before[0]);
-  assert.deepEqual(await settings.boundingBox(), before[1]);
   // The menu floats over the bottom of the project list (b38a9435): the list keeps its box
   // and the menu is the topmost layer where it opens.
-  assert.deepEqual(await projects.boundingBox(), before[2]);
+  assert.deepEqual(await projects.boundingBox(), before[1]);
   assert.equal(await list.evaluate(el => {
     const r = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   }), true);
-  assert.equal(await page.getByRole('menuitem', {name:'设置',exact:true}).evaluate(el => el === document.activeElement), true);
+  // The first item takes the focus; the arrows go round the menu.
+  assert.equal(await page.getByRole('menuitem', {name:'账户',exact:true}).evaluate(el => el === document.activeElement), true);
   await page.keyboard.press('ArrowDown');
-  assert.equal(await page.getByRole('menuitem', {name:/锁定 Cage/}).evaluate(el => el === document.activeElement), true);
+  assert.equal(await page.getByRole('menuitem', {name:'密码保险箱',exact:true}).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await list.locator('button:enabled').last().evaluate(el => el === document.activeElement), true);
   await page.keyboard.press('Escape');
   await list.waitFor({state:'hidden'});
   assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
-  assert.deepEqual(await projects.boundingBox(), before[2]);
+  assert.deepEqual(await projects.boundingBox(), before[1]);
 }
 try {
   Object.assign(state.account, {exists:false,unlocked:false,username:''});
@@ -214,7 +218,7 @@ try {
   await accountMenu().waitFor();
   assert.match(await accountMenu().getAttribute('aria-label'),/山雀的工作室/);
   await accountMenu().click();
-  await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+  await page.getByRole('menuitem',{name:'账户',exact:true}).click();
   assert.equal(await page.getByLabel('用户名',{exact:true}).inputValue(),'山雀的工作室');
   await page.setViewportSize({width:820,height:558});
   await page.screenshot({path:output+'settings-small.png'});

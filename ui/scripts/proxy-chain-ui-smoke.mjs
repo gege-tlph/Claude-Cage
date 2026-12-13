@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createWorkbench } from './workbench-fixture.mjs';
+import { createWorkbench, openSettings } from './workbench-fixture.mjs';
 
 const output = path.resolve(process.env.CAGE_CHAIN_QA_OUTPUT || 'ui/.oil-ui/proxy-chain-20261128/shots');
 await fs.mkdir(output, { recursive: true });
@@ -33,7 +33,7 @@ const bar = page.locator('.settings-submit-bar');
 const apply = bar.getByRole('button', { name: /^(保存|应用)$/ });
 const node = (name) => page.getByRole('button', { name: `选择节点 ${name}`, exact: true });
 const enter = async()=>{
- await page.getByRole('button',{name:/^设置/}).click();
+ await openSettings(page);
  await page.getByRole('button',{name:'网络与代理',exact:true}).click();
  await page.getByRole('tab',{name:'节点',exact:true}).waitFor();
 };

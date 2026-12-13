@@ -2,7 +2,7 @@
 // The fixture owns all requests and never reaches a user's VM.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const { startDisplay } = await import("./rfb-wire-fixture.mjs");
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5199");
@@ -39,7 +39,7 @@ try {
   await page.keyboard.down("ArrowLeft");
   const keysBeforeSwitch = [0xffe1, 0xff51];
   await assertKeys(true, keysBeforeSwitch);
-  await page.getByRole("button", {name: /^设置/}).click();
+  await openSettings(page);
   const settings = page.getByRole("region", {name:"设置",exact:true});
   await settings.waitFor();
   await assertKeys(false, keysBeforeSwitch);
@@ -51,7 +51,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".remote-canvas canvas")?.width > 0);
   assert.equal(report.connections, firstConnection, "a quick view switch recreated the browser display");
   const closedBeforeIdle = report.closed;
-  await page.getByRole("button", {name:/^设置/}).click();
+  await openSettings(page);
   await settings.waitFor();
   const idleDeadline = Date.now() + 5000;
   while (report.closed === closedBeforeIdle && Date.now() < idleDeadline)

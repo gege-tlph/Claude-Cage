@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 const output = new URL(
   "../../docs/test-reports/2026-11-02-claude-desktop/",
   import.meta.url,
@@ -145,7 +145,7 @@ try {
     stoppedActions,
     "revisiting a stopped app must not reopen it",
   );
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page
     .getByLabel("Claude 终端启动命令", { exact: true })
     .fill("claude --continue --model sonnet");

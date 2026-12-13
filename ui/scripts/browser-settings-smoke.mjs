@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { smokeCaptureDirectory } from './smoke-captures.mjs';
 import { createSettingsWorkbench } from './browser-settings-fixture.mjs';
+import { openSettings } from './workbench-fixture.mjs';
 const engine = process.env.CAGE_TEST_BROWSER || 'chromium';
 const output = await smokeCaptureDirectory('browser-settings-' + engine);
 const f = await createSettingsWorkbench();
@@ -51,7 +52,7 @@ try {
   assert.equal(await address.inputValue(), nextHome);
   checks.push('real menu opens and reuses settings tab; unsaved form survives category changes; save failure retains input; saved default affects new tabs; address and layout survive reload');
 
-  await page.getByRole('button', { name: /^设置/ }).filter({ has: page.locator('svg') }).first().click();
+  await openSettings(page);
   const globalSettings = page.getByRole('region', { name: '设置', exact: true });
   await globalSettings.waitFor();
   assert.equal(await globalSettings.getByRole('button', { name: '浏览器', exact: true }).count(), 0);

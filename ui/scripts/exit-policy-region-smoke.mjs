@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
+import { chooseInline, createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const output = new URL("../../docs/test-reports/2026-11-07-user-feedback/", import.meta.url);
 await fs.mkdir(output, { recursive: true });
@@ -13,14 +13,14 @@ try {
     ip: "192.0.2.10", country: "Japan", country_code: "JP", region: "Kanagawa", city: "Kawasaki",
     timezone: "Asia/Tokyo", checked_at: new Date().toISOString(),
   } }));
-  const openSettings = async () => {
-    await page.getByRole("button", { name: /^设置/ }).click();
+  const openExitRules = async () => {
+    await openSettings(page);
     await page.getByRole("button", { name: "网络与代理", exact: true }).click();
     // The IP change rules sit in 网络与代理's 高级 card.
     const advanced = page.locator("details.settings-advanced");
     if (!(await advanced.evaluate((element) => element.open))) await advanced.locator(":scope > summary").click();
   };
-  await openSettings();
+  await openExitRules();
   const picker = page.getByRole("combobox", { name: "动态 IP 的允许范围", exact: true });
   await picker.waitFor();
   const layoutTop = locator => locator.evaluate(element => {
@@ -56,7 +56,7 @@ try {
   assert.equal(state.settings.exit_policy.country_code, "JP");
   assert.equal(state.settings.exit_policy.city, "Yokohama", "relaxing the scope must preserve the previously saved city");
   await page.reload();
-  await openSettings();
+  await openExitRules();
   assert.equal(await picker.getAttribute("value"), "region");
   assert.equal(await page.getByLabel("所属州／省", { exact: true }).inputValue(), "Kanagawa");
   await chooseInline(picker, "city");

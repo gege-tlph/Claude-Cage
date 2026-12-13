@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
+import { chooseInline, createWorkbench, openSettings } from "./workbench-fixture.mjs";
 import {
   themeDocument,
   parseThemeDocument,
@@ -26,7 +26,7 @@ const { browser, page, state, errors } = await createWorkbench({
 });
 const checks = [];
 const open = async () => {
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "外观", exact: true }).click();
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
   await page.locator(".appearance-fields").evaluate((el) => {
