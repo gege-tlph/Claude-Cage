@@ -1,5 +1,5 @@
-// The remote screen while its connection comes and goes (screen-connection.mjs,
-// user 12-12), over a real RFB server (rfb-wire-fixture.mjs) that can hang,
+// The remote screen while its connection comes and goes (screen-connection.mjs),
+// over a real RFB server (rfb-wire-fixture.mjs) that can hang,
 // refuse, drop and flap its connections. The page's clock is Playwright's, so
 // the 10 s attempt timeout, the 5 s retries and the 30 s reopen are jumped
 // over instead of waited for.
@@ -308,7 +308,7 @@ try {
   await jump(30_000);
   await reopen.waitFor();
   assert.equal(await deskTitle("画面连接已断开").count(), 1);
-  // Under 重新连接画面 it is as tall as it, in the same type (user 12-12).
+  // Under 重新连接画面 it is as tall as it, in the same type.
   const retry = desk.getByRole("button", { name: "重新连接画面", exact: true });
   const [reopenBox, retryBox] = [await reopen.boundingBox(), await retry.boundingBox()];
   assert.equal(reopenBox.height, retryBox.height, "重新打开 Claude Desktop is as tall as 重新连接画面");
@@ -328,7 +328,7 @@ try {
   desktop.running = false;
   display.mode("refuse");
   display.drop();
-  // 未启动 and 打开 (user 12-12), in a veil of its own (.desktop-not-started).
+  // 未启动 and 打开, in a veil of its own (.desktop-not-started).
   await page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "打开", exact: true }).waitFor({ timeout: 3000 });
   {
     const entries = await log();

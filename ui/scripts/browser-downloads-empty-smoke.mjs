@@ -18,7 +18,7 @@ const { browser, page, state, errors } = await createWorkbench({
 });
 try {
   await page.getByRole("button", { name: t.browser, exact: true }).click();
-  // Nothing downloaded: no 下载 on the toolbar (user 12-14); ⋯ › 下载 opens it.
+  // Nothing downloaded: no 下载 on the toolbar; ⋯ › 下载 opens it.
   await page.getByRole("button", { name: t.menu, exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: t.trigger, exact: true }).count(), 0, "下载 on the toolbar with nothing downloaded");
   await page.getByRole("button", { name: t.menu, exact: true }).click();

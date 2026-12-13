@@ -217,7 +217,7 @@ await run("停止环境 and 启动环境 leave an open dialog alone", {
 }, async ({ page, state, shows, command, requested }) => {
   await shows(runningState);
   // Stopping from the status bar waits for this answer (the account menu's
-  // 退出账户 did, until it went: user 12-11).
+  // 退出账户 did, until it went).
   await page.getByTitle("停止当前环境", { exact: true }).click();
   const asking = page.getByRole("dialog", { name: "停止当前环境？", exact: true });
   await asking.waitFor();
@@ -257,7 +257,7 @@ await run("退出 asks above an open dialog, which still gets its answer", {
 }, async ({ page, shows, actions, command, requested }) => {
   await shows(runningState);
   // Stopping from the status bar waits for this answer (the account menu's
-  // 退出账户 did, until it went: user 12-11).
+  // 退出账户 did, until it went).
   await page.getByTitle("停止当前环境", { exact: true }).click();
   const asking = page.getByRole("dialog", { name: "停止当前环境？", exact: true });
   const quit = page.getByRole("dialog", { name: quitName, exact: true });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-// 移出分屏 (user 12-13): only that pane leaves the terminal split, the others
+// 移出分屏: only that pane leaves the terminal split, the others
 // keep theirs, and the terminal stays open in the sidebar. Two panes show it
 // too; leaving one of two leaves the other alone. Workspace halves have none.
 const { browser, page } = await createWorkbench({ viewport: { width: 1280, height: 760 }, nativeRequest: async () => null,

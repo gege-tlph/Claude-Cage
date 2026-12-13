@@ -1,7 +1,7 @@
 // #883: the default Desktop and an independent instance side by side in one
 // workbench, from either side: 向右拆分 on the default Desktop's title bar to
 // the instance, and on the instance's to the default Desktop, which still
-// goes left (user 12-13: as a terminal split, nothing on the sidebar rows).
+// goes left (as a terminal split, nothing on the sidebar rows).
 // 退出分屏 keeps this half alone, 移出分屏 takes only this half out. A running
 // Desktop is only connected, never restarted.
 // SMOKE_LANG=en runs the same checks in English.
@@ -58,7 +58,7 @@ try {
     const [left, right] = [await defaultPane.boundingBox(), await instancePane.boundingBox()];
     assert.ok(left.x + left.width <= right.x + 1, `${entry}: the default Desktop is not on the left`);
     assert.ok(Math.abs(left.width - right.width) <= 2, `${entry}: the two panes differ in width (${left.width} / ${right.width})`);
-    // Unpinned title bars (user 12-13): no row; both screens start at the
+    // Unpinned title bars: no row; both screens start at the
     // panes' top, and each half shows its name on a tab.
     assert.equal(await defaultPane.locator(":scope > header").count(), 0, `${entry}: an unpinned bar is no row`);
     assert.equal(await instancePane.locator(":scope > header").count(), 0, `${entry}: an unpinned bar is no row`);
@@ -75,7 +75,7 @@ try {
   await defaultPane.waitFor();
   assert.equal(await instancePane.count(), 0);
 
-  // No split button on the sidebar rows (user 12-13).
+  // No split button on the sidebar rows.
   assert.equal(await page.locator(".account-desktop-list").getByRole("button", { name: t.split, exact: true }).count(), 0);
 
   // Entry 1: 向右拆分 on the default Desktop shown alone, to the instance.
@@ -118,7 +118,7 @@ try {
   const defaultName = defaultRow.locator(".account-desktop-label");
   assert.equal((await defaultName.textContent()).trim(), en ? "Default Desktop" : "默认 Desktop");
 
-  // The title bars (user 12-13, 方案 1). Unpinned, a bar comes down over the
+  // The title bars (方案 1). Unpinned, a bar comes down over the
   // top of its own half when the pointer rests at that half's top edge, and
   // goes back up after the pointer leaves; the screens keep their size.
   const screens = [

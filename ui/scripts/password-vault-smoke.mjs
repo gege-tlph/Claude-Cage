@@ -242,7 +242,7 @@ try {
   state.tabs = [{ id: "web-vault", title: "邮箱", kind: "web", url: "https://mail.example.test/login" }]; state.active = "web-vault";
   await page.reload();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  // The key at the end of the address bar (user 12-13): shown while the site
+  // The key at the end of the address bar: shown while the site
   // has accounts; its panel floats under the bar, never pushing the header.
   const chrome = page.locator(".browser-chrome");
   const key = chrome.getByRole("button", { name: "密码", exact: true });

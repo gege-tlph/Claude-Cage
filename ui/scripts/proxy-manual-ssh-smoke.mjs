@@ -53,7 +53,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await open();
 
     // Both pointer and keyboard open a list floating over the form; the fields
-    // stay where they are (popup menus float, 72546538, user 12-13).
+    // stay where they are (popup menus float, 72546538).
     const before = await top(server);
     await protocol.click();
     await page.getByRole("listbox", { name: "协议选项", exact: true }).waitFor();

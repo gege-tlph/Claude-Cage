@@ -53,7 +53,7 @@ try {
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   await page.waitForTimeout(1200);
   const pane = await page.locator("[data-terminal-pane]:visible").first().boundingBox();
-  // The middle and the meeting of two edges keep the hint (user 12-11).
+  // The middle and the meeting of two edges keep the hint.
   const at = (u, v) => [pane.x + pane.width * u, pane.y + pane.height * v];
   const h2 = await drag(page.locator(".sidebar-tabs [data-tab-id]").first(), [at(0.92, 0.5), at(0.5, 0.5), at(0.86, 0.13), at(0.5, 0.06)]);
   const v2 = await view();

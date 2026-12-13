@@ -1,4 +1,4 @@
-// 设置 › 环境与恢复 (user 12-08): four tabs 资源 / 清理 / 换机 / 恢复, 查看恢复选项 on
+// 设置 › 环境与恢复: four tabs 资源 / 清理 / 换机 / 恢复, 查看恢复选项 on
 // the home page opens 恢复 directly, 受保护资料 floats behind a 「?」 beside
 // its heading, and 网络与代理 / 已归档会话 carry the page title as the others do.
 import assert from "node:assert/strict";

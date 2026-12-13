@@ -34,8 +34,8 @@ try {
     .getByRole("button", { name: "启动环境", exact: true })
     .click();
   await page.locator('.welcome[data-environment="ready"]').waitFor();
-  // The sidebar's status row became a dot on the account avatar (user
-  // 12-08, option B); the home card keeps its shield and state.
+  // The sidebar's status row became a dot on the account avatar
+  // (option B); the home card keeps its shield and state.
   await page.locator(".account-status-dot.open").waitFor();
   assert.equal(await page.locator(".account-trigger").getAttribute("title"), "环境运行正常");
   assert.equal(await page.locator(".sidebar-status").count(), 0);

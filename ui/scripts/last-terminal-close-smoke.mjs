@@ -1,5 +1,5 @@
 // Closing a project's last terminal goes to the home page and stays there,
-// with the browser holding pages (user 12-13: it showed the home page, then
+// with the browser holding pages (it used to show the home page, then
 // the browser's page a moment later, when the next browser state found no
 // tab shown and put the browser's own there). Archiving a shown Claude
 // conversation gives way to the project's next terminal, as a close does.

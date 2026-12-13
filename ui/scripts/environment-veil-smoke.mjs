@@ -1,5 +1,5 @@
-// The browser and Claude Desktop pages under the environment's veil (10a,
-// user 12-11): a stop keeps the page and names 正在停止环境 then 环境已停止
+// The browser and Claude Desktop pages under the environment's veil (10a):
+// a stop keeps the page and names 正在停止环境 then 环境已停止
 // with 启动环境; the sidebar opens both pages while stopped; a start says
 // 正在启动环境, the network check 正在检查网络, and the veil stays until the
 // browser has reloaded its error-page tabs (browser_reloading). The Desktop

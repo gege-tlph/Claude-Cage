@@ -1,4 +1,4 @@
-// Relay auto-switch groups in our chain editor (#1063, user design 2026-11-28).
+// Relay auto-switch groups in our chain editor (#1063).
 // The 前置 row switches to an auto-switch group, edits its range and
 // strategy, picks nodes in the list, and the apply sends hops; a saved group
 // reads back with its node in use.

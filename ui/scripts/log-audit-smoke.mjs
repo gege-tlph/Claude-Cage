@@ -61,7 +61,7 @@ try {
   assert.ok(polls > recovered, "normal polling cadence returns after recovery");
 
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  // Nothing downloaded: 下载 is under ⋯ (user 12-14).
+  // Nothing downloaded: 下载 is under ⋯.
   for (let round = 0; round < 4; round++) {
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
     await page.getByRole("menuitem", { name: "浏览器下载", exact: true }).click();

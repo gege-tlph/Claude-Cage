@@ -226,7 +226,7 @@ for (const platform of ["darwin", "win32", "linux"]) {
     records = [];
     await page.reload();
     await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-    // Nothing downloaded: the toolbar has no 下载 (user 12-14); ⋯ › 下载.
+    // Nothing downloaded: the toolbar has no 下载; ⋯ › 下载.
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).waitFor();
     assert.equal(await trigger.count(), 0, "下载 on the toolbar with nothing downloaded");
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();

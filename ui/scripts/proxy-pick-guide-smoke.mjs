@@ -1,4 +1,4 @@
-// 选节点引导 (user 12-08) in 设置 · 网络与代理, against isolated API fixtures:
+// 选节点引导 in 设置 · 网络与代理, against isolated API fixtures:
 // 单节点 has an 出口 slot like a chain's rows; choosing a mode or a slot names
 // what to pick in the 节点 heading (选择出口 / 选择前置) and flashes it once;
 // picking a node in the list fills the slot and the heading reads 节点 again.

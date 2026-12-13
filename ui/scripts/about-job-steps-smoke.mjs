@@ -1,4 +1,4 @@
-// An update's progress (user 12-13). While 更新环境工具 runs, the home card
+// An update's progress. While 更新环境工具 runs, the home card
 // says the step, n/m and the time, a thin bar runs along its edge, the
 // recent sessions wait, and 查看详情 (in place of 正在处理…) opens 设置 › 关于;
 // there the tools row's button reads 正在更新… and the steps follow it:

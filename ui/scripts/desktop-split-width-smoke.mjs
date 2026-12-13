@@ -79,7 +79,7 @@ try {
   const shown = await page.locator("#desktop-pane-default .remote-canvas canvas").boundingBox();
   assert.ok(Math.abs(shown.width - half.box.width) < 2, `the frame is ${shown.width} wide in a ${half.box.width} pane`);
 
-  // 移出分屏 is on the default pane's title bar, down at its top edge (user 12-13).
+  // 移出分屏 is on the default pane's title bar, down at its top edge.
   await revealDesktopTitleBar(page, page.locator("#desktop-pane-default"));
   await page.locator("#desktop-pane-default").getByRole("button", { name: t.leave, exact: true }).click();
   await page.locator("#desktop-pane-default").waitFor({ state: "detached" });
