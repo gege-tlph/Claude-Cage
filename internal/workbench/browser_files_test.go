@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -301,6 +302,140 @@ func TestSavedDownloadTargetSurvivesSaveAsAndIsListed(t *testing.T) {
 	var info browserDownloadInfo
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil || info.Target != "desktop" || info.Desktop != instance || info.State != "saved" {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDownloadListRemovalSticksAndKeepsFiles(t *testing.T) {
+	s := testServer(t)
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": directory}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(directory, "Downloads"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		taken = testBrowserFileID
+		kept  = "34e399c1-78fe-4cf1-93b0-d7fef431b221"
+		gone  = "34e399c1-78fe-4cf1-93b0-d7fef431b222"
+		desk  = "34e399c1-78fe-4cf1-93b0-d7fef431b223"
+	)
+	downloaded := func(name string, write bool) string {
+		path := filepath.Join(directory, "Downloads", name)
+		if write {
+			if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return path
+	}
+	for _, record := range []SavedDownload{
+		{Target: "browser", ID: taken, Name: "video.mp4", Path: downloaded("video.mp4", true)},
+		{Target: "browser", ID: kept, Name: "kept.pdf", Path: downloaded("kept.pdf", true)},
+		{Target: "browser", ID: gone, Name: "gone.zip", Path: downloaded("gone.zip", false)},
+		{Target: "desktop", Desktop: "default", ID: desk, Name: "desk.docx", Path: downloaded("desk.docx", true)},
+	} {
+		if err = rememberDownload(s.profile, record, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func() map[string]map[string]any {
+		w := request(s, "GET", "/api/browser/files/saved", "", "", true)
+		var list []map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		byID := map[string]map[string]any{}
+		for _, item := range list {
+			byID[item["id"].(string)] = item
+		}
+		return byID
+	}
+	// A file no longer where it was saved is listed as missing (已删除).
+	listed := saved()
+	if len(listed) != 4 || listed[gone]["missing"] != true || listed[kept]["missing"] != nil {
+		t.Fatal("missing files", listed)
+	}
+	remove := func(body string) *httptest.ResponseRecorder {
+		return request(s, "POST", "/api/browser/files/remove", s.origin, body, true)
+	}
+	for _, body := range []string{`{"target":"other","ids":["` + taken + `"]}`, `{"target":"browser","ids":["../x"]}`, `{"target":"browser","ids":[]}`} {
+		if w := remove(body); w.Code != 400 {
+			t.Fatal(body, w.Code, w.Body.String())
+		}
+	}
+	// Off the browser's list: the records go, the files stay.
+	w := remove(`{"target":"browser","ids":["` + taken + `","` + gone + `"]}`)
+	var removed removedDownloads
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &removed) != nil || len(removed.Browser) != 2 || len(removed.Desktop) != 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, err = os.Stat(savedDownloadPath(s.profile, taken)); !os.IsNotExist(err) {
+		t.Fatal("the record stayed", err)
+	}
+	if _, err = os.Stat(downloaded("video.mp4", false)); err != nil {
+		t.Fatal("removing from the list deleted the file", err)
+	}
+	if listed = saved(); listed[taken] != nil || listed[gone] != nil || listed[kept] == nil || listed[desk] == nil {
+		t.Fatal("saved list after removal", listed)
+	}
+	// The environment's next report of it records nothing again.
+	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []browserDownloadInfo{{ID: taken, Name: "video.mp4", State: "saved", Path: guestPath(downloaded("video.mp4", false))}}})
+	if _, err = s.browserStateForHost(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = readSavedDownload(s.profile, taken); err == nil {
+		t.Fatal("a removed download was recorded again")
+	}
+	// Another list's removal leaves this list's record.
+	if w = remove(`{"target":"desktop","ids":["` + kept + `"]}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, err = readSavedDownload(s.profile, kept); err != nil || saved()[kept] == nil {
+		t.Fatal("the Desktop's list took a browser record", err)
+	}
+	// A Desktop's download: off its list, recorded nothing again.
+	if w = remove(`{"target":"desktop","ids":["` + desk + `"]}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	item := map[string]any{"id": desk, "name": "desk.docx", "state": "saved", "desktop": "default",
+		"path": strings.TrimRight(guestPath(s.environmentDir()), "/") + "/Downloads/desk.docx"}
+	s.rememberDesktopDownloads(map[string]any{"downloads": []any{item}})
+	if _, err = readSavedDownload(s.profile, desk); err == nil {
+		t.Fatal("a removed Desktop download was recorded again")
+	}
+	if item["path"] != downloaded("desk.docx", false) || item["state"] != "saved" {
+		t.Fatal("the Desktop's download lost its place", item)
+	}
+	w = request(s, "GET", "/api/browser/files/removed", "", "", true)
+	removed = removedDownloads{}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &removed) != nil ||
+		strings.Join(removed.Browser, ",") != taken+","+gone || strings.Join(removed.Desktop, ",") != kept+","+desk {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDownloadListRemovalKeepsTheNewest(t *testing.T) {
+	profile := t.TempDir()
+	id := func(n int) string { return fmt.Sprintf("%08x-0000-4000-8000-000000000000", n) }
+	for start := 0; start < 1200; start += 400 {
+		ids := []string{}
+		for n := start; n < start+400; n++ {
+			ids = append(ids, id(n))
+		}
+		if _, err := removeDownloads(profile, "desktop", ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed := readRemovedDownloads(profile)
+	if len(removed.Desktop) != removedDownloadsLimit || removed.Desktop[0] != id(200) || !removed.has("desktop", id(1199)) || removed.has("browser", id(1199)) {
+		t.Fatal(len(removed.Desktop), removed.Desktop[0])
+	}
+	if _, err := removeDownloads(profile, "browser", make([]string, 501)); err == nil {
+		t.Fatal("an oversized removal accepted")
 	}
 }
 

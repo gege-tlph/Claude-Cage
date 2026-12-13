@@ -627,6 +627,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}", s.browserDownload)
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}/{action}", s.browserDownload)
 	mux.HandleFunc("GET /api/browser/files/saved", s.savedBrowserDownloads)
+	mux.HandleFunc("GET /api/browser/files/removed", s.removedBrowserDownloads)
+	mux.HandleFunc("POST /api/browser/files/remove", s.removeBrowserDownloads)
 	mux.HandleFunc("GET /api/vnc-credentials", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

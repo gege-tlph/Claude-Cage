@@ -622,6 +622,15 @@ func (s *Server) desktopFileRequests(w http.ResponseWriter, r *http.Request) {
 func (s *Server) rememberDesktopDownloads(result map[string]any) {
 	items, _ := result["downloads"].([]any)
 	downloads := make([]any, 0, len(items))
+	// Read once a poll, and only when a saved file has no record.
+	var removed *removedDownloads
+	takenOff := func(id string) bool {
+		if removed == nil {
+			list := readRemovedDownloads(s.profile)
+			removed = &list
+		}
+		return removed.has("desktop", id)
+	}
 	for _, value := range items {
 		item, _ := value.(map[string]any)
 		id, _ := item["id"].(string)
@@ -630,13 +639,15 @@ func (s *Server) rememberDesktopDownloads(result map[string]any) {
 			continue
 		}
 		item["target"] = "desktop"
-		s.resolveSharedDesktopDownload(item, id, name)
+		s.resolveSharedDesktopDownload(item, id, name, takenOff)
 		downloads = append(downloads, item)
 	}
 	result["downloads"] = downloads
 }
 
-func (s *Server) resolveSharedDesktopDownload(item map[string]any, id, name string) {
+// takenOff: whether the download was taken off its 下载 list; such a
+// download gets no record on this computer again.
+func (s *Server) resolveSharedDesktopDownload(item map[string]any, id, name string, takenOff func(string) bool) {
 	path, _ := item["path"].(string)
 	delete(item, "path")
 	if item["state"] != "saved" {
@@ -653,6 +664,10 @@ func (s *Server) resolveSharedDesktopDownload(item map[string]any, id, name stri
 		return
 	}
 	hostPath := filepath.Join(root, "Downloads", name)
+	if takenOff(id) {
+		item["path"] = hostPath
+		return
+	}
 	// The Desktop it came from (mergeDesktopFilePoll), so its own title
 	// bar keeps listing it once it leaves the Desktop's list.
 	desktop, _ := item["desktop"].(string)
