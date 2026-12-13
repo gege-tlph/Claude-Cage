@@ -266,7 +266,6 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
                   <div className="favorites-empty">
                     <History size={22} />
                     <p>{query.trim() ? tr("没有匹配的历史记录") : tr("暂无浏览历史")}</p>
-                    <span>{tr("在普通标签页访问的网页会显示在这里。")}</span>
                   </div>
                 )}
                 {groups.map(group => (
@@ -304,8 +303,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
                 ))}
               </div>
               <footer>
-                <span>{tr("无痕会话不记录历史")}</span>
-                {items && <span>{items.length}</span>}
+                {items && <span>{items.length}{" " + tr("条记录")}</span>}
               </footer>
             </section>
           </>,

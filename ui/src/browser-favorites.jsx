@@ -19,6 +19,9 @@ import { useTranslation } from "./interface-language.mjs";
 import { placeUnder } from "./place-under.mjs";
 import { withHttps } from "./web-address.mjs";
 
+// The folder list's last entry: a new folder, named in the list's place.
+const NEW_FOLDER = "\u0000new-folder";
+
 // The saved page is primary, folder context secondary, management actions quiet.
 // Reuse paper/strong/muted/line tokens, 8/12/16px spacing and existing modal forms.
 export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, menu = false, returnFocusRef }) {
@@ -161,7 +164,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   };
   // 保存 waits for a name and, for a favorite, its address; a bare host is
   // saved as an HTTPS address (UI scan 12-14: no bubble of the browser's own).
-  const editorReady = Boolean(editor?.title?.trim() && (editor.kind === "folder" || editor.url?.trim()));
+  // 新建收藏夹 in the folder list puts a name field in its place (newFolder
+  // set): the favourite saves once that has a name too.
+  const editorReady = Boolean(editor?.title?.trim() && (editor.kind === "folder" || (editor.url?.trim() && (editor.newFolder === undefined || editor.newFolder.trim()))));
   const save = (event) => {
     event.preventDefault();
     if (!editorReady) return;
@@ -180,10 +185,10 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
             title: editor.newFolder.trim(),
           });
           folderID = next.folders.at(-1).id;
-          setEditor((draft) => ({
+          // Made: a retry saves into it, the list shows it again.
+          setEditor(({ newFolder: _made, ...draft }) => ({
             ...draft,
             folder_id: folderID,
-            newFolder: "",
           }));
         }
         await mutation({
@@ -344,11 +349,6 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                   <div className="favorites-empty">
                     <Star size={24} />
                     <p>{query ? tr("没有匹配的收藏") : tr("这里还没有收藏")}</p>
-                    <span>
-                      {query
-                        ? tr("试试其他名称或网址。")
-                        : tr("点击地址栏旁的星标，保存常用网页。")}
-                    </span>
                   </div>
                 )}
                 {visible.map((item) => (
@@ -482,39 +482,54 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     </label>
                     <label>
                       {tr("收藏夹")}
-                      <InlineSelect
-                        aria-label={tr("保存到收藏夹")}
-                        value={editor.folder_id}
-                        disabled={Boolean(editor.newFolder)}
-                        onValueChange={(next) =>
-                          setEditor({
-                            ...editor,
-                            folder_id: next,
-                          })
-                        }
-                      >
-                        <option value="">{tr("未分类")}</option>
-                        {data?.folders.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </InlineSelect>
-                    </label>
-                    <label>
-                      {tr("新建收藏夹（可选）")}
-                      <input
-                        aria-label={tr("新收藏夹名称")}
-                        maxLength={250}
-                        placeholder={tr("填写名称后，将收藏保存到新文件夹")}
-                        value={editor.newFolder || ""}
-                        onChange={(event) =>
-                          setEditor({
-                            ...editor,
-                            newFolder: event.target.value,
-                          })
-                        }
-                      />
+                      {editor.newFolder === undefined ? (
+                        <InlineSelect
+                          aria-label={tr("保存到收藏夹")}
+                          value={editor.folder_id}
+                          onValueChange={(next) =>
+                            setEditor(
+                              next === NEW_FOLDER
+                                ? { ...editor, newFolder: "" }
+                                : { ...editor, folder_id: next },
+                            )
+                          }
+                        >
+                          <option value="">{tr("未分类")}</option>
+                          {data?.folders.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.title}
+                            </option>
+                          ))}
+                          <option value={NEW_FOLDER}>{tr("新建收藏夹")}</option>
+                        </InlineSelect>
+                      ) : (
+                        <span className="favorites-folder-select">
+                          <input
+                            aria-label={tr("新收藏夹名称")}
+                            autoFocus
+                            maxLength={250}
+                            placeholder={tr("收藏夹名称")}
+                            value={editor.newFolder}
+                            onChange={(event) =>
+                              setEditor({
+                                ...editor,
+                                newFolder: event.target.value,
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={tr("取消新建收藏夹")}
+                            title={tr("取消新建收藏夹")}
+                            onClick={() =>
+                              setEditor(({ newFolder: _dropped, ...draft }) => draft)
+                            }
+                          >
+                            <X size={15} />
+                          </button>
+                        </span>
+                      )}
                     </label>
                   </>
                 )}

@@ -217,6 +217,9 @@ try {
   await tabs.getByRole("tab", { name: "设计文档 3", exact: true }).click();
   await page.getByRole("button", { name: "收藏此页", exact: true }).click();
   await page.getByLabel("收藏名称", { exact: true }).fill("Cage 设计资料");
+  // 新建收藏夹 is the folder list's last entry; a name field takes its place.
+  await page.getByRole("combobox", { name: "保存到收藏夹", exact: true }).click();
+  await page.getByRole("option", { name: "新建收藏夹", exact: true }).click();
   await page.getByLabel("新收藏夹名称", { exact: true }).fill("工作资料");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page
