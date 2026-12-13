@@ -2143,7 +2143,7 @@ function App() {
         if (connectionError || fatal) {
           setQuitDialog({
             title: "退出 Cage lite",
-            body: "工作台连接已中断，暂时无法确认环境状态。仍在运行的后台任务会继续。",
+            body: "工作台连接已中断，退出后环境里正在运行的任务将继续运行。",
             confirm: "仅退出桌面应用",
             resolve: (confirmed) => confirmed && native("quitNow"),
           });
@@ -2151,7 +2151,7 @@ function App() {
         }
         setQuitDialog({
           title: "退出 Cage lite",
-          body: "退出前请保存文件和设置。可以保留环境，让后台任务继续运行；下次打开会重新连接。",
+          body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
           confirm: "停止环境并退出",
           secondary: "保留运行并退出",
           resolve: async (result) => {

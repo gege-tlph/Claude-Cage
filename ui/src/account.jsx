@@ -1291,7 +1291,7 @@ export function AccountSettings({ busy: environmentBusy, usageHeld = false, onDi
   });
   const closePassword = async () => {
     if (busy || savePhase !== "idle") return;
-    if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "当前密码保持不变。", confirm: "放弃修改" }))) return;
+    if ((proof.password || password || confirmation) && !(await onConfirm({ title: "放弃尚未保存的密码修改？", body: "密码修改将被丢弃，账户密码保持原样。", confirm: "放弃修改" }))) return;
     setPasswordOpen(false); setPassed(false);
     resetProof(); setPassword(""); setConfirmation(""); setMiss({ count: 0, field: "", text: "" });
     if (feedbackTarget === "password") { setError(""); setMessage(""); }
