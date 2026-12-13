@@ -41,6 +41,12 @@
 @media (prefers-reduced-motion: reduce) { .proxy-route-editor .proxy-route-hop { transition: none; } }
 
 /* 选择出口 / 选择前置 (user 12-08): while a slot is being chosen the 节点
-   heading names it in the slot's blue; it flashes once (proxy-settings.jsx). */
-.proxy-node-heading { border-radius: 9px; margin-inline: -8px; padding-inline: 8px; }
-.proxy-node-heading.is-picking h4 { color: var(--status-blue, var(--accent)); }
+   heading is a blue tag naming it, like the list's 当前出口 / 待应用 tags,
+   its left edge on the cards'; it flashes once, 添加订阅 outside it (user
+   12-14, proxy-settings.jsx). */
+.proxy-node-heading.is-picking h4 {
+  color: var(--status-blue, var(--accent));
+  background: color-mix(in srgb, var(--status-blue, var(--accent)) 12%, transparent);
+  padding: 3px 10px;
+  border-radius: 999px;
+}

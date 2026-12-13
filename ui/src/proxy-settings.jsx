@@ -129,21 +129,26 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const [activeHop, setActiveHop] = useState(-1);
   // pickCue counts the times a slot became the one being chosen: each time,
   // the 节点 heading below says what to pick and flashes once (user 12-08).
+  // The heading turns into a blue tag, as the list's 当前出口 is, and only the
+  // tag flashes: the row's box took in 添加订阅 and was lower than it (user
+  // 12-14).
   const [pickCue, setPickCue] = useState(0);
   const nodeHeading = useRef(null);
   const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); if (active >= 0) setPickCue((n) => n + 1); };
   const tabChosen = useRef(false);
   useEffect(() => {
     const heading = nodeHeading.current;
-    if (!pickCue || !heading) return;
+    const label = heading?.querySelector("h4");
+    if (!pickCue || !heading || !label) return;
     const reduce = reducedMotion();
     const box = heading.getBoundingClientRect();
     if (box.top < 0 || box.bottom > innerHeight) heading.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-    if (reduce || typeof heading.animate !== "function") return;
-    heading.animate([
-      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))" },
-      { backgroundColor: "color-mix(in srgb, var(--status-blue, var(--accent)) 18%, transparent)", boxShadow: "inset 0 0 0 1.5px var(--status-blue, var(--accent))", offset: 0.3 },
-      { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1.5px transparent" },
+    if (reduce || typeof label.animate !== "function") return;
+    const tint = (share) => `color-mix(in srgb, var(--status-blue, var(--accent)) ${share}%, transparent)`;
+    label.animate([
+      { backgroundColor: tint(30) },
+      { backgroundColor: tint(30), offset: 0.35 },
+      { backgroundColor: tint(12) },
     ], { duration: 1200, easing: "ease-out" });
   }, [pickCue]);
   const [relayPort, setRelayPort] = useState("");
