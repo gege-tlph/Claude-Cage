@@ -287,7 +287,11 @@
   font-size: 13px;
 }
 .account-menu-choice > span { flex: 1; min-width: 0; }
+/* Both groups one width, so their edges line up (user 12-14: 外观 and 语言
+   ran into each other, the global button min-height had made them fill
+   their rows). */
 .account-menu-segments {
+  width: 96px;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -295,16 +299,18 @@
   background: var(--hover);
 }
 .account-menu-segments button {
-  min-width: 28px;
+  flex: 1;
+  min-width: 0;
   height: 24px;
-  padding: 0 7px;
+  min-height: 0;
+  padding: 0;
   border: 0;
   border-radius: 5px;
   display: grid;
   place-items: center;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .account-menu-segments button:hover:not(:disabled) { color: var(--strong); }
 .account-menu-segments button[aria-checked="true"] {
