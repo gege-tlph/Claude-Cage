@@ -115,13 +115,16 @@
    title first, the buttons after it, the pin last. */
 .account-desktop-pane header.desktop-title-bar {justify-content:flex-start;}
 .desktop-title-bar > .account-desktop-title {margin-inline-end:auto;}
-.account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;margin-inline-start:-4px;color:var(--muted);}
+.account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;color:var(--muted);}
 .desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
 /* 向右拆分, 移出分屏 and 退出分屏 (user 12-13) as the pin; 退出分屏 does not
    take the free space here as on a terminal's header (style.css). */
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-close):is(:hover, :focus-visible) {color:var(--strong);}
+/* The icon buttons in a row stand 6px apart, evenly (user 12-14: the pin
+   sat 4px nearer 向右拆分 than 关闭实例). */
+.account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) + :is(.desktop-split-right, .leave-pane, .expand-pane, .desktop-toolbar-pin, .desktop-close) {margin-inline-start:-4px;}
 /* 关闭实例 last, after the pin (user 12-14). */
 .account-desktop-pane header > .desktop-close:is(:hover, :focus-visible) {color:var(--danger);}
 .account-desktop-pane header > .desktop-split-right[aria-expanded="true"] {color:var(--strong);}
