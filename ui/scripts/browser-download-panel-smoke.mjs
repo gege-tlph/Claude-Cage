@@ -128,14 +128,15 @@ for (const platform of ["darwin", "win32", "linux"]) {
         await panel.getByRole("progressbar").getAttribute("aria-valuenow"),
         "42",
       );
-      // 从列表移除 shows on the entry under the pointer only.
-      const removable = panel.locator(".browser-download-item").filter({ has: page.locator(".download-remove") }).first();
+      // 在文件夹中显示 and 从列表移除 show on the entry under the pointer only.
+      const removable = panel.locator(".browser-download-item").filter({ has: page.locator(".download-hover-actions") }).first();
       if (await removable.count()) {
         await page.mouse.move(0, 0);
-        assert.equal(await removable.locator(".download-remove").evaluate((el) => getComputedStyle(el).opacity), "0", "the × shows without the pointer");
+        await page.waitForTimeout(250);
+        assert.equal(await removable.locator(".download-hover-actions").evaluate((el) => getComputedStyle(el).opacity), "0", "the icons show without the pointer");
         await removable.hover();
         await page.waitForTimeout(250);
-        assert.equal(await removable.locator(".download-remove").evaluate((el) => getComputedStyle(el).opacity), "1", "the × stays hidden under the pointer");
+        assert.equal(await removable.locator(".download-hover-actions").evaluate((el) => getComputedStyle(el).opacity), "1", "the icons stay hidden under the pointer");
       }
       const list = panel.locator(".browser-download-list");
       assert.equal(

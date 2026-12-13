@@ -427,6 +427,15 @@ export function BrowserDownloads({
   }, [savedRead, open, ids]);
   hidesOnClose.current = !always && !downloadButtonShown(items, new Set(items.map((item) => item.id)));
   if (!menu && !always && !downloadButtonShown(items, seen, open)) return null;
+  // 打开文件 / 在文件夹中显示 through the app, for a file saved here.
+  const revealable = (item) => nativeAvailable() && item.state === "saved" && !item.missing && (!remote || item.localSaved);
+  const fileAction = async (item, operation) => {
+    try {
+      await native("browserDownloadAction", { operation, id: item.id });
+    } catch (error) {
+      onStatus(error.message, "error");
+    }
+  };
   const labels = {
     downloading: "正在下载",
     saving: remote ? "正在保存到云端" : "正在保存到本机",
@@ -559,37 +568,14 @@ export function BrowserDownloads({
                         {nativeAvailable() &&
                           item.state === "saved" &&
                           (!remote || item.localSaved) &&
-                          [
-                            ["open", "打开文件"],
-                            ["reveal", "在文件夹中显示"],
-                          ].map(([operation, label]) => (
+                          (
                             <button
-                              className={
-                                operation === "open"
-                                  ? "download-text-action"
-                                  : "icon-button download-reveal"
-                              }
-                              key={operation}
-                              aria-label={tr(label)}
-                              title={tr(label)}
-                              onClick={async () => {
-                                try {
-                                  await native("browserDownloadAction", {
-                                    operation,
-                                    id: item.id,
-                                  });
-                                } catch (error) {
-                                  onStatus(error.message, "error");
-                                }
-                              }}
+                              className="download-text-action"
+                              onClick={() => fileAction(item, "open")}
                             >
-                              {operation === "reveal" ? (
-                                <FolderOpen size={16} />
-                              ) : (
-                                tr(label)
-                              )}
+                              {tr("打开文件")}
                             </button>
-                          ))}
+                          )}
                         {item.retryable && (
                           <button
                             className="download-text-action"
@@ -643,19 +629,35 @@ export function BrowserDownloads({
                       </div>
                     )}
                   </div>
-                  {finishedDownload(item) && (
-                    <button
-                      className="icon-button download-remove"
-                      aria-label={tr("从列表移除")}
-                      title={tr("从列表移除")}
-                      onClick={(event) => {
-                        const index = [...panel.current.querySelectorAll(".download-remove")].indexOf(event.currentTarget);
-                        void takeOff([item.id]);
-                        focusAfterRemoval(index);
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
+                  {/* 在文件夹中显示 and 从列表移除 on the right, shown on the
+                      entry under the pointer or holding the focus. */}
+                  {(revealable(item) || finishedDownload(item)) && (
+                    <div className="download-hover-actions">
+                      {revealable(item) && (
+                        <button
+                          className="icon-button download-reveal"
+                          aria-label={tr("在文件夹中显示")}
+                          title={tr("在文件夹中显示")}
+                          onClick={() => fileAction(item, "reveal")}
+                        >
+                          <FolderOpen size={16} />
+                        </button>
+                      )}
+                      {finishedDownload(item) && (
+                        <button
+                          className="icon-button download-remove"
+                          aria-label={tr("从列表移除")}
+                          title={tr("从列表移除")}
+                          onClick={(event) => {
+                            const index = [...panel.current.querySelectorAll(".download-remove")].indexOf(event.currentTarget);
+                            void takeOff([item.id]);
+                            focusAfterRemoval(index);
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </article>
               ))}
