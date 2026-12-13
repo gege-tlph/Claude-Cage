@@ -13,14 +13,14 @@ import { supportsCursorURIs, isTouchDevice } from './browser.js';
 const finePointer = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 const useFallback = !supportsCursorURIs || (isTouchDevice && !finePointer);
 
-// Cage: how tall the guest's arrow shows, in CSS pixels: the Windows arrow's
-// height at any display scale (measured 12-14: 27 device pixels at 150 %).
+// Cage: how tall the guest's arrow shows, in CSS pixels: a little taller
+// than the Windows arrow, 18 at any display scale (27 device pixels at 150 %).
 // The guest's apps pick their cursor size themselves, from the DPI or the
 // screen's size, so the same app sends 24, 30 or 48 sized images depending on
 // the density and the pane (measured 12-13 and 12-14: the browser 30 and
 // Claude Desktop 24 at 2x, the other way round at 1.5x). The arrow they send
 // tells the size: every image is shown that much smaller, never larger.
-const ARROW_CSS_HEIGHT = 18;
+const ARROW_CSS_HEIGHT = 20;
 
 // Cage: an image shaped like the arrow (TigerVNC crops it to what shows):
 // about 0.7 as wide as tall, its hotspot at the top left corner. The arrow

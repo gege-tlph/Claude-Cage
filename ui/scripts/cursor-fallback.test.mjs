@@ -69,7 +69,7 @@ test('a drawn cursor hides the system one, an empty one shows the fallback', asy
 
 // The guest's apps send their cursors at the size they picked (12-14, screen
 // at 150 %: the browser the 30 sized arrow, Claude Desktop the 24 sized one);
-// both show as tall as the Windows arrow, 18 CSS pixels, and every image
+// both show 20 CSS pixels tall, a little over the Windows arrow, and every image
 // after an arrow shrinks as much as it did.
 test('cursor images show at the size the arrow sets, never larger', async () => {
   const Cursor = await loadCursor();
@@ -77,7 +77,7 @@ test('cursor images show at the size the arrow sets, never larger', async () => 
     const match = /image-set\(url\([^)]*\) ([\d.]+)x\) ([\d.]+) ([\d.]+)/.exec(t.style.cursor);
     return match ? { ratio: Number(match[1]), hotx: Number(match[2]), hoty: Number(match[3]) } : { ratio: 1 };
   };
-  for (const [w, h, hotx, ratio] of [[16, 23, 2, 1.278], [21, 29, 2, 1.611], [32, 46, 3, 2.556]]) {
+  for (const [w, h, hotx, ratio] of [[16, 23, 2, 1.15], [21, 29, 2, 1.45], [32, 46, 3, 2.3]]) {
     const t = target();
     const cursor = new Cursor('default');
     cursor.attach(t);
@@ -96,7 +96,7 @@ test('cursor images show at the size the arrow sets, never larger', async () => 
   const cursor = new Cursor('default');
   cursor.attach(t);
   cursor.change(new Uint8Array(18 * 22 * 4), 6, 1, 18, 22);
-  assert.equal(shown(t).ratio, 1.222);
+  assert.equal(shown(t).ratio, 1.1);
   // A cursor no taller than the arrow is shown as it is, not enlarged.
   const small = target();
   const plain = new Cursor('default');
