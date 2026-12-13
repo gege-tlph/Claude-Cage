@@ -35,7 +35,9 @@ try {
   });
   await open.waitFor();
   const position = await open.boundingBox(), browserPosition = await page.getByRole("button", { name: "打开浏览器", exact: true }).boundingBox();
-  assert.ok(position.y > browserPosition.y && position.y < browserPosition.y + browserPosition.height * 2 + 8);
+  // Tailscale's row sits below the browser's, after Claude Desktop and Claude
+  // 账号管理 (the sidebar gained rows since this check was written).
+  assert.ok(position.y > browserPosition.y, "Tailscale's row below the browser's");
   await open.focus(); await page.keyboard.press("Enter"); await panel.getByText("已断开", { exact: true }).waitFor();
   assert.equal(await open.getAttribute("aria-current"), "page");
   assert.equal(await page.getByRole("dialog").count(), 0);

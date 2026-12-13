@@ -3948,3 +3948,11 @@ html[dir="rtl"] .browser-header-cell { direction: rtl; }
 }
 .project-disclosure > .project-screen-dot + .project-pin { margin-left: 0; }
 .project-disclosure > span + .project-screen-dot { margin-left: -4px; }
+/* A value out of its range (resources, a remote host's port) shows it on the
+   field, as a wrong password does; the save stays off meanwhile. No browser
+   bubble (user 12-14). */
+input[aria-invalid="true"],
+input[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
