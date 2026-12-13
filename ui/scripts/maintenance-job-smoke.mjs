@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 // Waits until the button can be pressed: after a reload the page first reads
 // the receipt, then refreshes the environment state with the button disabled.
@@ -30,11 +30,10 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
   });
   const { page, browser, errors } = fixture;
   const panel = page.getByRole("region", { name: "一键换机与指纹重置" });
-  const settings = page.getByRole("button", { name: "设置", exact: true });
   const group = page.getByRole("navigation", { name: "设置分组" });
   const environment = group.getByRole("button", { name: "环境与恢复", exact: true });
   try {
-    await settings.click();
+    await openSettings(page);
     await environment.click();
     await page.getByRole("tab", { name: "换机", exact: true }).click();
     if (quick) await panel.getByRole("radio", { name: /快速换机（原地重置）/ }).check();
@@ -65,7 +64,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
     // Global /status deliberately has no record of this operation. A fresh
     // page must recover the receipt without submitting another mutation.
     await page.reload();
-    if (!await environment.isVisible()) await settings.click();
+    if (!await environment.isVisible()) await openSettings(page);
     await environment.click();
     await page.getByRole("tab", { name: "换机", exact: true }).click();
     await panel.getByText(task.error || task.message, { exact: true }).waitFor();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { accountMenuSettings, createWorkbench, openAccountMenu } from "./workbench-fixture.mjs";
 
 // Isolated records and native bridge; no personal files or running environment.
 const downloads = [
@@ -75,13 +75,17 @@ for (const platform of ["darwin", "win32", "linux"]) {
     });
     const panel = page.getByRole("dialog", { name: "下载文件", exact: true });
     const toolbar = page.locator(".browser-chrome .navigation-row");
+    // The app's 设置 keeps its gear, now in the avatar menu (695d9f45).
+    const accountMenu = await openAccountMenu(page);
     assert.equal(
-      await page
-        .getByRole("button", { name: "设置", exact: true })
+      await accountMenu
+        .getByRole("menuitem", { name: accountMenuSettings() })
         .locator("svg.lucide-settings")
         .count(),
       1,
     );
+    await page.keyboard.press("Escape");
+    await accountMenu.waitFor({ state: "detached" });
     await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 850 });

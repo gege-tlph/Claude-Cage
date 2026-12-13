@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 let releaseStatus;
 const waitingForStatus = new Promise(resolve => { releaseStatus = resolve; });
@@ -44,7 +44,7 @@ try {
   } }));
   await page.getByText("正在连接工作区…", { exact: true }).waitFor();
   releaseStatus();
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "关于", exact: true }).click();
   const versions = page.getByRole("region", { name: "环境组件" });
   await versions.getByText("v4.4212.0", { exact: true }).waitFor();

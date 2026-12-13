@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 
 const out = process.env.CAGE_RELAY_QA_OUTPUT || path.join(tmpdir(), "cage-relay-group");
@@ -30,7 +30,7 @@ try {
     return r.fulfill({ json: { id: "route-1" } });
   });
   await page.reload();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "网络与代理", exact: true }).click();
   const editor = page.locator(".proxy-route-editor");
   await editor.waitFor();
@@ -68,7 +68,7 @@ try {
   proxy.route = ["CAGE-RELAY-0", "exit"];
   proxy.route_hops = [{ relay: { strategy: "url-test", node_ids: ["tokyo", "hk"] }, candidate_count: 2, active_node_id: "tokyo" }, { node_id: "exit" }];
   await page.reload();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "网络与代理", exact: true }).click();
   await editor.getByText("自动 · 最低延迟 · 自选 2 个").waitFor();
   await editor.getByText("当前 Tokyo Transit").waitFor();

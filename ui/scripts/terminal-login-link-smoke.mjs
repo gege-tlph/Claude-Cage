@@ -1,6 +1,6 @@
 // Click both link formats emitted by command-line tools in the production xterm.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 // Since 09c03f2a the terminal draws with WebGL when it can, which leaves no text in
 // .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
 const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
@@ -48,16 +48,15 @@ console.log("Printed and OSC 8 authorization links open the guest login tab on c
 const { browser, page, state, errors } = await createWorkbench({ launchOptions: domRenderer });
 try {
   await page.getByRole("button", { name: "启动环境", exact: true }).click();
-  const settings = page.getByRole("button", { name: "设置", exact: true });
   const groups = page.getByRole("navigation", { name: "设置分组" });
-  await settings.click();
+  await openSettings(page);
   await groups.waitFor();
   state.tabs.push({ id: "cli-login", kind: "web", title: "Claude", url: "https://claude.ai" });
   state.active = "cli-login";
   state.status.host_cli_browser = { id: "from-terminal", tab: "cli-login" };
   await groups.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: /Claude/, selected: true }).waitFor();
-  await settings.click();
+  await openSettings(page);
   await groups.waitFor();
   await page.waitForResponse(response => new URL(response.url()).pathname === "/api/browser/tabs");
   assert.ok(await groups.isVisible());

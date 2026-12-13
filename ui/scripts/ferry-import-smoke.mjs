@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 import { FERRY_SERVER, LINK_A, LINK_B, ferryBackend, routeCalls } from "./ferry-fixture.mjs";
 
 // The 「从 Ferry 导入」 card of 网络与代理 (ferry-import.jsx, inline
@@ -33,7 +33,7 @@ const setup = async ({ route = ["a2", "fj"], own = false, signedIn = false, maxD
   state.status = { ...state.status, ready: true, vm_running: false, job: { running: false } };
   await page.reload();
   const en = lang === "en";
-  await page.getByRole("button", { name: en ? /^Settings/ : /^设置/ }).first().click();
+  await openSettings(page, { lang });
   await page.getByRole("button", { name: en ? "Network and proxy" : "网络与代理", exact: true }).click();
   await page.getByRole("tab", { name: en ? "Import" : "外部导入", exact: true }).click();
   const card = page.locator(".ferry-import").first();

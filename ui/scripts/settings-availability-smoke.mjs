@@ -8,7 +8,7 @@
 // D3 12-13). A
 // stand-in for the backend; nothing here reaches a running Cage.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const waitUntil = async (page, check, what) => {
   for (let i = 0; i < 100 && !(await check()); i++) await page.waitForTimeout(50);
@@ -40,7 +40,7 @@ const { browser, page, state, errors } = await createWorkbench({
 const nav = (name) => page.getByRole("navigation").getByRole("button", { name, exact: true });
 const held = (selector) => page.locator(selector).evaluateAll((all) => all.length > 0 && all.every((element) => element.disabled));
 try {
-  await page.getByRole("button", { name: /^设置/ }).first().click();
+  await openSettings(page);
 
   // A lost connection: every section waits, 外观 and 密码保险箱 (outside the
   // page's fieldset) too; the connection back gives them back (A10, A11).

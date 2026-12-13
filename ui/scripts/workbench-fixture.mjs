@@ -17,6 +17,9 @@ export async function createWorkbench({
   cliRequest,
   beforeNavigate,
   launchOptions = {},
+  // false: a plain browser page, without the app's native bridge
+  // (nativeAvailable() is false; no 退出 Cage lite in the avatar menu).
+  nativeBridge = true,
   startupFailure = false,
   waitForReady = true,
   initialization = { required: false },
@@ -49,6 +52,7 @@ export async function createWorkbench({
       },
     },
     failAppearance: false,
+    language: { language: "system", active: "zh-CN", system: "zh-CN" },
     chosenFolder: "/Users/shihao/Projects/design-lab",
     failSave: false,
     failJob: false,
@@ -92,7 +96,7 @@ export async function createWorkbench({
   // unless a test answers it.
   await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body)
     : body?.action === "verifySystemAccount" ? (body.operation === "status" ? { available: true } : { verified: true, proof: "fixture-system-proof" }) : null);
-  await context.addInitScript(() => {
+  if (nativeBridge) await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
         cage: {
@@ -127,6 +131,12 @@ export async function createWorkbench({
     state.requests.push({ path, method: request.method(), body: path.startsWith("/account") ? undefined : body });
     if (clientRequest && path.startsWith("/client/")) return clientRequest(route, path, body);
     if (path === "/client/context") return route.fulfill({ json: clientContext });
+    // The interface language (client/language.go): the system's until one is
+    // chosen (时区与语言, the avatar menu's 中文 / EN).
+    if (path === "/client/language") {
+      if (request.method() === "POST") state.language = { ...state.language, language: body.language, active: body.language === "system" ? state.language.system : body.language };
+      return route.fulfill({ json: state.language });
+    }
     if (path === "/environment/initialization") {
       if (body?.action === "install") state.initialization.started = true;
       if (body?.action === "complete") state.initialization.required = false;
@@ -479,6 +489,36 @@ export async function createWorkbench({
   await page.goto(url || process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
   if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await (state.initialization.required ? page.getByRole("heading", { name: /^(系统与存储|网络代理|安装与检查)$/ }) : page.locator('.welcome[data-environment="stopped"]')).waitFor();
   return { browser, context, page, state, errors };
+}
+
+// 设置 and its account pages open from the avatar menu (account.jsx
+// AccountMenu); the sidebar footer has no 设置 button of its own any more
+// (user 12-14, 695d9f45). lang: "en" for the English UI. within: where the
+// sidebar is, the page by default. The menu's 设置 is named with its
+// shortcut (设置⌘, or 设置Ctrl+,).
+const accountMenuNames = {
+  zh: { trigger: /^账户菜单，/, menu: /^(本地|云端)账户菜单$/, settings: /^设置\s*(⌘|Ctrl\+),$/ },
+  en: { trigger: /^Account menu, /, menu: /^(Local|Cloud) account menu$/, settings: /^Settings\s*(⌘|Ctrl\+),$/ },
+};
+export const accountMenuSettings = (lang) => accountMenuNames[lang === "en" ? "en" : "zh"].settings;
+export function accountMenuTrigger(page, { lang, within = page } = {}) {
+  return within.getByRole("button", { name: accountMenuNames[lang === "en" ? "en" : "zh"].trigger });
+}
+export async function openAccountMenu(page, { lang, within = page } = {}) {
+  const trigger = accountMenuTrigger(page, { lang, within });
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+  const menu = within.getByRole("menu", { name: accountMenuNames[lang === "en" ? "en" : "zh"].menu });
+  await menu.waitFor();
+  return menu;
+}
+// name: the item's name, a string or a RegExp.
+export async function chooseAccountMenuItem(page, name, options = {}) {
+  const menu = await openAccountMenu(page, options);
+  await menu.getByRole("menuitem", { name, exact: typeof name === "string" }).click();
+}
+// 设置 › 通用, as the footer's gear opened it.
+export async function openSettings(page, options = {}) {
+  await chooseAccountMenuItem(page, accountMenuSettings(options.lang), options);
 }
 
 export async function chooseInline(picker, value) {

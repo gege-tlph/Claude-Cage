@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const { browser, page, errors } = await createWorkbench();
 const windowsRuntime = process.env.CAGE_RESOURCE_RUNTIME === "hyperv";
@@ -26,7 +26,7 @@ async function saved(count) {
   assert.equal(saves.length, count, "the submit bar saved the resources");
 }
 async function open() {
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
   await page.getByLabel("内存上限（GiB）", { exact: true }).waitFor();
 }

@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { openSettings } from "../ui/scripts/workbench-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -41,7 +42,7 @@ try {
   await page.getByLabel("确认密码", { exact: true }).fill("isolated-vault-account-password");
   await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
   const openVault = async () => {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await openSettings(page);
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "密码保险箱", exact: true }).click();
     await page.getByRole("heading", { name: "密码保险箱", exact: true }).waitFor();
   };

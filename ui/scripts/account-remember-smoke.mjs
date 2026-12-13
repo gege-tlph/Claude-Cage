@@ -58,9 +58,10 @@ for (const platform of ["windows", "darwin", "linux"]) {
     await page.getByRole("button", { name: "解锁 Cage lite", exact: true }).click();
     if (saved) await (await saved).finished();
   };
+  // 设置 › 账户: the avatar menu's 账户 (its 设置 opens 通用 since 695d9f45).
   const settings = async () => {
     await menu().click();
-    await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+    await page.getByRole("menuitem", { name: "账户", exact: true }).click();
   };
   try {
     Object.assign(state.account, { unlocked: false, require_authentication: false });

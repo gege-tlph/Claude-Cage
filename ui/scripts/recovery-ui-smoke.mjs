@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { smokeCaptureDirectory } from "./smoke-captures.mjs";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const output = await smokeCaptureDirectory("recovery-ui");
 const calls = [];
@@ -74,7 +74,7 @@ try {
   assert.equal(editorRestarts, 1);
   assert.equal(state.status.vm_running, true);
   checks.push("download retry reports durable save", "editor recovery leaves VM running");
-  await page.getByRole("button", { name: "设置", exact: false }).first().click();
+  await openSettings(page);
   await page.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("region", { name: "环境组件" }).getByText("需要更新", { exact: true }).waitFor();
   // One next step (096b947b): while the components need updating, the tools' update is not offered.

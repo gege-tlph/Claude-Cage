@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
+import { chooseInline, createWorkbench, openSettings } from "./workbench-fixture.mjs";
 const output = fileURLToPath(
   new URL("../../docs/test-reports/2026-10-31-appearance/", import.meta.url),
 );
@@ -12,7 +12,7 @@ await fs.mkdir(output, { recursive: true });
 const { browser, page, state, errors } = await createWorkbench({ launchOptions: { args: ["--disable-webgl", "--disable-3d-apis"] } });
 const checks = [];
 const showAppearance = async () => {
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "外观", exact: true }).click();
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
 };

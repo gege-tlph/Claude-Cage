@@ -155,9 +155,10 @@ const resetWithKey = async (key, password, { wrongFirst = false } = {}) => {
   await flow.getByRole("button", { name: "重置密码", exact: true }).click();
   return saveKey(true);
 };
+// 设置 › 账户: the avatar menu's 账户 (its 设置 opens 通用 since 695d9f45).
 const settings = async () => {
   await menu().click();
-  await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+  await page.getByRole("menuitem", { name: "账户", exact: true }).click();
   return page.locator('[aria-label="账户恢复"]');
 };
 try {

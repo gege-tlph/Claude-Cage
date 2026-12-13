@@ -31,6 +31,7 @@ fixture=await createWorkbench({nativeRequest:async(body)=>{
 }});
 const {page,state,browser,errors}=fixture;
 const menu=()=>page.getByRole('button',{name:/^账户菜单，/});
+// 设置 › 账户 opens from the avatar menu's 账户 (its 设置 opens 通用 since 695d9f45).
 // A success says nothing: the switch is the answer (user 12-13, S9).
 const settled=async(toggle,on)=>{
  for(let i=0;i<100&&!((await toggle.isChecked())===on&&await toggle.isEnabled());i++)await page.waitForTimeout(50);
@@ -47,7 +48,7 @@ try {
  await page.getByLabel('设置密码',{exact:true}).fill('fixture-password');
  await page.getByLabel('确认密码',{exact:true}).fill('fixture-password');
  await page.getByRole('button',{name:'创建本地账户',exact:true}).click();await menu().waitFor();
- await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  const automatic=page.getByRole('switch',{name:/记住登录/});
  const biometric=page.getByRole('switch',{name:/使用 Touch ID 解锁/});
  await page.waitForFunction(()=>document.querySelector('.account-device-settings input')?.checked);
@@ -58,9 +59,9 @@ try {
  // A genuine reopen keeps enrollment but starts with a locked server.
  state.account.unlocked=false;await page.reload();await menu().waitFor();
  assert.equal(calls.filter(x=>x.operation==='unlock'&&x.kind==='automatic').length,1);
- await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  await automatic.click();await settled(automatic,false);
- await page.reload();await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ await page.reload();await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  assert.equal(await automatic.isChecked(),false,'explicit opt-out was overridden');
  await automatic.click();await settled(automatic,true);
  await page.getByRole('button',{name: '返回',exact:true}).click();
@@ -89,7 +90,7 @@ try {
  assert.equal(calls.filter(x=>x.operation==='unlock').length,unlocksBeforeMigration,'reopen retried invalid enrollment');
  await page.getByLabel('账户密码',{exact:true}).fill('fixture-password');
  await page.getByRole('button',{name:'解锁 Cage lite',exact:true}).click();await menu().waitFor();
- await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  await page.getByText('当前目录的凭据缺失或已失效，请重新开启。',{exact:true}).first().waitFor();
  assert.equal(await automatic.isChecked(),false);assert.equal(await biometric.isChecked(),false);
  assert.deepEqual(state.account.devices,oldDevices,'checking status mutated authorization');
@@ -105,7 +106,7 @@ try {
  assert.equal(calls.filter(x=>x.operation==='unlock').length,unlocksBeforeMigration+1,'repaired enrollment did not unlock');
 
  // A temporarily inaccessible Keychain is not missing enrollment.
- unavailable=true;await page.reload();await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ unavailable=true;await page.reload();await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  await page.getByRole('button',{name:'重新检查快捷登录'}).waitFor();
  assert.equal(await automatic.isChecked(),false);assert.equal(await automatic.isDisabled(),true);
  const savedDevices=structuredClone(state.account.devices);
@@ -114,7 +115,7 @@ try {
  assert.deepEqual(state.account.devices,savedDevices);
  // An older launcher can save credentials but cannot report their availability.
  // Do not present unchecked toggles that repeatedly re-enroll successfully.
- legacyLauncher=true;await page.reload();await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ legacyLauncher=true;await page.reload();await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  await page.getByRole('status').filter({hasText:'当前应用启动器需要更新'}).waitFor();
  assert.equal(await automatic.count(),0);assert.equal(await biometric.count(),0);
  assert.deepEqual(state.account.devices,savedDevices);
@@ -126,7 +127,7 @@ try {
  assert.equal(calls.filter(x=>x.operation==='unlock').length,unlocksBeforeMigration+1);
  await page.getByLabel('账户密码',{exact:true}).fill('fixture-password');
  await page.getByRole('button',{name:'解锁 Cage lite',exact:true}).click();await menu().waitFor();
- await menu().click();await page.getByRole('menuitem',{name:'设置',exact:true}).click();
+ await menu().click();await page.getByRole('menuitem',{name:'账户',exact:true}).click();
  assert.equal(await automatic.count(),0);
  supported=true;await page.reload();await menu().waitFor();
  // A locked response from a restarted controller invalidates cached availability

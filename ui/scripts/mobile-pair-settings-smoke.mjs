@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 // SMOKE_LANG=en runs it in English.
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const text = lang === "en" ? {
-  settings: "Settings", sections: "Settings sections", remote: "Remote connection",
+  sections: "Settings sections", remote: "Remote connection",
   paired: "Paired devices", phone: "Paired phone", awake: "Keeping host awake",
   sleepOff: "Host sleep prevention isn't active: ", noModel: "Model unknown. Update Cage lite on your phone and reconnect.",
   remove: "Remove", removeTitle: "Remove the paired phone?",
@@ -14,7 +14,7 @@ const text = lang === "en" ? {
   removePhone: "Remove phone", cancel: "Cancel", unpaired: "Connect to Cage lite with your phone",
   pairNew: "Pair new device", relayTitle: "Connect to the Cage official relay?", connect: "Connect to relay",
 } : {
-  settings: "设置", sections: "设置分组", remote: "远程连接",
+  sections: "设置分组", remote: "远程连接",
   paired: "已配对设备", phone: "已配对手机", awake: "主机保持唤醒中",
   sleepOff: "主机防休眠未生效：", noModel: "型号待获取，请更新手机端 Cage lite 后重新连接。",
   remove: "移除", removeTitle: "移除配对手机？",
@@ -57,7 +57,7 @@ const { browser, page, errors } = await createWorkbench({
 const pairedHeading = () => page.getByRole("heading", { name: new RegExp(`^${escape(text.paired)}\\s*1/8$`) });
 const phone = () => page.getByLabel(text.phone, { exact: true });
 async function open() {
-  await page.getByRole("button", { name: text.settings, exact: true }).click();
+  await openSettings(page, { lang });
   await page.getByRole("navigation", { name: text.sections }).getByRole("button", { name: text.remote, exact: true }).click();
   await pairedHeading().waitFor();
 }

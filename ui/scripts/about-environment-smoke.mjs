@@ -1,7 +1,7 @@
 // 设置 › 关于 › 环境组件 and 诊断, against fixture data: what each state
 // shows, which buttons a running job holds, and that 诊断 never waits.
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const versions = ({ running, componentsCurrent }) => ({
   vm_running: running, controller: { version: "0.2.9" },
@@ -38,7 +38,7 @@ async function open({ running = true, componentsCurrent = false, remote = false,
     },
   });
   const { page } = fixture;
-  await page.getByRole("button", { name: /^设置/ }).click();
+  await openSettings(page);
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
   const environment = page.getByRole("region", { name: "环境组件", exact: true });
   const diagnostics = page.getByRole("region", { name: "诊断", exact: true });

@@ -5,13 +5,13 @@
 // setting set back to what the environment runs with is saved without a
 // restart (user 12-10).
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const lang = process.env.SMOKE_LANG || "zh-CN";
 const en = lang === "en";
 const t = en
-  ? { title: "Restart to apply changes", confirmTitle: "Apply settings and restart the environment?", confirm: "Save and restart", now: "Restart now", pending: "Restart pending", settings: "Settings", general: "General", later: "Apply at next start", apply: "Apply & restart", applyOnly: "Apply", discard: "Discard changes", smooth: "Prefer smoothness", cache: "Project file cache", memory: "Memory limit" }
-  : { title: "重启环境以应用更改", confirmTitle: "应用设置并重启环境？", confirm: "保存并重启", now: "立即重启", pending: "待重启", settings: "设置", general: "通用", later: "下次启动生效", apply: "应用并重启", applyOnly: "应用", discard: "放弃修改", smooth: "优先流畅", cache: "项目文件缓存", memory: "内存上限" };
+  ? { title: "Restart to apply changes", confirmTitle: "Apply settings and restart the environment?", confirm: "Save and restart", now: "Restart now", pending: "Restart pending", general: "General", later: "Apply at next start", apply: "Apply & restart", applyOnly: "Apply", discard: "Discard changes", smooth: "Prefer smoothness", cache: "Project file cache", memory: "Memory limit" }
+  : { title: "重启环境以应用更改", confirmTitle: "应用设置并重启环境？", confirm: "保存并重启", now: "立即重启", pending: "待重启", general: "通用", later: "下次启动生效", apply: "应用并重启", applyOnly: "应用", discard: "放弃修改", smooth: "优先流畅", cache: "项目文件缓存", memory: "内存上限" };
 const restarts = [], discards = [];
 const { browser, page, state, errors } = await createWorkbench({
   waitForReady: false,
@@ -49,7 +49,7 @@ try {
   assert.equal(await dialog.count(), 0, "a restart was asked for without a click");
 
   // Settings marks no setting; a restart-time setting offers both ways.
-  await page.getByRole("button", { name: t.settings, exact: true }).click();
+  await openSettings(page, { lang });
   await page.getByRole("navigation").getByRole("button", { name: t.general, exact: true }).click();
   const row = page.locator(".settings-row").filter({ hasText: t.smooth });
   await row.waitFor();
