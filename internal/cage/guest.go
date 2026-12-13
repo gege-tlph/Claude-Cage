@@ -404,7 +404,9 @@ func ToolsUpdateScriptFor(tls12Compat bool) string {
 sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null
 ` + APTBootstrapScript + ToolInstallPrelude() + `
 echo 'CAGE_STEP sources'
+cage_repair_tool_packages
 sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get update </dev/null
+cage_complete_interrupted_packages
 echo 'CAGE_STEP chromium'
 cage_install_chromium
 echo 'CAGE_STEP display'
@@ -417,6 +419,10 @@ echo 'CAGE_STEP editor'
 cage_install_tool code-server
 echo 'CAGE_STEP claude'
 cage_install_tool claude
+# dpkg syncs what it installs; npm and the mise and Claude Code downloads do
+# not. A VM killed within half a minute of an update left a Claude Code that
+# crashed on start (exit-during-update check K4: claude --version, rc 139).
+sync
 printf 'Cage tool packages are ready; applying browser and editor components.\n'
 `
 }

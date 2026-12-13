@@ -261,10 +261,7 @@ func (s *Server) synchronizeEnvironment() error {
 	if recovering {
 		s.setMessage("正在恢复环境组件并重建清单，工作台终端保持运行…")
 	}
-	if err := s.runCage("vm-start"); err != nil {
-		return err
-	}
-	if err := s.attach(); err != nil {
+	if err := restartComponents(s.operationContext(), func() error { return s.runCage("vm-start") }, s.attach); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -275,6 +272,22 @@ func (s *Server) synchronizeEnvironment() error {
 	}
 	s.jobs.execution().beginStep("network")
 	return s.runSafetyCheck()
+}
+
+// restartComponents runs vm-start in the running environment, which restarts
+// the browser and the editor, and returns once attach finds the restarted
+// browser controller answering. vm-start ends when the guest reports its
+// services ready, yet the controller can still go down and come back right
+// after: one attach then met 「浏览器组件未接受连接」 and the whole update
+// failed at its last step (exit-during-update check, run 49041076293, 1 s
+// after vm-start). As after the other restarts (waitBrowserControl), only the
+// browser not answering yet is waited for, at most browserControlRestartWait;
+// any other failure, and a stop, end the wait at once.
+func restartComponents(ctx context.Context, boot, attach func() error) error {
+	if err := boot(); err != nil {
+		return err
+	}
+	return waitBrowserControl(ctx, attach, browserControlRestartWait)
 }
 
 func (s *Server) toolsNetworkAllowedLocked() bool {

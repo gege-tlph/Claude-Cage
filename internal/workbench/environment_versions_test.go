@@ -511,3 +511,67 @@ func TestEnvironmentVersionsKeptUntilAJobEndsOrARefresh(t *testing.T) {
 		t.Fatal("a reading older than versionsMaxAge was given again")
 	}
 }
+
+// 更新环境工具 restarts the browser at its last step (vm-start). The guest
+// reported its services ready, yet the browser controller went down and came
+// back right after: the one attach that followed met 「浏览器组件未接受连接」
+// and the whole update failed (exit-during-update check, run 49041076293).
+func TestUpdateWaitsForTheBrowserItsRestartBrought(t *testing.T) {
+	wait, poll := browserControlRestartWait, browserControlPoll
+	t.Cleanup(func() { browserControlRestartWait, browserControlPoll = wait, poll })
+	refused := browserControlError{errors.New("执行浏览器操作失败，原因是浏览器组件未接受连接。解决建议：等待环境启动完成后重试。")}
+	starting := browserControlError{errors.New("执行浏览器操作失败：浏览器仍在启动。请等待启动完成后再操作。")}
+	notStarted := errors.New("环境尚未启动")
+	bootFailed := errors.New("vm-start failed")
+	for _, tc := range []struct {
+		name string
+		wait time.Duration
+		boot error
+		// after is what attach finds after vm-start, by attempt.
+		after func(attempt int) error
+		// stop: the user stops while the update waits.
+		stop  bool
+		want  error
+		calls int
+	}{
+		{name: "down and back after vm-start", wait: 5 * time.Second, calls: 4, after: func(attempt int) error {
+			return []error{refused, refused, starting, nil}[attempt]
+		}},
+		// Bounded: the failure is reported as before, after the wait.
+		{name: "not answering through the wait", wait: 30 * time.Millisecond, want: refused, after: func(int) error { return refused }},
+		{name: "another failure", wait: 5 * time.Second, want: notStarted, calls: 1, after: func(int) error { return notStarted }},
+		{name: "vm-start failed", wait: 5 * time.Second, boot: bootFailed, want: bootFailed, after: func(int) error { return nil }},
+		{name: "stopped while waiting", wait: 5 * time.Second, stop: true, want: context.Canceled, calls: 1, after: func(int) error { return refused }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			browserControlRestartWait, browserControlPoll = tc.wait, time.Millisecond
+			if tc.stop {
+				browserControlPoll = time.Hour
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			booted, calls := false, 0
+			attach := func() error {
+				if !booted {
+					t.Fatal("attach before vm-start")
+				}
+				calls++
+				if tc.stop {
+					cancel()
+				}
+				return tc.after(calls - 1)
+			}
+			boot := func() error { booted = true; return tc.boot }
+			err := restartComponents(ctx, boot, attach)
+			if tc.want == nil && err != nil {
+				t.Fatal("the update met the browser its restart brought:", err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if tc.calls != 0 && calls != tc.calls || tc.boot != nil && calls != 0 {
+				t.Fatalf("attach called %d times, want %d", calls, tc.calls)
+			}
+		})
+	}
+}

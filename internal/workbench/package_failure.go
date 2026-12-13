@@ -26,6 +26,62 @@ var aptEndpointNote = regexp.MustCompile(`\s*\[IP: (?:\[ip\]|[^\]])*\]`)
 
 var aptMissingPackage = regexp.MustCompile(`(?i)unable to locate package ([a-z0-9][a-z0-9+.-]*)|package '?([a-z0-9][a-z0-9+.-]*)'? has no installation candidate`)
 
+// aptHalfInstalled is APT refusing to run while a package an interrupted
+// unpack left half installed cannot be reinstalled: neither its installed
+// version nor a candidate can be downloaded (a local .deb such as
+// code-server's, exit-during-update check K2 and Q3).
+var aptHalfInstalled = regexp.MustCompile(`(?i)the package ([a-z0-9][a-z0-9+.:-]*) needs to be reinstalled, but i can't find an archive for it`)
+
+const (
+	halfInstalledReason = "软件包 {0} 上次安装被中途打断，停在半安装状态，软件源里也没有它的安装包"
+	halfInstalledNext   = "请在“设置 › 关于”中点「更新环境工具」重试；仍失败时在设置中导出诊断包。不要手动删除 dpkg 的状态或锁文件。"
+)
+
+// halfInstalledPackage names the package of an aptHalfInstalled refusal.
+func halfInstalledPackage(output string) (string, bool) {
+	m := aptHalfInstalled.FindStringSubmatch(output)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// After an interrupted unpack of chromium, its current version needs a
+// chromium-common still at the installed old one: "chromium : Depends:
+// chromium-common (= 156…) but 156…~old is to be installed", then "E: Unmet
+// dependencies" (exit-during-update check K4). Other unmet dependencies
+// (such as "but it is not going to be installed") get the plain reason.
+var (
+	aptUnmetDependency = regexp.MustCompile(`(?m)^\s*([a-z0-9][a-z0-9+.:-]*) : (?:Pre)?Depends: ([a-z0-9][a-z0-9+.:-]*) \([^)]*\) but \S+ is to be installed`)
+	// The update's own refusal (cage_complete_interrupted_packages).
+	aptFixRemoves = regexp.MustCompile(`APT_FIX_REMOVES ([a-z0-9][a-z0-9+.: -]*)`)
+)
+
+const (
+	unmetDependencyReason = "软件包 {0} 依赖的 {1} 版本不符，上次安装被中途打断后依赖未补齐"
+	unmetReason           = "环境中有软件包的依赖未能满足"
+	fixRemovesReason      = "补齐被打断的安装需要删除软件包 {0}，已停止，没有删除任何软件包"
+	fixRemovesNext        = "请在设置中导出诊断包；不要手动删除软件包或 dpkg 的状态文件。"
+)
+
+// interruptedInstallFailure explains an update or install that met packages
+// an interrupted installation left unfinished, naming them.
+func interruptedInstallFailure(output string) (reason, next string, ok bool) {
+	if m := aptFixRemoves.FindStringSubmatch(output); m != nil {
+		return strings.Replace(fixRemovesReason, "{0}", strings.TrimSpace(m[1]), 1), fixRemovesNext, true
+	}
+	if pkg, ok := halfInstalledPackage(output); ok {
+		return strings.Replace(halfInstalledReason, "{0}", pkg, 1), halfInstalledNext, true
+	}
+	if !strings.Contains(strings.ToLower(output), "unmet dependencies") {
+		return "", "", false
+	}
+	if m := aptUnmetDependency.FindStringSubmatch(output); m != nil {
+		return strings.NewReplacer("{0}", m[1], "{1}", m[2]).Replace(unmetDependencyReason), halfInstalledNext, true
+	}
+	return unmetReason, halfInstalledNext, true
+}
+
 // aptEvidence is what the setup script reported about a failed apt-get call.
 type aptEvidence struct {
 	exit, command string
@@ -128,6 +184,9 @@ func packageInstallFailure(action string, cause error, log string) error {
 	next := "请查看下方输出末尾；仍无法判断时，导出诊断包并附上这些信息。"
 	lower := strings.ToLower(tail)
 	matched := false
+	if r, n, ok := interruptedInstallFailure(tail); ok {
+		reason, next, matched = r, n, true
+	}
 	for _, rule := range []struct {
 		patterns     []string
 		reason, next string
@@ -144,14 +203,14 @@ func packageInstallFailure(action string, cause error, log string) error {
 		// the selected proxy only.
 		{[]string{"failed to fetch", "unable to fetch some archives"}, "APT 未能从软件源下载部分文件", "请检查软件源和所选代理后重试安装。"},
 	} {
+		if matched {
+			break
+		}
 		for _, p := range rule.patterns {
 			if strings.Contains(lower, p) {
 				reason, next, matched = rule.reason, rule.next, true
 				break
 			}
-		}
-		if matched {
-			break
 		}
 	}
 	pkgs := strings.Join(ev.packages, " ")
