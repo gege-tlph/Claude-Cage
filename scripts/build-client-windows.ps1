@@ -36,7 +36,13 @@ try {
     $app = Join-Path $result 'app'
     $resources = Join-Path $app 'resources'
     New-Item -ItemType Directory -Path $resources -Force | Out-Null
-    Invoke-BuildTool $go @('build', '-trimpath', '-ldflags', "-s -w -X github.com/Lee-xeo/Claude-Cage/internal/version.Version=$version", '-o', (Join-Path $resources 'cage.exe'), './cmd/cage-client')
+    $ldflags = "-s -w -X github.com/Lee-xeo/Claude-Cage/internal/version.Version=$version"
+    # A build from a copy without .git (a test package) names its commit.
+    if ($env:CAGE_BUILD_COMMIT) {
+        if ($env:CAGE_BUILD_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'CAGE_BUILD_COMMIT must be a full 40-character lowercase commit hash.' }
+        $ldflags += " -X github.com/Lee-xeo/Claude-Cage/internal/version.Commit=$env:CAGE_BUILD_COMMIT"
+    }
+    Invoke-BuildTool $go @('build', '-trimpath', '-ldflags', $ldflags, '-o', (Join-Path $resources 'cage.exe'), './cmd/cage-client')
     Invoke-BuildTool $dotnet @('publish', 'desktop/windows/Cage.Windows.csproj', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
         '-p:EnableWindowsTargeting=true', '-p:PublishSingleFile=true', '-p:RestoreLockedMode=true', "-p:Version=$version", "-p:InformationalVersion=$version", '-o', $app)
     Get-ChildItem -LiteralPath $app -File | Where-Object { $_.Extension -in @('.pdb', '.xml') } | Remove-Item -Force
