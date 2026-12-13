@@ -37,10 +37,14 @@ const batchIcons = {
   below: ArrowDownToLine,
 };
 
-export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
+// Terminals are drawn at 20 in the tab strip; in the sidebar they take the
+// project folder's 16 (user 12-14: a row under a project bigger than the
+// project's own icon looked off), passed as terminalSize.
+export function TabIcon({ kind, favicon, agent, accountNumber, size = 16, terminalSize }) {
   const [failed, setFailed] = useState("");
-  if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={Math.max(20, size)} />;
-  if (kind === "terminal") return <TerminalSquare size={Math.max(20, size)} />;
+  const terminal = terminalSize ?? Math.max(20, size);
+  if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={terminal} />;
+  if (kind === "terminal") return <TerminalSquare size={terminal} />;
   if (kind === "editor") return <FileCode2 size={size} />;
   if (kind === "browser-settings") return <Settings size={size} />;
   if (typeof favicon === "string" && favicon.length <= 8192 &&
@@ -472,7 +476,7 @@ export function WorkspaceTabs({
                 if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
               }}
             >
-              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
+              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15} terminalSize={horizontal || vertical ? undefined : 16}
                 agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
                 accountNumber={tab.claudeAccountNumber} />
               <span>{title}</span>

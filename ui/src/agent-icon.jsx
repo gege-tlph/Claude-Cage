@@ -21,7 +21,10 @@ export function AgentIcon({ accountNumber, size = 20 }) {
   const tr = useTranslation();
   const id = `agent-${useId().replace(/[^\w-]/g, "")}`;
   const number = Number.isInteger(accountNumber) && accountNumber > 0 ? String(accountNumber) : "";
-  const r = number.length > 1 ? 7 : 6.5, c = 24 - r;
+  // Drawn small (the sidebar's 16) the badge takes more of the mark, so its
+  // digit stays readable (user 12-14).
+  const small = size < 20;
+  const r = number.length > 1 ? (small ? 8 : 7) : (small ? 7.8 : 6.5), c = 24 - r;
   return <svg className="agent-icon" width={size} height={size} viewBox="0 0 24 24"
     fill="currentColor" stroke="none"
     role="img" aria-label={number ? tr("Agent · 账号 {0}", (number)) : "Agent"}>
@@ -37,7 +40,7 @@ export function AgentIcon({ accountNumber, size = 20 }) {
               (measured 12-11: the em box left them 1 unit low, a lone digit
               a little left). */}
           <text x={c + (number.length === 1 ? 0.25 : -0.1)} y={c - (number.length === 1 ? 0.6 : 0.45)} dominantBaseline="central" textAnchor="middle" fill="#000" fontWeight="700"
-            fontSize={number.length === 1 ? 10.5 : number.length === 2 ? 9 : 6.5}
+            fontSize={(number.length === 1 ? 10.5 : number.length === 2 ? 9 : 6.5) * (small ? 1.2 : 1)}
             style={{ fontFamily: "var(--ui-font-family, system-ui, sans-serif)" }}>{number}</text>
         </mask>
       </defs>
