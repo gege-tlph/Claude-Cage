@@ -103,10 +103,34 @@ func TestExecutionFailureNamesHalfInstalledPackage(t *testing.T) {
 	if err := json.Unmarshal(data, &english); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{halfInstalledReason, halfInstalledNext,
+	for _, key := range []string{halfInstalledReason, halfInstalledNext, unmetDependencyReason, unmetReason, fixRemovesReason, fixRemovesNext,
 		"原因是{0}时，软件包 {1} 停在上次被打断的半安装状态，软件源里没有它的安装包", "继续安装，不要手动删除 dpkg 的状态文件"} {
 		if english[key] == "" {
 			t.Errorf("no English for %q", key)
+		}
+	}
+}
+
+// A VM killed while dpkg unpacked chromium left it half installed with
+// chromium-common still at the old version; the next update stopped at
+// "Unmet dependencies" and the user read 「程序提前结束（退出码 100），未返回
+// 可识别的原因」 (exit-during-update check K4). The text names the packages;
+// a completion the update refused because it would remove a package says so.
+func TestExecutionFailureNamesUnfinishedDependencies(t *testing.T) {
+	const ended = "安装或更新环境软件失败：程序提前结束（退出码 100），未返回可识别的原因。\n"
+	for _, tc := range []struct{ name, output, want string }{
+		{"version left behind", "Reading state information...\nYou might want to run 'apt --fix-broken install' to correct these.\n" +
+			"The following packages have unmet dependencies:\n chromium : Depends: chromium-common (= 156.0.8078.149-1~deb13u1) but 156.0.8078.149-1~deb13u1~old is to be installed\n" +
+			"E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution).\n",
+			"执行环境操作失败：软件包 chromium 依赖的 chromium-common 版本不符，上次安装被中途打断后依赖未补齐。请在“设置 › 关于”中点「更新环境工具」重试；"},
+		{"another unmet dependency", "The following packages have unmet dependencies:\n git : Depends: git-man (> 1:2.47) but it is not going to be installed\nE: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution).\n",
+			"执行环境操作失败：环境中有软件包的依赖未能满足。请在“设置 › 关于”中点「更新环境工具」重试；"},
+		{"completion would remove", "Completing packages an interrupted installation left unfinished.\nAPT_FIX_REMOVES chromium chromium-l10n\n",
+			"执行环境操作失败：补齐被打断的安装需要删除软件包 chromium chromium-l10n，已停止，没有删除任何软件包。请在设置中导出诊断包；"},
+	} {
+		message := executionFailure("执行环境操作", errors.New("exit status 1"), tc.output+ended).Error()
+		if !strings.HasPrefix(message, tc.want) || strings.Contains(message, "可识别") {
+			t.Errorf("%s: %q", tc.name, message)
 		}
 	}
 }

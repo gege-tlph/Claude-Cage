@@ -406,6 +406,7 @@ sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null
 echo 'CAGE_STEP sources'
 cage_repair_tool_packages
 sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get update </dev/null
+cage_complete_interrupted_packages
 echo 'CAGE_STEP chromium'
 cage_install_chromium
 echo 'CAGE_STEP display'

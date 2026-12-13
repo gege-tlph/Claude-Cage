@@ -271,8 +271,7 @@ cage_install_tool_package() {
 # and no repository holds these .deb files. Unpack the required version's
 # checksum-verified .deb over it, as the update would have. Nothing is removed
 # first, so a start in between still finds what the cut-off unpack left.
-# Repository packages need nothing here: APT installs their candidate in place
-# of a half-installed version it cannot download.
+# Repository packages: cage_complete_interrupted_packages.
 cage_repair_tool_packages() {
   local tool state
   for tool in code-server gh; do
@@ -284,4 +283,29 @@ cage_repair_tool_packages() {
     printf 'Reinstalling %s, which an interrupted installation left half installed.\n' "$tool"
     (set -euo pipefail; cage_install_tool_package "$tool" reinstall)
   done
+}
+
+# The same cut through a repository package's unpack leaves it half installed
+# too: dpkg unpacks chromium before chromium-common, so chromium is half
+# installed while chromium-common is still the old version. APT would put the
+# repository's current chromium in its place, but that needs the current
+# chromium-common, and an apt-get install naming chromium alone stops at
+# "Unmet dependencies. Try 'apt --fix-broken install'" (exit-during-update
+# check K4). Only when dpkg or APT reports such a state, let APT complete it
+# the supported way, from the indexes the sources step fetched. A completion
+# that would remove a package is refused before anything changes.
+cage_complete_interrupted_packages() {
+  local plan removed
+  if [ -z "$(dpkg --audit 2>/dev/null)" ] &&
+    sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get check -q >/dev/null 2>&1; then
+    return 0
+  fi
+  echo 'Completing packages an interrupted installation left unfinished.'
+  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
+  removed="$(printf '%s\n' "$plan" | awk '$1 == "Remv" { print $2 }' | paste -sd' ' -)"
+  if [ -n "$removed" ]; then
+    printf 'APT_FIX_REMOVES %s\n' "$removed" >&2
+    return 1
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install --fix-broken -y --no-install-recommends --no-remove </dev/null
 }

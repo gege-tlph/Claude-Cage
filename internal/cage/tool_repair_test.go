@@ -139,6 +139,11 @@ func TestUpdateRepairsToolPackagesBeforeAPTRuns(t *testing.T) {
 	if steps < 0 || call < steps {
 		t.Error("the repair runs before the sources step begins")
 	}
+	// Completing repository packages needs the indexes apt-get update fetched.
+	complete := strings.Index(script, "\ncage_complete_interrupted_packages\n")
+	if complete < 0 || complete < strings.LastIndex(script, "apt-get update </dev/null") || complete > strings.LastIndex(script, "\ncage_install_chromium\n") {
+		t.Error("interrupted repository packages are not completed between apt-get update and the Chromium step")
+	}
 }
 
 func toolVersionValue(t *testing.T, name string) string {
@@ -150,4 +155,78 @@ func toolVersionValue(t *testing.T, name string) string {
 	}
 	t.Fatalf("%s is not in the tool versions", name)
 	return ""
+}
+
+// A VM killed while dpkg unpacked chromium left it half installed with
+// chromium-common still old; every apt-get install naming chromium then
+// stopped at "Unmet dependencies" (exit-during-update check K4). The update
+// lets APT complete such a state first, only when dpkg or APT reports it,
+// and refuses before changing anything when the completion would remove a
+// package.
+func TestUpdateCompletesInterruptedPackagesWithoutRemovingAny(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	const plan = "NOTE: This is only a simulation!\nInst chromium-common [156~old] (156 Debian-Security:13/stable-security [amd64])\nInst chromium [156~old] (156 Debian-Security:13/stable-security [amd64])\nConf chromium-common (156)\nConf chromium (156)\n"
+	for _, tc := range []struct {
+		name          string
+		audit         string // dpkg --audit
+		check         string // apt-get check's exit status
+		plan          string
+		wantSimulate  bool
+		wantComplete  bool
+		fail          bool
+		wantRemovesIn string
+	}{
+		{name: "nothing unfinished", check: "0"},
+		{name: "chromium half installed", audit: "chromium web browser\n", check: "100", plan: plan, wantSimulate: true, wantComplete: true},
+		{name: "only APT sees it", check: "100", plan: plan, wantSimulate: true, wantComplete: true},
+		{name: "the completion would remove packages", audit: "chromium web browser\n", check: "100", wantSimulate: true, fail: true,
+			plan: plan + "Remv chromium-l10n [156~old]\nRemv xsettingsd [1.0.2-1]\n", wantRemovesIn: "APT_FIX_REMOVES chromium-l10n xsettingsd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			audit := filepath.Join(dir, "audit")
+			commands := map[string]string{
+				"sudo": "#!/bin/sh\nexec \"$@\"\n",
+				"dpkg": "#!/bin/sh\n[ \"$1\" = --audit ] || exit 1\nprintf '%s' \"$DPKG_AUDIT\"\n",
+				"apt-get": `#!/bin/sh
+case " $* " in
+  *" check "*) echo check >> "$AUDIT"; exit "$APT_CHECK" ;;
+  *" --simulate "*) echo "simulate $*" >> "$AUDIT"; printf '%s' "$APT_PLAN" ;;
+  *) echo "apt-get $*" >> "$AUDIT" ;;
+esac
+`,
+			}
+			for name, body := range commands {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+ToolInstallPrelude()+"\ncage_complete_interrupted_packages\necho completed\n")
+			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "AUDIT="+audit,
+				"DPKG_AUDIT="+tc.audit, "APT_CHECK="+tc.check, "APT_PLAN="+tc.plan)
+			out, err := cmd.CombinedOutput()
+			if tc.fail != (err != nil) || tc.fail == strings.Contains(string(out), "completed") {
+				t.Fatalf("err = %v, want failure %v: %s", err, tc.fail, out)
+			}
+			data, _ := os.ReadFile(audit)
+			log := string(data)
+			if strings.Contains(log, "simulate ") != tc.wantSimulate {
+				t.Fatalf("simulated = %v, want %v:\n%s", !tc.wantSimulate, tc.wantSimulate, log)
+			}
+			completed := strings.Contains(log, "apt-get ")
+			if completed != tc.wantComplete {
+				t.Fatalf("completed = %v, want %v:\n%s", completed, tc.wantComplete, log)
+			}
+			if completed {
+				for _, flag := range []string{"install --fix-broken", "--no-remove", "--no-install-recommends", "-y"} {
+					if !strings.Contains(log, flag) {
+						t.Fatalf("the completion lacks %s:\n%s", flag, log)
+					}
+				}
+			}
+			if tc.wantRemovesIn != "" && !strings.Contains(string(out), tc.wantRemovesIn) {
+				t.Fatalf("missing %q: %s", tc.wantRemovesIn, out)
+			}
+		})
+	}
 }
