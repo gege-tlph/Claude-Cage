@@ -91,6 +91,12 @@ const flags = [
   "--disable-quic",
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--disable-session-crashed-bubble",
+  // The workbench lists downloads itself. Chromium's download bubble has no
+  // toolbar to hang from in fullscreen and showed over the page's top left
+  // corner, naming files by the download ids the agent gives them. The
+  // policy and preference in guest-services.sh / guest-start.sh cover the
+  // versions without this feature switch.
+  "--disable-features=DownloadBubble,DownloadBubbleV2",
   "--window-size=1440,900",
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
   // The languages offered to websites come from the profile preferences

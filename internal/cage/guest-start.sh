@@ -132,6 +132,10 @@ if not isinstance(d.get("translate"), dict):
     d["translate"] = {}
 d["translate"]["enabled"] = False
 d["credentials_enable_service"] = False
+# Chromium's 「下载完成时显示」: off, the workbench lists downloads itself.
+if not isinstance(d.get("download_bubble"), dict):
+    d["download_bubble"] = {}
+d["download_bubble"]["partial_view_enabled"] = False
 if not isinstance(d.get("profile"), dict):
     d["profile"] = {}
 d["profile"]["password_manager_enabled"] = False

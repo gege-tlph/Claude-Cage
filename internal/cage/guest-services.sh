@@ -26,6 +26,10 @@ sudo chmod 0644 "$cage_browser_policy_dir/password-manager.json"
 # flag" bar above every restored page.
 printf '%s\n' '{"CommandLineFlagSecurityWarningsEnabled":false}' | sudo tee "$cage_browser_policy_dir/cage-command-line-flags.json" >/dev/null
 sudo chmod 0644 "$cage_browser_policy_dir/cage-command-line-flags.json"
+# The workbench lists downloads itself: no Chromium download bubble over the
+# fullscreen page (with --disable-features in browser-agent.mjs).
+printf '%s\n' '{"DownloadBubbleEnabled":false}' | sudo tee "$cage_browser_policy_dir/cage-download-bubble.json" >/dev/null
+sudo chmod 0644 "$cage_browser_policy_dir/cage-download-bubble.json"
 # Resolve Tailscale application links in the workbench browser's user session.
 if ! command -v xdg-mime >/dev/null; then
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
