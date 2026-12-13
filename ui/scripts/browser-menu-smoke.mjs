@@ -134,8 +134,15 @@ try {
   assert.equal(await englishMenu.locator(".browser-passwords-item .browser-menu-shortcut").textContent(), "1 account");
   vaultEntries = [...vaultEntries, { id: "two", origin: "https://example.test", username: "bob" }];
   await page.waitForFunction(() => document.querySelector(".browser-passwords-item .browser-menu-shortcut")?.textContent === "2 accounts");
-  await page.keyboard.press("Escape");
-  await englishMenu.waitFor({ state: "hidden" });
+  // 下载 in the menu and over its panel is the list, Downloads (E-2); the
+  // verb keeps its own key, Download.
+  const englishDownloads = englishMenu.getByRole("menuitem", { name: "Browser downloads", exact: true });
+  assert.equal(await englishDownloads.textContent(), "Downloads");
+  await englishDownloads.click();
+  const englishPanel = page.getByRole("dialog", { name: "Download file", exact: true });
+  assert.equal(await englishPanel.getByRole("heading", { level: 2 }).textContent(), "Downloads");
+  await englishPanel.getByRole("button", { name: "Close panel", exact: true }).click();
+  await englishPanel.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log(`PASS: favorites toolbar at 1280/375, direct and keyboard access, focus restoration, browser menu, downloads, passwords and favorites shortcuts. Screenshots: ${output}`);
 } finally { await browser.close(); }

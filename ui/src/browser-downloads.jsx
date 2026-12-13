@@ -371,7 +371,8 @@ export function BrowserDownloads({
       >
         <ArrowDownToLine size={16} />
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
-        {menu && <span>{tr("下载")}</span>}
+        {/* The list, not the verb: Downloads (live test E-2). */}
+        {menu && <span>{tr("下载\u0004列表")}</span>}
       </button>
       {open &&
         createPortal(
@@ -384,7 +385,7 @@ export function BrowserDownloads({
             data-browser-dialog
           >
             <header className="browser-download-heading">
-              <h2>{tr("下载")}</h2>
+              <h2>{tr("下载\u0004列表")}</h2>
               <button
                 className="icon-button"
                 aria-label={tr("关闭面板")}
