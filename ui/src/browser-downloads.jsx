@@ -255,6 +255,18 @@ export function downloadButtonShown(items, seen, open = false) {
     item.state === "failed" || item.openError || (item.state === "saved" && seen && !seen.has(item.id)));
 }
 
+// DownloadBar is a download's progress: the known share grows smoothly
+// between two readings (a transform, not a jump), an unknown size slides a
+// short segment. The native <progress> jumped at each reading.
+function DownloadBar({ item, label }) {
+  const known = item.totalBytes > 0;
+  const share = known ? Math.min(1, Math.max(0, item.receivedBytes / item.totalBytes)) : 0;
+  return <div className={`download-bar${known ? "" : " indeterminate"}`} role="progressbar" aria-label={label}
+    aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined}>
+    <span style={known ? { transform: `scaleX(${share})` } : undefined} />
+  </div>;
+}
+
 // The downloads taken off a list (从列表移除, 清空列表), by list: the
 // controller keeps them (/browser/files/removed); the environment's own
 // records stay and are left out here.
@@ -518,13 +530,7 @@ export function BrowserDownloads({
                       )}
                     </p>
                     {item.state === "downloading" && (
-                      <progress
-                        aria-label={tr("{0} 下载进度", (item.name))}
-                        value={
-                          item.totalBytes > 0 ? item.receivedBytes : undefined
-                        }
-                        max={item.totalBytes > 0 ? item.totalBytes : 1}
-                      />
+                      <DownloadBar item={item} label={tr("{0} 下载进度", item.name)} />
                     )}
                     {item.error && <p role="status">{item.error}</p>}
                     {item.openError && <p role="status">{item.openError}</p>}

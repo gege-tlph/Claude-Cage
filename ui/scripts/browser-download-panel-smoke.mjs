@@ -125,9 +125,18 @@ for (const platform of ["darwin", "win32", "linux"]) {
         "downloads do not dim the page",
       );
       assert.equal(
-        await panel.getByRole("progressbar").getAttribute("value"),
+        await panel.getByRole("progressbar").getAttribute("aria-valuenow"),
         "42",
       );
+      // 从列表移除 shows on the entry under the pointer only.
+      const removable = panel.locator(".browser-download-item").filter({ has: page.locator(".download-remove") }).first();
+      if (await removable.count()) {
+        await page.mouse.move(0, 0);
+        assert.equal(await removable.locator(".download-remove").evaluate((el) => getComputedStyle(el).opacity), "0", "the × shows without the pointer");
+        await removable.hover();
+        await page.waitForTimeout(250);
+        assert.equal(await removable.locator(".download-remove").evaluate((el) => getComputedStyle(el).opacity), "1", "the × stays hidden under the pointer");
+      }
       const list = panel.locator(".browser-download-list");
       assert.equal(
         await list.evaluate((el) => el.scrollHeight > el.clientHeight),
