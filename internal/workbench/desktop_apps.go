@@ -191,6 +191,48 @@ print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'ver
     'failure_reason': 'oom-kill' if result == 'oom-kill' else ''}))
 APP_STATE`
 
+// desktopAppsRunning tells which of the named applications run, for the
+// sidebar's entries: apps is a comma-separated list of plugin/app keys.
+// Unknown or disabled ones are left out; every one is false while the
+// environment is down. One guest call reads them all.
+func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
+	var targets []desktopAppTarget
+	for _, key := range strings.Split(r.URL.Query().Get("apps"), ",") {
+		plugin, app, ok := strings.Cut(key, "/")
+		if !ok || len(targets) >= 32 {
+			continue
+		}
+		if t, ok := s.desktopAppTarget(plugin, app); ok {
+			targets = append(targets, t)
+		}
+	}
+	reply := map[string]bool{}
+	for _, t := range targets {
+		reply[t.key()] = false
+	}
+	if len(targets) == 0 || !s.vmRunning() {
+		jsonReply(w, reply)
+		return
+	}
+	units := make([]string, len(targets))
+	for i, t := range targets {
+		units[i] = "desktop-" + t.id + ".service"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	// One line per unit, in order; is-active fails when any is inactive.
+	output, err := s.guestQuick(ctx, "systemctl is-active "+strings.Join(units, " ")+" || true")
+	if err != nil {
+		http.Error(w, "未能读取桌面应用的运行状态", http.StatusBadGateway)
+		return
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	for i, t := range targets {
+		reply[t.key()] = i < len(lines) && strings.TrimSpace(lines[i]) == "active"
+	}
+	jsonReply(w, reply)
+}
+
 // desktopApp serves one plugin application: its state, the jobs on it and,
 // while it runs, its display, clipboard and input method.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {

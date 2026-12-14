@@ -249,6 +249,21 @@ func TestDesktopAppResizeHTTP(t *testing.T) {
 	}
 }
 
+// The sidebar's read of which applications run names only installed, enabled
+// ones, and with the environment down every one is off.
+func TestDesktopAppsRunningHTTP(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "workshop", "repo-app", "Repo App")
+	w := request(s, "GET", "/api/desktop-apps/running?apps=workshop/repo-app,workshop/other-app,other/repo-app,bad", s.origin, "", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("running: %d %s", w.Code, w.Body.String())
+	}
+	var reply map[string]bool
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply) != 1 || reply["workshop/repo-app"] {
+		t.Fatalf("running with the environment down: %s", w.Body.String())
+	}
+}
+
 // A job on an application names it, holds the operation lock as any job
 // does, and its failure leads with the action on the application.
 func TestDesktopAppJobCarriesTarget(t *testing.T) {

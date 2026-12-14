@@ -1,0 +1,40 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { useWindowVisibility } from "./window-visibility";
+
+const POLL_MS = 5000;
+
+// Which plugin desktop applications run (keys plugin/app), for their entries in
+// the sidebar: read every 5 seconds while the environment is up and the window
+// shows, at once on refresh(), and set by an application's own page as it
+// reads its state (set). Nothing runs while the environment is down.
+export function useDesktopAppsRunning(keys, environmentUp) {
+  const windowVisible = useWindowVisibility();
+  const [running, setRunning] = useState({});
+  const [revision, setRevision] = useState(0);
+  const list = keys.join(",");
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!environmentUp) { setRunning({}); return; }
+    if (!list || !windowVisible) return;
+    let disposed = false, timer;
+    const read = async () => {
+      const id = ++asked.current;
+      try {
+        const value = await api("/desktop-apps/running?apps=" + encodeURIComponent(list));
+        if (!disposed && id === asked.current && value && typeof value === "object") setRunning(value);
+      } catch {
+        // The entries keep what they showed; the next read tries again.
+      }
+      if (!disposed) timer = setTimeout(read, POLL_MS);
+    };
+    read();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [list, environmentUp, windowVisible, revision]);
+  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  const set = useCallback((key, value) => {
+    asked.current++;
+    setRunning((current) => current[key] === value ? current : { ...current, [key]: value });
+  }, []);
+  return { running, refresh, set };
+}

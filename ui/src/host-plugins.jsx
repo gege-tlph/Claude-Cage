@@ -2,13 +2,15 @@ import { InlineSelect } from "./inline-select";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  Keyboard, LoaderCircle, Monitor, PanelLeft, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient, runtimeURL } from "./client-context.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { sameState } from "./workspace-state.mjs";
 import "./host-plugins.css";
+// The desktop applications' rows look like the Claude Desktop instances'.
+import "./claude-desktop.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -469,11 +471,33 @@ function PluginPageIcon({ src }) {
   return <img className="plugin-page-icon" src={src} alt="" draggable="false" onError={() => setFailed(true)} />;
 }
 
-export function PluginPagesNav({ pages, selected, floatingOpen = [], onOpen }) {
+// A desktop application's entry is a row like a Claude Desktop instance's:
+// ● while it runs, and 关闭 among the row's actions (onStop, with the
+// button as the confirmation's anchor). running: by plugin/app key.
+export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, onOpen, onStop }) {
   const tr = useTranslation();
   return pages.map(page => {
     const isSelected = !page.floating && selected === page.key;
     const isFloatingOpen = page.floating && floatingOpen.includes(page.key);
+    if (page.kind === "desktop-app") {
+      const runs = Boolean(running[`${page.plugin}/${page.app.id}`]);
+      return (
+        <div key={page.key} className={`account-desktop-row plugin-app-row ${isSelected ? "active" : ""}`.trim()}>
+          <button className="sidebar-link" aria-current={isSelected ? "page" : undefined}
+            onClick={() => onOpen(page)} aria-label={tr("打开 {0}", page.title) + (runs ? " " + tr("· 运行中") : "")}>
+            <PluginPageIcon key={page.icon} src={page.icon} />
+            {page.title}
+            {runs && <span className="account-desktop-status" aria-hidden="true">●</span>}
+          </button>
+          {runs && onStop && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
+            <button type="button" className="icon-button" aria-label={tr("关闭")} title={tr("关闭")}
+              onClick={(event) => onStop(page, event.currentTarget)}>
+              <Power size={14} />
+            </button>
+          </div>}
+        </div>
+      );
+    }
     return (
       <button key={page.key} className={`sidebar-link ${isSelected ? "selected" : ""}`}
         aria-current={isSelected ? "page" : undefined}

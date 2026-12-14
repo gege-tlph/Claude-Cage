@@ -2,8 +2,9 @@
    It covers its page; the glow and the dots come from startup-splash.css,
    the crab's moods from crab-motion.css. */
 .environment-veil {
-  /* The splash's own colours for its glow and dots (startup-splash.css). */
-  --splash-crab: #ee6e45;
+  /* The splash's own colours for its glow and dots (startup-splash.css);
+     an application's page sets its own (--veil-accent, icon-accent.mjs). */
+  --splash-crab: var(--veil-accent, #ee6e45);
   position: absolute;
   inset: 0;
   z-index: 6;

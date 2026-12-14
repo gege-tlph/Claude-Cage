@@ -31,6 +31,8 @@ const { page, browser, state, errors } = await createWorkbench({
       plugins: [plugin], catalog: [], entries: [], drafts: [], grants: [] } }));
     return page.route("**/api/desktop-apps/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      // The sidebar's entry reads whether the application runs.
+      if (path === "/api/desktop-apps/running") return route.fulfill({ json: { "codex-app/codex": app.running } });
       assert.ok(path.startsWith("/api/desktop-apps/codex-app/codex/"), path);
       const action = path.split("/").at(-1);
       if (route.request().method() === "GET") return route.fulfill({ json: app });

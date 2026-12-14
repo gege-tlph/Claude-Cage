@@ -791,6 +791,8 @@ export function DesktopPane({
   // keepsFullscreen: the application's windows stay in full screen
   // (linux-app-desktop.sh), so F11 does not reach them.
   keepsFullscreen = false,
+  // icon: the application's picture on the screen's veils, in place of the crab.
+  icon = "",
 }) {
   const tr = useTranslation();
   usePrivacyMask();
@@ -1043,7 +1045,7 @@ export function DesktopPane({
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
         <div className="remote-canvas" ref={box} />
-        {running ? <ScreenCover screen={screen} />
+        {running ? <ScreenCover screen={screen} icon={icon} />
           : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
       </div>
       {sizeError && screen.shown.shown && (

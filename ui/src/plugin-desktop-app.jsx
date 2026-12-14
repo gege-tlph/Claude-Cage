@@ -19,6 +19,7 @@ import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
 import {
   APP_TOOL_FLOWS, afterJob, appConfirm, appOpFailure, appPollInterval, appToolLabels, appWait, desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
+import { iconAccent } from "./icon-accent.mjs";
 import "./claude-desktop.css";
 
 // The job or opening whose failure the user closed, per application, for this
@@ -48,6 +49,9 @@ export function PluginDesktopApp({
   onConfirm,
   onProjectOpened,
   onTool,
+  // onRunning(key, running): the application's state as this page reads it,
+  // for its entry in the sidebar.
+  onRunning,
   offline = false,
   availability,
 }) {
@@ -66,6 +70,7 @@ export function PluginDesktopApp({
   const [startSent, setStartSent] = useState(false);
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
+  const [accent, setAccent] = useState("");
   const [closedFailure, setClosedFailureState] = useState(() => closedFailures.get(key) || "");
   const setClosedFailure = (id) => {
     closedFailures.set(key, id);
@@ -150,6 +155,15 @@ export function PluginDesktopApp({
     }
   };
 
+  useEffect(() => {
+    if (state) onRunning?.(key, running);
+  }, [key, Boolean(state), running]);
+  useEffect(() => {
+    let live = true;
+    setAccent("");
+    iconAccent(icon).then((value) => { if (live) setAccent(value); });
+    return () => { live = false; };
+  }, [icon]);
   // Another application, or the environment going down: read afresh.
   useEffect(() => {
     revision.current++;
@@ -232,7 +246,8 @@ export function PluginDesktopApp({
     </button>
   </>;
   return (
-    <section className="claude-desktop-view plugin-desktop-app" aria-label={title}>
+    <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
+      style={accent ? { "--veil-accent": accent } : undefined}>
       {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
       {directoryRequest && <ProjectDialog
         key={directoryRequest.id}
@@ -275,6 +290,7 @@ export function PluginDesktopApp({
               windowVisible={windowVisible}
               focused
               keepsFullscreen={Boolean(state?.fullscreen)}
+              icon={icon}
               onFocus={() => {}}
               keyboard={keyboard}
               systemClipboard={systemClipboard}

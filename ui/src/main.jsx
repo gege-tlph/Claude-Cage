@@ -53,7 +53,8 @@ import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp } from "./plugin-desktop-app";
-import { appSupported } from "./plugin-desktop-app-state.mjs";
+import { appConfirm, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { useDesktopAppsRunning } from "./desktop-apps-running.js";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
@@ -478,6 +479,9 @@ function App() {
   const openPage = pages.find(page => page.key === pluginView);
   // A plugin desktop application's page is open (plugin-desktop-app.jsx).
   const appPageOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
+  // Which applications run, for their entries' ● and 关闭 in the sidebar.
+  const appsRunning = useDesktopAppsRunning(pages.filter(page => page.kind === "desktop-app").map(page => `${page.plugin}/${page.app.id}`),
+    Boolean(status?.vm_running && status?.ready));
   // The application page the browser stepped in front of: a page the
   // application opened (its sign-in) shows the browser, and the
   // application taking the sign-in link back shows its page again.
@@ -762,6 +766,15 @@ function App() {
   };
   const confirm = (options) =>
     new Promise((resolve) => setDialog({ ...options, resolve }));
+  // 关闭 on a desktop application's entry in the sidebar: the same question
+  // as on its page, floating under the button; its page, open or not,
+  // follows the closing through the application's status.
+  const stopAppFromSidebar = async (page, anchor) => {
+    if (!(await confirm({ ...appConfirm("stop", page.title, true), anchor }))) return;
+    try { await api(desktopAppPath(page.plugin, page.app.id) + "/stop", {}); }
+    catch (error) { notify(error.message, "error"); }
+    appsRunning.refresh();
+  };
   // Settings saved while the environment runs that apply at its next start
   // (下次启动生效): the status bar's 待重启 is the reminder; asked only from it.
   const restartPending = status?.vm_running ? status.restart_pending ?? [] : [];
@@ -2632,7 +2645,8 @@ function App() {
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
-              floatingOpen: floatingPages.map(page => page.key), onView: openPluginView } : null}
+              floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
+              running: appsRunning.running, onStopApp: stopAppFromSidebar } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}
@@ -2788,6 +2802,7 @@ function App() {
                   systemClipboard={browser.capabilities?.systemClipboard !== false}
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onConfirm={confirm} onTool={failureTool}
+                  onRunning={appsRunning.set}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
                   offline={Boolean(connectionError)} availability={availability} />
                 : managementPage === "plugin-view" && pluginView.startsWith("app:") ? null

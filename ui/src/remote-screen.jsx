@@ -192,8 +192,8 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
 
 // The frozen frame and the screen's veils, over the screen in rootProps'
 // element. onReopen: offered on the veil after REOPEN_AFTER, when the screen
-// has an app to reopen.
-export function ScreenCover({ screen, onReopen }) {
+// has an app to reopen. icon: the application's picture in place of the crab.
+export function ScreenCover({ screen, onReopen, icon = "" }) {
   const tr = useTranslation();
   const { shown, machine, refs, nudged, nudge } = screen;
   const [reopening, setReopening] = useState(false);
@@ -215,13 +215,13 @@ export function ScreenCover({ screen, onReopen }) {
       // The first connection is a wait like the environment's: the same
       // veil and animation (environment-veil.jsx), shown only when the
       // connection takes longer than a moment.
-      <Veil key="waiting" waiting title={tr("正在连接画面")}
+      <Veil key="waiting" waiting title={tr("正在连接画面")} icon={icon}
         className={`screen-veil${shown.pending ? " screen-pending" : ""}${leaving}`} />
     )}
     {veil === "resting" && (
       // Retries, automatic or from the button, only spin its icon: the
       // title and the button stay as they are.
-      <Veil key="resting" title={tr("画面连接已断开")} className={`screen-veil${leaving}`}
+      <Veil key="resting" title={tr("画面连接已断开")} icon={icon} className={`screen-veil${leaving}`}
         action={<button type="button" className="primary" aria-busy={shown.retrying || undefined}
           onClick={() => machine.retryNow()}>
           <RefreshCw size={16} className={shown.retrying ? "spin" : undefined} aria-hidden="true" />{tr("重新连接画面")}
