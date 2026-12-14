@@ -31,7 +31,7 @@ import { installRemoteInput } from "./remote-input";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
-import { guestKeys } from "./guest-keys.mjs";
+import { F11, guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
 import { useAfterUnlock } from "./account-lock.js";
@@ -121,8 +121,9 @@ export const RemoteView = forwardRef(function RemoteView(
           },
         );
         rfb.current = client;
-        // A Linux guest takes key events as sent; see guest-keys.mjs.
-        keys = guestKeys(client.sendKey.bind(client));
+        // A Linux guest takes key events as sent; see guest-keys.mjs. The
+        // browser's windows stay in full screen (browser-visibility.mjs).
+        keys = guestKeys(client.sendKey.bind(client), globalThis, desktop ? undefined : new Set([F11]));
         client.sendKey = keys.sendKey;
         client.scaleViewport = true;
         client.resizeSession = false;

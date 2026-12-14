@@ -8,7 +8,11 @@ set -euo pipefail
 umask 077
 id=$1
 action=$2
+# fullscreen: keep the application's windows in its own full screen (see the
+# session below); window: leave them as they are.
+mode=${3:-window}
 [[ $id =~ ^[0-9a-f]{24}$ ]]
+[[ $mode == window || $mode == fullscreen ]]
 unit="desktop-$id"
 runtime="/run/$unit"
 record="/usr/local/lib/desktop-apps/$id/app.json"
@@ -46,6 +50,7 @@ set -euo pipefail
 umask 077
 base=$1
 record=$2
+mode=$3
 export XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID MANAGERPID
 rm -f "$XDG_RUNTIME_DIR/stopping"
@@ -276,6 +281,72 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "${command[@]}" >/dev/null 2>&1 &
 app=$!
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
+# Some applications draw window controls of their own in their window
+# (Electron's titleBarOverlay); the window manager cannot remove them, and they
+# leave only in the application's own full screen, which it enters on F11.
+# Press F11 for the active main window while it is not in full screen: at
+# most three times until it is, again after it leaves. Never while a modifier
+# is held, which would make it another shortcut.
+if [[ $mode == fullscreen ]]; then
+  python3 -I - <<'PYFULL' >/dev/null 2>&1 &
+import time
+from Xlib import X, XK, display
+from Xlib.ext import xtest
+
+conn = display.Display()
+root = conn.screen().root
+a_active = conn.intern_atom('_NET_ACTIVE_WINDOW')
+a_state = conn.intern_atom('_NET_WM_STATE')
+a_full = conn.intern_atom('_NET_WM_STATE_FULLSCREEN')
+a_hidden = conn.intern_atom('_NET_WM_STATE_HIDDEN')
+a_type = conn.intern_atom('_NET_WM_WINDOW_TYPE')
+a_normal = conn.intern_atom('_NET_WM_WINDOW_TYPE_NORMAL')
+a_transient = conn.intern_atom('WM_TRANSIENT_FOR')
+f11 = conn.keysym_to_keycode(XK.string_to_keysym('F11'))
+held = X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask
+presses = {}
+last = {}
+
+def values(win, atom):
+    prop = win.get_full_property(atom, X.AnyPropertyType)
+    return list(prop.value) if prop is not None else []
+
+def check():
+    prop = root.get_full_property(a_active, X.AnyPropertyType)
+    wid = int(prop.value[0]) if prop is not None and len(prop.value) else 0
+    if not wid:
+        return
+    win = conn.create_resource_object('window', wid)
+    if win.get_full_property(a_transient, X.AnyPropertyType) is not None:
+        return
+    kinds = values(win, a_type)
+    if kinds and a_normal not in kinds:
+        return
+    state = values(win, a_state)
+    if a_full in state:
+        presses.pop(wid, None)
+        return
+    if a_hidden in state or win.get_attributes().map_state != X.IsViewable:
+        return
+    now = time.monotonic()
+    if presses.get(wid, 0) >= 3 or now - last.get(wid, -10) < 2:
+        return
+    if root.query_pointer().mask & held:
+        return
+    presses[wid] = presses.get(wid, 0) + 1
+    last[wid] = now
+    xtest.fake_input(conn, X.KeyPress, f11)
+    xtest.fake_input(conn, X.KeyRelease, f11)
+    conn.sync()
+
+while True:
+    try:
+        check()
+    except Exception:
+        pass
+    time.sleep(.3)
+PYFULL
+fi
 . /usr/local/lib/desktop-start.sh
 desktop_follow "$app" "$notify"
 SESSION
@@ -292,5 +363,5 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property=NotifyAccess=all --property=TimeoutStartSec=180 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/workbench/environment \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record"
+  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "$mode"
 ok=1

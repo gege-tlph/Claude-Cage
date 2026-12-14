@@ -60,6 +60,13 @@ type desktopAppTarget struct {
 
 func (t desktopAppTarget) key() string { return t.plugin + "/" + t.app.ID }
 
+// fullscreen: the application's windows stay in its own full screen
+// (desktopAppReview fullscreen).
+func (t desktopAppTarget) fullscreen() bool {
+	review, ok := reviewedDesktopApps[t.plugin]
+	return ok && review.appID == t.app.ID && review.fullscreen
+}
+
 // desktopAppTarget finds an application of an installed, enabled plugin that
 // this version can run.
 func (s *Server) desktopAppTarget(plugin, app string) (desktopAppTarget, bool) {
@@ -149,6 +156,9 @@ type desktopAppState struct {
 	Previous  string `json:"previous_version,omitempty"`
 	Running   bool   `json:"running"`
 	Failed    bool   `json:"failed"`
+	// Fullscreen: the session keeps the application's windows in full
+	// screen, and its screen gets no F11.
+	Fullscreen bool `json:"fullscreen,omitempty"`
 	// FailureReason is oom-kill when the system ended the application to free memory.
 	FailureReason string `json:"failure_reason,omitempty"`
 	// Op, Busy, Action, Message, Error and Failure: the application's
@@ -233,6 +243,7 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		if state.Running {
 			s.desktopAppOps.clearError(target.id)
 		}
+		state.Fullscreen = target.fullscreen()
 		op := s.desktopAppOps.snapshot(target.id)
 		state.Op, state.Busy, state.Action, state.Message, state.Failure = op.id, op.busy, op.action, op.message, op.failure
 		if op.failure != nil {
@@ -470,7 +481,11 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	// Claude Desktop (linux-app-desktop.sh TimeoutStartSec).
 	ctx, cancel := context.WithTimeout(ctx, cage.ClaudeDesktopOpenTimeout)
 	defer cancel()
-	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s", shellescape.Quote(linuxAppDesktop), t.id, action)
+	mode := "window"
+	if t.fullscreen() {
+		mode = "fullscreen"
+	}
+	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s", shellescape.Quote(linuxAppDesktop), t.id, action, mode)
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	var output bytes.Buffer

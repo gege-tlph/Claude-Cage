@@ -26,7 +26,7 @@ import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
 import { commitDesktopText } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
-import { guestKeys } from "./guest-keys.mjs";
+import { F11, guestKeys } from "./guest-keys.mjs";
 import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
 import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
@@ -788,6 +788,9 @@ export function DesktopPane({
   opening = false,
   openable = true,
   environment = true,
+  // keepsFullscreen: the application's windows stay in full screen
+  // (linux-app-desktop.sh), so F11 does not reach them.
+  keepsFullscreen = false,
 }) {
   const tr = useTranslation();
   usePrivacyMask();
@@ -884,7 +887,7 @@ export function DesktopPane({
           credentials: { password },
         });
         rfb.current = client;
-        keys = guestKeys(client.sendKey.bind(client));
+        keys = guestKeys(client.sendKey.bind(client), globalThis, keepsFullscreen ? new Set([F11]) : undefined);
         client.sendKey = keys.sendKey;
         client.scaleViewport = true;
         client.background = "var(--paper)";

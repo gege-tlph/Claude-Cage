@@ -313,6 +313,36 @@ func TestDesktopAppSessionUsesHiDPIAndForkTimeouts(t *testing.T) {
 	}
 }
 
+// Codex alone keeps its windows in its own full screen: its session gets the
+// mode, presses F11 only while the active main window is not in full screen,
+// and passes the mode on to the session.
+func TestDesktopAppFullscreenIsCodexOnly(t *testing.T) {
+	codex := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}}
+	if !codex.fullscreen() {
+		t.Fatal("Codex is not kept in full screen")
+	}
+	for _, other := range []desktopAppTarget{
+		{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "antigravity"}},
+		{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "other"}},
+		{plugin: "p", app: hostbridge.DesktopApp{ID: "codex"}},
+	} {
+		if other.fullscreen() {
+			t.Fatalf("%s is kept in full screen", other.key())
+		}
+	}
+	for _, want := range []string{
+		`[[ $mode == window || $mode == fullscreen ]]`,
+		`if [[ $mode == fullscreen ]]; then`,
+		`if a_full in state:`,
+		`if root.query_pointer().mask & held:`,
+		`"$base" "$record" "$mode"`,
+	} {
+		if !strings.Contains(linuxAppDesktop, want) {
+			t.Fatalf("linux-app-desktop.sh lacks %q", want)
+		}
+	}
+}
+
 func TestDesktopAppFailuresFollowTheFormat(t *testing.T) {
 	cause := errors.New("exit status 1")
 	err := desktopAppInstallFailure("Codex", false, cause, "desktop-app-key-mismatch\n")

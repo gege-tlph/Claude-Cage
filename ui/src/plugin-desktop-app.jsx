@@ -274,6 +274,7 @@ export function PluginDesktopApp({
               visible={visible && !(job?.running && ownJob && job.kind === "desktop-app-update")}
               windowVisible={windowVisible}
               focused
+              keepsFullscreen={Boolean(state?.fullscreen)}
               onFocus={() => {}}
               keyboard={keyboard}
               systemClipboard={systemClipboard}

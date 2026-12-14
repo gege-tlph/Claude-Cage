@@ -15,10 +15,15 @@ import (
 // uncompressed file bytes) of the reviewed releases, and the exact HTTPS hosts
 // its installer may reach beyond the environment's own package sources.
 // Review the market package before adding a digest or a host.
+// fullscreen: the application draws window controls of its own in its window
+// (Electron's titleBarOverlay) that leave only in its own full screen, which
+// it enters on F11; its session keeps its windows there
+// (linux-app-desktop.sh) and the workbench withholds F11 from its screen.
 type desktopAppReview struct {
 	appID      string
 	digests    []string
 	httpsHosts []string
+	fullscreen bool
 }
 
 var reviewedDesktopApps = map[string]desktopAppReview{
@@ -29,6 +34,7 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			"3904bea2b5496794389fc337290997f17b49e48a8dc56eb8dda6421a760e7f32", // 0.1.1
 		},
 		httpsHosts: []string{"persistent.oaistatic.com"},
+		fullscreen: true,
 	},
 	"antigravity-app": {
 		appID: "antigravity",
