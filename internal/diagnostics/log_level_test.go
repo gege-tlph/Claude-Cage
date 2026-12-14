@@ -70,7 +70,15 @@ func TestGuestRunnerDistinguishesRequestedStopFromFailure(t *testing.T) {
 		{"closed-log", `print("event")`, false, true, 0},
 		{"closed-log-failure", `print("event"); exit(7)`, false, true, 7},
 		{"closed-log-flood", `import sys; sys.stderr.write("x"*32000+"\n"+"event\n"*200000); exit(9)`, false, true, 9},
-		{"closed-log-at-stop", `import signal; signal.signal(signal.SIGTERM,lambda *_:(print('stopping',flush=True),exit(143))); print('ready',flush=True); signal.pause()`, true, true, 0},
+		// SIGTERM may arrive before the ready write returns. A second print
+		// in that handler can re-enter Python's buffered writer and exit 1.
+		{"closed-log-at-stop", `import os, signal
+def stop(*_):
+    os.write(1, b"stopping\n")
+    os._exit(143)
+signal.signal(signal.SIGTERM, stop)
+os.write(1, b"ready\n")
+signal.pause()`, true, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := filepath.Join(t.TempDir(), "runner.py")
