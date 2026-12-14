@@ -537,10 +537,12 @@ func agentDoctor(ctx context.Context, path string, clientOnly bool) map[string]a
 			if proxy, e := workbench.AgentCall(ctx, path, "proxy.status", nil); e == nil {
 				result["proxy"] = proxy
 				var view struct {
-					Active        bool  `json:"active"`
-					Running       bool  `json:"running"`
-					CoreAvailable *bool `json:"core_available"`
-					Sources       []any `json:"sources"`
+					Active        bool   `json:"active"`
+					Running       bool   `json:"running"`
+					State         string `json:"state"`
+					RouteError    string `json:"route_error"`
+					CoreAvailable *bool  `json:"core_available"`
+					Sources       []any  `json:"sources"`
 				}
 				_ = json.Unmarshal(proxy, &view)
 				if view.CoreAvailable != nil && !*view.CoreAvailable {
@@ -550,6 +552,9 @@ func agentDoctor(ctx context.Context, path string, clientOnly bool) map[string]a
 				switch {
 				case len(view.Sources) == 0:
 					add("proxy_missing", "blocked", "proxy.import")
+				case view.State == "unapplied" && view.RouteError == "":
+					// Reapply the saved route. Selecting just its exit drops the relay hops.
+					add("proxy_unapplied", "blocked", "proxy.restart")
 				case !view.Active:
 					add("proxy_unapplied", "blocked", "proxy.select")
 				case !view.Running:
