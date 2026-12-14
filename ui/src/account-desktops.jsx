@@ -119,6 +119,16 @@ function DesktopAccountLabel({ account, close }) {
   </>;
 }
 
+// A plugin desktop application's title: its name after the icon that
+// closes it (plugin-desktop-app.jsx).
+export function DesktopNameLabel({ name, close }) {
+  const icon = <Monitor size={20} strokeWidth={1.75} aria-hidden="true" />;
+  return <>
+    {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
+    <span className="account-desktop-label">{name}</span>
+  </>;
+}
+
 function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick, ...props }) {
   return (
     <button
@@ -740,8 +750,14 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   );
 }
 
-function DesktopPane({
+// DesktopPane is one Desktop's screen with its title bar. A plugin desktop
+// application (plugin-desktop-app.jsx) uses it too: path is where its display,
+// clipboard and input are served, name its title.
+export function DesktopPane({
   account,
+  path: servedAt,
+  name,
+  inputLabel = "Claude Desktop 输入",
   heading,
   headerActions,
   closeLabel = "关闭实例",
@@ -775,6 +791,8 @@ function DesktopPane({
 }) {
   const tr = useTranslation();
   usePrivacyMask();
+  const base = servedAt || entry(account.id);
+  const paneName = name ?? title(account);
   const running = Boolean(account.running) && environment;
   const closeIcon = running ? { label: closeLabel, disabled: busy, onClose: close } : undefined;
   const box = useRef(null);
@@ -815,11 +833,11 @@ function DesktopPane({
     if (!clipboardState.connected) return;
     clipboardReady.current = false;
     const clipboard = shareClipboard({
-      connect: () => new WebSocket(runtimeSocketURL(entry(account.id) + "/clipboard")),
+      connect: () => new WebSocket(runtimeSocketURL(base + "/clipboard")),
       native,
       onStatus: (text, tone) => current.current.onStatus?.(text, tone),
       setActive: (active) => { clipboardReady.current = Boolean(active); },
-      memory: clipboardMemory(runtimeSocketURL(entry(account.id) + "/clipboard")),
+      memory: clipboardMemory(runtimeSocketURL(base + "/clipboard")),
       isVisible: () => clipboardVisibleRef.current,
     });
     clipboardRef.current = clipboard;
@@ -828,7 +846,7 @@ function DesktopPane({
       clipboardRef.current = null;
       clipboard.dispose();
     };
-  }, [account.id, account.generation, clipboardState.connected]);
+  }, [account.id, account.generation, base, clipboardState.connected]);
   useEffect(() => {
     clipboardRef.current?.setVisible(clipboardState.pollingVisible);
   }, [clipboardState.pollingVisible]);
@@ -853,7 +871,7 @@ function DesktopPane({
       sizing;
     const valid = () => live && current.current.visible;
     setSizeError(false);
-    const path = entry(account.id);
+    const path = base;
     const stopSizing = () => {
       sizing?.dispose();
       sizing = undefined;
@@ -960,7 +978,7 @@ function DesktopPane({
                 },
                 valid,
               ),
-              inputLabel: "Claude Desktop 输入",
+              inputLabel,
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
@@ -999,18 +1017,18 @@ function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, screenVisible, running, attempt]);
+  }, [account.id, base, screenVisible, running, attempt]);
   return (
     <section
       className="account-desktop-pane"
       id={"desktop-pane-" + account.id}
-      aria-label={title(account)}
+      aria-label={paneName}
       data-focused={focused}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}>
-        <strong className="account-desktop-title" title={title(account)}>
+      <DesktopTitleBar toolbar={toolbar} name={paneName} split={split} className={headerActions ? "account-browser-header" : undefined}>
+        <strong className="account-desktop-title" title={paneName}>
           {/* A stopped instance has nothing to close: its icon stays an icon. */}
           {typeof heading === "function" ? heading(closeIcon) : heading ?? <DesktopAccountLabel account={account} close={closeIcon} />}
         </strong>

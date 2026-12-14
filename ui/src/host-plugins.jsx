@@ -87,6 +87,16 @@ function contributions(item) {
           : translate("在侧栏添加一个页面。页面在隔离的框架中运行，只能使用这个插件自己的工具。它不能打开网页。")),
     });
   }
+  // A desktop application the plugin installs in the environment: its name
+  // and where it is installed from.
+  for (const app of contributes.desktop_apps || []) {
+    list.push({
+      key: `app:${app.id}`,
+      icon: Monitor,
+      title: translate("桌面应用「{0}」", app.title || app.id),
+      text: translate(app.source === "apt" ? "来源：官方软件源" : "来源：官方下载站点"),
+    });
+  }
   return list;
 }
 const contributionText = item => contributions(item).map(entry => entry.title).join(translate("；"));
@@ -100,6 +110,7 @@ export function purposes(item) {
   const list = [];
   if (contributes.mcp_servers?.length) list.push("Claude 工具");
   if (contributes.views?.length) list.push("界面扩展");
+  if (contributes.desktop_apps?.length) list.push("桌面应用");
   return list;
 }
 // categoryNames are the market's sections. The app lists only those it
@@ -430,6 +441,19 @@ export function pluginPages(model) {
         view,
         title,
         floating: view.presentation === "floating",
+        icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "",
+      });
+    }
+    // A desktop application of a plugin inside the environment opens as a
+    // page of its own (plugin-desktop-app.jsx).
+    if (plugin.kind !== "guest") continue;
+    for (const app of plugin.contributes?.desktop_apps || []) {
+      pages.push({
+        key: `app:${plugin.name}/${app.id}`,
+        kind: "desktop-app",
+        plugin: plugin.name,
+        app,
+        title: app.title || pluginTitle(plugin),
         icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "",
       });
     }

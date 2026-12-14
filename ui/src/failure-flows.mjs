@@ -210,6 +210,17 @@ export async function desktopFlow(api, ...actions) {
   return job;
 }
 
+// appFlow is desktopFlow for a plugin desktop application served at path
+// (plugin-desktop-app-state.mjs desktopAppPath).
+export async function appFlow(api, path, ...actions) {
+  let job;
+  for (const action of actions) {
+    const accepted = await api(`${path}/${action}`, {});
+    job = ended(await waitForJob(api, accepted.id));
+  }
+  return job;
+}
+
 // restoreFerry builds the Ferry chain again (restoreFerryChain), then carries
 // the flow through: the network is checked again with the environment
 // running, else start() starts it.

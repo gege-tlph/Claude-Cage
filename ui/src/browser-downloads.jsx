@@ -93,7 +93,9 @@ export function useDownloadPrompt(kind) {
   return useSyncExternalStore(subscribeDownloadPrompt, () => readDownloadPrompt(kind), () => false);
 }
 
-export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible = true) {
+// appName: the plugin desktop application whose page shows, "" for Claude
+// Desktop; the toast names it.
+export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible = true, appName = "") {
   const connection = getClientContext().connection_id;
   const windowShown = useRef(windowVisible);
   windowShown.current = windowVisible;
@@ -108,6 +110,8 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
   viewVisible.current = desktopVisible;
   const status = useRef(onStatus);
   status.current = onStatus;
+  const handedTo = useRef(appName);
+  handedTo.current = appName;
   useEffect(() => {
     if (!ready) {
       setFiles({ uploads: [], downloads: [] });
@@ -144,7 +148,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
             } else {
               await native("uploadHostFiles", { ...body, selection: selection.fileSelection });
               await api("/input/files/finish", body);
-              status.current?.("所选文件已交给 Claude Desktop");
+              status.current?.(handedTo.current ? translate("所选文件已交给 {0}", handedTo.current) : "所选文件已交给 Claude Desktop");
             }
           } catch (error) {
             assertConnection(connection);

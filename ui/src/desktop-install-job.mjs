@@ -23,6 +23,22 @@ export function desktopPageJob(job) {
   return Boolean(job?.kind) && DESKTOP_PAGE_JOBS.includes(job.kind);
 }
 
+// A plugin desktop application's jobs (desktop_apps.go): install, update,
+// remove, open and close. Each names its application in target
+// ("<plugin>/<app>") and belongs to that application's page as the Desktop's
+// belong to the Desktop page: home stays quiet, the status bar says the step.
+// They hold the operation lock as any job does.
+export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove", "desktop-app-start", "desktop-app-stop"];
+
+export function appPageJob(job, target = "") {
+  return Boolean(job?.kind) && APP_PAGE_JOBS.includes(job.kind) && (!target || job.target === target);
+}
+
+// pageJob: a job whose progress and failure one page owns.
+export function pageJob(job) {
+  return desktopPageJob(job) || appPageJob(job);
+}
+
 // The install (下载并安装, 更新 / 修复安装) holds the backend's operation lock
 // shared: 新建终端, 添加项目, 打开文件, 重命名, 编辑项目, 移除项目, 恢复编辑器 and
 // closing a terminal run during it (op_shared.go, lock-design.md, cage-6d

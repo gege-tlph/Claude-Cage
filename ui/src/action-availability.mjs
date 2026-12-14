@@ -21,7 +21,7 @@
 //   guestChoiceReady  the guest system needs no choice, or a valid one is made
 //   startRequest      a start was sent and the status does not show it yet
 
-import { desktopPageJob, lockBusy } from "./desktop-install-job.mjs";
+import { lockBusy, pageJob } from "./desktop-install-job.mjs";
 
 // The jobs that stop, restart or replace the environment's browser, or leave
 // it not ready (internal/workbench, 12-12):
@@ -71,9 +71,9 @@ export function browserJob(job) {
 }
 
 // A job the workbench shows as its own: any but the Claude Desktop page's
-// (desktop-install-job.mjs desktopPageJob).
+// and a plugin desktop application page's (desktop-install-job.mjs pageJob).
 export function environmentJob(s) {
-  return jobRunning(s) && !desktopPageJob(s.job);
+  return jobRunning(s) && !pageJob(s.job);
 }
 
 // The request can reach the backend, which takes it.

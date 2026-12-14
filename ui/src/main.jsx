@@ -52,6 +52,8 @@ import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "
 import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
+import { PluginDesktopApp } from "./plugin-desktop-app";
+import { appSupported } from "./plugin-desktop-app-state.mjs";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
@@ -104,7 +106,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { desktopPageJob, sharedLockJob } from "./desktop-install-job.mjs";
+import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
@@ -344,7 +346,8 @@ function App() {
   // and the home page's 正在处理 follow it.
   const installRunning = sharedLockJob(status?.job);
   const desktopPageBusy = busy && desktopPageJob(status.job);
-  const environmentBusy = busy && !desktopPageBusy;
+  // A plugin desktop application's job is its page's in the same way.
+  const environmentBusy = busy && !pageJob(status.job);
   // The browser and Claude Desktop pages keep their place while the
   // environment stops, starts or checks the network: a veil names that state
   // instead of a jump to the home page (environment-veil.mjs, 10a). The
@@ -357,11 +360,12 @@ function App() {
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
-  const setupProgress = status?.job?.setup_progress && !desktopPageJob(status.job) && (busy || status.job.error);
+  const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
-  // the red dot on 操作日志 as for any failure, and home stays quiet.
-  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && desktopPageJob(status.job));
+  // the red dot on 操作日志 as for any failure, and home stays quiet. So is
+  // a plugin desktop application's, on its page (plugin-desktop-app.jsx).
+  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && pageJob(status.job));
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -470,8 +474,10 @@ function App() {
   const pluginsAvailable = Boolean(status?.local_vm_storage) || remotePluginsSupported;
   // The plugin list stays current, slowly, so plugin pages can sit in the main sidebar.
   const hostPlugins = useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light"));
-  const pages = pluginPages(hostPlugins);
+  const pages = pluginPages(hostPlugins).filter(page => page.kind !== "desktop-app" || appSupported(status));
   const openPage = pages.find(page => page.key === pluginView);
+  // A plugin desktop application's page is open (plugin-desktop-app.jsx).
+  const appPageOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
   const floatingPages = floatingPluginViews
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
@@ -731,7 +737,11 @@ function App() {
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
-  const desktopFiles = useDesktopFiles(liveReady, notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
+  // The computer's file chooser answers a Desktop's request while the Desktop
+  // page shows, or a plugin desktop application's while its page does.
+  const desktopFiles = useDesktopFiles(liveReady, notify,
+    (desktopOpen && !managementPage || appPageOpen) && !settingsOpen && !storageRecovery && windowVisible, windowVisible,
+    appPageOpen ? openPage.app.title || openPage.app.id : "");
   // Every download reaches the notices and 自动另存为; each 下载 list shows
   // only its own: the browser's on its toolbar, a Desktop's on its title bar.
   const browserDownloads = browser.downloads || [];
@@ -2751,7 +2761,17 @@ function App() {
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
               </header>
               <div className="management-content">
-                {managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
+                {appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                  plugin={openPage.plugin} app={openPage.app} status={status}
+                  uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
+                  visible={!settingsOpen} keyboard={status.keyboard}
+                  systemClipboard={browser.capabilities?.systemClipboard !== false}
+                  onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
+                  onConfirm={confirm} onTool={failureTool}
+                  onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
+                  offline={Boolean(connectionError)} availability={availability} />
+                : managementPage === "plugin-view" && pluginView.startsWith("app:") ? null
+                : managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
                   onConfirm={confirm} onNotify={notify} onOpenUrl={async url => Boolean(await openBrowserPage(url, false))} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}

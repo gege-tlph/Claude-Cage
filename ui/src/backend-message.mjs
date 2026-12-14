@@ -21,6 +21,12 @@ const JOB_NAMES = new Set([
   "关闭 Claude Desktop",
   "重置环境与换机",
   "恢复旧环境",
+  // A plugin desktop application's jobs (desktop_apps.go).
+  "安装应用",
+  "更新应用",
+  "卸载应用",
+  "打开应用",
+  "关闭应用",
   "本次操作",
 ]);
 
