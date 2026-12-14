@@ -32,6 +32,7 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
+import { useWorkbenchReady } from "./use-workbench-ready";
 import { api, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
@@ -338,7 +339,6 @@ function App() {
     browserStreamReady = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
     refreshStatus = useRef(null),
-    launchAcknowledged = useRef(false),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
@@ -1788,25 +1788,7 @@ function App() {
   useEffect(() => {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
-  const statusLoaded = Boolean(status);
-  useEffect(() => {
-    if (!settings || !statusLoaded || fatal || connectionError || launchAcknowledged.current || !nativeAvailable()) return;
-    // Effects run after the workbench render commits. HTML navigation alone
-    // cannot confirm a successful upgrade when session/API startup failed.
-    let live = true;
-    let timer;
-    const acknowledge = () => {
-      native("workbenchReady").then((accepted) => {
-        if (!live) return;
-        if (accepted === true) launchAcknowledged.current = true;
-        else timer = setTimeout(acknowledge, 3000);
-      }).catch(() => {
-        if (live) timer = setTimeout(acknowledge, 3000);
-      });
-    };
-    acknowledge();
-    return () => { live = false; clearTimeout(timer); };
-  }, [settings, statusLoaded, fatal, connectionError]);
+  useWorkbenchReady(Boolean(settings && status && !fatal && !connectionError));
   const notificationPrefsRef = useRef(defaultNotificationPreferences);
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
