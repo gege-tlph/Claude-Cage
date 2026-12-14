@@ -1,0 +1,134 @@
+With CAGE_SDL_EMBED set, the SDL display serves a host program that places
+each output's window inside its own window: every head gets a hidden,
+borderless window from the start (a disabled head keeps its window), titled
+cage-head-<index>, never resized by QEMU. Each head reports its size as
+soon as its window exists, so the guest sees every output connected from
+boot; resizing a window from outside reports the new size. A head created
+before the guest's GL contexts joins head 0's share group, where guest
+textures live.
+
+--- a/include/ui/sdl2.h
++++ b/include/ui/sdl2.h
+@@ -55,6 +55,7 @@
+ #endif
+ };
+ 
++bool sdl2_embedded(void);
+ void sdl2_window_create(struct sdl2_console *scon);
+ void sdl2_window_destroy(struct sdl2_console *scon);
+ void sdl2_window_resize(struct sdl2_console *scon);
+--- a/ui/sdl2.c
++++ b/ui/sdl2.c
+@@ -80,6 +80,24 @@
+     return NULL;
+ }
+ 
++/*
++ * With CAGE_SDL_EMBED set, another program places each output's window
++ * inside its own: every graphic console gets a window from the start, kept
++ * hidden and borderless until that program shows it, titled
++ * "cage-head-<index>", and sized only by that program. Each head reports
++ * a size (ui_info) as soon as its window exists, so the guest sees every
++ * output connected from boot; later window resizes report new sizes.
++ */
++bool sdl2_embedded(void)
++{
++    static int embedded = -1;
++
++    if (embedded < 0) {
++        embedded = g_getenv("CAGE_SDL_EMBED") != NULL;
++    }
++    return embedded;
++}
++
+ void sdl2_window_create(struct sdl2_console *scon)
+ {
+     int flags = 0;
+@@ -97,6 +115,9 @@
+     if (scon->hidden) {
+         flags |= SDL_WINDOW_HIDDEN;
+     }
++    if (sdl2_embedded()) {
++        flags |= SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS;
++    }
+ #ifdef CONFIG_OPENGL
+     if (scon->opengl) {
+         flags |= SDL_WINDOW_OPENGL;
+@@ -120,6 +141,15 @@
+         SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver);
+         SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
+ 
++        /*
++         * Guest textures come from contexts shared with head 0's. A head
++         * created before them must join that share group explicitly.
++         */
++        if (sdl2_embedded() && scon->idx && sdl2_console[0].winctx) {
++            SDL_GL_MakeCurrent(sdl2_console[0].real_window,
++                               sdl2_console[0].winctx);
++            SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
++        }
+         scon->winctx = SDL_GL_CreateContext(scon->real_window);
+         SDL_GL_SetSwapInterval(0);
+ 
+@@ -132,6 +162,15 @@
+     }
+ 
+     sdl_update_caption(scon);
++
++    if (sdl2_embedded()) {
++        QemuUIInfo info = {
++            .width = surface_width(scon->surface),
++            .height = surface_height(scon->surface),
++        };
++
++        qemu_console_set_ui_info(scon->dcl.con, &info, false);
++    }
+ }
+ 
+ void sdl2_window_destroy(struct sdl2_console *scon)
+@@ -154,7 +193,7 @@
+ 
+ void sdl2_window_resize(struct sdl2_console *scon)
+ {
+-    if (!scon->real_window) {
++    if (!scon->real_window || sdl2_embedded()) {
+         return;
+     }
+ 
+@@ -180,6 +219,12 @@
+     char icon_title[1024];
+     const char *status = "";
+ 
++    if (sdl2_embedded()) {
++        snprintf(win_title, sizeof(win_title), "cage-head-%d", scon->idx);
++        SDL_SetWindowTitle(scon->real_window, win_title);
++        return;
++    }
++
+     if (!runstate_is_running()) {
+         status = " [Stopped]";
+     } else if (gui_grab) {
+--- a/ui/sdl2-gl.c
++++ b/ui/sdl2-gl.c
+@@ -90,7 +90,8 @@
+ 
+     scon->surface = new_surface;
+ 
+-    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con)) {
++    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con) &&
++        !sdl2_embedded()) {
+         qemu_gl_fini_shader(scon->gls);
+         scon->gls = NULL;
+         sdl2_window_destroy(scon);
+--- a/ui/sdl2-2d.c
++++ b/ui/sdl2-2d.c
+@@ -72,7 +72,8 @@
+         scon->texture = NULL;
+     }
+ 
+-    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con)) {
++    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con) &&
++        !sdl2_embedded()) {
+         sdl2_window_destroy(scon);
+         return;
+     }
