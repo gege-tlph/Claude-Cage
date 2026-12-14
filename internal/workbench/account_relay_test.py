@@ -1,6 +1,7 @@
-"""Run on Linux with permission to create a temporary network namespace."""
+"""The host tools case additionally requires a privileged Linux network namespace."""
+import asyncio
 import os
-from pathlib import Path
+import runpy
 import select
 import shutil
 import socket
@@ -8,6 +9,53 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+@unittest.skipUnless(hasattr(asyncio, "start_unix_server"), "the guest relay uses Unix domain sockets")
+class AccountDNSTest(unittest.IsolatedAsyncioTestCase):
+    async def test_dns_survives_busy_connections_and_identifies_udp(self):
+        script = Path(__file__).with_name("account-relay.py")
+        received = []
+
+        async def upstream(reader, writer):
+            try:
+                request = await reader.readuntil(b"\r\n\r\n")
+                received.append(request.split(b"\r\n", 1)[0])
+                self.assertEqual(await reader.readexactly(5), b"query")
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nreply")
+                await writer.drain()
+            finally:
+                writer.close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            endpoint = str(Path(directory) / "dns.sock")
+            with patch.object(sys, "argv", [str(script), endpoint, "", "", "18962"]):
+                relay = runpy.run_path(str(script))
+            while not relay["slots"].locked():
+                await relay["slots"].acquire()
+            async with await asyncio.start_unix_server(upstream, endpoint):
+                udp = relay["UDP"]()
+                done = asyncio.get_running_loop().create_future()
+
+                class Transport:
+                    def sendto(self, data, peer):
+                        done.set_result(data)
+
+                udp.connection_made(Transport())
+                udp.datagram_received(b"query", ("127.0.0.1", 12345))
+                self.assertEqual(await asyncio.wait_for(done, 2), b"reply")
+                async with await asyncio.start_server(relay["dns_tcp"], "127.0.0.1", 0) as server:
+                    reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+                    try:
+                        writer.write(b"\x00\x05query")
+                        await writer.drain()
+                        self.assertEqual(await asyncio.wait_for(reader.readexactly(7), 2), b"\x00\x05reply")
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+            self.assertEqual(received, [b"POST /dns?udp=1 HTTP/1.1", b"POST /dns HTTP/1.1"])
 
 
 @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0 and shutil.which("ip"),

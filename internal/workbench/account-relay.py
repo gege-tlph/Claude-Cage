@@ -15,6 +15,8 @@ STDIN_AUTH = "--stdin-auth" in sys.argv[5:]
 AUTH_HEADER = b""
 MAX_DNS = 65535
 slots = asyncio.Semaphore(96)
+# Long-running connections must not consume the entire DNS queue.
+dns_slots = asyncio.Semaphore(32)
 browser_slots = asyncio.Semaphore(48)
 tools_slots = asyncio.Semaphore(32)
 
@@ -147,11 +149,12 @@ async def tcp(reader, writer):
         writer.close()
 
 
-async def dns(query):
-    if not query or len(query) > MAX_DNS or slots.locked():
+async def dns(query, *, udp=False):
+    if not query or len(query) > MAX_DNS or dns_slots.locked():
         raise ValueError("invalid DNS request")
-    async with slots:
-        header = f"POST /dns HTTP/1.1\r\nHost: resolver\r\nConnection: close\r\nContent-Length: {len(query)}\r\n\r\n".encode()
+    async with dns_slots:
+        endpoint = "/dns?udp=1" if udp else "/dns"
+        header = f"POST {endpoint} HTTP/1.1\r\nHost: resolver\r\nConnection: close\r\nContent-Length: {len(query)}\r\n\r\n".encode()
         reader, writer, _ = await upstream(header, query)
         try:
             return await asyncio.wait_for(read_dns(reader), 25)
@@ -173,12 +176,12 @@ class UDP(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data, peer):
-        if not slots.locked():
+        if not dns_slots.locked():
             asyncio.create_task(self.reply(data, peer))
 
     async def reply(self, data, peer):
         try:
-            self.transport.sendto(await dns(data), peer)
+            self.transport.sendto(await dns(data, udp=True), peer)
         except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError):
             pass
 
@@ -238,4 +241,5 @@ async def main():
         server.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

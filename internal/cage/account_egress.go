@@ -19,6 +19,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	gvDNS "github.com/containers/gvisor-tap-vsock/pkg/services/dns"
 	"github.com/miekg/dns"
 )
 
@@ -406,6 +407,9 @@ func (n *nodeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "DNS unavailable", 502)
 			return
 		}
+		// Older relays did not distinguish UDP from TCP. They still need
+		// a complete, compressed answer for TCP retries.
+		gvDNS.FitReply(&q, ans, r.URL.Query().Get("udp") == "1")
 		wire, err := ans.Pack()
 		if err != nil {
 			http.Error(w, "DNS unavailable", 502)
