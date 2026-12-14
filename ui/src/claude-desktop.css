@@ -125,6 +125,9 @@
 .account-desktop-pane header > .desktop-toolbar-pin {width:28px;height:28px;min-height:28px;color:var(--muted);}
 .desktop-toolbar-pin:is(:hover, :focus-visible) {color:var(--strong);}
 .desktop-toolbar-pin[aria-pressed="true"] {color:var(--accent);}
+/* The pin's weight is its head, above the glyph's centre: lowered so it sits
+   level with the icons before it. */
+.desktop-toolbar-pin > svg {translate:0 .5px;}
 /* 向右拆分, 移出分屏 and 退出分屏 as the pin; 退出分屏 does not
    take the free space here as on a terminal's header (style.css). */
 .account-desktop-pane header > :is(.desktop-split-right, .leave-pane, .expand-pane, .browser-download-button) {width:28px;height:28px;min-height:28px;margin-left:0;color:var(--muted);}
