@@ -694,3 +694,27 @@ func TestDesktopAppJobEndsTheOpeningFirst(t *testing.T) {
 		t.Fatal("the update did not run")
 	}
 }
+
+// A plugin desktop application's install or update downloads for minutes:
+// the environment's network stays open meanwhile, as for Claude Desktop.
+func TestDesktopAppInstallKeepsTheNetworkLease(t *testing.T) {
+	for _, kind := range []string{"desktop-app-install", "desktop-app-update", "claude-desktop-install", "claude-desktop-update", "environment-tools"} {
+		if !installRenewsLease(kind) {
+			t.Errorf("%s does not renew the lease", kind)
+		}
+	}
+	for _, kind := range []string{"desktop-app-remove", "start", "stop", "settings", "environment-update", ""} {
+		if installRenewsLease(kind) {
+			t.Errorf("%s renews the lease", kind)
+		}
+	}
+	s := &Server{}
+	s.jobs.state = Job{Running: true, Kind: "desktop-app-install", Target: "codex-app/codex"}
+	if s.networkMonitorBlockedLocked() {
+		t.Fatal("the monitor is blocked during a desktop application's install")
+	}
+	s.jobs.state = Job{Running: true, Kind: "desktop-app-remove", Target: "codex-app/codex"}
+	if !s.networkMonitorBlockedLocked() {
+		t.Fatal("the monitor runs during a desktop application's removal")
+	}
+}
