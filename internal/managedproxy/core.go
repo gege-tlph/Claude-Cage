@@ -522,7 +522,7 @@ func Start(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	_ = os.Remove(Socket(profile))
-	executable, err := os.Executable()
+	executable, err := host.Executable()
 	if err != nil {
 		return err
 	}

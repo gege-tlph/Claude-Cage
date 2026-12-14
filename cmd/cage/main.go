@@ -940,7 +940,7 @@ func relay(configPath, kind string) int {
 	var cmd *exec.Cmd
 	source := "controller"
 	if kind == "controller" {
-		exe, err := os.Executable()
+		exe, err := host.Executable()
 		if err != nil {
 			return fail(err)
 		}

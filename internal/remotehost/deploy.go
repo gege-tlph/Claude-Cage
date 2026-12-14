@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/deploy/cloud"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -109,7 +110,7 @@ func cloudEntry(ctx context.Context, client *ssh.Client, p HostProfile, deploy b
 		if !deploy {
 			return nil, failure("deployment_required", "此主机尚未部署 Cage lite。部署将在 SSH 用户的目录中安装 Cage lite 和独立容器环境。")
 		}
-		binary, err := os.Executable()
+		binary, err := host.Executable()
 		if err != nil {
 			return nil, err
 		}

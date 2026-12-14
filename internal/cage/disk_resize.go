@@ -622,7 +622,7 @@ func findQemuImg() (string, error) {
 	if p, err := exec.LookPath(exeName); err == nil {
 		return p, nil
 	}
-	if self, err := os.Executable(); err == nil {
+	if self, err := host.Executable(); err == nil {
 		for _, candidate := range []string{
 			filepath.Join(filepath.Dir(self), exeName),
 			filepath.Join(filepath.Dir(self), "qemu", exeName),
