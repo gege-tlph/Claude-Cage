@@ -680,7 +680,10 @@ function Market({ model, onConfirm, onPage }) {
   const chosen = sections.includes(category) ? category : "";
   const shown = entry => matches(entry, query) && (!chosen || categoriesOf(entry.offer || entry.listing).includes(chosen));
   const updates = installed.filter(entry => entry.offer && shown(entry));
-  const offers = available.filter(shown);
+  // Plugins this app cannot install yet get their own section, after the
+  // ones it can, so 可安装 counts only what can be installed.
+  const offers = available.filter(entry => shown(entry) && entry.offer.supported);
+  const blocked = available.filter(entry => shown(entry) && !entry.offer.supported);
   // Installed plugins stay in the market, marked as such, as in VS Code.
   const current = installed.filter(entry => entry.listing && !entry.offer && shown(entry));
   const card = entry => <MarketCard key={entry.name} entry={entry} view={view} busy={busy}
@@ -720,6 +723,10 @@ function Market({ model, onConfirm, onPage }) {
           : market.error && !query ? null
           : <div className="plugin-empty compact"><Store size={22} /><p>{query ? tr("没有匹配的插件。") : chosen ? tr("这个分类下没有可安装的新插件。") : current.length ? tr("市场里的插件都已安装。") : tr("没有可安装的新插件。")}</p></div>}
       </section>
+      {blocked.length > 0 && <section className="plugin-market-section">
+        <h3>{tr("暂不支持")}<em>{blocked.length}</em></h3>
+        <div className="plugin-card-grid">{blocked.map(card)}</div>
+      </section>}
       {current.length > 0 && <section className="plugin-market-section">
         <h3>{tr("已安装")}<em>{current.length}</em></h3>
         <div className="plugin-card-grid">{current.map(card)}</div>
