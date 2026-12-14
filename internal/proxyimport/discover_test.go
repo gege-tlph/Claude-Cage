@@ -982,3 +982,17 @@ func TestMacVortexSharedCacheNotice(t *testing.T) {
 		t.Fatal("macOS cache reported on Windows")
 	}
 }
+
+func TestLocalClashJSONSurrogatePairsInConfigAndCache(t *testing.T) {
+	root := t.TempDir()
+	writeConfig(t, root, "cache.yaml", `{"payload":[{"name":"\ud83e\uddea B","type":"http","server":"b.example","port":443}]}`)
+	data := []byte(`{"proxies":[{"name":"\ud83e\uddea A","type":"http","server":"a.example","port":443}],"proxy-providers":{"p":{"path":"cache.yaml"}}}`)
+	out, warning, err := nodeData(root, "", data, nil)
+	if err != nil || warning != "" {
+		t.Fatal(warning, err)
+	}
+	nodes, err := managedproxy.Parse(out, "test")
+	if err != nil || len(nodes) != 2 || nodes[0].Name != "🧪 A" || nodes[1].Name != "🧪 B" {
+		t.Fatalf("unexpected imported nodes %v, %v", nodes, err)
+	}
+}

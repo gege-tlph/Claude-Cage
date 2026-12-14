@@ -31,7 +31,7 @@ func subscriptionNodeDNS(data []byte) ([]string, error) {
 	var input struct {
 		DNS yaml.Node `yaml:"dns"`
 	}
-	if yaml.Unmarshal(data, &input) != nil || input.DNS.Kind != yaml.MappingNode {
+	if UnmarshalClashConfig(data, &input) != nil || input.DNS.Kind != yaml.MappingNode {
 		return nil, nil // Share-link lists have no DNS configuration.
 	}
 	var dns struct {

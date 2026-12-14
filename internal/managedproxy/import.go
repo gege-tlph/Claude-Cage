@@ -63,7 +63,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		Groups    []map[string]any `yaml:"proxy-groups"`
 		Providers yaml.Node        `yaml:"proxy-providers"`
 	}
-	yamlErr := yaml.Unmarshal(data, &input)
+	yamlErr := UnmarshalClashConfig(data, &input)
 	var proxies []map[string]any
 	var presetReasons []string
 	if yamlErr == nil {

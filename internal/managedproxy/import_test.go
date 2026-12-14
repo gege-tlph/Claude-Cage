@@ -409,3 +409,28 @@ func TestImportSubscriptionNotices(t *testing.T) {
 	}
 
 }
+
+func TestClashJSONSurrogatePairsPreserveImportSemantics(t *testing.T) {
+	const raw = `{"proxies":[{"name":"🧪 relay","type":"http","server":"proxy.example","port":8080,"secret":"\\ud83e\\uddea","number":18446744073709551615}],
+	"proxy-providers":{"test":{"type":"inline","payload":[{"name":"🇸🇬","type":"http","server":"exit.example","port":443,"dialer-proxy":"🧪 relay"}]}},
+	"dns":{"proxy-server-nameserver":["https://9.9.9.9/dns-query"]}}`
+	escaped := strings.NewReplacer("🧪", `\ud83e\uddea`, "🇸🇬", `\uD83C\uDDF8\ud83c\uDDEC`).Replace(raw)
+	var original, decoded Store
+	for data, store := range map[string]*Store{raw: &original, escaped: &decoded} {
+		if err := store.Import("test", "", []byte(data), "test", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := original.Sources[0], decoded.Sources[0]
+	if len(b.Nodes) != 2 || !reflect.DeepEqual(a.Nodes, b.Nodes) || !reflect.DeepEqual(a.NodeDNS, b.NodeDNS) || len(b.NodeDNS) != 1 {
+		t.Fatalf("unexpected decoded nodes or DNS: %+v", b)
+	}
+	for _, bad := range []string{
+		strings.Replace(escaped, `\ud83e\uddea`, `\ud83e`, 1),
+		strings.Replace(escaped, `"secret":`, `"🧪":0,"\ud83e\uddea":1,"secret":`, 1),
+	} {
+		if _, err := Parse([]byte(bad), "test"); err == nil {
+			t.Fatal("accepted lone surrogate or duplicate key")
+		}
+	}
+}

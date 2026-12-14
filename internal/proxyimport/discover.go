@@ -894,7 +894,7 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 			Path string `yaml:"path"`
 		} `yaml:"proxy-providers"`
 	}
-	if yaml.Unmarshal(data, &input) != nil {
+	if managedproxy.UnmarshalClashConfig(data, &input) != nil {
 		return nil, "", errors.New("配置格式无效")
 	}
 	var nodeDNS []string
@@ -932,7 +932,7 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 			Proxies []map[string]any `yaml:"proxies"`
 			Payload []map[string]any `yaml:"payload"`
 		}
-		if yaml.Unmarshal(cached, &nodes) != nil {
+		if managedproxy.UnmarshalClashConfig(cached, &nodes) != nil {
 			missing++
 			continue
 		}
