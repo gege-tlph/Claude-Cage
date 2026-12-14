@@ -197,7 +197,7 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 	}
 	g.mu.Lock()
 	conn := g.conn
-	for conn == nil || !conn.alive() {
+	if conn == nil || !conn.alive() {
 		g.conn = nil
 		if time.Now().Before(g.retryAt) {
 			err = g.openErr
@@ -218,8 +218,18 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 		case <-ctx.Done():
 			return reply, false, ctx.Err()
 		}
+		// One opening per call: a connection that failed, ended at once or
+		// was closed meanwhile leaves the caller to a connection of its own.
 		g.mu.Lock()
-		conn = g.conn
+		if conn = g.conn; conn == nil || !conn.alive() {
+			err = g.openErr
+			g.openErr = nil
+			g.mu.Unlock()
+			if err == nil {
+				err = errGuestSessionEnded
+			}
+			return reply, false, err
+		}
 	}
 	if g.idle != nil {
 		g.idle.Stop()
