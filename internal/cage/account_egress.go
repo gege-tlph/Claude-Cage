@@ -88,7 +88,6 @@ func (m *nodeListeners) prepare(id string) error {
 	if err != nil {
 		return err
 	}
-	raw.client.Transport.(*http.Transport).DisableKeepAlives = true
 	socket := filepath.Join(m.dir, "n-"+id)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -102,6 +101,11 @@ func (m *nodeListeners) prepare(id string) error {
 	route := &nodeHandler{parent: m.gate, raw: raw, fingerprint: fingerprint, life: life, verify: func(ctx context.Context) error {
 		return m.verify(ctx, raw, cfg, filepath.Join(managedproxy.Dir(profile), "account-policy", id+".json"), LocationLookupOptions(m.configPath))
 	}}
+	// Only DoH can pool connections. Exit verification uses its own fresh
+	// transport and must continue to measure a new connection.
+	transport := raw.client.Transport.(*http.Transport)
+	transport.DialContext = route.dialDNS
+	transport.IdleConnTimeout = nodeVerifyInterval
 	server := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 4096}
 	if m.routes == nil {
 		m.routes = map[string]*nodeListener{}
@@ -270,6 +274,59 @@ type nodeHandler struct {
 // A failed probe closes the gate immediately but retries may resume quickly;
 // the old code stamped checked on failure and blocked retries for 30 seconds.
 const nodeFailureRetryDelay = 2 * time.Second
+const nodeVerifyInterval = 30 * time.Second
+
+// HTTP can complete a dial after the initiating request has gone away.
+// Carry the original gate generation and node permit across that boundary.
+type nodeDNSKey struct{}
+type nodeDNSAuthorization struct {
+	epoch  uint64
+	permit context.Context
+}
+
+func (n *nodeHandler) dialDNS(ctx context.Context, network, addr string) (net.Conn, error) {
+	auth, ok := ctx.Value(nodeDNSKey{}).(nodeDNSAuthorization)
+	if !ok || auth.permit.Err() != nil {
+		return nil, ErrGateClosed
+	}
+	ctx, done, epoch, err := n.parent.operation(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if epoch != auth.epoch {
+		return nil, ErrGateClosed
+	}
+	stop := context.AfterFunc(auth.permit, done)
+	defer stop()
+	c, err := n.raw.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	tracked, err := n.parent.track(c, epoch)
+	if err != nil {
+		return nil, err
+	}
+	return &nodeDNSConn{Conn: tracked, permit: auth.permit, stop: context.AfterFunc(auth.permit, func() { _ = tracked.Close() })}, nil
+}
+
+type nodeDNSConn struct {
+	net.Conn
+	permit context.Context
+	stop   func() bool
+}
+
+func (c *nodeDNSConn) Write(b []byte) (int, error) {
+	if c.permit.Err() != nil {
+		return 0, ErrGateClosed
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *nodeDNSConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
 
 func (n *nodeHandler) check(ctx context.Context, background bool) (context.Context, error) {
 	for {
@@ -283,7 +340,7 @@ func (n *nodeHandler) check(ctx context.Context, background bool) (context.Conte
 			return nil, ErrGateClosed
 		}
 		now := time.Now()
-		needVerify := now.Sub(n.checked) > 30*time.Second ||
+		needVerify := now.Sub(n.checked) > nodeVerifyInterval ||
 			(!n.retryAt.IsZero() && !now.Before(n.retryAt))
 		if !needVerify {
 			permit := n.permit
@@ -402,8 +459,12 @@ func (n *nodeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad DNS", 400)
 			return
 		}
+		ctx = context.WithValue(ctx, nodeDNSKey{}, nodeDNSAuthorization{epoch: epoch, permit: permit})
 		ans, err := n.raw.ExchangeDNS(ctx, &q)
-		if err != nil || ctx.Err() != nil {
+		n.parent.mu.Lock()
+		valid := n.parent.validLocked(epoch)
+		n.parent.mu.Unlock()
+		if err != nil || ctx.Err() != nil || permit.Err() != nil || !valid {
 			http.Error(w, "DNS unavailable", 502)
 			return
 		}
