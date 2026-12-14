@@ -1143,6 +1143,13 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 				err = usererror.Fail("验证代理出口", reason, "稍后再验证一次", err).WithLevel(usererror.LevelWarn)
 			}
 		}
+		// Keep the observed address out of errors, logs and diagnostics. Only
+		// the agent probe receives structured evidence on a failed lookup.
+		var lookup *exitpolicy.LocationLookupError
+		if requestInitiator(r) == jobInitiatorAgent && loc.IP != "" && errors.As(err, &lookup) {
+			w.Header().Set(measuredIPHeader, loc.IP)
+			w.Header().Set(locationErrorHeader, lookup.Code)
+		}
 		requestError(w, err)
 		return
 	}

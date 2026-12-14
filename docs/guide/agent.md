@@ -142,6 +142,8 @@ cage agent call proxy.status
 
 `proxy.import` 成功表示节点格式和核心配置通过校验。应用节点后，用 `settings.get` 读取完整设置，再将设置对象作为 `settings.probe` 的输入，通过所选代理发起真实 HTTPS 请求，核对返回的出口 IP 和位置。报告时分别说明导入校验、实际连通性与出口验证结果；主机上其他代理客户端可用或核心进程正在运行，都不能代替实际出口验证。环境启动后，仍需按下文核对 `network.check` 和当前网络授权，确认终端与浏览器等路径通过检查。
 
+如果 `settings.probe` 已测得公网 IPv4，但位置服务全部失败，命令仍以错误退出。`error.measured_ip` 只证明本次连接测得的出口地址，不能证明位置符合要求或网络已放行。所有服务均限流时，`error.code` 为 `location_rate_limited`，请稍后重试。所有服务均在 TLS 握手时失败则为 `location_tls_failed`，请检查节点连通性。多种原因并存或其他查询错误使用 `location_unavailable`，可查看 `error.message` 中的各项结果。
+
 VLESS + TCP + REALITY 节点若在语法校验通过后报 `REALITY authentication failed`，先对照原客户端与服务端参数，再按[网络指南的 REALITY 排查步骤](network.md#vless-reality-握手失败)检查 `reality-opts.support-x25519mlkem768`。按节点要求只调整这一项，重新导入、应用并重复相同的 HTTPS 与出口验证；不要批量改写所有 REALITY 节点、关闭证书校验或绕过出口规则。节点地址、UUID、公钥、short-id 和原始日志仍应留在私有排查材料中。
 
 ### 准备环境并打开项目

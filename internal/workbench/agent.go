@@ -182,6 +182,7 @@ type AgentError struct {
 	NextAction string `json:"next_action"`
 	Retryable  bool   `json:"retryable"`
 	HTTPStatus int    `json:"http_status,omitempty"`
+	MeasuredIP string `json:"measured_ip,omitempty"`
 }
 
 func (e *AgentError) Error() string { return e.Message }
