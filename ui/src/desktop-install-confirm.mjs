@@ -15,12 +15,14 @@ export function desktopInstallConfirm(installed) {
   return { title: "安装 Claude Desktop？", body: DESKTOP_INSTALL_NOTICE, confirm: installed === false ? "下载并安装" : "继续" };
 }
 
-// 管理's questions (修复, 更新 and 卸载), one sentence each. An update while
-// another account's instance runs closes it and opens it again.
+// 管理's questions (修复, 更新 and 卸载), one sentence each. An update or a
+// repair while an instance runs closes it and opens it again.
 export function claudeDesktopConfirm(action, anyRunning = false) {
   switch (action) {
     case "repair":
-      return { title: "修复 Claude Desktop？", body: "Claude Desktop 将重新安装，数据保留。", confirm: "修复" };
+      return anyRunning
+        ? { title: "修复 Claude Desktop？", body: "Claude Desktop 将关闭并重新安装，完成后自动重新打开，请确认应用内的工作已保存。", confirm: "修复" }
+        : { title: "修复 Claude Desktop？", body: "Claude Desktop 将重新安装，数据保留。", confirm: "修复" };
     case "update":
       return anyRunning ? CLAUDE_DESKTOP_UPDATE_CONFIRM : { title: "更新 Claude Desktop？", body: DESKTOP_INSTALL_NOTICE, confirm: "更新应用" };
     case "remove":

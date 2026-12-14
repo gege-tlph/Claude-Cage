@@ -1506,6 +1506,7 @@ function App() {
       return desktopFlow(api, "install", "start");
     }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
+    if (name === "repair-desktop") return desktopFlow(api, "repair", "start");
   };
   const cancelAutomaticExit = () => {
     quitAfterStop.current = null;

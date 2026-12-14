@@ -32,7 +32,7 @@ func startBlockingJob(t *testing.T, s *Server, kind string) (release func()) {
 	run := func() error { return wait(s.operationContext()) }
 	if kind == "claude-desktop-install" {
 		s.claudeDesktopHooks = &claudeDesktopTestHooks{maintenance: func(ctx context.Context, _ string) error { return wait(ctx) }}
-		run = func() error { return s.installClaudeDesktop(false) }
+		run = func() error { return s.installClaudeDesktop() }
 	}
 	if _, err := s.submitJobWithInitiator(jobInitiatorDesktop, kind, run); err != nil {
 		t.Fatal(err)

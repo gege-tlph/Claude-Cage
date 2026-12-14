@@ -19,7 +19,10 @@ import (
 // Desktop's: claude-desktop-check.sh), kept by key. The page reads
 // the last answer (GET update), which starts a check of its own when that
 // answer is older than desktopAppUpdateFresh; 检查更新 checks at once (POST
-// check). An install, update or repair forgets the answer.
+// check). An install, update or repair forgets the answer, and a check that
+// was under way meanwhile asks again. One check runs at a time, of any
+// application: each is the guest's desktop-app-check unit on its one port
+// (maintenance.go), so the next waits for it.
 const (
 	desktopAppUpdateFresh = 6 * time.Hour
 	// desktopAppUpdateRetry: a failed check is tried again by a read after
@@ -50,6 +53,11 @@ type desktopAppUpdates struct {
 	mu      sync.Mutex
 	items   map[string]desktopAppUpdateEntry
 	running map[string]chan struct{}
+	// changed counts, by key, the times forget ran: an answer asked before
+	// the application changed is not kept.
+	changed map[string]uint64
+	// slot holds the guest's one check.
+	slot sync.Mutex
 }
 
 // updateCheck asks the vendor: the installed release and its latest.
@@ -81,7 +89,7 @@ func (u *desktopAppUpdates) read(s *Server, key string, run updateCheck) desktop
 func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate, error) {
 	u.mu.Lock()
 	if u.items == nil {
-		u.items, u.running = map[string]desktopAppUpdateEntry{}, map[string]chan struct{}{}
+		u.items, u.running, u.changed = map[string]desktopAppUpdateEntry{}, map[string]chan struct{}{}, map[string]uint64{}
 	}
 	if done, ok := u.running[key]; ok {
 		u.mu.Unlock()
@@ -97,7 +105,24 @@ func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate
 	done := make(chan struct{})
 	u.running[key] = done
 	u.mu.Unlock()
-	installed, latest, err := run()
+	var installed, latest string
+	var err error
+	current := false
+	for attempt := 0; ; attempt++ {
+		u.mu.Lock()
+		asked := u.changed[key]
+		u.mu.Unlock()
+		u.slot.Lock()
+		installed, latest, err = run()
+		u.slot.Unlock()
+		u.mu.Lock()
+		current = u.changed[key] == asked
+		u.mu.Unlock()
+		// The application changed while the vendor was asked: once more.
+		if current || attempt == 1 {
+			break
+		}
+	}
 	now := time.Now()
 	entry := desktopAppUpdateEntry{checked: now, failed: err != nil,
 		reply: desktopAppUpdate{Version: installed, Latest: latest, Update: latest != "" && !sameRelease(installed, latest), Checked: now.UTC().Format(time.RFC3339)}}
@@ -105,7 +130,11 @@ func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate
 		entry.reply = desktopAppUpdate{Checked: entry.reply.Checked, Error: err.Error()}
 	}
 	u.mu.Lock()
-	u.items[key] = entry
+	// An answer the application changed under twice is given to whoever
+	// asked and not kept: the next read asks again.
+	if current {
+		u.items[key] = entry
+	}
 	delete(u.running, key)
 	close(done)
 	u.mu.Unlock()
@@ -116,6 +145,10 @@ func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate
 func (u *desktopAppUpdates) forget(key string) {
 	u.mu.Lock()
 	delete(u.items, key)
+	if u.changed == nil {
+		u.changed = map[string]uint64{}
+	}
+	u.changed[key]++
 	u.mu.Unlock()
 }
 

@@ -1420,7 +1420,8 @@ func (s *Server) networkMonitorBlockedLocked() bool {
 // environment's network stays open while they run.
 func installRenewsLease(kind string) bool {
 	switch kind {
-	case "environment-tools", "claude-desktop-install", "claude-desktop-update", "desktop-app-install", "desktop-app-update":
+	case "environment-tools", "claude-desktop-install", "claude-desktop-update", "claude-desktop-repair",
+		"desktop-app-install", "desktop-app-update", "desktop-app-repair":
 		return true
 	}
 	return false

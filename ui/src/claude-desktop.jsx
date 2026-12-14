@@ -105,10 +105,8 @@ export function ClaudeDesktop({
   const [updateInfo, setUpdateInfo] = useState(null);
   const [checkingNow, setCheckingNow] = useState(false);
   const [checkedNow, setCheckedNow] = useState(false);
-  // The job 修复 sent: an install, named 正在修复 while it runs.
-  const [repairJob, setRepairJob] = useState("");
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
-  const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
+  const updating = Boolean(status.job?.running && (status.job?.kind === "claude-desktop-update" || status.job?.kind === "claude-desktop-repair"));
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
   const held = busy || offline;
   // Installing, updating or opening the app is a wait like the
@@ -122,8 +120,9 @@ export function ClaudeDesktop({
   const installing = Boolean(status.job?.running && status.job.kind === "claude-desktop-install");
   const stoppingInstall = installing && stopping === status.job.id;
   const waitTitle = stoppingInstall ? "正在停止安装" : {
-    "claude-desktop-install": repairJob && status.job?.id === repairJob ? "正在修复 Claude Desktop" : "正在安装 Claude Desktop",
+    "claude-desktop-install": "正在安装 Claude Desktop",
     "claude-desktop-update": "正在更新 Claude Desktop",
+    "claude-desktop-repair": "正在修复 Claude Desktop",
     "claude-desktop-start": "正在打开 Claude Desktop",
     "claude-desktop-remove": "正在卸载 Claude Desktop",
     "claude-desktop-clear": "正在清除 Claude Desktop 的数据",
@@ -154,7 +153,7 @@ export function ClaudeDesktop({
   // The failure card's tools here: each ends with the window open (the
   // restart and settings tools belong to the workbench, onTool).
   const desktopTool = async (name) => {
-    const flows = { "open-desktop": ["start"], "reopen-desktop": ["stop", "start"], "install-desktop": ["install", "start"], "update-desktop": ["update", "start"] };
+    const flows = { "open-desktop": ["start"], "reopen-desktop": ["stop", "start"], "install-desktop": ["install", "start"], "update-desktop": ["update", "start"], "repair-desktop": ["repair", "start"] };
     if (!flows[name]) return onTool?.(name);
     if (name === "install-desktop" && onConfirm
       && !(await onConfirm(desktopInstallConfirm(desktop ? Boolean(desktop.installed) : undefined)))) return TOOL_CANCELED;
@@ -188,7 +187,6 @@ export function ClaudeDesktop({
     try {
       const job = await api(`/claude-desktop/${action}`, body);
       setJobID(job.id);
-      setRepairJob(action === "repair" ? job.id : "");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -312,10 +310,10 @@ export function ClaudeDesktop({
       setFailure(status.job.failure || null);
       return;
     }
-    // A finished install goes on to open the app: 下载并安装 and 修复 are
-    // one action with it. A stopped install is no failure: the page shows
-    // the state it left (下载并安装, or 未启动 after 修复).
-    if (status.job.kind === "claude-desktop-install" && !status.job.canceled) {
+    // A finished install or repair goes on to open the app: 下载并安装 and
+    // 修复 are one action with it. A stopped install is no failure: the page
+    // shows the state it left (下载并安装).
+    if ((status.job.kind === "claude-desktop-install" || status.job.kind === "claude-desktop-repair") && !status.job.canceled) {
       setJobID("");
       run("start");
       return;

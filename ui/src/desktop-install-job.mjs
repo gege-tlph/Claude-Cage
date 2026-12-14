@@ -1,5 +1,4 @@
-// A Claude Desktop install or update (管理's 修复 runs the install
-// again). The user starts it for the Desktop alone, so its progress belongs
+// A Claude Desktop install, update or repair (管理's 修复). The user starts it for the Desktop alone, so its progress belongs
 // to the Claude Desktop page alone: the page's veil with the bar
 // (claude-desktop.jsx), and on 设置 › 关于 when started there;
 // the status bar says it with the percent (status-message.mjs).
@@ -7,7 +6,7 @@
 // line, the tray
 // says the environment runs, and what needs no job (opening a page, claude.ai,
 // the browser) stays usable. The backend still runs one job at a time.
-export const DESKTOP_INSTALL_JOBS = ["claude-desktop-install", "claude-desktop-update"];
+export const DESKTOP_INSTALL_JOBS = ["claude-desktop-install", "claude-desktop-update", "claude-desktop-repair"];
 
 export function desktopInstallJob(job) {
   return Boolean(job?.kind) && DESKTOP_INSTALL_JOBS.includes(job.kind);
@@ -23,12 +22,12 @@ export function desktopPageJob(job) {
   return Boolean(job?.kind) && DESKTOP_PAGE_JOBS.includes(job.kind);
 }
 
-// A plugin desktop application's jobs (desktop_apps.go): install, update and
-// remove. Each names its application in target ("<plugin>/<app>") and belongs
+// A plugin desktop application's jobs (desktop_apps.go): install, update,
+// repair, remove and clear. Each names its application in target ("<plugin>/<app>") and belongs
 // to that application's page as the Desktop's belong to the Desktop page:
 // home stays quiet, the status bar says the step. They hold the operation
 // lock as any job does.
-export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove", "desktop-app-clear"];
+export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-repair", "desktop-app-remove", "desktop-app-clear"];
 
 export function appPageJob(job, target = "") {
   return Boolean(job?.kind) && APP_PAGE_JOBS.includes(job.kind) && (!target || job.target === target);
@@ -38,7 +37,7 @@ export function appPageJob(job, target = "") {
 // (desktop_app_ops.go desktopAppSessionAllowedDuringJob), and beside another
 // application's job, never beside its own.
 export const APP_SESSION_JOBS = [
-  "claude-desktop-install", "claude-desktop-update", "claude-desktop-start", "claude-desktop-stop",
+  "claude-desktop-install", "claude-desktop-update", "claude-desktop-repair", "claude-desktop-start", "claude-desktop-stop",
   "desktop-instance-start", "desktop-instance-stop",
   "environment-tools", "tailscale-install",
   "safety", "network-recovery", "proxy", "proxy-update", "proxy-network", "project",

@@ -14,7 +14,7 @@ export const STEP_JOB_NAMES = {
 
 // The jobs whose details are on 设置 › 关于: the home card's
 // 查看详情 goes there.
-export const ABOUT_JOBS = ["environment-tools", "environment-update", "claude-desktop-install", "claude-desktop-update"];
+export const ABOUT_JOBS = ["environment-tools", "environment-update", "claude-desktop-install", "claude-desktop-update", "claude-desktop-repair"];
 
 export function aboutJob(job) {
   return Boolean(job?.kind) && ABOUT_JOBS.includes(job.kind);

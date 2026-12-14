@@ -16,6 +16,7 @@ export const desktopAppKey = (plugin, app) => `${plugin}/${app}`;
 const WAITS = {
   "desktop-app-install": "正在安装 {0}",
   "desktop-app-update": "正在更新 {0}",
+  "desktop-app-repair": "正在修复 {0}",
   "desktop-app-remove": "正在卸载 {0}",
   "desktop-app-clear": "正在清除 {0} 的数据",
 };
@@ -75,7 +76,9 @@ export function appConfirm(action, title, running = false) {
         ? { title: translate("更新 {0}？", title), body: translate("{0} 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。", title), confirm: "更新应用" }
         : { title: translate("更新 {0}？", title), body: DESKTOP_INSTALL_NOTICE, confirm: "更新应用" };
     case "repair":
-      return { title: translate("修复 {0}？", title), body: translate("{0} 将重新安装，数据保留。", title), confirm: "修复" };
+      return running
+        ? { title: translate("修复 {0}？", title), body: translate("{0} 将关闭并重新安装，完成后自动重新打开，请确认应用内的工作已保存。", title), confirm: "修复" }
+        : { title: translate("修复 {0}？", title), body: translate("{0} 将重新安装，数据保留。", title), confirm: "修复" };
     case "remove":
       return { title: translate("卸载 {0}？", title), body: translate(running ? "{0} 将关闭并卸载。" : "{0} 将卸载。", title), confirm: "卸载应用" };
     case "clear":
@@ -86,12 +89,12 @@ export function appConfirm(action, title, running = false) {
   return null;
 }
 
-// afterJob is what the page does once its own job ended well: an install or
-// update goes on to open the application (下载并安装 and 更新应用 are one
-// action with it); any other reads the state it left.
+// afterJob is what the page does once its own job ended well: an install,
+// update or repair goes on to open the application (下载并安装, 更新应用 and
+// 修复 are one action with it); any other reads the state it left.
 export function afterJob(job) {
   if (job?.canceled) return "refresh";
-  return job?.kind === "desktop-app-install" || job?.kind === "desktop-app-update" ? "start" : "refresh";
+  return ["desktop-app-install", "desktop-app-update", "desktop-app-repair"].includes(job?.kind) ? "start" : "refresh";
 }
 
 // An environment without Desktop instances (a cloud container) runs no

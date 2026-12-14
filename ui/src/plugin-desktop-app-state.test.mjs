@@ -21,7 +21,7 @@ test("an application is served under its plugin and id, and a job names it", () 
 
 test("an application's jobs are its page's own, and only that application's", () => {
   const key = "codex-app/codex";
-  for (const kind of ["desktop-app-install", "desktop-app-update", "desktop-app-remove"]) {
+  for (const kind of ["desktop-app-install", "desktop-app-update", "desktop-app-repair", "desktop-app-remove"]) {
     assert.equal(appPageJob({ kind, target: key, running: true }, key), true, kind);
     assert.equal(appPageJob({ kind, target: "antigravity-app/antigravity", running: true }, key), false, kind + " of another");
     assert.equal(pageJob({ kind, target: key, running: true }), true, kind);
@@ -39,6 +39,7 @@ test("the page waits under its application's job, opening or closing", () => {
   assert.equal(appWait({ kind: "desktop-app-install", target: key, running: true }, key), "正在安装 {0}");
   assert.equal(appWait({ kind: "desktop-app-update", target: key, running: true }, key), "正在更新 {0}");
   assert.equal(appWait({ kind: "desktop-app-remove", target: key, running: true }, key), "正在卸载 {0}");
+  assert.equal(appWait({ kind: "desktop-app-repair", target: key, running: true }, key), "正在修复 {0}");
   assert.equal(appWait({ kind: "desktop-app-install", target: key, running: false }, key), "");
   assert.equal(appWait({ kind: "desktop-app-install", target: "x/y", running: true }, key), "");
   // Opening and closing come with the application's status, beside any job.
@@ -99,9 +100,10 @@ test("the tools follow an opening through the status and throw its failure", asy
   assert.deepEqual(await appFlow(opened, path, "start"), { busy: false, running: true });
 });
 
-test("an install or update goes on to open the application; other jobs read its state", () => {
+test("an install, update or repair goes on to open the application; other jobs read its state", () => {
   assert.equal(afterJob({ kind: "desktop-app-install" }), "start");
   assert.equal(afterJob({ kind: "desktop-app-update" }), "start");
+  assert.equal(afterJob({ kind: "desktop-app-repair" }), "start");
   assert.equal(afterJob({ kind: "desktop-app-install", canceled: true }), "refresh");
   assert.equal(afterJob({ kind: "desktop-app-remove" }), "refresh");
   assert.deepEqual(APP_TOOL_FLOWS["install-app"], ["install", "start"]);
@@ -113,7 +115,7 @@ test("an install or update goes on to open the application; other jobs read its 
 test("confirmations are one sentence and name the application", (t) => {
   t.after(() => setMessages({}));
   setMessages({});
-  for (const [action, running] of [["install", false], ["update", false], ["update", true], ["repair", false], ["remove", false], ["stop", true]]) {
+  for (const [action, running] of [["install", false], ["update", false], ["update", true], ["repair", false], ["repair", true], ["remove", false], ["stop", true]]) {
     const ask = appConfirm(action, "Codex", running);
     assert.match(ask.title, /Codex/, action);
     assert.equal(ask.body.split("。").filter(Boolean).length, 1, action);
@@ -121,6 +123,8 @@ test("confirmations are one sentence and name the application", (t) => {
   }
   assert.match(appConfirm("stop", "Codex").body, /请确认你的工作已保存/);
   assert.match(appConfirm("update", "Codex", true).body, /将关闭并更新/);
+  assert.match(appConfirm("repair", "Codex", true).body, /将关闭并重新安装/);
+  assert.match(appConfirm("repair", "Codex").body, /数据保留/);
   assert.equal(appConfirm("start", "Codex"), null);
   assert.deepEqual(appToolLabels("Codex"), { "open-app": "打开 Codex", "install-app": "安装 Codex", "update-app": "更新 Codex", "repair-app": "修复 Codex" });
 });

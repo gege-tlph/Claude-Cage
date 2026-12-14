@@ -58,6 +58,7 @@ const (
 	ToolReopenDesktop  = "reopen-desktop"
 	ToolInstallDesktop = "install-desktop"
 	ToolUpdateDesktop  = "update-desktop"
+	ToolRepairDesktop  = "repair-desktop"
 	// A plugin desktop application's own page carries these on: open it,
 	// install it, update it (then open it).
 	ToolOpenApp    = "open-app"

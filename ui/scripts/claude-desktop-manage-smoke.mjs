@@ -1,6 +1,6 @@
 // Claude Desktop's 管理 on its page, with the app installed and closed:
 // 打开 and 管理 only; 管理 holds 修复, 检查更新 (更新 once one is known),
-// 数据管理 and 卸载; 有更新 shows beside it and asks before the update; 修复
+// 数据管理 and 卸载; 有新版本 shows beside it and asks before the update; 修复
 // asks one sentence and sends /repair, named 正在修复 while it runs; 卸载
 // asks what of the default instance's data goes, nothing unless ticked;
 // 数据管理 exports and clears the default instance's sets. A stand-in
@@ -40,7 +40,7 @@ const { page, browser, state, errors } = await createWorkbench({
       }
       if (url.endsWith("/export")) return route.fulfill({ json: { id: "5b7e0c1a-2d3f-4a5b-8c9d-0e1f2a3b4c5d", name: "Claude Desktop-数据-20261215.tar.gz", bytes: 734003200 } });
       const action = url.split("/").at(-1);
-      const kind = action === "repair" ? "claude-desktop-install" : "claude-desktop-" + action;
+      const kind = "claude-desktop-" + action;
       // 修复 runs until the test ends it.
       const job = { id: "desktop-" + posts.length, kind, running: action === "repair", message: action === "repair" ? "正在修复 Claude Desktop…" : "已完成" };
       state.status = { ...state.status, job };
@@ -78,14 +78,14 @@ try {
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.deepEqual(posts, [], "取消 sends nothing");
 
-  // 检查更新 asks at once and turns into 更新 with the version; 有更新 shows
+  // 检查更新 asks at once and turns into 更新 with the version; 有新版本 shows
   // beside 管理 and asks before the update.
   await manage.click();
   await menu.getByRole("menuitem", { name: /检查更新/ }).click();
   await menu.getByRole("menuitem", { name: /^更新/ }).waitFor();
   assert.match(await menu.getByRole("menuitem", { name: /^更新/ }).innerText(), /1\.1\.0/);
   const badge = page.locator(".claude-desktop-view .app-update-badge");
-  assert.equal((await badge.innerText()).trim(), "有更新 1.1.0");
+  assert.equal((await badge.innerText()).trim(), "有新版本 1.1.0");
   await shot("desktop-manage-menu");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
@@ -129,7 +129,7 @@ try {
   assert.equal(posts.at(-1), "/claude-desktop/start", posts.join(","));
 
   assert.deepEqual(errors, []);
-  console.log("PASS: Claude Desktop shows 打开 and 管理; 管理 holds 修复, 检查更新 / 更新, 数据管理 and 卸载; 有更新 asks before the update; 卸载 deletes data only if ticked; 数据管理 exports and asks before 清除; 修复 sends /repair, shows 正在修复 and then opens the app.");
+  console.log("PASS: Claude Desktop shows 打开 and 管理; 管理 holds 修复, 检查更新 / 更新, 数据管理 and 卸载; 有新版本 asks before the update; 卸载 deletes data only if ticked; 数据管理 exports and asks before 清除; 修复 sends /repair, shows 正在修复 and then opens the app.");
 } catch (error) {
   console.error(JSON.stringify({ posts, errors, body: await page.locator("body").innerText().catch(() => "") }));
   throw error;

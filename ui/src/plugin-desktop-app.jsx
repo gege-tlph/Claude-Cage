@@ -32,7 +32,7 @@ const closedFailures = new Map();
 // PluginDesktopApp is a vendor's application that a plugin installs in the
 // environment from the vendor's own source and shows in a display of its
 // own, as the Claude Desktop page does Claude Desktop: 下载并安装, then
-// 未启动 with 打开 and 管理 (修复, 检查更新 or 更新, 数据管理, 卸载; 有更新
+// 未启动 with 打开 and 管理 (修复, 检查更新 or 更新, 数据管理, 卸载; 有新版本
 // beside it while the vendor offers a newer release), then its screen. Opening the page starts
 // nothing; 打开 alone does. Install, update and remove are jobs; opening and
 // closing are no jobs (desktop_app_ops.go): the page follows them, and their
@@ -375,7 +375,7 @@ export function PluginDesktopApp({
               heading={(close) => <DesktopNameLabel name={title} close={close} />}
               downloadActions={<BrowserDownloads desktop={instance} always label="下载" prompt="desktop" ready={environmentUp}
                 downloads={downloads.filter((item) => item.desktop === instance)} onStatus={onStatus} />}
-              visible={visible && !(job?.running && ownJob && job.kind === "desktop-app-update")}
+              visible={visible && !(job?.running && ownJob && (job.kind === "desktop-app-update" || job.kind === "desktop-app-repair"))}
               windowVisible={windowVisible}
               focused
               keepsFullscreen={Boolean(state?.fullscreen)}

@@ -4,7 +4,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // A plugin desktop application's page (plugin-desktop-app.jsx): its entry in
 // the sidebar, 下载并安装 behind one sentence, the wait under its job, the
 // failure card with the application's own tools, and 未启动 with 打开 and
-// 管理 (修复, 检查更新 / 更新, 数据管理, 卸载), 有更新 beside it once the
+// 管理 (修复, 检查更新 / 更新, 数据管理, 卸载), 有新版本 beside it once the
 // vendor offers a newer release; no header over the page. Opening the page starts
 // nothing. Opening and closing are no jobs: they run beside another
 // application's job, and their failure is the page's, from the
@@ -156,7 +156,7 @@ try {
   assert.match(await removeDialog.locator(".modal-checks").innerText(), /1\.9 GB[\s\S]*208 MB/);
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
-  // 检查更新 asks at once and turns into 更新 with the version; 有更新
+  // 检查更新 asks at once and turns into 更新 with the version; 有新版本
   // shows beside 管理 and asks before the update.
   await manage.click();
   await manageMenu.getByRole("menuitem", { name: /检查更新/ }).click();
@@ -164,7 +164,7 @@ try {
   await manageMenu.getByRole("menuitem", { name: /^更新/ }).waitFor();
   assert.match(await manageMenu.getByRole("menuitem", { name: /^更新/ }).innerText(), /1\.1/);
   const badge = page.locator(".app-update-badge");
-  assert.equal((await badge.innerText()).trim(), "有更新 1.1");
+  assert.equal((await badge.innerText()).trim(), "有新版本 1.1");
   if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/manage-menu.png" });
   await page.keyboard.press("Escape");
   if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/update-badge.png" });

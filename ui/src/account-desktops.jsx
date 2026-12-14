@@ -1101,7 +1101,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   // The account browser's 「打开」 menu: { id, anchor }. One open at a time.
   const [openMenu, setOpenMenu] = useState(null);
   const [closedChooser, setClosedChooser] = useState("");
-  const desktopUpdating = Boolean(status?.job?.running && status.job.kind === "claude-desktop-update");
+  const desktopUpdating = Boolean(status?.job?.running && (status.job.kind === "claude-desktop-update" || status.job.kind === "claude-desktop-repair"));
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
     if (control) controls.current.set(id, control);

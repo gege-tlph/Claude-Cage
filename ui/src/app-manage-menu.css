@@ -14,7 +14,7 @@
 .app-manage-menu .app-manage-danger > svg { color: var(--danger); }
 .app-manage-menu .app-manage-danger:hover:not(:disabled) { color: var(--danger); }
 
-/* 有更新 beside 管理: small, green, no frame. */
+/* 有新版本 beside 管理: small, green, no frame. */
 .app-update-badge,
 .environment-veil-control .app-update-badge {
   display: inline-flex;

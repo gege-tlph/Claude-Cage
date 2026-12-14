@@ -57,7 +57,8 @@ const { browser, page, state, errors } = await createWorkbench({
       if (path.endsWith("/vnc-credentials")) return route.fulfill({ json: { password: "fixture1" } });
       if (route.request().method() === "GET") return route.fulfill({ json: desktop });
       posts.push(path);
-      if (path === "/claude-desktop/install" || path === "/claude-desktop/repair") fixture.status.job = { ...installing, id: `install-${++installs}` };
+      if (path === "/claude-desktop/install") fixture.status.job = { ...installing, id: `install-${++installs}` };
+      if (path === "/claude-desktop/repair") fixture.status.job = { ...installing, id: `repair-${++installs}`, kind: "claude-desktop-repair", stage: "修复 Claude Desktop", message: "正在修复 Claude Desktop…" };
       if (path === "/claude-desktop/cancel") {
         // The backend's rule: only the running install, and only the one named.
         const body = route.request().postDataJSON() || {};
@@ -280,7 +281,9 @@ try {
   await assertNoFailure("home after the stop");
   assert.ok(await addProject.isEnabled(), "添加项目 is usable again");
 
-  // 修复 of the installed Desktop (管理), stopped: the installed Desktop again.
+  // 修复 of the installed Desktop (管理): an update's steps around the
+  // reinstall, so, as an update, it cannot be stopped there: the windows it
+  // closed would stay closed.
   Object.assign(desktop, { installed: true, version: "1.0.0" });
   await desktopEntry.click();
   const manage = page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "管理", exact: true });
@@ -288,14 +291,24 @@ try {
   const repair = { click: async () => { await manage.click(); await page.getByRole("menuitem", { name: "修复", exact: true }).click(); } };
   const repairQuestion = { title: "修复 Claude Desktop？", confirm: "修复", body: "Claude Desktop 将重新安装，数据保留。", sends: "/claude-desktop/repair" };
   await confirmInstall(repair, { ...repairQuestion, cancel: true, shotName: "repair-confirm" });
-  await stopAndCheck("repair", { heading: "正在修复 Claude Desktop" });
-  await page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "打开", exact: true }).waitFor();
-  assert.ok(await manage.isEnabled(), "管理 is usable again");
-  await shot("repair-stopped");
-  // The failure card's install tool asks 修复安装: 取消 sends nothing, then
-  // it goes on to the opened Desktop (it is installed here).
-  await confirmInstall(repair, repairQuestion);
+  await installVeil.getByRole("heading", { name: "正在修复 Claude Desktop", exact: true }).waitFor();
+  assert.equal(await stopInstall.count(), 0, "no 停止安装 during a repair");
+  await shot("repair-running");
+  // A failed repair offers 修复 Claude Desktop again, which goes on to the
+  // opened Desktop.
   state.status.job = { ...state.status.job, running: false, error: "测试：下载超时", message: "测试：下载超时",
+    failure: { level: "error", stage: "重新安装 Claude Desktop", reason: "测试：下载超时", tools: ["repair-desktop"] } };
+  const repairTool = page.locator(".claude-desktop-view .failure-card").getByRole("button", { name: "修复 Claude Desktop", exact: true });
+  await repairTool.waitFor();
+  const repairPosts = posts.length;
+  await repairTool.click();
+  for (let i = 0; i < 80 && !posts.slice(repairPosts).includes("/claude-desktop/repair"); i++) await page.waitForTimeout(50);
+  state.status.job = { ...state.status.job, running: false, message: "已完成", stage: "已完成" };
+  for (let i = 0; i < 80 && !posts.slice(repairPosts).includes("/claude-desktop/start"); i++) await page.waitForTimeout(50);
+  assert.deepEqual(posts.slice(repairPosts), ["/claude-desktop/repair", "/claude-desktop/start"], "the repair tool repairs, then opens the Desktop");
+  // An install's failure card on the installed Desktop asks 修复安装: 取消
+  // sends nothing, then it goes on to the opened Desktop.
+  state.status.job = { id: `install-${++installs}`, kind: "claude-desktop-install", running: false, error: "测试：下载超时", message: "测试：下载超时",
     failure: { level: "error", stage: "下载并安装 Claude Desktop", reason: "测试：下载超时", tools: ["install-desktop"] } };
   const installTool = page.locator(".claude-desktop-view .failure-card").getByRole("button", { name: "安装 Claude Desktop", exact: true });
   await installTool.waitFor();

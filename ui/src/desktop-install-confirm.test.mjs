@@ -17,6 +17,8 @@ test("an install or repair is confirmed with one sentence, the button named afte
 
 test("管理 asks one sentence for 修复, 更新 and 卸载, and nothing for the rest", () => {
   assert.deepEqual(claudeDesktopConfirm("repair"), { title: "修复 Claude Desktop？", body: "Claude Desktop 将重新安装，数据保留。", confirm: "修复" });
+  // An instance running: the repair closes and reopens it, as an update does.
+  assert.deepEqual(claudeDesktopConfirm("repair", true), { title: "修复 Claude Desktop？", body: "Claude Desktop 将关闭并重新安装，完成后自动重新打开，请确认应用内的工作已保存。", confirm: "修复" });
   // Another account's instance running: the update closes and reopens it.
   assert.equal(claudeDesktopConfirm("update", true), CLAUDE_DESKTOP_UPDATE_CONFIRM);
   assert.deepEqual(claudeDesktopConfirm("update", false), { title: "更新 Claude Desktop？", body: DESKTOP_INSTALL_NOTICE, confirm: "更新应用" });

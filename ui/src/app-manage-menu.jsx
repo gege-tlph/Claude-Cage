@@ -47,7 +47,7 @@ export function AppManageMenu({ anchor, title, update = null, checking = false, 
   );
 }
 
-// 有更新 and the version, beside 管理 while the vendor offers a newer release:
+// 有新版本 and the version, beside 管理 while the vendor offers a newer release:
 // the update, after its question.
 export function UpdateBadge({ latest, disabled = false, onUpdate }) {
   const tr = useTranslation();
@@ -55,7 +55,7 @@ export function UpdateBadge({ latest, disabled = false, onUpdate }) {
     <button type="button" className="app-update-badge" disabled={disabled} title={tr("更新到 {0}", latest)}
       onClick={(event) => onUpdate(event.currentTarget)}>
       <CircleArrowUp size={14} aria-hidden="true" />
-      <span>{tr("有更新 {0}", latest)}</span>
+      <span>{tr("有新版本 {0}", latest)}</span>
     </button>
   );
 }

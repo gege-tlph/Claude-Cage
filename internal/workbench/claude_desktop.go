@@ -91,9 +91,9 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // claudeDesktopAction runs one of the Claude Desktop page's actions: 打开 and
-// 关闭, and 管理's 修复 (an install that reinstalls the package, its job
-// that of 下载并安装), 检查更新, 更新, 数据管理 (导出 and 清除 of the default
-// instance's data, claudeDesktopDataTarget) and 卸载.
+// 关闭, and 管理's 修复 (an update's steps that reinstall the installed
+// release, repairClaudeDesktop), 检查更新, 更新, 数据管理 (导出 and 清除 of
+// the default instance's data, claudeDesktopDataTarget) and 卸载.
 func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	switch action {
@@ -131,11 +131,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, reply)
 		return
 	}
-	kind := "claude-desktop-" + action
-	if action == "repair" {
-		kind = "claude-desktop-install"
-	}
-	s.launchRequest(w, r, kind, func() error {
+	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
@@ -144,9 +140,9 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		}
 		switch action {
 		case "install":
-			return s.installClaudeDesktop(false)
+			return s.installClaudeDesktop()
 		case "repair":
-			return s.installClaudeDesktop(true)
+			return s.repairClaudeDesktop()
 		case "remove":
 			return s.removeClaudeDesktop(input.Data, input.Records)
 		case "clear":
@@ -162,8 +158,8 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// installClaudeDesktop downloads and installs Claude Desktop (更新 / 修复安装
-// runs it too). It can be stopped alone (claudeDesktopCancel): the canceled
+// installClaudeDesktop downloads and installs Claude Desktop. It can be
+// stopped alone (claudeDesktopCancel): the canceled
 // context stops the guest's maintenance unit (runMaintenanceScript), and a
 // package transaction cut off there is finished by the next maintenance run
 // (apt-bootstrap.sh). Its job holds the operation lock shared
@@ -171,7 +167,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 // execution, and it uses its own: its context, message, progress and log
 // (e), never s.operationContext, s.setMessage or s.jobs.execution(). Nothing
 // it calls reaches those either (lock-design.md §0).
-func (s *Server) installClaudeDesktop(reinstall bool) error {
+func (s *Server) installClaudeDesktop() error {
 	e := s.jobs.ownExecution()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -183,13 +179,9 @@ func (s *Server) installClaudeDesktop(reinstall bool) error {
 	ctx := e.ctx
 	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
 	defer stopMonitor()
-	message, prefix := "正在下载并安装 Claude Desktop…", ""
-	if reinstall {
-		message, prefix = "正在修复 Claude Desktop…", "CAGE_DESKTOP_REINSTALL=1\n"
-	}
-	e.message(message)
+	e.message("正在下载并安装 Claude Desktop…")
 	e.setSetupProgress(newDesktopInstallProgress())
-	script := prefix + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
@@ -197,11 +189,7 @@ func (s *Server) installClaudeDesktop(reinstall bool) error {
 		err = RunMaintenanceScript(ctx, s.configPath, script, e, e)
 	}
 	if err != nil {
-		failure := desktopInstallFailure(false, err, s.jobs.snapshot().Log)
-		if f, ok := usererror.AsFailure(failure); ok && reinstall && f.Lead == "" {
-			f.Lead = "修复 Claude Desktop"
-		}
-		return failure
+		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
 	}
 	return nil
 }
@@ -258,7 +246,17 @@ func (s *Server) keepNetworkAliveDuringInstall(parent context.Context) func() {
 	}
 }
 
-func (s *Server) updateClaudeDesktop() error {
+func (s *Server) updateClaudeDesktop() error { return s.replaceClaudeDesktop("update") }
+
+// repairClaudeDesktop is 修复: the installed release is installed again
+// (CAGE_DESKTOP_REINSTALL), with an update's steps around it, so no window
+// runs on the files being replaced: every open instance, the accounts' as
+// well as the default, is closed first and opened again after.
+func (s *Server) repairClaudeDesktop() error { return s.replaceClaudeDesktop("repair") }
+
+// replaceClaudeDesktop replaces the installed package (action update or
+// repair) while the instances it closed wait to be opened again.
+func (s *Server) replaceClaudeDesktop(action string) error {
 	ctx := s.operationContext()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -368,9 +366,15 @@ func (s *Server) updateClaudeDesktop() error {
 		window.Running = false
 		observed[id] = window
 	}
-	s.setMessage("正在下载并更新 Claude Desktop…")
+	prefix := ""
+	if action == "repair" {
+		s.setMessage("正在修复 Claude Desktop…")
+		prefix = "CAGE_DESKTOP_REINSTALL=1\n"
+	} else {
+		s.setMessage("正在下载并更新 Claude Desktop…")
+	}
 	s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
-	script := "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := prefix + "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
@@ -378,7 +382,7 @@ func (s *Server) updateClaudeDesktop() error {
 		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
 	}
 	if err != nil {
-		return desktopInstallFailure(true, err, s.jobs.snapshot().Log)
+		return desktopChangeFailure(action, err, s.jobs.snapshot().Log)
 	}
 	ids := slices.Sorted(maps.Keys(pending))
 	if err := s.restoreUpdatedDesktops(ctx, recoveryPath, pending, ids, observed); err != nil {

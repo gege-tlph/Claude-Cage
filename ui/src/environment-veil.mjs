@@ -59,14 +59,14 @@ export function desktopInstallProgress(job) {
   return installBar(job?.running && desktopInstallJob(job) ? job.setup_progress : null, "desktop");
 }
 
-// A plugin desktop application's install or update as a bar, on its own
+// A plugin desktop application's install, update or repair as a bar, on its own
 // page (target "<plugin>/<app>"), the same way.
 export function appInstallProgress(job, target) {
   const own = job?.running && APP_INSTALL_JOBS.includes(job.kind) && job.target === target;
   return installBar(own ? job.setup_progress : null, "desktop-app");
 }
 
-const APP_INSTALL_JOBS = ["desktop-app-install", "desktop-app-update"];
+const APP_INSTALL_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-repair"];
 
 function installBar(progress, phase) {
   if (!progress || progress.phase !== phase || !(progress.total > 0) || typeof progress.received !== "number") return null;

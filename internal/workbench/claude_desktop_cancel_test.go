@@ -37,7 +37,7 @@ func TestClaudeDesktopCancelStopsOnlyTheInstall(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
-	job, err := s.submitJobWithInitiator(jobInitiatorDesktop, "claude-desktop-install", func() error { return s.installClaudeDesktop(false) })
+	job, err := s.submitJobWithInitiator(jobInitiatorDesktop, "claude-desktop-install", func() error { return s.installClaudeDesktop() })
 	if err != nil {
 		t.Fatal(err)
 	}

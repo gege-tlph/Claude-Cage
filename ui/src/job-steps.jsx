@@ -82,7 +82,7 @@ export function JobStepList({ job }) {
   </div>;
 }
 
-// DesktopJobProgress is a Claude Desktop install or update in its row on
+// DesktopJobProgress is a Claude Desktop install, update or repair in its row on
 // 设置 › 关于: the step, the percent and a bar; done or failed, the result.
 export function DesktopJobProgress({ job }) {
   const tr = useTranslation();
@@ -91,7 +91,7 @@ export function DesktopJobProgress({ job }) {
   const failed = !job.running && (job.error || job.canceled);
   const label = job.running ? tr(job.setup_progress?.label || job.message || "")
     : failed ? tr(job.canceled ? "已取消" : "失败") : tr("已完成 · 用时 {0}", clock(time.elapsed));
-  return <div className={`job-desktop${failed ? " failed" : !job.running ? " finished" : ""}`} role="group" aria-label={tr(job.kind === "claude-desktop-update" ? "更新 Claude Desktop" : "安装 Claude Desktop")}>
+  return <div className={`job-desktop${failed ? " failed" : !job.running ? " finished" : ""}`} role="group" aria-label={tr({ "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-repair": "修复 Claude Desktop" }[job.kind] || "安装 Claude Desktop")}>
     <div className="job-desktop-line" role="status">
       <span className="job-steps-label">{label}</span>
       <span className="job-steps-detail">{job.running ? <>{percent != null && `${percent}% · `}{clock(time.elapsed)}</> : failed ? <LogLink /> : null}</span>
