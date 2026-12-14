@@ -16,7 +16,8 @@ AUTH_HEADER = b""
 MAX_DNS = 65535
 slots = asyncio.Semaphore(96)
 # Long-running connections must not consume the entire DNS queue.
-dns_slots = asyncio.Semaphore(32)
+DNS_LIMIT = 32
+dns_slots = asyncio.Semaphore(DNS_LIMIT)
 browser_slots = asyncio.Semaphore(48)
 tools_slots = asyncio.Semaphore(32)
 
@@ -174,16 +175,40 @@ async def read_dns(reader):
 class UDP(asyncio.DatagramProtocol):
     def connection_made(self, transport):
         self.transport = transport
+        self.pending = {}
 
     def datagram_received(self, data, peer):
+        # This relay belongs to one account. Share only ordinary recursive
+        # questions identical except for their ID, never signed packets or
+        # completed replies. A retransmission can still make a fresh attempt.
+        key = None
+        if data[2:12] == struct.pack("!5H", 0x0100, 1, 0, 0, 0):
+            key = data[2:]
+            waiting = self.pending.get(key)
+            if waiting is not None:
+                caller = (data[:2], peer)
+                if caller not in waiting and len(waiting) < DNS_LIMIT:
+                    waiting.add(caller)
+                    return
+                key = None
         if not dns_slots.locked():
-            asyncio.create_task(self.reply(data, peer))
+            if key is not None:
+                self.pending[key] = {(data[:2], peer)}
+            asyncio.create_task(self.reply(data, peer, key))
 
-    async def reply(self, data, peer):
+    async def reply(self, data, peer, key):
         try:
-            self.transport.sendto(await dns(data, udp=True), peer)
+            answer = await dns(data, udp=True)
+            if key is None:
+                self.transport.sendto(answer, peer)
+            elif len(answer) >= 12:
+                for ident, target in self.pending[key]:
+                    self.transport.sendto(ident + answer[2:], target)
         except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError):
             pass
+        finally:
+            if key is not None:
+                del self.pending[key]
 
 
 async def dns_tcp(reader, writer):
