@@ -2755,11 +2755,15 @@ function App() {
             </div>
           )}
           {managementPage && (
-            <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              <header className="chrome management-header">
+            <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
+              aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>
+              {/* A plugin desktop application's page has no header, as Claude
+                  Desktop has none: its name is on the screen's own title bar,
+                  and 展开侧栏 is on the status bar. */}
+              {!appPageOpen && <header className="chrome management-header">
                 {sidebarButton()}
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
-              </header>
+              </header>}
               <div className="management-content">
                 {appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   plugin={openPage.plugin} app={openPage.app} status={status}
@@ -3118,7 +3122,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3409,7 +3413,7 @@ function StatusBar(p) {
   const speed = <NetworkSpeed enabled={speedLive} rates={rates} />;
   const audio = <AudioControls audio={p.audio} />;
   return <footer ref={bar} className="status-bar">
-    {p.sidebarCollapsed && p.desktopOpen && !p.storageRecovery && !p.managementPage && !p.settingsOpen && (
+    {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
       <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
     )}

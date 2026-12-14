@@ -4,9 +4,10 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // A plugin desktop application's page (plugin-desktop-app.jsx): its entry in
 // the sidebar, 下载并安装 behind one sentence, the wait under its job, the
 // failure card with the application's own tools, and 未启动 with 打开,
-// 更新应用 and 卸载. Opening the page starts nothing. Opening and closing are
-// no jobs: they run beside another application's job, and their failure is
-// the page's, from the application's status.
+// 更新应用 and 卸载; no header over the page. Opening the page starts
+// nothing. Opening and closing are no jobs: they run beside another
+// application's job, and their failure is the page's, from the
+// application's status.
 const plugin = {
   name: "codex-app", display_name: "Codex", kind: "guest", supported: true, enabled: true, permissions: [],
   contributes: { views: [], uri_handlers: [], mcp_servers: [], desktop_apps: [{ id: "codex", title: "Codex", icon: false, source: "apt", schemes: ["codex"] }] },
@@ -104,6 +105,15 @@ try {
   assert.equal((await removeDialog.locator(".modal-body").innerText()).trim(), "Codex 将卸载，登录与设置保留在环境中。");
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
+  // No header over the page, as over Claude Desktop; with the sidebar
+  // collapsed, 展开侧栏 is on the status bar.
+  assert.equal(await page.locator(".management-header").count(), 0, "the application's page has no header");
+  assert.equal(await page.getByRole("main", { name: "Codex", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "收起侧栏" }).first().click();
+  const reveal = page.locator(".status-bar").getByRole("button", { name: "展开侧栏", exact: true });
+  await reveal.waitFor();
+  await reveal.click();
+  await page.getByRole("button", { name: "收起侧栏" }).first().waitFor();
   assert.deepEqual(errors, []);
   console.log("plugin desktop app smoke passed");
 } finally {
