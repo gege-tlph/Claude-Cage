@@ -53,6 +53,7 @@ sudo systemctl stop browser-session || true
 if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
   # APT can reuse an empty Packages file after an InRelease cache hit. Clear
   # empty package indexes under APT's lists lock so they are fetched again.
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
     -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
     -o APT::Update::Error-Mode=any update </dev/null

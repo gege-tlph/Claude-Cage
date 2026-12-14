@@ -2,6 +2,7 @@
 # applications. No hardware modules are loaded, and the PulseAudio protocol is
 # Unix-socket only.
 if ! command -v pulseaudio >/dev/null || ! command -v parec >/dev/null; then
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o DPkg::Lock::Timeout=60 update </dev/null
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends pulseaudio pulseaudio-utils </dev/null
 fi

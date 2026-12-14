@@ -227,7 +227,8 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScript(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), stdout, stderr)
+	// A start probes the Debian sources only before a package install.
+	return runMaintenanceScriptPrepared(ctx, configPath, cfg, cage.DebianSourcesOnDemand, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), stdout, stderr)
 }
 
 // stopMaintenanceUnit stops the guest's maintenance unit once its operation
@@ -249,6 +250,13 @@ func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout
 }
 
 func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
+	return runMaintenanceScriptPrepared(ctx, configPath, cfg, cage.DebianPrepareScript, script, stdout, stderr)
+}
+
+// runMaintenanceScriptPrepared runs script after prepare, the APT and Debian
+// source preparation (cage.DebianPrepareScript, or for a start
+// cage.DebianSourcesOnDemand).
+func runMaintenanceScriptPrepared(ctx context.Context, configPath string, cfg cage.Config, prepare, script string, stdout, stderr io.Writer) error {
 	profile := filepath.Dir(configPath)
 	if err := cfg.RequireManagedProxy(profile); err != nil {
 		return err
@@ -278,7 +286,7 @@ func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Confi
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=maintenance-operation --property=User=cage --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/cage "
 	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
 	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", command)
-	cmd.Stdin = strings.NewReader(maintenanceScript(cage.DebianPrepareScript+"\n"+script, proxy.token, containerenv.Configured(profile)))
+	cmd.Stdin = strings.NewReader(maintenanceScript(prepare+"\n"+script, proxy.token, containerenv.Configured(profile)))
 	var output failureOutput
 	cmd.Stdout = output.writer(stdout)
 	cmd.Stderr = output.writer(stderr)
