@@ -441,7 +441,7 @@ function Assert-WindowsRepositoryLinks {
     $examples = @($broken | Select-Object -First 3 | ForEach-Object { $_.Path }) -join ', '
     throw ("$($broken.Count) Git symbolic links in the checkout do not match their targets, for example $examples. " +
         'Without symbolic link support Git writes them as text files that contain only the target path, and the Lima templates would be built incorrectly. ' +
-        'Run .\scripts\link-windows.ps1 to restore them with hard links, which needs no administrator rights, or enable Windows Developer Mode and clone again with git clone -c core.symlinks=true. ' +
+        'Run .\scripts\link-windows.ps1 to restore them without administrator rights (using file copies on FAT volumes), or enable Windows Developer Mode and clone again with git clone -c core.symlinks=true. ' +
         'See docs/windows.md#windows-源码构建.')
 }
 
