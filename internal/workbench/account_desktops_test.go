@@ -471,6 +471,11 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		`"$XDG_RUNTIME_DIR/xsettings.fixed"`,
 		`/usr/local/libexec/display-governor &`,
 		`Gtk/EnableAnimations 0`,
+		// Only the session reports the unit ready, once a window shows: the
+		// session bus would report it as it starts, before the density
+		// manager exists, and the first viewer would size for no density.
+		`ready=$NOTIFY_SOCKET; unset NOTIFY_SOCKET; exec /usr/bin/dbus-run-session`,
+		`notify=$ready_socket`,
 	} {
 		if !strings.Contains(linuxAccountDesktop, want) {
 			t.Fatalf("linux-account-desktop.sh missing %q", want)

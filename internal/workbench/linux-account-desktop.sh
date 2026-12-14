@@ -138,6 +138,9 @@ base=$1
 code=$2
 profile=${3:-legacy}
 action=${4:-start}
+# The unit's notification socket, kept from every process before the
+# application's window (see the unit's command below).
+ready_socket=${5:-}
 if [[ $code == default ]]; then
   config="$base/code"
 else
@@ -339,8 +342,7 @@ if [[ -x /usr/local/libexec/desktop-files ]]; then
   test -S "$XDG_RUNTIME_DIR/files.sock"
   export GTK_USE_PORTAL=1
 fi
-notify=$NOTIFY_SOCKET
-unset NOTIFY_SOCKET
+notify=$ready_socket
 cd "$HOME"
 if [[ $profile == persistent ]]; then
   touch "$XDG_RUNTIME_DIR/account-browser"
@@ -404,11 +406,14 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property=NotifyAccess=all --property=TimeoutStartSec=180 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action"
-# The unit is ready once its session bus starts, before its account browser
-# takes pages: the page sent next found none (live test 12-13, 添加账号 →
-# 账号浏览器). Its socket is awaited for as long as the unit runs; a session
-# whose browser does not start ends, and so does the unit.
+  /bin/bash -c 'ready=$NOTIFY_SOCKET; unset NOTIFY_SOCKET; exec /usr/bin/dbus-run-session -- /bin/bash "$@" "$ready"' session \
+  "$program" "$base" "$code" "$profile" "$action"
+# Only the session reports the unit ready, once a window shows: the session
+# bus, left the notification socket, would report it as it starts, before the
+# display's density manager exists and before its account browser takes
+# pages (the page sent next found none, live test 12-13, 添加账号 →
+# 账号浏览器). The browser's socket is still awaited for as long as the unit
+# runs; a session whose browser does not start ends, and so does the unit.
 if [[ $profile == persistent ]]; then
   until [[ -S $runtime/account-browser.sock ]]; do
     systemctl is-active --quiet "$unit.service" || exit 1
