@@ -67,8 +67,10 @@ Invoke-BuildTool (Join-Path $target 'resources/mihomo.exe') @('-v')
 $qemu = Join-Path $target 'resources/runtime/qemu'
 function Assert-InstalledQemu {
     if ($RequireSignedQemu) {
-        foreach ($file in (Get-WindowsQemuBinaries $qemu)) { Assert-CageReleaseSignature $file.FullName }
+        foreach ($file in @(Get-WindowsQemuBinaries $qemu) + @(Get-WindowsMesaBinaries $qemu)) { Assert-CageReleaseSignature $file.FullName }
     }
+    [void](Get-WindowsMesaBinaries $qemu)
+    foreach ($name in $WindowsMicrosoftRuntime) { Assert-MicrosoftSignature (Join-Path $qemu $name) }
     Assert-WindowsQemuRuntime $qemu -Firmware
 }
 Assert-InstalledQemu

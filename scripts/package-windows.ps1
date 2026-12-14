@@ -52,6 +52,8 @@ if ($signed) {
             throw "Signed QEMU file differs from its packaged build manifest: $($file.Name)"
         }
     }
+    foreach ($file in (Get-WindowsMesaBinaries $qemuRuntime)) { Assert-CageReleaseSignature $file.FullName }
+    foreach ($name in $WindowsMicrosoftRuntime) { Assert-MicrosoftSignature (Join-Path $qemuRuntime $name) }
     $webview = Get-AuthenticodeSignature -LiteralPath (Join-Path $AppDirectory 'resources/runtime/MicrosoftEdgeWebView2RuntimeInstallerX64.exe')
     if ($webview.Status -ne 'Valid' -or $webview.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 installer must have a valid Microsoft signature.' }
 }

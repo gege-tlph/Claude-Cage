@@ -12,6 +12,10 @@ It also includes Microsoft Windows Console ConPTY (conpty.dll and
 OpenConsole.exe under resources/runtime/conpty) so a Windows 10 fullscreen
 terminal can receive mouse-wheel reports. Windows 11 keeps the system console
 host. The MIT license is in resources/licenses/conpty.
+Beside QEMU (resources/runtime/qemu) are Mesa's OpenGL on Direct3D 12
+(opengl32.dll, libgallium_wgl.dll; licenses in resources/licenses/mesa) and
+Microsoft's dxil.dll from the DirectX Shader Compiler (license terms in
+resources/licenses/dxc), used only by the GPU display.
 
 Requirements: Windows 10 22H2 (build 19045), Windows 10 Enterprise or IoT
 Enterprise LTSC 2021 (build 19044) or Windows 11, Intel/AMD 64-bit
