@@ -161,4 +161,20 @@ if ! sudo systemctl start memory-reserve.service; then
   printf 'Compressed memory reserve unavailable; automatic host memory management remains enabled.\n' >&2
 fi
 sudo systemctl start memory-trim.service || true
+# Both swap devices are made anew at each boot, so a resume device that
+# update-initramfs picked from one of them (RESUME=auto) never appears again,
+# and the initramfs waits about 30 s for it at every boot. The guest is never
+# hibernated: stopping the environment shuts it down and the host removes
+# the swap disk, so there is no image to resume. The initramfs is told to
+# look for none, once; a resume setting already in place is left as it is.
+if [ -d /etc/initramfs-tools ] && [ ! -e /etc/initramfs-tools/conf.d/resume ]; then
+  sudo install -d -m 0755 /etc/initramfs-tools/conf.d
+  printf 'RESUME=none\n' | sudo tee /etc/initramfs-tools/conf.d/resume >/dev/null
+  printf 'Rebuilding the boot image without a resume device...\n'
+  if ! sudo update-initramfs -u -k all >/dev/null; then
+    # Tried again at the next start; this start goes on.
+    sudo rm -f /etc/initramfs-tools/conf.d/resume
+    printf 'The boot image could not be rebuilt; the next start tries again.\n' >&2
+  fi
+fi
 fi

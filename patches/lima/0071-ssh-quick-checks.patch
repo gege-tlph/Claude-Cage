@@ -1,0 +1,112 @@
+Subject: [PATCH] hostagent: check ssh every second while the guest boots
+
+diff --git a/pkg/hostagent/requirements.go b/pkg/hostagent/requirements.go
+index 10e0a0c3..34519c2a 100644
+--- a/pkg/hostagent/requirements.go
++++ b/pkg/hostagent/requirements.go
+@@ -55,6 +55,20 @@ func (a *HostAgent) waitForRequirements(ctx context.Context, label string, requi
+ // requirementRetryInterval separates two checks of one requirement.
+ const requirementRetryInterval = 3 * time.Second
+ 
++// quickRetryInterval separates the first quickChecks checks of a requirement
++// that sets them.
++const quickRetryInterval = time.Second
++
++// retryLimit is the number of checks a requirement gets: retries, plus as
++// many as its quick checks leave room for in the time retries ordinary checks
++// take.
++func retryLimit(retries int, req requirement) int {
++	if retries <= 0 || req.quickChecks <= 0 {
++		return retries
++	}
++	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*quickRetryInterval/requirementRetryInterval)
++}
++
+ // checkRequirements checks each requirement until it holds, it fails fatally,
+ // it has failed retries times, or ctx ends. A zero retries keeps checking
+ // until ctx ends.
+@@ -62,6 +76,7 @@ func checkRequirements(ctx context.Context, label string, requirements []require
+ 	var errs []error
+ 	for i, req := range requirements {
+ 		logrus.Infof("Waiting for the %s requirement %d of %d: %#q", label, i+1, len(requirements), req.description)
++		limit := retryLimit(retries, req)
+ 	retryLoop:
+ 		for j := 1; ; j++ {
+ 			if err := ctx.Err(); err != nil {
+@@ -78,15 +93,19 @@ func checkRequirements(ctx context.Context, label string, requirements []require
+ 				errs = append(errs, fmt.Errorf("failed to satisfy the %s requirement %d of %d %#q: %s; skipping further checks: %w", label, i+1, len(requirements), req.description, req.debugHint, err))
+ 				return errors.Join(errs...)
+ 			}
+-			if j == retries {
++			if j == limit {
+ 				errs = append(errs, fmt.Errorf("failed to satisfy the %s requirement %d of %d %#q: %s: %w", label, i+1, len(requirements), req.description, req.debugHint, err))
+ 				break retryLoop
+ 			}
++			interval := requirementRetryInterval
++			if j <= req.quickChecks {
++				interval = quickRetryInterval
++			}
+ 			select {
+ 			case <-ctx.Done():
+ 				logrus.Infof("Stopped waiting for the %s requirements: %v", label, ctx.Err())
+ 				return errors.Join(append(errs, fmt.Errorf("waiting for the %s requirement %#q: %w: %w", label, req.description, ctx.Err(), err))...)
+-			case <-time.After(requirementRetryInterval):
++			case <-time.After(interval):
+ 			}
+ 		}
+ 	}
+@@ -244,6 +263,9 @@ type requirement struct {
+ 	debugHint   string
+ 	fatal       bool
+ 	noMaster    bool
++	// quickChecks is the number of first checks that follow each other at
++	// quickRetryInterval instead of requirementRetryInterval.
++	quickChecks int
+ }
+ 
+ func (a *HostAgent) essentialRequirements() []requirement {
+@@ -259,6 +281,10 @@ Make sure that the YAML field "ssh.localPort" is not used by other processes on
+ If any private key under ~/.ssh is protected with a passphrase, you need to have ssh-agent to be running.
+ `,
+ 			noMaster: true,
++			// sshd answers within a second of starting; checks 3 seconds
++			// apart find it 1.5 seconds late on average. A failed check
++			// ends in under a second (the forwarded port resets).
++			quickChecks: 30,
+ 		})
+ 	startControlMasterReq := requirement{
+ 		description: "Explicitly start ssh ControlMaster",
+diff --git a/pkg/hostagent/requirements_wait_test.go b/pkg/hostagent/requirements_wait_test.go
+index 1d43e99e..746cfc3e 100644
+--- a/pkg/hostagent/requirements_wait_test.go
++++ b/pkg/hostagent/requirements_wait_test.go
+@@ -83,3 +83,29 @@ func TestFatalRequirementStopsWithoutLimit(t *testing.T) {
+ 		t.Fatalf("fatal requirement: %v after %d checks", err, calls)
+ 	}
+ }
++
++// The ssh check comes back after a second for its first 30 tries, then every
++// 3 seconds; the requirement still gets the 10 minutes 200 ordinary checks
++// take before it fails.
++func TestQuickChecksKeepTheRetryTime(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		start := time.Now()
++		var at []time.Duration
++		err := checkRequirements(t.Context(), "essential", []requirement{{description: "ssh", quickChecks: 30}}, 200, func(requirement) error {
++			at = append(at, time.Since(start))
++			return errors.New("connection reset")
++		})
++		if err == nil {
++			t.Fatal("a requirement that never holds was satisfied")
++		}
++		if len(at) != 220 {
++			t.Fatalf("%d checks, want 220", len(at))
++		}
++		if at[1] != time.Second || at[30] != 30*time.Second || at[31] != 33*time.Second {
++			t.Fatalf("checks at %v, %v, %v; want 1s, 30s, 33s", at[1], at[30], at[31])
++		}
++		if last := at[len(at)-1]; last != at[0]+597*time.Second {
++			t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
++		}
++	})
++}

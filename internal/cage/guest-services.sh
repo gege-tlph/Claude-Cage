@@ -9,6 +9,7 @@ if ! command -v ip >/dev/null || ! test -x /usr/sbin/iptables || ! command -v Xt
   # APT can reuse an empty Packages file after an InRelease cache hit, and
   # cloud guest images ship with an empty /var/lib/apt/lists. Clear empty
   # package indexes under APT's lists lock and refresh them before installing.
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
     -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' update </dev/null
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-tools openbox x11-xserver-utils xdotool libgtk-3-0 ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-xlib xsettingsd iproute2 iptables gnome-keyring libglib2.0-bin </dev/null
@@ -32,6 +33,7 @@ printf '%s\n' '{"DownloadBubbleEnabled":false}' | sudo tee "$cage_browser_policy
 sudo chmod 0644 "$cage_browser_policy_dir/cage-download-bubble.json"
 # Resolve Tailscale application links in the workbench browser's user session.
 if ! command -v xdg-mime >/dev/null; then
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
     -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' update </dev/null
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends xdg-utils </dev/null
@@ -108,7 +110,12 @@ StartLimitBurst=20
 OOMScoreAdjust=-500
 User=cage-browser
 ExecStartPre=/usr/bin/rm -f /home/cage-browser/.vnc/display.sock
+# A socket a killed display left behind would end the wait below at once.
+ExecStartPre=-/usr/bin/rm -f /tmp/.X11-unix/X77
 ExecStart=/usr/local/libexec/service-log /usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/cage-browser/.vnc/passwd -AlwaysShared
+# Started only once the display takes connections: the window manager after
+# it would otherwise fail to open it, and its restart takes the browser down.
+ExecStartPost=/usr/bin/timeout 30 /bin/sh -c 'until [ -S /tmp/.X11-unix/X77 ]; do sleep 0.1; done'
 LogNamespace=services
 Restart=on-failure
 RestartSec=2

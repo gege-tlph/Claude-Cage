@@ -285,6 +285,19 @@ var APTBootstrapScript = "set -e\nsudo env APT_CONFIG=\"${CAGE_APT_CONFIG:-/dev/
 // as Cage setup. Its version check also covers previously created guests.
 var DebianPrepareScript = DebianPrepareScriptFor("")
 
+// DebianSourcesOnDemand takes DebianPrepareScript's place for an environment
+// start. The start script runs the APT bootstrap itself; the Debian source
+// probe (debian-mirrors.sh), which reaches the network, waits for the first
+// package install of the start (DebianSourcesBeforeInstall), once. A start
+// that installs nothing leaves the lists as the last probe wrote them, the
+// official source last among them.
+var DebianSourcesOnDemand = "cage_prepare_debian_sources() {\n  [ -z \"${cage_debian_sources_ready:-}\" ] || return 0\n  cage_debian_sources_ready=1\n" + debianMirrorChoice("") + DebianMirrorsScript + "\n}\n"
+
+// DebianSourcesBeforeInstall precedes a package install that may run in a
+// start: it probes the sources there (DebianSourcesOnDemand), and does
+// nothing where the operation probed them before (DebianPrepareScript).
+const DebianSourcesBeforeInstall = "if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi\n"
+
 // DebianMirrorEnv carries the workbench's Debian source choice to the host
 // cage CLI. It stays on the host: the guest receives the validated value as
 // a non-exported shell variable of the preparation script. The cloud image
@@ -436,8 +449,14 @@ func (c Config) EnvironmentScript() string {
 	return env + guestEnv
 }
 
+// guestStartSudo skips, during a start, the privileged writes that would
+// change nothing (guest-start-sudo.sh).
+//
+//go:embed guest-start-sudo.sh
+var guestStartSudo string
+
 func (c Config) StartScript() string {
-	body := c.EnvironmentScript() + "\n" + componentStartScript()
+	body := guestStartSudo + "\n" + c.EnvironmentScript() + "\n" + componentStartScript()
 	return c.GuestProfile.Linux(markGuestStart(body))
 }
 

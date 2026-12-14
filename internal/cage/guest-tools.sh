@@ -260,6 +260,7 @@ cage_install_tool_package() {
     # dpkg unpacks the verified file over it (cage_repair_tool_packages).
     sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$cache/$artifact" </dev/null
   else
+    if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
     sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
   fi
 }
@@ -307,5 +308,6 @@ cage_complete_interrupted_packages() {
     printf 'APT_FIX_REMOVES %s\n' "$removed" >&2
     return 1
   fi
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install --fix-broken -y --no-install-recommends --no-remove </dev/null
 }
