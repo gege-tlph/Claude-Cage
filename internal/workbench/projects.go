@@ -165,10 +165,13 @@ func (p *projectShare) close() {
 // The local SFTP server owns the host authorization boundary for the mount. The remote shell receives only that directory's byte stream.
 // owner 是环境挂载呈现的属主，nil 时按未知处理，环境的 chown 照旧原样交给宿主。
 func startProjectTransport(cmd *exec.Cmd, path string, owner *reversesshfs.Owner) (*projectShare, error) {
-	output, err := cmd.StdoutPipe()
+	output, childOutput, err := projectOutputPipe()
 	if err != nil {
 		return nil, err
 	}
+	// Only the child may retain the writer after Start, or SFTP never sees EOF.
+	defer childOutput.Close()
+	cmd.Stdout = childOutput
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		_ = output.Close()
