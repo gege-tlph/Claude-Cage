@@ -19,11 +19,25 @@ import (
 // including release absence and update-source rate limits, except those that
 // may only mean the 前置 (refusedRelay).
 func updateClient(configPath string) *http.Client {
-	return updateHTTPClient(&updateTransport{
+	return updateHTTPClient(routeTransport(configPath))
+}
+
+func routeTransport(configPath string) *updateTransport {
+	return &updateTransport{
 		host: hostproxy.NewTransport(), hostTimeout: 12 * time.Second,
 		openRelay:   func(ctx context.Context) (*http.Client, error) { return relayClient(ctx, configPath) },
 		openManaged: func(ctx context.Context) (*http.Client, error) { return managedClient(ctx, configPath) },
-	})
+	}
+}
+
+// PluginMarketClient reads the community plugin market the way application
+// maintenance goes: the environment's 前置, then this computer's network,
+// then the whole route. Redirects follow the default policy; the market
+// checks every archive against the digest its list gives.
+func PluginMarketClient(configPath string) *http.Client {
+	transport := routeTransport(configPath)
+	transport.market = true
+	return &http.Client{Transport: transport, Timeout: 2 * time.Minute}
 }
 
 func updateHTTPClient(transport http.RoundTripper) *http.Client {
@@ -46,9 +60,11 @@ type updateTransport struct {
 	relay       *http.Client
 	relayFailed atomic.Bool
 	openManaged func(context.Context) (*http.Client, error)
-	once        sync.Once
-	managed     *http.Client
-	managedErr  error
+	// market says the requests read the plugin market, not the update source.
+	market     bool
+	once       sync.Once
+	managed    *http.Client
+	managedErr error
 }
 
 // errNoRelay: the environment's route has no 前置 (one node, or no proxy
@@ -88,7 +104,7 @@ func (t *updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	t.once.Do(func() { t.managed, t.managedErr = t.openManaged(req.Context()) })
 	if t.managedErr != nil {
-		return nil, &networkUnavailableError{t.managedErr}
+		return nil, &networkUnavailableError{cause: t.managedErr, market: t.market}
 	}
 	return t.managed.Transport.RoundTrip(req)
 }
@@ -139,9 +155,15 @@ type routeBody struct {
 	cancel context.CancelFunc
 }
 
-type networkUnavailableError struct{ cause error }
+type networkUnavailableError struct {
+	cause  error
+	market bool
+}
 
 func (e *networkUnavailableError) Error() string {
+	if e.market {
+		return "主机网络无法连接插件市场，代理也不可用：" + e.cause.Error()
+	}
 	return "主机网络无法连接更新源，代理也不可用：" + e.cause.Error()
 }
 func (e *networkUnavailableError) Unwrap() error { return e.cause }

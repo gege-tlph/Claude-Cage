@@ -7488,5 +7488,6 @@
   "{0}，重新验证": "{0}, verify again",
   "开启记住我": "Turn on Remember me",
   "暂不支持": "Not supported yet",
-  "Cage lite 暂不支持这个插件用到的功能": "Cage lite does not support a feature this plugin uses yet"
+  "Cage lite 暂不支持这个插件用到的功能": "Cage lite does not support a feature this plugin uses yet",
+  "主机网络无法连接插件市场，代理也不可用：{0}": "The host network can't reach the plugin market, and the proxy isn't available either: {0}"
 }

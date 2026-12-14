@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
-	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
@@ -685,7 +685,7 @@ func (s *Server) hostMarketStatsEntries(ctx context.Context, refresh bool) (map[
 	// Every caller shares this read and its cached result: the request that
 	// happened to start it going away must not end it. FetchStats has its
 	// own timeout.
-	counts, err := hostbridge.CommunityMarket.FetchStats(context.WithoutCancel(ctx), hostMarketClient())
+	counts, err := hostbridge.CommunityMarket.FetchStats(context.WithoutCancel(ctx), s.hostMarketClient())
 
 	cache.mu.Lock()
 	if err == nil {
@@ -706,9 +706,15 @@ func (s *Server) hostMarketStatsEntries(ctx context.Context, refresh bool) (map[
 
 const hostMarketMaxAge = 5 * time.Minute
 
-// hostMarketClient reaches the list the way the user's own browser would.
-func hostMarketClient() *http.Client {
-	return &http.Client{Transport: hostproxy.NewTransport(), Timeout: 2 * time.Minute}
+// hostMarketClient reads the community plugin market the way application
+// updates go: the environment's 前置, this computer's network, then the
+// whole route.
+func (s *Server) hostMarketClient() *http.Client {
+	path := s.appUpdateConfigPath
+	if path == "" {
+		path = s.configPath
+	}
+	return appupdate.PluginMarketClient(path)
 }
 
 // hostMarketEntries reads the community list, at most once per max age
@@ -722,7 +728,7 @@ func (s *Server) hostMarketEntries(ctx context.Context, refresh bool) ([]hostbri
 	}
 	fetch, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	entries, err := hostbridge.CommunityMarket.Fetch(fetch, hostMarketClient())
+	entries, err := hostbridge.CommunityMarket.Fetch(fetch, s.hostMarketClient())
 	cache.err = err
 	if err == nil {
 		cache.entries, cache.fetched = entries, time.Now()
@@ -792,7 +798,7 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 		}
 		fetch, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, hostMarketClient(), entries[index])
+		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, s.hostMarketClient(), entries[index])
 	} else {
 		data, kind, err = hostbridge.ReadIcon(filepath.Join(s.hostPluginDir(), name))
 	}
@@ -906,7 +912,7 @@ func (s *Server) installFromMarket(ctx context.Context, name string, replace boo
 			return err
 		}
 	}
-	if err = hostbridge.CommunityMarket.Install(ctx, hostMarketClient(), entries[index], s.hostPluginDir()); err != nil && aside != "" {
+	if err = hostbridge.CommunityMarket.Install(ctx, s.hostMarketClient(), entries[index], s.hostPluginDir()); err != nil && aside != "" {
 		if restore := os.Rename(aside, filepath.Join(s.hostPluginDir(), name)); restore != nil {
 			return errors.Join(err, restore)
 		}

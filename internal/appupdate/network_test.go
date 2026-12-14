@@ -405,3 +405,21 @@ func TestRefusedRelayDownloadGoesOnWhereItStopped(t *testing.T) {
 		t.Fatal("followed a redirect away from the trusted hosts")
 	}
 }
+
+func TestPluginMarketClientTakesTheUpdateRoute(t *testing.T) {
+	client := PluginMarketClient(filepath.Join(t.TempDir(), "not-configured.json"))
+	tr, ok := client.Transport.(*updateTransport)
+	if !ok || !tr.market || tr.openRelay == nil || tr.openManaged == nil {
+		t.Fatalf("transport = %#v, want the update route marked as the market", client.Transport)
+	}
+	tr.host = roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("host network unavailable") })
+	var managed atomic.Int32
+	tr.openManaged = func(context.Context) (*http.Client, error) {
+		managed.Add(1)
+		return nil, errors.New("no proxy")
+	}
+	_, err := client.Get("https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/index.json")
+	if err == nil || managed.Load() != 1 || !strings.Contains(err.Error(), "主机网络无法连接插件市场，代理也不可用") {
+		t.Fatalf("managed=%d err=%v", managed.Load(), err)
+	}
+}
