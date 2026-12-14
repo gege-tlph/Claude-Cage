@@ -58,6 +58,9 @@ type maintenanceOptions struct {
 	// desktopApp: a plugin desktop application's install or update; a host
 	// the proxy refused becomes its failure's reason.
 	desktopApp bool
+	// check: an update check, in a guest unit and on a port of its own and
+	// without the APT preparation, beside any other operation.
+	check bool
 }
 
 // syncWriter lets the proxy's notes and the guest's output share stderr.
@@ -229,10 +232,18 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 const maintenancePort = 18961
 
+// desktopAppCheckPort is the guest port of an update check
+// (desktop_app_update.go), which may run beside another operation.
+const desktopAppCheckPort = 18962
+
 // The script and one-use local credential travel on SSH stdin, never argv.
 // APT_CONFIG is passed explicitly through sudo by the owned install scripts.
 func maintenanceScript(script, token string, container bool) string {
 	return maintenanceScriptWithAPTScope(script, token, container, "")
+}
+
+func maintenanceScriptWithAPTScope(script, token string, container bool, allowedAPTAppID string) string {
+	return maintenanceScriptOn(script, token, container, allowedAPTAppID, maintenancePort)
 }
 
 // maintenanceScriptWithAPTScope is maintenanceScript whose APT reads only the
@@ -243,7 +254,7 @@ func maintenanceScript(script, token string, container bool) string {
 // operation but the install or update of that application (allowedAPTAppID).
 // cage_refresh_apt_sources is a shell-local function; the installer calls it
 // again after it adds its own source.
-func maintenanceScriptWithAPTScope(script, token string, container bool, allowedAPTAppID string) string {
+func maintenanceScriptOn(script, token string, container bool, allowedAPTAppID string, port int) string {
 	if !validClaudeID(allowedAPTAppID) {
 		allowedAPTAppID = ""
 	}
@@ -334,7 +345,7 @@ export http_proxy="$CAGE_INSTALL_PROXY" https_proxy="$CAGE_INSTALL_PROXY" HTTP_P
 umask 022
 %s
 )
-`, token, maintenancePort, shellescape.Quote(allowedAPTAppID), script)
+`, token, port, shellescape.Quote(allowedAPTAppID), script)
 }
 
 // guestDisplayScale is the configured density: "1.5" stands for 优先流畅,
@@ -433,17 +444,27 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	stop := context.AfterFunc(ctx, func() { _ = server.Close(); proxy.close() })
 	defer stop()
 	s := &Server{profile: profile}
-	forward := fmt.Sprintf("127.0.0.1:%d:%s", maintenancePort, listener.Addr().String())
-	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=maintenance-operation --property=User=cage --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/cage "
+	port, unit, prepare, limit := maintenancePort, "maintenance-operation", cage.DebianPrepareScript+"\n", "infinity"
+	if opts.check {
+		port, unit, prepare, limit = desktopAppCheckPort, "desktop-app-check", "", "300"
+	}
+	forward := fmt.Sprintf("127.0.0.1:%d:%s", port, listener.Addr().String())
+	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=" + unit + " --property=User=cage --property=RuntimeMaxSec=" + limit + " --property=KillMode=control-group --setenv=HOME=/home/cage "
 	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
 	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", command)
-	cmd.Stdin = strings.NewReader(maintenanceScriptWithAPTScope(cage.DebianPrepareScript+"\n"+script, proxy.token, containerenv.Configured(profile), opts.allowedAPTAppID))
+	cmd.Stdin = strings.NewReader(maintenanceScriptOn(prepare+script, proxy.token, containerenv.Configured(profile), opts.allowedAPTAppID, port))
 	var output failureOutput
 	cmd.Stdout = output.writer(stdout)
 	cmd.Stderr = output.writer(stderr)
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			stopMaintenanceUnit(profile)
+			if opts.check {
+				cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = s.guest(cleanup, "sudo systemctl stop "+unit+".service")
+				finish()
+			} else {
+				stopMaintenanceUnit(profile)
+			}
 			return ctx.Err()
 		}
 		diagnostics.Log("error", "maintenance", fmt.Sprintf("software installation error=%v", err))

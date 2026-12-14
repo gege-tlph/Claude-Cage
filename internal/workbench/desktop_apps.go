@@ -27,7 +27,7 @@ import (
 // Plugin desktop applications (contributes.desktopApps): a vendor's
 // graphical application that a guest plugin names, installed in the
 // environment from the vendor's own source and shown in a display of its own.
-// Install, update and remove are jobs of their own kinds (desktop-app-*),
+// Install, update, repair and remove are jobs of their own kinds (desktop-app-*),
 // with the application as the job's Target; open and close run beside the
 // job queue (desktop_app_ops.go).
 
@@ -36,6 +36,12 @@ var linuxAppDesktop string
 
 //go:embed linux-app-install.sh
 var linuxAppInstall string
+
+//go:embed linux-app-resolve.sh
+var linuxAppResolve string
+
+//go:embed linux-app-check.sh
+var linuxAppCheck string
 
 //go:embed linux-app-remove.sh
 var linuxAppRemove string
@@ -244,7 +250,12 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppResolve+linuxAppInstall)
+}
+
+// desktopAppCheckScript: linux-app-check.sh after the plugin's values.
+func desktopAppCheckScript(render func(string) string, variables string) string {
+	return variables + render(linuxAppResolve+linuxAppCheck)
 }
 
 func desktopAppRemoveScript(t desktopAppTarget) string {
@@ -353,8 +364,8 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 // while it runs, its display, clipboard and input method.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "data": true}
-	post := map[string]bool{"install": true, "update": true, "remove": true, "clear": true, "export": true, "start": true, "stop": true, "resize": true}
+	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "data": true, "update": true}
+	post := map[string]bool{"install": true, "update": true, "repair": true, "check": true, "remove": true, "clear": true, "export": true, "start": true, "stop": true, "resize": true}
 	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
 		http.NotFound(w, r)
 		return
@@ -428,6 +439,19 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		return
 	case "export":
 		s.registerDesktopAppExport(w, r, target, clear.Data, clear.Records)
+		return
+	case "update":
+		if r.Method == http.MethodGet {
+			jsonReply(w, s.desktopAppUpdates.read(s, target))
+			return
+		}
+	case "check":
+		reply, err := s.desktopAppUpdates.check(s, target)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		jsonReply(w, reply)
 		return
 	case "data":
 		script, err := desktopAppDataScript(target, false, false)
@@ -577,8 +601,11 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 	case "clear":
 		// The data alone: clearDesktopAppData, after this.
 		return nil
-	case "install", "update":
-		return s.installDesktopApp(t, action == "update")
+	case "install", "update", "repair":
+		// Every one ends with what the vendor offers now: the update check's
+		// answer is read again.
+		defer s.desktopAppUpdates.forget(t)
+		return s.installDesktopApp(t, action)
 	case "remove":
 		s.setMessage("正在卸载 " + title + "…")
 		if err := s.runDesktopAppScript(desktopAppRemoveScript(t), 5*time.Minute); err != nil {
@@ -616,7 +643,8 @@ func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, a
 // (更新应用 closes the application first). Every download goes through the
 // maintenance proxy over the environment's egress; a reviewed plugin opens
 // its own download hosts for this operation alone (desktop_app_sources.go).
-func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
+func (s *Server) installDesktopApp(t desktopAppTarget, action string) error {
+	update := action != "install"
 	title := t.app.Title
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -628,7 +656,9 @@ func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
 	ctx := s.operationContext()
 	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
 	defer stopMonitor()
-	if update {
+	if action == "repair" {
+		s.setMessage("正在修复 " + title + "…")
+	} else if update {
 		s.setMessage("正在更新 " + title + "…")
 	} else {
 		s.setMessage("正在下载并安装 " + title + "…")
@@ -636,7 +666,7 @@ func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
 	s.jobs.execution().setSetupProgress(newDesktopAppInstallProgress())
 	plan, err := prepareDesktopAppInstall(t, reviewedDesktopApps[t.plugin])
 	if err != nil {
-		return desktopAppInstallFailure(title, update, err, "")
+		return desktopAppInstallFailure(title, action, err, "")
 	}
 	if plan.unreviewedPlugin != "" {
 		diagnostics.Log("warn", "desktop-app", "plugin "+plan.unreviewedPlugin+" does not match its review; no extra download hosts")
@@ -649,7 +679,11 @@ func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
 	if update {
 		prelude = "set -e\nsudo systemctl stop desktop-" + t.id + ".service 2>/dev/null || :\n" + prelude
 	}
-	script := desktopAppInstallScript(cfg.GuestProfile.Linux, prelude, plan.variables)
+	variables := plan.variables
+	if action == "repair" {
+		variables += "app_reinstall=1\n"
+	}
+	script := desktopAppInstallScript(cfg.GuestProfile.Linux, prelude, variables)
 	opts := maintenanceOptions{
 		installHTTPSHosts: plan.httpsHosts,
 		allowedAPTAppID:   plan.allowedAPTAppID,
@@ -657,7 +691,7 @@ func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
 		desktopApp:        true,
 	}
 	if err := runMaintenanceScriptWith(ctx, s.configPath, cfg, script, opts, s.jobs.execution(), s.jobs.execution()); err != nil {
-		return desktopAppInstallFailure(title, update, err, s.jobs.snapshot().Log)
+		return desktopAppInstallFailure(title, action, err, s.jobs.snapshot().Log)
 	}
 	return nil
 }
@@ -794,13 +828,16 @@ func desktopAppSessionFailure(title, action string, cause error, output string) 
 // desktopAppInstallFailure: installing or updating the application failed,
 // for the reasons an install of environment software fails, or on a host
 // the maintenance proxy did not open (maintenanceProxyFailure).
-func desktopAppInstallFailure(title string, update bool, cause error, output string) error {
+func desktopAppInstallFailure(title, action string, cause error, output string) error {
 	if errors.Is(cause, context.Canceled) {
 		return cause
 	}
 	lead, stage, tool := "安装 "+title, "下载并安装 "+title, usererror.ToolInstallApp
-	if update {
+	switch action {
+	case "update":
 		lead, stage, tool = "更新 "+title, "下载并更新 "+title, usererror.ToolUpdateApp
+	case "repair":
+		lead, stage, tool = "修复 "+title, "重新安装 "+title, usererror.ToolRepairApp
 	}
 	stage = spaced(stage)
 	var f *usererror.Failure

@@ -82,6 +82,7 @@ var jobStages = []struct{ prefix, stage string }{
 	// Last, so that every message above keeps its own stage.
 	{messagePrefix("正在下载并安装 "), "安装应用"},
 	{messagePrefix("正在更新 "), "更新应用"},
+	{messagePrefix("正在修复 "), "修复应用"},
 	{messagePrefix("正在卸载 "), "卸载应用"},
 	{messagePrefix("正在清除 "), "清除应用数据"},
 	// An application is closed before it is uninstalled or its data cleared.

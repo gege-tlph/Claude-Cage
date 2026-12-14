@@ -37,8 +37,8 @@ func TestDesktopAppInstanceIsNeutralAndStable(t *testing.T) {
 	if strings.Contains(id, "codex") {
 		t.Fatalf("instance %q names the plugin", id)
 	}
-	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppInstall, "remove": linuxAppRemove} {
-		if regexp.MustCompile(`desktop-app-\$app_id|desktop-\$id|desktop-\$app_id`).FindString(script) == "" && name != "session" {
+	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppResolve + linuxAppInstall, "remove": linuxAppRemove, "check": linuxAppResolve + linuxAppCheck} {
+		if regexp.MustCompile(`desktop-app-\$app_id|desktop-\$id|desktop-\$app_id`).FindString(script) == "" && name != "session" && name != "check" {
 			t.Fatalf("%s does not use the instance name", name)
 		}
 		bash, err := exec.LookPath("bash")
@@ -368,21 +368,21 @@ func TestDesktopAppFullscreenIsReviewedOnly(t *testing.T) {
 
 func TestDesktopAppFailuresFollowTheFormat(t *testing.T) {
 	cause := errors.New("exit status 1")
-	err := desktopAppInstallFailure("Codex", false, cause, "desktop-app-key-mismatch\n")
+	err := desktopAppInstallFailure("Codex", "install", cause, "desktop-app-key-mismatch\n")
 	f, ok := usererror.AsFailure(err)
 	if !ok || f.Lead != "安装 Codex 失败" || f.Reason != "原因是厂商签名密钥与插件声明的指纹不一致" || f.Next != "在插件市场更新这个插件后重试" ||
 		!slices.Contains(f.Tools, usererror.ToolInstallApp) || slices.Contains(f.Tools, usererror.ToolStart) {
 		t.Fatalf("key mismatch: %+v", f)
 	}
-	err = desktopAppInstallFailure("Codex", true, cause, "APT_FAILED exit=100 command=apt-get install -y chatgpt\nE: Could not resolve 'persistent.oaistatic.com'\n")
+	err = desktopAppInstallFailure("Codex", "update", cause, "APT_FAILED exit=100 command=apt-get install -y chatgpt\nE: Could not resolve 'persistent.oaistatic.com'\n")
 	if f, ok := usererror.AsFailure(err); !ok || f.Lead != "更新 Codex 失败" || slices.Contains(f.Tools, usererror.ToolStart) {
 		t.Fatalf("apt: %+v", f)
 	}
-	err = desktopAppInstallFailure("Codex", false, cause, "something odd\n")
+	err = desktopAppInstallFailure("Codex", "install", cause, "something odd\n")
 	if f, ok := usererror.AsFailure(err); !ok || f.Lead != "安装 Codex 失败" || !f.Unknown || !strings.Contains(f.Reason, "下载并安装 Codex") {
 		t.Fatalf("unrecognized: %+v", f)
 	}
-	if err := desktopAppInstallFailure("Codex", false, context.Canceled, ""); !errors.Is(err, context.Canceled) {
+	if err := desktopAppInstallFailure("Codex", "install", context.Canceled, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %v", err)
 	}
 	if f := desktopAppSessionFailure("Codex", "start", cause, "desktop-app-not-installed\n"); f.Level != usererror.LevelInfo || !slices.Equal(f.Tools, []string{usererror.ToolInstallApp}) {

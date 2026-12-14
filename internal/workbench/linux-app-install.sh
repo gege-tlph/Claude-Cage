@@ -1,5 +1,6 @@
 # Installs or updates one plugin desktop application to the vendor's latest
-# release. Runs inside the maintenance operation as the workspace user, after
+# release; with app_reinstall=1 (修复) its files are put in place again even
+# when that release is the one installed. Runs inside the maintenance operation as the workspace user, after
 # the caller has set the app_* variables from a validated plugin manifest.
 # Every privileged step is here; the plugin's resolver, when there is one,
 # runs as the ordinary user and only names the release. A stop it makes itself
@@ -86,44 +87,7 @@ apt_files() {
 }
 apt_files > "$temporary/apt-before"
 
-# resolve prints the latest release as JSON. It runs as the ordinary user,
-# with only the download proxy and a clean environment, and must finish soon.
-resolve() {
-  printf '%s' "$app_resolver" | base64 -d > "$temporary/resolve"
-  local runner=(/bin/bash)
-  [[ $app_resolver_kind == py ]] && runner=(/usr/bin/python3 -I)
-  mapfile -d '' -t arguments < <(python3 -I -c 'import json,sys
-for value in json.loads(sys.argv[1]): sys.stdout.write(value + "\0")' "$app_resolver_args")
-  printf '正在查询最新版本…\n'
-  (cd "$temporary" && timeout 90 env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
-    "${runner[@]}" "$temporary/resolve" "$arch" ${arguments[@]+"${arguments[@]}"}) | head -c 65536 > "$temporary/release.json"
-  python3 -I - "$temporary/release.json" "$app_hosts" > "$temporary/release" <<'CHECK'
-import json, re, sys
-from urllib.parse import urlsplit
-try:
-    release = json.load(open(sys.argv[1]))
-except ValueError:
-    sys.exit("desktop-app-release-json")
-hosts = sys.argv[2].split()
-if not isinstance(release, dict):
-    sys.exit("desktop-app-release-json")
-version, url, digest = release.get("version"), release.get("url"), release.get("sha256", "")
-if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_~-]{0,63}", version):
-    sys.exit("desktop-app-release-invalid")
-if not isinstance(url, str) or len(url) > 2048 or any(c in url for c in " \t\r\n\\\"'"):
-    sys.exit("desktop-app-release-invalid")
-parts = urlsplit(url)
-if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443) or parts.hostname not in hosts:
-    sys.exit("desktop-app-release-host")
-if not isinstance(digest, str) or digest and not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-    sys.exit("desktop-app-release-invalid")
-print(version)
-print(url)
-print(digest.lower())
-CHECK
-  { read -r release_version; read -r release_url; read -r release_digest || :; } < "$temporary/release"
-}
+# resolve: linux-app-resolve.sh, before this script.
 
 download() {
   local destination="$1"
@@ -213,7 +177,7 @@ case "$app_source" in
     apt_get update
     step app
     printf '正在下载并安装最新版本…\n'
-    apt_get install -y --no-install-recommends "$package"
+    apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$package"
     created_apt_list=
     created_apt_keyring=
     if sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vqxF "$list"; then
@@ -233,7 +197,7 @@ case "$app_source" in
     package=$(dpkg-deb -f "$temporary/app.deb" Package)
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{1,62}$ ]] || stop_with desktop-app-package-invalid
     printf '正在安装 %s…\n' "$release_version"
-    apt_get install -y --no-install-recommends "$temporary/app.deb"
+    apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$temporary/app.deb"
     version=$(dpkg-query -W -f='${Version}' "$package")
     ;;
   archive)
@@ -242,8 +206,9 @@ case "$app_source" in
     step app
     root="/opt/desktop-apps/$app_id"
     current=$(sudo readlink "$root/current" 2>/dev/null || :)
-    # The release in use is already the latest: nothing to download.
-    if [[ $current == "releases/$release_version" ]] && sudo test -d "$root/$current"; then
+    # The release in use is already the latest: nothing to download, unless
+    # it is put in place again.
+    if [[ -z ${app_reinstall:-} && $current == "releases/$release_version" ]] && sudo test -d "$root/$current"; then
       :
     else
       download "$temporary/app.archive"
@@ -301,16 +266,18 @@ added=$(comm -13 "$temporary/apt-before" "$temporary/apt-after" | grep -vxF "/et
 
 # The record is root's: what the session runs comes only from here.
 sudo install -d -m 0755 "$record_dir"
-sudo python3 -I - "$record_dir/app.json" "$app_source" "$version" "$package" "$command_json" "$app_schemes" "$added" <<'RECORD'
+# release is the vendor's name of the version (the resolver's or APT's), which
+# the update check compares (linux-app-check.sh).
+sudo python3 -I - "$record_dir/app.json" "$app_source" "$version" "$package" "$command_json" "$app_schemes" "$added" "${release_version:-$version}" <<'RECORD'
 import json, os, sys
-path, source, version, package, command, schemes, added = sys.argv[1:]
+path, source, version, package, command, schemes, added, release = sys.argv[1:]
 previous = {}
 try:
     previous = json.load(open(path))
 except (OSError, ValueError):
     pass
 vendor = sorted(set(previous.get("vendor_files", [])) | {line for line in added.splitlines() if line})
-record = {"source": source, "version": version, "command": json.loads(command), "schemes": schemes.split(), "vendor_files": vendor}
+record = {"source": source, "version": version, "release": release, "command": json.loads(command), "schemes": schemes.split(), "vendor_files": vendor}
 if package:
     record["package"] = package
 if previous.get("version") and previous.get("version") != version:
@@ -350,7 +317,9 @@ if [[ -n $app_schemes ]]; then
     sudo -H -u cage-browser xdg-mime default "desktop-app-$app_id.desktop" "x-scheme-handler/$scheme"
   done
 fi
-if [[ -n $previous_version && $previous_version == "$version" ]]; then
+if [[ -n ${app_reinstall:-} ]]; then
+  printf '已重新安装 %s\n' "$version"
+elif [[ -n $previous_version && $previous_version == "$version" ]]; then
   printf '已是最新版本 %s\n' "$version"
 else
   printf '已安装 %s\n' "$version"

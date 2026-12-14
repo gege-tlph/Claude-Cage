@@ -50,6 +50,7 @@ export const APP_TOOL_FLOWS = {
   "open-app": ["start"],
   "install-app": ["install", "start"],
   "update-app": ["update", "start"],
+  "repair-app": ["repair", "start"],
 };
 
 // The tools name the application.
@@ -58,6 +59,7 @@ export function appToolLabels(title) {
     "open-app": translate("打开 {0}", title),
     "install-app": translate("安装 {0}", title),
     "update-app": translate("更新 {0}", title),
+    "repair-app": translate("修复 {0}", title),
   };
 }
 
@@ -72,6 +74,8 @@ export function appConfirm(action, title, running = false) {
       return running
         ? { title: translate("更新 {0}？", title), body: translate("{0} 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。", title), confirm: "更新应用" }
         : { title: translate("更新 {0}？", title), body: DESKTOP_INSTALL_NOTICE, confirm: "更新应用" };
+    case "repair":
+      return { title: translate("修复 {0}？", title), body: translate("{0} 将重新安装，数据保留。", title), confirm: "修复" };
     case "remove":
       return { title: translate("卸载 {0}？", title), body: translate(running ? "{0} 将关闭并卸载。" : "{0} 将卸载。", title), confirm: "卸载应用" };
     case "clear":

@@ -106,13 +106,14 @@ test("an install or update goes on to open the application; other jobs read its 
   assert.equal(afterJob({ kind: "desktop-app-remove" }), "refresh");
   assert.deepEqual(APP_TOOL_FLOWS["install-app"], ["install", "start"]);
   assert.deepEqual(APP_TOOL_FLOWS["update-app"], ["update", "start"]);
+  assert.deepEqual(APP_TOOL_FLOWS["repair-app"], ["repair", "start"]);
   assert.deepEqual(APP_TOOL_FLOWS["open-app"], ["start"]);
 });
 
 test("confirmations are one sentence and name the application", (t) => {
   t.after(() => setMessages({}));
   setMessages({});
-  for (const [action, running] of [["install", false], ["update", false], ["update", true], ["remove", false], ["stop", true]]) {
+  for (const [action, running] of [["install", false], ["update", false], ["update", true], ["repair", false], ["remove", false], ["stop", true]]) {
     const ask = appConfirm(action, "Codex", running);
     assert.match(ask.title, /Codex/, action);
     assert.equal(ask.body.split("。").filter(Boolean).length, 1, action);
@@ -121,13 +122,13 @@ test("confirmations are one sentence and name the application", (t) => {
   assert.match(appConfirm("stop", "Codex").body, /请确认你的工作已保存/);
   assert.match(appConfirm("update", "Codex", true).body, /将关闭并更新/);
   assert.equal(appConfirm("start", "Codex"), null);
-  assert.deepEqual(appToolLabels("Codex"), { "open-app": "打开 Codex", "install-app": "安装 Codex", "update-app": "更新 Codex" });
+  assert.deepEqual(appToolLabels("Codex"), { "open-app": "打开 Codex", "install-app": "安装 Codex", "update-app": "更新 Codex", "repair-app": "修复 Codex" });
 });
 
 test("every text of the page has English", (t) => {
   t.after(() => setMessages({}));
   setMessages(english);
-  for (const action of ["install", "update", "remove", "stop", "clear"]) {
+  for (const action of ["install", "update", "repair", "remove", "stop", "clear"]) {
     for (const value of Object.values(appConfirm(action, "Codex", true))) assert.doesNotMatch(String(localize(value)), /\p{Script=Han}/u, value);
   }
   for (const label of Object.values(appToolLabels("Codex"))) assert.doesNotMatch(label, /\p{Script=Han}/u, label);

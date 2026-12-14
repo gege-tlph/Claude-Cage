@@ -3,8 +3,9 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 // A plugin desktop application's page (plugin-desktop-app.jsx): its entry in
 // the sidebar, 下载并安装 behind one sentence, the wait under its job, the
-// failure card with the application's own tools, and 未启动 with 打开,
-// 更新应用 and 卸载; no header over the page. Opening the page starts
+// failure card with the application's own tools, and 未启动 with 打开 and
+// 管理 (修复, 检查更新 / 更新, 数据管理, 卸载), 有更新 beside it once the
+// vendor offers a newer release; no header over the page. Opening the page starts
 // nothing. Opening and closing are no jobs: they run beside another
 // application's job, and their failure is the page's, from the
 // application's status.
@@ -19,6 +20,10 @@ const exports = [];
 let failNext = true;
 let failStart = false;
 const saves = [];
+// The update check: unread at first, being checked by the first read, then
+// 1.1 offered by 检查更新.
+let updateReads = 0;
+let offered = "1.0";
 const { page, browser, state, errors } = await createWorkbench({
   // 导出 saves through the shell's 另存为, as a browser download does.
   nativeRequest: (body) => {
@@ -49,6 +54,15 @@ const { page, browser, state, errors } = await createWorkbench({
       if (path.endsWith("/export")) {
         exports.push(route.request().postDataJSON());
         return route.fulfill({ json: { id: "8d0f5a52-6b2c-4c1e-9a43-2f4f0d6b1c11", name: "Codex-数据-20261215.tar.gz", bytes: 2040109466 } });
+      }
+      if (path.endsWith("/update")) {
+        updateReads++;
+        return route.fulfill({ json: updateReads === 1 ? { checking: true } : { version: "1.0", latest: offered, update: offered !== "1.0" } });
+      }
+      if (path.endsWith("/check")) {
+        offered = "1.1";
+        await new Promise((done) => setTimeout(done, 300));
+        return route.fulfill({ json: { version: "1.0", latest: "1.1", update: true } });
       }
       if (route.request().method() === "GET") return route.fulfill({ json: app });
       actions.push(action);
@@ -99,18 +113,19 @@ try {
   for (let i = 0; i < 40 && actions.length < 3; i++) await page.waitForTimeout(100);
   assert.deepEqual(actions, ["install", "install", "start"]);
   assert.equal(state.status.job.kind, "desktop-app-install", "opening is no job");
-  // Installed, not running: 未启动 with 打开, 更新应用 and 卸载.
+  // Installed, not running: 未启动 with 打开 and 管理.
   app.running = false;
   state.status.job = { id: "app-idle", kind: "desktop-app-install", target: "codex-app/codex", running: false };
   await page.reload();
   await page.getByRole("button", { name: "打开 Codex", exact: true }).click();
   await page.getByText("Codex 未启动", { exact: true }).waitFor();
-  for (const name of ["更新应用", "卸载"]) await page.getByRole("button", { name, exact: true }).waitFor();
+  await page.getByRole("button", { name: "管理", exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".plugin-desktop-app .desktop-not-started .environment-veil-foot > button, .plugin-desktop-app .desktop-not-started .environment-veil-control > button:not(.app-update-badge)").allInnerTexts().then((texts) => texts.map((text) => text.trim()).filter(Boolean)), ["打开", "管理"], "打开 and 管理 alone");
   // Another application's install: 打开 stays offered, the jobs wait.
   state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: true, message: "" };
   const notStarted = page.locator(".plugin-desktop-app");
   await page.waitForFunction(() => [...document.querySelectorAll(".plugin-desktop-app button")]
-    .some((button) => button.textContent.trim() === "更新应用" && button.disabled));
+    .some((button) => button.textContent.trim() === "管理" && button.disabled));
   const openButton = notStarted.getByRole("button", { name: "打开", exact: true });
   assert.equal(await openButton.isEnabled(), true, "打开 beside another application's install");
   // A failed opening: the page's card, with 打开 Codex; no job, nothing on the status bar's job.
@@ -126,7 +141,12 @@ try {
   await openCard.waitFor({ state: "detached" });
   state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: false, message: "" };
   const removeDialog = page.getByRole("dialog", { name: "卸载 Codex？", exact: true });
-  await page.getByRole("button", { name: "卸载", exact: true }).click();
+  const manage = page.getByRole("button", { name: "管理", exact: true });
+  const manageMenu = page.getByRole("menu", { name: "Codex 管理", exact: true });
+  await manage.click();
+  // 管理: 修复, 检查更新 while nothing newer is known, 数据管理, 卸载.
+  assert.deepEqual((await manageMenu.getByRole("menuitem").allInnerTexts()).map((text) => text.trim().split("\n")[0]), ["修复", "检查更新", "数据管理", "卸载"]);
+  await manageMenu.getByRole("menuitem", { name: "卸载" }).click();
   // One sentence, and what of the data goes with it: nothing unless ticked.
   assert.equal((await removeDialog.locator(".modal-body > p").innerText()).trim(), "Codex 将卸载。");
   const dataCheck = removeDialog.getByRole("checkbox", { name: "删除应用数据" });
@@ -136,12 +156,36 @@ try {
   assert.match(await removeDialog.locator(".modal-checks").innerText(), /1\.9 GB[\s\S]*208 MB/);
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
-  // 数据管理, before 卸载: the two sets with their sizes, the data on and
-  // the records off; 导出 asks for what is on and saves the file the reply
-  // names; 清除 asks first.
-  const tools = await page.locator(".plugin-desktop-app .quiet-button").allInnerTexts();
-  assert.ok(tools.indexOf("数据管理") >= 0 && tools.indexOf("数据管理") < tools.indexOf("卸载"), tools.join(","));
-  await page.getByRole("button", { name: "数据管理", exact: true }).click();
+  // 检查更新 asks at once and turns into 更新 with the version; 有更新
+  // shows beside 管理 and asks before the update.
+  await manage.click();
+  await manageMenu.getByRole("menuitem", { name: /检查更新/ }).click();
+  await manageMenu.getByRole("menuitem", { name: /正在检查更新/ }).waitFor();
+  await manageMenu.getByRole("menuitem", { name: /^更新/ }).waitFor();
+  assert.match(await manageMenu.getByRole("menuitem", { name: /^更新/ }).innerText(), /1\.1/);
+  const badge = page.locator(".app-update-badge");
+  assert.equal((await badge.innerText()).trim(), "有更新 1.1");
+  if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/manage-menu.png" });
+  await page.keyboard.press("Escape");
+  if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/update-badge.png" });
+  await badge.click();
+  const updateDialog = page.getByRole("dialog", { name: "更新 Codex？", exact: true });
+  await updateDialog.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(actions.includes("update"), false, "取消 sends nothing");
+  // 修复 asks in one sentence, then reinstalls.
+  await manage.click();
+  await manageMenu.getByRole("menuitem", { name: "修复" }).click();
+  const repairDialog = page.getByRole("dialog", { name: "修复 Codex？", exact: true });
+  assert.equal((await repairDialog.locator(".modal-body").innerText()).trim(), "Codex 将重新安装，数据保留。");
+  await repairDialog.getByRole("button", { name: "修复", exact: true }).click();
+  for (let i = 0; i < 40 && !actions.includes("repair"); i++) await page.waitForTimeout(100);
+  assert.ok(actions.includes("repair"), actions.join(","));
+  state.status.job = { id: "app-idle-2", kind: "desktop-app-repair", target: "codex-app/codex", running: false };
+  // 数据管理 from 管理, under the same button: the two sets with their
+  // sizes, the data on and the records off; 导出 asks for what is on and
+  // saves the file the reply names; 清除 asks first.
+  await manage.click();
+  await manageMenu.getByRole("menuitem", { name: "数据管理" }).click();
   const dataMenu = page.getByRole("dialog", { name: "Codex 数据管理", exact: true });
   await dataMenu.waitFor();
   assert.equal(await dataMenu.getByRole("switch", { name: /应用数据/ }).isChecked(), true);
@@ -153,7 +197,8 @@ try {
   assert.deepEqual(exports, [{ data: true, records: false }]);
   assert.deepEqual(saves.map(({ id, name }) => [id, name]), [["8d0f5a52-6b2c-4c1e-9a43-2f4f0d6b1c11", "Codex-数据-20261215.tar.gz"]]);
   await dataMenu.waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "数据管理", exact: true }).click();
+  await manage.click();
+  await manageMenu.getByRole("menuitem", { name: "数据管理" }).click();
   await dataMenu.getByRole("button", { name: "清除", exact: true }).click();
   const clearDialog = page.getByRole("dialog", { name: "清除 Codex 的数据？", exact: true });
   await clearDialog.getByRole("button", { name: "取消", exact: true }).click();
@@ -200,7 +245,7 @@ try {
   await page.getByRole("heading", { name: "环境已停止", exact: true }).waitFor();
   await page.getByRole("button", { name: "启动环境", exact: true }).first().waitFor();
   assert.equal(await page.getByRole("button", { name: "重新读取状态" }).count(), 0);
-  await page.screenshot({ path: process.env.CAGE_SMOKE_SHOT || "app-stopped.png" });
+  if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/app-stopped.png" });
   assert.deepEqual(errors, []);
   console.log("plugin desktop app smoke passed");
 } finally {

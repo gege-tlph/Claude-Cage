@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { DatabaseZap, Download, RefreshCw, Trash2 } from "lucide-react";
+import { DatabaseZap, Download, RefreshCw, Settings2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopNameLabel, DesktopPane } from "./account-desktops";
 import { BrowserDownloads } from "./browser-downloads";
@@ -22,6 +22,7 @@ import {
 } from "./plugin-desktop-app-state.mjs";
 import { iconAccent } from "./icon-accent.mjs";
 import { AppDataMenu } from "./app-data-menu";
+import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
 import "./claude-desktop.css";
 
 // The job or opening whose failure the user closed, per application, for this
@@ -31,7 +32,8 @@ const closedFailures = new Map();
 // PluginDesktopApp is a vendor's application that a plugin installs in the
 // environment from the vendor's own source and shows in a display of its
 // own, as the Claude Desktop page does Claude Desktop: 下载并安装, then
-// 未启动 with 打开, 更新应用 and 卸载, then its screen. Opening the page starts
+// 未启动 with 打开 and 管理 (修复, 检查更新 or 更新, 数据管理, 卸载; 有更新
+// beside it while the vendor offers a newer release), then its screen. Opening the page starts
 // nothing; 打开 alone does. Install, update and remove are jobs; opening and
 // closing are no jobs (desktop_app_ops.go): the page follows them, and their
 // failure, through the application's status. icon: the plugin's picture,
@@ -79,6 +81,14 @@ export function PluginDesktopApp({
   const [dataSizes, setDataSizes] = useState(null);
   // The 数据管理 popup's button, while it is open.
   const [dataMenu, setDataMenu] = useState(null);
+  // The 管理 popup's button, while it is open.
+  const [manageMenu, setManageMenu] = useState(null);
+  // The update check's last answer (desktop_app_update.go), read while the
+  // application is installed and closed; checkingNow while 检查更新 runs,
+  // checkedNow once it answered here.
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [checkingNow, setCheckingNow] = useState(false);
+  const [checkedNow, setCheckedNow] = useState(false);
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [accent, setAccent] = useState("");
@@ -186,6 +196,31 @@ export function PluginDesktopApp({
     api(path + "/data").then((value) => { if (live) setDataSizes(value); }, () => { if (live) setDataSizes(null); });
     return () => { live = false; };
   }, [dataKey, path]);
+  // The update's answer is read once the page shows the application closed,
+  // and again while a check runs beside.
+  const updateKey = `${notStarted}:${state?.version || ""}:${Boolean(job?.running && ownJob)}`;
+  useEffect(() => {
+    if (!notStarted || (job?.running && ownJob)) return undefined;
+    let live = true, timer;
+    const read = () => api(path + "/update").then((value) => {
+      if (!live) return;
+      setUpdateInfo(value);
+      if (value?.checking) timer = setTimeout(read, 3000);
+    }, () => {});
+    read();
+    return () => { live = false; clearTimeout(timer); };
+  }, [updateKey, path]);
+  const checkUpdate = async () => {
+    setCheckingNow(true);
+    try {
+      setUpdateInfo(await api(path + "/check", {}));
+      setCheckedNow(true);
+    } catch (e) {
+      onStatus?.(e.message, "error");
+    } finally {
+      setCheckingNow(false);
+    }
+  };
   useEffect(() => {
     if (!stopSent) return;
     if (state?.busy && state.action === "stop") {
@@ -284,21 +319,21 @@ export function PluginDesktopApp({
       : tr("{0} 未能启动 · {1}", title, appFailureCause(state, tr)))
     : "";
   const appActions = <>
-    <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("update", event.currentTarget)}>
-      <Download size={15} aria-hidden="true" />{tr("更新应用")}
+    <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
+      onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
+      <Settings2 size={15} aria-hidden="true" />{tr("管理")}
     </button>
-    <button type="button" className="quiet-button" disabled={!canRun} aria-expanded={Boolean(dataMenu)}
-      onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
-      <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
-    </button>
-    <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("remove", event.currentTarget)}>
-      <Trash2 size={15} aria-hidden="true" />{tr("卸载")}
-    </button>
+    {updateInfo?.update && updateInfo.latest && <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
+      onUpdate={(anchor) => run("update", anchor)} />}
   </>;
   return (
     <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
       style={accent ? { "--veil-accent": accent } : undefined}>
       {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
+      {manageMenu && <AppManageMenu anchor={manageMenu} title={title} update={updateInfo} checking={checkingNow} checked={checkedNow}
+        disabled={!canRun} onClose={() => setManageMenu(null)} onCheck={checkUpdate}
+        onRepair={(anchor) => run("repair", anchor)} onUpdate={(anchor) => run("update", anchor)}
+        onData={(anchor) => setDataMenu(anchor)} onRemove={(anchor) => run("remove", anchor)} />}
       {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
         onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
       {directoryRequest && <ProjectDialog

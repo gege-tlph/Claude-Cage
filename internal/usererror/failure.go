@@ -63,6 +63,7 @@ const (
 	ToolOpenApp    = "open-app"
 	ToolInstallApp = "install-app"
 	ToolUpdateApp  = "update-app"
+	ToolRepairApp  = "repair-app"
 )
 
 // SelectedNode stands for the node a reason went through until the

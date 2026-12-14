@@ -24,6 +24,7 @@ const JOB_NAMES = new Set([
   // A plugin desktop application's jobs (desktop_apps.go).
   "安装应用",
   "更新应用",
+  "修复应用",
   "卸载应用",
   "清除应用数据",
   "关闭应用",

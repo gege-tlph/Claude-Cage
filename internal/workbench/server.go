@@ -67,6 +67,7 @@ type Server struct {
 	desktopAppOpRunner     func(context.Context, desktopAppTarget, string) error // its opening or closing, in tests
 	desktopAppOps          desktopAppOpManager
 	desktopAppExports      desktopAppExports
+	desktopAppUpdates      desktopAppUpdates
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
