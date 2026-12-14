@@ -685,9 +685,12 @@ func TestWindowsStartMemoryAt16VCPUs(t *testing.T) {
 			t.Fatalf("available %d: got %d GiB / %d vCPU, %v", tc.available, mem, cpu, err)
 		}
 	}
-	sample.physical = 3<<30 - 1
-	if _, _, err := auto.StartLimits(io.Discard); err == nil || !strings.HasPrefix(err.Error(), WindowsStartupMemoryLow) {
-		t.Fatalf("minimum allocation would consume the reserve, got %v", err)
+	// Little available physical memory does not refuse an automatic start:
+	// the guest takes it as used, as a manual one does (#1737).
+	sample.physical = 2560 << 20
+	var note strings.Builder
+	if mem, _, err := auto.StartLimits(&note); err != nil || mem != max(MinGuestMemoryGiB, automaticFloorGiB(runtime.GOOS)) || !strings.Contains(note.String(), "Note: ") {
+		t.Fatalf("automatic start with 2.5 GiB available: %d GiB, %v, note %q", mem, err, note.String())
 	}
 	if mem, cpu, err := (ResourceAllocation{MemoryGiB: 7, CPUs: 16}).StartLimits(io.Discard); err != nil || mem != 7 || cpu != 16 {
 		t.Fatalf("manual allocation changed: %d GiB / %d vCPU, %v", mem, cpu, err)
@@ -743,7 +746,7 @@ func TestPreallocatedStartNeedsAllItsMemoryFree(t *testing.T) {
 		{"short", ResourceAllocation{MemoryGiB: 8, CPUs: 2, Preallocate: true}, 9<<30 - 1, 0, "无法为启动环境预留足够的内存（需要 9 GiB，可用 8.9 GiB）"},
 		{"short, but taken as used", ResourceAllocation{MemoryGiB: 8, CPUs: 2}, 2 << 30, 8, ""},
 		{"automatic leaves the reserve", ResourceAllocation{Automatic: true, Preallocate: true}, 7 << 30, 6, ""},
-		{"too low for any start", ResourceAllocation{Automatic: true, Preallocate: true}, 3<<30 - 1, 0, WindowsStartupMemoryLow},
+		{"too low for any start", ResourceAllocation{Automatic: true, Preallocate: true}, 3<<30 - 1, 0, StartupMemoryNotReserved},
 		{"unknown free memory", ResourceAllocation{MemoryGiB: 8, CPUs: 2, Preallocate: true}, 0, 8, ""},
 	} {
 		sample.physical = tc.available
@@ -852,8 +855,7 @@ func TestWindowsStartMemoryFollowsCommitHeadroom(t *testing.T) {
 		{"commit below minimum plus reserve", physical, 3<<30 - 1, true, WindowsCommitLow},
 		{"commit really zero", physical, 0, true, WindowsCommitLow},
 		{"commit zero, physical not readable", 0, 0, true, WindowsCommitLow},
-		{"physical low is reported as physical", 2 << 30, 20 << 30, true, WindowsStartupMemoryLow},
-		{"physical low first when both are low", 2 << 30, 1 << 30, true, WindowsStartupMemoryLow},
+		{"commit low while physical is low too", 2 << 30, 1 << 30, true, WindowsCommitLow},
 	} {
 		sample.physical, sample.commit, sample.commitKnown = tc.physical, tc.commit, tc.known
 		if _, _, err := auto.StartLimits(io.Discard); err == nil || !strings.HasPrefix(err.Error(), tc.want) {

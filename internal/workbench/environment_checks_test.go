@@ -135,34 +135,6 @@ func TestNoSpaceTellsTheComputerFromTheVirtualDisk(t *testing.T) {
 	}
 }
 
-// A start that automatic memory refused before QEMU names what it needs
-// (#1115).
-func TestLowMemoryBeforeQEMUSaysWhatIsNeeded(t *testing.T) {
-	healthyHost(t)
-	hostFreeMemory = func() uint64 { return 2 << 30 }
-	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), "Error: "+cage.WindowsStartupMemoryLow, failureFacts{memoryGiB: 2})
-	if f == nil || f.Reason != "原因是电脑可用内存不足（需要 3 GiB，可用 2.0 GiB）" || !reflect.DeepEqual(f.Tools, []string{"settings:resources", "start"}) {
-		t.Fatalf("%+v", f)
-	}
-}
-
-// The memory free by now can be enough again: then the numbers would
-// contradict the cause, which the start itself found.
-func TestLowMemoryLeavesOutNumbersThatReadAsEnough(t *testing.T) {
-	healthyHost(t)
-	for free, reason := range map[uint64]string{
-		3<<30 - 1:  "原因是电脑可用内存不足（需要 3 GiB，可用 2.9 GiB）",
-		3 << 30:    "原因是电脑可用内存不足",
-		3584 << 20: "原因是电脑可用内存不足",
-	} {
-		hostFreeMemory = func() uint64 { return free }
-		f := environmentFailure("up", "启动环境", errors.New("exit status 1"), "Error: "+cage.WindowsStartupMemoryLow, failureFacts{memoryGiB: 4})
-		if f == nil || f.Reason != reason {
-			t.Fatalf("%d bytes free: %+v, want %q", free, f, reason)
-		}
-	}
-}
-
 // Automatic memory refused before QEMU for too little commit headroom
 // (#1395) names it with the figure the start saw, not one read now.
 func TestLowCommitBeforeQEMUSaysWhatIsNeeded(t *testing.T) {
@@ -233,7 +205,7 @@ func TestMemoryIsBlamedOnlyWhenTheStartCheckRefused(t *testing.T) {
 		// An 8 GiB computer, whose automatic ceiling is 4 GiB.
 		{"automatic", 7, cage.ResourceAllocation{Automatic: true}, 3 << 30, ""},
 		{"automatic, 3.5 GiB free", 7, cage.ResourceAllocation{Automatic: true}, 3584 << 20, ""},
-		{"automatic, too little", 7, cage.ResourceAllocation{Automatic: true}, 3<<30 - 1, "原因是电脑可用内存不足"},
+		{"automatic, 2.5 GiB free", 7, cage.ResourceAllocation{Automatic: true}, 2560 << 20, ""},
 		{"automatic, unknown", 16, cage.ResourceAllocation{Automatic: true}, 0, ""},
 		{"by hand", 16, cage.ResourceAllocation{MemoryGiB: 8, CPUs: 2}, 6 << 30, ""},
 		{"by hand, very little", 16, cage.ResourceAllocation{MemoryGiB: 8, CPUs: 2}, 1 << 30, ""},
@@ -347,7 +319,6 @@ func TestMemoryIsNotBlamedWhileAVirtualMachineRuns(t *testing.T) {
 			blamed       bool // unless one runs
 		}{
 			{"unexplained", "exit status 1", failureFacts{memoryGiB: 8}, false},
-			{"checked before the start", "Error: " + cage.WindowsStartupMemoryLow + "\nexit status 1", failureFacts{memoryGiB: 4}, true},
 			{"checked before taking it all", "Error: " + cage.StartupMemoryNotReserved + "（需要 9 GiB，可用 8.9 GiB）\nexit status 1", failureFacts{memoryGiB: 8, preallocate: true}, true},
 			{"QEMU", "QEMU 启动失败：cannot set up guest memory 'pc.ram'\nexit status 1", failureFacts{memoryGiB: 4}, true},
 			{"QEMU taking it all", "QEMU 启动失败：cannot set up guest memory 'pc.ram'\nexit status 1", failureFacts{memoryGiB: 8, preallocate: true}, true},

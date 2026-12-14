@@ -138,12 +138,12 @@ func (m HostMemory) Describe() string {
 	return fmt.Sprintf("可用物理内存 %s，系统提交余量 %s", physical, commit)
 }
 
-// StartupShortfall names the observation that leaves no room for the
-// minimum guest plus the host reserve. An unknown observation never blocks.
+// StartupShortfall reports a commit headroom too small for the minimum
+// guest plus the host reserve: QEMU commits the whole guest memory at start,
+// so no start can succeed. Low available physical memory is no shortfall:
+// the guest takes it as used, as a manual allocation does (#1737). An
+// unknown observation never blocks.
 func (m HostMemory) StartupShortfall() error {
-	if m.Physical > 0 && m.Physical < startupMemoryFloor {
-		return fmt.Errorf("%s（%s）", WindowsStartupMemoryLow, m.Describe())
-	}
 	if m.CommitKnown && m.Commit < startupMemoryFloor {
 		return fmt.Errorf("%s（%s）", WindowsCommitLow, m.Describe())
 	}
@@ -169,13 +169,9 @@ func AutomaticMemoryGiB(shareGiB int, m HostMemory) int {
 // QEMUGuestMemoryFailure identifies the QEMU error when guest RAM cannot be allocated.
 const QEMUGuestMemoryFailure = "cannot set up guest memory"
 
-// WindowsStartupMemoryLow and WindowsCommitLow are returned before starting
-// QEMU when even the minimum guest allocation would consume the host
-// reserve of available physical memory or of commit headroom.
-const (
-	WindowsStartupMemoryLow = "Windows 可用物理内存不足 3 GiB"
-	WindowsCommitLow        = "Windows 系统提交余量不足 3 GiB"
-)
+// WindowsCommitLow is returned before starting QEMU when even the minimum
+// guest allocation would consume the host reserve of commit headroom.
+const WindowsCommitLow = "Windows 系统提交余量不足 3 GiB"
 
 // StartupMemoryNotReserved is returned before starting QEMU when Preallocate
 // is on and the computer cannot give the whole memory and keep its reserve.
@@ -204,7 +200,7 @@ func MemoryReserveRecord(err error) string {
 
 // StartLimits sizes the VM about to start from a fresh sample. Only an
 // automatic allocation follows the sample, or is refused by it for too
-// little of either; a manual one starts as set, and warn gets a note when
+// little commit headroom; either starts as sized, and warn gets a note when
 // the sample looks too small for it, since QEMU may then fail to allocate
 // guest memory. With Preallocate on, any start needs its whole memory and
 // the reserve, of both.
@@ -227,9 +223,9 @@ func (a ResourceAllocation) StartLimits(warn io.Writer) (int, int, error) {
 		return 0, 0, fmt.Errorf("无法为启动环境预留足够的内存（需要 %d GiB，可用 %.1f GiB）", memory+hostReserveGiB, floorGiB(m.Physical))
 	case a.Preallocate && m.CommitKnown && m.Commit < need:
 		return 0, 0, fmt.Errorf("无法为启动环境预留足够的内存（需要 %d GiB，系统提交余量 %.1f GiB）", memory+hostReserveGiB, floorGiB(m.Commit))
-	case !a.Automatic && !a.Preallocate && warn != nil:
+	case !a.Preallocate && warn != nil:
 		if gib, ok := m.GuestGiB(); ok && gib < memory {
-			fmt.Fprintf(warn, "Note: 内存上限 %d GiB 高于当前可分配的约 %d GiB（%s）；仍按设置启动，失败时请释放内存或调低上限。\n", memory, gib, m.Describe())
+			fmt.Fprintf(warn, "Note: 内存上限 %d GiB 高于当前可分配的约 %d GiB（%s）；仍按此上限启动，失败时请释放内存或调低上限。\n", memory, gib, m.Describe())
 		}
 	}
 	return memory, cpus, nil

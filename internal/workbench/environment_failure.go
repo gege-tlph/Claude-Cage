@@ -100,11 +100,8 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	case strings.Contains(output, cage.StartupMemoryNotPinned) && facts.vm() != vmUp:
 		return usererror.Fail(action, "原因是 Windows 不允许固定环境内存", "关闭「启动时分配全部内存」", cause, usererror.ToolResources, usererror.ToolStart)
 	// Automatic memory checked the computer before QEMU and found too little
-	// for any start (#1115).
-	case strings.Contains(output, cage.WindowsStartupMemoryLow) && facts.vm() != vmUp:
-		return memoryFailure(action, cause, startupMemoryFloorGiB, hostFreeMemory())
-	// The same check found too little commit headroom (#1395). Its figure is
-	// the one at the start: QEMU's own commit is gone by now.
+	// commit headroom for any start (#1395). Its figure is the one at the
+	// start: QEMU's own commit is gone by now.
 	case strings.Contains(output, cage.WindowsCommitLow) && facts.vm() != vmUp:
 		commit, known := uint64(0), false
 		if m := startCommitNumber.FindStringSubmatch(output); m != nil {
@@ -189,9 +186,9 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	return usererror.Unrecognized(action, lastErrorLine(output), next, cause, append(retry[:1:1], usererror.ToolLog, usererror.ToolDiagnostics)...)
 }
 
-// startupMemoryFloorGiB is the free memory a start with automatic memory
-// needs on Windows (cage.ResourceAllocation.StartLimits). The environment's
-// ceiling may be larger: it is filled as used.
+// startupMemoryFloorGiB is the commit headroom a start with automatic
+// memory needs on Windows (cage.ResourceAllocation.StartLimits). The
+// environment's ceiling may be larger: it is filled as used.
 const startupMemoryFloorGiB = 3
 
 // lowDiskGiB is the free space under which a failed start blames the disk.
