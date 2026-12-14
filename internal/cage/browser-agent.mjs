@@ -793,9 +793,9 @@ function publicState() {
     })),
   };
 }
-function broadcastState(focus = false, desktopFocus = false) {
+function broadcastState(focus = false, desktopFocus = false, appFocus = false) {
   const payload =
-    "data: " + JSON.stringify({ ...publicState(), focus, desktopFocus }) + "\n\n";
+    "data: " + JSON.stringify({ ...publicState(), focus, desktopFocus, appFocus }) + "\n\n";
   for (const stream of events) stream.write(payload);
 }
 setInterval(() => {
@@ -974,6 +974,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.url === "/desktop-focus") {
       broadcastState(false, true);
+      res.end('{"ok":true}');
+      return;
+    }
+    // A plugin desktop application took a sign-in link (guest-open.sh).
+    if (req.url === "/app-focus") {
+      broadcastState(false, false, true);
       res.end('{"ok":true}');
       return;
     }

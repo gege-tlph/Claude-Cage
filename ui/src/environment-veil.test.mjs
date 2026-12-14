@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { desktopInstallProgress, environmentVeil, veilWaits } from "./environment-veil.mjs";
+import { appInstallProgress, desktopInstallProgress, environmentVeil, veilWaits } from "./environment-veil.mjs";
 import { networkState } from "./safety-state.mjs";
 
 const open = { gate: { mode: "open", until: new Date(Date.now() + 60000).toISOString() } };
@@ -61,4 +61,18 @@ test("the Desktop install bar reads the job's thousandths", () => {
   assert.equal(desktopInstallProgress({ ...job, kind: "start" }), null);
   assert.equal(desktopInstallProgress({ ...job, setup_progress: { phase: "image", received: 1, total: 2 } }), null);
   assert.equal(desktopInstallProgress({ kind: "claude-desktop-install", running: true }), null);
+});
+
+test("an application's install or update shows its bar on its own page only", () => {
+  const key = "antigravity-app/antigravity";
+  const progress = { phase: "desktop-app", received: 495, total: 1000, label: "正在下载并安装最新版本" };
+  const job = { kind: "desktop-app-update", target: key, running: true, setup_progress: progress };
+  assert.deepEqual(appInstallProgress(job, key), { fraction: 0.495, label: "正在下载并安装最新版本" });
+  assert.equal(appInstallProgress({ ...job, kind: "desktop-app-install" }, key)?.fraction, 0.495);
+  assert.equal(appInstallProgress(job, "codex-app/codex"), null);
+  assert.equal(appInstallProgress({ ...job, running: false }, key), null);
+  assert.equal(appInstallProgress({ ...job, kind: "desktop-app-remove" }, key), null);
+  assert.equal(appInstallProgress({ ...job, setup_progress: { ...progress, phase: "desktop" } }, key), null);
+  // The Desktop's bar takes no application's progress.
+  assert.equal(desktopInstallProgress({ ...job, kind: "claude-desktop-install" }), null);
 });

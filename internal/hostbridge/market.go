@@ -70,6 +70,9 @@ type MarketEntry struct {
 	Kind        string       `json:"kind,omitempty"`
 	Engines     *Engines     `json:"engines,omitempty"`
 	Contributes *Contributes `json:"contributes,omitempty"`
+	// Unread are the contribution kinds the list gives for the plugin that
+	// this application does not read; Contributes leaves them out.
+	Unread []string `json:"-"`
 	// Target is the system and processor this archive is for, as Target
 	// gives it. Empty means any.
 	Target  string `json:"target,omitempty"`
@@ -211,6 +214,34 @@ func (e MarketEntry) Supported() bool {
 // EngineSatisfied reports whether the application at version can run it.
 func (e MarketEntry) EngineSatisfied(version string) bool {
 	return Manifest{Engines: e.Engines}.EngineSatisfied(version)
+}
+
+// Unavailable is why this application, reading plugin format engine, would
+// not start the plugin once installed, or empty when it would.
+func (e MarketEntry) Unavailable(engine string) string {
+	if len(e.Unread) > 0 {
+		return NeedsFeature
+	}
+	return Manifest{Kind: e.Kind, Engines: e.Engines, Contributes: e.Contributes}.Unavailable(engine, true)
+}
+
+// UnmarshalJSON reads an entry and notes the contribution kinds it gives that
+// this application does not read.
+func (e *MarketEntry) UnmarshalJSON(data []byte) error {
+	type plain MarketEntry
+	var entry plain
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return err
+	}
+	var raw struct {
+		Contributes json.RawMessage `json:"contributes"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*e = MarketEntry(entry)
+	e.Unread = unreadContributions(raw.Contributes)
+	return nil
 }
 
 var (

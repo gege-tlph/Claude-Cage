@@ -1412,7 +1412,19 @@ func (s *Server) runSafetyCheck() (returned error) {
 func (s *Server) networkMonitorBlockedLocked() bool {
 	job := s.jobs.snapshot()
 	// Tool installs and updates renew their lease while they run (#897).
-	return s.closing || s.networkPaused || (job.Running && job.Kind != "environment-tools" && job.Kind != "claude-desktop-install" && job.Kind != "claude-desktop-update")
+	return s.closing || s.networkPaused || (job.Running && !installRenewsLease(job.Kind))
+}
+
+// installRenewsLease names the jobs that download software for minutes and
+// renew the egress lease meanwhile (keepNetworkAliveDuringInstall), so the
+// environment's network stays open while they run.
+func installRenewsLease(kind string) bool {
+	switch kind {
+	case "environment-tools", "claude-desktop-install", "claude-desktop-update", "claude-desktop-repair",
+		"desktop-app-install", "desktop-app-update", "desktop-app-repair":
+		return true
+	}
+	return false
 }
 
 func (s *Server) monitorSafety() {

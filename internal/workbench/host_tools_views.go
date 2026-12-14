@@ -121,7 +121,7 @@ func (s *Server) hostViewManifest(plugin string) (hostbridge.Manifest, bool) {
 	}
 	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostViewProfile(), "plugins", plugin))
 	off := s.hostViewPluginsOff()
-	if err != nil || manifest.Name != plugin || !manifest.Supported() || manifest.Unavailable(version.Version, true) != "" || slices.Contains(off, plugin) {
+	if err != nil || manifest.Name != plugin || !manifest.Supported() || manifest.Unavailable(version.PluginEngine, true) != "" || slices.Contains(off, plugin) {
 		return hostbridge.Manifest{}, false
 	}
 	return manifest, true

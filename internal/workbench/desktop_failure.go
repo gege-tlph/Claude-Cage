@@ -57,12 +57,24 @@ func desktopStartFailure(cause error, output string) *usererror.Failure {
 // desktopInstallFailure: installing or updating Claude Desktop failed (F2),
 // for the same reasons an install does; retry is the job's own button.
 func desktopInstallFailure(update bool, cause error, output string) error {
+	if update {
+		return desktopChangeFailure("update", cause, output)
+	}
+	return desktopChangeFailure("install", cause, output)
+}
+
+// desktopChangeFailure is desktopInstallFailure for an install, update or
+// repair (action), each with the step and tool of its own.
+func desktopChangeFailure(action string, cause error, output string) error {
 	if errors.Is(cause, context.Canceled) {
 		return cause
 	}
 	stage, tool := "下载并安装 Claude Desktop", usererror.ToolInstallDesktop
-	if update {
+	switch action {
+	case "update":
 		stage, tool = "下载并更新 Claude Desktop", usererror.ToolUpdateDesktop
+	case "repair":
+		stage, tool = "重新安装 Claude Desktop", usererror.ToolRepairDesktop
 	}
 	stage = spaced(stage)
 	f := aptFailure(stage, cause, output)

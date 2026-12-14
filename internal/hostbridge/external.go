@@ -805,7 +805,8 @@ type LoadOptions struct {
 	TakenPrompts []string
 	// Off names the plugins the user turned off.
 	Off []string
-	// Version is this application's, for the plugins' engines ranges.
+	// Version is the plugin format this application reads, for the plugins'
+	// engines ranges (version.PluginEngine).
 	Version string
 	// ProjectDir is the active project folder on this computer, substituted for
 	// ${PROJECT_DIR} in host plugin arguments.

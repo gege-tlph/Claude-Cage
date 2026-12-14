@@ -134,6 +134,7 @@ func (s *Server) closeService() error {
 		s.uiApprovals.close()
 		s.remoteApprovals.close()
 		s.clientBridge.close()
+		s.desktopAppOps.close()
 		s.closeBackground()
 		s.activities.Wait()
 		// A blocking Lock() on purpose: at shutdown, shutting every shared

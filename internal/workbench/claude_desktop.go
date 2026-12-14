@@ -58,7 +58,8 @@ result=run('systemctl','show','--property=Result','--value','desktop-session.ser
 any_running=state=='active'
 if not any_running and Path('/run').is_dir():
     for folder in Path('/run').glob('desktop-*'):
-        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
+        # A plugin desktop application (its record under desktop-apps) runs no Claude Desktop.
+        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and not Path('/usr/local/lib/desktop-apps', folder.name[8:], 'app.json').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
             any_running=True
             break
 print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','any_running':any_running,'failed':state=='failed','managed':Path('/run/desktop-session/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
@@ -89,26 +90,63 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, state)
 }
 
+// claudeDesktopAction runs one of the Claude Desktop page's actions: 打开 and
+// 关闭, and 管理's 修复 (an update's steps that reinstall the installed
+// release, repairClaudeDesktop), 检查更新, 更新, 数据管理 (导出 and 清除 of
+// the default instance's data, claudeDesktopDataTarget) and 卸载.
 func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	if action != "install" && action != "update" && action != "start" && action != "stop" {
+	switch action {
+	case "install", "update", "start", "stop", "repair", "remove", "clear", "export", "check":
+	default:
 		http.NotFound(w, r)
 		return
 	}
-	var input struct{}
+	// 卸载, 清除 and 导出 name the sets of data they take.
+	var input struct {
+		Data    bool `json:"data"`
+		Records bool `json:"records"`
+	}
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if (action == "clear" || action == "export") && !input.Data && !input.Records {
+		http.Error(w, map[string]string{"clear": "未选择要清除的数据", "export": "未选择要导出的数据"}[action], http.StatusBadRequest)
 		return
 	}
 	if !s.vmRunning() {
 		http.Error(w, "请先启动环境", 409)
 		return
 	}
+	switch action {
+	case "export":
+		s.registerDesktopAppExport(w, r, claudeDesktopDataTarget(), input.Data, input.Records)
+		return
+	case "check":
+		reply, err := s.desktopAppUpdates.check(claudeDesktopUpdateKey, s.checkClaudeDesktop)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		jsonReply(w, reply)
+		return
+	}
 	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
+		case "install", "update", "repair", "remove":
+			defer s.desktopAppUpdates.forget(claudeDesktopUpdateKey)
+		}
+		switch action {
 		case "install":
 			return s.installClaudeDesktop()
+		case "repair":
+			return s.repairClaudeDesktop()
+		case "remove":
+			return s.removeClaudeDesktop(input.Data, input.Records)
+		case "clear":
+			return s.clearDesktopAppData(claudeDesktopDataTarget(), input.Data, input.Records, false)
 		case "update":
 			return s.updateClaudeDesktop()
 		case "start":
@@ -120,8 +158,8 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// installClaudeDesktop downloads and installs Claude Desktop (更新 / 修复安装
-// runs it too). It can be stopped alone (claudeDesktopCancel): the canceled
+// installClaudeDesktop downloads and installs Claude Desktop. It can be
+// stopped alone (claudeDesktopCancel): the canceled
 // context stops the guest's maintenance unit (runMaintenanceScript), and a
 // package transaction cut off there is finished by the next maintenance run
 // (apt-bootstrap.sh). Its job holds the operation lock shared
@@ -208,7 +246,17 @@ func (s *Server) keepNetworkAliveDuringInstall(parent context.Context) func() {
 	}
 }
 
-func (s *Server) updateClaudeDesktop() error {
+func (s *Server) updateClaudeDesktop() error { return s.replaceClaudeDesktop("update") }
+
+// repairClaudeDesktop is 修复: the installed release is installed again
+// (CAGE_DESKTOP_REINSTALL), with an update's steps around it, so no window
+// runs on the files being replaced: every open instance, the accounts' as
+// well as the default, is closed first and opened again after.
+func (s *Server) repairClaudeDesktop() error { return s.replaceClaudeDesktop("repair") }
+
+// replaceClaudeDesktop replaces the installed package (action update or
+// repair) while the instances it closed wait to be opened again.
+func (s *Server) replaceClaudeDesktop(action string) error {
 	ctx := s.operationContext()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -318,9 +366,15 @@ func (s *Server) updateClaudeDesktop() error {
 		window.Running = false
 		observed[id] = window
 	}
-	s.setMessage("正在下载并更新 Claude Desktop…")
+	prefix := ""
+	if action == "repair" {
+		s.setMessage("正在修复 Claude Desktop…")
+		prefix = "CAGE_DESKTOP_REINSTALL=1\n"
+	} else {
+		s.setMessage("正在下载并更新 Claude Desktop…")
+	}
 	s.jobs.execution().setSetupProgress(newDesktopInstallProgress())
-	script := "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := prefix + "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
@@ -328,7 +382,7 @@ func (s *Server) updateClaudeDesktop() error {
 		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
 	}
 	if err != nil {
-		return desktopInstallFailure(true, err, s.jobs.snapshot().Log)
+		return desktopChangeFailure(action, err, s.jobs.snapshot().Log)
 	}
 	ids := slices.Sorted(maps.Keys(pending))
 	if err := s.restoreUpdatedDesktops(ctx, recoveryPath, pending, ids, observed); err != nil {

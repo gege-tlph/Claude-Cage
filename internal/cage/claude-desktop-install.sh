@@ -12,6 +12,8 @@ for desktop_dir in /run/desktop-*; do
   desktop_unit=${desktop_dir#/run/}
   [[ $desktop_unit =~ ^desktop-[0-9a-f]{24}$ ]] || continue
   [ -f "$desktop_dir/browser-only" ] && continue
+  # A plugin desktop application runs no Claude Desktop.
+  [ -f "/usr/local/lib/desktop-apps/${desktop_unit#desktop-}/app.json" ] && continue
   if systemctl is-active --quiet "${desktop_unit}.service"; then
     echo '请先保存工作并关闭 Claude Desktop，再更新或修复安装。' >&2
     exit 1
@@ -67,7 +69,8 @@ printf 'CAGE_DESKTOP_STEP app\n'
 printf '正在下载并安装 Claude Desktop…\n'
 # Cowork's nested VM packages are intentionally optional; Chat and Code share
 # the official, unmodified desktop binary. Apt verifies repository signatures.
-apt_get install -y --no-install-recommends claude-desktop
+# 修复 (CAGE_DESKTOP_REINSTALL) puts the package's files in place again.
+apt_get install -y --no-install-recommends ${CAGE_DESKTOP_REINSTALL:+--reinstall} claude-desktop
 test "$(dpkg-query -W -f='${Status}' claude-desktop)" = 'install ok installed'
 printf 'Claude Desktop 已安装。\n'
 printf 'CAGE_DESKTOP_STEP setup\n'

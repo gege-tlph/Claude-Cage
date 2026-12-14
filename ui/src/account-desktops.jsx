@@ -26,7 +26,7 @@ import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
 import { commitDesktopText } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
-import { guestKeys } from "./guest-keys.mjs";
+import { F11, guestKeys } from "./guest-keys.mjs";
 import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
 import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
@@ -116,6 +116,16 @@ function DesktopAccountLabel({ account, close }) {
   return <>
     {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
     <span className="account-desktop-label">{desktopLabel(account, masked)}</span>
+  </>;
+}
+
+// A plugin desktop application's title: its name after the icon that
+// closes it (plugin-desktop-app.jsx).
+export function DesktopNameLabel({ name, close }) {
+  const icon = <Monitor size={20} strokeWidth={1.75} aria-hidden="true" />;
+  return <>
+    {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
+    <span className="account-desktop-label">{name}</span>
   </>;
 }
 
@@ -740,8 +750,14 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   );
 }
 
-function DesktopPane({
+// DesktopPane is one Desktop's screen with its title bar. A plugin desktop
+// application (plugin-desktop-app.jsx) uses it too: path is where its display,
+// clipboard and input are served, name its title.
+export function DesktopPane({
   account,
+  path: servedAt,
+  name,
+  inputLabel = "Claude Desktop 输入",
   heading,
   headerActions,
   closeLabel = "关闭实例",
@@ -772,9 +788,18 @@ function DesktopPane({
   opening = false,
   openable = true,
   environment = true,
+  // keepsFullscreen: the application's windows stay in full screen
+  // (linux-app-desktop.sh), so F11 does not reach them.
+  keepsFullscreen = false,
+  // icon: the application's picture on the screen's veils, in place of the crab.
+  icon = "",
+  // onDrop: the screen's connection ended (the page may read why at once).
+  onDrop,
 }) {
   const tr = useTranslation();
   usePrivacyMask();
+  const base = servedAt || entry(account.id);
+  const paneName = name ?? title(account);
   const running = Boolean(account.running) && environment;
   const closeIcon = running ? { label: closeLabel, disabled: busy, onClose: close } : undefined;
   const box = useRef(null);
@@ -795,8 +820,8 @@ function DesktopPane({
   });
   const clipboardVisibleRef = useRef(clipboardState.pollingVisible);
   clipboardVisibleRef.current = clipboardState.pollingVisible;
-  const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback });
-  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
+  const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop });
+  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop };
   const [sizeError, setSizeError] = useState(false);
   // The screen's connection, frozen frame and veils are the Desktop page's
   // (remote-screen.jsx), so all three places look and behave alike.
@@ -815,11 +840,11 @@ function DesktopPane({
     if (!clipboardState.connected) return;
     clipboardReady.current = false;
     const clipboard = shareClipboard({
-      connect: () => new WebSocket(runtimeSocketURL(entry(account.id) + "/clipboard")),
+      connect: () => new WebSocket(runtimeSocketURL(base + "/clipboard")),
       native,
       onStatus: (text, tone) => current.current.onStatus?.(text, tone),
       setActive: (active) => { clipboardReady.current = Boolean(active); },
-      memory: clipboardMemory(runtimeSocketURL(entry(account.id) + "/clipboard")),
+      memory: clipboardMemory(runtimeSocketURL(base + "/clipboard")),
       isVisible: () => clipboardVisibleRef.current,
     });
     clipboardRef.current = clipboard;
@@ -828,7 +853,7 @@ function DesktopPane({
       clipboardRef.current = null;
       clipboard.dispose();
     };
-  }, [account.id, account.generation, clipboardState.connected]);
+  }, [account.id, account.generation, base, clipboardState.connected]);
   useEffect(() => {
     clipboardRef.current?.setVisible(clipboardState.pollingVisible);
   }, [clipboardState.pollingVisible]);
@@ -853,7 +878,7 @@ function DesktopPane({
       sizing;
     const valid = () => live && current.current.visible;
     setSizeError(false);
-    const path = entry(account.id);
+    const path = base;
     const stopSizing = () => {
       sizing?.dispose();
       sizing = undefined;
@@ -866,7 +891,7 @@ function DesktopPane({
           credentials: { password },
         });
         rfb.current = client;
-        keys = guestKeys(client.sendKey.bind(client));
+        keys = guestKeys(client.sendKey.bind(client), globalThis, keepsFullscreen ? new Set([F11]) : undefined);
         client.sendKey = keys.sendKey;
         client.scaleViewport = true;
         client.background = "var(--paper)";
@@ -960,7 +985,7 @@ function DesktopPane({
                 },
                 valid,
               ),
-              inputLabel: "Claude Desktop 输入",
+              inputLabel,
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
@@ -973,6 +998,7 @@ function DesktopPane({
         client.addEventListener("disconnect", () => {
           keys?.stop();
           if (!live) return;
+          current.current.onDrop?.();
           link.drop({
             inputFocused: Boolean(input.current?.focused()),
             release: () => {
@@ -999,18 +1025,18 @@ function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, screenVisible, running, attempt]);
+  }, [account.id, base, screenVisible, running, attempt]);
   return (
     <section
       className="account-desktop-pane"
       id={"desktop-pane-" + account.id}
-      aria-label={title(account)}
+      aria-label={paneName}
       data-focused={focused}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <DesktopTitleBar toolbar={toolbar} name={title(account)} split={split} className={headerActions ? "account-browser-header" : undefined}>
-        <strong className="account-desktop-title" title={title(account)}>
+      <DesktopTitleBar toolbar={toolbar} name={paneName} split={split} className={headerActions ? "account-browser-header" : undefined}>
+        <strong className="account-desktop-title" title={paneName}>
           {/* A stopped instance has nothing to close: its icon stays an icon. */}
           {typeof heading === "function" ? heading(closeIcon) : heading ?? <DesktopAccountLabel account={account} close={closeIcon} />}
         </strong>
@@ -1022,7 +1048,7 @@ function DesktopPane({
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
         <div className="remote-canvas" ref={box} />
-        {running ? <ScreenCover screen={screen} />
+        {running ? <ScreenCover screen={screen} icon={icon} />
           : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
       </div>
       {sizeError && screen.shown.shown && (
@@ -1075,7 +1101,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   // The account browser's 「打开」 menu: { id, anchor }. One open at a time.
   const [openMenu, setOpenMenu] = useState(null);
   const [closedChooser, setClosedChooser] = useState("");
-  const desktopUpdating = Boolean(status?.job?.running && status.job.kind === "claude-desktop-update");
+  const desktopUpdating = Boolean(status?.job?.running && (status.job.kind === "claude-desktop-update" || status.job.kind === "claude-desktop-repair"));
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
     if (control) controls.current.set(id, control);

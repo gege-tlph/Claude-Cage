@@ -34,7 +34,12 @@ function shortcutKeysym(keysym, code, shift) {
   return keysym;
 }
 
-export function guestKeys(send, timers = globalThis) {
+// F11: the screens that keep their window in full screen (the browser, an
+// application with keepsFullscreen) never get it, so it cannot leave it.
+export const F11 = 0xffc8;
+
+// withheld: keysyms never sent, pressed or released.
+export function guestKeys(send, timers = globalThis, withheld = new Set()) {
   // Sent keysym of every key that is down, by physical key where one is known.
   const down = new Map();
   let repeating = null, timer = null;
@@ -53,6 +58,7 @@ export function guestKeys(send, timers = globalThis) {
     }, delay);
   };
   const sendKey = (keysym, code, isDown) => {
+    if (withheld.has(keysym)) return;
     if (isDown === undefined) {
       sendKey(keysym, code, true);
       sendKey(keysym, code, false);

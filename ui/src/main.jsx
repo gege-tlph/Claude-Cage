@@ -52,6 +52,10 @@ import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "
 import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
+import { PluginDesktopApp } from "./plugin-desktop-app";
+import { appConfirm, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { AppDataMenu } from "./app-data-menu";
+import { useDesktopAppsRunning } from "./desktop-apps-running.js";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
@@ -104,7 +108,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { desktopPageJob, sharedLockJob } from "./desktop-install-job.mjs";
+import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
@@ -137,6 +141,15 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 function readStoredProjectAppearances(key) {
   try { return readProjectAppearances(key); }
   catch { return {}; }
+}
+
+// What a dialog's list of checks has ticked: each check's default until
+// changed, and one whose required check is not ticked counts as not ticked.
+function dialogTicks(dialog) {
+  const ticks = {};
+  for (const item of dialog.checks || []) ticks[item.key] = Boolean(dialog.ticks?.[item.key] ?? item.checked);
+  for (const item of dialog.checks || []) if (item.requires && !ticks[item.requires]) ticks[item.key] = false;
+  return ticks;
 }
 
 function App() {
@@ -344,7 +357,8 @@ function App() {
   // and the home page's 正在处理 follow it.
   const installRunning = sharedLockJob(status?.job);
   const desktopPageBusy = busy && desktopPageJob(status.job);
-  const environmentBusy = busy && !desktopPageBusy;
+  // A plugin desktop application's job is its page's in the same way.
+  const environmentBusy = busy && !pageJob(status.job);
   // The browser and Claude Desktop pages keep their place while the
   // environment stops, starts or checks the network: a veil names that state
   // instead of a jump to the home page (environment-veil.mjs, 10a). The
@@ -357,11 +371,12 @@ function App() {
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
-  const setupProgress = status?.job?.setup_progress && !desktopPageJob(status.job) && (busy || status.job.error);
+  const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
-  // the red dot on 操作日志 as for any failure, and home stays quiet.
-  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && desktopPageJob(status.job));
+  // the red dot on 操作日志 as for any failure, and home stays quiet. So is
+  // a plugin desktop application's, on its page (plugin-desktop-app.jsx).
+  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && pageJob(status.job));
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -470,8 +485,19 @@ function App() {
   const pluginsAvailable = Boolean(status?.local_vm_storage) || remotePluginsSupported;
   // The plugin list stays current, slowly, so plugin pages can sit in the main sidebar.
   const hostPlugins = useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light"));
-  const pages = pluginPages(hostPlugins);
+  const pages = pluginPages(hostPlugins).filter(page => page.kind !== "desktop-app" || appSupported(status));
   const openPage = pages.find(page => page.key === pluginView);
+  // A plugin desktop application's page is open (plugin-desktop-app.jsx).
+  const appPageOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
+  // Which applications run, for their entries' ● and 关闭 in the sidebar.
+  const appsRunning = useDesktopAppsRunning(pages.filter(page => page.kind === "desktop-app").map(page => `${page.plugin}/${page.app.id}`),
+    Boolean(status?.vm_running && status?.ready));
+  // The application page the browser stepped in front of: a page the
+  // application opened (its sign-in) shows the browser, and the
+  // application taking the sign-in link back shows its page again.
+  const appPageShown = useRef("");
+  appPageShown.current = appPageOpen ? pluginView : "";
+  const appBeforeBrowser = useRef("");
   const floatingPages = floatingPluginViews
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
@@ -731,7 +757,11 @@ function App() {
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
-  const desktopFiles = useDesktopFiles(liveReady, notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
+  // The computer's file chooser answers a Desktop's request while the Desktop
+  // page shows, or a plugin desktop application's while its page does.
+  const desktopFiles = useDesktopFiles(liveReady, notify,
+    (desktopOpen && !managementPage || appPageOpen) && !settingsOpen && !storageRecovery && windowVisible, windowVisible,
+    appPageOpen ? openPage.app.title || openPage.app.id : "");
   // Every download reaches the notices and 自动另存为; each 下载 list shows
   // only its own: the browser's on its toolbar, a Desktop's on its title bar.
   const browserDownloads = browser.downloads || [];
@@ -746,6 +776,34 @@ function App() {
   };
   const confirm = (options) =>
     new Promise((resolve) => setDialog({ ...options, resolve }));
+  // 关闭 on a desktop application's entry in the sidebar: the same question
+  // as on its page, floating under the button; its page, open or not,
+  // follows the closing through the application's status.
+  // The applications closed from the sidebar, until their close returns:
+  // their page covers the screen meanwhile.
+  const [closingApps, setClosingApps] = useState([]);
+  const stopAppFromSidebar = async (page, anchor) => {
+    if (!(await confirm({ ...appConfirm("stop", page.title, true), anchor }))) return;
+    const key = `${page.plugin}/${page.app.id}`;
+    setClosingApps((keys) => [...keys, key]);
+    const path = desktopAppPath(page.plugin, page.app.id);
+    try {
+      await api(path + "/stop", {});
+      // The close runs on after the reply: the entry keeps 关闭 away until
+      // the application's status says it ended (at most a minute).
+      for (let waited = 0; waited < 60000; waited += 800) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const now = await api(path + "/status").catch(() => null);
+        if (!now?.busy) break;
+      }
+    }
+    catch (error) { notify(error.message, "error"); }
+    finally { setClosingApps((keys) => keys.filter((item) => item !== key)); }
+    appsRunning.refresh();
+  };
+  // 数据管理 on an application's entry: the popup under its button.
+  const [appDataMenu, setAppDataMenu] = useState(null);
+  const openAppData = (page, anchor) => setAppDataMenu((current) => current?.anchor === anchor ? null : { page, anchor });
   // Settings saved while the environment runs that apply at its next start
   // (下次启动生效): the status bar's 待重启 is the reminder; asked only from it.
   const restartPending = status?.vm_running ? status.restart_pending ?? [] : [];
@@ -1448,6 +1506,7 @@ function App() {
       return desktopFlow(api, "install", "start");
     }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
+    if (name === "repair-desktop") return desktopFlow(api, "repair", "start");
   };
   const cancelAutomaticExit = () => {
     quitAfterStop.current = null;
@@ -1879,6 +1938,16 @@ function App() {
       if (!browserDismissed.current && b.active && b.focus) {
         setDesktopOpen(false);
         setHome(false);
+        if (appPageShown.current) {
+          appBeforeBrowser.current = appPageShown.current;
+          setManagementPage("");
+        }
+      }
+      if (b.appFocus && appBeforeBrowser.current) {
+        setSettingsOpen(false);
+        setPluginView(appBeforeBrowser.current);
+        setManagementPage("plugin-view");
+        appBeforeBrowser.current = "";
       }
       if (
         b.active && !closingHidden(b.active) &&
@@ -2327,8 +2396,11 @@ function App() {
     }
     const resolve = dialog.resolve;
     setDialog(null);
-    // A dialog with a checkbox answers a confirmation with what was ticked.
-    resolve(value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
+    // A dialog with a checkbox answers a confirmation with what was ticked;
+    // one with a list of them, with each (a check whose required one is not
+    // ticked counts as not ticked).
+    resolve(value === true && dialog.checks ? { checks: dialogTicks(dialog) }
+      : value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
   };
   const finishQuit = (value) => {
     setQuitDialog(null);
@@ -2434,6 +2506,18 @@ function App() {
         >
           <div className="modal-body">
             {(Array.isArray(dialog.body) ? dialog.body : [dialog.body]).map((line, index) => <p key={index}>{tr(line)}</p>)}
+            {dialog.checks?.length > 0 && <div className="modal-checks">
+              {dialog.checks.map(item => {
+                const ticks = dialogTicks(dialog);
+                const held = Boolean(item.requires) && !ticks[item.requires];
+                return <label key={item.key} className={`modal-check${held ? " held" : ""}`}>
+                  <input type="checkbox" checked={ticks[item.key]} disabled={dialog.pending || held}
+                    onChange={event => setDialog(current => current && { ...current, ticks: { ...current.ticks, [item.key]: event.target.checked } })} />
+                  <span>{tr(item.label)}</span>
+                  {item.detail && <span className="modal-check-detail">{item.detail}</span>}
+                </label>;
+              })}
+            </div>}
             {dialog.check && <label className="modal-check">
               <span>{tr(dialog.check)}</span>
               <input type="checkbox" role="switch" checked={Boolean(dialog.checked)} disabled={dialog.pending}
@@ -2443,6 +2527,9 @@ function App() {
           </div>
         </Modal>
       )}
+      {appDataMenu && <AppDataMenu anchor={appDataMenu.anchor} plugin={appDataMenu.page.plugin} app={appDataMenu.page.app}
+        title={appDataMenu.page.title} running={Boolean(appsRunning.running[`${appDataMenu.page.plugin}/${appDataMenu.page.app.id}`])}
+        onClose={() => setAppDataMenu(null)} onConfirm={confirm} onNotify={notify} />}
       {toast && <Notice text={toast} tone={toastTone} count={toastCount} action={toastAction} onClose={() => setToast("")} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
@@ -2606,7 +2693,9 @@ function App() {
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
-              floatingOpen: floatingPages.map(page => page.key), onView: openPluginView } : null}
+              floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
+              running: appsRunning.running, closing: closingApps, onStopApp: stopAppFromSidebar,
+              onAppData: status?.vm_running && status?.ready ? openAppData : undefined } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}
@@ -2745,13 +2834,32 @@ function App() {
             </div>
           )}
           {managementPage && (
-            <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              <header className="chrome management-header">
+            <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
+              aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>
+              {/* A plugin desktop application's page has no header, as Claude
+                  Desktop has none: its name is on the screen's own title bar,
+                  and 展开侧栏 is on the status bar. */}
+              {!appPageOpen && <header className="chrome management-header">
                 {sidebarButton()}
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
-              </header>
+              </header>}
               <div className="management-content">
-                {managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
+                {/* An application's page with the environment stopped, stopping
+                    or starting: the Desktop page's veil, with 启动环境. */}
+                {appPageOpen && desktopVeil && (!status.vm_running || desktopVeil === "stopping") ? environmentVeilFor("desktop")
+                : appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                  plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
+                  uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
+                  visible={!settingsOpen} keyboard={status.keyboard}
+                  systemClipboard={browser.capabilities?.systemClipboard !== false}
+                  onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
+                  onConfirm={confirm} onTool={failureTool}
+                  onRunning={appsRunning.set}
+                  closing={closingApps.includes(`${openPage.plugin}/${openPage.app.id}`)}
+                  onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
+                  offline={Boolean(connectionError)} availability={availability} />
+                : managementPage === "plugin-view" && pluginView.startsWith("app:") ? null
+                : managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
                   onConfirm={confirm} onNotify={notify} onOpenUrl={async url => Boolean(await openBrowserPage(url, false))} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
@@ -3098,7 +3206,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3389,7 +3497,7 @@ function StatusBar(p) {
   const speed = <NetworkSpeed enabled={speedLive} rates={rates} />;
   const audio = <AudioControls audio={p.audio} />;
   return <footer ref={bar} className="status-bar">
-    {p.sidebarCollapsed && p.desktopOpen && !p.storageRecovery && !p.managementPage && !p.settingsOpen && (
+    {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
       <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
     )}

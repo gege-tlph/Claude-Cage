@@ -25,6 +25,7 @@ type Contributes struct {
 	Views       []View       `json:"views,omitempty"`
 	URIHandlers []URIHandler `json:"uriHandlers,omitempty"`
 	Settings    []Setting    `json:"settings,omitempty"`
+	DesktopApps []DesktopApp `json:"desktopApps,omitempty"`
 }
 
 // Setting is a value the user enters for the plugin, such as an address or
@@ -212,6 +213,9 @@ func validOpenURL(pattern string) bool {
 
 func parseManifest(data []byte) (Manifest, error) {
 	var m Manifest
+	if err := checkContributions(data); err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&m); err != nil {
@@ -339,6 +343,9 @@ func (m *Manifest) check() error {
 			return fmt.Errorf("uriHandlers %s: reveal %q is not one of views", handler.Scheme, handler.Reveal)
 		}
 		schemes = append(schemes, handler.Scheme)
+	}
+	if err := m.checkDesktopApps(schemes); err != nil {
+		return err
 	}
 	if len(m.Contributes.Settings) > 0 {
 		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], settingsSince[:]) < 0 {

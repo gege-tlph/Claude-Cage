@@ -149,7 +149,7 @@ export const CLAUDE_DESKTOP_UPDATE_CONFIRM = {
 export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
   if (prompting || dialogOpen) return "ignore";
   if (job?.running) {
-    if (job.kind === "claude-desktop-update" || job.kind === "claude-desktop-install") {
+    if (job.kind === "claude-desktop-update" || job.kind === "claude-desktop-repair" || job.kind === "claude-desktop-install") {
       return "ignore";
     }
     return "busy";

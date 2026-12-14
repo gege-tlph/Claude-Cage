@@ -19,8 +19,18 @@ const JOB_NAMES = new Set([
   "安装 Claude Desktop",
   "打开 Claude Desktop",
   "关闭 Claude Desktop",
+  "修复 Claude Desktop",
+  "卸载 Claude Desktop",
+  "清除 Claude Desktop 的数据",
   "重置环境与换机",
   "恢复旧环境",
+  // A plugin desktop application's jobs (desktop_apps.go).
+  "安装应用",
+  "更新应用",
+  "修复应用",
+  "卸载应用",
+  "清除应用数据",
+  "关闭应用",
   "本次操作",
 ]);
 
@@ -313,6 +323,9 @@ export const backendMessageKeys = [
   "安装 Claude Desktop",
   "打开 Claude Desktop",
   "关闭 Claude Desktop",
+  "修复 Claude Desktop",
+  "卸载 Claude Desktop",
+  "清除 Claude Desktop 的数据",
   "重置环境与换机",
   "本次操作",
   "{0}失败：{1}。{2}",

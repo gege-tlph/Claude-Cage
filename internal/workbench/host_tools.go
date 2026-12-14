@@ -183,7 +183,7 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	external, failures := hostbridge.LoadPlugins(ctx, filepath.Join(s.profile, "plugins"), hostbridge.LoadOptions{
-		Taken: hostbridge.CommandTools(true, true), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
+		Taken: hostbridge.CommandTools(true, true), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.PluginEngine,
 		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
 		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control)})
 	var problems []string

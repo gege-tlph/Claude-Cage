@@ -2,8 +2,9 @@
    It covers its page; the glow and the dots come from startup-splash.css,
    the crab's moods from crab-motion.css. */
 .environment-veil {
-  /* The splash's own colours for its glow and dots (startup-splash.css). */
-  --splash-crab: #ee6e45;
+  /* The splash's own colours for its glow and dots (startup-splash.css);
+     an application's page sets its own (--veil-accent, icon-accent.mjs). */
+  --splash-crab: var(--veil-accent, #ee6e45);
   position: absolute;
   inset: 0;
   z-index: 6;
@@ -35,6 +36,14 @@
   width: 88px;
   height: 88px;
   overflow: visible;
+}
+/* An application's own picture, the size of the crab. */
+.environment-veil-icon {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  user-select: none;
 }
 /* Following another veil, the title is already there. */
 .environment-veil.continued h2 { animation: none; }
@@ -101,7 +110,7 @@
   border-radius: inherit;
   transition: inline-size 600ms ease;
 }
-/* Claude Desktop 未启动: 打开 and 更新 / 修复安装 side by side, one height. */
+/* Claude Desktop 未启动: 打开 and 管理 side by side, one height. */
 .desktop-not-started .environment-veil-foot { gap: 10px; }
-.desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; }
+.desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; display: flex; gap: 10px; }
 .desktop-not-started .environment-veil-foot > button.primary { min-height: 34px; }

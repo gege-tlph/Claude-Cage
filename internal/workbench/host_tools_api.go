@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
-	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
@@ -54,6 +54,9 @@ type hostPluginView struct {
 	Prompts []hostbridge.PromptInfo `json:"prompts,omitempty"`
 	// Problem is why the plugin's folder cannot be used.
 	Problem string `json:"problem,omitempty"`
+	// NeedsFeature says the plugin contributes something this application
+	// does not read.
+	NeedsFeature bool `json:"needs_feature,omitempty"`
 	// MissingProgram names the host program (such as uv, uvx, npx, node or
 	// python3) that was not found on PATH when starting the plugin.
 	MissingProgram string `json:"missing_program,omitempty"`
@@ -68,6 +71,17 @@ type hostContributesView struct {
 	Views       []hostViewView   `json:"views"`
 	URIHandlers []hostSchemeView `json:"uri_handlers"`
 	MCPServers  []hostServerView `json:"mcp_servers"`
+	DesktopApps []hostAppView    `json:"desktop_apps"`
+}
+
+// hostAppView is a desktop application the plugin installs in the
+// environment.
+type hostAppView struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Icon    bool     `json:"icon"`
+	Source  string   `json:"source"`
+	Schemes []string `json:"schemes"`
 }
 
 type hostViewView struct {
@@ -95,7 +109,7 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 	if c == nil {
 		return nil
 	}
-	view := &hostContributesView{Views: []hostViewView{}, URIHandlers: []hostSchemeView{}, MCPServers: []hostServerView{}}
+	view := &hostContributesView{Views: []hostViewView{}, URIHandlers: []hostSchemeView{}, MCPServers: []hostServerView{}, DesktopApps: []hostAppView{}}
 	for _, page := range c.Views {
 		urls := page.OpenURLs
 		if urls == nil {
@@ -117,6 +131,13 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 	for _, server := range c.MCPServers {
 		view.MCPServers = append(view.MCPServers, hostServerView{ID: server.ID})
 	}
+	for _, app := range c.DesktopApps {
+		schemes := app.Schemes
+		if schemes == nil {
+			schemes = []string{}
+		}
+		view.DesktopApps = append(view.DesktopApps, hostAppView{ID: app.ID, Title: app.Title, Icon: app.Icon != "", Source: app.Source.Type, Schemes: schemes})
+	}
 	return view
 }
 
@@ -129,6 +150,8 @@ func hostPluginUnavailable(reason string) string {
 		return "这类插件暂不支持，需要更新 Cage lite"
 	case hostbridge.TooManyServers:
 		return "暂只支持一个 MCP 服务"
+	case hostbridge.NeedsFeature:
+		return "Cage lite 暂不支持这个插件用到的功能"
 	}
 	return ""
 }
@@ -231,11 +254,15 @@ func (s *Server) hostToolsView() hostToolsView {
 		if os.IsNotExist(err) {
 			continue
 		}
+		if unread := (*hostbridge.UnreadFeatureError)(nil); errors.As(err, &unread) {
+			view.Plugins = append(view.Plugins, hostPluginView{Name: entry.Name(), Permissions: []string{}, Problem: hostPluginUnavailable(hostbridge.NeedsFeature), NeedsFeature: true})
+			continue
+		}
 		if err != nil {
 			view.Plugins = append(view.Plugins, hostPluginView{Name: entry.Name(), Permissions: []string{}, Problem: err.Error()})
 			continue
 		}
-		unavailable := manifest.Unavailable(version.Version, true)
+		unavailable := manifest.Unavailable(version.PluginEngine, true)
 		_, isDefault := hostbridge.DefaultPluginByName(manifest.Name)
 		plugin := hostPluginView{Name: manifest.Name, DisplayName: manifest.DisplayName, Version: manifest.Version, Description: manifest.Description,
 			I18n:        hostbridge.LoadI18n(filepath.Join(view.Directory, entry.Name())),
@@ -676,7 +703,7 @@ func (s *Server) hostMarketStatsEntries(ctx context.Context, refresh bool) (map[
 	// Every caller shares this read and its cached result: the request that
 	// happened to start it going away must not end it. FetchStats has its
 	// own timeout.
-	counts, err := hostbridge.CommunityMarket.FetchStats(context.WithoutCancel(ctx), hostMarketClient())
+	counts, err := hostbridge.CommunityMarket.FetchStats(context.WithoutCancel(ctx), s.hostMarketClient())
 
 	cache.mu.Lock()
 	if err == nil {
@@ -697,9 +724,15 @@ func (s *Server) hostMarketStatsEntries(ctx context.Context, refresh bool) (map[
 
 const hostMarketMaxAge = 5 * time.Minute
 
-// hostMarketClient reaches the list the way the user's own browser would.
-func hostMarketClient() *http.Client {
-	return &http.Client{Transport: hostproxy.NewTransport(), Timeout: 2 * time.Minute}
+// hostMarketClient reads the community plugin market the way application
+// updates go: the environment's 前置, this computer's network, then the
+// whole route.
+func (s *Server) hostMarketClient() *http.Client {
+	path := s.appUpdateConfigPath
+	if path == "" {
+		path = s.configPath
+	}
+	return appupdate.PluginMarketClient(path)
 }
 
 // hostMarketEntries reads the community list, at most once per max age
@@ -713,7 +746,7 @@ func (s *Server) hostMarketEntries(ctx context.Context, refresh bool) ([]hostbri
 	}
 	fetch, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	entries, err := hostbridge.CommunityMarket.Fetch(fetch, hostMarketClient())
+	entries, err := hostbridge.CommunityMarket.Fetch(fetch, s.hostMarketClient())
 	cache.err = err
 	if err == nil {
 		cache.entries, cache.fetched = entries, time.Now()
@@ -738,7 +771,10 @@ type hostMarketEntryView struct {
 	// Problem is why the plugin cannot be used with this application.
 	Problem   string `json:"problem,omitempty"`
 	Supported bool   `json:"supported"`
-	Bytes     int64  `json:"bytes"`
+	// NeedsFeature says the plugin contributes something this application
+	// does not read.
+	NeedsFeature bool  `json:"needs_feature,omitempty"`
+	Bytes        int64 `json:"bytes"`
 	// InstalledVersion is empty when the plugin is not installed.
 	InstalledVersion string `json:"installed_version"`
 	Update           bool   `json:"update"`
@@ -780,7 +816,7 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 		}
 		fetch, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, hostMarketClient(), entries[index])
+		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, s.hostMarketClient(), entries[index])
 	} else {
 		data, kind, err = hostbridge.ReadIcon(filepath.Join(s.hostPluginDir(), name))
 	}
@@ -814,7 +850,7 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 		view.Error = "暂时无法读取插件市场，请检查主机网络或代理后重试"
 	}
 	for _, entry := range entries {
-		unavailable := hostbridge.Manifest{Kind: entry.Kind, Engines: entry.Engines, Contributes: entry.Contributes}.Unavailable(version.Version, true)
+		unavailable := entry.Unavailable(version.PluginEngine)
 		platforms := entry.AllPlatforms
 		if len(platforms) == 0 {
 			platforms = []string{"darwin", "windows", "linux"}
@@ -830,6 +866,12 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 			// A folder of that name that is not a usable plugin.
 			item.InstalledVersion, item.Update = "?", true
 		}
+		// A plugin not built for this system is left out of the market
+		// unless a copy is already installed.
+		if !entry.Supported() && item.InstalledVersion == "" {
+			continue
+		}
+		item.NeedsFeature = unavailable == hostbridge.NeedsFeature
 		view.Entries = append(view.Entries, item)
 	}
 	if err == nil && len(entries) > 0 {
@@ -871,7 +913,10 @@ func (s *Server) installFromMarket(ctx context.Context, name string, replace boo
 	if !entries[index].Supported() {
 		return errors.New("这个插件不支持此系统")
 	}
-	if !entries[index].EngineSatisfied(version.Version) {
+	switch entries[index].Unavailable(version.PluginEngine) {
+	case hostbridge.NeedsFeature:
+		return errors.New("Cage lite 暂不支持这个插件用到的功能")
+	case hostbridge.NeedsNewerApplication:
 		return errors.New("需要更新 Cage lite 才能安装这个插件")
 	}
 	aside := ""
@@ -885,7 +930,7 @@ func (s *Server) installFromMarket(ctx context.Context, name string, replace boo
 			return err
 		}
 	}
-	if err = hostbridge.CommunityMarket.Install(ctx, hostMarketClient(), entries[index], s.hostPluginDir()); err != nil && aside != "" {
+	if err = hostbridge.CommunityMarket.Install(ctx, s.hostMarketClient(), entries[index], s.hostPluginDir()); err != nil && aside != "" {
 		if restore := os.Rename(aside, filepath.Join(s.hostPluginDir(), name)); restore != nil {
 			return errors.Join(err, restore)
 		}

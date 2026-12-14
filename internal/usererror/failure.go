@@ -58,6 +58,13 @@ const (
 	ToolReopenDesktop  = "reopen-desktop"
 	ToolInstallDesktop = "install-desktop"
 	ToolUpdateDesktop  = "update-desktop"
+	ToolRepairDesktop  = "repair-desktop"
+	// A plugin desktop application's own page carries these on: open it,
+	// install it, update it (then open it).
+	ToolOpenApp    = "open-app"
+	ToolInstallApp = "install-app"
+	ToolUpdateApp  = "update-app"
+	ToolRepairApp  = "repair-app"
 )
 
 // SelectedNode stands for the node a reason went through until the

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // Only distribution/tool origins are reachable through this temporary channel.
@@ -31,13 +33,49 @@ var maintenanceOrigins = map[string]bool{
 }
 
 type maintenanceProxy struct {
-	token       string
-	ctx         context.Context
-	dial        func(context.Context, string, string) (net.Conn, error)
-	transport   *http.Transport
+	token string
+	// installHTTPSHosts are opened, on 443 only, for this one operation: the
+	// download hosts of a reviewed plugin desktop application.
+	installHTTPSHosts []string
+	ctx               context.Context
+	dial              func(context.Context, string, string) (net.Conn, error)
+	transport         *http.Transport
+	// onReject hears of each refused destination once.
+	onReject    func(destination string)
 	mu          sync.Mutex
 	connections map[net.Conn]bool
+	blocked     []string
 	closed      bool
+}
+
+// maintenanceOptions widen one maintenance operation: the hosts a reviewed
+// desktop application downloads from, the application whose own APT source
+// stays in use, and the plugin whose files did not match its review.
+type maintenanceOptions struct {
+	installHTTPSHosts []string
+	allowedAPTAppID   string
+	unreviewedPlugin  string
+	// desktopApp: a plugin desktop application's install or update; a host
+	// the proxy refused becomes its failure's reason.
+	desktopApp bool
+	// check: an update check, in a guest unit and on a port of its own and
+	// without the APT preparation, beside any other operation.
+	check bool
+	// prepare takes the place of cage.DebianPrepareScript, the APT and
+	// Debian source preparation run before the script.
+	prepare string
+}
+
+// syncWriter lets the proxy's notes and the guest's output share stderr.
+type syncWriter struct {
+	mu  sync.Mutex
+	dst io.Writer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.dst.Write(p)
 }
 
 func maintenanceDestination(address string, connect bool) bool {
@@ -58,6 +96,39 @@ func maintenanceDestination(address string, connect bool) bool {
 	}
 	return maintenanceOrigins[host]
 }
+
+// allows is maintenanceDestination plus this operation's own HTTPS hosts.
+func (p *maintenanceProxy) allows(address string, connect bool) bool {
+	if maintenanceDestination(address, connect) {
+		return true
+	}
+	host, port, err := net.SplitHostPort(address)
+	return err == nil && connect && port == "443" && slices.Contains(p.installHTTPSHosts, strings.ToLower(host))
+}
+
+func (p *maintenanceProxy) recordBlocked(destination string) {
+	destination = strings.TrimSpace(destination)
+	if destination == "" {
+		return
+	}
+	p.mu.Lock()
+	first := !slices.Contains(p.blocked, destination)
+	if first {
+		p.blocked = append(p.blocked, destination)
+	}
+	onReject := p.onReject
+	p.mu.Unlock()
+	if first && onReject != nil {
+		onReject(destination)
+	}
+}
+
+func (p *maintenanceProxy) blockedDestinations() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.blocked)
+}
+
 func (p *maintenanceProxy) track(conn net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -85,7 +156,8 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodConnect {
-		if !maintenanceDestination(r.Host, true) {
+		if !p.allows(r.Host, true) {
+			p.recordBlocked(r.Host)
 			http.Error(w, "Not a Cage software source", 403)
 			return
 		}
@@ -133,7 +205,8 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Port() == "" {
 		address = net.JoinHostPort(r.URL.Hostname(), "80")
 	}
-	if r.URL.Scheme != "http" || r.URL.User != nil || !maintenanceDestination(address, false) {
+	if r.URL.Scheme != "http" || r.URL.User != nil || !p.allows(address, false) {
+		p.recordBlocked(address)
 		http.Error(w, "Not a Cage software source", 403)
 		return
 	}
@@ -162,9 +235,32 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 const maintenancePort = 18961
 
+// desktopAppCheckPort is the guest port of an update check
+// (desktop_app_update.go), which may run beside another operation.
+const desktopAppCheckPort = 18962
+
 // The script and one-use local credential travel on SSH stdin, never argv.
 // APT_CONFIG is passed explicitly through sudo by the owned install scripts.
 func maintenanceScript(script, token string, container bool) string {
+	return maintenanceScriptWithAPTScope(script, token, container, "")
+}
+
+func maintenanceScriptWithAPTScope(script, token string, container bool, allowedAPTAppID string) string {
+	return maintenanceScriptOn(script, token, container, allowedAPTAppID, maintenancePort)
+}
+
+// maintenanceScriptWithAPTScope is maintenanceScript whose APT reads only the
+// sources this operation may reach. The APT sources plugin desktop
+// applications added (desktop-app-<id>.list, and the files their packages
+// registered, recorded as vendor_files) lead to hosts the maintenance proxy
+// refuses, so apt-get update would stop on them. They are left out of every
+// operation but the install or update of that application (allowedAPTAppID).
+// cage_refresh_apt_sources is a shell-local function; the installer calls it
+// again after it adds its own source.
+func maintenanceScriptOn(script, token string, container bool, allowedAPTAppID string, port int) string {
+	if !validClaudeID(allowedAPTAppID) {
+		allowedAPTAppID = ""
+	}
 	if container {
 		// Debian container images clean the default archive cache on apt update
 		// and after dpkg. Keep managed downloads outside those cleanup hooks.
@@ -184,13 +280,75 @@ trap 'rm -rf "$cage_maintenance_dir"' EXIT
 CAGE_INSTALL_PROXY='http://install:%s@127.0.0.1:%d'
 CAGE_APT_CONFIG="$cage_maintenance_dir/apt.conf"
 printf 'Acquire::http::Proxy "%%s";\nAcquire::https::Proxy "%%s";\nAcquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' "$CAGE_INSTALL_PROXY" "$CAGE_INSTALL_PROXY" > "$CAGE_APT_CONFIG"
+cage_apt_allowed_app_id=%s
+cage_refresh_apt_sources() {
+  local src_dir="${cage_apt_sources_dir:-/etc/apt/sources.list.d}"
+  local apps_dir="${cage_desktop_apps_dir:-/usr/local/lib/desktop-apps}"
+  local allowed="${cage_apt_allowed_app_id:-}"
+  local filtered="$cage_maintenance_dir/sources.list.d"
+  [ -d "$src_dir" ] || return 0
+  local exclude=""
+  local entry base id vendor_excluded
+  for entry in "$src_dir"/desktop-app-*.list; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    base=$(basename "$entry")
+    id=${base#desktop-app-}
+    id=${id%%%%.list}
+    if [ -n "$allowed" ] && [ "$id" = "$allowed" ]; then
+      continue
+    fi
+    exclude="$exclude$base"$'\n'
+  done
+  if [ -d "$apps_dir" ] && command -v python3 >/dev/null 2>&1; then
+    vendor_excluded=$(python3 -I - "$apps_dir" "$src_dir" "$allowed" <<'APT_SOURCE_FILTER' 2>/dev/null || :
+import json, sys
+from pathlib import Path
+apps_dir, src_dir, allowed = Path(sys.argv[1]), sys.argv[2].rstrip("/"), sys.argv[3]
+prefix = src_dir + "/"
+for record in sorted(apps_dir.glob("*/app.json")):
+    if allowed and record.parent.name == allowed:
+        continue
+    try:
+        data = json.loads(record.read_text())
+    except (OSError, ValueError):
+        continue
+    for path in data.get("vendor_files", []):
+        if isinstance(path, str) and path.startswith(prefix):
+            name = path[len(prefix):]
+            if name and "/" not in name:
+                print(name)
+APT_SOURCE_FILTER
+)
+    if [ -n "$vendor_excluded" ]; then
+      exclude="$exclude$vendor_excluded"$'\n'
+    fi
+  fi
+  rm -rf "$filtered"
+  (
+    umask 077
+    grep -v '^Dir::Etc::sourceparts ' "$CAGE_APT_CONFIG" > "$CAGE_APT_CONFIG.new" || :
+    mv -f "$CAGE_APT_CONFIG.new" "$CAGE_APT_CONFIG"
+  )
+  [ -n "$exclude" ] || return 0
+  mkdir -m 0755 "$filtered"
+  for entry in "$src_dir"/*; do
+    [ -f "$entry" ] || continue
+    base=$(basename "$entry")
+    if grep -qxF -- "$base" <<<"$exclude"; then
+      continue
+    fi
+    ln -s "$entry" "$filtered/$base"
+  done
+  printf 'Dir::Etc::sourceparts "%%s";\n' "$filtered" >> "$CAGE_APT_CONFIG"
+}
+cage_refresh_apt_sources
 unset ALL_PROXY all_proxy NO_PROXY no_proxy FTP_PROXY ftp_proxy
 export http_proxy="$CAGE_INSTALL_PROXY" https_proxy="$CAGE_INSTALL_PROXY" HTTP_PROXY="$CAGE_INSTALL_PROXY" HTTPS_PROXY="$CAGE_INSTALL_PROXY"
 (
 umask 022
 %s
 )
-`, token, maintenancePort, script)
+`, token, port, shellescape.Quote(allowedAPTAppID), script)
 }
 
 // guestDisplayScale is the configured density: "1.5" stands for 优先流畅,
@@ -228,7 +386,7 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 		return err
 	}
 	// A start probes the Debian sources only before a package install.
-	return runMaintenanceScriptPrepared(ctx, configPath, cfg, cage.DebianSourcesOnDemand, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), stdout, stderr)
+	return runMaintenanceScriptWith(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{prepare: cage.DebianSourcesOnDemand}, stdout, stderr)
 }
 
 // stopMaintenanceUnit stops the guest's maintenance unit once its operation
@@ -250,13 +408,12 @@ func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout
 }
 
 func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
-	return runMaintenanceScriptPrepared(ctx, configPath, cfg, cage.DebianPrepareScript, script, stdout, stderr)
+	return runMaintenanceScriptWith(ctx, configPath, cfg, script, maintenanceOptions{}, stdout, stderr)
 }
 
-// runMaintenanceScriptPrepared runs script after prepare, the APT and Debian
-// source preparation (cage.DebianPrepareScript, or for a start
-// cage.DebianSourcesOnDemand).
-func runMaintenanceScriptPrepared(ctx context.Context, configPath string, cfg cage.Config, prepare, script string, stdout, stderr io.Writer) error {
+// runMaintenanceScriptWith is runMaintenanceScript for one operation that
+// opts widens. script is already rendered for the guest profile.
+func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.Config, script string, opts maintenanceOptions, stdout, stderr io.Writer) error {
 	profile := filepath.Dir(configPath)
 	if err := cfg.RequireManagedProxy(profile); err != nil {
 		return err
@@ -273,7 +430,16 @@ func runMaintenanceScriptPrepared(ctx context.Context, configPath string, cfg ca
 	if err != nil {
 		return err
 	}
-	proxy := &maintenanceProxy{token: randomToken(), ctx: ctx, dial: egress.DialContext, connections: make(map[net.Conn]bool)}
+	if stderr != nil {
+		stderr = &syncWriter{dst: stderr}
+	}
+	proxy := &maintenanceProxy{token: randomToken(), installHTTPSHosts: opts.installHTTPSHosts, ctx: ctx, dial: egress.DialContext, connections: make(map[net.Conn]bool)}
+	proxy.onReject = func(destination string) {
+		diagnostics.Log("warn", "maintenance", "blocked software source="+destination)
+		if stderr != nil {
+			_, _ = fmt.Fprintf(stderr, "安装代理拒绝了未放行的下载源：%s\n", destination)
+		}
+	}
 	proxy.transport = &http.Transport{Proxy: nil, DialContext: egress.DialContext, DisableKeepAlives: true}
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
@@ -282,24 +448,67 @@ func runMaintenanceScriptPrepared(ctx context.Context, configPath string, cfg ca
 	stop := context.AfterFunc(ctx, func() { _ = server.Close(); proxy.close() })
 	defer stop()
 	s := &Server{profile: profile}
-	forward := fmt.Sprintf("127.0.0.1:%d:%s", maintenancePort, listener.Addr().String())
-	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=maintenance-operation --property=User=cage --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/cage "
+	prepare := cage.DebianPrepareScript
+	if opts.prepare != "" {
+		prepare = opts.prepare
+	}
+	port, unit, limit := maintenancePort, "maintenance-operation", "infinity"
+	if opts.check {
+		port, unit, prepare, limit = desktopAppCheckPort, "desktop-app-check", "", "300"
+	}
+	if prepare != "" {
+		prepare += "\n"
+	}
+	forward := fmt.Sprintf("127.0.0.1:%d:%s", port, listener.Addr().String())
+	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=" + unit + " --property=User=cage --property=RuntimeMaxSec=" + limit + " --property=KillMode=control-group --setenv=HOME=/home/cage "
 	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
 	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", command)
-	cmd.Stdin = strings.NewReader(maintenanceScript(prepare+"\n"+script, proxy.token, containerenv.Configured(profile)))
+	cmd.Stdin = strings.NewReader(maintenanceScriptOn(prepare+script, proxy.token, containerenv.Configured(profile), opts.allowedAPTAppID, port))
 	var output failureOutput
 	cmd.Stdout = output.writer(stdout)
 	cmd.Stderr = output.writer(stderr)
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			stopMaintenanceUnit(profile)
+			if opts.check {
+				cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = s.guest(cleanup, "sudo systemctl stop "+unit+".service")
+				finish()
+			} else {
+				stopMaintenanceUnit(profile)
+			}
 			return ctx.Err()
 		}
 		diagnostics.Log("error", "maintenance", fmt.Sprintf("software installation error=%v", err))
+		if opts.desktopApp {
+			if failure := maintenanceProxyFailure(err, proxy.blockedDestinations(), opts.unreviewedPlugin, output.String()); failure != nil {
+				return failure
+			}
+			// The application's own failure reads the job's log
+			// (desktopAppInstallFailure).
+			return err
+		}
 		if failure := packageInstallFailure("安装或更新环境软件", err, output.String()); failure != nil {
 			return failure
 		}
 		return executionFailure("安装或更新环境软件", err, output.String())
 	}
 	return nil
+}
+
+// maintenanceProxyFailure: a plugin desktop application's install stopped
+// on a host the maintenance proxy did not open (HTTP 403 in its output).
+// The lead is the caller's (desktopAppInstallFailure).
+func maintenanceProxyFailure(cause error, blocked []string, unreviewedPlugin, log string) *usererror.Failure {
+	if len(blocked) == 0 {
+		return nil
+	}
+	lower := strings.ToLower(log)
+	if !strings.Contains(lower, "403") && !strings.Contains(lower, "forbidden") {
+		return nil
+	}
+	hosts := strings.Join(blocked, "、")
+	if unreviewedPlugin != "" {
+		return usererror.Because("原因是插件 "+unreviewedPlugin+" 的文件与已审核的版本不一致，安装代理没有放行 "+hosts, "在插件市场更新这个插件后重试", cause, usererror.ToolLog)
+	}
+	return usererror.Because("原因是安装代理没有放行 "+hosts, "更新 Cage lite 后重试", cause, usererror.ToolLog)
 }

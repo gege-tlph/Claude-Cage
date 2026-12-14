@@ -137,6 +137,10 @@ func (s *Server) downloadInfo(ctx context.Context, id string) (browserDownloadIn
 	if saved, err := readSavedDownload(s.profile, id); err == nil {
 		return browserDownloadInfo{Target: saved.Target, Desktop: saved.Desktop, ID: id, Name: saved.Name, Path: saved.Path, State: "saved"}, nil
 	}
+	// An application's data export (desktop_app_export.go).
+	if item, ok := s.desktopAppExportInfo(id); ok {
+		return item, nil
+	}
 	s.mu.Lock()
 	ready, token := s.ready, s.credentials.Token
 	s.mu.Unlock()
@@ -219,6 +223,9 @@ func (s *Server) browserDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.PathValue("action") != "content" {
 		jsonReply(w, item)
+		return
+	}
+	if item.State == "export" && s.streamDesktopAppExport(w, r, item.ID) {
 		return
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Name}))

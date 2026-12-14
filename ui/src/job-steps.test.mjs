@@ -45,3 +45,8 @@ test("a Desktop install's bar reads as a percent", () => {
   assert.equal(desktopPercent({ setup_progress: { phase: "image", received: 5, total: 10 } }), null);
   assert.equal(desktopPercent({}), null);
 });
+
+test("an application's install shows its percent as the Desktop's does", () => {
+  assert.equal(desktopPercent({ setup_progress: { phase: "desktop-app", received: 495, total: 1000 } }), 49);
+  assert.equal(desktopPercent({ setup_progress: { phase: "tools", received: 495, total: 1000 } }), null);
+});

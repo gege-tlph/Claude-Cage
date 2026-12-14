@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -360,6 +361,10 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		}
 		defer response.Body.Close()
 		if response.StatusCode != 200 {
+			// An export's refusal names its cause (desktop_app_export.go).
+			if message, _ := io.ReadAll(io.LimitReader(response.Body, 4096)); item.State == "export" && len(bytes.TrimSpace(message)) > 0 {
+				return result, errors.New(string(bytes.TrimSpace(message)))
+			}
 			return result, errors.New("下载源文件已不可用，请从原网页重新下载")
 		}
 		if err = saveDownloadedStream(destination, response.Body, response.ContentLength); err != nil {
@@ -367,6 +372,11 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		}
 		result.Path = destination
 		result.Name = filepath.Base(destination)
+		// An application's data export is no browser download: it is not
+		// listed with them.
+		if item.State == "export" {
+			return result, nil
+		}
 		if err = rememberDownload(saveProfile, result, false); err != nil {
 			return result, err
 		}

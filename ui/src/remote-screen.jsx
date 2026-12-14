@@ -175,13 +175,15 @@ export function useScreenWanted(screen, wanted, session = "") {
 // sent; the same veil waits under the Desktop page's own words for it, so
 // only the crab and the title change. disabled: action-availability.mjs
 // canDesktopAction, or a request of this page still on its way. control: a
-// second button under 打开 (the page's 更新 / 修复安装).
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null }) {
+// second button under 打开 (the page's 管理).
+// name: the application, Claude Desktop unless a plugin desktop application.
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "", icon = "" }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
-  return <Veil waiting={opening} title={opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started"
+  return <Veil waiting={opening} title={name ? (opening ? tr("正在打开 {0}", name) : tr("{0} 未启动", name))
+    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon}
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}
@@ -190,8 +192,8 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
 
 // The frozen frame and the screen's veils, over the screen in rootProps'
 // element. onReopen: offered on the veil after REOPEN_AFTER, when the screen
-// has an app to reopen.
-export function ScreenCover({ screen, onReopen }) {
+// has an app to reopen. icon: the application's picture in place of the crab.
+export function ScreenCover({ screen, onReopen, icon = "" }) {
   const tr = useTranslation();
   const { shown, machine, refs, nudged, nudge } = screen;
   const [reopening, setReopening] = useState(false);
@@ -213,13 +215,13 @@ export function ScreenCover({ screen, onReopen }) {
       // The first connection is a wait like the environment's: the same
       // veil and animation (environment-veil.jsx), shown only when the
       // connection takes longer than a moment.
-      <Veil key="waiting" waiting title={tr("正在连接画面")}
+      <Veil key="waiting" waiting title={tr("正在连接画面")} icon={icon}
         className={`screen-veil${shown.pending ? " screen-pending" : ""}${leaving}`} />
     )}
     {veil === "resting" && (
       // Retries, automatic or from the button, only spin its icon: the
       // title and the button stay as they are.
-      <Veil key="resting" title={tr("画面连接已断开")} className={`screen-veil${leaving}`}
+      <Veil key="resting" title={tr("画面连接已断开")} icon={icon} className={`screen-veil${leaving}`}
         action={<button type="button" className="primary" aria-busy={shown.retrying || undefined}
           onClick={() => machine.retryNow()}>
           <RefreshCw size={16} className={shown.retrying ? "spin" : undefined} aria-hidden="true" />{tr("重新连接画面")}

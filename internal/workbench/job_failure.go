@@ -78,6 +78,7 @@ var retryTools = map[string]string{
 	"start": usererror.ToolStart, "stop": usererror.ToolStop, "setup": usererror.ToolContinueInstall,
 	"safety": usererror.ToolRecheck, "network-recovery": usererror.ToolRecheck, "proxy-update": usererror.ToolRefresh,
 	"claude-desktop-start": usererror.ToolOpenDesktop, "claude-desktop-install": usererror.ToolInstallDesktop, "claude-desktop-update": usererror.ToolUpdateDesktop,
+	"claude-desktop-repair": usererror.ToolRepairDesktop,
 }
 
 // knownFailure turns known plain errors into failures, by the job kind.

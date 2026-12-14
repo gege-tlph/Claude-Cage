@@ -69,6 +69,8 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在更新环境工具"), "更新环境工具"},
 	{messagePrefix("正在下载并安装 Claude Desktop"), "安装 Claude Desktop"},
 	{messagePrefix("正在下载并更新 Claude Desktop"), "更新 Claude Desktop"},
+	{messagePrefix("正在修复 Claude Desktop"), "修复 Claude Desktop"},
+	{messagePrefix("正在卸载 Claude Desktop"), "卸载 Claude Desktop"},
 	{messagePrefix("正在关闭 Claude Desktop"), "关闭 Claude Desktop"},
 	{messagePrefix("正在打开 Claude Desktop"), "打开 Claude Desktop"},
 	{messagePrefix("正在安装 Tailscale"), "安装 Tailscale"},
@@ -78,6 +80,15 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在清除环境内的登录"), "清除登录"},
 	{messagePrefix("正在删除环境"), "删除环境"},
 	{messagePrefix("正在准备 "), "准备镜像"},
+	// A plugin desktop application, named after the verb (desktop_apps.go).
+	// Last, so that every message above keeps its own stage.
+	{messagePrefix("正在下载并安装 "), "安装应用"},
+	{messagePrefix("正在更新 "), "更新应用"},
+	{messagePrefix("正在修复 "), "修复应用"},
+	{messagePrefix("正在卸载 "), "卸载应用"},
+	{messagePrefix("正在清除 "), "清除应用数据"},
+	// An application is closed before it is uninstalled or its data cleared.
+	{messagePrefix("正在关闭 "), "关闭应用"},
 }
 
 // messagePrefix marks the start of a progress message: matched against the

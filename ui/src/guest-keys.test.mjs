@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guestKeys } from "./guest-keys.mjs";
+import { F11, guestKeys } from "./guest-keys.mjs";
 
 const SHIFT = [0xffe1, "ShiftLeft"], CONTROL = [0xffe3, "ControlLeft"];
 
 // A clock the test advances by hand.
-function setup() {
+function setup(withheld) {
   const sent = [], pending = [];
   let now = 0, next = 1;
   const timers = {
@@ -23,7 +23,7 @@ function setup() {
     }
     now = end;
   };
-  const keys = guestKeys((keysym, code, down) => sent.push([keysym, code, down]), timers);
+  const keys = guestKeys((keysym, code, down) => sent.push([keysym, code, down]), timers, withheld);
   return { keys, sent, advance, waiting: () => pending.length };
 }
 
@@ -120,4 +120,16 @@ test("stopping ends a repeat and forgets held keys", () => {
   assert.deepEqual(sent.at(-1), [0xff08, "Backspace", false]);
   keys.sendKey(0xff08, "Backspace", true);
   assert.deepEqual(sent.at(-1), [0xff08, "Backspace", true]);
+});
+
+test("a withheld key is never sent, pressed, held or released", () => {
+  const { keys, sent, advance, waiting } = setup(new Set([F11]));
+  keys.sendKey(F11, "F11", true);
+  advance(2000);
+  keys.sendKey(F11, "F11", false);
+  keys.sendKey(F11, "F11");
+  assert.deepEqual(sent, []);
+  assert.equal(waiting(), 0);
+  keys.sendKey(0xffc7, "F10");
+  assert.deepEqual(sent, [[0xffc7, "F10", true], [0xffc7, "F10", false]]);
 });

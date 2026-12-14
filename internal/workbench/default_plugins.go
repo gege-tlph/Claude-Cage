@@ -145,7 +145,7 @@ func (d *defaultPlugins) ensure() {
 
 	for _, bundled := range hostbridge.DefaultPlugins() {
 		name := bundled.Manifest.Name
-		if !bundled.Manifest.Supported() || bundled.Manifest.Unavailable(version.Version, true) != "" {
+		if !bundled.Manifest.Supported() || bundled.Manifest.Unavailable(version.PluginEngine, true) != "" {
 			continue
 		}
 		rec := records[name]
@@ -253,7 +253,7 @@ func (d *defaultPlugins) restore(name string, replace bool) error {
 	if !bundled.Manifest.Supported() {
 		return errors.New("这个插件不支持此系统")
 	}
-	if bundled.Manifest.Unavailable(version.Version, true) != "" {
+	if bundled.Manifest.Unavailable(version.PluginEngine, true) != "" {
 		return errors.New("需要更新 Cage lite 才能安装这个插件")
 	}
 
@@ -323,7 +323,7 @@ func (d *defaultPlugins) dismissedViews(installedNames []string) []hostDefaultPl
 		if !records[name].Dismissed {
 			continue
 		}
-		unavailable := bundled.Manifest.Unavailable(version.Version, true)
+		unavailable := bundled.Manifest.Unavailable(version.PluginEngine, true)
 		out = append(out, hostDefaultPluginView{
 			Name:        name,
 			DisplayName: bundled.Manifest.DisplayName,

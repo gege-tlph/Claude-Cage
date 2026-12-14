@@ -693,6 +693,7 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 	s.mu.Unlock()
 	s.terminals.closeAll()
 	s.mobileCLI.stopAll()
+	s.desktopAppOps.cancelAll()
 	s.closeProjectShares()
 	s.closeHostTools()
 	s.notifications.stopWatcher()

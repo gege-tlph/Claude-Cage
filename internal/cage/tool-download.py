@@ -28,9 +28,14 @@ def size(path):
         return 0
 
 
+# The size, once a HEAD request has told it, follows the count.
+known_total = None
+
+
 def report(count):
     if show_progress:
-        print(f'CAGE_TOOL_BYTES {name} {count}', file=sys.stderr, flush=True)
+        tail = f' {known_total}' if known_total and count <= known_total else ''
+        print(f'CAGE_TOOL_BYTES {name} {count}{tail}', file=sys.stderr, flush=True)
 
 
 def stop(signum, frame):
@@ -84,6 +89,7 @@ while i < len(arguments):
 
 
 def parallel():
+    global known_total
     # HEAD does not consume a body and avoids restarting an active transfer.
     # A missing length, unsupported HEAD, or small file uses the original path.
     with tempfile.TemporaryDirectory(prefix='download-') as temporary:
@@ -100,6 +106,8 @@ def parallel():
         if status or info.get('status') != '200' or not info.get('content-length', '').isdigit():
             return False
         total = int(info['content-length'])
+        if info.get('content-encoding', 'identity') == 'identity':
+            known_total = total
         offset = size(artifact)
         root = Path(str(artifact) + '.ranges')
         if (total <= offset or (total - offset < 8 * 1024 * 1024 and not root.is_dir())

@@ -299,7 +299,7 @@ func TestInterruptedPatchIsContinuedNotReplaced(t *testing.T) {
 				if r.Header.Get("Range") == "" {
 					return p.drops(2*got)(r, rest)
 				}
-				return nil, &networkUnavailableError{errors.New("no proxy")}
+				return nil, &networkUnavailableError{cause: errors.New("no proxy")}
 			}
 		},
 	} {

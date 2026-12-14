@@ -1216,6 +1216,10 @@ button.large {
 }
 .modal-check:has(> input[role="switch"]) { justify-content: space-between; }
 .modal-check input { margin: 0; accent-color: var(--accent, currentColor); }
+.modal-checks { display: grid; gap: 2px; margin-top: 6px; }
+.modal-checks > .modal-check { margin-top: 8px; }
+.modal-check.held { color: var(--muted); cursor: default; }
+.modal-check-detail { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* A dialog under its button leaves the page as it is, in either theme
    (the dark scrim rule above is more specific than this class alone). */
 .anchored-modal-scrim,

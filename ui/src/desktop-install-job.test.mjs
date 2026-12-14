@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { desktopInstallJob, desktopPageJob, lockBusy, sharedLockJob } from "./desktop-install-job.mjs";
 
-test("the Claude Desktop install and update are the Desktop page's own", () => {
-  // 下载并安装 and 更新 / 修复安装 both run the install; 更新 Claude Desktop the update.
-  for (const kind of ["claude-desktop-install", "claude-desktop-update"]) {
+test("the Claude Desktop install, update and repair are the Desktop page's own", () => {
+  for (const kind of ["claude-desktop-install", "claude-desktop-update", "claude-desktop-repair"]) {
     assert.equal(desktopInstallJob({ kind, running: true }), true, kind);
     assert.equal(desktopInstallJob({ kind, running: false, error: "x" }), true, kind + " failed");
   }
@@ -21,7 +20,7 @@ test("every other job, the Desktop's opening and closing included, is no install
 
 test("opening the default Desktop is the Desktop page's too; closing it and numbered Desktops are not", () => {
   assert.equal(desktopPageJob({ kind: "claude-desktop-start", running: true }), true);
-  for (const kind of ["claude-desktop-install", "claude-desktop-update"])
+  for (const kind of ["claude-desktop-install", "claude-desktop-update", "claude-desktop-repair"])
     assert.equal(desktopPageJob({ kind, running: true }), true, kind);
   for (const kind of ["claude-desktop-stop", "desktop-instance-start", "start", "stop", "setup", ""])
     assert.equal(desktopPageJob({ kind, running: true }), false, kind);
@@ -33,7 +32,8 @@ test("opening the default Desktop is the Desktop page's too; closing it and numb
 test("only the running install lets terminals, projects and the editor run (lockBusy)", () => {
   assert.equal(lockBusy({ kind: "claude-desktop-install", running: true }), false);
   assert.equal(sharedLockJob({ kind: "claude-desktop-install", running: true }), true);
-  for (const kind of ["claude-desktop-update", "claude-desktop-start", "claude-desktop-stop", "start", "stop", "setup", "settings", "project", ""]) {
+  // A repair closes every instance as an update does: it holds the lock alone.
+  for (const kind of ["claude-desktop-update", "claude-desktop-repair", "claude-desktop-start", "claude-desktop-stop", "start", "stop", "setup", "settings", "project", ""]) {
     assert.equal(lockBusy({ kind, running: true }), true, kind);
     assert.equal(sharedLockJob({ kind, running: true }), false, kind);
   }
