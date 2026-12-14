@@ -78,6 +78,13 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在清除环境内的登录"), "清除登录"},
 	{messagePrefix("正在删除环境"), "删除环境"},
 	{messagePrefix("正在准备 "), "准备镜像"},
+	// A plugin desktop application, named after the verb (desktop_apps.go).
+	// Last, so that every message above keeps its own stage.
+	{messagePrefix("正在下载并安装 "), "安装应用"},
+	{messagePrefix("正在更新 "), "更新应用"},
+	{messagePrefix("正在卸载 "), "卸载应用"},
+	{messagePrefix("正在打开 "), "打开应用"},
+	{messagePrefix("正在关闭 "), "关闭应用"},
 }
 
 // messagePrefix marks the start of a progress message: matched against the

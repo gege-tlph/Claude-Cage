@@ -63,6 +63,7 @@ type Server struct {
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState
 	desktopAction          func(context.Context, string, claudeAccount, string) error
+	desktopAppRunner       func(context.Context, desktopAppTarget, string) error // a plugin desktop application's job, in tests
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
@@ -648,6 +649,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/desktop-instances/{id}/metadata", s.updateAccountDesktopMetadata)
 	mux.HandleFunc("GET /api/desktop-instances/{id}/{action}", s.accountDesktop)
 	mux.HandleFunc("POST /api/desktop-instances/{id}/{action}", s.accountDesktop)
+	mux.HandleFunc("GET /api/desktop-apps/{plugin}/{app}/{action}", s.desktopApp)
+	mux.HandleFunc("POST /api/desktop-apps/{plugin}/{app}/{action}", s.desktopApp)
 	mux.HandleFunc("GET /api/claude-desktop", s.claudeDesktopStatus)
 	mux.HandleFunc("GET /api/claude-desktop/vnc-credentials", s.claudeDesktopCredentials)
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.claudeDesktopVNC)

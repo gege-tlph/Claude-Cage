@@ -1,0 +1,551 @@
+package workbench
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+)
+
+// Plugin desktop applications (contributes.desktopApps): a vendor's
+// graphical application that a guest plugin names, installed in the
+// environment from the vendor's own source and shown in a display of its own.
+// Install, update, remove, open and close are jobs of their own kinds
+// (desktop-app-*), with the application as the job's Target.
+
+//go:embed linux-app-desktop.sh
+var linuxAppDesktop string
+
+//go:embed linux-app-install.sh
+var linuxAppInstall string
+
+//go:embed linux-app-remove.sh
+var linuxAppRemove string
+
+// desktopAppResolverLimit is the largest resolver program a plugin may have.
+const desktopAppResolverLimit = 256 << 10
+
+// desktopAppInstance is the environment's name for one plugin application.
+// It has the form of a Desktop instance, so the display, clipboard, file
+// chooser and downloads that serve Desktop instances serve it too, and it
+// carries neither the plugin's name nor the product's.
+func desktopAppInstance(plugin, app string) string {
+	sum := sha256.Sum256([]byte("desktop-app\x00" + plugin + "\x00" + app))
+	return hex.EncodeToString(sum[:12])
+}
+
+type desktopAppTarget struct {
+	plugin string
+	dir    string
+	app    hostbridge.DesktopApp
+	id     string
+}
+
+func (t desktopAppTarget) key() string { return t.plugin + "/" + t.app.ID }
+
+// desktopAppTarget finds an application of an installed, enabled plugin that
+// this version can run.
+func (s *Server) desktopAppTarget(plugin, app string) (desktopAppTarget, bool) {
+	manifest, ok := s.hostViewManifest(plugin)
+	if !ok || manifest.Kind != hostbridge.KindGuest || manifest.Contributes == nil {
+		return desktopAppTarget{}, false
+	}
+	for _, candidate := range manifest.Contributes.DesktopApps {
+		if candidate.ID == app {
+			return desktopAppTarget{
+				plugin: plugin,
+				dir:    filepath.Join(s.hostViewProfile(), "plugins", plugin),
+				app:    candidate,
+				id:     desktopAppInstance(plugin, app),
+			}, true
+		}
+	}
+	return desktopAppTarget{}, false
+}
+
+// desktopAppVariables are the installer's inputs, as shell assignments of
+// values the manifest check has already limited. They are plugin data: the
+// guest profile never rewrites them (desktopAppInstallScript).
+func desktopAppVariables(t desktopAppTarget) (string, error) {
+	command, err := json.Marshal(t.app.Command)
+	if err != nil {
+		return "", err
+	}
+	source := t.app.Source
+	resolver, kind, args := "", "", "[]"
+	if len(source.Resolve) > 0 {
+		program, err := os.ReadFile(filepath.Join(t.dir, filepath.FromSlash(source.Resolve[0])))
+		if err != nil {
+			return "", usererror.Because("原因是读不到插件的版本解析程序", "在插件市场重新安装这个插件", err)
+		}
+		if len(program) > desktopAppResolverLimit {
+			return "", usererror.Because("原因是插件的版本解析程序超过 256 KB", "在插件市场更新这个插件", nil)
+		}
+		encoded, err := json.Marshal(source.Resolve[1:])
+		if err != nil {
+			return "", err
+		}
+		resolver, kind, args = base64.StdEncoding.EncodeToString(program), "sh", string(encoded)
+		if strings.HasSuffix(strings.ToLower(source.Resolve[0]), ".py") {
+			kind = "py"
+		}
+	}
+	values := [][2]string{
+		{"app_id", t.id},
+		{"app_source", source.Type},
+		{"app_command", string(command)},
+		{"app_schemes", strings.Join(t.app.Schemes, " ")},
+		{"app_packages", strings.Join(t.app.Packages, " ")},
+		{"app_dependencies", cage.DesktopAppDependencies},
+		{"app_repository", source.Repository},
+		{"app_suite", source.Suite},
+		{"app_components", strings.Join(source.Components, " ")},
+		{"app_key", source.Key},
+		{"app_fingerprint", source.Fingerprint},
+		{"app_package", source.Package},
+		{"app_hosts", strings.Join(source.Hosts, " ")},
+		{"app_resolver", resolver},
+		{"app_resolver_kind", kind},
+		{"app_resolver_args", args},
+	}
+	var b strings.Builder
+	for _, value := range values {
+		b.WriteString(value[0] + "=" + shellescape.Quote(value[1]) + "\n")
+	}
+	return b.String(), nil
+}
+
+// desktopAppInstallScript renders the product's own parts for the guest
+// profile and leaves the plugin's values between them as they are.
+func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppInstall)
+}
+
+func desktopAppRemoveScript(t desktopAppTarget) string {
+	return "set -euo pipefail\napp_id=" + t.id + "\n" + linuxAppRemove
+}
+
+type desktopAppState struct {
+	ID        string `json:"id"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version,omitempty"`
+	Previous  string `json:"previous_version,omitempty"`
+	Running   bool   `json:"running"`
+	Failed    bool   `json:"failed"`
+	// FailureReason is oom-kill when the system ended the application to free memory.
+	FailureReason string `json:"failure_reason,omitempty"`
+}
+
+const desktopAppSnapshot = `python3 -I - %s <<'APP_STATE'
+import json, subprocess, sys
+from pathlib import Path
+instance = sys.argv[1]
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True).stdout.strip()
+record = {}
+try:
+    record = json.loads(Path('/usr/local/lib/desktop-apps/' + instance + '/app.json').read_text())
+except (OSError, ValueError):
+    pass
+unit = 'desktop-' + instance + '.service'
+state = run('systemctl', 'is-active', unit)
+result = run('systemctl', 'show', '--property=Result', '--value', unit) if state == 'failed' else ''
+print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'version': record.get('version', ''),
+    'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'failed': state == 'failed',
+    'failure_reason': 'oom-kill' if result == 'oom-kill' else ''}))
+APP_STATE`
+
+// desktopApp serves one plugin application: its state, the jobs on it and,
+// while it runs, its display, clipboard and input method.
+func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
+	action := r.PathValue("action")
+	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true}
+	post := map[string]bool{"install": true, "update": true, "remove": true, "start": true, "stop": true, "resize": true}
+	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
+		http.NotFound(w, r)
+		return
+	}
+	target, ok := s.desktopAppTarget(r.PathValue("plugin"), r.PathValue("app"))
+	if !ok {
+		http.Error(w, "插件未安装、已停用或需要更新 Cage lite", http.StatusNotFound)
+		return
+	}
+	var size displaySize
+	var scale string
+	if action == "resize" {
+		if size, scale, ok = readDisplaySize(w, r); !ok {
+			return
+		}
+	} else if r.Method == http.MethodPost {
+		var input struct{}
+		if !readJSON(w, r, &input) {
+			return
+		}
+	}
+	if !s.accountDesktopsSupported() {
+		http.Error(w, "此环境不支持插件桌面应用", http.StatusNotImplemented)
+		return
+	}
+	if !s.vmRunning() {
+		http.Error(w, "请先启动环境", 409)
+		return
+	}
+	run := "/run/desktop-" + target.id
+	switch action {
+	case "status":
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		b, err := s.guestQuick(ctx, fmt.Sprintf(desktopAppSnapshot, target.id))
+		var state desktopAppState
+		if err != nil || json.Unmarshal(b, &state) != nil || state.ID != target.id {
+			if err != nil {
+				_ = diagnostics.New(s.profile).Record("warn", "desktop-app", fmt.Sprintf("read state: %v", err))
+			}
+			http.Error(w, usererror.Wrap("读取 "+target.app.Title+" 状态", errors.Join(err, errors.New("invalid state")), "确认环境仍在运行后重新打开这个页面").Error(), http.StatusBadGateway)
+			return
+		}
+		jsonReply(w, state)
+		return
+	case "vnc":
+		s.streamDesktopSocket(w, r, run+"/vnc.sock")
+		return
+	case "vnc-credentials":
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		// A session with a settings manager renders at the density its viewer
+		// names; the reply has the form of a Desktop instance's.
+		b, err := s.guest(ctx, "systemctl is-active --quiet desktop-"+target.id+".service && cat "+run+`/password && { if test -S "$HOME/.local/share/desktop-apps/`+target.id+`/input/.cache/input-method/input.sock"; then printf 1; else printf 0; fi; } && if test -f `+run+`/xsettings.pid; then printf ' %s' "$(cat `+run+`/base-display-scale 2>/dev/null)"; fi`)
+		reply, ok := accountDesktopCredentials(b)
+		if err != nil || !ok {
+			http.Error(w, target.app.Title+" 未打开", 409)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, reply)
+		return
+	case "clipboard":
+		s.sharedDesktopClipboard(w, r, target.id)
+		return
+	case "input":
+		// The input method's sockets live under a home of the instance's own,
+		// chosen from the authorized instance, never from input text.
+		s.streamDesktopCommand(w, r, `exec env HOME="$HOME/.local/share/desktop-apps/`+target.id+`/input" /usr/local/libexec/native-input --relay`)
+		return
+	case "resize":
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		// The application's unit has the runtime directory and display record
+		// of a Desktop instance. It shares the environment's namespaces, so
+		// entering those of its main process changes nothing.
+		output, err := s.guestQuick(ctx, accountDesktopResizeScript(target.id, size.Width, size.Height, scale))
+		if err != nil {
+			http.Error(w, target.app.Title+" 画面尺寸未能调整", 502)
+			return
+		}
+		displayResizeReply(w, size, scale, output)
+		return
+	}
+	s.launchTarget(w, requestInitiator(r), "desktop-app-"+action, target.key(), func() error {
+		return s.changeDesktopApp(target, action)
+	})
+}
+
+// changeDesktopApp runs one job on the application.
+func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
+	if s.desktopAppRunner != nil {
+		return s.desktopAppRunner(s.operationContext(), t, action)
+	}
+	title := t.app.Title
+	switch action {
+	case "install", "update":
+		return s.installDesktopApp(t, action == "update")
+	case "remove":
+		s.setMessage("正在卸载 " + title + "…")
+		if err := s.runDesktopAppScript(desktopAppRemoveScript(t), 5*time.Minute); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+			output := s.jobs.snapshot().Log
+			if strings.Contains(output, "desktop-app-running") {
+				return usererror.Fail("卸载 "+title, "原因是 "+title+" 正在运行", "关闭 "+title+" 后重试", err)
+			}
+			f := usererror.Unrecognized("卸载 "+title, lastErrorLine(output), "重试", err, usererror.ToolLog, usererror.ToolDiagnostics)
+			if errors.Is(err, context.DeadlineExceeded) {
+				f = usererror.Fail("卸载 "+title, "原因是卸载超时（5 分钟）", "重试", err, usererror.ToolLog)
+			}
+			return f
+		}
+		return nil
+	case "start":
+		s.setMessage("正在打开 " + title + "…")
+		return s.startDesktopApp(s.operationContext(), t)
+	default:
+		s.setMessage("正在关闭 " + title + "…")
+		if err := s.runDesktopApp(s.operationContext(), t, "stop", nil); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+			if f, ok := usererror.AsFailure(err); ok {
+				return f
+			}
+			return usererror.Unrecognized("关闭 "+title, lastErrorLine(err.Error()), "重启环境", err, usererror.ToolRestart, usererror.ToolLog)
+		}
+		return nil
+	}
+}
+
+// installDesktopApp installs the vendor's latest release, or updates to it
+// (更新应用 closes the application first). Every download goes through the
+// maintenance proxy over the environment's egress; a reviewed plugin opens
+// its own download hosts for this operation alone (desktop_app_sources.go).
+func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
+	title := t.app.Title
+	s.mu.Lock()
+	allowed := s.toolsNetworkAllowedLocked()
+	tls12Compat := s.preferences.InstallTLS12Compat
+	s.mu.Unlock()
+	if !allowed {
+		return errors.New("工作台正在退出，请稍后重试安装")
+	}
+	ctx := s.operationContext()
+	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
+	defer stopMonitor()
+	if update {
+		s.setMessage("正在更新 " + title + "…")
+	} else {
+		s.setMessage("正在下载并安装 " + title + "…")
+	}
+	plan, err := prepareDesktopAppInstall(t, reviewedDesktopApps[t.plugin])
+	if err != nil {
+		return desktopAppInstallFailure(title, update, err, "")
+	}
+	if plan.unreviewedPlugin != "" {
+		diagnostics.Log("warn", "desktop-app", "plugin "+plan.unreviewedPlugin+" does not match its review; no extra download hosts")
+	}
+	cfg, err := cage.Load(s.configPath)
+	if err != nil {
+		return err
+	}
+	prelude := cage.InstallTLS12Prelude(tls12Compat)
+	if update {
+		prelude = "set -e\nsudo systemctl stop desktop-" + t.id + ".service 2>/dev/null || :\n" + prelude
+	}
+	script := desktopAppInstallScript(cfg.GuestProfile.Linux, prelude, plan.variables)
+	opts := maintenanceOptions{
+		installHTTPSHosts: plan.httpsHosts,
+		allowedAPTAppID:   plan.allowedAPTAppID,
+		unreviewedPlugin:  plan.unreviewedPlugin,
+		desktopApp:        true,
+	}
+	if err := runMaintenanceScriptWith(ctx, s.configPath, cfg, script, opts, s.jobs.execution(), s.jobs.execution()); err != nil {
+		return desktopAppInstallFailure(title, update, err, s.jobs.snapshot().Log)
+	}
+	return nil
+}
+
+// runDesktopAppScript runs a privileged step on an application in a guest
+// unit of its own, which owns apt and all descendants across SSH loss. Its
+// output goes to the job's log.
+func (s *Server) runDesktopAppScript(script string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(s.operationContext(), timeout)
+	defer cancel()
+	command, err := s.linuxTemplate(fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=desktop-app-operation --property=User=cage --property=RuntimeMaxSec=%d --property=KillMode=control-group --setenv=HOME=/home/cage --working-directory=/home/cage /bin/bash -se", int(timeout.Seconds())))
+	if err != nil {
+		return err
+	}
+	if script, err = s.linuxTemplate(script); err != nil {
+		return err
+	}
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(script)
+	cmd.Stdout, cmd.Stderr = s.jobs.execution(), s.jobs.execution()
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+			defer finish()
+			_, _ = s.guest(cleanup, "sudo systemctl stop desktop-app-operation.service")
+			return ctx.Err()
+		}
+		return err
+	}
+	return nil
+}
+
+// startDesktopApp installs the helpers the session shares with Claude
+// Desktop (they may be older than the application), then opens it with the
+// account's key for its keyring.
+func (s *Server) startDesktopApp(ctx context.Context, t desktopAppTarget) error {
+	if err := s.runDesktopAppSupport(ctx, t); err != nil {
+		return err
+	}
+	key, err := s.account.desktopKey()
+	if err != nil {
+		return usererror.Fail("打开 "+t.app.Title, "原因是 Cage lite 尚未解锁", "解锁 Cage lite 后重试", err)
+	}
+	defer clear(key)
+	return s.runDesktopApp(ctx, t, "start", key)
+}
+
+func (s *Server) runDesktopAppSupport(ctx context.Context, t desktopAppTarget) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	unit := "desktop-app-support-" + t.id
+	command := fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=%s --property=User=cage --property=RuntimeMaxSec=60 --property=KillMode=control-group --setenv=HOME=/home/cage --working-directory=/home/cage /bin/bash -se", unit)
+	var err error
+	if command, err = s.linuxTemplate(command); err != nil {
+		return err
+	}
+	script, err := s.linuxTemplate(cage.DesktopAppSupportScript())
+	if err != nil {
+		return err
+	}
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(script)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+			defer finish()
+			_, _ = s.guest(cleanup, "sudo systemctl stop "+unit+".service")
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err()
+			}
+			return usererror.Fail("打开 "+t.app.Title, "原因是准备桌面会话超时（60 秒）", "重试打开", ctx.Err(), usererror.ToolOpenApp, usererror.ToolLog)
+		}
+		diagnostics.Log("warn", "desktop-app", "support failed: "+lastErrorLine(output.String()))
+		f := usererror.Unrecognized("打开 "+t.app.Title, lastErrorLine(output.String()), "重试打开", err, usererror.ToolOpenApp, usererror.ToolLog, usererror.ToolDiagnostics)
+		f.StuckAt("准备桌面会话")
+		return f
+	}
+	return nil
+}
+
+func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action string, key []byte) error {
+	// Above all the guest may wait for: the unit's start and stop, as for
+	// Claude Desktop (linux-app-desktop.sh TimeoutStartSec).
+	ctx, cancel := context.WithTimeout(ctx, cage.ClaudeDesktopOpenTimeout)
+	defer cancel()
+	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s", shellescape.Quote(linuxAppDesktop), t.id, action)
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
+	cmd.Stdin = bytes.NewReader(key)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		diagnostics.Log("warn", "desktop-app", action+" failed: "+lastErrorLine(output.String()))
+		return desktopAppSessionFailure(t.app.Title, action, errors.Join(ctx.Err(), err), output.String())
+	}
+	return nil
+}
+
+// desktopAppSessionFailure reads what linux-app-desktop.sh printed before it
+// failed to open or close the application.
+func desktopAppSessionFailure(title, action string, cause error, output string) *usererror.Failure {
+	if action == "stop" {
+		if strings.Contains(output, "desktop-stop-stuck") {
+			return usererror.Fail("关闭 "+title, "原因是应用的会话仍在运行", "重启环境后重试", cause, usererror.ToolRestart)
+		}
+		return usererror.Unrecognized("关闭 "+title, lastErrorLine(output), "重启环境", cause, usererror.ToolRestart, usererror.ToolLog)
+	}
+	lead := "打开 " + title
+	switch {
+	case strings.Contains(output, "desktop-app-not-installed"):
+		return usererror.Notice("打开 "+title+" 前需要先安装", "", "安装 "+title, cause, usererror.ToolInstallApp)
+	case strings.Contains(output, "desktop-app-program-missing"):
+		return usererror.Fail(lead, "原因是 "+title+" 的程序文件缺失", "更新 "+title, cause, usererror.ToolUpdateApp)
+	case strings.Contains(output, "desktop-app-record-invalid"):
+		return usererror.Fail(lead, "原因是 "+title+" 的安装记录无效", "更新 "+title, cause, usererror.ToolUpdateApp)
+	case errors.Is(cause, context.DeadlineExceeded):
+		return usererror.Fail(lead, "原因是打开超时（"+fmt.Sprint(int(cage.ClaudeDesktopOpenTimeout.Seconds()))+" 秒）", "重试打开", cause, usererror.ToolOpenApp, usererror.ToolLog)
+	}
+	return usererror.Unrecognized(lead, lastErrorLine(output), "重试打开", cause, usererror.ToolOpenApp, usererror.ToolUpdateApp, usererror.ToolLog)
+}
+
+// desktopAppInstallFailure: installing or updating the application failed,
+// for the reasons an install of environment software fails, or on a host
+// the maintenance proxy did not open (maintenanceProxyFailure).
+func desktopAppInstallFailure(title string, update bool, cause error, output string) error {
+	if errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	lead, stage, tool := "安装 "+title, "下载并安装 "+title, usererror.ToolInstallApp
+	if update {
+		lead, stage, tool = "更新 "+title, "下载并更新 "+title, usererror.ToolUpdateApp
+	}
+	stage = spaced(stage)
+	var f *usererror.Failure
+	if known, ok := usererror.AsFailure(cause); ok && known.Lead == "" {
+		copied := *known
+		copied.Tools = append([]string(nil), known.Tools...)
+		f = &copied
+	}
+	if f == nil {
+		f = desktopAppScriptFailure(stage, cause, output)
+	}
+	if f == nil {
+		f = aptFailure(stage, cause, output)
+	}
+	if f == nil {
+		f = downloadFailure(stage, cause, output)
+	}
+	if f == nil && containsAny(strings.ToLower(output), "no space left on device") {
+		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境与恢复 › 资源中调大硬盘上限后重试", cause, usererror.ToolSettingsProject)
+	}
+	if f == nil {
+		f = usererror.Unrecognized("", lastErrorLine(output), "重试", cause, tool, usererror.ToolLog, usererror.ToolDiagnostics)
+		f.StuckAt(stage)
+	}
+	f.Lead = usererror.LeadOf(lead)
+	for i, name := range f.Tools {
+		if name == usererror.ToolStart {
+			f.Tools[i] = tool
+		}
+	}
+	f.Next = strings.ReplaceAll(f.Next, "继续安装", "重试")
+	return f.AlsoCause(cause)
+}
+
+// desktopAppScriptFailure reads the markers linux-app-install.sh prints for
+// the stops it makes itself.
+func desktopAppScriptFailure(stage string, cause error, output string) *usererror.Failure {
+	markers := []struct{ marker, reason, next string }{
+		{"desktop-app-running", "原因是应用正在运行", "关闭应用后重试"},
+		{"desktop-app-busy", "原因是这个应用的另一次安装还没有结束", "等它结束后重试"},
+		{"desktop-app-arch", "原因是应用不支持这台电脑的处理器", "无"},
+		{"desktop-app-key-mismatch", "原因是厂商签名密钥与插件声明的指纹不一致", "在插件市场更新这个插件后重试"},
+		{"desktop-app-checksum", "原因是" + stage + "时下载的文件校验不符（已丢弃）", "重试"},
+		{"desktop-app-release-json", "原因是插件的版本解析程序没有给出最新版本", "在插件市场更新这个插件后重试"},
+		{"desktop-app-release-invalid", "原因是插件的版本解析程序给出的版本或地址无效", "在插件市场更新这个插件后重试"},
+		{"desktop-app-release-host", "原因是插件给出的下载地址不在它声明的下载站点内", "在插件市场更新这个插件后重试"},
+		{"desktop-app-package-invalid", "原因是下载的安装包无效", "重试"},
+		{"desktop-app-program-missing", "原因是新版本里没有插件声明的启动程序（已保留原版本）", "在插件市场更新这个插件后重试"},
+	}
+	for _, m := range markers {
+		if strings.Contains(output, m.marker) {
+			if m.next == "无" {
+				return usererror.Because(m.reason, "", cause, usererror.ToolLog)
+			}
+			return usererror.Because(m.reason, m.next, cause, usererror.ToolStart, usererror.ToolLog)
+		}
+	}
+	return nil
+}

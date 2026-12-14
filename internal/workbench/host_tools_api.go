@@ -68,6 +68,17 @@ type hostContributesView struct {
 	Views       []hostViewView   `json:"views"`
 	URIHandlers []hostSchemeView `json:"uri_handlers"`
 	MCPServers  []hostServerView `json:"mcp_servers"`
+	DesktopApps []hostAppView    `json:"desktop_apps"`
+}
+
+// hostAppView is a desktop application the plugin installs in the
+// environment.
+type hostAppView struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Icon    bool     `json:"icon"`
+	Source  string   `json:"source"`
+	Schemes []string `json:"schemes"`
 }
 
 type hostViewView struct {
@@ -95,7 +106,7 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 	if c == nil {
 		return nil
 	}
-	view := &hostContributesView{Views: []hostViewView{}, URIHandlers: []hostSchemeView{}, MCPServers: []hostServerView{}}
+	view := &hostContributesView{Views: []hostViewView{}, URIHandlers: []hostSchemeView{}, MCPServers: []hostServerView{}, DesktopApps: []hostAppView{}}
 	for _, page := range c.Views {
 		urls := page.OpenURLs
 		if urls == nil {
@@ -116,6 +127,13 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 	}
 	for _, server := range c.MCPServers {
 		view.MCPServers = append(view.MCPServers, hostServerView{ID: server.ID})
+	}
+	for _, app := range c.DesktopApps {
+		schemes := app.Schemes
+		if schemes == nil {
+			schemes = []string{}
+		}
+		view.DesktopApps = append(view.DesktopApps, hostAppView{ID: app.ID, Title: app.Title, Icon: app.Icon != "", Source: app.Source.Type, Schemes: schemes})
 	}
 	return view
 }

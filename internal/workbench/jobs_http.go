@@ -33,7 +33,12 @@ func (s *Server) launchRequest(w http.ResponseWriter, r *http.Request, kind stri
 }
 
 func (s *Server) launchFrom(w http.ResponseWriter, initiator, kind string, run func() error) {
-	job, err := s.submitJobWithInitiator(initiator, kind, run)
+	s.launchTarget(w, initiator, kind, "", run)
+}
+
+// launchTarget is launchFrom for a job that names its subject (Job.Target).
+func (s *Server) launchTarget(w http.ResponseWriter, initiator, kind, target string, run func() error) {
+	job, err := s.submitJobWithTarget(initiator, kind, target, run)
 	switch {
 	case errors.Is(err, errJobsClosed):
 		http.Error(w, "后台正在更新，请重新打开 Cage lite。", http.StatusServiceUnavailable)
