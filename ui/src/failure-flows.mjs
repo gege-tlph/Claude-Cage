@@ -211,14 +211,28 @@ export async function desktopFlow(api, ...actions) {
 }
 
 // appFlow is desktopFlow for a plugin desktop application served at path
-// (plugin-desktop-app-state.mjs desktopAppPath).
+// (plugin-desktop-app-state.mjs desktopAppPath). Opening and closing are no
+// jobs (local): they end when the application's status no longer shows them.
 export async function appFlow(api, path, ...actions) {
   let job;
   for (const action of actions) {
     const accepted = await api(`${path}/${action}`, {});
-    job = ended(await waitForJob(api, accepted.id));
+    job = accepted?.local ? await waitForAppOp(api, path, accepted.id) : ended(await waitForJob(api, accepted.id));
   }
   return job;
+}
+
+// waitForAppOp waits for an application's opening or closing (id) to end,
+// and throws its failure.
+export async function waitForAppOp(api, path, id, interval = 800) {
+  for (;;) {
+    const state = await api(`${path}/status`);
+    if (!state?.busy || state.op !== id) {
+      if (state?.error && state.op === id) throw Object.assign(new Error(state.error), { failure: state.failure, jobEnded: true });
+      return state;
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
 }
 
 // restoreFerry builds the Ferry chain again (restoreFerryChain), then carries

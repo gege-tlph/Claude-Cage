@@ -26,8 +26,9 @@ import (
 // Plugin desktop applications (contributes.desktopApps): a vendor's
 // graphical application that a guest plugin names, installed in the
 // environment from the vendor's own source and shown in a display of its own.
-// Install, update, remove, open and close are jobs of their own kinds
-// (desktop-app-*), with the application as the job's Target.
+// Install, update and remove are jobs of their own kinds (desktop-app-*),
+// with the application as the job's Target; open and close run beside the
+// job queue (desktop_app_ops.go).
 
 //go:embed linux-app-desktop.sh
 var linuxAppDesktop string
@@ -150,6 +151,15 @@ type desktopAppState struct {
 	Failed    bool   `json:"failed"`
 	// FailureReason is oom-kill when the system ended the application to free memory.
 	FailureReason string `json:"failure_reason,omitempty"`
+	// Op, Busy, Action, Message, Error and Failure: the application's
+	// opening or closing in flight, or how the last one failed
+	// (desktop_app_ops.go).
+	Op      string             `json:"op,omitempty"`
+	Busy    bool               `json:"busy,omitempty"`
+	Action  string             `json:"action,omitempty"`
+	Message string             `json:"message,omitempty"`
+	Error   string             `json:"error,omitempty"`
+	Failure *usererror.Failure `json:"failure,omitempty"`
 }
 
 const desktopAppSnapshot = `python3 -I - %s <<'APP_STATE'
@@ -220,6 +230,14 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, usererror.Wrap("读取 "+target.app.Title+" 状态", errors.Join(err, errors.New("invalid state")), "确认环境仍在运行后重新打开这个页面").Error(), http.StatusBadGateway)
 			return
 		}
+		if state.Running {
+			s.desktopAppOps.clearError(target.id)
+		}
+		op := s.desktopAppOps.snapshot(target.id)
+		state.Op, state.Busy, state.Action, state.Message, state.Failure = op.id, op.busy, op.action, op.message, op.failure
+		if op.failure != nil {
+			state.Error = op.failure.Error()
+		}
 		jsonReply(w, state)
 		return
 	case "vnc":
@@ -260,14 +278,26 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		}
 		displayResizeReply(w, size, scale, output)
 		return
+	case "start", "stop":
+		reply, code, err := s.desktopAppOps.start(s, target, action, func(ctx context.Context) error {
+			return s.runDesktopAppSession(ctx, target, action)
+		})
+		if err != nil {
+			http.Error(w, err.Error(), code)
+			return
+		}
+		jsonReply(w, reply)
+		return
 	}
 	s.launchTarget(w, requestInitiator(r), "desktop-app-"+action, target.key(), func() error {
 		return s.changeDesktopApp(target, action)
 	})
 }
 
-// changeDesktopApp runs one job on the application.
+// changeDesktopApp runs one job on the application, after its opening or
+// closing in flight ends.
 func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
+	s.desktopAppOps.cancelAndWait(t.id)
 	if s.desktopAppRunner != nil {
 		return s.desktopAppRunner(s.operationContext(), t, action)
 	}
@@ -292,22 +322,20 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 			return f
 		}
 		return nil
-	case "start":
-		s.setMessage("正在打开 " + title + "…")
-		return s.startDesktopApp(s.operationContext(), t)
-	default:
-		s.setMessage("正在关闭 " + title + "…")
-		if err := s.runDesktopApp(s.operationContext(), t, "stop", nil); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return err
-			}
-			if f, ok := usererror.AsFailure(err); ok {
-				return f
-			}
-			return usererror.Unrecognized("关闭 "+title, lastErrorLine(err.Error()), "重启环境", err, usererror.ToolRestart, usererror.ToolLog)
-		}
-		return nil
 	}
+	return fmt.Errorf("unknown desktop application job %q", action)
+}
+
+// runDesktopAppSession opens or closes the application
+// (desktopAppOpManager.start).
+func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, action string) error {
+	if s.desktopAppOpRunner != nil {
+		return s.desktopAppOpRunner(ctx, t, action)
+	}
+	if action == "start" {
+		return s.startDesktopApp(ctx, t)
+	}
+	return s.runDesktopApp(ctx, t, "stop", nil)
 }
 
 // installDesktopApp installs the vendor's latest release, or updates to it
@@ -427,10 +455,10 @@ func (s *Server) runDesktopAppSupport(ctx context.Context, t desktopAppTarget) e
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return ctx.Err()
 			}
-			return usererror.Fail("打开 "+t.app.Title, "原因是准备桌面会话超时（60 秒）", "重试打开", ctx.Err(), usererror.ToolOpenApp, usererror.ToolLog)
+			return usererror.Fail("打开 "+t.app.Title, "原因是准备桌面会话超时（60 秒）", "重试打开", ctx.Err(), usererror.ToolOpenApp, usererror.ToolDiagnostics)
 		}
 		diagnostics.Log("warn", "desktop-app", "support failed: "+lastErrorLine(output.String()))
-		f := usererror.Unrecognized("打开 "+t.app.Title, lastErrorLine(output.String()), "重试打开", err, usererror.ToolOpenApp, usererror.ToolLog, usererror.ToolDiagnostics)
+		f := usererror.Unrecognized("打开 "+t.app.Title, lastErrorLine(output.String()), "重试打开", err, usererror.ToolOpenApp, usererror.ToolDiagnostics)
 		f.StuckAt("准备桌面会话")
 		return f
 	}
@@ -464,7 +492,7 @@ func desktopAppSessionFailure(title, action string, cause error, output string) 
 		if strings.Contains(output, "desktop-stop-stuck") {
 			return usererror.Fail("关闭 "+title, "原因是应用的会话仍在运行", "重启环境后重试", cause, usererror.ToolRestart)
 		}
-		return usererror.Unrecognized("关闭 "+title, lastErrorLine(output), "重启环境", cause, usererror.ToolRestart, usererror.ToolLog)
+		return usererror.Unrecognized("关闭 "+title, lastErrorLine(output), "重启环境", cause, usererror.ToolRestart, usererror.ToolDiagnostics)
 	}
 	lead := "打开 " + title
 	switch {
@@ -475,9 +503,9 @@ func desktopAppSessionFailure(title, action string, cause error, output string) 
 	case strings.Contains(output, "desktop-app-record-invalid"):
 		return usererror.Fail(lead, "原因是 "+title+" 的安装记录无效", "更新 "+title, cause, usererror.ToolUpdateApp)
 	case errors.Is(cause, context.DeadlineExceeded):
-		return usererror.Fail(lead, "原因是打开超时（"+fmt.Sprint(int(cage.ClaudeDesktopOpenTimeout.Seconds()))+" 秒）", "重试打开", cause, usererror.ToolOpenApp, usererror.ToolLog)
+		return usererror.Fail(lead, "原因是打开超时（"+fmt.Sprint(int(cage.ClaudeDesktopOpenTimeout.Seconds()))+" 秒）", "重试打开", cause, usererror.ToolOpenApp, usererror.ToolDiagnostics)
 	}
-	return usererror.Unrecognized(lead, lastErrorLine(output), "重试打开", cause, usererror.ToolOpenApp, usererror.ToolUpdateApp, usererror.ToolLog)
+	return usererror.Unrecognized(lead, lastErrorLine(output), "重试打开", cause, usererror.ToolOpenApp, usererror.ToolUpdateApp, usererror.ToolDiagnostics)
 }
 
 // desktopAppInstallFailure: installing or updating the application failed,

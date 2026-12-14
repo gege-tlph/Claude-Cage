@@ -512,3 +512,185 @@ func TestMarketDesktopAppManifestsParse(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopAppSessionAllowedDuringJob(t *testing.T) {
+	cases := []struct {
+		name   string
+		job    Job
+		target string
+		want   bool
+	}{
+		{"idle", Job{}, "antigravity-app/antigravity", true},
+		{"ended job", Job{Kind: "stop"}, "antigravity-app/antigravity", true},
+		{"other app install", Job{Running: true, Kind: "desktop-app-install", Target: "codex-app/codex"}, "antigravity-app/antigravity", true},
+		{"other app update", Job{Running: true, Kind: "desktop-app-update", Target: "codex-app/codex"}, "antigravity-app/antigravity", true},
+		{"other app remove", Job{Running: true, Kind: "desktop-app-remove", Target: "codex-app/codex"}, "antigravity-app/antigravity", true},
+		{"same app install", Job{Running: true, Kind: "desktop-app-install", Target: "antigravity-app/antigravity"}, "antigravity-app/antigravity", false},
+		{"untargeted app install", Job{Running: true, Kind: "desktop-app-install"}, "antigravity-app/antigravity", false},
+		{"claude desktop install", Job{Running: true, Kind: "claude-desktop-install"}, "antigravity-app/antigravity", true},
+		{"desktop instance start", Job{Running: true, Kind: "desktop-instance-start"}, "antigravity-app/antigravity", true},
+		{"proxy", Job{Running: true, Kind: "proxy"}, "antigravity-app/antigravity", true},
+		{"environment stop", Job{Running: true, Kind: "stop"}, "antigravity-app/antigravity", false},
+		{"restart", Job{Running: true, Kind: "restart"}, "antigravity-app/antigravity", false},
+		{"settings", Job{Running: true, Kind: "settings"}, "antigravity-app/antigravity", false},
+		{"unknown job", Job{Running: true, Kind: "future-vm-job"}, "antigravity-app/antigravity", false},
+	}
+	for _, tc := range cases {
+		if got := desktopAppSessionAllowedDuringJob(tc.job, tc.target); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func waitDesktopAppOp(t *testing.T, s *Server, id string, done func(desktopAppOpStatus) bool) desktopAppOpStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		op := s.desktopAppOps.snapshot(id)
+		if done(op) {
+			return op
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("operation state %+v", op)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Opening and closing an application run beside another application's job,
+// one at a time per application, and their failure stays with the
+// application for its page.
+func TestDesktopAppOpenAndCloseRunBesideJobs(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "codex-app", "codex", "Codex")
+	installTestDesktopAppPlugin(t, s, "antigravity-app", "antigravity", "Antigravity")
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	s.setJobForTest(Job{ID: "codex-install-1", Kind: "desktop-app-install", Target: "codex-app/codex", Running: true, Message: "正在下载并安装 Codex…"})
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	s.desktopAppOpRunner = func(ctx context.Context, target desktopAppTarget, action string) error {
+		started <- target.key() + " " + action
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	const path = "/api/desktop-apps/antigravity-app/antigravity/"
+	w := request(s, "POST", path+"start", s.origin, "{}", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("start beside another application's install: %d %s", w.Code, w.Body.String())
+	}
+	var first desktopAppOpReply
+	if err := json.Unmarshal(w.Body.Bytes(), &first); err != nil || !first.Local || !first.Running || first.Kind != "desktop-app-start" || first.Target != "antigravity-app/antigravity" {
+		t.Fatalf("start reply %+v (%v)", first, err)
+	}
+	select {
+	case got := <-started:
+		if got != "antigravity-app/antigravity start" {
+			t.Fatalf("ran %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the opening did not run")
+	}
+	if job := s.jobs.snapshot(); job.ID != "codex-install-1" || !job.Running {
+		t.Fatalf("the opening touched the job queue: %+v", job)
+	}
+	again := request(s, "POST", path+"start", s.origin, "{}", true)
+	var second desktopAppOpReply
+	if again.Code != http.StatusOK || json.Unmarshal(again.Body.Bytes(), &second) != nil || second.ID != first.ID {
+		t.Fatalf("a second 打开 did not join the first: %d %s", again.Code, again.Body.String())
+	}
+	if w := request(s, "POST", path+"stop", s.origin, "{}", true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Antigravity 正在打开") {
+		t.Fatalf("stop while opening: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(s, "POST", "/api/desktop-apps/codex-app/codex/start", s.origin, "{}", true); w.Code != http.StatusConflict {
+		t.Fatalf("start of the application being installed: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(s, "POST", path+"install", s.origin, "{}", true); w.Code != http.StatusConflict {
+		t.Fatalf("a second install beside the first: %d %s", w.Code, w.Body.String())
+	}
+	id := desktopAppInstance("antigravity-app", "antigravity")
+	if op := s.desktopAppOps.snapshot(id); !op.busy || op.action != "start" || op.message != "正在打开 Antigravity…" || op.failure != nil {
+		t.Fatalf("busy state %+v", op)
+	}
+	close(release)
+	waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy })
+
+	s.desktopAppOpRunner = func(context.Context, desktopAppTarget, string) error {
+		return errors.New("ssh: exit status 255")
+	}
+	if w := request(s, "POST", path+"stop", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatalf("stop beside another application's install: %d %s", w.Code, w.Body.String())
+	}
+	op := waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy && op.failure != nil })
+	if op.failure.Lead != "关闭 Antigravity 失败" || op.failure.Next != "重启环境" || !slices.Contains(op.failure.Tools, usererror.ToolRestart) || slices.Contains(op.failure.Tools, usererror.ToolLog) {
+		t.Fatalf("stop failure %+v", op.failure)
+	}
+
+	s.setJobForTest(Job{ID: "stop-1", Kind: "stop", Running: true})
+	if w := request(s, "POST", path+"start", s.origin, "{}", true); w.Code != http.StatusConflict {
+		t.Fatalf("start while the environment stops: %d %s", w.Code, w.Body.String())
+	}
+
+	// The environment stopping ends an opening without a failure.
+	s.setJobForTest(Job{})
+	canceled := make(chan struct{})
+	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, _ string) error {
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	}
+	if w := request(s, "POST", path+"start", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", w.Code, w.Body.String())
+	}
+	waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return op.busy })
+	s.desktopAppOps.cancelAll()
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelAll did not end the opening")
+	}
+	if op := waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy }); op.failure != nil {
+		t.Fatalf("a canceled opening left a failure: %+v", op.failure)
+	}
+}
+
+// A job on the application ends its opening first.
+func TestDesktopAppJobEndsTheOpeningFirst(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "codex-app", "codex", "Codex")
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, _ string) error {
+		close(opened)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if w := request(s, "POST", "/api/desktop-apps/codex-app/codex/start", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", w.Code, w.Body.String())
+	}
+	<-opened
+	id := desktopAppInstance("codex-app", "codex")
+	ran := make(chan bool, 1)
+	s.desktopAppRunner = func(context.Context, desktopAppTarget, string) error {
+		ran <- s.desktopAppOps.snapshot(id).busy
+		return nil
+	}
+	if w := request(s, "POST", "/api/desktop-apps/codex-app/codex/update", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatalf("update during the opening: %d %s", w.Code, w.Body.String())
+	}
+	select {
+	case busy := <-ran:
+		if busy {
+			t.Fatal("the update ran while the opening was in flight")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the update did not run")
+	}
+}

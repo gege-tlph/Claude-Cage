@@ -23,15 +23,31 @@ export function desktopPageJob(job) {
   return Boolean(job?.kind) && DESKTOP_PAGE_JOBS.includes(job.kind);
 }
 
-// A plugin desktop application's jobs (desktop_apps.go): install, update,
-// remove, open and close. Each names its application in target
-// ("<plugin>/<app>") and belongs to that application's page as the Desktop's
-// belong to the Desktop page: home stays quiet, the status bar says the step.
-// They hold the operation lock as any job does.
-export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove", "desktop-app-start", "desktop-app-stop"];
+// A plugin desktop application's jobs (desktop_apps.go): install, update and
+// remove. Each names its application in target ("<plugin>/<app>") and belongs
+// to that application's page as the Desktop's belong to the Desktop page:
+// home stays quiet, the status bar says the step. They hold the operation
+// lock as any job does.
+export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove"];
 
 export function appPageJob(job, target = "") {
   return Boolean(job?.kind) && APP_PAGE_JOBS.includes(job.kind) && (!target || job.target === target);
+}
+
+// Opening and closing an application are no jobs: they run beside these
+// (desktop_app_ops.go desktopAppSessionAllowedDuringJob), and beside another
+// application's job, never beside its own.
+export const APP_SESSION_JOBS = [
+  "claude-desktop-install", "claude-desktop-update", "claude-desktop-start", "claude-desktop-stop",
+  "desktop-instance-start", "desktop-instance-stop",
+  "environment-tools", "tailscale-install",
+  "safety", "network-recovery", "proxy", "proxy-update", "proxy-network", "project",
+];
+
+export function appSessionAllowed(job, target) {
+  if (!job?.running) return true;
+  if (APP_PAGE_JOBS.includes(job.kind)) return Boolean(job.target) && job.target !== target;
+  return APP_SESSION_JOBS.includes(job.kind);
 }
 
 // pageJob: a job whose progress and failure one page owns.

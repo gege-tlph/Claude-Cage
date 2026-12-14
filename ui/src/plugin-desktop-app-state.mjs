@@ -17,14 +17,28 @@ const WAITS = {
   "desktop-app-install": "正在安装 {0}",
   "desktop-app-update": "正在更新 {0}",
   "desktop-app-remove": "正在卸载 {0}",
-  "desktop-app-start": "正在打开 {0}",
 };
 
 // appWait is the catalog key of the page's wait while a job of this
-// application runs, or "" (closing has no wait: the screen stays until it
-// ends).
-export function appWait(job, key) {
-  return job?.running && appPageJob(job, key) ? WAITS[job.kind] || "" : "";
+// application runs or it opens (state: its status, desktop_app_ops.go), or ""
+// (closing has no wait: the screen stays until it ends).
+export function appWait(job, key, state = null) {
+  if (job?.running && appPageJob(job, key)) return WAITS[job.kind] || "";
+  return state?.busy && state.action === "start" ? "正在打开 {0}" : "";
+}
+
+// appOpFailure is the failure of the application's last opening or closing
+// the page shows, unless closed (closed: the operation's id), or null.
+export function appOpFailure(state, closed = "") {
+  return !state?.busy && state?.error && state.op !== closed
+    ? { error: state.error, failure: state.failure || null, op: state.op || "" }
+    : null;
+}
+
+// appPollInterval: the status is read often while the application opens or
+// closes.
+export function appPollInterval(state) {
+  return state?.busy ? 800 : 5000;
 }
 
 // The failure card's tools on the page, each ending with the application

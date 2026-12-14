@@ -4,7 +4,9 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // A plugin desktop application's page (plugin-desktop-app.jsx): its entry in
 // the sidebar, 下载并安装 behind one sentence, the wait under its job, the
 // failure card with the application's own tools, and 未启动 with 打开,
-// 更新应用 and 卸载. Opening the page starts nothing.
+// 更新应用 and 卸载. Opening the page starts nothing. Opening and closing are
+// no jobs: they run beside another application's job, and their failure is
+// the page's, from the application's status.
 const plugin = {
   name: "codex-app", display_name: "Codex", kind: "guest", supported: true, enabled: true, permissions: [],
   contributes: { views: [], uri_handlers: [], mcp_servers: [], desktop_apps: [{ id: "codex", title: "Codex", icon: false, source: "apt", schemes: ["codex"] }] },
@@ -12,6 +14,7 @@ const plugin = {
 const app = { id: "0123456789abcdef01234567", installed: false, running: false, failed: false };
 const actions = [];
 let failNext = true;
+let failStart = false;
 const { page, browser, state, errors } = await createWorkbench({
   beforeNavigate(page, state) {
     Object.assign(state.status, { local_vm_storage: true, vm_running: true, ready: true, account_desktops_supported: true });
@@ -23,13 +26,23 @@ const { page, browser, state, errors } = await createWorkbench({
       const action = path.split("/").at(-1);
       if (route.request().method() === "GET") return route.fulfill({ json: app });
       actions.push(action);
+      if (action === "start" || action === "stop") {
+        const op = { id: "op-" + actions.length, kind: "desktop-app-" + action, target: "codex-app/codex", running: true, message: "", local: true };
+        if (action === "start" && failStart) {
+          failStart = false;
+          Object.assign(app, { busy: false, op: op.id, action, error: "打开 Codex 失败，原因未识别（最后一条错误：exit status 1）。解决建议：重试打开。",
+            failure: { level: "error", lead: "打开 Codex 失败", reason: "原因未识别", raw: "exit status 1", next: "重试打开", tools: ["open-app", "diagnostics"], unknown: true } });
+        } else {
+          Object.assign(app, { busy: false, op: op.id, action, error: "", failure: null, running: action === "start" });
+        }
+        return route.fulfill({ json: op });
+      }
       const job = { id: "app-" + actions.length, kind: "desktop-app-" + action, target: "codex-app/codex", running: false, message: "" };
       if (action === "install" && failNext) {
         failNext = false;
         job.error = "安装 Codex 失败，原因是厂商签名密钥与插件声明的指纹不一致。解决建议：在插件市场更新这个插件后重试。";
         job.failure = { level: "error", lead: "安装 Codex 失败", reason: "原因是厂商签名密钥与插件声明的指纹不一致", next: "在插件市场更新这个插件后重试", tools: ["install-app", "log"] };
       } else if (action === "install") app.installed = true;
-      else if (action === "start") app.running = true;
       state.status.job = job;
       return route.fulfill({ json: job });
     });
@@ -59,13 +72,33 @@ try {
   await page.waitForFunction(() => true);
   for (let i = 0; i < 40 && actions.length < 3; i++) await page.waitForTimeout(100);
   assert.deepEqual(actions, ["install", "install", "start"]);
+  assert.equal(state.status.job.kind, "desktop-app-install", "opening is no job");
   // Installed, not running: 未启动 with 打开, 更新应用 and 卸载.
   app.running = false;
-  state.status.job = { id: "app-idle", kind: "desktop-app-stop", target: "codex-app/codex", running: false };
+  state.status.job = { id: "app-idle", kind: "desktop-app-install", target: "codex-app/codex", running: false };
   await page.reload();
   await page.getByRole("button", { name: "打开 Codex", exact: true }).click();
   await page.getByText("Codex 未启动", { exact: true }).waitFor();
   for (const name of ["更新应用", "卸载"]) await page.getByRole("button", { name, exact: true }).waitFor();
+  // Another application's install: 打开 stays offered, the jobs wait.
+  state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: true, message: "" };
+  const notStarted = page.locator(".plugin-desktop-app");
+  await page.waitForFunction(() => [...document.querySelectorAll(".plugin-desktop-app button")]
+    .some((button) => button.textContent.trim() === "更新应用" && button.disabled));
+  const openButton = notStarted.getByRole("button", { name: "打开", exact: true });
+  assert.equal(await openButton.isEnabled(), true, "打开 beside another application's install");
+  // A failed opening: the page's card, with 打开 Codex; no job, nothing on the status bar's job.
+  failStart = true;
+  await openButton.click();
+  const openCard = page.locator(".desktop-failure");
+  await openCard.waitFor();
+  assert.match(await openCard.innerText(), /打开 Codex 失败/);
+  assert.match(await openCard.innerText(), /解决建议/);
+  await openCard.getByRole("button", { name: "打开 Codex", exact: true }).waitFor();
+  assert.equal(state.status.job.id, "other-install", "the opening left the job queue alone");
+  await openCard.getByRole("button", { name: "关闭", exact: true }).click();
+  await openCard.waitFor({ state: "detached" });
+  state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: false, message: "" };
   const removeDialog = page.getByRole("dialog", { name: "卸载 Codex？", exact: true });
   await page.getByRole("button", { name: "卸载", exact: true }).click();
   assert.equal((await removeDialog.locator(".modal-body").innerText()).trim(), "Codex 将卸载，登录与设置保留在环境中。");

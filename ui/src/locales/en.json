@@ -7557,5 +7557,7 @@
   "桌面应用「{0}」": "Desktop app \"{0}\"",
   "来源：官方软件源": "Source: the vendor's package repository",
   "来源：官方下载站点": "Source: the vendor's download site",
-  "桌面应用": "Desktop apps"
+  "桌面应用": "Desktop apps",
+  "{0} 正在打开，请稍候": "{0} is opening. Please wait",
+  "{0} 正在关闭，请稍候": "{0} is closing. Please wait"
 }

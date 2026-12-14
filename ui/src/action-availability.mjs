@@ -21,7 +21,7 @@
 //   guestChoiceReady  the guest system needs no choice, or a valid one is made
 //   startRequest      a start was sent and the status does not show it yet
 
-import { lockBusy, pageJob } from "./desktop-install-job.mjs";
+import { appSessionAllowed, lockBusy, pageJob } from "./desktop-install-job.mjs";
 
 // The jobs that stop, restart or replace the environment's browser, or leave
 // it not ready (internal/workbench, 12-12):
@@ -267,6 +267,13 @@ export function canShowDesktop(s) {
 // environment does not run.
 export function canDesktopAction(s) {
   return Boolean(s.running) && !jobRunning(s) && reachable(s);
+}
+
+// Opening or closing a plugin desktop application (target "<plugin>/<app>"):
+// no job, so it runs beside the jobs the backend lets it
+// (desktop_app_ops.go), with the environment running.
+export function canAppSession(s, target) {
+  return Boolean(s.running) && appSessionAllowed(s.job, target) && reachable(s);
 }
 
 // A Desktop's 重命名: its record only, under the lock; the environment need

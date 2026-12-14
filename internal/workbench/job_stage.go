@@ -83,8 +83,6 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在下载并安装 "), "安装应用"},
 	{messagePrefix("正在更新 "), "更新应用"},
 	{messagePrefix("正在卸载 "), "卸载应用"},
-	{messagePrefix("正在打开 "), "打开应用"},
-	{messagePrefix("正在关闭 "), "关闭应用"},
 }
 
 // messagePrefix marks the start of a progress message: matched against the

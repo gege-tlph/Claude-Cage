@@ -14,21 +14,24 @@ import { TOOL_CANCELED, appFlow } from "./failure-flows.mjs";
 import { Veil } from "./environment-veil.jsx";
 import { veilDetail } from "./environment-veil.mjs";
 import { DesktopNotStarted } from "./remote-screen.jsx";
-import { canDesktopAction } from "./action-availability.mjs";
-import { appPageJob } from "./desktop-install-job.mjs";
+import { canAppSession, canDesktopAction } from "./action-availability.mjs";
+import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
 import {
-  APP_TOOL_FLOWS, afterJob, appConfirm, appToolLabels, appWait, desktopAppKey, desktopAppPath,
+  APP_TOOL_FLOWS, afterJob, appConfirm, appOpFailure, appPollInterval, appToolLabels, appWait, desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
 import "./claude-desktop.css";
 
-// The job whose failure the user closed, per application, for this window.
+// The job or opening whose failure the user closed, per application, for this
+// window.
 const closedFailures = new Map();
 
 // PluginDesktopApp is a vendor's application that a plugin installs in the
 // environment from the vendor's own source and shows in a display of its
 // own, as the Claude Desktop page does Claude Desktop: 下载并安装, then
 // 未启动 with 打开, 更新应用 and 卸载, then its screen. Opening the page starts
-// nothing; 打开 alone does.
+// nothing; 打开 alone does. Install, update and remove are jobs; opening and
+// closing are no jobs (desktop_app_ops.go): the page follows them, and their
+// failure, through the application's status.
 export function PluginDesktopApp({
   plugin,
   app,
@@ -59,6 +62,7 @@ export function PluginDesktopApp({
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
   const [startSent, setStartSent] = useState(false);
+  const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [closedFailure, setClosedFailureState] = useState(() => closedFailures.get(key) || "");
   const setClosedFailure = (id) => {
@@ -70,18 +74,22 @@ export function PluginDesktopApp({
   const revision = useRef(0);
   const job = status.job;
   const ownJob = appPageJob(job, key);
-  const busy = submitting || Boolean(job?.running) || Boolean(jobID);
+  const sessionBusy = Boolean(state?.busy);
+  const busy = submitting || Boolean(job?.running) || Boolean(jobID) || sessionBusy;
   const held = busy || offline;
   const canRun = !held && canDesktopAction(availability);
+  const canSession = !submitting && !jobID && !sessionBusy && !offline && canAppSession(availability, key);
   const jobFailed = !jobID && !error && ownJob && !job.running && Boolean(job.error) && !job.canceled && job.id !== closedFailure;
-  const shownError = error || (jobFailed ? job.error : "");
-  const shownFailure = error ? failure : jobFailed ? job.failure || null : null;
-  const wait = appWait(job, key);
+  const opFailure = !error && !jobFailed ? appOpFailure(state, closedFailure) : null;
+  const shownError = error || (jobFailed ? job.error : opFailure?.error || "");
+  const shownFailure = error ? failure : jobFailed ? job.failure || null : opFailure?.failure || null;
+  const wait = appWait(job, key, state);
+  const waitMessage = ownJob && job.running ? job.message : state?.message;
   const waitTitle = wait ? tr(wait, title) : !state && !statusError && status.vm_running ? title : "";
   const environmentUp = Boolean(status.vm_running && status.ready);
   const running = Boolean(state?.running && environmentUp);
   const notStarted = Boolean(state?.installed && !state.running && environmentUp && !waitTitle);
-  const opening = startSent && (submitting || Boolean(jobID));
+  const opening = startSent && (submitting || Boolean(jobID) || sessionBusy);
   const instance = state?.id || "";
   const ownUploads = instance ? uploads.filter((item) => item.desktop === instance) : [];
   const directoryRequest = ownUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -111,7 +119,11 @@ export function PluginDesktopApp({
     priorJob.current = status.job?.id || "";
     try {
       const accepted = await api(`${path}/${action}`, {});
-      setJobID(accepted.id);
+      if (accepted?.local) {
+        // Opening or closing: followed through the status, read at once.
+        setState((prev) => prev ? { ...prev, busy: true, action, op: accepted.id, message: accepted.message || "", error: "", failure: null } : prev);
+        setPollRevision((n) => n + 1);
+      } else setJobID(accepted.id);
     } catch (e) {
       setError(e.message);
       setFailure(e.failure || null);
@@ -146,16 +158,19 @@ export function PluginDesktopApp({
     setJobID("");
     setClosedFailureState(closedFailures.get(key) || "");
   }, [key, environmentUp]);
+  // Read while no job runs, or one the application opens and closes beside;
+  // often while it opens or closes.
+  const pollHeld = Boolean(job?.running) && (ownJob || !appSessionAllowed(job, key));
   useEffect(() => {
-    if (!screenVisible || !environmentUp || job?.running) return;
+    if (!screenVisible || !environmentUp || pollHeld) return;
     let disposed = false, timer;
     const poll = async () => {
-      await refresh(() => !disposed);
-      if (!disposed) timer = setTimeout(poll, 5000);
+      const value = await refresh(() => !disposed);
+      if (!disposed) timer = setTimeout(poll, appPollInterval(value));
     };
     poll();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [screenVisible, environmentUp, job?.running, path]);
+  }, [screenVisible, environmentUp, pollHeld, path, pollRevision]);
   // The status shows no job while ours is awaited: read it afresh; with still
   // none there ours is gone and the buttons come back.
   useEffect(() => {
@@ -196,7 +211,11 @@ export function PluginDesktopApp({
     refresh().finally(() => setJobID((current) => current === done ? "" : current));
   }, [status.job, jobID]);
 
-  const closeFailure = () => { setError(""); setFailure(null); setClosedFailure(status.job?.id || ""); };
+  const closeFailure = () => {
+    setError("");
+    setFailure(null);
+    setClosedFailure(opFailure ? opFailure.op : status.job?.id || "");
+  };
   const banner = !shownFailure && (shownError || statusError || state?.failed)
     ? shownError || statusError || (state?.failure_reason === "oom-kill"
       ? tr("环境内存不足，{0} 已被系统关闭。请在设置中检查计算资源后重新打开。", title)
@@ -238,7 +257,7 @@ export function PluginDesktopApp({
       )}
       <div className="desktop-screen">
         {waitTitle && <Veil waiting title={waitTitle}
-          detail={wait ? veilDetail(waitTitle, localizeBackendMessage(job.message, tr)) : ""} />}
+          detail={wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""} />}
         {running ? (
           <div className="account-desktop-panes">
             <DesktopPane
@@ -259,12 +278,12 @@ export function PluginDesktopApp({
               onStatus={onStatus}
               onFallback={onFallback}
               onControl={() => {}}
-              busy={!canRun}
+              busy={!canSession}
               close={(anchor) => run("stop", anchor)}
             />
           </div>
         ) : notStarted ? (
-          <DesktopNotStarted name={title} opening={opening} disabled={!canRun} onOpen={() => run("start")}
+          <DesktopNotStarted name={title} opening={opening} disabled={!canSession} onOpen={() => run("start")}
             control={appActions} />
         ) : !state?.installed && !waitTitle && (
           <div className="desktop-empty">
