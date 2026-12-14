@@ -90,26 +90,67 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, state)
 }
 
+// claudeDesktopAction runs one of the Claude Desktop page's actions: 打开 and
+// 关闭, and 管理's 修复 (an install that reinstalls the package, its job
+// that of 下载并安装), 检查更新, 更新, 数据管理 (导出 and 清除 of the default
+// instance's data, claudeDesktopDataTarget) and 卸载.
 func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	if action != "install" && action != "update" && action != "start" && action != "stop" {
+	switch action {
+	case "install", "update", "start", "stop", "repair", "remove", "clear", "export", "check":
+	default:
 		http.NotFound(w, r)
 		return
 	}
-	var input struct{}
+	// 卸载, 清除 and 导出 name the sets of data they take.
+	var input struct {
+		Data    bool `json:"data"`
+		Records bool `json:"records"`
+	}
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if (action == "clear" || action == "export") && !input.Data && !input.Records {
+		http.Error(w, map[string]string{"clear": "未选择要清除的数据", "export": "未选择要导出的数据"}[action], http.StatusBadRequest)
 		return
 	}
 	if !s.vmRunning() {
 		http.Error(w, "请先启动环境", 409)
 		return
 	}
-	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
+	switch action {
+	case "export":
+		s.registerDesktopAppExport(w, r, claudeDesktopDataTarget(), input.Data, input.Records)
+		return
+	case "check":
+		reply, err := s.desktopAppUpdates.check(claudeDesktopUpdateKey, s.checkClaudeDesktop)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		jsonReply(w, reply)
+		return
+	}
+	kind := "claude-desktop-" + action
+	if action == "repair" {
+		kind = "claude-desktop-install"
+	}
+	s.launchRequest(w, r, kind, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
+		case "install", "update", "repair", "remove":
+			defer s.desktopAppUpdates.forget(claudeDesktopUpdateKey)
+		}
+		switch action {
 		case "install":
-			return s.installClaudeDesktop()
+			return s.installClaudeDesktop(false)
+		case "repair":
+			return s.installClaudeDesktop(true)
+		case "remove":
+			return s.removeClaudeDesktop(input.Data, input.Records)
+		case "clear":
+			return s.clearDesktopAppData(claudeDesktopDataTarget(), input.Data, input.Records, false)
 		case "update":
 			return s.updateClaudeDesktop()
 		case "start":
@@ -130,7 +171,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 // execution, and it uses its own: its context, message, progress and log
 // (e), never s.operationContext, s.setMessage or s.jobs.execution(). Nothing
 // it calls reaches those either (lock-design.md §0).
-func (s *Server) installClaudeDesktop() error {
+func (s *Server) installClaudeDesktop(reinstall bool) error {
 	e := s.jobs.ownExecution()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -142,9 +183,13 @@ func (s *Server) installClaudeDesktop() error {
 	ctx := e.ctx
 	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
 	defer stopMonitor()
-	e.message("正在下载并安装 Claude Desktop…")
+	message, prefix := "正在下载并安装 Claude Desktop…", ""
+	if reinstall {
+		message, prefix = "正在修复 Claude Desktop…", "CAGE_DESKTOP_REINSTALL=1\n"
+	}
+	e.message(message)
 	e.setSetupProgress(newDesktopInstallProgress())
-	script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := prefix + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
@@ -152,7 +197,11 @@ func (s *Server) installClaudeDesktop() error {
 		err = RunMaintenanceScript(ctx, s.configPath, script, e, e)
 	}
 	if err != nil {
-		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
+		failure := desktopInstallFailure(false, err, s.jobs.snapshot().Log)
+		if f, ok := usererror.AsFailure(failure); ok && reinstall && f.Lead == "" {
+			f.Lead = "修复 Claude Desktop"
+		}
+		return failure
 	}
 	return nil
 }

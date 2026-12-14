@@ -97,8 +97,8 @@ try {
   assert.equal(starts("/claude-desktop/start"), 0, "opening the page sends no start");
   assert.equal(screens("/api/claude-desktop/vnc"), 0, "no screen connection for a stopped app");
   assert.ok(await deskOpen.isEnabled(), "打开 is offered");
-  assert.ok(await deskVeil.getByRole("button", { name: "更新 / 修复安装", exact: true }).isEnabled(), "更新 / 修复安装 stays under it");
-  assert.equal(await deskVeil.getByRole("button").count(), 2, "打开 and 更新 / 修复安装 only");
+  assert.ok(await deskVeil.getByRole("button", { name: "管理", exact: true }).isEnabled(), "管理 stays under it");
+  assert.equal(await deskVeil.getByRole("button").count(), 2, "打开 and 管理 only");
   await shot("desktop-not-started");
 
   // 打开 starts it; the screen connects.

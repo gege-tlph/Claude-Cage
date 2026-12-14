@@ -43,6 +43,9 @@ var linuxAppResolve string
 //go:embed linux-app-check.sh
 var linuxAppCheck string
 
+//go:embed linux-apt-latest.sh
+var linuxAptLatest string
+
 //go:embed linux-app-remove.sh
 var linuxAppRemove string
 
@@ -82,6 +85,21 @@ func (t desktopAppTarget) dataPaths() (data, records []string) {
 	return data, records
 }
 
+// appDataTarget is what 数据管理 reads, exports and clears: two sets of
+// paths under the home ("data", then "records") of an application that runs
+// as one systemd unit, which refuses the export and the clear while active.
+// A plugin's application (desktopAppTarget.dataTarget) or Claude Desktop's
+// default instance (claudeDesktopDataTarget).
+type appDataTarget struct {
+	title, unit, key string
+	data, records    []string
+}
+
+func (t desktopAppTarget) dataTarget() appDataTarget {
+	data, records := t.dataPaths()
+	return appDataTarget{title: t.app.Title, unit: "desktop-" + t.id, key: t.key(), data: data, records: records}
+}
+
 // desktopAppDataPathValid: a path under the home, with no way out of it.
 func desktopAppDataPathValid(path string) bool {
 	if path == "" || strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\x00\n'\"\\$`") {
@@ -98,8 +116,8 @@ func desktopAppDataPathValid(path string) bool {
 // desktopAppDataScript prints the bytes held by each set of paths ("data"
 // then "records"), or, with clear, first removes the chosen sets. A running
 // application stops it with the desktop-app-running marker.
-func desktopAppDataScript(t desktopAppTarget, clearData, clearRecords bool) (string, error) {
-	data, records := t.dataPaths()
+func desktopAppDataScript(t appDataTarget, clearData, clearRecords bool) (string, error) {
+	data, records := t.data, t.records
 	quote := func(paths []string) (string, error) {
 		quoted := make([]string, 0, len(paths))
 		for _, path := range paths {
@@ -122,7 +140,7 @@ func desktopAppDataScript(t desktopAppTarget, clearData, clearRecords bool) (str
 	b.WriteString("set -euo pipefail\ncd \"$HOME\"\n")
 	b.WriteString("data=(" + dataList + ")\nrecords=(" + recordList + ")\n")
 	if clearData || clearRecords {
-		b.WriteString("if systemctl is-active --quiet desktop-" + t.id + ".service; then echo desktop-app-running >&2; exit 1; fi\n")
+		b.WriteString("if systemctl is-active --quiet " + t.unit + ".service; then echo desktop-app-running >&2; exit 1; fi\n")
 		if clearData {
 			b.WriteString("rm -rf -- \"${data[@]}\"\n")
 		}
@@ -255,7 +273,7 @@ func desktopAppInstallScript(render func(string) string, prelude, variables stri
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
 func desktopAppCheckScript(render func(string) string, variables string) string {
-	return variables + render(linuxAppResolve+linuxAppCheck)
+	return variables + render(linuxAptLatest+linuxAppResolve+linuxAppCheck)
 }
 
 func desktopAppRemoveScript(t desktopAppTarget) string {
@@ -438,15 +456,15 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, state)
 		return
 	case "export":
-		s.registerDesktopAppExport(w, r, target, clear.Data, clear.Records)
+		s.registerDesktopAppExport(w, r, target.dataTarget(), clear.Data, clear.Records)
 		return
 	case "update":
 		if r.Method == http.MethodGet {
-			jsonReply(w, s.desktopAppUpdates.read(s, target))
+			jsonReply(w, s.desktopAppUpdates.read(s, target.key(), func() (string, string, error) { return s.checkDesktopApp(target) }))
 			return
 		}
 	case "check":
-		reply, err := s.desktopAppUpdates.check(s, target)
+		reply, err := s.desktopAppUpdates.check(target.key(), func() (string, string, error) { return s.checkDesktopApp(target) })
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -454,7 +472,7 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, reply)
 		return
 	case "data":
-		script, err := desktopAppDataScript(target, false, false)
+		script, err := desktopAppDataScript(target.dataTarget(), false, false)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -523,7 +541,7 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if action == "remove" && (clear.Data || clear.Records) || action == "clear" {
-			return s.clearDesktopAppData(target, clear.Data, clear.Records, action == "remove")
+			return s.clearDesktopAppData(target.dataTarget(), clear.Data, clear.Records, action == "remove")
 		}
 		return nil
 	})
@@ -552,8 +570,8 @@ func (s *Server) closeDesktopAppFor(t desktopAppTarget) error {
 // (desktopAppDataPaths) while it is closed; a running application fails
 // the job with its cause. After 卸载 the failure names
 // that the application is already removed.
-func (s *Server) clearDesktopAppData(t desktopAppTarget, data, records, removed bool) error {
-	title := t.app.Title
+func (s *Server) clearDesktopAppData(t appDataTarget, data, records, removed bool) error {
+	title := t.title
 	s.setMessage("正在清除 " + title + " 的数据…")
 	lead := "清除 " + title + " 的数据"
 	if removed {
@@ -604,7 +622,7 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 	case "install", "update", "repair":
 		// Every one ends with what the vendor offers now: the update check's
 		// answer is read again.
-		defer s.desktopAppUpdates.forget(t)
+		defer s.desktopAppUpdates.forget(t.key())
 		return s.installDesktopApp(t, action)
 	case "remove":
 		s.setMessage("正在卸载 " + title + "…")

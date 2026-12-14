@@ -69,7 +69,8 @@ printf 'CAGE_DESKTOP_STEP app\n'
 printf '正在下载并安装 Claude Desktop…\n'
 # Cowork's nested VM packages are intentionally optional; Chat and Code share
 # the official, unmodified desktop binary. Apt verifies repository signatures.
-apt_get install -y --no-install-recommends claude-desktop
+# 修复 (CAGE_DESKTOP_REINSTALL) puts the package's files in place again.
+apt_get install -y --no-install-recommends ${CAGE_DESKTOP_REINSTALL:+--reinstall} claude-desktop
 test "$(dpkg-query -W -f='${Status}' claude-desktop)" = 'install ok installed'
 printf 'Claude Desktop 已安装。\n'
 printf 'CAGE_DESKTOP_STEP setup\n'

@@ -847,11 +847,11 @@ func TestDesktopAppDataPaths(t *testing.T) {
 			t.Fatalf("%q accepted", bad)
 		}
 	}
-	reading, err := desktopAppDataScript(codex, false, false)
+	reading, err := desktopAppDataScript(codex.dataTarget(), false, false)
 	if err != nil || strings.Contains(reading, "rm -rf") {
 		t.Fatalf("reading removes: %v\n%s", err, reading)
 	}
-	clearing, err := desktopAppDataScript(codex, true, false)
+	clearing, err := desktopAppDataScript(codex.dataTarget(), true, false)
 	if err != nil || !strings.Contains(clearing, `rm -rf -- "${data[@]}"`) || strings.Contains(clearing, `"${records[@]}"`+"\n") && strings.Contains(clearing, `rm -rf -- "${records[@]}"`) {
 		t.Fatalf("clearing the data alone:\n%s", clearing)
 	}
@@ -892,7 +892,7 @@ func TestDesktopAppClearHTTP(t *testing.T) {
 // registered as a download that is streamed once.
 func TestDesktopAppExport(t *testing.T) {
 	codex := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex", Title: "Codex"}, id: "0123456789abcdef01234567"}
-	script, err := desktopAppExportScript(codex, false, true)
+	script, err := desktopAppExportScript(codex.dataTarget(), false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +919,7 @@ func TestDesktopAppExport(t *testing.T) {
 		}
 	}
 	var exports desktopAppExports
-	id := exports.add(desktopAppExport{target: codex, data: true, name: "x.tar.gz"})
+	id := exports.add(desktopAppExport{target: codex.dataTarget(), data: true, name: "x.tar.gz"})
 	if !browserFileID.MatchString(id) {
 		t.Fatalf("export id %q is not a download id", id)
 	}

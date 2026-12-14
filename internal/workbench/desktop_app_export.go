@@ -23,7 +23,7 @@ import (
 // their 另存为 dialog and a browser fetches it as an attachment. It lasts ten
 // minutes and is streamed once.
 type desktopAppExport struct {
-	target  desktopAppTarget
+	target  appDataTarget
 	data    bool
 	records bool
 	name    string
@@ -95,8 +95,8 @@ func desktopAppExportName(title string, data, records bool, now time.Time) strin
 // relative to the home, to standard output. A running application stops it
 // with the desktop-app-running marker, nothing to export with
 // desktop-app-empty; a file that changes as it is read is kept as read.
-func desktopAppExportScript(t desktopAppTarget, data, records bool) (string, error) {
-	dataPaths, recordPaths := t.dataPaths()
+func desktopAppExportScript(t appDataTarget, data, records bool) (string, error) {
+	dataPaths, recordPaths := t.data, t.records
 	var chosen []string
 	if data {
 		chosen = append(chosen, dataPaths...)
@@ -113,7 +113,7 @@ func desktopAppExportScript(t desktopAppTarget, data, records bool) (string, err
 	}
 	var b strings.Builder
 	b.WriteString("set -uo pipefail\ncd \"$HOME\" || exit 1\n")
-	b.WriteString("if systemctl is-active --quiet desktop-" + t.id + ".service; then echo desktop-app-running >&2; exit 3; fi\n")
+	b.WriteString("if systemctl is-active --quiet " + t.unit + ".service; then echo desktop-app-running >&2; exit 3; fi\n")
 	b.WriteString("paths=()\nfor p in " + strings.Join(quoted, " ") + "; do [[ -e $p ]] && paths+=(\"$p\"); done\n")
 	b.WriteString("(( ${#paths[@]} )) || { echo desktop-app-empty >&2; exit 4; }\n")
 	b.WriteString("tar --create --gzip --file=- --warning=no-file-changed --warning=no-file-removed -- \"${paths[@]}\"\n")
@@ -124,8 +124,8 @@ func desktopAppExportScript(t desktopAppTarget, data, records bool) (string, err
 
 // registerDesktopAppExport answers POST export with the download that
 // streams it, after checking what can be told before the stream starts.
-func (s *Server) registerDesktopAppExport(w http.ResponseWriter, r *http.Request, t desktopAppTarget, data, records bool) {
-	lead := "导出 " + t.app.Title + " 的数据"
+func (s *Server) registerDesktopAppExport(w http.ResponseWriter, r *http.Request, t appDataTarget, data, records bool) {
+	lead := "导出 " + t.title + " 的数据"
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	script, err := desktopAppDataScript(t, false, false)
@@ -134,7 +134,7 @@ func (s *Server) registerDesktopAppExport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// The sizes, then whether the application runs.
-	output, err := s.guestQuick(ctx, script+"systemctl is-active --quiet desktop-"+t.id+".service && echo running || echo stopped\n")
+	output, err := s.guestQuick(ctx, script+"systemctl is-active --quiet "+t.unit+".service && echo running || echo stopped\n")
 	fields := strings.Fields(string(output))
 	var sizes desktopAppData
 	ok := err == nil && len(fields) >= 3
@@ -146,14 +146,14 @@ func (s *Server) registerDesktopAppExport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if fields[len(fields)-1] == "running" {
-		http.Error(w, usererror.Wrap(lead, errors.New("原因是 "+t.app.Title+" 正在运行"), "关闭 "+t.app.Title+" 后重试").Error(), http.StatusConflict)
+		http.Error(w, usererror.Wrap(lead, errors.New("原因是 "+t.title+" 正在运行"), "关闭 "+t.title+" 后重试").Error(), http.StatusConflict)
 		return
 	}
 	if (!data || sizes.DataBytes == 0) && (!records || sizes.RecordsBytes == 0) {
 		http.Error(w, usererror.Wrap(lead, errors.New("原因是所选数据为空"), "").Error(), http.StatusConflict)
 		return
 	}
-	name := desktopAppExportName(t.app.Title, data, records, time.Now())
+	name := desktopAppExportName(t.title, data, records, time.Now())
 	id := s.desktopAppExports.add(desktopAppExport{target: t, data: data, records: records, name: name})
 	var bytes int64
 	if data {
@@ -182,7 +182,7 @@ func (s *Server) streamDesktopAppExport(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return false
 	}
-	lead := "导出 " + item.target.app.Title + " 的数据"
+	lead := "导出 " + item.target.title + " 的数据"
 	script, err := desktopAppExportScript(item.target, item.data, item.records)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -207,7 +207,7 @@ func (s *Server) streamDesktopAppExport(w http.ResponseWriter, r *http.Request, 
 		cause := errors.Join(waitErr, peekErr)
 		switch text := stderr.String(); {
 		case strings.Contains(text, "desktop-app-running"):
-			cause = errors.New("原因是 " + item.target.app.Title + " 正在运行")
+			cause = errors.New("原因是 " + item.target.title + " 正在运行")
 		case strings.Contains(text, "desktop-app-empty"):
 			cause = errors.New("原因是所选数据为空")
 		case strings.TrimSpace(text) != "":
@@ -222,7 +222,7 @@ func (s *Server) streamDesktopAppExport(w http.ResponseWriter, r *http.Request, 
 	_, copyErr := reader.WriteTo(w)
 	waitErr := cmd.Wait()
 	if copyErr != nil || waitErr != nil {
-		_ = diagnostics.New(s.profile).Record("warn", "desktop-app", fmt.Sprintf("export %s: copy %v, tar %v: %s", item.target.key(), copyErr, waitErr, strings.TrimSpace(stderr.String())))
+		_ = diagnostics.New(s.profile).Record("warn", "desktop-app", fmt.Sprintf("export %s: copy %v, tar %v: %s", item.target.key, copyErr, waitErr, strings.TrimSpace(stderr.String())))
 		panic(http.ErrAbortHandler)
 	}
 	return true

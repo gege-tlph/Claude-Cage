@@ -36,16 +36,17 @@ func TestDesktopAppUpdateCheck(t *testing.T) {
 	target := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex", Title: "Codex"}, id: desktopAppInstance("codex-app", "codex")}
 	var calls atomic.Int32
 	release := make(chan struct{})
-	u := &desktopAppUpdates{run: func(*Server, desktopAppTarget) (string, string, error) {
+	u := &desktopAppUpdates{}
+	run := func() (string, string, error) {
 		calls.Add(1)
 		<-release
 		return "1.0", "1.1", nil
-	}}
+	}
 	s := &Server{}
 	results := make(chan desktopAppUpdate, 2)
 	for range 2 {
 		go func() {
-			reply, err := u.check(s, target)
+			reply, err := u.check(target.key(), run)
 			if err != nil {
 				t.Error(err)
 			}
@@ -65,10 +66,10 @@ func TestDesktopAppUpdateCheck(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("%d checks for one question", calls.Load())
 	}
-	if reply := u.read(s, target); !reply.Update || reply.Checking {
+	if reply := u.read(s, target.key(), run); !reply.Update || reply.Checking {
 		t.Fatalf("a fresh answer is read as it is: %+v", reply)
 	}
-	u.forget(target)
+	u.forget(target.key())
 	u.mu.Lock()
 	_, known := u.items[target.key()]
 	u.mu.Unlock()
@@ -76,8 +77,7 @@ func TestDesktopAppUpdateCheck(t *testing.T) {
 		t.Fatal("the answer outlived an install")
 	}
 	// A failed check keeps the cause and no versions.
-	u.run = func(*Server, desktopAppTarget) (string, string, error) { return "", "", errors.New("检查 Codex 的更新失败") }
-	reply, err := u.check(s, target)
+	reply, err := u.check(target.key(), func() (string, string, error) { return "", "", errors.New("检查 Codex 的更新失败") })
 	if err == nil || reply.Update || reply.Latest != "" || !strings.Contains(reply.Error, "检查 Codex 的更新失败") {
 		t.Fatalf("failed check: %+v %v", reply, err)
 	}
@@ -107,7 +107,7 @@ func TestDesktopAppRepairReinstalls(t *testing.T) {
 	if strings.Count(linuxAppInstall, "${app_reinstall:+--reinstall}") != 2 || !strings.Contains(linuxAppInstall, "-z ${app_reinstall:-} && $current") {
 		t.Fatal("修复 does not put the files in place again")
 	}
-	if !strings.Contains(linuxAppCheck, "Dir::State::Lists=$temporary/lists") {
+	if !strings.Contains(linuxAptLatest, "Dir::State::Lists=$temporary/lists") || !strings.Contains(linuxAppCheck, "apt_latest ") {
 		t.Fatal("the check reads APT into the system's lists")
 	}
 }

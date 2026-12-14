@@ -175,7 +175,7 @@ export function useScreenWanted(screen, wanted, session = "") {
 // sent; the same veil waits under the Desktop page's own words for it, so
 // only the crab and the title change. disabled: action-availability.mjs
 // canDesktopAction, or a request of this page still on its way. control: a
-// second button under 打开 (the page's 更新 / 修复安装).
+// second button under 打开 (the page's 管理).
 // name: the application, Claude Desktop unless a plugin desktop application.
 export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "", icon = "" }) {
   const tr = useTranslation();

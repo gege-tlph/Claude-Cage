@@ -3,7 +3,7 @@ import test from "node:test";
 import { desktopInstallJob, desktopPageJob, lockBusy, sharedLockJob } from "./desktop-install-job.mjs";
 
 test("the Claude Desktop install and update are the Desktop page's own", () => {
-  // 下载并安装 and 更新 / 修复安装 both run the install; 更新 Claude Desktop the update.
+  // 下载并安装 and 修复 both run the install; 更新 Claude Desktop the update.
   for (const kind of ["claude-desktop-install", "claude-desktop-update"]) {
     assert.equal(desktopInstallJob({ kind, running: true }), true, kind);
     assert.equal(desktopInstallJob({ kind, running: false, error: "x" }), true, kind + " failed");

@@ -79,7 +79,7 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
     setStarting(true); setError("");
     try {
       // With a Desktop running, the update stops it and opens it again (an
-      // exclusive job); with none, it is the Desktop page's 更新 / 修复安装,
+      // exclusive job); with none, it is the install (管理's 修复 runs it too),
       // an install beside which the workbench goes on (audit C3).
       let job = await api(wasRunning ? "/claude-desktop/update" : "/claude-desktop/install", {});
       while (job?.running) {

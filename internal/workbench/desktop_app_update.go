@@ -14,8 +14,9 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
-// A plugin desktop application's update check: which release the vendor
-// offers now against the one installed (linux-app-check.sh). The page reads
+// A desktop application's update check: which release the vendor offers now
+// against the one installed (a plugin's: linux-app-check.sh; Claude
+// Desktop's: claude-desktop-check.sh), kept by key. The page reads
 // the last answer (GET update), which starts a check of its own when that
 // answer is older than desktopAppUpdateFresh; 检查更新 checks at once (POST
 // check). An install, update or repair forgets the answer.
@@ -49,23 +50,24 @@ type desktopAppUpdates struct {
 	mu      sync.Mutex
 	items   map[string]desktopAppUpdateEntry
 	running map[string]chan struct{}
-	// run replaces the guest check in tests.
-	run func(s *Server, t desktopAppTarget) (installed, latest string, err error)
 }
+
+// updateCheck asks the vendor: the installed release and its latest.
+type updateCheck func() (installed, latest string, err error)
 
 // read is the last answer; a missing or old one starts a check beside it
 // while the environment is up and no job runs.
-func (u *desktopAppUpdates) read(s *Server, t desktopAppTarget) desktopAppUpdate {
+func (u *desktopAppUpdates) read(s *Server, key string, run updateCheck) desktopAppUpdate {
 	u.mu.Lock()
-	entry, known := u.items[t.key()]
-	_, checking := u.running[t.key()]
+	entry, known := u.items[key]
+	_, checking := u.running[key]
 	u.mu.Unlock()
 	reply := entry.reply
 	stale := !known || time.Since(entry.checked) > desktopAppUpdateFresh || entry.failed && time.Since(entry.checked) > desktopAppUpdateRetry
 	if !checking && stale && !s.jobs.snapshot().Running {
 		go func() {
-			if _, err := u.check(s, t); err != nil {
-				diagnostics.Log("warn", "desktop-app", "update check "+t.key()+": "+err.Error())
+			if _, err := u.check(key, run); err != nil {
+				diagnostics.Log("warn", "desktop-app", "update check "+key+": "+err.Error())
 			}
 		}()
 		checking = true
@@ -76,8 +78,7 @@ func (u *desktopAppUpdates) read(s *Server, t desktopAppTarget) desktopAppUpdate
 
 // check asks the vendor now; a check of the same application under way is
 // waited for and its answer given.
-func (u *desktopAppUpdates) check(s *Server, t desktopAppTarget) (desktopAppUpdate, error) {
-	key := t.key()
+func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate, error) {
 	u.mu.Lock()
 	if u.items == nil {
 		u.items, u.running = map[string]desktopAppUpdateEntry{}, map[string]chan struct{}{}
@@ -96,11 +97,7 @@ func (u *desktopAppUpdates) check(s *Server, t desktopAppTarget) (desktopAppUpda
 	done := make(chan struct{})
 	u.running[key] = done
 	u.mu.Unlock()
-	run := u.run
-	if run == nil {
-		run = (*Server).checkDesktopApp
-	}
-	installed, latest, err := run(s, t)
+	installed, latest, err := run()
 	now := time.Now()
 	entry := desktopAppUpdateEntry{checked: now, failed: err != nil,
 		reply: desktopAppUpdate{Version: installed, Latest: latest, Update: latest != "" && !sameRelease(installed, latest), Checked: now.UTC().Format(time.RFC3339)}}
@@ -116,9 +113,9 @@ func (u *desktopAppUpdates) check(s *Server, t desktopAppTarget) (desktopAppUpda
 }
 
 // forget drops the answer after the application changed.
-func (u *desktopAppUpdates) forget(t desktopAppTarget) {
+func (u *desktopAppUpdates) forget(key string) {
 	u.mu.Lock()
-	delete(u.items, t.key())
+	delete(u.items, key)
 	u.mu.Unlock()
 }
 

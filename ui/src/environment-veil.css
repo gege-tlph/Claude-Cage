@@ -110,7 +110,7 @@
   border-radius: inherit;
   transition: inline-size 600ms ease;
 }
-/* Claude Desktop 未启动: 打开 and 更新 / 修复安装 side by side, one height. */
+/* Claude Desktop 未启动: 打开 and 管理 side by side, one height. */
 .desktop-not-started .environment-veil-foot { gap: 10px; }
 .desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; display: flex; gap: 10px; }
 .desktop-not-started .environment-veil-foot > button.primary { min-height: 34px; }

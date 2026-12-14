@@ -1,4 +1,4 @@
-// A Claude Desktop install or update (更新 / 修复安装 runs the install
+// A Claude Desktop install or update (管理's 修复 runs the install
 // again). The user starts it for the Desktop alone, so its progress belongs
 // to the Claude Desktop page alone: the page's veil with the bar
 // (claude-desktop.jsx), and on 设置 › 关于 when started there;
@@ -55,7 +55,7 @@ export function pageJob(job) {
   return desktopPageJob(job) || appPageJob(job);
 }
 
-// The install (下载并安装, 更新 / 修复安装) holds the backend's operation lock
+// The install (下载并安装, 修复) holds the backend's operation lock
 // shared: 新建终端, 添加项目, 打开文件, 重命名, 编辑项目, 移除项目, 恢复编辑器 and
 // closing a terminal run during it (op_shared.go, lock-design.md, cage-6d
 // 12-12). Any other job, the update and the Desktop's opening included, still

@@ -7,13 +7,14 @@ import { useTranslation } from "./interface-language.mjs";
 import { appConfirm, appDataChecks, desktopAppPath } from "./plugin-desktop-app-state.mjs";
 import "./app-data-menu.css";
 
-// 数据管理 of a plugin desktop application, under the button that opened
-// it: its two sets of data with their sizes (desktop_apps.go dataPaths),
+// 数据管理 of a plugin desktop application, or of Claude Desktop's default
+// instance (path /claude-desktop), under the button that opened it: its two
+// sets of data with their sizes (desktop_apps.go appDataTarget),
 // 导出 to a file on this computer and 清除 after a confirmation. Both wait
 // for the application to be closed.
-export function AppDataMenu({ anchor, plugin, app, title, running = false, onClose, onConfirm, onNotify }) {
+export function AppDataMenu({ anchor, plugin, app, path: basePath = "", title, running = false, onClose, onConfirm, onNotify }) {
   const tr = useTranslation();
-  const path = desktopAppPath(plugin, app.id);
+  const path = basePath || desktopAppPath(plugin, app.id);
   const [sizes, setSizes] = useState(null);
   const [readError, setReadError] = useState("");
   const [ticks, setTicks] = useState({ data: true, records: false });

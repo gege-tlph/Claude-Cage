@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  DatabaseZap,
   Download,
   Monitor,
   RefreshCw,
+  Settings2,
   Square,
 } from "lucide-react";
 import { BrowserUploads } from "./browser-uploads";
@@ -17,12 +19,16 @@ import { DESKTOP_MIN_WIDTH } from "./remote-display.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
 import { TOOL_CANCELED, desktopFlow } from "./failure-flows.mjs";
-import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
+import { claudeDesktopConfirm, desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { Veil } from "./environment-veil.jsx";
 import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
 import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canDesktopAction } from "./action-availability.mjs";
 import { desktopPageJob } from "./desktop-install-job.mjs";
+import { AppDataMenu } from "./app-data-menu";
+import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
+import { appDataChecks, appHasData } from "./plugin-desktop-app-state.mjs";
+
 
 // The Desktop job whose failure the user closed on the Desktop page.
 let closedDesktopFailure = "";
@@ -46,7 +52,7 @@ export function ClaudeDesktop({
   // The workbench cannot reach the backend: the page's buttons wait
   // (button audit A7).
   offline = false,
-  // The workbench's state (action-availability.mjs): 打开 and 更新 / 修复安装
+  // The workbench's state (action-availability.mjs): 打开 and 管理's actions
   // start a job of their own (canDesktopAction).
   availability,
 }) {
@@ -89,6 +95,18 @@ export function ClaudeDesktop({
   const statusRequest = useRef(null);
   const statusRevision = useRef(0);
   const lastRunning = useRef(null);
+  // 管理 and 数据管理: the button each popup is open under.
+  const [manageMenu, setManageMenu] = useState(null);
+  const [dataMenu, setDataMenu] = useState(null);
+  // What the default instance keeps (claude_desktop_manage.go), read while
+  // it is closed; the update check's last answer; 检查更新 under way and
+  // answered here.
+  const [dataSizes, setDataSizes] = useState(null);
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [checkingNow, setCheckingNow] = useState(false);
+  const [checkedNow, setCheckedNow] = useState(false);
+  // The job 修复 sent: an install, named 正在修复 while it runs.
+  const [repairJob, setRepairJob] = useState("");
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
   const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
@@ -104,16 +122,18 @@ export function ClaudeDesktop({
   const installing = Boolean(status.job?.running && status.job.kind === "claude-desktop-install");
   const stoppingInstall = installing && stopping === status.job.id;
   const waitTitle = stoppingInstall ? "正在停止安装" : {
-    "claude-desktop-install": "正在安装 Claude Desktop",
+    "claude-desktop-install": repairJob && status.job?.id === repairJob ? "正在修复 Claude Desktop" : "正在安装 Claude Desktop",
     "claude-desktop-update": "正在更新 Claude Desktop",
     "claude-desktop-start": "正在打开 Claude Desktop",
+    "claude-desktop-remove": "正在卸载 Claude Desktop",
+    "claude-desktop-clear": "正在清除 Claude Desktop 的数据",
   }[ownWait] || (!desktop && !statusError && status.vm_running ? "Claude Desktop" : "");
   const installBar = desktopInstallProgress(status.job);
   // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
   // the page starts nothing; 打开 alone does.
   const notStarted = Boolean(desktop?.installed && !desktop.running && status.vm_running && !waitTitle);
   const opening = startSent && (submitting || Boolean(jobID));
-  // 打开, 下载并安装 and 更新 / 修复安装 each send a job of the page's own.
+  // 打开, 下载并安装 and 管理's actions each send a job of the page's own.
   const canRun = !held && canDesktopAction(availability);
   const refresh = async (valid = () => true) => {
     const revision = statusRevision.current;
@@ -146,9 +166,17 @@ export function ClaudeDesktop({
       await refresh();
     }
   };
-  const run = async (action) => {
-    // 取消 starts nothing.
+  const run = async (action, anchor = null) => {
+    // 取消 starts nothing. 卸载 asks what of the data goes, with its sizes.
     if (action === "install" && onConfirm && !(await onConfirm(desktopInstallConfirm(Boolean(desktop?.installed))))) return;
+    let body = {};
+    const question = claudeDesktopConfirm(action, Boolean(desktop?.any_running));
+    if (question && onConfirm) {
+      const checks = action === "remove" ? appDataChecks(dataSizes) : null;
+      const answer = await onConfirm({ ...question, ...(checks ? { checks } : {}), anchor });
+      if (!answer) return;
+      if (checks) body = { data: Boolean(answer.checks?.data), records: Boolean(answer.checks?.records) };
+    }
     statusRevision.current++;
     statusRequest.current = null;
     setSubmitting(true);
@@ -158,8 +186,9 @@ export function ClaudeDesktop({
     setFailure(null);
     priorJob.current = status.job?.id || "";
     try {
-      const job = await api(`/claude-desktop/${action}`, {});
+      const job = await api(`/claude-desktop/${action}`, body);
       setJobID(job.id);
+      setRepairJob(action === "repair" ? job.id : "");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -198,6 +227,33 @@ export function ClaudeDesktop({
   // the environment started, and 画面连接已断开 came up (live test L06,
   // 12-12). Until then the page waits under its name.
   const environmentUp = Boolean(status.vm_running && status.ready);
+  // The data's sizes and the update's answer, read while the app is closed;
+  // the answer again while a check runs beside.
+  const idleKey = `${environmentUp}:${Boolean(desktop)}:${desktop?.installed}:${desktop?.running}:${desktop?.version || ""}:${Boolean(status.job?.running && ownJob)}`;
+  useEffect(() => {
+    if (!environmentUp || !desktop || desktop.running || (status.job?.running && ownJob)) return undefined;
+    let live = true, timer;
+    api("/claude-desktop/data").then((value) => { if (live) setDataSizes(value); }, () => { if (live) setDataSizes(null); });
+    const read = () => api("/claude-desktop/update").then((value) => {
+      if (!live) return;
+      setUpdateInfo(value);
+      if (value?.checking) timer = setTimeout(read, 3000);
+    }, () => {});
+    if (desktop.installed) read();
+    else setUpdateInfo(null);
+    return () => { live = false; clearTimeout(timer); };
+  }, [idleKey]);
+  const checkUpdate = async () => {
+    setCheckingNow(true);
+    try {
+      setUpdateInfo(await api("/claude-desktop/check", {}));
+      setCheckedNow(true);
+    } catch (e) {
+      onStatus?.(e.message, "error");
+    } finally {
+      setCheckingNow(false);
+    }
+  };
   useEffect(() => {
     if (environmentUp) return;
     statusRevision.current++;
@@ -256,9 +312,9 @@ export function ClaudeDesktop({
       setFailure(status.job.failure || null);
       return;
     }
-    // A finished install goes on to open the app: 下载并安装 and 修复安装
-    // are one action with it. A stopped install is no failure: the page
-    // shows the state it left (下载并安装, or 未启动 after 修复安装).
+    // A finished install goes on to open the app: 下载并安装 and 修复 are
+    // one action with it. A stopped install is no failure: the page shows
+    // the state it left (下载并安装, or 未启动 after 修复).
     if (status.job.kind === "claude-desktop-install" && !status.job.canceled) {
       setJobID("");
       run("start");
@@ -274,8 +330,23 @@ export function ClaudeDesktop({
     statusRequest.current = null;
     refresh().finally(() => setJobID((current) => current === done ? "" : current));
   }, [status.job, jobID]);
+  // 未启动: 打开, then 管理 and, with an update offered, its badge.
+  const manageActions = <>
+    <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
+      onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
+      <Settings2 size={15} aria-hidden="true" />{tr("管理")}
+    </button>
+    {updateInfo?.update && updateInfo.latest && <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
+      onUpdate={(anchor) => run("update", anchor)} />}
+  </>;
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
+      {manageMenu && <AppManageMenu anchor={manageMenu} title="Claude Desktop" update={updateInfo} checking={checkingNow} checked={checkedNow}
+        disabled={!canRun} onClose={() => setManageMenu(null)} onCheck={checkUpdate}
+        onRepair={(anchor) => run("repair", anchor)} onUpdate={(anchor) => run("update", anchor)}
+        onData={(anchor) => setDataMenu(anchor)} onRemove={(anchor) => run("remove", anchor)} />}
+      {dataMenu && <AppDataMenu anchor={dataMenu} path="/claude-desktop" title="Claude Desktop" running={Boolean(desktop?.running)}
+        onClose={() => { setDataMenu(null); void refresh(); }} onConfirm={onConfirm} onNotify={onStatus} />}
       {!nativeAvailable() && <BrowserUploads requests={defaultUploads} onStatus={onStatus} />}
       {directoryRequest && <ProjectDialog
         key={directoryRequest.id}
@@ -330,10 +401,7 @@ export function ClaudeDesktop({
             onReopen={() => desktopTool("reopen-desktop")}
           />
         ) : notStarted ? (
-          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")}
-            control={<button type="button" className="quiet-button" disabled={!canRun} onClick={() => run("install")}>
-              {tr("更新 / 修复安装")}
-            </button>} />
+          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")} control={manageActions} />
         ) : !desktop?.installed && (
           <div className="desktop-empty">
             <Monitor size={36} />
@@ -356,6 +424,13 @@ export function ClaudeDesktop({
                   onClick={() => refresh()}
                 >
                   {tr("重新读取状态")}
+                </button>
+              )}
+              {/* Uninstalled, the default instance's data may stay. */}
+              {desktop && appHasData(dataSizes) && (
+                <button type="button" className="quiet-button" disabled={!canRun} aria-expanded={Boolean(dataMenu)}
+                  onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
+                  <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
                 </button>
               )}
             </div>
