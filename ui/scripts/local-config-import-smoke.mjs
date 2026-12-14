@@ -98,8 +98,8 @@ for (const platform of ["darwin", "windows", "linux"]) {
       // 添加订阅 opens 订阅 with an empty subscription-link form.
       await notice.getByRole("button", { name: "添加订阅", exact: true }).click();
       assert.equal(await page.getByRole("tab", { name: "订阅", exact: true }).getAttribute("aria-selected"), "true");
+      await page.getByRole("dialog", { name: "添加订阅" }).waitFor();
       const form = page.locator(".proxy-import");
-      await form.getByRole("heading", { name: "添加订阅", exact: true }).waitFor();
       assert.equal(await form.locator(".proxy-tabs button.selected").innerText(), "订阅链接");
       assert.equal(await form.getByLabel("订阅名称", { exact: true }).inputValue(), "");
       assert.equal(await form.getByLabel("订阅链接", { exact: true }).inputValue(), "");

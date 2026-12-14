@@ -22,6 +22,7 @@ import { SquareCheck } from "lucide-react";
 import { api } from "./api";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { SafetyMessage } from "./safety-message";
+import { Modal } from "./modal";
 import { isLocalListener } from "./proxy-server.mjs";
 import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
 import { measureNodes, noWorkingNode } from "./node-delays.mjs";
@@ -726,6 +727,29 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const failureBlock = (className) => error && (failure
     ? <FailureCard compact failure={failure} hide={["settings:network"]} onTool={proxyTool} />
     : <div role="alert" className={className}><SafetyMessage message={error} /></div>);
+  const importActions = form && <>
+    <button type="button" disabled={busy} onClick={() => { setForm(null); setManual(emptyManual); }}>
+      {tr("取消")}
+    </button>
+    <ActionButton
+      className="primary"
+      phase={importPhase.phase}
+      busyLabel={form.id ? tr("保存中") : tr("导入中")}
+      disabled={
+        busy ||
+        readingFile ||
+        (!form.id &&
+          (mode === "url"
+            ? !form.url.trim() || !form.name
+            : mode === "file"
+              ? !form.content.trim()
+              : !manualValid))
+      }
+      onClick={() => submit()}
+    >
+      {form.id ? tr("保存订阅") : tr("导入并验证")}
+    </ActionButton>
+  </>;
   const openImport = (importMode) => {
     setTab("sources");
     setForm({ ...emptyForm });
@@ -1273,9 +1297,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               </button>
             </form>}
           </section>
+          {/* A dialog over the page: the list under it stays where it was. */}
           {form && (
-            <div className="proxy-import">
-              <h4>{form.id ? tr("编辑订阅") : tr("添加订阅")}</h4>
+            <Modal title={form.id ? "编辑订阅" : "添加订阅"} wide scrimCloses={false}
+              onClose={busy ? undefined : () => { setForm(null); setManual(emptyManual); }}
+              footer={importActions}>
+            <div className="proxy-import modal-body">
               {!form.id && (
                 <div className="proxy-tabs">
                   {[
@@ -1554,30 +1581,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </>}
                 </>
               )}
-              <div className="proxy-form-actions">
-                <button disabled={busy} onClick={() => { setForm(null); setManual(emptyManual); }}>
-                  {tr("取消")}
-                </button>
-                <ActionButton
-                  className="primary"
-                  phase={importPhase.phase}
-                  busyLabel={form.id ? tr("保存中") : tr("导入中")}
-                  disabled={
-                    busy ||
-                    readingFile ||
-                    (!form.id &&
-                      (mode === "url"
-                        ? !form.url.trim() || !form.name
-                        : mode === "file"
-                          ? !form.content.trim()
-                          : !manualValid))
-                  }
-                  onClick={() => submit()}
-                >
-                  {form.id ? tr("保存订阅") : tr("导入并验证")}
-                </ActionButton>
-              </div>
+              {failureBlock("error-message")}
             </div>
+            </Modal>
           )}
         </>
       )}
@@ -1674,7 +1680,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               : tr("正在处理…")}
         </p>
       )}
-      {!(tab === "nodes" && allNodes.length > 0) && failureBlock("error-message")}
+      {!form && !(tab === "nodes" && allNodes.length > 0) && failureBlock("error-message")}
       {notice && (
         <p role="status" className="proxy-notice">
           <Check size={14} />
