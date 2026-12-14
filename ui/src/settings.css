@@ -1152,6 +1152,9 @@
 /* Actions that belong to a failure shown as a card above them. */
 .settings-failure-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .settings-failure-actions:empty { display: none; }
+/* 已改回：… after a failed save, before 恢复刚才的修改 (settings.jsx revert). */
+.settings-reverted { align-self: center; color: var(--muted); font-size: 0.8571rem; }
+.settings-reverted b { color: var(--strong); font-weight: 600; }
 
 /* 出口网卡 (outbound-interface.jsx): the chosen adapter that cannot be used. */
 .outbound-interface-row small.outbound-interface-problem { color: var(--danger); }

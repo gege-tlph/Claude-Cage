@@ -6342,6 +6342,8 @@
   "待应用的修改": "Changes to apply",
   "有待应用的修改": "There are changes to apply",
   "待应用：": "To apply: ",
+  "已改回：": "Reverted: ",
+  "恢复刚才的修改": "Restore my changes",
   "链式代理 {0}": "Chain {0}",
   "出口 {0}": "Exit {0}",
   "时区跟随新出口": "time zone follows the new exit",

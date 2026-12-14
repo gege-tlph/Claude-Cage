@@ -213,6 +213,13 @@ try {
   state.failSave = true;
   await page.locator(".settings-submit-bar").getByRole("button", { name: /^(保存|应用)$/ }).click();
   await page.getByRole("alert").filter({ hasText: "保存失败" }).waitFor();
+  // A failed save puts the setting back and closes the bar; 恢复刚才的修改
+  // brings the attempt back (settings-save-revert-smoke).
+  assert.equal(
+    await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).isChecked(),
+    false,
+  );
+  await page.getByRole("button", { name: "恢复刚才的修改", exact: true }).click();
   assert.equal(
     await page.getByRole("radio", { name: "环境原生快捷键", exact: true }).isChecked(),
     true,
