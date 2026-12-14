@@ -35,10 +35,25 @@ type remotePluginSyncEntry struct {
 }
 
 type remotePluginSyncManifest struct {
-	Platform string                  `json:"platform"`
-	Headless bool                    `json:"headless"`
-	Version  string                  `json:"version"`
-	Plugins  []remotePluginSyncEntry `json:"plugins"`
+	Platform string `json:"platform"`
+	Headless bool   `json:"headless"`
+	Version  string `json:"version"`
+	// PluginEngine is the plugin format the remote reads (version.PluginEngine);
+	// remotes from before it was reported leave it empty.
+	PluginEngine string                  `json:"plugin_engine,omitempty"`
+	Plugins      []remotePluginSyncEntry `json:"plugins"`
+}
+
+// remotePluginEngineBefore is the plugin format of remotes that do not report
+// one: every Cage lite release before the field reads upstream 0.2.5's format
+// except desktop apps, which its manifest check refuses by name.
+const remotePluginEngineBefore = "0.2.5"
+
+func (m remotePluginSyncManifest) pluginEngine() string {
+	if m.PluginEngine != "" {
+		return m.PluginEngine
+	}
+	return remotePluginEngineBefore
 }
 
 func (s *Server) hostIsHeadless() bool {
@@ -62,10 +77,11 @@ func (s *Server) getHostPluginSync(w http.ResponseWriter, r *http.Request) {
 	off := hostPluginsOff(s.preferences)
 	s.mu.Unlock()
 	result := remotePluginSyncManifest{
-		Platform: runtime.GOOS,
-		Headless: s.hostIsHeadless(),
-		Version:  version.Version,
-		Plugins:  []remotePluginSyncEntry{},
+		Platform:     runtime.GOOS,
+		Headless:     s.hostIsHeadless(),
+		Version:      version.Version,
+		PluginEngine: version.PluginEngine,
+		Plugins:      []remotePluginSyncEntry{},
 	}
 	dir := s.hostPluginDir()
 	entries, _ := os.ReadDir(dir)
@@ -153,7 +169,7 @@ func (s *Server) syncHostPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.RemoveAll(stageParent)
 
-	manifest, err := hostbridge.InstallArchive(data, name, stageParent, version.Version)
+	manifest, err := hostbridge.InstallArchive(data, name, stageParent, version.PluginEngine)
 	if err != nil {
 		http.Error(w, "插件包校验失败："+err.Error(), http.StatusBadRequest)
 		return
@@ -362,7 +378,7 @@ func (r *clientPluginSyncRunner) runOnce(ctx context.Context) (locked bool, busy
 			skipped = append(skipped, clientPluginSyncItem{Name: name, Version: manifest.Version, Reason: "远程主机无图形桌面，可改用本机反向共享"})
 			continue
 		}
-		if unavailable := manifest.Unavailable(remoteManifest.Version, true); unavailable != "" {
+		if unavailable := manifest.Unavailable(remoteManifest.pluginEngine(), true); unavailable != "" {
 			skipped = append(skipped, clientPluginSyncItem{Name: name, Version: manifest.Version, Reason: "远程 Cage lite 版本暂不兼容此插件"})
 			continue
 		}

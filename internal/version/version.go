@@ -10,6 +10,14 @@ import (
 // `agent-vm version --min`.
 var Version string
 
+// PluginEngine is the plugin format this build reads, named by the upstream
+// Claude Cage version that introduced it. Plugin manifests and the community
+// plugin market write engines.cage ranges in upstream's numbering, which
+// Version no longer follows. Raise it only once every plugin feature of that
+// upstream version is merged; features this build lacks are refused by name
+// (hostbridge.NeedsFeature), whatever the range says.
+const PluginEngine = "0.2.5"
+
 func init() {
 	if Version == "" {
 		Version = strings.TrimSpace(agentvm.CageVersion)

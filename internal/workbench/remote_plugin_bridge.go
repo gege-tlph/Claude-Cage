@@ -605,7 +605,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 	if manifest.Kind != hostbridge.KindHost {
 		return m.snapshot(), errors.New("只有本机插件需要反向桥接；环境内插件会自动同步到远程")
 	}
-	if !manifest.Supported() || manifest.Unavailable(version.Version, true) != "" {
+	if !manifest.Supported() || manifest.Unavailable(version.PluginEngine, true) != "" {
 		return m.snapshot(), errors.New("这个插件不支持当前本机系统或版本")
 	}
 	if len(manifest.ServerCommand()) == 0 {
@@ -921,7 +921,7 @@ func (m *clientPluginBridgeManager) snapshot() clientBridgeStatus {
 		if err != nil || manifest.Name != entry.Name() || manifest.Kind != hostbridge.KindHost {
 			continue
 		}
-		if !manifest.Supported() || manifest.Unavailable(version.Version, true) != "" || len(manifest.ServerCommand()) == 0 {
+		if !manifest.Supported() || manifest.Unavailable(version.PluginEngine, true) != "" || len(manifest.ServerCommand()) == 0 {
 			continue
 		}
 		item := clientBridgePluginItem{

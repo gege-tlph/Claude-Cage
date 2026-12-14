@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -299,6 +300,47 @@ func TestMarketViewKeepsListingAttribution(t *testing.T) {
 		if entry.Downloads != wantDownloads[i] {
 			t.Errorf("%s: got downloads %d, want %d", s.hostMarket.entries[i].Name, entry.Downloads, wantDownloads[i])
 		}
+	}
+}
+
+func TestMarketViewHidesOtherSystemsAndMarksUnreadFeatures(t *testing.T) {
+	other := "darwin"
+	if runtime.GOOS == "darwin" {
+		other = "linux"
+	}
+	s := &Server{profile: t.TempDir()}
+	s.hostMarket.fetched = time.Now()
+	s.hostMarket.entries = []hostbridge.MarketEntry{
+		{Name: "here", Kind: hostbridge.KindHost},
+		{Name: "elsewhere", Kind: hostbridge.KindHost, Platforms: []string{other}},
+		{Name: "elsewhere-installed", Kind: hostbridge.KindHost, Platforms: []string{other}},
+		{Name: "desk", Kind: hostbridge.KindGuest, Unread: []string{"desktopApps"}},
+	}
+	if err := os.MkdirAll(filepath.Join(s.hostPluginDir(), "elsewhere-installed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	s.getHostMarket(recorder, httptest.NewRequest(http.MethodGet, "/api/host-tools/market", nil))
+	var view struct {
+		Entries []struct {
+			Name         string `json:"name"`
+			Supported    bool   `json:"supported"`
+			NeedsFeature bool   `json:"needs_feature"`
+			Problem      string `json:"problem"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range view.Entries {
+		names = append(names, entry.Name)
+		if entry.Name == "desk" && (entry.Supported || !entry.NeedsFeature || entry.Problem == "") {
+			t.Errorf("desk = %+v, want unsupported with needs_feature and a problem", entry)
+		}
+	}
+	if want := []string{"here", "elsewhere-installed", "desk"}; !slices.Equal(names, want) {
+		t.Fatalf("entries = %v, want %v", names, want)
 	}
 }
 

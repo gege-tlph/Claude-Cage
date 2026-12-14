@@ -212,6 +212,9 @@ func validOpenURL(pattern string) bool {
 
 func parseManifest(data []byte) (Manifest, error) {
 	var m Manifest
+	if err := checkContributions(data); err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&m); err != nil {
