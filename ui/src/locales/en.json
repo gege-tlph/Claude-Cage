@@ -7544,6 +7544,7 @@
   "正在卸载 {0}": "Uninstalling {0}",
   "正在打开 {0}": "Opening {0}",
   "{0} 未启动": "{0} not started",
+  "{0} 未安装": "{0} not installed",
   "{0} 输入": "{0} input",
   "安装 {0}？": "Install {0}?",
   "更新 {0}？": "Update {0}?",

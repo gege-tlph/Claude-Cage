@@ -177,13 +177,13 @@ export function useScreenWanted(screen, wanted, session = "") {
 // canDesktopAction, or a request of this page still on its way. control: a
 // second button under 打开 (the page's 更新 / 修复安装).
 // name: the application, Claude Desktop unless a plugin desktop application.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "" }) {
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "", icon = "" }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
   return <Veil waiting={opening} title={name ? (opening ? tr("正在打开 {0}", name) : tr("{0} 未启动", name))
-    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started"
+    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon}
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}

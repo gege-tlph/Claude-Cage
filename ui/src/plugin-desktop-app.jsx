@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Monitor, Trash2 } from "lucide-react";
+import { Download, RefreshCw, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopNameLabel, DesktopPane } from "./account-desktops";
 import { BrowserDownloads } from "./browser-downloads";
@@ -31,10 +31,12 @@ const closedFailures = new Map();
 // 未启动 with 打开, 更新应用 and 卸载, then its screen. Opening the page starts
 // nothing; 打开 alone does. Install, update and remove are jobs; opening and
 // closing are no jobs (desktop_app_ops.go): the page follows them, and their
-// failure, through the application's status.
+// failure, through the application's status. icon: the plugin's picture,
+// on every veil of the page in place of the crab.
 export function PluginDesktopApp({
   plugin,
   app,
+  icon = "",
   status,
   uploads = [],
   downloads = [],
@@ -256,7 +258,7 @@ export function PluginDesktopApp({
         </div>
       )}
       <div className="desktop-screen">
-        {waitTitle && <Veil waiting title={waitTitle}
+        {waitTitle && <Veil waiting title={waitTitle} icon={icon}
           detail={wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""} />}
         {running ? (
           <div className="account-desktop-panes">
@@ -283,24 +285,20 @@ export function PluginDesktopApp({
             />
           </div>
         ) : notStarted ? (
-          <DesktopNotStarted name={title} opening={opening} disabled={!canSession} onOpen={() => run("start")}
+          <DesktopNotStarted name={title} icon={icon} opening={opening} disabled={!canSession} onOpen={() => run("start")}
             control={appActions} />
         ) : !state?.installed && !waitTitle && (
-          <div className="desktop-empty">
-            <Monitor size={36} />
-            <h2>{title}</h2>
-            <div className="desktop-actions">
-              {state ? (
-                <button className="primary" disabled={!canRun} onClick={(event) => run("install", event.currentTarget)}>
-                  <Download size={16} />{tr("下载并安装")}
-                </button>
-              ) : (
-                <button className="quiet-button" disabled={held || !environmentUp} onClick={() => refresh()}>
-                  {tr("重新读取状态")}
-                </button>
-              )}
-            </div>
-          </div>
+          // Not installed, or its status unread: the same veil as 未启动.
+          <Veil title={state ? tr("{0} 未安装", title) : title} icon={icon}
+            action={state ? (
+              <button type="button" className="primary" disabled={!canRun} onClick={(event) => run("install", event.currentTarget)}>
+                <Download size={16} aria-hidden="true" />{tr("下载并安装")}
+              </button>
+            ) : (
+              <button type="button" className="primary" disabled={held || !environmentUp} onClick={() => refresh()}>
+                <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
+              </button>
+            )} />
         )}
       </div>
     </section>

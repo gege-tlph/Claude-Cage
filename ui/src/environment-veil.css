@@ -36,6 +36,14 @@
   height: 88px;
   overflow: visible;
 }
+/* An application's own picture, the size of the crab. */
+.environment-veil-icon {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  user-select: none;
+}
 /* Following another veil, the title is already there. */
 .environment-veil.continued h2 { animation: none; }
 .environment-veil h2 {

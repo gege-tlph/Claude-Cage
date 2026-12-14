@@ -16,6 +16,8 @@ import "./environment-veil.css";
 // instead of drawing itself again.
 // control: a button that ends the wait (停止安装), under the bar or the dots
 // and out of the flow, so it moves neither.
+// icon: an application's own picture in place of the crab, on the pages of
+// that application; the crab comes back if the picture does not load.
 let lastVeilGone = 0;
 const CONTINUE_WITHIN = 800;
 
@@ -23,8 +25,9 @@ const CONTINUE_WITHIN = 800;
 // shows its own at once then, leaving no gap between the two).
 export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
 
-export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "" }) {
+export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "", icon = "" }) {
   const [continued, setContinued] = useState(veilContinues);
+  const [iconFailed, setIconFailed] = useState("");
   // The cage shuts only on a veil that opens on a wait; one that starts at
   // rest, or follows another, shows it shut, and a later change of state
   // only changes the crab (crab-motion.mjs: asleep at rest, working while
@@ -38,7 +41,9 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
     <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
       <div className="environment-veil-stage">
         {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
-        <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />
+        {icon && iconFailed !== icon
+          ? <img className="environment-veil-icon" src={icon} alt="" draggable="false" onError={() => setIconFailed(icon)} />
+          : <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />}
       </div>
       <h2 key={title}>{title}</h2>
       <p className="environment-veil-detail"><span key={detail}>{detail}</span></p>

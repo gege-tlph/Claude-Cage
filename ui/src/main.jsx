@@ -2782,7 +2782,7 @@ function App() {
               </header>}
               <div className="management-content">
                 {appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
-                  plugin={openPage.plugin} app={openPage.app} status={status}
+                  plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
                   uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
                   visible={!settingsOpen} keyboard={status.keyboard}
                   systemClipboard={browser.capabilities?.systemClipboard !== false}
