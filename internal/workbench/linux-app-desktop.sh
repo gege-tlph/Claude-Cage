@@ -51,6 +51,9 @@ umask 077
 base=$1
 record=$2
 mode=$3
+# The unit's notification socket, kept from every process before the
+# application's window (see the unit's command below).
+ready_socket=$4
 export XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID MANAGERPID
 rm -f "$XDG_RUNTIME_DIR/stopping"
@@ -264,8 +267,7 @@ if [[ -x /usr/local/libexec/desktop-files ]]; then
   test -S "$XDG_RUNTIME_DIR/files.sock"
   export GTK_USE_PORTAL=1
 fi
-notify=$NOTIFY_SOCKET
-unset NOTIFY_SOCKET
+notify=$ready_socket
 cd "$HOME"
 # The input method keeps its sockets under a home of the instance's own; the
 # application itself runs in the user's home with the user's projects.
@@ -363,5 +365,6 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property=NotifyAccess=all --property=TimeoutStartSec=180 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/workbench/environment \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "$mode"
+  /bin/bash -c 'ready=$NOTIFY_SOCKET; unset NOTIFY_SOCKET; exec /usr/bin/dbus-run-session -- /bin/bash "$@" "$ready"' session \
+  "$program" "$base" "$record" "$mode"
 ok=1

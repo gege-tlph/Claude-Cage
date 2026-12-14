@@ -303,6 +303,11 @@ func TestDesktopAppSessionUsesHiDPIAndForkTimeouts(t *testing.T) {
 		`TimeoutStartSec=180`,
 		`echo desktop-stop-stuck`,
 		`desktop-app-not-installed`,
+		// Only the session itself reports the unit ready, once the window is
+		// up: the session bus would otherwise report it as it starts, before
+		// the display and its density manager exist.
+		`ready=$NOTIFY_SOCKET; unset NOTIFY_SOCKET; exec /usr/bin/dbus-run-session`,
+		`notify=$ready_socket`,
 	} {
 		if !strings.Contains(linuxAppDesktop, want) {
 			t.Fatalf("linux-app-desktop.sh lacks %q", want)
