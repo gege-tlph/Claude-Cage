@@ -4,7 +4,10 @@
 package qemu
 
 import (
+	"fmt"
 	"unsafe"
+
+	"github.com/coreos/go-semver/semver"
 
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sys/windows"
@@ -49,4 +52,32 @@ func whpxQEMU64Model(bits uint64) string {
 		}
 	}
 	return model
+}
+
+// whpxFingerprint names the host a CPU fallback was recorded under
+// (cpuchoice): QEMU's version, the processor and XSAVE features WHPX
+// offers and the Windows build. "" when WHPX cannot be asked, and then no
+// choice is recorded.
+func whpxFingerprint(qemuVersion *semver.Version) string {
+	query := windows.NewLazySystemDLL("WinHvPlatform.dll").NewProc("WHvGetCapability")
+	if query.Find() != nil {
+		return ""
+	}
+	capability := func(code uintptr) (uint64, bool) {
+		var bits uint64
+		var written uint32
+		status, _, _ := query.Call(code, uintptr(unsafe.Pointer(&bits)), unsafe.Sizeof(bits), uintptr(unsafe.Pointer(&written)))
+		return bits, int32(status) >= 0 && uintptr(written) == unsafe.Sizeof(bits)
+	}
+	features, ok := capability(0x1001) // WHvCapabilityCodeProcessorFeatures
+	if !ok {
+		return ""
+	}
+	xsave, _ := capability(0x1003) // WHvCapabilityCodeProcessorXsaveFeatures
+	version := "unknown"
+	if qemuVersion != nil {
+		version = qemuVersion.String()
+	}
+	build := windows.RtlGetVersion()
+	return fmt.Sprintf("qemu %s; whpx %#x/%#x; windows %d.%d.%d", version, features, xsave, build.MajorVersion, build.MinorVersion, build.BuildNumber)
 }
