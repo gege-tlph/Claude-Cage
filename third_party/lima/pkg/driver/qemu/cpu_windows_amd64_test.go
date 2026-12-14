@@ -22,8 +22,25 @@ func TestWHPXQEMU64Features(t *testing.T) {
 		// Software built for AES-NI and PCLMULQDQ dies with SIGILL without them (#1179).
 		0x3009c: "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq",
 	} {
-		if got := whpxQEMU64Model(bits); got != want {
+		if got := whpxQEMU64Model(bits, 0); got != want {
 			t.Errorf("WHPX feature mask %#x: got %q, want %q", bits, got, want)
+		}
+	}
+	for _, c := range []struct {
+		bits, xsave uint64
+		want        string
+	}{
+		// This host's capabilities (an Intel laptop under Windows 11).
+		{0x6037fcb67f39fbf, 0xffffdf, "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+xsave,+avx,+avx2,+fma,+f16c,+bmi1,+bmi2,+abm,+movbe"},
+		// AVX without XSAVE cannot be used, nor AVX2 without AVX.
+		{0x9c, 0x0c, "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt"},
+		{0x9c | 1<<20, 0x01 | 0x08, "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt"},
+		{0x9c, 0x05, "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx"},
+		// The integer extensions stand on their own.
+		{1 << 25, 0, "qemu64,+bmi1"},
+	} {
+		if got := whpxQEMU64Model(c.bits, c.xsave); got != c.want {
+			t.Errorf("WHPX features %#x/%#x: got %q, want %q", c.bits, c.xsave, got, c.want)
 		}
 	}
 }
