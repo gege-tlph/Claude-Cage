@@ -147,9 +147,20 @@ exit 0`)
 
 // Cancelling a request stops its SSH process and reports the cancellation,
 // not an SSH failure, even though the stopped process exits abnormally.
+//
+// The stand-in writes its PID only after it has read the request line, so the
+// cancellation reaches a connection that carries this request. net/http dials
+// apart from the request's cancellation: a connection that arrives after its
+// request was cancelled is kept idle for a later request, and its process
+// lives until the client closes it. That reuse is intended and is not what
+// this test checks.
 func TestBrowserSSHCancelIsNotAFailure(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	standInSSH(t, "echo $$ > '"+pidFile+"'\necho 'Connection reset by peer' >&2\nexec sleep 30")
+	standInSSH(t, `IFS= read -r line
+case "$line" in "POST /wheel HTTP/1.1"*) ;; *) exit 0;; esac
+echo $$ > '`+pidFile+`'
+echo 'Connection reset by peer' >&2
+exec sleep 30`)
 	s := browserSSHTestServer(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
