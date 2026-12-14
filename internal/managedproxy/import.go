@@ -324,9 +324,8 @@ func resolveGroupNode(target string, groups map[string][]string, names map[strin
 }
 
 // inlineProviderNodes reads nodes from inline proxy-providers in file order.
-// Remote and file providers are not fetched. An inline provider whose override
-// or filters would rewrite or drop its nodes is reported instead of imported,
-// because Cage would otherwise apply them differently from the source client.
+// Remote and file providers are not fetched. Only name decorations are safe
+// to apply here, before duplicate detection and dialer resolution.
 func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 	if node.Kind != yaml.MappingNode {
 		return nil, nil
@@ -342,22 +341,66 @@ func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 		if node.Content[i+1].Decode(&provider) != nil || !strings.EqualFold(provider.Type, "inline") {
 			continue
 		}
-		reason := ""
-		for key := range provider.Rest {
-			switch optionKey(key) {
-			case "override", "filter", "exclude-filter", "exclude-type":
-				reason = "inline provider 设置了 override 或过滤规则，暂不支持；请展开为顶层 proxies 后再导入"
-			}
-		}
+		prefix, suffix, ok := providerNameOverrides(provider.Rest)
 		for _, p := range provider.Payload {
 			if p == nil {
 				p = map[string]any{}
+			}
+			reason := ""
+			if !ok {
+				reason = "inline provider 设置了 override 或过滤规则，暂不支持；请展开为顶层 proxies 后再导入"
+			} else if (prefix != "" || suffix != "") && normalizeImportKeys(p, "name", "server") == nil {
+				name, _ := p["name"].(string)
+				server, _ := p["server"].(string)
+				// Keep subscription notices recognizable for redaction, and bound
+				// the expanded size even if one long prefix applies to every node.
+				if strings.TrimSpace(name) != "" && subscriptionNoticeLabel(name, server, p) == "" {
+					if len(prefix)+len(name)+len(suffix) > 240 {
+						reason = "节点名称为空或过长"
+					} else {
+						p["name"] = prefix + name + suffix
+					}
+				}
 			}
 			nodes = append(nodes, p)
 			reasons = append(reasons, reason)
 		}
 	}
 	return nodes, reasons
+}
+
+func providerNameOverrides(options map[string]any) (prefix, suffix string, ok bool) {
+	if normalizeImportKeys(options, "override", "filter", "exclude-filter", "exclude-type") != nil {
+		return "", "", false
+	}
+	for _, key := range []string{"filter", "exclude-filter", "exclude-type"} {
+		if _, found := options[key]; found {
+			return "", "", false
+		}
+	}
+	raw, found := options["override"]
+	if !found {
+		return "", "", true
+	}
+	override, ok := raw.(map[string]any)
+	if !ok || normalizeImportKeys(override, "additional-prefix", "additional-suffix") != nil {
+		return "", "", false
+	}
+	for key, value := range override {
+		text, ok := value.(string)
+		if !ok {
+			return "", "", false
+		}
+		switch key {
+		case "additional-prefix":
+			prefix = text
+		case "additional-suffix":
+			suffix = text
+		default:
+			return "", "", false
+		}
+	}
+	return prefix, suffix, true
 }
 
 // Mihomo's decoder matches keys case-insensitively and treats '_' as '-'.

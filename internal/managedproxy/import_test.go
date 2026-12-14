@@ -434,3 +434,33 @@ func TestClashJSONSurrogatePairsPreserveImportSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineProviderNameOnlyOverrides(t *testing.T) {
+	data := `proxies:
+  - {name: final, type: http, server: exit.example, port: 443, dialer-proxy: "CNIX || 🇸🇬 1"}
+proxy-providers:
+  renamed:
+    type: inline
+    override: {additional-prefix: "CNIX || ", additional-suffix: " 1"}
+    payload:
+      - {name: "🇸🇬", type: anytls, server: sg.example, port: 20000, password: secret}
+      - {name: "官网：https://token.example", type: http, server: 8.8.8.8, port: 8}
+      - {name: loop, type: http, server: 127.0.0.1, port: 80}
+  filtered:
+    type: inline
+    override: {additional-prefix: "X"}
+    filter: foo
+    payload: [{name: filtered, type: http, server: test.example, port: 80}]
+  invalid:
+    type: inline
+    override: {additional-prefix: false}
+    payload: [{name: invalid, type: http, server: test.example, port: 80}]
+`
+	nodes, skipped, err := parseNodes([]byte(data), "provider")
+	if err != nil || len(nodes) != 2 || nodes[1].Name != "CNIX || 🇸🇬 1" || nodes[0].Config["dialer-proxy"] != nodes[1].ID || nodes[1].Config["password"] != "secret" {
+		t.Fatalf("bad nodes %v, %v", nodes, err)
+	}
+	if len(skipped) != 4 || skipped[0].Name != "官网" || !strings.Contains(skipped[2].Reason, "override") || !strings.Contains(skipped[3].Reason, "override") {
+		t.Fatalf("unexpected skips %v", skipped)
+	}
+}
