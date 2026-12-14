@@ -17,25 +17,34 @@ type sshPreauthGate struct {
 }
 
 // A transport dial can outlive the HTTP request. Stop waiting as soon as
-// either the dial or its owning browser client is cancelled.
+// the request, dial or browser client ends. Once admitted, a tunnel belongs
+// to the pool and can serve requests beyond the one that triggered it.
 func (g *sshPreauthGate) begin(ctx, lifetime context.Context) (func(), error) {
 	g.once.Do(func() { g.slot = make(chan struct{}, 1) })
+	requestDone, _ := ctx.Value(browserRequestDoneKey{}).(<-chan struct{})
 	select {
+	case <-requestDone:
+		return nil, context.Canceled
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-lifetime.Done():
 		return nil, lifetime.Err()
 	case g.slot <- struct{}{}:
 	}
-	if err := ctx.Err(); err != nil {
+	// Cancellation and the slot can become ready together.
+	select {
+	case <-requestDone:
 		<-g.slot
-		return nil, err
-	}
-	if err := lifetime.Err(); err != nil {
+		return nil, context.Canceled
+	case <-ctx.Done():
 		<-g.slot
-		return nil, err
+		return nil, ctx.Err()
+	case <-lifetime.Done():
+		<-g.slot
+		return nil, lifetime.Err()
+	default:
+		return sync.OnceFunc(func() { <-g.slot }), nil
 	}
-	return sync.OnceFunc(func() { <-g.slot }), nil
 }
 
 // sshRefusalStage distinguishes an SSH handshake or authentication refusal

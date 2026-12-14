@@ -47,6 +47,10 @@ func (c *browserClient) close() {
 	c.http.CloseIdleConnections()
 }
 
+// net/http detaches a dial from request cancellation so it can pool the
+// resulting connection. Preserve only the signal needed while queued for SSH.
+type browserRequestDoneKey struct{}
+
 // The response owns cancellation until its body is closed. This also covers
 // event subscriptions, whose lifetime extends beyond receiving HTTP headers.
 func (c *browserClient) open(parent context.Context, token, method, path, contentType string, body io.Reader, length int64, timeout time.Duration) (*http.Response, error) {
@@ -61,6 +65,7 @@ func (c *browserClient) open(parent context.Context, token, method, path, conten
 		ctx, cancelTimeout = context.WithTimeout(ctx, timeout)
 		finish = func() { stop(); cancelTimeout(); cancel() }
 	}
+	ctx = context.WithValue(ctx, browserRequestDoneKey{}, ctx.Done())
 	req, err := http.NewRequestWithContext(ctx, method, browserOrigin+path, body)
 	if err != nil {
 		finish()

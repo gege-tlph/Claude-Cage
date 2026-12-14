@@ -138,3 +138,143 @@ func TestBrowserUsesInstanceSSHWithHostPortOccupied(t *testing.T) {
 		t.Fatal("SSH browser subscription survived client closure")
 	}
 }
+
+func TestExpiredBrowserRequestsDoNotStartQueuedSSH(t *testing.T) {
+	s := testServer(t)
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer guest.Close()
+	connections := testGuestSSH(t, s, map[uint32]string{18500: guest.Listener.Addr().String()})
+	client := s.browserClient()
+	defer client.close()
+
+	// Stall the first handshake while browser requests time out behind it.
+	release, err := s.link().preauth.begin(t.Context(), client.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	transport := client.http.Transport.(*http.Transport)
+	dial := transport.DialContext
+	const queued = 4
+	started := make(chan struct{}, queued+1)
+	finished := make(chan bool, queued+1)
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		started <- struct{}{}
+		conn, err := dial(ctx, network, addr)
+		finished <- conn != nil
+		return conn, err
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	for range queued {
+		request, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.request(request, "token", "GET", "/tabs", nil)
+			done <- err
+		}()
+		select {
+		case <-started:
+		case <-ctx.Done():
+			cancel()
+			t.Fatal("browser dial did not queue")
+		}
+		cancel()
+		if err := <-done; err == nil {
+			t.Fatal("cancelled request succeeded")
+		}
+	}
+	release()
+	var stale int
+	for range queued {
+		select {
+		case opened := <-finished:
+			if opened {
+				stale++
+			}
+		case <-ctx.Done():
+			t.Fatal("queued dials did not finish")
+		}
+	}
+	if stale != 0 {
+		t.Fatalf("%d expired requests started SSH ahead of the next health check", stale)
+	}
+	response, err := client.open(ctx, "token", "GET", "/health", "", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || connections.Load() != 1 {
+		t.Fatalf("health status=%d, SSH connections=%d", response.StatusCode, connections.Load())
+	}
+}
+
+func testGuestSSH(t *testing.T, s *Server, ports map[uint32]string) *atomic.Int32 {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(key)
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(signer)
+	var connections atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				server, channels, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					conn.Close()
+					return
+				}
+				defer server.Close()
+				connections.Add(1)
+				go ssh.DiscardRequests(requests)
+				for incoming := range channels {
+					var target struct {
+						Host       string
+						Port       uint32
+						Origin     string
+						OriginPort uint32
+					}
+					if incoming.ChannelType() != "direct-tcpip" || ssh.Unmarshal(incoming.ExtraData(), &target) != nil || target.Host != "127.0.0.1" || ports[target.Port] == "" {
+						_ = incoming.Reject(ssh.Prohibited, "unexpected destination")
+						continue
+					}
+					channel, requests, err := incoming.Accept()
+					if err != nil {
+						return
+					}
+					go ssh.DiscardRequests(requests)
+					remote, err := net.Dial("tcp", ports[target.Port])
+					if err != nil {
+						channel.Close()
+						return
+					}
+					go func() { _, _ = io.Copy(remote, channel); remote.Close(); channel.Close() }()
+					go func() { _, _ = io.Copy(channel, remote); remote.Close(); channel.Close() }()
+				}
+			}()
+		}
+	}()
+	dir := s.instanceDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sshConfig := fmt.Sprintf("Host *\n HostName 127.0.0.1\n Port %d\n User cage\n StrictHostKeyChecking no\n UserKnownHostsFile %s\n", listener.Addr().(*net.TCPAddr).Port, os.DevNull)
+	if err := os.WriteFile(filepath.Join(dir, "ssh.config"), []byte(sshConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return &connections
+}
