@@ -55,6 +55,20 @@ func (a *HostAgent) waitForRequirements(ctx context.Context, label string, requi
 // requirementRetryInterval separates two checks of one requirement.
 const requirementRetryInterval = 3 * time.Second
 
+// quickRetryInterval separates the first quickChecks checks of a requirement
+// that sets them.
+const quickRetryInterval = time.Second
+
+// retryLimit is the number of checks a requirement gets: retries, plus as
+// many as its quick checks leave room for in the time retries ordinary checks
+// take.
+func retryLimit(retries int, req requirement) int {
+	if retries <= 0 || req.quickChecks <= 0 {
+		return retries
+	}
+	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*quickRetryInterval/requirementRetryInterval)
+}
+
 // checkRequirements checks each requirement until it holds, it fails fatally,
 // it has failed retries times, or ctx ends. A zero retries keeps checking
 // until ctx ends.
@@ -62,6 +76,7 @@ func checkRequirements(ctx context.Context, label string, requirements []require
 	var errs []error
 	for i, req := range requirements {
 		logrus.Infof("Waiting for the %s requirement %d of %d: %#q", label, i+1, len(requirements), req.description)
+		limit := retryLimit(retries, req)
 	retryLoop:
 		for j := 1; ; j++ {
 			if err := ctx.Err(); err != nil {
@@ -78,15 +93,19 @@ func checkRequirements(ctx context.Context, label string, requirements []require
 				errs = append(errs, fmt.Errorf("failed to satisfy the %s requirement %d of %d %#q: %s; skipping further checks: %w", label, i+1, len(requirements), req.description, req.debugHint, err))
 				return errors.Join(errs...)
 			}
-			if j == retries {
+			if j == limit {
 				errs = append(errs, fmt.Errorf("failed to satisfy the %s requirement %d of %d %#q: %s: %w", label, i+1, len(requirements), req.description, req.debugHint, err))
 				break retryLoop
+			}
+			interval := requirementRetryInterval
+			if j <= req.quickChecks {
+				interval = quickRetryInterval
 			}
 			select {
 			case <-ctx.Done():
 				logrus.Infof("Stopped waiting for the %s requirements: %v", label, ctx.Err())
 				return errors.Join(append(errs, fmt.Errorf("waiting for the %s requirement %#q: %w: %w", label, req.description, ctx.Err(), err))...)
-			case <-time.After(requirementRetryInterval):
+			case <-time.After(interval):
 			}
 		}
 	}
@@ -244,6 +263,9 @@ type requirement struct {
 	debugHint   string
 	fatal       bool
 	noMaster    bool
+	// quickChecks is the number of first checks that follow each other at
+	// quickRetryInterval instead of requirementRetryInterval.
+	quickChecks int
 }
 
 func (a *HostAgent) essentialRequirements() []requirement {
@@ -259,6 +281,10 @@ Make sure that the YAML field "ssh.localPort" is not used by other processes on 
 If any private key under ~/.ssh is protected with a passphrase, you need to have ssh-agent to be running.
 `,
 			noMaster: true,
+			// sshd answers within a second of starting; checks 3 seconds
+			// apart find it 1.5 seconds late on average. A failed check
+			// ends in under a second (the forwarded port resets).
+			quickChecks: 30,
 		})
 	startControlMasterReq := requirement{
 		description: "Explicitly start ssh ControlMaster",

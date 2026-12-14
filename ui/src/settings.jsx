@@ -73,6 +73,11 @@ const sectionGroups = [
     ["about", "关于", Info],
   ],
 ];
+// The settings job this page started and the draft it sent. The page closes
+// while the job runs (← leaves at once): opened again before it ends, the
+// page shows that draft and 应用中 again and waits for the same job.
+let savingJob = null;
+
 const RESTART_CONFIRM = {
   title: "应用设置并重启环境？",
   body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
@@ -113,7 +118,8 @@ export function SettingsPanel({
   // opened it, so coming back to the section later does not open it again.
   const [ferrySignIn, setFerrySignIn] = useState(() => (String(initialSection) === "network:ferry" ? 1 : 0));
   useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
-  const [draft, setDraft] = useState({ ...current }),
+  const [resumed] = useState(() => (status?.job?.running && savingJob && status.job.id === savingJob.id ? savingJob : null));
+  const [draft, setDraft] = useState(() => (resumed ? { ...resumed.draft } : { ...current })),
     [section, setSection] = useState(String(initialSection).split(":")[0]),
     [probe, setProbe] = useState(null),
     [probing, setProbing] = useState(false),
@@ -121,7 +127,10 @@ export function SettingsPanel({
     [error, setError] = useState(""),
     [failure, setFailure] = useState(null),
     [staticDraftOffer, setStaticDraftOffer] = useState(false),
-    [jobId, setJobId] = useState(""),
+    [jobId, setJobId] = useState(() => resumed?.id || ""),
+    // A failed save put the draft back to the saved settings: what it tried,
+    // for 恢复刚才的修改, and the names 已改回 lists.
+    [reverted, setReverted] = useState(null),
     [submitting, setSubmitting] = useState(false);
   // The saved settings reload after every job (main.jsx refreshSettings);
   // what the backend changed by itself follows into the draft.
@@ -136,6 +145,11 @@ export function SettingsPanel({
   // Compute resources changed on 环境与恢复 › 资源 and not yet saved (ResourceSettings).
   const [resourcePending, setResourcePending] = useState(null);
   const savePhase = usePhase();
+  useEffect(() => { if (resumed) savePhase.start(); }, []);
+  // After a revert the failure and 已改回 come into view: the field that
+  // went back may be far above them.
+  const failureView = useRef(null);
+  useEffect(() => { if (reverted) failureView.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [reverted]);
   // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
   const dnsSection = useRef(null), advancedSection = useRef(null);
   const sidebar = useRef(null);
@@ -180,6 +194,22 @@ export function SettingsPanel({
     if (["dns_url", "dns_fallback_urls", "dns_public_fallback"].includes(key)) setProbe(null);
     setError("");
     setFailure(null);
+    setReverted(null);
+  };
+  // revert: a save that changed nothing failed; the fields go back to the
+  // saved settings and the submit bar closes. tried is what it sent.
+  const revert = (tried) => {
+    const names = pendingSummary(tried, current, null, tr);
+    if (!names) return;
+    setReverted({ draft: tried, names });
+    setDraft({ ...current });
+    setProbe(null);
+  };
+  const restoreTried = () => {
+    setDraft({ ...reverted.draft });
+    setReverted(null);
+    setError("");
+    setFailure(null);
   };
   // home: the Cage lite logo in the title bar leaves for 首页, as it does on
   // the workbench; ‹ leaves for the page settings was opened from.
@@ -221,9 +251,13 @@ export function SettingsPanel({
   // jobEnded: the page's own job (a save, 恢复并重启) has ended.
   const jobEnded = (job) => {
     setJobId("");
+    const tried = savingJob?.id === job.id ? savingJob.draft : draft;
+    if (savingJob?.id === job.id) savingJob = null;
     if (job.error || job.canceled) {
       savePhase.finish(false);
       if (job.settings_saved) onSaved();
+      // A static IP draft stays: its offer below saves it as it is.
+      else if (job.error && job.recovery !== "static-ip-draft-available") revert(tried);
       setStaticDraftOffer(job.recovery === "static-ip-draft-available");
       setError(job.error || job.message);
       setFailure(job.failure || failureOf(job.error));
@@ -341,12 +375,14 @@ export function SettingsPanel({
       delete payload.browser_home_url;
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
+      savingJob = { id: result.id, draft: edits };
       setJobId(result.id);
       return result.id;
     } catch (e) {
       savePhase.finish(false);
       setError(e.message);
       setFailure(failureOf(e));
+      revert(edits);
     } finally {
       setSubmitting(false);
     }
@@ -444,6 +480,7 @@ export function SettingsPanel({
     setProbe(null);
     setError("");
     setFailure(null);
+    setReverted(null);
     proxyPending?.undo();
     resourcePending?.undo();
   };
@@ -1140,10 +1177,17 @@ export function SettingsPanel({
               </>
             )}
           </fieldset>
+          <div ref={failureView}>
           {error && failure && <FailureCard compact failure={failure} hide={section === "network" ? ["settings:network"] : []} onTool={settingsTool} busy={busy} />}
           {error && (
             <div role={failure ? undefined : "alert"} className={failure ? "settings-failure-actions" : "error-message"}>
               {!failure && <SafetyMessage message={error} />}
+              {reverted && <span className="settings-reverted">{tr("已改回：")}<b>{reverted.names}</b></span>}
+              {reverted && (
+                <button type="button" className="text-button" disabled={busy} onClick={restoreTried}>
+                  {tr("恢复刚才的修改")}
+                </button>
+              )}
               {probeFailed && (draft.auto_timezone || draft.auto_language) && (
                 <button
                   className="text-button"
@@ -1175,6 +1219,7 @@ export function SettingsPanel({
                 )}
             </div>
           )}
+          </div>
         </div>
         <SettingsSubmitBar
           open={Boolean(changed || proxyPending || resourcePending)}

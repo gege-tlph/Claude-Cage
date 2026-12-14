@@ -61,6 +61,9 @@ type maintenanceOptions struct {
 	// check: an update check, in a guest unit and on a port of its own and
 	// without the APT preparation, beside any other operation.
 	check bool
+	// prepare takes the place of cage.DebianPrepareScript, the APT and
+	// Debian source preparation run before the script.
+	prepare string
 }
 
 // syncWriter lets the proxy's notes and the guest's output share stderr.
@@ -382,7 +385,8 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScript(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), stdout, stderr)
+	// A start probes the Debian sources only before a package install.
+	return runMaintenanceScriptWith(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{prepare: cage.DebianSourcesOnDemand}, stdout, stderr)
 }
 
 // stopMaintenanceUnit stops the guest's maintenance unit once its operation
@@ -444,9 +448,16 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	stop := context.AfterFunc(ctx, func() { _ = server.Close(); proxy.close() })
 	defer stop()
 	s := &Server{profile: profile}
-	port, unit, prepare, limit := maintenancePort, "maintenance-operation", cage.DebianPrepareScript+"\n", "infinity"
+	prepare := cage.DebianPrepareScript
+	if opts.prepare != "" {
+		prepare = opts.prepare
+	}
+	port, unit, limit := maintenancePort, "maintenance-operation", "infinity"
 	if opts.check {
 		port, unit, prepare, limit = desktopAppCheckPort, "desktop-app-check", "", "300"
+	}
+	if prepare != "" {
+		prepare += "\n"
 	}
 	forward := fmt.Sprintf("127.0.0.1:%d:%s", port, listener.Addr().String())
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=" + unit + " --property=User=cage --property=RuntimeMaxSec=" + limit + " --property=KillMode=control-group --setenv=HOME=/home/cage "

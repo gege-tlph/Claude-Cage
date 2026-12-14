@@ -1292,8 +1292,9 @@ button.large {
   font-weight: 400;
 }
 /* Not checkboxes or switches: a checked one keeps its accent fill and turns faint
-   (controls.css). */
-.settings-content input:disabled:where(:not([type="checkbox"])) {
+   (controls.css). Nor the search fields drawn inside a framed box: the box
+   keeps its fill and the field stays clear, disabled or not. */
+.settings-content input:disabled:where(:not([type="checkbox"], .archive-search-input, .proxy-search-input, .vault-search-input)) {
   background: var(--chrome);
   color: var(--ink);
 }
@@ -3274,7 +3275,7 @@ svg {
   background: var(--paper);
   height: 40px;
 }
-.settings-content input:disabled:where(:not([type="checkbox"])) {
+.settings-content input:disabled:where(:not([type="checkbox"], .archive-search-input, .proxy-search-input, .vault-search-input)) {
   background: var(--chrome) !important;
   color: var(--muted);
 }

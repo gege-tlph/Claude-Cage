@@ -134,7 +134,7 @@ try {
   await page.evaluate(() => { File.prototype.text = window.originalFileText; });
 
   const origin = page.url();
-  await drop([{ name: "outside.yaml", content: yaml }], page.locator("h4").filter({ hasText: "添加订阅" }));
+  await drop([{ name: "outside.yaml", content: yaml }], page.getByRole("dialog", { name: "添加订阅" }).locator(".modal-head"));
   assert.equal(page.url(), origin);
   assert.equal(await editor.inputValue(), "");
   await drop([{ name: "最终配置.yaml", content: yaml }]);

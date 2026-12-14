@@ -83,3 +83,29 @@ func TestFatalRequirementStopsWithoutLimit(t *testing.T) {
 		t.Fatalf("fatal requirement: %v after %d checks", err, calls)
 	}
 }
+
+// The ssh check comes back after a second for its first 30 tries, then every
+// 3 seconds; the requirement still gets the 10 minutes 200 ordinary checks
+// take before it fails.
+func TestQuickChecksKeepTheRetryTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var at []time.Duration
+		err := checkRequirements(t.Context(), "essential", []requirement{{description: "ssh", quickChecks: 30}}, 200, func(requirement) error {
+			at = append(at, time.Since(start))
+			return errors.New("connection reset")
+		})
+		if err == nil {
+			t.Fatal("a requirement that never holds was satisfied")
+		}
+		if len(at) != 220 {
+			t.Fatalf("%d checks, want 220", len(at))
+		}
+		if at[1] != time.Second || at[30] != 30*time.Second || at[31] != 33*time.Second {
+			t.Fatalf("checks at %v, %v, %v; want 1s, 30s, 33s", at[1], at[30], at[31])
+		}
+		if last := at[len(at)-1]; last != at[0]+597*time.Second {
+			t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
+		}
+	})
+}
