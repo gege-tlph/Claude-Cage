@@ -247,7 +247,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			s.syncHostToolsConfigNow(parent)
 		}
 	}
-	ctx, cancel := context.WithTimeout(parent, 100*time.Second)
+	// Above all the guest may wait for: the unit's start and stop, as for
+	// the default Desktop (linux-account-desktop.sh).
+	ctx, cancel := context.WithTimeout(parent, cage.ClaudeDesktopOpenTimeout)
 	defer cancel()
 	envPrefix := ""
 	if starting && account.ProxyNodeID != "" {
@@ -268,6 +270,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	cmd.Stdin = bytes.NewReader(key)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if action != "browser" {
+			diagnostics.Log("warn", "account-desktop", action+" failed: "+lastErrorLine(string(output)))
+		}
 		// systemd refused to stop a session that is still running (#1509).
 		if bytes.Contains(output, []byte("desktop-stop-stuck")) {
 			if action == "delete" {

@@ -395,11 +395,13 @@ user=$(id -un)
 ok=
 trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
 # No limit of its own: waits while the unit starts or runs (see desktop_start
-# in /usr/local/lib/desktop-start.sh).
+# in /usr/local/lib/desktop-start.sh). TimeoutStartSec is the default
+# Desktop's (cage.ClaudeDesktopStartTimeout): a slow computer starts both
+# alike.
 . /usr/local/lib/desktop-start.sh
 desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --unit="$unit" --service-type=notify \
   --property="User=$user" --property="RuntimeDirectory=$unit" --property=RuntimeDirectoryMode=0700 \
-  --property=NotifyAccess=all --property=TimeoutStartSec=45 --property=TimeoutStopSec=8 \
+  --property=NotifyAccess=all --property=TimeoutStartSec=180 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
   /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action"

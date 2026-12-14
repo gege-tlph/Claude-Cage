@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,7 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
@@ -723,5 +726,17 @@ func TestRestoreDefaultArchivesOnlyLegacyGUIData(t *testing.T) {
 		if err != nil || string(data) != name {
 			t.Fatalf("protected path changed: %s: %v", name, err)
 		}
+	}
+}
+
+// An account's Desktop has as long to start as the default one, on a slow
+// computer too (upstream #1743), and the host waits for all of it.
+func TestAccountDesktopStartsWithinTheDefaultDesktopTime(t *testing.T) {
+	want := fmt.Sprintf("--property=TimeoutStartSec=%d ", int(cage.ClaudeDesktopStartTimeout/time.Second))
+	if !strings.Contains(linuxAccountDesktop, want) {
+		t.Fatalf("the account Desktop unit lacks %q", want)
+	}
+	if cage.ClaudeDesktopOpenTimeout <= cage.ClaudeDesktopStartTimeout+8*time.Second {
+		t.Fatal("the host gives up before the unit's start and stop")
 	}
 }
