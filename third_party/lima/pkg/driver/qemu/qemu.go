@@ -29,6 +29,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/lima-vm/lima/v2/pkg/driver"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/fileutils"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/iso9660util"
@@ -455,6 +456,16 @@ func defaultCPUType(qemuVersion *semver.Version) limatype.CPUType {
 	return cpuType
 }
 
+// explicitCPUType reports a CPU type set in vmOpts.qemu.cpuType for the
+// instance's architecture.
+func explicitCPUType(y *limatype.LimaYAML) bool {
+	var qemuOpts limatype.QEMUOpts
+	if err := limayaml.Convert(y.VMOpts[limatype.QEMU], &qemuOpts, "vmOpts.qemu"); err != nil {
+		return false
+	}
+	return qemuOpts.CPUType[*y.Arch] != ""
+}
+
 func resolveCPUType(y *limatype.LimaYAML, qemuVersion *semver.Version) string {
 	cpuType := defaultCPUType(qemuVersion)
 	var overrideCPUType bool
@@ -559,6 +570,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 
 	// CPU
 	cpu := resolveCPUType(y, version)
+	// Under WHPX the guest gets the host's processor unless it failed to
+	// start here (cpuchoice); an explicit CPU type is kept.
+	if accel == "whpx" && !explicitCPUType(y) {
+		cpu = cpuchoice.Choose(cfg.InstanceDir, whpxFingerprint(version), "host", whpxQEMU64())
+	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		switch {
 		case strings.HasPrefix(cpu, "host"), strings.HasPrefix(cpu, "max"):

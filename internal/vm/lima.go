@@ -27,6 +27,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/imgutil/nativeimgutil"
@@ -43,6 +44,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
 	"github.com/Lee-xeo/Claude-Cage/internal/offlinepack"
@@ -906,13 +908,6 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		}
 	}
 	return withLog(quietBootLog{log}, func() error {
-		if err := reconcile.Reconcile(ctx, name); err != nil {
-			return err
-		}
-		// Lima writes cloud-config.yaml with 0o444 (Windows DOS ReadOnly); make it
-		// writable before hostagent regenerates it on restart.
-		_ = host.MakeTreeWritable(filepath.Join(inst.Dir, filenames.CloudConfig))
-		started := time.Now()
 		progress := firstBoot(ctx)
 		if progress {
 			// A first boot installs packages through the selected proxy and
@@ -921,8 +916,64 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
 			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
 		}
-		return vmStartError(instance.StartWithPaths(ctx, inst, false, progress, "", guestAgent), inst.Dir, started)
+		boot := func(inst *limatype.Instance) (time.Time, error) {
+			if err := reconcile.Reconcile(ctx, name); err != nil {
+				return time.Now(), err
+			}
+			// Lima writes cloud-config.yaml with 0o444 (Windows DOS ReadOnly); make it
+			// writable before hostagent regenerates it on restart.
+			_ = host.MakeTreeWritable(filepath.Join(inst.Dir, filenames.CloudConfig))
+			started := time.Now()
+			// A start with the host's processor that does not boot ends
+			// early (cpu_fallback.go).
+			startCtx, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, serialOffset(inst.Dir))
+			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			if err != nil && errors.Is(context.Cause(startCtx), errHostCPUBoot) {
+				err = errors.Join(errHostCPUBoot, err)
+			}
+			return started, err
+		}
+		started, err := boot(inst)
+		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
+			return vmStartError(err, inst.Dir, started)
+		}
+		// The host's processor failed here: once more with the compatible
+		// model, kept for this host. When that fails too the processor was
+		// not the cause, and the next start tries it again.
+		diagnostics.Log("warn", "vm/start", "start with the host processor failed, starting with the compatible model: "+diagnostics.Redact(err.Error()))
+		if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
+			return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+		}
+		if markErr := cpuchoice.UseCompatibleCPU(inst.Dir); markErr != nil {
+			return vmStartError(err, inst.Dir, started)
+		}
+		if inst, err = l.inspect(ctx, name); err != nil {
+			return err
+		}
+		started, err = boot(inst)
+		if err != nil {
+			_ = cpuchoice.ForgetCompatibleCPU(inst.Dir)
+		}
+		return vmStartError(err, inst.Dir, started)
 	})
+}
+
+// stopFailedStart stops what a failed start left running (its hostagent,
+// QEMU), before the instance starts again.
+func (l *Lima) stopFailedStart(ctx context.Context, name string) error {
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case inst.Status == limatype.StatusRunning, host.InstanceHostagentRunning(inst.Dir):
+		return errors.Join(stopInstance(ctx, inst), reconcile.Reconcile(ctx, ""))
+	case fromLima(inst).Orphaned:
+		return errors.Join(stopOrphanedInstance(ctx, inst), reconcile.Reconcile(ctx, ""))
+	}
+	return nil
 }
 
 // hostagentRunning reports a hostagent of inst that runs although Lima does
