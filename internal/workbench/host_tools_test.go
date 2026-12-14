@@ -314,7 +314,7 @@ func TestMarketViewHidesOtherSystemsAndMarksUnreadFeatures(t *testing.T) {
 		{Name: "here", Kind: hostbridge.KindHost},
 		{Name: "elsewhere", Kind: hostbridge.KindHost, Platforms: []string{other}},
 		{Name: "elsewhere-installed", Kind: hostbridge.KindHost, Platforms: []string{other}},
-		{Name: "desk", Kind: hostbridge.KindGuest, Unread: []string{"desktopApps"}},
+		{Name: "desk", Kind: hostbridge.KindGuest, Unread: []string{"laterKind"}},
 	}
 	if err := os.MkdirAll(filepath.Join(s.hostPluginDir(), "elsewhere-installed"), 0o700); err != nil {
 		t.Fatal(err)

@@ -7,7 +7,7 @@
 // nothing behind: with no page holding the tray, nothing is known. The window
 // does the other half: what a page says counts only while the window shows it.
 
-import { desktopPageJob } from "./desktop-install-job.mjs";
+import { pageJob } from "./desktop-install-job.mjs";
 
 // environment: "running", "stopped", "starting", "stopping", "busy", "error"
 // (a real error: the backend cannot be reached, or the page broke), or
@@ -67,7 +67,7 @@ export function environmentState(value, { disconnected = false, networkMode } = 
   if (disconnected) return { environment: "error", status: "连接中断" };
   if (!value) return { environment: "unknown", status: "" };
   const running = Boolean(value.vm_running);
-  const job = value.job?.running && !desktopPageJob(value.job) ? value.job : null;
+  const job = value.job?.running && !pageJob(value.job) ? value.job : null;
   if (job?.kind === "stop") return { environment: "stopping", status: "停止中" };
   if (job) {
     const starting = !running && STARTING_JOBS.has(job.kind);

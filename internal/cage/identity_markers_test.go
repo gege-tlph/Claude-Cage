@@ -93,6 +93,7 @@ func TestInstalledComponentsCarryNoProductIdentity(t *testing.T) {
 			"setup":         c.SetupScript(),
 			"start":         c.StartScript(),
 			"desktop":       p.Linux(ClaudeDesktopInstallScript()),
+			"desktopApps":   p.Linux(DesktopAppSupportScript()),
 			"desktopFiles":  p.Linux(DesktopFileSupportScript()),
 			"theme":         GuestThemeScript,
 			"tools":         p.Linux(ToolsUpdateScript()),

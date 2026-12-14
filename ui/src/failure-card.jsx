@@ -49,6 +49,10 @@ const TOOLS = {
   "reopen-desktop": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "install-desktop": { label: "安装 Claude Desktop", icon: <Download size={15} />, busy: "安装中", waits: true },
   "update-desktop": { label: "更新 Claude Desktop", icon: <Download size={15} />, busy: "更新中", waits: true },
+  // A plugin desktop application's page names the application (labels).
+  "open-app": { label: "打开应用", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
+  "install-app": { label: "安装应用", icon: <Download size={15} />, busy: "安装中", waits: true },
+  "update-app": { label: "更新应用", icon: <Download size={15} />, busy: "更新中", waits: true },
   "retry-update": { label: "重试更新", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   releases: { label: "查看新版本", icon: <ExternalLink size={15} /> },
   // Fills in both Quad9 addresses and checks again (dns-preset.jsx).

@@ -8,8 +8,8 @@ import (
 )
 
 func TestUnreadContributionsNamesOnlyUnknownKinds(t *testing.T) {
-	got := unreadContributions(json.RawMessage(`{"mcpServers":[],"views":[],"zeta":[],"desktopApps":[{"id":"x"}]}`))
-	if want := []string{"desktopApps", "zeta"}; !slices.Equal(got, want) {
+	got := unreadContributions(json.RawMessage(`{"mcpServers":[],"views":[],"desktopApps":[],"zeta":[],"laterKind":[{"id":"x"}]}`))
+	if want := []string{"laterKind", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("unread = %v, want %v", got, want)
 	}
 	for _, raw := range []string{``, `null`, `[]`, `{"mcpServers":[],"settings":[],"uriHandlers":[]}`} {
@@ -21,20 +21,20 @@ func TestUnreadContributionsNamesOnlyUnknownKinds(t *testing.T) {
 
 func TestManifestWithUnreadContributionIsRefusedByName(t *testing.T) {
 	_, err := parseManifest([]byte(`{"name":"desk","version":"1","description":"d","permissions":[],"kind":"guest",
-		"engines":{"cage":">=0.2.1"},"contributes":{"desktopApps":[{"id":"desk"}]}}`))
+		"engines":{"cage":">=0.2.1"},"contributes":{"laterKind":[{"id":"desk"}]}}`))
 	var unread *UnreadFeatureError
-	if !errors.As(err, &unread) || !slices.Equal(unread.Kinds, []string{"desktopApps"}) {
-		t.Fatalf("err = %v, want an UnreadFeatureError naming desktopApps", err)
+	if !errors.As(err, &unread) || !slices.Equal(unread.Kinds, []string{"laterKind"}) {
+		t.Fatalf("err = %v, want an UnreadFeatureError naming laterKind", err)
 	}
 }
 
 func TestMarketEntryNotesUnreadContributions(t *testing.T) {
 	var entry MarketEntry
 	if err := json.Unmarshal([]byte(`{"name":"desk","version":"1","kind":"guest","engines":{"cage":">=0.2.1"},
-		"contributes":{"mcpServers":[],"desktopApps":[{"id":"desk"}]}}`), &entry); err != nil {
+		"contributes":{"mcpServers":[],"laterKind":[{"id":"desk"}]}}`), &entry); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(entry.Unread, []string{"desktopApps"}) || entry.Contributes == nil {
+	if !slices.Equal(entry.Unread, []string{"laterKind"}) || entry.Contributes == nil {
 		t.Fatalf("entry = %+v", entry)
 	}
 	if got := entry.Unavailable("0.2.5"); got != NeedsFeature {

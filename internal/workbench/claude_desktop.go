@@ -58,7 +58,8 @@ result=run('systemctl','show','--property=Result','--value','desktop-session.ser
 any_running=state=='active'
 if not any_running and Path('/run').is_dir():
     for folder in Path('/run').glob('desktop-*'):
-        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
+        # A plugin desktop application (its record under desktop-apps) runs no Claude Desktop.
+        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and not Path('/usr/local/lib/desktop-apps', folder.name[8:], 'app.json').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
             any_running=True
             break
 print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','any_running':any_running,'failed':state=='failed','managed':Path('/run/desktop-session/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))

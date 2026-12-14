@@ -1,0 +1,514 @@
+package workbench
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+)
+
+func TestDesktopAppInstanceIsNeutralAndStable(t *testing.T) {
+	id := desktopAppInstance("codex", "codex")
+	if !validClaudeID(id) || id != desktopAppInstance("codex", "codex") {
+		t.Fatalf("instance %q", id)
+	}
+	if id == desktopAppInstance("codex", "other") || id == desktopAppInstance("codex-x", "codex") {
+		t.Fatal("different applications share an instance")
+	}
+	// Neither the plugin's name nor the product's reaches the environment's
+	// unit, runtime or record names.
+	if strings.Contains(id, "codex") {
+		t.Fatalf("instance %q names the plugin", id)
+	}
+	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppInstall, "remove": linuxAppRemove} {
+		if regexp.MustCompile(`desktop-app-\$app_id|desktop-\$id|desktop-\$app_id`).FindString(script) == "" && name != "session" {
+			t.Fatalf("%s does not use the instance name", name)
+		}
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			continue
+		}
+		cmd := exec.Command(bash, "-n")
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v %s", name, err, out)
+		}
+	}
+}
+
+// What a guest profile renders in the installer is the product's own: the
+// plugin's values reach the guest as the manifest gave them.
+func TestDesktopAppInstallScriptKeepsPluginValues(t *testing.T) {
+	p, err := guestprofile.New(guestprofile.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := desktopAppTarget{plugin: "p", id: desktopAppInstance("p", "a"), app: hostbridge.DesktopApp{
+		ID: "a", Title: "A", Command: []string{"/usr/bin/app", "--user=cage"},
+		Source: hostbridge.AppSource{Type: hostbridge.SourceApt, Repository: "https://apt.example.com/cage", Suite: "stable", Components: []string{"main"},
+			Key: "https://apt.example.com/key.gpg", Fingerprint: "3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4", Package: "app"},
+	}}
+	variables, err := desktopAppVariables(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := desktopAppInstallScript(p.Linux, "", variables)
+	if !strings.Contains(script, variables) {
+		t.Fatal("the plugin's values were rewritten")
+	}
+	if strings.Contains(script, "-u cage-browser") || !strings.Contains(script, "-u "+p.BrowserUsername) {
+		t.Fatal("the installer's own browser account was not rendered for the profile")
+	}
+}
+
+func TestDesktopAppVariablesQuoteManifestValues(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "resolve.py"), []byte("print('{}')\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	target := desktopAppTarget{plugin: "p", dir: dir, id: desktopAppInstance("p", "a"), app: hostbridge.DesktopApp{
+		ID: "a", Title: "A", Command: []string{"Tar App/run", "--flag=it's"}, Schemes: []string{"a-app"},
+		Source: hostbridge.AppSource{Type: hostbridge.SourceArchive, Resolve: []string{"resolve.py", "--channel", "stable"}, Hosts: []string{"dl.example.com"}},
+	}}
+	variables, err := desktopAppVariables(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "-c", variables+`printf '%s\n' "$app_id" "$app_command" "$app_resolver_kind" "$app_resolver_args" "$app_hosts" "$(printf '%s' "$app_resolver" | base64 -d)"`)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	want := target.id + "\n" + `["Tar App/run","--flag=it's"]` + "\npy\n" + `["--channel","stable"]` + "\ndl.example.com\nprint('{}')\n"
+	if strings.ReplaceAll(string(out), "\r\n", "\n") != want {
+		t.Fatalf("variables:\n%s\nwant:\n%s", out, want)
+	}
+	target.app.Source.Resolve = []string{"missing.py"}
+	if _, err := desktopAppVariables(target); err == nil {
+		t.Fatal("a missing resolver was accepted")
+	}
+}
+
+// installerStubs are commands the installer meets before any privileged step
+// a test must not take. sudo runs only reads and apt's own wrapper.
+func installerStubs(t *testing.T) string {
+	dir := t.TempDir()
+	commands := map[string]string{
+		"sudo":      "#!/bin/sh\ncase \"$1\" in env|test|find|grep) exec \"$@\";; esac\necho blocked-privileged-operation >&2; exit 97\n",
+		"apt-get":   "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/apt-requests\"\n",
+		"systemctl": "#!/bin/sh\nexit 3\n",
+		"dpkg":      "#!/bin/sh\necho arm64\n",
+		"gpg":       "#!/bin/sh\ncase \"$*\" in *--list-keys*) echo 'fpr:::::::::UNTRUSTEDKEY:';; esac\nexit 0\n",
+	}
+	for name, body := range commands {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func runInstaller(t *testing.T, target desktopAppTarget) (string, error) {
+	// The installer runs inside the Linux environment and needs its tools
+	// (flock, timeout, python3 on the standard path).
+	if runtime.GOOS != "linux" {
+		t.Skip("the installer runs inside the Linux environment")
+	}
+	stubs := installerStubs(t)
+	variables, err := desktopAppVariables(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-s")
+	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppInstall)
+	cmd.Env = append(os.Environ(), "HOME="+stubs, "PATH="+stubs+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestDesktopAppInstallerRefusesUndeclaredDownloads(t *testing.T) {
+	dir := t.TempDir()
+	resolver := `import json; print(json.dumps({"version": "2.0.0", "url": "https://elsewhere.example.net/app.tar.gz"}))`
+	if err := os.WriteFile(filepath.Join(dir, "resolve.py"), []byte(resolver), 0644); err != nil {
+		t.Fatal(err)
+	}
+	target := desktopAppTarget{plugin: "p", dir: dir, id: desktopAppInstance("p", "a"), app: hostbridge.DesktopApp{
+		ID: "a", Title: "A", Command: []string{"app"},
+		Source: hostbridge.AppSource{Type: hostbridge.SourceArchive, Resolve: []string{"resolve.py"}, Hosts: []string{"dl.example.com"}},
+	}}
+	out, err := runInstaller(t, target)
+	if err == nil || !strings.Contains(out, "desktop-app-release-host") || strings.Contains(out, "blocked-privileged-operation") {
+		t.Fatalf("undeclared host: %v\n%s", err, out)
+	}
+	for name, release := range map[string]string{
+		"plain http":  `{"version": "2.0.0", "url": "http://dl.example.com/app.tar.gz"}`,
+		"bad version": `{"version": "../2", "url": "https://dl.example.com/app.tar.gz"}`,
+		"bad digest":  `{"version": "2.0.0", "url": "https://dl.example.com/app.tar.gz", "sha256": "abc"}`,
+		"not json":    `version 2`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "resolve.py"), []byte("print("+strconvQuote(release)+")"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runInstaller(t, target)
+		if err == nil || strings.Contains(out, "blocked-privileged-operation") || !strings.Contains(out, "desktop-app-release-") {
+			t.Fatalf("%s accepted: %v\n%s", name, err, out)
+		}
+	}
+}
+
+func TestDesktopAppInstallerRefusesAnUnexpectedKey(t *testing.T) {
+	target := desktopAppTarget{plugin: "p", id: desktopAppInstance("p", "a"), app: hostbridge.DesktopApp{
+		ID: "a", Title: "A", Command: []string{"/usr/bin/app"},
+		Source: hostbridge.AppSource{Type: hostbridge.SourceApt, Repository: "https://apt.example.com/deb", Suite: "stable", Components: []string{"main"},
+			Key: "https://apt.example.com/key.gpg", Fingerprint: "3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4", Package: "app"},
+	}}
+	out, err := runInstaller(t, target)
+	if err == nil || !strings.Contains(out, "desktop-app-key-mismatch") || strings.Contains(out, "blocked-privileged-operation") {
+		t.Fatalf("unexpected key: %v\n%s", err, out)
+	}
+}
+
+func strconvQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `\'`) + "'"
+}
+
+func installTestDesktopAppPlugin(t *testing.T, s *Server, plugin, appID, title string) {
+	t.Helper()
+	dir := filepath.Join(s.hostPluginDir(), plugin)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"` + plugin + `","version":"1.0.0","description":"Test app.","engines":{"cage":">=0.2.1"},"kind":"guest","permissions":[],
+		"contributes":{"desktopApps":[{"id":"` + appID + `","title":"` + title + `",
+		"source":{"type":"apt","repository":"https://downloads.example.com/apt","suite":"stable","components":["main"],
+		"key":"https://downloads.example.com/key.asc","fingerprint":"31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE","package":"` + appID + `"},
+		"command":["/usr/bin/` + appID + `"]}]}}`
+	if err := os.WriteFile(filepath.Join(dir, hostbridge.ManifestFile), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plugin application's display follows its viewer like a Desktop
+// instance's, behind the same origin, size and environment checks.
+func TestDesktopAppResizeHTTP(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "workshop", "repo-app", "Repo App")
+	path := "/api/desktop-apps/workshop/repo-app/resize"
+	if w := request(s, "POST", path, "https://claude.ai", `{"width":1000,"height":800}`, true); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin resize: %d", w.Code)
+	}
+	if w := request(s, "GET", path, s.origin, "", true); w.Code != http.StatusNotFound {
+		t.Fatalf("resize by GET: %d", w.Code)
+	}
+	for _, body := range []string{
+		`{"width":100,"height":800}`,
+		`{"width":1000,"height":9000}`,
+		`{"width":1000,"height":800,"scale":5}`,
+		`{"width":1000,"height":800,"scale":"2;reboot"}`,
+		`{"width":1000,"height":800,"display":":0"}`,
+	} {
+		if w := request(s, "POST", path, s.origin, body, true); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid resize %s: %d", body, w.Code)
+		}
+	}
+	// The route exists: a valid size reaches the environment check.
+	if w := request(s, "POST", path, s.origin, `{"width":1000,"height":800}`, true); w.Code != http.StatusConflict {
+		t.Fatalf("resize with a stopped environment: %d %s", w.Code, w.Body.String())
+	}
+	for _, other := range []string{"/api/desktop-apps/workshop/other-app/resize", "/api/desktop-apps/other/repo-app/resize", "/api/desktop-apps/workshop/repo-app/upgrade"} {
+		if w := request(s, "POST", other, s.origin, `{"width":1000,"height":800}`, true); w.Code != http.StatusNotFound {
+			t.Fatalf("resize of %s: %d", other, w.Code)
+		}
+	}
+	s.mu.Lock()
+	s.preferences.HostPluginsOff = "workshop"
+	s.mu.Unlock()
+	if w := request(s, "POST", path, s.origin, `{"width":1000,"height":800}`, true); w.Code != http.StatusNotFound {
+		t.Fatalf("resize of a disabled plugin's application: %d", w.Code)
+	}
+}
+
+// A job on an application names it, holds the operation lock as any job
+// does, and its failure leads with the action on the application.
+func TestDesktopAppJobCarriesTarget(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "codex-app", "codex", "Codex")
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan string, 1)
+	s.desktopAppRunner = func(_ context.Context, target desktopAppTarget, action string) error {
+		ran <- target.key() + " " + action + " " + target.id
+		return usererror.Because("原因是下载的安装包无效", "重试", errors.New("fixture"), usererror.ToolInstallApp)
+	}
+	w := request(s, "POST", "/api/desktop-apps/codex-app/codex/install", s.origin, "{}", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", w.Code, w.Body.String())
+	}
+	var job Job
+	if err := json.Unmarshal(w.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Kind != "desktop-app-install" || job.Target != "codex-app/codex" {
+		t.Fatalf("job %+v", job)
+	}
+	select {
+	case got := <-ran:
+		if got != "codex-app/codex install "+desktopAppInstance("codex-app", "codex") {
+			t.Fatalf("ran %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job did not run")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for s.jobs.snapshot().Running && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	ended := s.jobs.snapshot()
+	if ended.Target != "codex-app/codex" || ended.Failure == nil || ended.Failure.Lead != "安装应用失败" && !strings.HasPrefix(ended.Error, "安装应用失败") {
+		t.Fatalf("ended %+v", ended)
+	}
+}
+
+func TestDesktopAppSessionUsesHiDPIAndForkTimeouts(t *testing.T) {
+	for _, want := range []string{
+		`display_scale=2`,
+		`printf '%s\n' "$display_scale" > "$XDG_RUNTIME_DIR/base-display-scale"`,
+		`/usr/local/libexec/display-governor`,
+		`printf '%s\n' "$!" > "$XDG_RUNTIME_DIR/xsettings.pid"`,
+		`theme-variant`,
+		`_NET_WM_STATE_MAXIMIZED_HORZ`,
+		// The default Desktop's start limit (cage.ClaudeDesktopStartTimeout).
+		`TimeoutStartSec=180`,
+		`echo desktop-stop-stuck`,
+		`desktop-app-not-installed`,
+	} {
+		if !strings.Contains(linuxAppDesktop, want) {
+			t.Fatalf("linux-app-desktop.sh lacks %q", want)
+		}
+	}
+	if cage.ClaudeDesktopStartTimeout != 180*time.Second {
+		t.Fatal("the application session's TimeoutStartSec no longer matches Claude Desktop's")
+	}
+}
+
+func TestDesktopAppFailuresFollowTheFormat(t *testing.T) {
+	cause := errors.New("exit status 1")
+	err := desktopAppInstallFailure("Codex", false, cause, "desktop-app-key-mismatch\n")
+	f, ok := usererror.AsFailure(err)
+	if !ok || f.Lead != "安装 Codex 失败" || f.Reason != "原因是厂商签名密钥与插件声明的指纹不一致" || f.Next != "在插件市场更新这个插件后重试" ||
+		!slices.Contains(f.Tools, usererror.ToolInstallApp) || slices.Contains(f.Tools, usererror.ToolStart) {
+		t.Fatalf("key mismatch: %+v", f)
+	}
+	err = desktopAppInstallFailure("Codex", true, cause, "APT_FAILED exit=100 command=apt-get install -y chatgpt\nE: Could not resolve 'persistent.oaistatic.com'\n")
+	if f, ok := usererror.AsFailure(err); !ok || f.Lead != "更新 Codex 失败" || slices.Contains(f.Tools, usererror.ToolStart) {
+		t.Fatalf("apt: %+v", f)
+	}
+	err = desktopAppInstallFailure("Codex", false, cause, "something odd\n")
+	if f, ok := usererror.AsFailure(err); !ok || f.Lead != "安装 Codex 失败" || !f.Unknown || !strings.Contains(f.Reason, "下载并安装 Codex") {
+		t.Fatalf("unrecognized: %+v", f)
+	}
+	if err := desktopAppInstallFailure("Codex", false, context.Canceled, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled: %v", err)
+	}
+	if f := desktopAppSessionFailure("Codex", "start", cause, "desktop-app-not-installed\n"); f.Level != usererror.LevelInfo || !slices.Equal(f.Tools, []string{usererror.ToolInstallApp}) {
+		t.Fatalf("not installed: %+v", f)
+	}
+	if f := desktopAppSessionFailure("Codex", "stop", cause, "desktop-stop-stuck\n"); f.Lead != "关闭 Codex 失败" || !slices.Contains(f.Tools, usererror.ToolRestart) {
+		t.Fatalf("stop stuck: %+v", f)
+	}
+}
+
+func TestDesktopInstallHostsRequireReviewedPluginContents(t *testing.T) {
+	dir := t.TempDir()
+	manifestJSON := `{"name":"antigravity-app","version":"0.1.1","description":"fixture","engines":{"cage":">=0.2.1"},"kind":"guest","permissions":[],"contributes":{"desktopApps":[{"id":"antigravity","title":"App","source":{"type":"archive","resolve":["resolve.py"],"hosts":["dl.example.org"]},"command":["app"]}]}}`
+	program := "print('reviewed resolver')\n"
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifestJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolver := filepath.Join(dir, "resolve.py")
+	if err := os.WriteFile(resolver, []byte(program), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := hostbridge.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := desktopAppTarget{plugin: manifest.Name, dir: dir, app: manifest.Contributes.DesktopApps[0], id: desktopAppInstance(manifest.Name, "antigravity")}
+	review := reviewedDesktopApps[target.plugin]
+	if plan, err := prepareDesktopAppInstall(target, review); err != nil || len(plan.httpsHosts) != 0 || plan.unreviewedPlugin != target.plugin {
+		t.Fatalf("unreviewed plugin with the reviewed name received %+v (%v)", plan, err)
+	}
+	digest, err := hostbridge.PluginDigest(dir, target.plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review.digests = []string{digest}
+	// An earlier lookup may have seen a different manifest. The installer
+	// uses the same snapshot as the grant, arguments and resolver included.
+	target.app.Command = []string{"stale-command"}
+	target.app.Source.Resolve = []string{"stale.py"}
+	plan, err := prepareDesktopAppInstall(target, review)
+	if err != nil || !slices.Equal(plan.httpsHosts, review.httpsHosts) || plan.unreviewedPlugin != "" || plan.allowedAPTAppID != "" ||
+		strings.Contains(plan.variables, "stale-command") || !strings.Contains(plan.variables, base64.StdEncoding.EncodeToString([]byte(program))) {
+		t.Fatalf("reviewed snapshot did not supply the variables and hosts: %+v (%v)", plan, err)
+	}
+	target.app = manifest.Contributes.DesktopApps[0]
+	if err := os.WriteFile(resolver, []byte("print('edited')\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := prepareDesktopAppInstall(target, review); err != nil || len(plan.httpsHosts) != 0 || plan.unreviewedPlugin != target.plugin {
+		t.Fatalf("edited resolver received %+v (%v)", plan, err)
+	}
+}
+
+func TestDesktopInstallPlanAllowsOwnAPTSource(t *testing.T) {
+	dir := t.TempDir()
+	manifestJSON := `{"name":"codex-app","version":"0.1.1","description":"fixture","engines":{"cage":">=0.2.1"},"kind":"guest","permissions":[],"contributes":{"desktopApps":[{"id":"codex","title":"Codex","source":{"type":"apt","repository":"https://persistent.oaistatic.com/codex-app-prod/linux/deb","suite":"stable","components":["main"],"key":"https://persistent.oaistatic.com/codex-app-prod/linux/repository-signing-key.gpg","fingerprint":"3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4","package":"chatgpt"},"command":["/usr/bin/chatgpt"]}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifestJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := hostbridge.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := desktopAppTarget{plugin: manifest.Name, dir: dir, app: manifest.Contributes.DesktopApps[0], id: desktopAppInstance(manifest.Name, "codex")}
+	digest, err := hostbridge.PluginDigest(dir, target.plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := reviewedDesktopApps[target.plugin]
+	review.digests = []string{digest}
+	plan, err := prepareDesktopAppInstall(target, review)
+	if err != nil || plan.allowedAPTAppID != target.id || !slices.Equal(plan.httpsHosts, review.httpsHosts) || plan.unreviewedPlugin != "" {
+		t.Fatalf("unexpected APT install plan: %+v (%v)", plan, err)
+	}
+}
+
+func TestDesktopMaintenanceProxyReportsBlockedDestinations(t *testing.T) {
+	var rejected []string
+	p := maintenanceProxy{
+		token: "fixture",
+		ctx:   context.Background(),
+		onReject: func(destination string) {
+			rejected = append(rejected, destination)
+		},
+	}
+	for _, target := range []string{"persistent.oaistatic.com:443", "persistent.oaistatic.com:443", "storage.googleapis.com:443"} {
+		req := httptest.NewRequest(http.MethodConnect, target, nil)
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("install:fixture")))
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d", target, w.Code)
+		}
+	}
+	want := []string{"persistent.oaistatic.com:443", "storage.googleapis.com:443"}
+	if !slices.Equal(rejected, want) || !slices.Equal(p.blockedDestinations(), want) {
+		t.Fatalf("rejected=%v blocked=%v want=%v", rejected, p.blockedDestinations(), want)
+	}
+	cause := errors.New("exit status 22")
+	f := maintenanceProxyFailure(cause, p.blockedDestinations(), "codex-app", "curl: (22) The requested URL returned error: 403")
+	if f == nil || !strings.Contains(f.Reason, "与已审核的版本不一致") || !strings.Contains(f.Reason, "persistent.oaistatic.com:443") {
+		t.Fatalf("unexpected unreviewed failure: %+v", f)
+	}
+	f = maintenanceProxyFailure(cause, p.blockedDestinations(), "", "Tunnel connection failed: 403 Forbidden")
+	if f == nil || !strings.Contains(f.Reason, "安装代理没有放行") || f.Next != "更新 Cage lite 后重试" {
+		t.Fatalf("unexpected policy failure: %+v", f)
+	}
+	if f := maintenanceProxyFailure(cause, p.blockedDestinations(), "codex-app", "No space left on device"); f != nil {
+		t.Fatalf("an unrelated failure was read as a refused download: %+v", f)
+	}
+}
+
+func TestDesktopMaintenanceProxyChecksOriginPerRequest(t *testing.T) {
+	const codex = "persistent.oaistatic.com"
+	const metadata = "antigravity-hub-auto-updater-974169037036.us-central1.run.app"
+	const archive = "storage.googleapis.com"
+	for _, tc := range []struct {
+		plugin, method, address string
+		allow                   bool
+	}{
+		{"codex-app", "CONNECT", codex + ":443", true},
+		{"antigravity-app", "CONNECT", metadata + ":443", true},
+		{"antigravity-app", "CONNECT", archive + ":443", true},
+		{"", "CONNECT", codex + ":443", false},
+		{"", "CONNECT", metadata + ":443", false},
+		{"codex-app", "CONNECT", archive + ":443", false},
+		{"antigravity-app", "CONNECT", codex + ":443", false},
+		{"codex-app", "GET", "http://" + codex, false},
+		{"antigravity-app", "CONNECT", metadata + ":80", false},
+		{"antigravity-app", "CONNECT", archive + ".example.org:443", false},
+	} {
+		t.Run(tc.plugin+" "+tc.address, func(t *testing.T) {
+			dialed := false
+			p := maintenanceProxy{token: "fixture", ctx: context.Background(), installHTTPSHosts: reviewedDesktopApps[tc.plugin].httpsHosts, dial: func(_ context.Context, _, address string) (net.Conn, error) {
+				dialed = true
+				if address != tc.address {
+					t.Errorf("unexpected address %s", address)
+				}
+				return nil, errors.New("offline fixture")
+			}}
+			req := httptest.NewRequest(tc.method, tc.address, nil)
+			req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("install:fixture")))
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, req)
+			if dialed != tc.allow || (!dialed && w.Code != http.StatusForbidden) {
+				t.Fatalf("dialed %v, response %d", dialed, w.Code)
+			}
+		})
+	}
+}
+
+// The maintenance script reads only the package sources it may reach: other
+// applications' sources stay out of an install that is not theirs.
+func TestMaintenanceScriptScopesAPTSources(t *testing.T) {
+	plain := maintenanceScript("true", "token", false)
+	if !strings.Contains(plain, "cage_refresh_apt_sources") || !strings.Contains(plain, "cage_apt_allowed_app_id=''") {
+		t.Fatal("the source filter is missing")
+	}
+	id := desktopAppInstance("codex-app", "codex")
+	scoped := maintenanceScriptWithAPTScope("true", "token", false, id)
+	if !strings.Contains(scoped, "cage_apt_allowed_app_id="+id) {
+		t.Fatal("the application's own source is not allowed")
+	}
+	if got := maintenanceScriptWithAPTScope("true", "token", false, "../x"); strings.Contains(got, "../x") {
+		t.Fatal("an invalid application id reached the script")
+	}
+}
+
+// The real market plugins' manifests parse (contributes.desktopApps).
+func TestMarketDesktopAppManifestsParse(t *testing.T) {
+	for _, manifest := range []string{
+		`{"name":"codex-app","displayName":"Codex","version":"0.1.1","description":"x","engines":{"cage":">=0.2.1"},"kind":"guest","permissions":[],"contributes":{"desktopApps":[{"id":"codex","title":"Codex","source":{"type":"apt","repository":"https://persistent.oaistatic.com/codex-app-prod/linux/deb","suite":"stable","components":["main"],"key":"https://persistent.oaistatic.com/codex-app-prod/linux/repository-signing-key.gpg","fingerprint":"3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4","package":"chatgpt"},"command":["/usr/bin/chatgpt"],"schemes":["codex"],"packages":["git"]}]}}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, hostbridge.ManifestFile), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hostbridge.LoadManifest(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
