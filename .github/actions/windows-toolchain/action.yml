@@ -43,6 +43,9 @@ runs:
           mingw-w64-ucrt-x86_64-glib2
           mingw-w64-ucrt-x86_64-pixman
           mingw-w64-ucrt-x86_64-libslirp
+          mingw-w64-ucrt-x86_64-libepoxy
+          mingw-w64-ucrt-x86_64-virglrenderer
+          mingw-w64-ucrt-x86_64-SDL2
           mingw-w64-ucrt-x86_64-dtc
           mingw-w64-ucrt-x86_64-ninja
           mingw-w64-ucrt-x86_64-python
