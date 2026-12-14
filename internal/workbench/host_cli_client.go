@@ -627,6 +627,12 @@ func cliExchange(ctx context.Context, controller *controllerClient, in hostCLIRe
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
+	// Send only the calling terminal's color capability. The controller can
+	// outlive this terminal and have different environment variables.
+	if in.Action == "run" || in.Action == "run-by-name" {
+		color := os.Getenv("COLORTERM")
+		in.TrueColor = color == "truecolor" || color == "24bit"
+	}
 	if err = ws.WriteJSON(in); err != nil {
 		return 1, err
 	}

@@ -46,7 +46,7 @@ func TestHostCLIProtocolRunsNativeArgvAndPipes(t *testing.T) {
 	// The CLI launch, stdin/EOF, two output streams and exit status travel
 	// through the real authenticated controller and the OpenSSH executable.
 	probe := filepath.Join(home, "claude")
-	script := "#!/usr/bin/env python3\nimport sys,os,json\nprint(json.dumps([sys.argv[1:],sys.stdin.read(),os.getcwd()]))\nprint('diagnostic',file=sys.stderr)\nsys.exit(27)\n"
+	script := "#!/usr/bin/env python3\nimport sys,os,json\nprint(json.dumps([sys.argv[1:],sys.stdin.read(),os.getcwd(),os.getenv('COLORTERM','')]))\nprint('diagnostic',file=sys.stderr)\nsys.exit(27)\n"
 	if err := os.WriteFile(probe, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +70,17 @@ func TestHostCLIProtocolRunsNativeArgvAndPipes(t *testing.T) {
 	args := []string{"-p", "--output-format", "json", "two words", "中文", "", "a\nb", "--", "login"}
 	var out, errorsOut bytes.Buffer
 	pipe := strings.Repeat("流\n", 50_000)
+	t.Setenv("COLORTERM", "truecolor")
 	code, e := cliExchange(ctx, c, hostCLIRequest{Action: "run", Args: args, Directory: dir}, strings.NewReader(pipe), &out, &errorsOut, nil)
 	if e != nil || code != 27 || errorsOut.String() != "diagnostic\n" {
 		t.Fatalf("code=%d err=%v stdout=%q stderr=%q", code, e, out.String(), errorsOut.String())
 	}
 	var actual []json.RawMessage
-	if e = json.Unmarshal(out.Bytes(), &actual); e != nil || len(actual) != 3 {
+	if e = json.Unmarshal(out.Bytes(), &actual); e != nil || len(actual) != 4 {
 		t.Fatalf("invalid stdout %q", out.String())
+	}
+	if string(actual[3]) != `"truecolor"` {
+		t.Fatalf("CLI did not receive terminal color support: %s", actual[3])
 	}
 	var argv []string
 	var input, cwd string

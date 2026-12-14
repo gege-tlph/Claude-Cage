@@ -36,6 +36,7 @@ type hostCLIRequest struct {
 	Directory  string
 	TTY        bool
 	Cols, Rows uint16
+	TrueColor  bool `json:",omitempty"`
 	// CloseOnDisconnect ends this request's own interactive PTY when its host
 	// client goes away. Without it the session stays reconnectable from the
 	// workbench. Omitted when false so default requests are unchanged.
@@ -476,6 +477,9 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 		return nil, err
 	}
 	script := "exec " + shellescape.QuoteCommand(append(prefix, args...))
+	if in.TrueColor {
+		script = "COLORTERM=truecolor " + script
+	}
 	if cwd == "" {
 		script = "cd \"$HOME\" && " + script
 	} else {
