@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: Copyright The Lima Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package gpuchoice carries a request for host GPU rendering to the QEMU
+// driver: a file in the instance directory, written before a start and
+// removed for a start without it.
+//
+// With a request on a Windows host, QEMU gets a virtio-gpu-gl device with
+// one output per head, rendered by Mesa's D3D12 driver on the host GPU, and
+// the SDL display in embedded mode: each output's window starts hidden and
+// borderless, titled cage-head-<index>, for the desktop program to place.
+package gpuchoice
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const (
+	requestFile = "cage-gpu.json"
+	attemptFile = "cage-gpu-attempt.json"
+	// MaxHeads is QEMU's limit for virtio-gpu outputs.
+	MaxHeads = 16
+)
+
+// Request describes the GPU display of one start.
+type Request struct {
+	// Heads is the number of outputs, 1 to MaxHeads.
+	Heads int `json:"heads"`
+	// Width and Height are each output's size before the guest sets one.
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	// Adapter names the host GPU Mesa renders on; "" lets Mesa choose.
+	Adapter string `json:"adapter,omitempty"`
+}
+
+func (r Request) validate() error {
+	if r.Heads < 1 || r.Heads > MaxHeads {
+		return fmt.Errorf("GPU heads %d: QEMU accepts 1 to %d", r.Heads, MaxHeads)
+	}
+	if r.Width < 320 || r.Height < 200 || r.Width > 8192 || r.Height > 8192 {
+		return fmt.Errorf("GPU output size %dx%d is outside 320x200 to 8192x8192", r.Width, r.Height)
+	}
+	return nil
+}
+
+func write(path string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
+}
+
+// Set makes the next start of the instance in instanceDir use r.
+func Set(instanceDir string, r Request) error {
+	if err := r.validate(); err != nil {
+		return err
+	}
+	return write(filepath.Join(instanceDir, requestFile), r)
+}
+
+// Clear makes the next start run without the GPU display.
+func Clear(instanceDir string) error {
+	if err := os.Remove(filepath.Join(instanceDir, requestFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Get reads the request for a start. A request that does not validate is
+// treated as none.
+func Get(instanceDir string) (Request, bool) {
+	var r Request
+	data, err := os.ReadFile(filepath.Join(instanceDir, requestFile))
+	if err != nil || json.Unmarshal(data, &r) != nil || r.validate() != nil {
+		return Request{}, false
+	}
+	return r, true
+}
+
+// Attempted records that a start used r; Used reports it.
+func Attempted(instanceDir string, r Request) error {
+	return write(filepath.Join(instanceDir, attemptFile), r)
+}
+
+// Used reports whether a start of the instance in instanceDir since the
+// given time had the GPU display.
+func Used(instanceDir string, since time.Time) bool {
+	info, err := os.Stat(filepath.Join(instanceDir, attemptFile))
+	return err == nil && !info.ModTime().Before(since)
+}
+
+// Device is the QEMU -device value for r.
+func Device(r Request) string {
+	return fmt.Sprintf("virtio-gpu-gl-pci,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", r.Heads, r.Width, r.Height)
+}
+
+// Display is the QEMU -display value for a GPU start.
+const Display = "sdl,gl=core,window-close=off"
+
+// Env is what QEMU's environment gains for r: Mesa's D3D12 driver (on the
+// named adapter), the embedded SDL display, and per-monitor DPI awareness so
+// that a window's pixels are the guest's pixels.
+func Env(r Request) []string {
+	env := []string{
+		"GALLIUM_DRIVER=d3d12",
+		"CAGE_SDL_EMBED=1",
+		"SDL_WINDOWS_DPI_AWARENESS=permonitorv2",
+		"SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0",
+	}
+	if r.Adapter != "" {
+		env = append(env, "MESA_D3D12_DEFAULT_ADAPTER_NAME="+r.Adapter)
+	}
+	return env
+}
