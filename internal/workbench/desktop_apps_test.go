@@ -887,3 +887,57 @@ func TestDesktopAppClearHTTP(t *testing.T) {
 		t.Fatalf("data with the environment down: %d", w.Code)
 	}
 }
+
+// 导出 packs the chosen sets, paths kept relative to the home, and is
+// registered as a download that is streamed once.
+func TestDesktopAppExport(t *testing.T) {
+	codex := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex", Title: "Codex"}, id: "0123456789abcdef01234567"}
+	script, err := desktopAppExportScript(codex, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{" .codex;", "desktop-app-running", "desktop-app-empty", "tar --create --gzip --file=-"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("records export lacks %s:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, ".config/Codex") || strings.Contains(script, "rm ") {
+		t.Fatalf("records export takes data or removes:\n%s", script)
+	}
+	day := time.Date(2026, 12, 15, 9, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		title         string
+		data, records bool
+		want          string
+	}{
+		{"Codex", true, false, "Codex-数据-20261215.tar.gz"},
+		{"Codex", true, true, "Codex-数据与会话记录-20261215.tar.gz"},
+		{"A/B:C", false, true, "A_B_C-会话记录-20261215.tar.gz"},
+	} {
+		if got := desktopAppExportName(c.title, c.data, c.records, day); got != c.want {
+			t.Fatalf("name %q, want %q", got, c.want)
+		}
+	}
+	var exports desktopAppExports
+	id := exports.add(desktopAppExport{target: codex, data: true, name: "x.tar.gz"})
+	if !browserFileID.MatchString(id) {
+		t.Fatalf("export id %q is not a download id", id)
+	}
+	if _, ok := exports.get(id, false); !ok {
+		t.Fatal("export not found")
+	}
+	if _, ok := exports.get(id, true); !ok {
+		t.Fatal("export not taken")
+	}
+	if _, ok := exports.get(id, false); ok {
+		t.Fatal("export streamed twice")
+	}
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "workshop", "repo-app", "Repo App")
+	if w := request(s, "POST", "/api/desktop-apps/workshop/repo-app/export", s.origin, `{}`, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("export without a choice: %d", w.Code)
+	}
+	if w := request(s, "POST", "/api/desktop-apps/workshop/repo-app/export", s.origin, `{"data":true}`, true); w.Code != http.StatusConflict {
+		t.Fatalf("export with the environment down: %d", w.Code)
+	}
+}

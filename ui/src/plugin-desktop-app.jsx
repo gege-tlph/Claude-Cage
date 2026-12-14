@@ -21,6 +21,7 @@ import {
   desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
 import { iconAccent } from "./icon-accent.mjs";
+import { AppDataMenu } from "./app-data-menu";
 import "./claude-desktop.css";
 
 // The job or opening whose failure the user closed, per application, for this
@@ -76,6 +77,8 @@ export function PluginDesktopApp({
   // What of the application's data the environment keeps (desktop_apps.go
   // dataPaths), read while it is not running; null until read.
   const [dataSizes, setDataSizes] = useState(null);
+  // The 数据管理 popup's button, while it is open.
+  const [dataMenu, setDataMenu] = useState(null);
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [accent, setAccent] = useState("");
@@ -284,17 +287,20 @@ export function PluginDesktopApp({
     <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("update", event.currentTarget)}>
       <Download size={15} aria-hidden="true" />{tr("更新应用")}
     </button>
+    <button type="button" className="quiet-button" disabled={!canRun} aria-expanded={Boolean(dataMenu)}
+      onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
+      <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
+    </button>
     <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("remove", event.currentTarget)}>
       <Trash2 size={15} aria-hidden="true" />{tr("卸载")}
-    </button>
-    <button type="button" className="quiet-button" disabled={!canRun || !appHasData(dataSizes)} onClick={(event) => run("clear", event.currentTarget)}>
-      <DatabaseZap size={15} aria-hidden="true" />{tr("清除数据")}
     </button>
   </>;
   return (
     <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
       style={accent ? { "--veil-accent": accent } : undefined}>
       {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
+      {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
+        onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
       {directoryRequest && <ProjectDialog
         key={directoryRequest.id}
         status={status}
@@ -366,10 +372,10 @@ export function PluginDesktopApp({
                 <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
               </button>
             )}
-            // Removed, its data may stay: 清除数据 under 下载并安装.
+            // Removed, its data may stay: 数据管理 under 下载并安装.
             control={state && appHasData(dataSizes) && <button type="button" className="quiet-button" disabled={!canRun}
-              onClick={(event) => run("clear", event.currentTarget)}>
-              <DatabaseZap size={15} aria-hidden="true" />{tr("清除数据")}
+              aria-expanded={Boolean(dataMenu)} onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
+              <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
             </button>} />
         )}
       </div>

@@ -354,7 +354,7 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "data": true}
-	post := map[string]bool{"install": true, "update": true, "remove": true, "clear": true, "start": true, "stop": true, "resize": true}
+	post := map[string]bool{"install": true, "update": true, "remove": true, "clear": true, "export": true, "start": true, "stop": true, "resize": true}
 	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
 		http.NotFound(w, r)
 		return
@@ -375,12 +375,16 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		if size, scale, ok = readDisplaySize(w, r); !ok {
 			return
 		}
-	} else if action == "remove" || action == "clear" {
+	} else if action == "remove" || action == "clear" || action == "export" {
 		if !readJSON(w, r, &clear) {
 			return
 		}
 		if action == "clear" && !clear.Data && !clear.Records {
 			http.Error(w, "未选择要清除的数据", http.StatusBadRequest)
+			return
+		}
+		if action == "export" && !clear.Data && !clear.Records {
+			http.Error(w, "未选择要导出的数据", http.StatusBadRequest)
 			return
 		}
 	} else if r.Method == http.MethodPost {
@@ -421,6 +425,9 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 			state.Error = op.failure.Error()
 		}
 		jsonReply(w, state)
+		return
+	case "export":
+		s.registerDesktopAppExport(w, r, target, clear.Data, clear.Records)
 		return
 	case "data":
 		script, err := desktopAppDataScript(target, false, false)

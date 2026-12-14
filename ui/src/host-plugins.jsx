@@ -505,7 +505,7 @@ function PluginPageIcon({ src }) {
 // A desktop application's entry is a row like a Claude Desktop instance's:
 // ● while it runs, and 关闭 among the row's actions (onStop, with the
 // button as the confirmation's anchor). running: by plugin/app key.
-// onData(page, button): 清除数据 on an application's entry, before 关闭.
+// onData(page, button): 数据管理 on an application's entry, before 关闭.
 // closing: the keys of applications closed from here, until they end.
 export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, closing = [], onOpen, onStop, onData }) {
   const tr = useTranslation();
@@ -524,7 +524,7 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {
             {runs && <span className="account-desktop-status" aria-hidden="true">●</span>}
           </button>
           {(onData || runs && onStop) && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
-            {onData && <button type="button" className="icon-button" aria-label={tr("清除数据")} title={tr("清除数据")}
+            {onData && <button type="button" className="icon-button" aria-label={tr("数据管理")} title={tr("数据管理")}
               onClick={(event) => onData(page, event.currentTarget)}>
               <DatabaseZap size={14} />
             </button>}

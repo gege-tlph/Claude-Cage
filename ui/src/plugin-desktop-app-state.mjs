@@ -111,11 +111,12 @@ export function appDataSize(bytes) {
 // appDataChecks: the two sets of an application's data (desktop_apps.go
 // dataPaths), with their sizes when read. 清除数据 starts with the data
 // ticked; 卸载 with neither. requires: the check they follow, if any.
-export function appDataChecks(sizes, { clearing = false, requires = "" } = {}) {
+// neutral: the sets' own names, for 数据管理 (导出 as well as 清除).
+export function appDataChecks(sizes, { clearing = false, requires = "", neutral = false } = {}) {
   const detail = (bytes) => sizes ? appDataSize(bytes) : "";
   return [
-    { key: "data", label: "删除应用数据", detail: detail(sizes?.data_bytes), checked: clearing, ...(requires ? { requires } : {}) },
-    { key: "records", label: "删除会话记录与登录", detail: detail(sizes?.records_bytes), checked: false, ...(requires ? { requires } : {}) },
+    { key: "data", label: neutral ? "应用数据" : "删除应用数据", detail: detail(sizes?.data_bytes), checked: clearing, ...(requires ? { requires } : {}) },
+    { key: "records", label: neutral ? "会话记录与登录" : "删除会话记录与登录", detail: detail(sizes?.records_bytes), checked: false, ...(requires ? { requires } : {}) },
   ];
 }
 

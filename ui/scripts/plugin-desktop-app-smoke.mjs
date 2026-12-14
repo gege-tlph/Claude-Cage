@@ -14,9 +14,18 @@ const plugin = {
 };
 const app = { id: "0123456789abcdef01234567", installed: false, running: false, failed: false };
 const actions = [];
+// What 导出 asked for.
+const exports = [];
 let failNext = true;
 let failStart = false;
+const saves = [];
 const { page, browser, state, errors } = await createWorkbench({
+  // 导出 saves through the shell's 另存为, as a browser download does.
+  nativeRequest: (body) => {
+    if (body?.action !== "saveBrowserDownload") return null;
+    saves.push(body);
+    return { path: "D:\\Backup\\" + body.name };
+  },
   beforeNavigate(page, state) {
     // The browser's events come from the test: every stream is kept, by URL.
     page.addInitScript(() => {
@@ -37,6 +46,10 @@ const { page, browser, state, errors } = await createWorkbench({
       const action = path.split("/").at(-1);
       // What the environment keeps of the application, for 卸载 and 清除数据.
       if (path.endsWith("/data")) return route.fulfill({ json: { data_bytes: 2040109466, records_bytes: 218103808 } });
+      if (path.endsWith("/export")) {
+        exports.push(route.request().postDataJSON());
+        return route.fulfill({ json: { id: "8d0f5a52-6b2c-4c1e-9a43-2f4f0d6b1c11", name: "Codex-数据-20261215.tar.gz", bytes: 2040109466 } });
+      }
       if (route.request().method() === "GET") return route.fulfill({ json: app });
       actions.push(action);
       if (action === "start" || action === "stop") {
@@ -123,11 +136,26 @@ try {
   assert.match(await removeDialog.locator(".modal-checks").innerText(), /1\.9 GB[\s\S]*208 MB/);
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
-  // 清除数据 starts with the application's data ticked, its records not.
-  await page.getByRole("button", { name: "清除数据", exact: true }).click();
+  // 数据管理, before 卸载: the two sets with their sizes, the data on and
+  // the records off; 导出 asks for what is on and saves the file the reply
+  // names; 清除 asks first.
+  const tools = await page.locator(".plugin-desktop-app .quiet-button").allInnerTexts();
+  assert.ok(tools.indexOf("数据管理") >= 0 && tools.indexOf("数据管理") < tools.indexOf("卸载"), tools.join(","));
+  await page.getByRole("button", { name: "数据管理", exact: true }).click();
+  const dataMenu = page.getByRole("dialog", { name: "Codex 数据管理", exact: true });
+  await dataMenu.waitFor();
+  assert.equal(await dataMenu.getByRole("switch", { name: /应用数据/ }).isChecked(), true);
+  assert.equal(await dataMenu.getByRole("switch", { name: /会话记录与登录/ }).isChecked(), false);
+  assert.match(await dataMenu.innerText(), /1\.9 GB[\s\S]*208 MB/);
+  assert.equal(await dataMenu.evaluate((el) => el.offsetWidth), 264, "one width wherever it opens");
+  await dataMenu.getByRole("button", { name: "导出", exact: true }).click();
+  await page.getByText("已导出到 D:\\Backup\\Codex-数据-20261215.tar.gz").waitFor();
+  assert.deepEqual(exports, [{ data: true, records: false }]);
+  assert.deepEqual(saves.map(({ id, name }) => [id, name]), [["8d0f5a52-6b2c-4c1e-9a43-2f4f0d6b1c11", "Codex-数据-20261215.tar.gz"]]);
+  await dataMenu.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "数据管理", exact: true }).click();
+  await dataMenu.getByRole("button", { name: "清除", exact: true }).click();
   const clearDialog = page.getByRole("dialog", { name: "清除 Codex 的数据？", exact: true });
-  assert.equal(await clearDialog.getByRole("checkbox", { name: "删除应用数据" }).isChecked(), true);
-  assert.equal(await clearDialog.getByRole("checkbox", { name: "删除会话记录与登录" }).isChecked(), false);
   await clearDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("clear"), false, "取消 sends nothing");
   // No header over the page, as over Claude Desktop; with the sidebar

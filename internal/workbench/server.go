@@ -66,6 +66,7 @@ type Server struct {
 	desktopAppRunner       func(context.Context, desktopAppTarget, string) error // a plugin desktop application's job, in tests
 	desktopAppOpRunner     func(context.Context, desktopAppTarget, string) error // its opening or closing, in tests
 	desktopAppOps          desktopAppOpManager
+	desktopAppExports      desktopAppExports
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks

@@ -1,0 +1,28 @@
+/* 数据管理 of a plugin desktop application (app-data-menu.jsx): the popup
+   menu's switch rows with each set's size before the switch, then 导出 and
+   清除 side by side. */
+/* One width wherever it opens and whatever it shows (sizes, a spinner or
+   an error). */
+.app-data-menu { width: 264px; min-width: 264px; }
+.app-data-row > span:first-child { flex: 1 1 auto; min-width: 0; }
+.app-data-size {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 56px;
+  color: var(--muted);
+  font-size: 0.8571rem;
+  font-variant-numeric: tabular-nums;
+}
+.app-data-error { margin: 4px 10px 6px; color: var(--danger, #c0392b); font-size: 0.8571rem; }
+.app-data-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 5px 2px;
+  border-top: 1px solid var(--line);
+}
+.app-data-actions > .quiet-button { justify-content: center; gap: 6px; }
+.app-data-actions > .quiet-button.danger:not(:disabled) { color: var(--danger, #c0392b); }

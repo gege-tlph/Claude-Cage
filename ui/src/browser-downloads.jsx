@@ -210,7 +210,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
   return files;
 }
 
-async function saveDownload(item) {
+export async function saveDownload(item) {
   if (!nativeAvailable()) {
     const link = document.createElement("a");
     link.href = runtimeURL(

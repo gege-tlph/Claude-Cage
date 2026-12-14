@@ -53,7 +53,8 @@ import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp } from "./plugin-desktop-app";
-import { appConfirm, appDataChecks, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { appConfirm, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { AppDataMenu } from "./app-data-menu";
 import { useDesktopAppsRunning } from "./desktop-apps-running.js";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
@@ -800,19 +801,9 @@ function App() {
     finally { setClosingApps((keys) => keys.filter((item) => item !== key)); }
     appsRunning.refresh();
   };
-  // 清除数据 on an application's entry: the page's question with the sizes
-  // read now, floating under the button; the job is the page's, open or not.
-  const clearAppFromSidebar = async (page, anchor) => {
-    const path = desktopAppPath(page.plugin, page.app.id);
-    const sizes = await api(path + "/data").catch(() => null);
-    const running = Boolean(appsRunning.running[`${page.plugin}/${page.app.id}`]);
-    const answer = await confirm({ ...appConfirm("clear", page.title, running), checks: appDataChecks(sizes, { clearing: true }), anchor });
-    const body = { data: Boolean(answer?.checks?.data), records: Boolean(answer?.checks?.records) };
-    if (!answer || (!body.data && !body.records)) return;
-    try { await api(path + "/clear", body); }
-    catch (error) { notify(error.message, "error"); }
-    appsRunning.refresh();
-  };
+  // 数据管理 on an application's entry: the popup under its button.
+  const [appDataMenu, setAppDataMenu] = useState(null);
+  const openAppData = (page, anchor) => setAppDataMenu((current) => current?.anchor === anchor ? null : { page, anchor });
   // Settings saved while the environment runs that apply at its next start
   // (下次启动生效): the status bar's 待重启 is the reminder; asked only from it.
   const restartPending = status?.vm_running ? status.restart_pending ?? [] : [];
@@ -2535,6 +2526,9 @@ function App() {
           </div>
         </Modal>
       )}
+      {appDataMenu && <AppDataMenu anchor={appDataMenu.anchor} plugin={appDataMenu.page.plugin} app={appDataMenu.page.app}
+        title={appDataMenu.page.title} running={Boolean(appsRunning.running[`${appDataMenu.page.plugin}/${appDataMenu.page.app.id}`])}
+        onClose={() => setAppDataMenu(null)} onConfirm={confirm} onNotify={notify} />}
       {toast && <Notice text={toast} tone={toastTone} count={toastCount} action={toastAction} onClose={() => setToast("")} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
@@ -2700,7 +2694,7 @@ function App() {
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
               running: appsRunning.running, closing: closingApps, onStopApp: stopAppFromSidebar,
-              onAppData: status?.vm_running && status?.ready ? clearAppFromSidebar : undefined } : null}
+              onAppData: status?.vm_running && status?.ready ? openAppData : undefined } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}
