@@ -18,6 +18,14 @@ let failNext = true;
 let failStart = false;
 const { page, browser, state, errors } = await createWorkbench({
   beforeNavigate(page, state) {
+    // The browser's events come from the test: every stream is kept, by URL.
+    page.addInitScript(() => {
+      window.testStreams = [];
+      window.EventSource = class extends EventTarget {
+        constructor(url) { super(); this.url = String(url); window.testStreams.push(this); queueMicrotask(() => this.onopen?.()); }
+        close() { window.testStreams = window.testStreams.filter(stream => stream !== this); }
+      };
+    });
     Object.assign(state.status, { local_vm_storage: true, vm_running: true, ready: true, account_desktops_supported: true });
     page.route("**/api/host-tools**", route => route.fulfill({ json: { directory: "/tmp/plugins", enabled: true, available: true,
       plugins: [plugin], catalog: [], entries: [], drafts: [], grants: [] } }));
@@ -114,6 +122,17 @@ try {
   await reveal.waitFor();
   await reveal.click();
   await page.getByRole("button", { name: "收起侧栏" }).first().waitFor();
+  // A page the application opens (its sign-in) shows the browser; the
+  // application taking the sign-in link back shows its page again.
+  await page.waitForFunction(() => window.testStreams.some(stream => stream.url.includes("/browser/events") && stream.onmessage));
+  const browserEvent = (data) => page.evaluate((data) => {
+    for (const stream of window.testStreams) if (stream.url.includes("/browser/events")) stream.onmessage?.({ data: JSON.stringify(data) });
+  }, data);
+  const signIn = { id: "tab-sign-in", title: "Sign in", url: "https://auth.example.test/", kind: "web" };
+  await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], focus: true });
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor({ state: "detached" });
+  await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], appFocus: true });
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("plugin desktop app smoke passed");
 } finally {

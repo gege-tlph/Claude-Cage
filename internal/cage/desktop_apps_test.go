@@ -9,8 +9,9 @@ import (
 )
 
 // A browser link of a scheme a desktop application registered goes to the
-// application's opener on standard input; any other scheme keeps going to
-// the file broker as before.
+// application's opener on standard input, and then the workbench is told to
+// show the application again (/app-focus, without the link); any other
+// scheme keeps going to the file broker as before.
 func TestGuestOpenHandsAppSchemesToTheirApplication(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()
@@ -24,10 +25,12 @@ func TestGuestOpenHandsAppSchemesToTheirApplication(t *testing.T) {
 	}
 	opener := filepath.Join(dir, "opener")
 	files := filepath.Join(dir, "files")
+	node := filepath.Join(dir, "node")
 	for path, body := range map[string]string{
 		opener:                     "#!/bin/sh\nprintf 'app %s %s\\n' \"$*\" \"$(cat)\"",
 		files:                      "#!/bin/sh\nprintf 'files %s\\n' \"$*\"",
-		filepath.Join(bin, "sudo"): "#!/bin/sh\nshift 4\nexec \"$@\"",
+		node:                       "#!/bin/sh\nprintf 'focus %s [%s]\\n' \"$4\" \"$(cat)\"",
+		filepath.Join(bin, "sudo"): "#!/bin/sh\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\nexec \"$@\"",
 		filepath.Join(bin, "id"):   "#!/bin/sh\nprintf '%s' \"$TEST_IDENTITY\"",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0755); err != nil {
@@ -35,10 +38,10 @@ func TestGuestOpenHandsAppSchemesToTheirApplication(t *testing.T) {
 		}
 	}
 	script := strings.NewReplacer("/usr/local/lib/desktop-apps/schemes", registry, "/usr/local/bin/desktop-app-open", opener,
-		"/usr/local/libexec/desktop-files", files).Replace(guestOpen)
+		"/usr/local/libexec/desktop-files", files, "/usr/bin/node", node).Replace(guestOpen)
 	for _, identity := range []string{"cage", "cage-browser"} {
 		for link, want := range map[string]string{
-			"codex://auth/callback?code=private-fixture": "app --stdin codex://auth/callback?code=private-fixture\n",
+			"codex://auth/callback?code=private-fixture": "app --stdin codex://auth/callback?code=private-fixture\nfocus /app-focus []\n",
 			"other://auth":            "files --open other://auth\n",
 			"file:///home/user/a.txt": "files --open file:///home/user/a.txt\n",
 			"codex+x://auth":          "files --open codex+x://auth\n",

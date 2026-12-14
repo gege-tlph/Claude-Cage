@@ -478,6 +478,12 @@ function App() {
   const openPage = pages.find(page => page.key === pluginView);
   // A plugin desktop application's page is open (plugin-desktop-app.jsx).
   const appPageOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
+  // The application page the browser stepped in front of: a page the
+  // application opened (its sign-in) shows the browser, and the
+  // application taking the sign-in link back shows its page again.
+  const appPageShown = useRef("");
+  appPageShown.current = appPageOpen ? pluginView : "";
+  const appBeforeBrowser = useRef("");
   const floatingPages = floatingPluginViews
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
@@ -1889,6 +1895,16 @@ function App() {
       if (!browserDismissed.current && b.active && b.focus) {
         setDesktopOpen(false);
         setHome(false);
+        if (appPageShown.current) {
+          appBeforeBrowser.current = appPageShown.current;
+          setManagementPage("");
+        }
+      }
+      if (b.appFocus && appBeforeBrowser.current) {
+        setSettingsOpen(false);
+        setPluginView(appBeforeBrowser.current);
+        setManagementPage("plugin-view");
+        appBeforeBrowser.current = "";
       }
       if (
         b.active && !closingHidden(b.active) &&

@@ -151,7 +151,11 @@ case "${1:-}" in
           else
             printf '%s' "$1" | sudo -n -H -u cage /usr/local/bin/desktop-app-open --stdin
           fi
-          exit $?
+          # Published only after the application took the link, as for
+          # Claude Desktop: the workbench shows the application's page again.
+          # The browser service never receives the link.
+          send_browser_request /app-focus "" "" "" "" || :
+          exit 0
         fi
         ;;
     esac
