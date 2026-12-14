@@ -48,6 +48,14 @@ type guestSession struct {
 	conn    *guestSessionConn
 	retryAt time.Time
 	idle    *time.Timer
+	// opening ends when the connection being opened is ready or failed.
+	// The opening runs outside mu: callers that do not need the connection
+	// being opened, and close, do not wait for it.
+	opening chan struct{}
+	// openErr is why the last opening failed; it is given until retryAt.
+	openErr error
+	// epoch counts close calls: a connection opened across one is not kept.
+	epoch uint64
 }
 
 type guestSessionConn struct {
@@ -129,8 +137,9 @@ func openGuestSession(parent context.Context, command func(context.Context) *exe
 	}
 	conn := &guestSessionConn{cancel: cancel, stdin: stdin, waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
 	output := bufio.NewReaderSize(stdout, 64<<10)
-	ready := make(chan error, 1)
+	ready, readerDone := make(chan error, 1), make(chan struct{})
 	go func() {
+		defer close(readerDone)
 		// A login shell may print before the server starts.
 		for skipped := 0; skipped < 64; skipped++ {
 			line, err := output.ReadString('\n')
@@ -154,6 +163,12 @@ func openGuestSession(parent context.Context, command func(context.Context) *exe
 	}
 	if err != nil {
 		conn.close()
+		// Wait reads no more after it returns: the start's reader ends
+		// first, as the closed process ends its output.
+		select {
+		case <-readerDone:
+		case <-time.After(2 * time.Second):
+		}
 		_ = cmd.Wait()
 		return nil, err
 	}
@@ -185,15 +200,36 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 	if conn == nil || !conn.alive() {
 		g.conn = nil
 		if time.Now().Before(g.retryAt) {
+			err = g.openErr
+			g.openErr = nil
 			g.mu.Unlock()
-			return reply, false, errGuestSessionEnded
-		}
-		if conn, err = openGuestSession(lifetime, command); err != nil {
-			g.retryAt = time.Now().Add(guestSessionRetry)
-			g.mu.Unlock()
+			if err == nil {
+				err = errGuestSessionEnded
+			}
 			return reply, false, err
 		}
-		g.conn = conn
+		if g.opening == nil {
+			g.open(lifetime, command)
+		}
+		opening := g.opening
+		g.mu.Unlock()
+		select {
+		case <-opening:
+		case <-ctx.Done():
+			return reply, false, ctx.Err()
+		}
+		// One opening per call: a connection that failed, ended at once or
+		// was closed meanwhile leaves the caller to a connection of its own.
+		g.mu.Lock()
+		if conn = g.conn; conn == nil || !conn.alive() {
+			err = g.openErr
+			g.openErr = nil
+			g.mu.Unlock()
+			if err == nil {
+				err = errGuestSessionEnded
+			}
+			return reply, false, err
+		}
 	}
 	if g.idle != nil {
 		g.idle.Stop()
@@ -238,6 +274,32 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 		forget()
 		return reply, true, errGuestSessionEnded
 	}
+}
+
+// open starts opening a connection in the background; g.mu is held. The
+// connection outlives the caller that asked for it: it ends with lifetime.
+func (g *guestSession) open(lifetime context.Context, command func(context.Context) *exec.Cmd) {
+	opening, epoch := make(chan struct{}), g.epoch
+	g.opening = opening
+	go func() {
+		conn, err := openGuestSession(lifetime, command)
+		g.mu.Lock()
+		g.opening = nil
+		switch {
+		case err != nil:
+			g.retryAt, g.openErr = time.Now().Add(guestSessionRetry), err
+		case g.epoch != epoch:
+			conn.close()
+		default:
+			g.conn = conn
+		}
+		g.mu.Unlock()
+		close(opening)
+		if err == nil {
+			// Closes after the idle period when no caller uses it.
+			g.release(conn)
+		}
+	}()
 }
 
 // abandon closes a stalled connection and holds off reopening it, so the
@@ -288,7 +350,8 @@ func (g *guestSession) close() {
 		g.conn.close()
 		g.conn = nil
 	}
-	g.retryAt = time.Time{}
+	g.retryAt, g.openErr = time.Time{}, nil
+	g.epoch++
 }
 
 // guestShared runs a script on the shared connection. ok is false when the

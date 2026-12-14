@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +20,11 @@ import (
 // serves one MCP tool reporting its arguments and process, after an
 // optional start-up delay.
 func TestMain(m *testing.M) {
+	if os.Getenv("TEST_GUEST_SESSION_HANG") != "" {
+		// A guest control session that never starts its server.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
 	if out := os.Getenv("TEST_CODEX_ENV_OUT"); out != "" {
 		runTestCodexEnvHelper(out)
 		return

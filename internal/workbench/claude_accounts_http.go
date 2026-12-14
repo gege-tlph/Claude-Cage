@@ -123,10 +123,10 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		err = s.refreshClaudeUsage(r.Context(), input)
 	case "update", "scheduling":
 		if input.ProxyNodeID != nil {
-			// Polling, not a blocking Lock() (op_shared.go): it still waits,
-			// without holding off what runs beside the install. A client that
-			// has gone gets no reply, as below.
-			if s.waitOpLock(r.Context(), false) != nil {
+			// A usage lookup on the previous route is waited for before the
+			// operation lock, which would otherwise hold off every other
+			// operation for as long as the lookup runs (up to 20 s).
+			if s.waitOpLockUsageIdle(r.Context(), input.ID) != nil {
 				return
 			}
 			defer s.op.Unlock()
@@ -167,6 +167,49 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.replyClaudeAccounts(w, r, applyJob)
+}
+
+// claudeUsageRunning is the end of the usage lookup running for the
+// account id, nil when none runs.
+func (s *Server) claudeUsageRunning(id string) <-chan struct{} {
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return nil
+	}
+	a := list.find(id)
+	if a == nil {
+		return nil
+	}
+	if active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]; active != nil {
+		return active.done
+	}
+	return nil
+}
+
+// waitOpLockUsageIdle takes the operation lock once no usage lookup runs
+// for the account id. Polling, not a blocking Lock() (op_shared.go): it
+// still waits, without holding off what runs beside the install. A lookup
+// that started meanwhile lets the lock go again until it ends.
+func (s *Server) waitOpLockUsageIdle(ctx context.Context, id string) error {
+	for {
+		if done := s.claudeUsageRunning(id); done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			}
+		}
+		if err := s.waitOpLock(ctx, false); err != nil {
+			return err
+		}
+		if s.claudeUsageRunning(id) == nil {
+			return nil
+		}
+		s.op.Unlock()
+	}
 }
 
 // updateClaudeAccounts changes an account or the scheduling and saves them.
