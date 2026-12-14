@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, RefreshCw, Trash2 } from "lucide-react";
+import { DatabaseZap, Download, RefreshCw, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopNameLabel, DesktopPane } from "./account-desktops";
 import { BrowserDownloads } from "./browser-downloads";
@@ -17,7 +17,8 @@ import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canAppSession, canDesktopAction } from "./action-availability.mjs";
 import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
 import {
-  APP_TOOL_FLOWS, afterJob, appConfirm, appOpFailure, appPollInterval, appToolLabels, appWait, desktopAppKey, desktopAppPath,
+  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appDataSize, appFailureCause, appHasData, appOpFailure, appPollInterval, appToolLabels, appWait,
+  desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
 import { iconAccent } from "./icon-accent.mjs";
 import "./claude-desktop.css";
@@ -72,6 +73,9 @@ export function PluginDesktopApp({
   const [startSent, setStartSent] = useState(false);
   // A close sent ("sent") and then seen in the status ("seen"), until it ends.
   const [stopSent, setStopSent] = useState("");
+  // What of the application's data the environment keeps (desktop_apps.go
+  // dataPaths), read while it is not running; null until read.
+  const [dataSizes, setDataSizes] = useState(null);
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [accent, setAccent] = useState("");
@@ -123,7 +127,12 @@ export function PluginDesktopApp({
   };
   const run = async (action, anchor = null) => {
     const question = action === "start" ? null : appConfirm(action, title, Boolean(state?.running));
-    if (question && onConfirm && !(await onConfirm({ ...question, anchor }))) return;
+    // 卸载 and 清除数据 ask what of the data goes, with its sizes.
+    const checks = action === "remove" || action === "clear" ? appDataChecks(dataSizes, { clearing: action === "clear" }) : null;
+    const answer = question && onConfirm ? await onConfirm({ ...question, ...(checks ? { checks } : {}), anchor }) : true;
+    if (!answer) return;
+    const body = checks ? { data: Boolean(answer.checks?.data), records: Boolean(answer.checks?.records) } : {};
+    if (action === "clear" && !body.data && !body.records) return;
     revision.current++;
     setSubmitting(true);
     setStartSent(action === "start");
@@ -133,7 +142,7 @@ export function PluginDesktopApp({
     setFailure(null);
     priorJob.current = status.job?.id || "";
     try {
-      const accepted = await api(`${path}/${action}`, {});
+      const accepted = await api(`${path}/${action}`, body);
       if (accepted?.local) {
         // Opening or closing: followed through the status, read at once.
         setState((prev) => prev ? { ...prev, busy: true, action, op: accepted.id, message: accepted.message || "", error: "", failure: null } : prev);
@@ -167,6 +176,13 @@ export function PluginDesktopApp({
   useEffect(() => {
     if (state) onRunning?.(key, running);
   }, [key, Boolean(state), running]);
+  const dataKey = `${environmentUp}:${state?.installed}:${state?.running}:${Boolean(job?.running && ownJob)}`;
+  useEffect(() => {
+    if (!environmentUp || !state || state.running || (job?.running && ownJob)) return undefined;
+    let live = true;
+    api(path + "/data").then((value) => { if (live) setDataSizes(value); }, () => { if (live) setDataSizes(null); });
+    return () => { live = false; };
+  }, [dataKey, path]);
   useEffect(() => {
     if (!stopSent) return;
     if (state?.busy && state.action === "stop") {
@@ -261,8 +277,8 @@ export function PluginDesktopApp({
   };
   const banner = !shownFailure && (shownError || statusError || state?.failed)
     ? shownError || statusError || (state?.failure_reason === "oom-kill"
-      ? tr("环境内存不足，{0} 已被系统关闭。请在设置中检查计算资源后重新打开。", title)
-      : tr("{0} 未能启动，可重试打开或更新应用。", title))
+      ? tr("{0} 因内存不足被关闭 · 环境内存 {1}", title, appDataSize((state.memory_mib || 0) * 1024 * 1024))
+      : tr("{0} 未能启动 · {1}", title, appFailureCause(state, tr)))
     : "";
   const appActions = <>
     <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("update", event.currentTarget)}>
@@ -270,6 +286,9 @@ export function PluginDesktopApp({
     </button>
     <button type="button" className="quiet-button" disabled={!canRun} onClick={(event) => run("remove", event.currentTarget)}>
       <Trash2 size={15} aria-hidden="true" />{tr("卸载")}
+    </button>
+    <button type="button" className="quiet-button" disabled={!canRun || !appHasData(dataSizes)} onClick={(event) => run("clear", event.currentTarget)}>
+      <DatabaseZap size={15} aria-hidden="true" />{tr("清除数据")}
     </button>
   </>;
   return (
@@ -320,6 +339,8 @@ export function PluginDesktopApp({
               focused
               keepsFullscreen={Boolean(state?.fullscreen)}
               icon={icon}
+              // Closed from another window, or ended: its status says which.
+              onDrop={() => setPollRevision((n) => n + 1)}
               onFocus={() => {}}
               keyboard={keyboard}
               systemClipboard={systemClipboard}
@@ -344,7 +365,12 @@ export function PluginDesktopApp({
               <button type="button" className="primary" disabled={held || !environmentUp} onClick={() => refresh()}>
                 <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
               </button>
-            )} />
+            )}
+            // Removed, its data may stay: 清除数据 under 下载并安装.
+            control={state && appHasData(dataSizes) && <button type="button" className="quiet-button" disabled={!canRun}
+              onClick={(event) => run("clear", event.currentTarget)}>
+              <DatabaseZap size={15} aria-hidden="true" />{tr("清除数据")}
+            </button>} />
         )}
       </div>
     </section>

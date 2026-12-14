@@ -816,3 +816,74 @@ func TestDesktopAppFlagsArgument(t *testing.T) {
 		t.Fatal("flags are written after the application starts")
 	}
 }
+
+// An application's data is its sets of paths under the home: the session's
+// own folders for every application, a reviewed one's own besides; none
+// leaves the home.
+func TestDesktopAppDataPaths(t *testing.T) {
+	codex := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}, id: "0123456789abcdef01234567"}
+	data, records := codex.dataPaths()
+	for _, want := range []string{".config/Codex", ".cache/codex-runtimes", ".cache/desktop-apps/0123456789abcdef01234567"} {
+		if !slices.Contains(data, want) {
+			t.Fatalf("Codex data lacks %s: %v", want, data)
+		}
+	}
+	if !slices.Contains(records, ".codex") || !slices.Contains(records, ".local/share/desktop-apps/0123456789abcdef01234567/keyring") || slices.Contains(data, ".codex") {
+		t.Fatalf("Codex records %v, data %v", records, data)
+	}
+	other := desktopAppTarget{plugin: "p", app: hostbridge.DesktopApp{ID: "codex"}, id: "0123456789abcdef01234567"}
+	if data, records := other.dataPaths(); len(data) != 2 || len(records) != 1 {
+		t.Fatalf("an unreviewed application names more than its session's folders: %v %v", data, records)
+	}
+	for _, review := range reviewedDesktopApps {
+		for _, path := range append(append([]string{}, review.data...), review.records...) {
+			if !desktopAppDataPathValid(path) {
+				t.Fatalf("reviewed path %q is not under the home", path)
+			}
+		}
+	}
+	for _, bad := range []string{"", "/etc", "../x", "a/../b", "a//b", ".", "a/.", "x'y", "x\ny", "$HOME", "a`b`"} {
+		if desktopAppDataPathValid(bad) {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	reading, err := desktopAppDataScript(codex, false, false)
+	if err != nil || strings.Contains(reading, "rm -rf") {
+		t.Fatalf("reading removes: %v\n%s", err, reading)
+	}
+	clearing, err := desktopAppDataScript(codex, true, false)
+	if err != nil || !strings.Contains(clearing, `rm -rf -- "${data[@]}"`) || strings.Contains(clearing, `"${records[@]}"`+"\n") && strings.Contains(clearing, `rm -rf -- "${records[@]}"`) {
+		t.Fatalf("clearing the data alone:\n%s", clearing)
+	}
+	if !strings.Contains(clearing, "desktop-app-running") {
+		t.Fatal("clearing does not refuse a running application")
+	}
+	if got, ok := parseDesktopAppData([]byte("12\n34\n")); !ok || got.DataBytes != 12 || got.RecordsBytes != 34 {
+		t.Fatalf("parse: %+v %v", got, ok)
+	}
+	if _, ok := parseDesktopAppData([]byte("x\n")); ok {
+		t.Fatal("parsed a broken reply")
+	}
+}
+
+// 清除数据 names what it clears; 卸载 takes the same choice, and nothing
+// else.
+func TestDesktopAppClearHTTP(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "workshop", "repo-app", "Repo App")
+	base := "/api/desktop-apps/workshop/repo-app/"
+	if w := request(s, "POST", base+"clear", s.origin, `{}`, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("clear without a choice: %d", w.Code)
+	}
+	if w := request(s, "POST", base+"clear", s.origin, `{"data":true,"path":"/etc"}`, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("clear with a path: %d", w.Code)
+	}
+	for _, action := range []string{"clear", "remove"} {
+		if w := request(s, "POST", base+action, s.origin, `{"data":true}`, true); w.Code != http.StatusConflict {
+			t.Fatalf("%s with the environment down: %d %s", action, w.Code, w.Body.String())
+		}
+	}
+	if w := request(s, "GET", base+"data", s.origin, "", true); w.Code != http.StatusConflict {
+		t.Fatalf("data with the environment down: %d", w.Code)
+	}
+}

@@ -462,7 +462,7 @@ export function WorkspaceSidebar({
             {plugins && <HostPluginsNav open={plugins.open} onOpen={plugins.onOpen} />}
             {onTailscale && <button className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`} aria-current={tailscaleOpen ? "page" : undefined} onClick={onTailscale} aria-label={tr("打开 Tailscale")}><Network size={17} />Tailscale</button>}
             {plugins?.pages?.length > 0 && <PluginPagesNav pages={plugins.pages} selected={plugins.pageOpen} floatingOpen={plugins.floatingOpen}
-              running={plugins.running} onOpen={plugins.onView} onStop={plugins.onStopApp} />}
+              running={plugins.running} closing={plugins.closing} onOpen={plugins.onView} onStop={plugins.onStopApp} onData={plugins.onAppData} />}
           </>
         )}
       </nav>

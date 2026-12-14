@@ -26,7 +26,7 @@ func desktopAppSessionAllowedDuringJob(job Job, target string) bool {
 		return true
 	}
 	switch job.Kind {
-	case "desktop-app-install", "desktop-app-update", "desktop-app-remove":
+	case "desktop-app-install", "desktop-app-update", "desktop-app-remove", "desktop-app-clear":
 		return job.Target != "" && job.Target != target
 	case "claude-desktop-install", "claude-desktop-update", "claude-desktop-start", "claude-desktop-stop",
 		"desktop-instance-start", "desktop-instance-stop",

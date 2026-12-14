@@ -17,6 +17,7 @@ const WAITS = {
   "desktop-app-install": "正在安装 {0}",
   "desktop-app-update": "正在更新 {0}",
   "desktop-app-remove": "正在卸载 {0}",
+  "desktop-app-clear": "正在清除 {0} 的数据",
 };
 
 // appWait is the catalog key of the page's wait while a job of this
@@ -72,7 +73,11 @@ export function appConfirm(action, title, running = false) {
         ? { title: translate("更新 {0}？", title), body: translate("{0} 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。", title), confirm: "更新应用" }
         : { title: translate("更新 {0}？", title), body: DESKTOP_INSTALL_NOTICE, confirm: "更新应用" };
     case "remove":
-      return { title: translate("卸载 {0}？", title), body: translate("{0} 将卸载，登录与设置保留在环境中。", title), confirm: "卸载应用" };
+      return { title: translate("卸载 {0}？", title), body: translate(running ? "{0} 将关闭并卸载。" : "{0} 将卸载。", title), confirm: "卸载应用" };
+    case "clear":
+      return { title: translate("清除 {0} 的数据？", title),
+        body: running ? translate("{0} 将关闭，所选数据删除后不可恢复。", title) : translate("所选数据删除后不可恢复。"),
+        confirm: "清除数据", danger: true };
     case "stop":
       return { title: translate("关闭 {0}？", title), body: translate("{0} 里未保存的工作将丢失，请确认你的工作已保存。", title), confirm: "关闭应用" };
   }
@@ -91,4 +96,44 @@ export function afterJob(job) {
 // desktop application.
 export function appSupported(status) {
   return status?.account_desktops_supported !== false;
+}
+
+// appDataSize: bytes as the data checks show them, in 1024 steps.
+export function appDataSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value <= 0) return "0";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let at = value, unit = 0;
+  while (at >= 1024 && unit < units.length - 1) { at /= 1024; unit++; }
+  return `${unit && at < 10 ? at.toFixed(1) : Math.round(at)} ${units[unit]}`;
+}
+
+// appDataChecks: the two sets of an application's data (desktop_apps.go
+// dataPaths), with their sizes when read. 清除数据 starts with the data
+// ticked; 卸载 with neither. requires: the check they follow, if any.
+export function appDataChecks(sizes, { clearing = false, requires = "" } = {}) {
+  const detail = (bytes) => sizes ? appDataSize(bytes) : "";
+  return [
+    { key: "data", label: "删除应用数据", detail: detail(sizes?.data_bytes), checked: clearing, ...(requires ? { requires } : {}) },
+    { key: "records", label: "删除会话记录与登录", detail: detail(sizes?.records_bytes), checked: false, ...(requires ? { requires } : {}) },
+  ];
+}
+
+// appHasData: whether the environment still keeps anything of the
+// application's.
+export function appHasData(sizes) {
+  return Boolean(sizes) && (sizes.data_bytes > 0 || sizes.records_bytes > 0);
+}
+
+// appFailureCause: why the application's unit failed, from systemd's Result
+// and the main process's status (desktop_apps.go desktopAppSnapshot).
+export function appFailureCause(state, tr = translate) {
+  const status = Number(state?.failure_status) || 0;
+  switch (state?.failure_reason) {
+    case "exit-code": return tr("退出码 {0}", status);
+    case "signal": case "core-dump": return tr("被信号 {0} 结束", status);
+    case "timeout": return tr("启动超时");
+    case "start-limit-hit": return tr("短时间内反复退出");
+    default: return state?.failure_reason || tr("原因未知");
+  }
 }

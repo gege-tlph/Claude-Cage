@@ -38,7 +38,9 @@ var desktopAppInstallSteps = map[string]desktopInstallStep{
 	"source":  {250, 300, "正在验证安装源"},
 	"release": {250, 300, "正在查询最新版本"},
 	"app":     {300, 950, "正在下载并安装最新版本"},
-	"setup":   {950, 1000, "正在完成安装"},
+	// An archive's unpacking reports no progress of its own.
+	"unpack": {700, 950, "正在解压"},
+	"setup":  {950, 1000, "正在完成安装"},
 }
 
 func installSteps(phase string) map[string]desktopInstallStep {

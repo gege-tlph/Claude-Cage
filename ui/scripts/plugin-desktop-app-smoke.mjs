@@ -35,6 +35,8 @@ const { page, browser, state, errors } = await createWorkbench({
       if (path === "/api/desktop-apps/running") return route.fulfill({ json: { "codex-app/codex": app.running } });
       assert.ok(path.startsWith("/api/desktop-apps/codex-app/codex/"), path);
       const action = path.split("/").at(-1);
+      // What the environment keeps of the application, for 卸载 and 清除数据.
+      if (path.endsWith("/data")) return route.fulfill({ json: { data_bytes: 2040109466, records_bytes: 218103808 } });
       if (route.request().method() === "GET") return route.fulfill({ json: app });
       actions.push(action);
       if (action === "start" || action === "stop") {
@@ -112,9 +114,22 @@ try {
   state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: false, message: "" };
   const removeDialog = page.getByRole("dialog", { name: "卸载 Codex？", exact: true });
   await page.getByRole("button", { name: "卸载", exact: true }).click();
-  assert.equal((await removeDialog.locator(".modal-body").innerText()).trim(), "Codex 将卸载，登录与设置保留在环境中。");
+  // One sentence, and what of the data goes with it: nothing unless ticked.
+  assert.equal((await removeDialog.locator(".modal-body > p").innerText()).trim(), "Codex 将卸载。");
+  const dataCheck = removeDialog.getByRole("checkbox", { name: "删除应用数据" });
+  const recordsCheck = removeDialog.getByRole("checkbox", { name: "删除会话记录与登录" });
+  assert.equal(await dataCheck.isChecked(), false);
+  assert.equal(await recordsCheck.isChecked(), false);
+  assert.match(await removeDialog.locator(".modal-checks").innerText(), /1\.9 GB[\s\S]*208 MB/);
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
+  // 清除数据 starts with the application's data ticked, its records not.
+  await page.getByRole("button", { name: "清除数据", exact: true }).click();
+  const clearDialog = page.getByRole("dialog", { name: "清除 Codex 的数据？", exact: true });
+  assert.equal(await clearDialog.getByRole("checkbox", { name: "删除应用数据" }).isChecked(), true);
+  assert.equal(await clearDialog.getByRole("checkbox", { name: "删除会话记录与登录" }).isChecked(), false);
+  await clearDialog.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(actions.includes("clear"), false, "取消 sends nothing");
   // No header over the page, as over Claude Desktop; with the sidebar
   // collapsed, 展开侧栏 is on the status bar.
   assert.equal(await page.locator(".management-header").count(), 0, "the application's page has no header");

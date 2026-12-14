@@ -13,9 +13,10 @@
 # when the unit is ready, 2 when it ended before opening the channel and 1
 # otherwise. The caller stops the unit when this does not return 0.
 #
-# A unit whose session bus announces readiness on its own (dbus-daemon does
-# when the session leaves it NOTIFY_SOCKET) is ready before its channel opens;
-# the channel is then awaited for as long as the unit runs.
+# The sessions keep NOTIFY_SOCKET from their session bus (dbus-daemon would
+# announce readiness as it starts) and report it themselves through
+# desktop_follow once a window shows. The channel is awaited for as long as
+# the unit runs, whichever comes first.
 desktop_start() {
   local runtime=$1 unit=$2 starting
   shift 2

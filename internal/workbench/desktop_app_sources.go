@@ -27,6 +27,11 @@ type desktopAppReview struct {
 	// flags: the application's own local flag overrides, set before each
 	// start (linux-app-desktop.sh), or nil.
 	flags *desktopAppFlags
+	// data and records: where in the home the application keeps its data
+	// (settings, caches, its own browser) and its conversations and sign-in,
+	// relative to the home; 清除数据 removes them (desktopAppDataPaths).
+	// Records may be shared with the vendor's command-line tool.
+	data, records []string
 }
 
 // desktopAppFlags: boolean flags written into a JSON object kept as a
@@ -49,6 +54,9 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 		},
 		httpsHosts: []string{"persistent.oaistatic.com"},
 		fullscreen: true,
+		data:       []string{".config/Codex", ".cache/Codex", ".cache/codex-runtimes"},
+		// Shared with the Codex command line: its sign-in and sessions.
+		records: []string{".codex"},
 	},
 	"antigravity-app": {
 		appID: "antigravity",
@@ -68,6 +76,9 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			Flags: map[string]bool{"enable-custom-window-controls": false},
 			Marks: []string{"jetski.developer.customFlagOverrides.migrated"},
 		},
+		data: []string{".config/Antigravity", ".config/antigravity", ".gemini/config"},
+		// Its conversations; the rest of .gemini is the Gemini command line's.
+		records: []string{".gemini/antigravity", ".gemini/antigravity-unified-session"},
 	},
 }
 

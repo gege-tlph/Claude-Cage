@@ -289,7 +289,8 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 # start, beside what it keeps there. A file that is not a JSON object is left
 # as it is, and the application starts either way.
 if [[ $flags != - ]]; then
-  python3 -I - "$flags" <<'PYFLAGS' >/dev/null 2>&1 || :
+  # A failure is left in the unit's journal for diagnostics.
+  python3 -I - "$flags" <<'PYFLAGS' >/dev/null 2>&1 || echo "desktop-app-flags-unwritten" >&2
 import base64, json, os, sys
 from pathlib import Path
 
@@ -334,9 +335,13 @@ printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
 # Some applications draw window controls of their own in their window
 # (Electron's titleBarOverlay); the window manager cannot remove them, and they
 # leave only in the application's own full screen, which it enters on F11.
-# Press F11 for the active main window while it is not in full screen: at
-# most three times until it is, again after it leaves. Never while a modifier
-# is held, which would make it another shortcut.
+# Press F11 for the active main window while it is not in full screen, once
+# it has been shown for a second (a window that has just appeared may not
+# take keys yet), and again as long as it stays out of full screen: 2, 4, 8
+# and 16 seconds apart, then every 30, so a slow start is never left out and
+# a late full screen is not toggled back. The count starts again once it is
+# in full screen. Never while a modifier is held, which would make it another
+# shortcut.
 if [[ $mode == fullscreen ]]; then
   python3 -I - <<'PYFULL' >/dev/null 2>&1 &
 import time
@@ -356,6 +361,7 @@ f11 = conn.keysym_to_keycode(XK.string_to_keysym('F11'))
 held = X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask
 presses = {}
 last = {}
+shown = {}
 
 def values(win, atom):
     prop = win.get_full_property(atom, X.AnyPropertyType)
@@ -375,11 +381,16 @@ def check():
     state = values(win, a_state)
     if a_full in state:
         presses.pop(wid, None)
+        last.pop(wid, None)
         return
     if a_hidden in state or win.get_attributes().map_state != X.IsViewable:
+        shown.pop(wid, None)
         return
     now = time.monotonic()
-    if presses.get(wid, 0) >= 3 or now - last.get(wid, -10) < 2:
+    if now - shown.setdefault(wid, now) < 1:
+        return
+    count = presses.get(wid, 0)
+    if wid in last and now - last[wid] < min(2 * 2 ** max(count - 1, 0), 30):
         return
     if root.query_pointer().mask & held:
         return

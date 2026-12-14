@@ -411,9 +411,8 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
 # Only the session reports the unit ready, once a window shows: the session
 # bus, left the notification socket, would report it as it starts, before the
 # display's density manager exists and before its account browser takes
-# pages (the page sent next found none, live test 12-13, 添加账号 →
-# 账号浏览器). The browser's socket is still awaited for as long as the unit
-# runs; a session whose browser does not start ends, and so does the unit.
+# pages. The browser's socket is still awaited for as long as the unit runs;
+# a session whose browser does not start ends, and so does the unit.
 if [[ $profile == persistent ]]; then
   until [[ -S $runtime/account-browser.sock ]]; do
     systemctl is-active --quiet "$unit.service" || exit 1

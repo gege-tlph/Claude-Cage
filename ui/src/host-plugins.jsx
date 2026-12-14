@@ -2,9 +2,10 @@ import { InlineSelect } from "./inline-select";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  DatabaseZap, Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
+import { appDataChecks, desktopAppPath } from "./plugin-desktop-app-state.mjs";
 import { getClientContext, isRemoteClient, runtimeURL } from "./client-context.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { sameState } from "./workspace-state.mjs";
@@ -266,6 +267,25 @@ export function useHostPlugins(active) {
     } catch (e) { if (mounted.current) setActionError(e.message); return false; }
     finally { endBusy(); }
   }, [beginBusy, endBusy, loadMarket]);
+  // removeWithApps uninstalls the plugin's desktop applications first, one
+  // job each with the data chosen, then the plugin; a failed job leaves the
+  // plugin installed so its page can still reach the application.
+  const removeWithApps = useCallback(async (name, apps, data) => {
+    beginBusy(`remove:${name}`); setActionError("");
+    try {
+      for (const app of apps) {
+        const job = await api(`${desktopAppPath(name, app.id)}/remove`, data);
+        const done = await awaitJob(job.id);
+        if (done?.error) throw new Error(done.error);
+      }
+    } catch (e) {
+      if (mounted.current) setActionError(e.message);
+      endBusy();
+      return false;
+    }
+    endBusy();
+    return change({ remove: name }, `remove:${name}`);
+  }, [beginBusy, endBusy, change]);
   const readDraftFile = useCallback(async (id, relPath) => {
     return api(`/host-tools/drafts/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(relPath)}`);
   }, []);
@@ -322,7 +342,7 @@ export function useHostPlugins(active) {
     finally { endBusy(); }
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
-  return { view, error, busy, change, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
+  return { view, error, busy, change, removeWithApps, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
     clientGrants, revokeClientGrant, refreshAfterGrant };
 }
 
@@ -465,6 +485,17 @@ export function pluginPages(model) {
   return pages;
 }
 
+// awaitJob waits for the workbench's job id to end and returns it; null once
+// another job has taken its place (it ended unseen).
+async function awaitJob(id) {
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const job = (await api("/status").catch(() => null))?.job;
+    if (job && job.id !== id) return null;
+    if (job && !job.running) return job;
+  }
+}
+
 function PluginPageIcon({ src }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <PanelLeft size={17} aria-hidden="true" />;
@@ -474,13 +505,16 @@ function PluginPageIcon({ src }) {
 // A desktop application's entry is a row like a Claude Desktop instance's:
 // ● while it runs, and 关闭 among the row's actions (onStop, with the
 // button as the confirmation's anchor). running: by plugin/app key.
-export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, onOpen, onStop }) {
+// onData(page, button): 清除数据 on an application's entry, before 关闭.
+// closing: the keys of applications closed from here, until they end.
+export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, closing = [], onOpen, onStop, onData }) {
   const tr = useTranslation();
   return pages.map(page => {
     const isSelected = !page.floating && selected === page.key;
     const isFloatingOpen = page.floating && floatingOpen.includes(page.key);
     if (page.kind === "desktop-app") {
-      const runs = Boolean(running[`${page.plugin}/${page.app.id}`]);
+      const key = `${page.plugin}/${page.app.id}`;
+      const runs = Boolean(running[key]) && !closing.includes(key);
       return (
         <div key={page.key} className={`account-desktop-row plugin-app-row ${isSelected ? "active" : ""}`.trim()}>
           <button className="sidebar-link" aria-current={isSelected ? "page" : undefined}
@@ -489,11 +523,15 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {
             {page.title}
             {runs && <span className="account-desktop-status" aria-hidden="true">●</span>}
           </button>
-          {runs && onStop && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
-            <button type="button" className="icon-button" aria-label={tr("关闭")} title={tr("关闭")}
+          {(onData || runs && onStop) && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
+            {onData && <button type="button" className="icon-button" aria-label={tr("清除数据")} title={tr("清除数据")}
+              onClick={(event) => onData(page, event.currentTarget)}>
+              <DatabaseZap size={14} />
+            </button>}
+            {runs && onStop && <button type="button" className="icon-button" aria-label={tr("关闭")} title={tr("关闭")}
               onClick={(event) => onStop(page, event.currentTarget)}>
               <Power size={14} />
-            </button>
+            </button>}
           </div>}
         </div>
       );
@@ -999,7 +1037,16 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   );
 }
 
-function Detail({ model, name, onConfirm, onPage }) {
+// appsData: the data the plugin's applications keep, summed; null when
+// unread.
+async function appsData(plugin, apps) {
+  const sizes = await Promise.all(apps.map(app => api(`${desktopAppPath(plugin, app.id)}/data`).catch(() => null)));
+  if (sizes.some(size => !size)) return null;
+  return sizes.reduce((sum, size) => ({ data_bytes: sum.data_bytes + size.data_bytes, records_bytes: sum.records_bytes + size.records_bytes }),
+    { data_bytes: 0, records_bytes: 0 });
+}
+
+function Detail({ model, name, status, onConfirm, onPage }) {
   const tr = useTranslation();
   const { view, busy, change } = model;
   const [tab, setTab] = useState(() => view?.plugins?.find(item => item.name === name)?.needs_settings ? "settings" : "tools");
@@ -1037,11 +1084,23 @@ function Detail({ model, name, onConfirm, onPage }) {
   };
   const remove = async () => {
     const bodyText = plugin?.default
-      ? "插件会停止运行并移到 plugins-removed 中保留。后续更新 Cage lite 不会强制重新安装它；如需恢复，可随时在插件设置中一键装回。"
-      : "插件会停止运行。它的文件夹不会被删除，而是移到数据目录的 plugins-removed 中保留。";
-    if (!await onConfirm({ title: translate("卸载「{0}」？", info.title), body: bodyText, confirm: "卸载" })) return;
+      ? "插件将停止运行并移到 plugins-removed 中保留，更新 Cage lite 不会重新安装它。"
+      : "插件将停止运行并移到 plugins-removed 中保留。";
+    // Its desktop applications can go with it, with their data; while the
+    // environment is down they stay, and installing the plugin again brings
+    // their pages back.
+    const apps = on && status?.vm_running && status?.ready ? plugin?.contributes?.desktop_apps || [] : [];
+    const checks = apps.length ? [
+      { key: "apps", label: translate("同时卸载 {0}", apps.map(app => app.title || app.id).join("、")), checked: true },
+      ...appDataChecks(await appsData(name, apps), { requires: "apps" }),
+    ] : null;
+    const answer = await onConfirm({ title: translate("卸载「{0}」？", info.title), body: bodyText, confirm: "卸载", ...(checks ? { checks } : {}) });
+    if (!answer) return;
+    const removed = answer.checks?.apps
+      ? await model.removeWithApps(name, apps, { data: Boolean(answer.checks.data), records: Boolean(answer.checks.records) })
+      : await change({ remove: name }, `remove:${name}`);
     // A plugin the market offers stays on its page, ready to install again.
-    if (await change({ remove: name }, `remove:${name}`) && (entry.source === "local" || entry.source === "default")) onPage({ kind: "settings" });
+    if (removed && (entry.source === "local" || entry.source === "default")) onPage({ kind: "settings" });
   };
   const updateDefault = async () => {
     if (!await onConfirm({
@@ -1548,7 +1607,7 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
   return (
     <div className="plugin-panel">
       {error && <p role="alert" className="plugin-banner problem"><TriangleAlert size={17} /><span>{tr(error)}</span></p>}
-      {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} onConfirm={onConfirm} onPage={onPage} />
+      {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} status={status} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "grants" ? <GrantsPage model={model} />

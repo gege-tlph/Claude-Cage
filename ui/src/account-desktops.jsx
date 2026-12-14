@@ -793,6 +793,8 @@ export function DesktopPane({
   keepsFullscreen = false,
   // icon: the application's picture on the screen's veils, in place of the crab.
   icon = "",
+  // onDrop: the screen's connection ended (the page may read why at once).
+  onDrop,
 }) {
   const tr = useTranslation();
   usePrivacyMask();
@@ -818,8 +820,8 @@ export function DesktopPane({
   });
   const clipboardVisibleRef = useRef(clipboardState.pollingVisible);
   clipboardVisibleRef.current = clipboardState.pollingVisible;
-  const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback });
-  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
+  const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop });
+  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop };
   const [sizeError, setSizeError] = useState(false);
   // The screen's connection, frozen frame and veils are the Desktop page's
   // (remote-screen.jsx), so all three places look and behave alike.
@@ -996,6 +998,7 @@ export function DesktopPane({
         client.addEventListener("disconnect", () => {
           keys?.stop();
           if (!live) return;
+          current.current.onDrop?.();
           link.drop({
             inputFocused: Boolean(input.current?.focused()),
             release: () => {

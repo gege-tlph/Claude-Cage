@@ -53,7 +53,7 @@ import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp } from "./plugin-desktop-app";
-import { appConfirm, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { appConfirm, appDataChecks, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
 import { useDesktopAppsRunning } from "./desktop-apps-running.js";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
@@ -140,6 +140,15 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 function readStoredProjectAppearances(key) {
   try { return readProjectAppearances(key); }
   catch { return {}; }
+}
+
+// What a dialog's list of checks has ticked: each check's default until
+// changed, and one whose required check is not ticked counts as not ticked.
+function dialogTicks(dialog) {
+  const ticks = {};
+  for (const item of dialog.checks || []) ticks[item.key] = Boolean(dialog.ticks?.[item.key] ?? item.checked);
+  for (const item of dialog.checks || []) if (item.requires && !ticks[item.requires]) ticks[item.key] = false;
+  return ticks;
 }
 
 function App() {
@@ -776,9 +785,32 @@ function App() {
     if (!(await confirm({ ...appConfirm("stop", page.title, true), anchor }))) return;
     const key = `${page.plugin}/${page.app.id}`;
     setClosingApps((keys) => [...keys, key]);
-    try { await api(desktopAppPath(page.plugin, page.app.id) + "/stop", {}); }
+    const path = desktopAppPath(page.plugin, page.app.id);
+    try {
+      await api(path + "/stop", {});
+      // The close runs on after the reply: the entry keeps 关闭 away until
+      // the application's status says it ended (at most a minute).
+      for (let waited = 0; waited < 60000; waited += 800) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const now = await api(path + "/status").catch(() => null);
+        if (!now?.busy) break;
+      }
+    }
     catch (error) { notify(error.message, "error"); }
     finally { setClosingApps((keys) => keys.filter((item) => item !== key)); }
+    appsRunning.refresh();
+  };
+  // 清除数据 on an application's entry: the page's question with the sizes
+  // read now, floating under the button; the job is the page's, open or not.
+  const clearAppFromSidebar = async (page, anchor) => {
+    const path = desktopAppPath(page.plugin, page.app.id);
+    const sizes = await api(path + "/data").catch(() => null);
+    const running = Boolean(appsRunning.running[`${page.plugin}/${page.app.id}`]);
+    const answer = await confirm({ ...appConfirm("clear", page.title, running), checks: appDataChecks(sizes, { clearing: true }), anchor });
+    const body = { data: Boolean(answer?.checks?.data), records: Boolean(answer?.checks?.records) };
+    if (!answer || (!body.data && !body.records)) return;
+    try { await api(path + "/clear", body); }
+    catch (error) { notify(error.message, "error"); }
     appsRunning.refresh();
   };
   // Settings saved while the environment runs that apply at its next start
@@ -2372,8 +2404,11 @@ function App() {
     }
     const resolve = dialog.resolve;
     setDialog(null);
-    // A dialog with a checkbox answers a confirmation with what was ticked.
-    resolve(value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
+    // A dialog with a checkbox answers a confirmation with what was ticked;
+    // one with a list of them, with each (a check whose required one is not
+    // ticked counts as not ticked).
+    resolve(value === true && dialog.checks ? { checks: dialogTicks(dialog) }
+      : value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
   };
   const finishQuit = (value) => {
     setQuitDialog(null);
@@ -2479,6 +2514,18 @@ function App() {
         >
           <div className="modal-body">
             {(Array.isArray(dialog.body) ? dialog.body : [dialog.body]).map((line, index) => <p key={index}>{tr(line)}</p>)}
+            {dialog.checks?.length > 0 && <div className="modal-checks">
+              {dialog.checks.map(item => {
+                const ticks = dialogTicks(dialog);
+                const held = Boolean(item.requires) && !ticks[item.requires];
+                return <label key={item.key} className={`modal-check${held ? " held" : ""}`}>
+                  <input type="checkbox" checked={ticks[item.key]} disabled={dialog.pending || held}
+                    onChange={event => setDialog(current => current && { ...current, ticks: { ...current.ticks, [item.key]: event.target.checked } })} />
+                  <span>{tr(item.label)}</span>
+                  {item.detail && <span className="modal-check-detail">{item.detail}</span>}
+                </label>;
+              })}
+            </div>}
             {dialog.check && <label className="modal-check">
               <span>{tr(dialog.check)}</span>
               <input type="checkbox" role="switch" checked={Boolean(dialog.checked)} disabled={dialog.pending}
@@ -2652,7 +2699,8 @@ function App() {
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
-              running: appsRunning.running, onStopApp: stopAppFromSidebar } : null}
+              running: appsRunning.running, closing: closingApps, onStopApp: stopAppFromSidebar,
+              onAppData: status?.vm_running && status?.ready ? clearAppFromSidebar : undefined } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}

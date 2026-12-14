@@ -247,6 +247,7 @@ case "$app_source" in
       :
     else
       download "$temporary/app.archive"
+      step unpack
       printf '正在解压 %s…\n' "$release_version"
       sudo install -d -m 0755 /opt/desktop-apps "$root" "$root/releases"
       staging="$root/releases/.staging"

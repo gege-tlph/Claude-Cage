@@ -7,7 +7,7 @@ import { appFlow } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { formatMessage, setMessages } from "./message-catalog.mjs";
 import {
-  APP_TOOL_FLOWS, afterJob, appConfirm, appOpFailure, appPollInterval, appSupported, appToolLabels, appWait, desktopAppKey, desktopAppPath,
+  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appDataSize, appFailureCause, appHasData, appOpFailure, appPollInterval, appSupported, appToolLabels, appWait, desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
 
 const english = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
@@ -127,12 +127,12 @@ test("confirmations are one sentence and name the application", (t) => {
 test("every text of the page has English", (t) => {
   t.after(() => setMessages({}));
   setMessages(english);
-  for (const action of ["install", "update", "remove", "stop"]) {
+  for (const action of ["install", "update", "remove", "stop", "clear"]) {
     for (const value of Object.values(appConfirm(action, "Codex", true))) assert.doesNotMatch(String(localize(value)), /\p{Script=Han}/u, value);
   }
   for (const label of Object.values(appToolLabels("Codex"))) assert.doesNotMatch(label, /\p{Script=Han}/u, label);
   for (const key of ["正在安装 {0}", "正在更新 {0}", "正在卸载 {0}", "正在打开 {0}", "{0} 未启动", "{0} 输入", "所选文件已交给 {0}",
-    "环境内存不足，{0} 已被系统关闭。请在设置中检查计算资源后重新打开。", "{0} 未能启动，可重试打开或更新应用。",
+    "{0} 因内存不足被关闭 · 环境内存 {1}", "{0} 未能启动 · {1}", "退出码 {0}", "被信号 {0} 结束", "启动超时", "短时间内反复退出", "原因未知",
     "桌面应用「{0}」", "来源：官方软件源", "来源：官方下载站点", "桌面应用", "打开应用", "安装应用", "卸载应用", "关闭应用", "更新应用",
     "{0} 正在打开，请稍候", "{0} 正在关闭，请稍候"])
     assert.ok(Object.hasOwn(english, key), key);
@@ -156,4 +156,30 @@ test("an environment without Desktop instances runs no application", () => {
   assert.equal(appSupported({ account_desktops_supported: false }), false);
   assert.equal(appSupported({ account_desktops_supported: true }), true);
   assert.equal(appSupported(null), true);
+});
+
+test("the data checks name both sets with their sizes; 清除数据 starts with the data ticked", () => {
+  const sizes = { data_bytes: 2040109466, records_bytes: 218103808 };
+  assert.deepEqual(appDataChecks(sizes, { clearing: true }).map(({ key, detail, checked }) => [key, detail, checked]),
+    [["data", "1.9 GB", true], ["records", "208 MB", false]]);
+  assert.deepEqual(appDataChecks(null).map(({ detail, checked }) => [detail, checked]), [["", false], ["", false]]);
+  assert.deepEqual(appDataChecks(sizes, { requires: "apps" }).map((item) => item.requires), ["apps", "apps"]);
+  assert.equal(appDataSize(0), "0");
+  assert.equal(appDataSize(1536), "1.5 KB");
+  assert.equal(appDataSize(300 * 1024 * 1024), "300 MB");
+  assert.equal(appHasData({ data_bytes: 0, records_bytes: 1 }), true);
+  assert.equal(appHasData({ data_bytes: 0, records_bytes: 0 }), false);
+  assert.equal(appHasData(null), false);
+  // 卸载 and 清除数据 say a running application closes first.
+  assert.match(appConfirm("remove", "Codex", true).body, /关闭并卸载/);
+  assert.match(appConfirm("clear", "Codex", true).body, /将关闭/);
+  assert.equal(appConfirm("clear", "Codex").danger, true);
+});
+
+test("a failed start names systemd's cause with its number", () => {
+  assert.equal(appFailureCause({ failure_reason: "exit-code", failure_status: 133 }), "退出码 133");
+  assert.equal(appFailureCause({ failure_reason: "signal", failure_status: 11 }), "被信号 11 结束");
+  assert.equal(appFailureCause({ failure_reason: "timeout" }), "启动超时");
+  assert.equal(appFailureCause({ failure_reason: "resources" }), "resources");
+  assert.equal(appFailureCause({}), "原因未知");
 });

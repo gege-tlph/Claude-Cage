@@ -28,7 +28,7 @@ export function desktopPageJob(job) {
 // to that application's page as the Desktop's belong to the Desktop page:
 // home stays quiet, the status bar says the step. They hold the operation
 // lock as any job does.
-export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove"];
+export const APP_PAGE_JOBS = ["desktop-app-install", "desktop-app-update", "desktop-app-remove", "desktop-app-clear"];
 
 export function appPageJob(job, target = "") {
   return Boolean(job?.kind) && APP_PAGE_JOBS.includes(job.kind) && (!target || job.target === target);

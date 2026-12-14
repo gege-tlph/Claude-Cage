@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,93 @@ type desktopAppTarget struct {
 }
 
 func (t desktopAppTarget) key() string { return t.plugin + "/" + t.app.ID }
+
+// desktopAppDataPaths: the application's data and records, relative to the
+// home. Every application has the session's own folders: its input method
+// and caches are data, its keyring (sign-ins the application stored) a
+// record. A reviewed application adds its own (desktopAppReview data,
+// records).
+func (t desktopAppTarget) dataPaths() (data, records []string) {
+	data = []string{".local/share/desktop-apps/" + t.id + "/input", ".cache/desktop-apps/" + t.id}
+	records = []string{".local/share/desktop-apps/" + t.id + "/keyring"}
+	if review, ok := reviewedDesktopApps[t.plugin]; ok && review.appID == t.app.ID {
+		data = append(data, review.data...)
+		records = append(records, review.records...)
+	}
+	return data, records
+}
+
+// desktopAppDataPathValid: a path under the home, with no way out of it.
+func desktopAppDataPathValid(path string) bool {
+	if path == "" || strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\x00\n'\"\\$`") {
+		return false
+	}
+	for _, part := range strings.Split(path, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// desktopAppDataScript prints the bytes held by each set of paths ("data"
+// then "records"), or, with clear, first removes the chosen sets. A running
+// application stops it with the desktop-app-running marker.
+func desktopAppDataScript(t desktopAppTarget, clearData, clearRecords bool) (string, error) {
+	data, records := t.dataPaths()
+	quote := func(paths []string) (string, error) {
+		quoted := make([]string, 0, len(paths))
+		for _, path := range paths {
+			if !desktopAppDataPathValid(path) {
+				return "", fmt.Errorf("invalid data path %q", path)
+			}
+			quoted = append(quoted, shellescape.Quote(path))
+		}
+		return strings.Join(quoted, " "), nil
+	}
+	dataList, err := quote(data)
+	if err != nil {
+		return "", err
+	}
+	recordList, err := quote(records)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("set -euo pipefail\ncd \"$HOME\"\n")
+	b.WriteString("data=(" + dataList + ")\nrecords=(" + recordList + ")\n")
+	if clearData || clearRecords {
+		b.WriteString("if systemctl is-active --quiet desktop-" + t.id + ".service; then echo desktop-app-running >&2; exit 1; fi\n")
+		if clearData {
+			b.WriteString("rm -rf -- \"${data[@]}\"\n")
+		}
+		if clearRecords {
+			b.WriteString("rm -rf -- \"${records[@]}\"\n")
+		}
+	}
+	// du counts what exists; a missing path is nothing.
+	b.WriteString("size() { local total=0 n; for p in \"$@\"; do [[ -e $p ]] || continue; n=$(du -sbx -- \"$p\" 2>/dev/null | cut -f1) || n=0; total=$((total + ${n:-0})); done; printf '%s\\n' \"$total\"; }\n")
+	b.WriteString("size \"${data[@]}\"\nsize \"${records[@]}\"\n")
+	return b.String(), nil
+}
+
+type desktopAppData struct {
+	DataBytes    int64 `json:"data_bytes"`
+	RecordsBytes int64 `json:"records_bytes"`
+}
+
+func parseDesktopAppData(output []byte) (desktopAppData, bool) {
+	lines := strings.Fields(strings.TrimSpace(string(output)))
+	if len(lines) < 2 {
+		return desktopAppData{}, false
+	}
+	data, err := strconv.ParseInt(lines[len(lines)-2], 10, 64)
+	records, re := strconv.ParseInt(lines[len(lines)-1], 10, 64)
+	if err != nil || re != nil || data < 0 || records < 0 {
+		return desktopAppData{}, false
+	}
+	return desktopAppData{DataBytes: data, RecordsBytes: records}, true
+}
 
 // flagsArgument: the application's flag overrides for the session, as
 // base64 JSON, or "-" for none (desktopAppReview flags).
@@ -173,8 +261,13 @@ type desktopAppState struct {
 	// Fullscreen: the session keeps the application's windows in full
 	// screen, and its screen gets no F11.
 	Fullscreen bool `json:"fullscreen,omitempty"`
-	// FailureReason is oom-kill when the system ended the application to free memory.
+	// FailureReason is oom-kill when the system ended the application to free
+	// memory, otherwise systemd's Result (exit-code, signal, timeout, …).
+	// FailureStatus: the main process's exit status or signal number.
+	// MemoryMiB: the environment's memory, for an oom-kill.
 	FailureReason string `json:"failure_reason,omitempty"`
+	FailureStatus int    `json:"failure_status,omitempty"`
+	MemoryMiB     int    `json:"memory_mib,omitempty"`
 	// Op, Busy, Action, Message, Error and Failure: the application's
 	// opening or closing in flight, or how the last one failed
 	// (desktop_app_ops.go).
@@ -199,10 +292,19 @@ except (OSError, ValueError):
     pass
 unit = 'desktop-' + instance + '.service'
 state = run('systemctl', 'is-active', unit)
-result = run('systemctl', 'show', '--property=Result', '--value', unit) if state == 'failed' else ''
+result, status, memory = '', 0, 0
+if state == 'failed':
+    shown = dict(line.split('=', 1) for line in run('systemctl', 'show', '--property=Result,ExecMainStatus', unit).splitlines() if '=' in line)
+    result = shown.get('Result', '')
+    status = int(shown.get('ExecMainStatus') or 0) if (shown.get('ExecMainStatus') or '0').isdigit() else 0
+    try:
+        memory = int(next(line.split()[1] for line in open('/proc/meminfo') if line.startswith('MemTotal:'))) // 1024
+    except (OSError, StopIteration, ValueError, IndexError):
+        pass
 print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'version': record.get('version', ''),
     'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'failed': state == 'failed',
-    'failure_reason': 'oom-kill' if result == 'oom-kill' else ''}))
+    'failure_reason': result if result != 'success' else '', 'failure_status': status,
+    'memory_mib': memory if result == 'oom-kill' else 0}))
 APP_STATE`
 
 // desktopAppsRunning tells which of the named applications run, for the
@@ -237,7 +339,7 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 	// One line per unit, in order; is-active fails when any is inactive.
 	output, err := s.guestQuick(ctx, "systemctl is-active "+strings.Join(units, " ")+" || true")
 	if err != nil {
-		http.Error(w, "未能读取桌面应用的运行状态", http.StatusBadGateway)
+		http.Error(w, usererror.Wrap("读取桌面应用的运行状态", err, "确认环境仍在运行").Error(), http.StatusBadGateway)
 		return
 	}
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
@@ -251,8 +353,8 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 // while it runs, its display, clipboard and input method.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true}
-	post := map[string]bool{"install": true, "update": true, "remove": true, "start": true, "stop": true, "resize": true}
+	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "data": true}
+	post := map[string]bool{"install": true, "update": true, "remove": true, "clear": true, "start": true, "stop": true, "resize": true}
 	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
 		http.NotFound(w, r)
 		return
@@ -264,8 +366,21 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	}
 	var size displaySize
 	var scale string
+	// 卸载 and 清除数据 name what of the application's data goes with them.
+	var clear struct {
+		Data    bool `json:"data"`
+		Records bool `json:"records"`
+	}
 	if action == "resize" {
 		if size, scale, ok = readDisplaySize(w, r); !ok {
+			return
+		}
+	} else if action == "remove" || action == "clear" {
+		if !readJSON(w, r, &clear) {
+			return
+		}
+		if action == "clear" && !clear.Data && !clear.Records {
+			http.Error(w, "未选择要清除的数据", http.StatusBadRequest)
 			return
 		}
 	} else if r.Method == http.MethodPost {
@@ -306,6 +421,22 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 			state.Error = op.failure.Error()
 		}
 		jsonReply(w, state)
+		return
+	case "data":
+		script, err := desktopAppDataScript(target, false, false)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		b, err := s.guestQuick(ctx, script)
+		reply, ok := parseDesktopAppData(b)
+		if err != nil || !ok {
+			http.Error(w, usererror.Wrap("读取 "+target.app.Title+" 的数据占用", errors.Join(err, errors.New("invalid reply")), "确认环境仍在运行后重新打开这个页面").Error(), http.StatusBadGateway)
+			return
+		}
+		jsonReply(w, reply)
 		return
 	case "vnc":
 		s.streamDesktopSocket(w, r, run+"/vnc.sock")
@@ -357,8 +488,70 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.launchTarget(w, requestInitiator(r), "desktop-app-"+action, target.key(), func() error {
-		return s.changeDesktopApp(target, action)
+		if err := s.changeDesktopApp(target, action); err != nil {
+			return err
+		}
+		if action == "remove" && (clear.Data || clear.Records) || action == "clear" {
+			return s.clearDesktopAppData(target, clear.Data, clear.Records, action == "remove")
+		}
+		return nil
 	})
+}
+
+// closeDesktopAppFor closes the application before a job that needs it
+// closed.
+func (s *Server) closeDesktopAppFor(t desktopAppTarget, action string) error {
+	title := t.app.Title
+	s.setMessage("正在关闭 " + title + "…")
+	ctx, cancel := context.WithTimeout(s.operationContext(), 30*time.Second)
+	defer cancel()
+	err := s.runDesktopAppSession(ctx, t, "stop")
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	lead := "卸载 " + title
+	if action == "clear" {
+		lead = "清除 " + title + " 的数据"
+	}
+	if f, ok := usererror.AsFailure(err); ok {
+		copied := *f
+		copied.Lead = lead
+		return &copied
+	}
+	return usererror.Fail(lead, "原因是 "+title+" 未能关闭", "重启环境后重试", err, usererror.ToolRestart)
+}
+
+// clearDesktopAppData removes the chosen sets of the application's data
+// (desktopAppDataPaths) while it is closed. After 卸载 the failure names
+// that the application is already removed.
+func (s *Server) clearDesktopAppData(t desktopAppTarget, data, records, removed bool) error {
+	title := t.app.Title
+	s.setMessage("正在清除 " + title + " 的数据…")
+	lead := "清除 " + title + " 的数据"
+	if removed {
+		lead = title + " 已卸载，但清除它的数据"
+	}
+	script, err := desktopAppDataScript(t, data, records)
+	if err != nil {
+		return usererror.Unrecognized(lead, err.Error(), "重试清除数据", err, usererror.ToolDiagnostics)
+	}
+	ctx, cancel := context.WithTimeout(s.operationContext(), 5*time.Minute)
+	defer cancel()
+	output, err := s.guest(ctx, script)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	text := string(output) + " " + err.Error()
+	switch {
+	case strings.Contains(text, "desktop-app-running"):
+		return usererror.Fail(lead, "原因是 "+title+" 正在运行", "关闭 "+title+" 后重试清除数据", err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return usererror.Fail(lead, "原因是清除超时（5 分钟），已删除的部分不会恢复", "重试清除数据", err, usererror.ToolLog)
+	}
+	return usererror.Unrecognized(lead, lastErrorLine(text), "重试清除数据", err, usererror.ToolLog, usererror.ToolDiagnostics)
 }
 
 // changeDesktopApp runs one job on the application, after its opening or
@@ -369,7 +562,16 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 		return s.desktopAppRunner(s.operationContext(), t, action)
 	}
 	title := t.app.Title
+	// 卸载 and 清除数据 close a running application first, as 更新应用 does.
+	if action == "remove" || action == "clear" {
+		if err := s.closeDesktopAppFor(t, action); err != nil {
+			return err
+		}
+	}
 	switch action {
+	case "clear":
+		// The data alone: clearDesktopAppData, after this.
+		return nil
 	case "install", "update":
 		return s.installDesktopApp(t, action == "update")
 	case "remove":
