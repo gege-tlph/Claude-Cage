@@ -178,6 +178,29 @@ try {
   await page.getByRole("main", { name: "Codex", exact: true }).waitFor({ state: "detached" });
   await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], appFocus: true });
   await page.getByRole("main", { name: "Codex", exact: true }).waitFor();
+  // While the application runs, 导出 and 清除 both wait for it to be closed.
+  app.running = true;
+  await page.reload();
+  const appRow = page.locator(".plugin-app-row").filter({ has: page.getByRole("button", { name: /^打开 Codex/ }) });
+  await appRow.hover();
+  await appRow.getByRole("button", { name: "数据管理", exact: true }).click();
+  const runningMenu = page.getByRole("dialog", { name: "Codex 数据管理", exact: true });
+  await runningMenu.getByText("1.9 GB").waitFor();
+  for (const [name, hint] of [["导出", "关闭 Codex 后可导出"], ["清除", "关闭 Codex 后可清除"]]) {
+    const button = runningMenu.getByRole("button", { name, exact: true });
+    assert.equal(await button.isDisabled(), true, name + " while Codex runs");
+    assert.equal(await button.getAttribute("title"), hint);
+  }
+  assert.equal(actions.includes("stop"), false, "nothing closes the application");
+  await page.keyboard.press("Escape");
+  // The environment stopped: the page is the Desktop page's veil, with 启动环境.
+  Object.assign(state.status, { vm_running: false, ready: false, job: { id: "stopped", kind: "stop", running: false } });
+  await page.reload();
+  await page.getByRole("button", { name: /^打开 Codex/ }).click();
+  await page.getByRole("heading", { name: "环境已停止", exact: true }).waitFor();
+  await page.getByRole("button", { name: "启动环境", exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "重新读取状态" }).count(), 0);
+  await page.screenshot({ path: process.env.CAGE_SMOKE_SHOT || "app-stopped.png" });
   assert.deepEqual(errors, []);
   console.log("plugin desktop app smoke passed");
 } finally {

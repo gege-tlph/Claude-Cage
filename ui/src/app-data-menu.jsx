@@ -9,8 +9,8 @@ import "./app-data-menu.css";
 
 // 数据管理 of a plugin desktop application, under the button that opened
 // it: its two sets of data with their sizes (desktop_apps.go dataPaths),
-// 导出 to a file on this computer and 清除 after a confirmation. Exporting
-// waits for the application to be closed; clearing closes it.
+// 导出 to a file on this computer and 清除 after a confirmation. Both wait
+// for the application to be closed.
 export function AppDataMenu({ anchor, plugin, app, title, running = false, onClose, onConfirm, onNotify }) {
   const tr = useTranslation();
   const path = desktopAppPath(plugin, app.id);
@@ -40,7 +40,7 @@ export function AppDataMenu({ anchor, plugin, app, title, running = false, onClo
   };
   const clearData = async () => {
     onClose();
-    if (!await onConfirm?.(appConfirm("clear", title, running))) return;
+    if (!await onConfirm?.(appConfirm("clear", title))) return;
     try { await api(path + "/clear", chosen); }
     catch (error) { onNotify?.(error.message, "error"); }
   };
@@ -61,7 +61,8 @@ export function AppDataMenu({ anchor, plugin, app, title, running = false, onClo
           {busy === "export" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
           {tr(busy === "export" ? "正在导出" : "导出")}
         </button>
-        <button type="button" className="quiet-button danger" disabled={empty || Boolean(busy) || !sizes} onClick={clearData}>
+        <button type="button" className="quiet-button danger" disabled={empty || running || Boolean(busy) || !sizes}
+          title={running ? tr("关闭 {0} 后可清除", title) : undefined} onClick={clearData}>
           <DatabaseZap size={14} aria-hidden="true" />{tr("清除")}
         </button>
       </div>

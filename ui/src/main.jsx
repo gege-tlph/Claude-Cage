@@ -2843,7 +2843,10 @@ function App() {
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
               </header>}
               <div className="management-content">
-                {appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                {/* An application's page with the environment stopped, stopping
+                    or starting: the Desktop page's veil, with 启动环境. */}
+                {appPageOpen && desktopVeil && (!status.vm_running || desktopVeil === "stopping") ? environmentVeilFor("desktop")
+                : appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
                   uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
                   visible={!settingsOpen} keyboard={status.keyboard}

@@ -505,9 +505,8 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// closeDesktopAppFor closes the application before a job that needs it
-// closed.
-func (s *Server) closeDesktopAppFor(t desktopAppTarget, action string) error {
+// closeDesktopAppFor closes the application before 卸载.
+func (s *Server) closeDesktopAppFor(t desktopAppTarget) error {
 	title := t.app.Title
 	s.setMessage("正在关闭 " + title + "…")
 	ctx, cancel := context.WithTimeout(s.operationContext(), 30*time.Second)
@@ -517,9 +516,6 @@ func (s *Server) closeDesktopAppFor(t desktopAppTarget, action string) error {
 		return err
 	}
 	lead := "卸载 " + title
-	if action == "clear" {
-		lead = "清除 " + title + " 的数据"
-	}
 	if f, ok := usererror.AsFailure(err); ok {
 		copied := *f
 		copied.Lead = lead
@@ -529,7 +525,8 @@ func (s *Server) closeDesktopAppFor(t desktopAppTarget, action string) error {
 }
 
 // clearDesktopAppData removes the chosen sets of the application's data
-// (desktopAppDataPaths) while it is closed. After 卸载 the failure names
+// (desktopAppDataPaths) while it is closed; a running application fails
+// the job with its cause. After 卸载 the failure names
 // that the application is already removed.
 func (s *Server) clearDesktopAppData(t desktopAppTarget, data, records, removed bool) error {
 	title := t.app.Title
@@ -569,9 +566,10 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 		return s.desktopAppRunner(s.operationContext(), t, action)
 	}
 	title := t.app.Title
-	// 卸载 and 清除数据 close a running application first, as 更新应用 does.
-	if action == "remove" || action == "clear" {
-		if err := s.closeDesktopAppFor(t, action); err != nil {
+	// 卸载 closes a running application first, as 更新应用 does; 清除数据
+	// is refused while it runs (desktopAppDataScript).
+	if action == "remove" {
+		if err := s.closeDesktopAppFor(t); err != nil {
 			return err
 		}
 	}

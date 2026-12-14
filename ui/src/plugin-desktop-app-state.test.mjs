@@ -170,9 +170,10 @@ test("the data checks name both sets with their sizes; 清除数据 starts with 
   assert.equal(appHasData({ data_bytes: 0, records_bytes: 1 }), true);
   assert.equal(appHasData({ data_bytes: 0, records_bytes: 0 }), false);
   assert.equal(appHasData(null), false);
-  // 卸载 and 清除数据 say a running application closes first.
+  // 卸载 says a running application closes first; 清除数据 runs only on a
+  // closed one.
   assert.match(appConfirm("remove", "Codex", true).body, /关闭并卸载/);
-  assert.match(appConfirm("clear", "Codex", true).body, /将关闭/);
+  assert.doesNotMatch(appConfirm("clear", "Codex", true).body, /关闭/);
   assert.equal(appConfirm("clear", "Codex").danger, true);
 });
 

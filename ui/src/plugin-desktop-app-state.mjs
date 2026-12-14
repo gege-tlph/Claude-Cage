@@ -75,9 +75,7 @@ export function appConfirm(action, title, running = false) {
     case "remove":
       return { title: translate("卸载 {0}？", title), body: translate(running ? "{0} 将关闭并卸载。" : "{0} 将卸载。", title), confirm: "卸载应用" };
     case "clear":
-      return { title: translate("清除 {0} 的数据？", title),
-        body: running ? translate("{0} 将关闭，所选数据删除后不可恢复。", title) : translate("所选数据删除后不可恢复。"),
-        confirm: "清除数据", danger: true };
+      return { title: translate("清除 {0} 的数据？", title), body: translate("所选数据删除后不可恢复。"), confirm: "清除数据", danger: true };
     case "stop":
       return { title: translate("关闭 {0}？", title), body: translate("{0} 里未保存的工作将丢失，请确认你的工作已保存。", title), confirm: "关闭应用" };
   }
