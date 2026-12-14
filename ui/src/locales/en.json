@@ -7145,7 +7145,7 @@
   "Windows 系统提交余量不足 3 GiB": "Windows has less than 3 GiB of commit headroom",
   "可用物理内存 {0}，系统提交余量 {1}": "available physical memory {0}, commit headroom {1}",
   "Windows 系统提交余量不足 3 GiB（{0}）": "Windows has less than 3 GiB of commit headroom ({0})",
-  "Note: 内存上限 {0} GiB 高于当前可分配的约 {1} GiB（{2}）；仍按设置启动，失败时请释放内存或调低上限。\n": "Note: the memory limit of {0} GiB is above the about {1} GiB that can be allocated now ({2}); starting as set. If the start fails, free memory or lower the limit.\n",
+  "Note: 内存上限 {0} GiB 高于当前可分配的约 {1} GiB（{2}）；仍按此上限启动，失败时请释放内存或调低上限。\n": "Note: the memory limit of {0} GiB is above the about {1} GiB that can be allocated now ({2}); starting with this limit. If the start fails, free memory or lower the limit.\n",
   "无法为启动环境预留足够的内存（需要 {0} GiB，系统提交余量 {1} GiB）": "Not enough memory could be reserved for the environment ({0} GiB needed, {1} GiB commit headroom)",
   "原因是无法为启动环境预留足够的内存（需要 {0} GiB，系统提交余量 {1} GiB）": "not enough memory could be reserved for the environment ({0} GiB needed, {1} GiB commit headroom)",
   "原因是 Windows 系统提交余量不足": "Windows is low on commit headroom",
