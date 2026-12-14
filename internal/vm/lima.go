@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
@@ -916,9 +917,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
 			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
 		}
-		boot := func(inst *limatype.Instance) (time.Time, error) {
+		boot := func(inst *limatype.Instance) (time.Time, bool, error) {
 			if err := reconcile.Reconcile(ctx, name); err != nil {
-				return time.Now(), err
+				return time.Now(), false, err
 			}
 			// Lima writes cloud-config.yaml with 0o444 (Windows DOS ReadOnly); make it
 			// writable before hostagent regenerates it on restart.
@@ -928,35 +929,42 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			// early (cpu_fallback.go).
 			startCtx, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
-			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, serialOffset(inst.Dir))
+			var kernel atomic.Bool
+			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, serialOffset(inst.Dir), &kernel)
 			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
 			if err != nil && errors.Is(context.Cause(startCtx), errHostCPUBoot) {
 				err = errors.Join(errHostCPUBoot, err)
 			}
-			return started, err
+			return started, kernel.Load(), err
 		}
-		started, err := boot(inst)
+		started, kernel, err := boot(inst)
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
 			return vmStartError(err, inst.Dir, started)
 		}
-		// The host's processor failed here: once more with the compatible
-		// model, kept for this host. When that fails too the processor was
-		// not the cause, and the next start tries it again.
-		diagnostics.Log("warn", "vm/start", "start with the host processor failed, starting with the compatible model: "+diagnostics.Redact(err.Error()))
+		retry, keep := hostCPURetry(err, kernel)
+		if !retry {
+			return vmStartError(err, inst.Dir, started)
+		}
+		// Once more with the compatible model (hostCPURetry). When that
+		// fails too the processor was not the cause, and the next start
+		// tries it again.
+		diagnostics.Log("warn", "vm/start", fmt.Sprintf("start with the host processor failed (compatible model kept: %v), starting with the compatible model: %s", keep, diagnostics.Redact(err.Error())))
 		if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
 			return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
 		}
-		if markErr := cpuchoice.UseCompatibleCPU(inst.Dir); markErr != nil {
-			return vmStartError(err, inst.Dir, started)
+		dir := inst.Dir
+		if markErr := cpuchoice.UseCompatibleCPU(dir); markErr != nil {
+			return vmStartError(err, dir, started)
 		}
 		if inst, err = l.inspect(ctx, name); err != nil {
+			_ = cpuchoice.ForgetCompatibleCPU(dir)
 			return err
 		}
-		started, err = boot(inst)
-		if err != nil {
-			_ = cpuchoice.ForgetCompatibleCPU(inst.Dir)
+		started, _, err = boot(inst)
+		if err != nil || !keep {
+			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return vmStartError(err, inst.Dir, started)
+		return vmStartError(err, dir, started)
 	})
 }
 

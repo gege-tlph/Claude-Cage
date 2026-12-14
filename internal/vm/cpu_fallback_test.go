@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,7 +50,8 @@ func TestWatchHostCPUBoot(t *testing.T) {
 		_ = f.Close()
 		ctx, cancel := context.WithCancelCause(context.Background())
 		done := make(chan struct{})
-		go func() { watchHostCPUBoot(ctx, cancel, dir, since, offset); close(done) }()
+		var kernel atomic.Bool
+		go func() { watchHostCPUBoot(ctx, cancel, dir, since, offset, &kernel); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
@@ -58,6 +60,32 @@ func TestWatchHostCPUBoot(t *testing.T) {
 		if got := errors.Is(context.Cause(ctx), errHostCPUBoot); got == compatible {
 			t.Fatalf("compatible=%v: ended %v", compatible, got)
 		}
+		// The kernel is seen only where the host's processor is watched.
+		if kernel.Load() == compatible {
+			t.Fatalf("compatible=%v: kernel seen %v", compatible, kernel.Load())
+		}
 		cancel(nil)
+	}
+}
+
+// A start the watch did not end blames the processor only when it ended
+// before its kernel, and then for this start alone.
+func TestHostCPURetry(t *testing.T) {
+	other := errors.New("hostagent: port 60022 is in use")
+	for _, c := range []struct {
+		name        string
+		err         error
+		kernel      bool
+		retry, keep bool
+	}{
+		{"the watch's verdict", errors.Join(errHostCPUBoot, other), false, true, true},
+		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), true, true, true},
+		{"ended before the kernel", other, false, true, false},
+		{"failed after the kernel", other, true, false, false},
+	} {
+		retry, keep := hostCPURetry(c.err, c.kernel)
+		if retry != c.retry || keep != c.keep {
+			t.Errorf("%s: retry %v keep %v, want %v %v", c.name, retry, keep, c.retry, c.keep)
+		}
 	}
 }

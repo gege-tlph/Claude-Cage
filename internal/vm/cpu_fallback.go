@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
@@ -20,6 +21,21 @@ import (
 // is kept for this host until its QEMU, WHPX features or Windows build
 // change.
 var errHostCPUBoot = errors.New("the guest did not boot with the host processor")
+
+// hostCPURetry: whether a start that gave the guest the host's processor
+// and failed with err is made again with the compatible model, and whether
+// that model is kept for this host. Only the watch's verdict (a panic, a
+// reset, no kernel in time) blames the processor and keeps the model. A
+// start that ended before its kernel for another reason (QEMU exited, a
+// port was taken) is made again once with it, not kept: the next start
+// tries the host's processor again. A start that failed after its kernel
+// was not the processor's doing.
+func hostCPURetry(err error, kernel bool) (retry, keep bool) {
+	if errors.Is(err, errHostCPUBoot) {
+		return true, true
+	}
+	return !kernel, false
+}
 
 const (
 	// hostCPUKernelWait bounds the time from QEMU's start to the kernel's
@@ -48,8 +64,9 @@ func hostCPUBootFailure(console []byte) (kernel, failed bool) {
 
 // watchHostCPUBoot ends a start (cancel with errHostCPUBoot) that gave the
 // guest the host's processor and whose console shows no kernel in time, a
-// panic or a reset. It returns when the start ends or the boot is past.
-func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, instanceDir string, since time.Time, offset int64) {
+// panic or a reset; kernel is set once its console shows the kernel. It
+// returns when the start ends or the boot is past.
+func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, instanceDir string, since time.Time, offset int64, kernel *atomic.Bool) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var chosen, kernelAt time.Time
@@ -71,12 +88,15 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 				}
 				chosen = now
 			}
-			kernel, failed := hostCPUBootFailure(readConsole(instanceDir, offset))
+			booted, failed := hostCPUBootFailure(readConsole(instanceDir, offset))
+			if booted {
+				kernel.Store(true)
+			}
 			if failed {
 				cancel(errHostCPUBoot)
 				return
 			}
-			if kernel && kernelAt.IsZero() {
+			if booted && kernelAt.IsZero() {
 				kernelAt = now
 			}
 			if kernelAt.IsZero() && now.Sub(chosen) > hostCPUKernelWait {
