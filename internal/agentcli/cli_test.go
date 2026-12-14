@@ -211,7 +211,7 @@ func TestLocalFileErrorsBeforeAgentRequest(t *testing.T) {
 		code := Main(append(tc.args, "--config", filepath.Join(dir, "config.json")), strings.NewReader(""), &buf)
 		var reply agentReply
 		if err := json.Unmarshal(buf.Bytes(), &reply); err != nil || code != 2 || reply.Error == nil ||
-			reply.Error.Code != "invalid_input" || !strings.Contains(reply.Error.Message, tc.want) ||
+			reply.Profile != filepath.Join(dir, "config.json") || reply.Error.Code != "invalid_input" || !strings.Contains(reply.Error.Message, tc.want) ||
 			strings.Contains(reply.Error.Message, dir) || strings.Contains(buf.String(), "private-value") {
 			t.Errorf("%v returned %d %s", tc.args, code, buf.String())
 		}

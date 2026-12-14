@@ -123,6 +123,21 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 	if *wait != 0 && command != "call" && command != "job" {
 		return bad("--wait is valid only for call and job.")
 	}
+	if *config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return finish(nil, err)
+		}
+		*config = filepath.Join(home, ".claude-cage", "config.json")
+		if clientOnly {
+			*config = filepath.Join(home, ".claude-cage", "client", "config.json")
+		}
+	}
+	path, err := filepath.Abs(*config)
+	if err != nil {
+		return finish(nil, err)
+	}
+	reply.Profile = path
 	// Report only the flag and reason. Raw paths may contain credentials
 	// when a caller accidentally passes a JSON object instead of a file.
 	if *output != "" || command == "diagnostics" {
@@ -158,21 +173,6 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 		}
 		reader = f
 	}
-	if *config == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return finish(nil, err)
-		}
-		*config = filepath.Join(home, ".claude-cage", "config.json")
-		if clientOnly {
-			*config = filepath.Join(home, ".claude-cage", "client", "config.json")
-		}
-	}
-	path, err := filepath.Abs(*config)
-	if err != nil {
-		return finish(nil, err)
-	}
-	reply.Profile = path
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	switch command {
