@@ -123,6 +123,41 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 	if *wait != 0 && command != "call" && command != "job" {
 		return bad("--wait is valid only for call and job.")
 	}
+	// Report only the flag and reason. Raw paths may contain credentials
+	// when a caller accidentally passes a JSON object instead of a file.
+	if *output != "" || command == "diagnostics" {
+		if !filepath.IsAbs(*output) {
+			return bad("--output requires an absolute new file path.")
+		}
+		parent, err := os.Stat(filepath.Dir(*output))
+		if err != nil {
+			return bad(localFileError("--output parent", err))
+		}
+		if !parent.IsDir() {
+			return bad("--output parent is not a directory.")
+		}
+		if _, err := os.Lstat(*output); err == nil {
+			return bad("Choose a new --output path; existing files are preserved.")
+		} else if !os.IsNotExist(err) {
+			return bad(localFileError("--output", err))
+		}
+	}
+	var reader io.Reader
+	if *input == "-" {
+		reader = stdin
+	} else if *input != "" {
+		f, err := os.Open(*input)
+		if err != nil {
+			return bad(localFileError("--input", err))
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil {
+			return bad(localFileError("--input", err))
+		} else if info.IsDir() {
+			return bad("--input is a directory. Choose a file.")
+		}
+		reader = f
+	}
 	if *config == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -191,12 +226,6 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 		}
 		return finish(agentDoctor(ctx, path, clientOnly), nil)
 	case "diagnostics":
-		if !filepath.IsAbs(*output) {
-			return bad("diagnostics requires --output with an absolute local ZIP path.")
-		}
-		if _, err := os.Lstat(*output); !os.IsNotExist(err) {
-			return bad("Choose a new output path; existing files are preserved.")
-		}
 		if *scope != "local" {
 			result, err := workbench.AgentRequest(ctx, path, workbench.AgentTarget{Scope: *scope, Connection: *connection}, "GET", "/api/diagnostics/export", nil, "", *output)
 			return finish(result, err)
@@ -216,28 +245,8 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 		err := workbench.AgentSocket(ctx, path, workbench.AgentTarget{Scope: *scope, Connection: *connection}, operand, inputStream, stdout)
 		return finish(nil, err)
 	case "request":
-		var reader io.Reader
-		if *input != "" {
-			reader = stdin
-			if *input != "-" {
-				f, err := os.Open(*input)
-				if err != nil {
-					return finish(nil, err)
-				}
-				defer f.Close()
-				reader = f
-			}
-		}
 		if reader == nil && operand != "GET" && operand != "HEAD" {
 			reader = strings.NewReader("{}")
-		}
-		if *output != "" {
-			if !filepath.IsAbs(*output) {
-				return bad("output requires an absolute new file path")
-			}
-			if _, err := os.Lstat(*output); !os.IsNotExist(err) {
-				return bad("existing output files are preserved")
-			}
 		}
 		result, err := workbench.AgentRequest(ctx, path, workbench.AgentTarget{Scope: *scope, Connection: *connection}, operand, requestPath, reader, *contentType, *output)
 		var shape struct {
@@ -263,18 +272,9 @@ func runAgent(args []string, stdin io.Reader, stdout io.Writer, clientOnly bool)
 				return bad("Standard input has data, but call reads input only with --input - or --input FILE. Repeat the call with --input -.")
 			}
 			if *input != "" {
-				reader := stdin
-				if *input != "-" {
-					f, e := os.Open(*input)
-					if e != nil {
-						return finish(nil, e)
-					}
-					defer f.Close()
-					reader = f
-				}
 				body, err = io.ReadAll(io.LimitReader(reader, (12<<20)+4))
 				if err != nil {
-					return finish(nil, err)
+					return bad(localFileError("--input", err))
 				}
 				// Windows PowerShell 5.1 writes a UTF-8 BOM by default (Set-Content -Encoding UTF8).
 				body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
@@ -570,4 +570,15 @@ func agentDoctor(ctx context.Context, path string, clientOnly bool) map[string]a
 	}
 	result["checks"] = checks
 	return result
+}
+
+func localFileError(option string, err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return option + " not found."
+	case errors.Is(err, os.ErrPermission):
+		return option + " permission denied."
+	default:
+		return option + " is invalid or inaccessible."
+	}
 }
