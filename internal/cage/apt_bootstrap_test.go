@@ -95,6 +95,7 @@ func TestAPTBootstrapPrefersHTTPSAndFallsBackToHTTP(t *testing.T) {
 		ok         bool
 	}{
 		{"https-only-network", "https\n", true},
+		{"missing-translation", "https\n", true},
 		{"http-only-network", "https\nhttp\n", true},
 		{"no-ca-bundle", "http\n", true},
 		{"offline", "https\nhttp\n", false},
@@ -123,6 +124,11 @@ case "$*" in
  *' update')
   printf '%s\n' "$scheme" >> "$FIXTURE/updates"
   case "$MODE:$scheme" in
+   missing-translation:*)
+    case " $* " in
+     *' Acquire::Languages=none '*) ;;
+     *) echo "404 Translation-en" >&2; exit 100;;
+    esac;;
    offline:*|https-only-network:http|http-only-network:https) echo "Connection failed" >&2; exit 100;;
   esac;;
  *'install '*) echo 3.0.4 > "$FIXTURE/version";;

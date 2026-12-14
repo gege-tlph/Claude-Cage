@@ -35,7 +35,9 @@ if [ -s /var/cache/cage-offline/apt/security.list ]; then
   schemes=offline
 fi
 apt_bootstrap_run() {
-  env DEBIAN_FRONTEND=noninteractive apt-get \
+  # This temporary index only selects packages by name. Missing translated
+  # descriptions must not block the upgrade or the next installation step.
+  env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Languages=none \
     -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
     -o DPkg::Lock::Timeout=60 -o APT::Update::Error-Mode=any \
     -o Dir::Etc::sourcelist="$stage/security.list" -o Dir::Etc::sourceparts=- \
