@@ -336,13 +336,16 @@ func TestDesktopAppSessionUsesHiDPIAndForkTimeouts(t *testing.T) {
 // Codex alone keeps its windows in its own full screen: its session gets the
 // mode, presses F11 only while the active main window is not in full screen,
 // and passes the mode on to the session.
-func TestDesktopAppFullscreenIsCodexOnly(t *testing.T) {
-	codex := desktopAppTarget{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}}
-	if !codex.fullscreen() {
-		t.Fatal("Codex is not kept in full screen")
+func TestDesktopAppFullscreenIsReviewedOnly(t *testing.T) {
+	for _, kept := range []desktopAppTarget{
+		{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}},
+		{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "antigravity"}},
+	} {
+		if !kept.fullscreen() {
+			t.Fatalf("%s is not kept in full screen", kept.key())
+		}
 	}
 	for _, other := range []desktopAppTarget{
-		{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "antigravity"}},
 		{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "other"}},
 		{plugin: "p", app: hostbridge.DesktopApp{ID: "codex"}},
 	} {
@@ -355,7 +358,7 @@ func TestDesktopAppFullscreenIsCodexOnly(t *testing.T) {
 		`if [[ $mode == fullscreen ]]; then`,
 		`if a_full in state:`,
 		`if root.query_pointer().mask & held:`,
-		`"$base" "$record" "$mode"`,
+		`"$base" "$record" "$mode" "$flags"`,
 	} {
 		if !strings.Contains(linuxAppDesktop, want) {
 			t.Fatalf("linux-app-desktop.sh lacks %q", want)
@@ -766,5 +769,50 @@ func TestDesktopAppInstallKeepsTheNetworkLease(t *testing.T) {
 	s.jobs.state = Job{Running: true, Kind: "desktop-app-remove", Target: "codex-app/codex"}
 	if !s.networkMonitorBlockedLocked() {
 		t.Fatal("the monitor runs during a desktop application's removal")
+	}
+}
+
+// Only a reviewed application gets flag overrides, Antigravity's turning its
+// page's window buttons off; the session takes them as validated base64 JSON
+// and writes them before the application starts.
+func TestDesktopAppFlagsArgument(t *testing.T) {
+	antigravity := desktopAppTarget{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "antigravity"}}
+	arg, err := antigravity.flagsArgument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.StdEncoding.DecodeString(arg)
+	if err != nil {
+		t.Fatalf("not base64: %q", arg)
+	}
+	var flags desktopAppFlags
+	if err := json.Unmarshal(data, &flags); err != nil || flags.File != ".config/Antigravity/app_storage.json" ||
+		flags.Key != "jetski.developer.customFlagOverrides" || flags.Flags["enable-custom-window-controls"] {
+		t.Fatalf("flags %s", data)
+	}
+	if v, ok := flags.Flags["enable-custom-window-controls"]; !ok || v {
+		t.Fatalf("window buttons flag not off: %s", data)
+	}
+	for _, other := range []desktopAppTarget{
+		{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}},
+		{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "other"}},
+		{plugin: "p", app: hostbridge.DesktopApp{ID: "antigravity"}},
+	} {
+		if arg, _ := other.flagsArgument(); arg != "-" {
+			t.Fatalf("%s has flags %q", other.key(), arg)
+		}
+	}
+	for _, want := range []string{
+		`flags=${4:--}`,
+		`[[ $flags == - || $flags =~ ^[A-Za-z0-9+/]+={0,2}$ ]]`,
+		`if relative.is_absolute() or ".." in relative.parts or not relative.parts:`,
+		`os.replace(temporary, path)`,
+	} {
+		if !strings.Contains(linuxAppDesktop, want) {
+			t.Fatalf("linux-app-desktop.sh lacks %q", want)
+		}
+	}
+	if strings.Index(linuxAppDesktop, "<<'PYFLAGS'") > strings.Index(linuxAppDesktop, `"${command[@]}" >/dev/null 2>&1 &`) {
+		t.Fatal("flags are written after the application starts")
 	}
 }

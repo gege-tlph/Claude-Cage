@@ -24,6 +24,20 @@ type desktopAppReview struct {
 	digests    []string
 	httpsHosts []string
 	fullscreen bool
+	// flags: the application's own local flag overrides, set before each
+	// start (linux-app-desktop.sh), or nil.
+	flags *desktopAppFlags
+}
+
+// desktopAppFlags: boolean flags written into a JSON object kept as a
+// string under key, in the JSON file at file (relative to the home) where
+// the application reads its local overrides at start.
+type desktopAppFlags struct {
+	File  string          `json:"file"`
+	Key   string          `json:"key"`
+	Flags map[string]bool `json:"flags"`
+	// Marks: further keys of the file set to "true" with the overrides.
+	Marks []string `json:"marks,omitempty"`
 }
 
 var reviewedDesktopApps = map[string]desktopAppReview{
@@ -44,6 +58,16 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			"ef97c92feeed39e70b9ae3319aafa1ac0c36b6e4efe599df204288ebd4a10a6c", // 0.1.2
 		},
 		httpsHosts: []string{"antigravity-hub-auto-updater-974169037036.us-central1.run.app", "storage.googleapis.com"},
+		// Its window buttons, drawn by its page under a server-side flag,
+		// stay in full screen; with the flag off locally they are Electron's
+		// overlay, which full screen removes.
+		fullscreen: true,
+		flags: &desktopAppFlags{
+			File:  ".config/Antigravity/app_storage.json",
+			Key:   "jetski.developer.customFlagOverrides",
+			Flags: map[string]bool{"enable-custom-window-controls": false},
+			Marks: []string{"jetski.developer.customFlagOverrides.migrated"},
+		},
 	},
 }
 

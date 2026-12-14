@@ -60,6 +60,20 @@ type desktopAppTarget struct {
 
 func (t desktopAppTarget) key() string { return t.plugin + "/" + t.app.ID }
 
+// flagsArgument: the application's flag overrides for the session, as
+// base64 JSON, or "-" for none (desktopAppReview flags).
+func (t desktopAppTarget) flagsArgument() (string, error) {
+	review, ok := reviewedDesktopApps[t.plugin]
+	if !ok || review.appID != t.app.ID || review.flags == nil {
+		return "-", nil
+	}
+	data, err := json.Marshal(review.flags)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
 // fullscreen: the application's windows stay in its own full screen
 // (desktopAppReview fullscreen).
 func (t desktopAppTarget) fullscreen() bool {
@@ -412,6 +426,7 @@ func (s *Server) installDesktopApp(t desktopAppTarget, update bool) error {
 	} else {
 		s.setMessage("正在下载并安装 " + title + "…")
 	}
+	s.jobs.execution().setSetupProgress(newDesktopAppInstallProgress())
 	plan, err := prepareDesktopAppInstall(t, reviewedDesktopApps[t.plugin])
 	if err != nil {
 		return desktopAppInstallFailure(title, update, err, "")
@@ -527,7 +542,11 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	if t.fullscreen() {
 		mode = "fullscreen"
 	}
-	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s", shellescape.Quote(linuxAppDesktop), t.id, action, mode)
+	flags, err := t.flagsArgument()
+	if err != nil {
+		return err
+	}
+	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s %s", shellescape.Quote(linuxAppDesktop), t.id, action, mode, flags)
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	var output bytes.Buffer

@@ -11,8 +11,12 @@ action=$2
 # fullscreen: keep the application's windows in its own full screen (see the
 # session below); window: leave them as they are.
 mode=${3:-window}
+# The application's local flag overrides, base64 JSON from the workbench's
+# reviewed table (desktop_app_sources.go desktopAppFlags), or - for none.
+flags=${4:--}
 [[ $id =~ ^[0-9a-f]{24}$ ]]
 [[ $mode == window || $mode == fullscreen ]]
+[[ $flags == - || $flags =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
 unit="desktop-$id"
 runtime="/run/$unit"
 record="/usr/local/lib/desktop-apps/$id/app.json"
@@ -51,9 +55,10 @@ umask 077
 base=$1
 record=$2
 mode=$3
+flags=$4
 # The unit's notification socket, kept from every process before the
 # application's window (see the unit's command below).
-ready_socket=$4
+ready_socket=$5
 export XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID MANAGERPID
 rm -f "$XDG_RUNTIME_DIR/stopping"
@@ -280,6 +285,49 @@ fi
 # environment it passes on and renames the audio and input socket paths.
 client_runtime=()
 if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py); fi
+# The application's flag overrides go into the file where it reads them at
+# start, beside what it keeps there. A file that is not a JSON object is left
+# as it is, and the application starts either way.
+if [[ $flags != - ]]; then
+  python3 -I - "$flags" <<'PYFLAGS' >/dev/null 2>&1 || :
+import base64, json, os, sys
+from pathlib import Path
+
+spec = json.loads(base64.b64decode(sys.argv[1], validate=True))
+relative = Path(spec["file"])
+if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+    sys.exit(1)
+key, flags, marks = spec["key"], spec["flags"], spec.get("marks") or []
+if not isinstance(key, str) or not isinstance(flags, dict) or not all(isinstance(v, bool) for v in flags.values()):
+    sys.exit(1)
+if not isinstance(marks, list) or not all(isinstance(m, str) for m in marks):
+    sys.exit(1)
+path = Path.home() / relative
+data = {}
+if path.exists():
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        sys.exit(1)
+overrides = {}
+if isinstance(data.get(key), str):
+    try:
+        overrides = json.loads(data[key])
+    except ValueError:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        overrides = {}
+overrides.update(flags)
+data[key] = json.dumps(overrides, separators=(",", ":"))
+for mark in marks:
+    data[mark] = "true"
+path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+temporary = path.with_name(path.name + ".cage-new")
+with open(temporary, "w", encoding="utf-8") as output:
+    json.dump(data, output)
+os.chmod(temporary, 0o600)
+os.replace(temporary, path)
+PYFLAGS
+fi
 ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "${command[@]}" >/dev/null 2>&1 &
 app=$!
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
@@ -366,5 +414,5 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/workbench/environment \
   /bin/bash -c 'ready=$NOTIFY_SOCKET; unset NOTIFY_SOCKET; exec /usr/bin/dbus-run-session -- /bin/bash "$@" "$ready"' session \
-  "$program" "$base" "$record" "$mode"
+  "$program" "$base" "$record" "$mode" "$flags"
 ok=1
