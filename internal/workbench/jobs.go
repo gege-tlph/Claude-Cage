@@ -149,7 +149,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 			if m.stepLine(line) {
 				return true
 			}
-			if previous := m.state.SetupProgress; previous != nil && previous.Phase == desktopInstallPhase {
+			if previous := m.state.SetupProgress; previous != nil && installSteps(previous.Phase) != nil {
 				if p := parseDesktopInstallProgress(line, previous); p != nil {
 					m.state.SetupProgress = p
 					execution.progressUpdated = time.Now()

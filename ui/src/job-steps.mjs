@@ -20,11 +20,14 @@ export function aboutJob(job) {
   return Boolean(job?.kind) && ABOUT_JOBS.includes(job.kind);
 }
 
-// desktopPercent: a Claude Desktop install's bar, counted in thousandths
+export const INSTALL_PHASES = ["desktop", "desktop-app"];
+
+// desktopPercent: the bar of a Claude Desktop install or of a plugin
+// desktop application's install or update, counted in thousandths
 // (desktop_install_progress.go), as a whole percent.
 export function desktopPercent(job) {
   const progress = job?.setup_progress;
-  if (progress?.phase !== "desktop" || !progress.total || progress.received == null) return null;
+  if (!INSTALL_PHASES.includes(progress?.phase) || !progress.total || progress.received == null) return null;
   return Math.max(0, Math.min(100, Math.floor((progress.received / progress.total) * 100)));
 }
 

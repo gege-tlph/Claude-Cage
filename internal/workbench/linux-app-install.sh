@@ -29,11 +29,12 @@ apt_partial_bytes() {
   { sudo find "${archives%/}/partial" -maxdepth 1 -type f -name '*.deb' -printf '%s\n' 2>/dev/null || :; } | awk '{ s += $1 } END { if (s > 0) printf "%d\n", s }'
 }
 # Index refreshes keep APT's default timeouts. Package transfers retry a
-# stalled read and wait longer, as the Claude Desktop install does.
+# stalled read and wait longer, as the Claude Desktop install does, and pass
+# on APT's percentages (APT::Status-Fd) for the page's bar.
 apt_get() {
   local status partial options=(-o DPkg::Lock::Timeout=60)
   if [[ $1 == install ]]; then
-    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Status-Fd=1)
   fi
   if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "${options[@]}" "$@" </dev/null; then
     return 0
@@ -68,6 +69,11 @@ previous_version=
 if sudo test -s "$record_dir/app.json"; then
   previous_version=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$record_dir/app.json" 2>/dev/null || :)
 fi
+# The page's bar follows the steps (desktop_install_progress.go); the
+# release's download reports its bytes.
+step() { printf 'CAGE_DESKTOP_STEP %s\n' "$1"; }
+export CAGE_SETUP_PROGRESS=1
+step deps
 printf '正在准备安装依赖…\n'
 apt_get update
 # shellcheck disable=SC2086
@@ -185,6 +191,7 @@ case "$app_source" in
     # That package came from the repository verified below, so its keyring is
     # the vendor's own.
     vendor_source=$(sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :)
+    step source
     if [[ -z $vendor_source ]]; then
       printf '正在验证官方安装源…\n'
       cage_curl_download "$temporary/key" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 "$app_key" -o "$temporary/key"
@@ -204,6 +211,7 @@ case "$app_source" in
     # application's own is among them now.
     declare -F cage_refresh_apt_sources >/dev/null && cage_refresh_apt_sources || :
     apt_get update
+    step app
     printf '正在下载并安装最新版本…\n'
     apt_get install -y --no-install-recommends "$package"
     created_apt_list=
@@ -218,7 +226,9 @@ case "$app_source" in
     version=$(dpkg-query -W -f='${Version}' "$package")
     ;;
   deb)
+    step release
     resolve
+    step app
     download "$temporary/app.deb"
     package=$(dpkg-deb -f "$temporary/app.deb" Package)
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{1,62}$ ]] || stop_with desktop-app-package-invalid
@@ -227,7 +237,9 @@ case "$app_source" in
     version=$(dpkg-query -W -f='${Version}' "$package")
     ;;
   archive)
+    step release
     resolve
+    step app
     root="/opt/desktop-apps/$app_id"
     current=$(sudo readlink "$root/current" 2>/dev/null || :)
     # The release in use is already the latest: nothing to download.
@@ -282,6 +294,7 @@ print(json.dumps(command))' "$app_command" "$root")
     ;;
   *) exit 2 ;;
 esac
+step setup
 apt_files > "$temporary/apt-after"
 added=$(comm -13 "$temporary/apt-before" "$temporary/apt-after" | grep -vxF "/etc/apt/sources.list.d/desktop-app-$app_id.list" | grep -vxF "/usr/share/keyrings/desktop-app-$app_id.gpg" || :)
 

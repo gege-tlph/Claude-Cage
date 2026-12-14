@@ -12,7 +12,7 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
 import { TOOL_CANCELED, appFlow } from "./failure-flows.mjs";
 import { Veil } from "./environment-veil.jsx";
-import { veilDetail } from "./environment-veil.mjs";
+import { appInstallProgress, veilDetail } from "./environment-veil.mjs";
 import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canAppSession, canDesktopAction } from "./action-availability.mjs";
 import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
@@ -52,6 +52,8 @@ export function PluginDesktopApp({
   // onRunning(key, running): the application's state as this page reads it,
   // for its entry in the sidebar.
   onRunning,
+  // closing: a close sent from the sidebar is under way.
+  closing: closingElsewhere = false,
   offline = false,
   availability,
 }) {
@@ -68,6 +70,8 @@ export function PluginDesktopApp({
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
   const [startSent, setStartSent] = useState(false);
+  // A close sent ("sent") and then seen in the status ("seen"), until it ends.
+  const [stopSent, setStopSent] = useState("");
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [accent, setAccent] = useState("");
@@ -90,8 +94,11 @@ export function PluginDesktopApp({
   const opFailure = !error && !jobFailed ? appOpFailure(state, closedFailure) : null;
   const shownError = error || (jobFailed ? job.error : opFailure?.error || "");
   const shownFailure = error ? failure : jobFailed ? job.failure || null : opFailure?.failure || null;
-  const wait = appWait(job, key, state);
+  const closing = closingElsewhere || Boolean(stopSent) || Boolean(state?.busy && state.action === "stop");
+  const wait = appWait(job, key, state, closing);
   const waitMessage = ownJob && job.running ? job.message : state?.message;
+  // An install or update shows its bar, the step under the title.
+  const installBar = appInstallProgress(job, key);
   const waitTitle = wait ? tr(wait, title) : !state && !statusError && status.vm_running ? title : "";
   const environmentUp = Boolean(status.vm_running && status.ready);
   const running = Boolean(state?.running && environmentUp);
@@ -120,6 +127,7 @@ export function PluginDesktopApp({
     revision.current++;
     setSubmitting(true);
     setStartSent(action === "start");
+    setStopSent(action === "stop" ? "sent" : "");
     settling.current = "";
     setError("");
     setFailure(null);
@@ -134,6 +142,7 @@ export function PluginDesktopApp({
     } catch (e) {
       setError(e.message);
       setFailure(e.failure || null);
+      if (action === "stop") setStopSent("");
     } finally {
       setSubmitting(false);
     }
@@ -158,6 +167,24 @@ export function PluginDesktopApp({
   useEffect(() => {
     if (state) onRunning?.(key, running);
   }, [key, Boolean(state), running]);
+  useEffect(() => {
+    if (!stopSent) return;
+    if (state?.busy && state.action === "stop") {
+      if (stopSent !== "seen") setStopSent("seen");
+    } else if (stopSent === "seen" || !state?.running) setStopSent("");
+  }, [stopSent, state]);
+  // A close from the sidebar: once sent, the status says whether it runs.
+  useEffect(() => {
+    if (closingElsewhere) setStopSent("sent");
+    else if (stopSent === "sent") {
+      let live = true;
+      void refresh().then((value) => {
+        if (live && !(value?.busy && value.action === "stop")) setStopSent("");
+      });
+      return () => { live = false; };
+    }
+    return undefined;
+  }, [closingElsewhere]);
   useEffect(() => {
     let live = true;
     setAccent("");
@@ -274,8 +301,10 @@ export function PluginDesktopApp({
       )}
       <div className="desktop-screen">
         {waitTitle && <Veil waiting title={waitTitle} icon={icon}
-          detail={wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""} />}
-        {running ? (
+          detail={installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""}
+          progress={installBar} />}
+        {/* Closing takes the screen away first, before its connection ends. */}
+        {running && !closing ? (
           <div className="account-desktop-panes">
             <DesktopPane
               account={{ id: instance, running: true }}

@@ -769,10 +769,16 @@ function App() {
   // 关闭 on a desktop application's entry in the sidebar: the same question
   // as on its page, floating under the button; its page, open or not,
   // follows the closing through the application's status.
+  // The applications closed from the sidebar, until their close returns:
+  // their page covers the screen meanwhile.
+  const [closingApps, setClosingApps] = useState([]);
   const stopAppFromSidebar = async (page, anchor) => {
     if (!(await confirm({ ...appConfirm("stop", page.title, true), anchor }))) return;
+    const key = `${page.plugin}/${page.app.id}`;
+    setClosingApps((keys) => [...keys, key]);
     try { await api(desktopAppPath(page.plugin, page.app.id) + "/stop", {}); }
     catch (error) { notify(error.message, "error"); }
+    finally { setClosingApps((keys) => keys.filter((item) => item !== key)); }
     appsRunning.refresh();
   };
   // Settings saved while the environment runs that apply at its next start
@@ -2803,6 +2809,7 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onConfirm={confirm} onTool={failureTool}
                   onRunning={appsRunning.set}
+                  closing={closingApps.includes(`${openPage.plugin}/${openPage.app.id}`)}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
                   offline={Boolean(connectionError)} availability={availability} />
                 : managementPage === "plugin-view" && pluginView.startsWith("app:") ? null

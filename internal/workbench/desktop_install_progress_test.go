@@ -80,3 +80,72 @@ func TestDesktopInstallScriptNamesItsSteps(t *testing.T) {
 		t.Error("APT installs report no percentages")
 	}
 }
+
+// A plugin application's install moves its own bar: its steps, APT's
+// percentages and the bytes of the vendor's release (with its size) in the
+// application's step, never back; the release's bytes elsewhere, or without
+// a size, move nothing and stay out of the log.
+func TestDesktopAppInstallProgressFollowsStepsAndBytes(t *testing.T) {
+	var m jobManager
+	var op sync.Mutex
+	var seen []int64
+	_, err := m.submit(&op, "desktop-app-install", 0, nil, nil, func() error {
+		e := m.ownExecution()
+		e.setSetupProgress(newDesktopAppInstallProgress())
+		read := func(text string) {
+			_, _ = e.Write([]byte(text))
+			p := m.snapshot().SetupProgress
+			if p == nil || p.Phase != desktopAppInstallPhase || p.Received == nil || p.Total != 1000 {
+				t.Fatalf("progress lost after %q: %+v", text, p)
+			}
+			seen = append(seen, *p.Received)
+		}
+		read("CAGE_DESKTOP_STEP deps\n")
+		read("pmstatus:xauth:100:Installed xauth\n")
+		read("CAGE_DESKTOP_STEP release\n")
+		read("CAGE_TOOL_BYTES key 10 20\n")
+		read("CAGE_DESKTOP_STEP app\n")
+		read("CAGE_TOOL_BYTES 0123456789abcdef 500\n")
+		read("CAGE_TOOL_BYTES 0123456789abcdef 500 1000\n")
+		read("CAGE_TOOL_BYTES 0123456789abcdef 400 1000\n")
+		read("CAGE_TOOL_BYTES 0123456789abcdef 1000 1000\n")
+		read("pmstatus:antigravity:50:Unpacking\n")
+		read("CAGE_DESKTOP_STEP setup\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &m)
+	want := []int64{0, 250, 250, 250, 300, 300, 495, 495, 690, 820, 950}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Fatalf("bar = %v, want %v", seen, want)
+		}
+	}
+	if got := m.snapshot().SetupProgress.Label; got != "正在完成安装" {
+		t.Fatalf("last step %q", got)
+	}
+	if log := m.snapshot().Log; strings.Contains(log, "CAGE_TOOL_BYTES") || strings.Contains(log, "CAGE_DESKTOP_STEP") || strings.Contains(log, "pmstatus") {
+		t.Fatalf("status lines in the log: %q", log)
+	}
+}
+
+// Every step of the application's bar is reached by its install script, and
+// its APT installs and download report what the bar follows.
+func TestDesktopAppInstallScriptNamesItsSteps(t *testing.T) {
+	for step := range desktopAppInstallSteps {
+		if !strings.Contains(linuxAppInstall, "step "+step+"\n") {
+			t.Errorf("script never reaches step %s", step)
+		}
+	}
+	for _, want := range []string{"-o APT::Status-Fd=1", "export CAGE_SETUP_PROGRESS=1", `printf 'CAGE_DESKTOP_STEP %s\n' "$1"`} {
+		if !strings.Contains(linuxAppInstall, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	// The Desktop's bar takes no download bytes.
+	if p := parseDesktopInstallProgress("CAGE_TOOL_BYTES x 1 2", &SetupProgress{Phase: desktopInstallPhase, Operation: "app"}); p != nil {
+		t.Fatalf("Desktop bar moved by download bytes: %+v", p)
+	}
+}

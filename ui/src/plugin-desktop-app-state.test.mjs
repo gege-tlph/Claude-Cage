@@ -34,7 +34,7 @@ test("an application's jobs are its page's own, and only that application's", ()
   assert.equal(pageJob(null), false);
 });
 
-test("the page waits under its application's job or opening, and closing has no wait", () => {
+test("the page waits under its application's job, opening or closing", () => {
   const key = "codex-app/codex";
   assert.equal(appWait({ kind: "desktop-app-install", target: key, running: true }, key), "正在安装 {0}");
   assert.equal(appWait({ kind: "desktop-app-update", target: key, running: true }, key), "正在更新 {0}");
@@ -44,7 +44,10 @@ test("the page waits under its application's job or opening, and closing has no 
   // Opening and closing come with the application's status, beside any job.
   assert.equal(appWait(null, key, { busy: true, action: "start" }), "正在打开 {0}");
   assert.equal(appWait({ kind: "desktop-app-install", target: "x/y", running: true }, key, { busy: true, action: "start" }), "正在打开 {0}");
-  assert.equal(appWait(null, key, { busy: true, action: "stop" }), "");
+  // Closing covers the screen, from the status or from a close just sent.
+  assert.equal(appWait(null, key, { busy: true, action: "stop" }), "正在关闭 {0}");
+  assert.equal(appWait(null, key, { running: true }, true), "正在关闭 {0}");
+  assert.equal(appWait(null, key, { running: true }), "");
   assert.equal(appWait(null, key, { busy: false, action: "start" }), "");
   assert.equal(appPollInterval({ busy: true }), 800);
   assert.equal(appPollInterval({ busy: false }), 5000);

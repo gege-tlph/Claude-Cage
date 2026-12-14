@@ -20,10 +20,12 @@ const WAITS = {
 };
 
 // appWait is the catalog key of the page's wait while a job of this
-// application runs or it opens (state: its status, desktop_app_ops.go), or ""
-// (closing has no wait: the screen stays until it ends).
-export function appWait(job, key, state = null) {
+// application runs, or it opens or closes (state: its status,
+// desktop_app_ops.go; closing: a close sent and not yet seen in it), or "".
+// Closing covers the screen, whose connection ends before the application.
+export function appWait(job, key, state = null, closing = false) {
   if (job?.running && appPageJob(job, key)) return WAITS[job.kind] || "";
+  if (closing || (state?.busy && state.action === "stop")) return "正在关闭 {0}";
   return state?.busy && state.action === "start" ? "正在打开 {0}" : "";
 }
 
