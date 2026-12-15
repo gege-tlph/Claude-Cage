@@ -5,7 +5,7 @@
 // 「⋯」, which also chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState } from "react";
-import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2 } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2, Zap } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
@@ -98,6 +98,22 @@ export function HostModeButton({ unasked, current, onOpen }) {
     <TerminalSquare size={12} />
     <span>{tr("主机模式")}</span>
     {unasked && <span className="status-host-dot" aria-hidden="true" />}
+  </button>;
+}
+
+// GpuAccelerationButton: 「GPU 加速已启用」 with a bolt that pulses while the
+// running environment draws on this computer's GPU. A click turns GPU 加速
+// off for the next start (onTurnOff); the tooltip names that.
+export function GpuAccelerationButton({ onTurnOff }) {
+  const tr = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const turnOff = async () => {
+    setBusy(true);
+    try { await onTurnOff(); } finally { setBusy(false); }
+  };
+  return <button className="status-gpu" disabled={busy} title={tr("关闭 GPU 加速")} onClick={turnOff}>
+    <Zap size={12} className="status-gpu-bolt" aria-hidden="true" />
+    <span>{tr("GPU 加速已启用")}</span>
   </button>;
 }
 

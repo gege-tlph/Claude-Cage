@@ -40,7 +40,7 @@ import { OutboundInterfaceRow } from "./outbound-interface";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
-import { followSaved, pendingSummary, restartTimeChanges, settingChanged, settingsChanged, withGpuDisplay } from "./settings-pending.mjs";
+import { followSaved, pendingSummary, restartTimeChanges, settingChanged, settingsChanged, gpuDisplayOn, withGpuDisplay } from "./settings-pending.mjs";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
@@ -1029,19 +1029,19 @@ export function SettingsPanel({
                   {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>
-                      {Boolean(draft.gpu_display) && <small>{tr("关闭 GPU 加速后，才能更改此设置")}</small>}
+                      {gpuDisplayOn(draft, current) && <small>{tr("关闭 GPU 加速后，才能更改此设置")}</small>}
                     </span>
-                    <input type="checkbox" role="switch" checked={draft.balanced_display && !draft.gpu_display}
-                      disabled={Boolean(draft.gpu_display)}
+                    <input type="checkbox" role="switch" checked={draft.balanced_display && !gpuDisplayOn(draft, current)}
+                      disabled={gpuDisplayOn(draft, current)}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
                   {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Vulkan 渲染（没有 Vulkan 时用 Direct3D 12）。")}>
                     <span className="settings-row-copy">
-                      <strong>{tr("GPU 加速（实验）")}</strong>
+                      <strong>{tr("GPU 加速")}</strong>
                       {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}
                     </span>
-                    <input type="checkbox" role="switch" checked={Boolean(draft.gpu_display)}
-                      disabled={current.gpu_display_host !== "ready" && !current.gpu_display}
+                    <input type="checkbox" role="switch" checked={gpuDisplayOn(draft, current)}
+                      disabled={current.gpu_display_host !== "ready"}
                       onChange={(event) => {
                         const next = withGpuDisplay(draft, current, event.target.checked);
                         update("gpu_display", next.gpu_display);

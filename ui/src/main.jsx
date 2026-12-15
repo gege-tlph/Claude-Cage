@@ -126,7 +126,7 @@ import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enab
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, useSpeedSampler } from "./network-speed";
-import { HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
+import { GpuAccelerationButton, HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -823,6 +823,16 @@ function App() {
       await api("/environment/restart/discard", {});
       await Promise.all([refreshStatus.current?.(), refreshSettings()]);
     } catch (error) { notify(error.message, "error"); }
+  };
+  // 「GPU 加速已启用」 while the running environment uses the GPU display
+  // (status gpu_acceleration), on this computer's window only. A click
+  // turns GPU 加速 off for the next start; 待重启 then takes its place.
+  const gpuAcceleration = Boolean(status?.gpu_acceleration) && !isRemoteClient();
+  const turnOffGpuAcceleration = async () => {
+    try {
+      await api("/display/gpu", { on: false });
+      await Promise.all([refreshStatus.current?.(), refreshSettings()]);
+    } catch (error) { notify(tr("未能关闭 GPU 加速：{0}", error.message), "error"); }
   };
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
@@ -3212,7 +3222,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3476,7 +3486,7 @@ export default function Workbench() {
 }
 
 // The status bar (status-bar.jsx). Fixed items at both ends; items that come
-// and go (update, microphone, 待重启, host mode) sit together before the
+// and go (update, microphone, 待重启, host mode, GPU 加速) sit together before the
 // right-hand fixed items, the longest-lived nearest them, so none pushes a
 // fixed button. The sidebar's reveal stays at the start, where the sidebar
 // was (upstream 8bf7dae9, #1263).
@@ -3529,6 +3539,7 @@ function StatusBar(p) {
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton onTurnOff={p.turnOffGpuAcceleration} />}
     </span>
     <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
