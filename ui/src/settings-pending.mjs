@@ -10,7 +10,7 @@ const NAMES = {
   exit_policy: "IP 变化规则", direct_lan: "局域网直连",
   timezone: "时区", auto_timezone: "时区", locale: "系统语言", auto_language: "系统语言", browser_language: "网页首选语言",
   clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令", reuse_claude_login: "使用无痕标签页登录 Claude",
-  balanced_display: "优先流畅", project_file_cache: "项目文件缓存", gpu_display: "GPU 显示", transfer_allow_unclean: "允许未支持格式原样传递",
+  balanced_display: "优先流畅", project_file_cache: "项目文件缓存", gpu_display: "GPU 加速", transfer_allow_unclean: "允许未支持格式原样传递",
   keyboard: "键盘习惯", mobile_relay: "远程连接",
 };
 
@@ -20,7 +20,7 @@ const NAMES = {
 const LISTS = new Set(["dns_fallback_urls", "dns_bootstrap_urls"]);
 
 // Switches the backend leaves out while they are off (omitempty): off in
-// the draft against none saved is not a change (「待应用：GPU 显示」 stayed
+// the draft against none saved is not a change (「待应用：GPU 加速」 stayed
 // after the switch was turned off and applied).
 const OFF_WHEN_MISSING = new Set(["gpu_display"]);
 
@@ -81,8 +81,8 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
   return parts.join(" · ");
 }
 
-// 优先流畅 and GPU 显示 are never on together (settings.go settleDisplay).
-// The draft after GPU 显示 is switched: on turns 优先流畅 off, off brings back
+// 优先流畅 and GPU 加速 are never on together (settings.go settleDisplay).
+// The draft after GPU 加速 is switched: on turns 优先流畅 off, off brings back
 // the saved choice.
 export function withGpuDisplay(draft, saved, on) {
   return { ...draft, gpu_display: on, balanced_display: !on && Boolean(saved.balanced_display) && !saved.gpu_display };

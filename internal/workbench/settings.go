@@ -181,10 +181,10 @@ func (s *Server) prepareEnvironment() error {
 	return nil
 }
 
-// settleDisplay keeps 优先流畅 and GPU 显示 from being on together. The first
+// settleDisplay keeps 优先流畅 and GPU 加速 from being on together. The first
 // lowers the picture's density and quality to spare drawing and encoding in
 // software; a GPU output does neither, so with it on the picture would only
-// lose sharpness. With GPU 显示 on, 优先流畅 is off.
+// lose sharpness. With GPU 加速 on, 优先流畅 is off.
 func (p *Preferences) settleDisplay() {
 	if p.GPUDisplay {
 		p.BalancedDisplay = false

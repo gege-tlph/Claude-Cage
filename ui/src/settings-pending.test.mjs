@@ -74,7 +74,7 @@ test("an empty string the backend leaves out is not a change", () => {
 });
 
 test("a switch the backend leaves out while off is not a change when off", () => {
-  // GPU 显示 turned off and applied: the draft keeps false, the saved settings omit the key.
+  // GPU 加速 turned off and applied: the draft keeps false, the saved settings omit the key.
   assert.equal(settingChanged("gpu_display", { gpu_display: false }, {}), false);
   assert.equal(settingsChanged({ gpu_display: false }, {}), false);
   assert.equal(settingChanged("gpu_display", {}, { gpu_display: false }), false);

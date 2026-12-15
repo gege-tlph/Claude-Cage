@@ -1029,15 +1029,15 @@ export function SettingsPanel({
                   {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>
-                      {Boolean(draft.gpu_display) && <small>{tr("GPU 显示已开启")}</small>}
+                      {Boolean(draft.gpu_display) && <small>{tr("关闭 GPU 加速后，才能更改此设置")}</small>}
                     </span>
                     <input type="checkbox" role="switch" checked={draft.balanced_display && !draft.gpu_display}
                       disabled={Boolean(draft.gpu_display)}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
-                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("浏览器和桌面的画面由显卡直接显示在这台电脑的窗口里。")}>
+                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Direct3D 12 渲染；浏览器和桌面的画面直接合成到这个窗口，不再经软件绘制和压缩传输。")}>
                     <span className="settings-row-copy">
-                      <strong>{tr("GPU 显示（实验）")}</strong>
+                      <strong>{tr("GPU 加速（实验）")}</strong>
                       {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}
                     </span>
                     <input type="checkbox" role="switch" checked={Boolean(draft.gpu_display)}
