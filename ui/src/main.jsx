@@ -73,6 +73,7 @@ import {
   desktopTitle,
   fallbackDesktopInstance,
   workbenchAudioEnabled,
+  workbenchClipboardEnabled,
 } from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./claude-accounts";
@@ -742,7 +743,7 @@ function App() {
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
   useEffect(() => {
-    if (!liveReady || viewingAccountDesktop || !nativeAvailable()) return;
+    if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
       onStatus: setToast,
@@ -753,7 +754,7 @@ function App() {
     clipboardRef.current = clipboard;
     window.cageSyncClipboard = () => clipboard.sync();
     return () => { clipboardRef.current = null; clipboard.dispose(); delete window.cageSyncClipboard; };
-  }, [liveReady, viewingAccountDesktop, clipboardConnection]);
+  }, [liveReady, viewingAccountDesktop, appPageOpen, clipboardConnection]);
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);

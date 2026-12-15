@@ -20,6 +20,7 @@ import {
   saveDesktopToolbarPinned,
   soleDesktopInstance,
   visibleDesktopCount,
+  workbenchClipboardEnabled,
   workbenchAudioEnabled,
   pasteActiveDesktopPane,
   removeDesktopPane,
@@ -95,6 +96,16 @@ test("Desktop title bars default to unpinned and remember pinning per instance",
   assert.doesNotThrow(() => saveDesktopToolbarPinned(keyA, true, broken));
   assert.equal(readDesktopToolbarPinned(keyA, null), false);
   assert.doesNotThrow(() => saveDesktopToolbarPinned(keyA, true, null));
+});
+
+test("the workbench's clipboard connection stands down while an isolated screen has its own", () => {
+  const on = { ready: true, native: true, viewingAccountDesktop: false, viewingDesktopApp: false };
+  assert.equal(workbenchClipboardEnabled(on), true);
+  assert.equal(workbenchClipboardEnabled({ ...on, viewingAccountDesktop: true }), false);
+  // A plugin desktop application's page connects its own, as a numbered Desktop does.
+  assert.equal(workbenchClipboardEnabled({ ...on, viewingDesktopApp: true }), false);
+  assert.equal(workbenchClipboardEnabled({ ...on, ready: false }), false);
+  assert.equal(workbenchClipboardEnabled({ ...on, native: false }), false);
 });
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
