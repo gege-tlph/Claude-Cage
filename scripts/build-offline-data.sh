@@ -22,6 +22,10 @@ work=$(realpath "$work")
 [[ ! -e "$out" ]] || { echo "$out exists" >&2; exit 1; }
 config="$work/profile/config.json"
 export CLAUDE_CAGE_CONFIG="$config"
+# The full package is for Windows, whose base environment is built with the
+# direct display's parts (cage.DisplayPartsEnv): this Linux install takes
+# them too, so that the data holds their archives.
+export CAGE_DISPLAY_PARTS=1
 
 agent() { "$cage" agent "$@" --config "$config"; }
 # Prints a call's reply without the data an account creation returns once.

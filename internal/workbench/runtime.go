@@ -650,6 +650,18 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err = s.runCage(boot...); err != nil {
 		return err
 	}
+	// The direct display's parts went in at this boot, under a kernel without
+	// the device's driver (an environment made by an earlier version): one
+	// more boot shows them, as the generic kernel's (gpuRestartMarker).
+	if s.jobs.execution().takeGPURestart() {
+		s.setMessage("正在重启环境以启用显示组件…")
+		if err = s.stopEnvironment(); err == nil {
+			err = s.runCage("vm-start")
+		}
+		if err != nil {
+			return fmt.Errorf("显示组件已装好，重启环境以启用它们时失败，下次启动时生效：%w", err)
+		}
+	}
 	waited := time.Now()
 	for i := 0; i < 8; i++ {
 		if s.operationContext().Err() != nil {
@@ -923,14 +935,6 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		defer cancel()
 		if err = s.setBrowserHome(ctx, token, browserHomeURL(v.Preferences)); err != nil {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
-		}
-	}
-	// Turned on while the environment runs: its parts go in now, so the
-	// next start already boots with them.
-	if !changed && !oldPrefs.GPUDisplay && v.Preferences.GPUDisplay && s.vmRunning() && gpuDisplayHost() == "ready" {
-		s.setMessage(gpuStepsMessage)
-		if err = s.installGPUDisplay(s.operationContext()); err != nil {
-			return fmt.Errorf("GPU 加速已开启，下次启动环境时生效；现在在环境中安装它的组件失败，启动时会再装一次，桌面暂时仍用原来的显示方式：%w", err)
 		}
 	}
 	if changed && wasReady {

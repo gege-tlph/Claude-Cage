@@ -270,3 +270,14 @@ func TestJSONReplyReportsUnencodableValues(t *testing.T) {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }
+
+// The base build's display parts have their own label in the install's
+// progress; a start's own steps for them are not progress lines.
+func TestSetupProgressNamesTheDisplayParts(t *testing.T) {
+	if p := parseSetupProgress("Installing the GPU display packages: linux-image-amd64 sway"); p == nil || p.Phase != "services" || p.Label != "正在安装显示组件" {
+		t.Fatalf("display parts: %+v", p)
+	}
+	if p := parseSetupProgress("CAGE_STEP gpu-packages"); p != nil {
+		t.Fatalf("a start's step read as install progress: %+v", p)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,7 +12,8 @@ import (
 )
 
 // The GPU display's parts are installed only for a start with the device or
-// on request, never stop the start, and a second run changes nothing.
+// on request, never stop the start, and a second run changes nothing; the
+// cloud kernel goes once the generic one runs, and only by itself.
 func TestGPUDisplaySetup(t *testing.T) {
 	shell, err := exec.LookPath("bash")
 	if err != nil {
@@ -31,11 +33,19 @@ func TestGPUDisplaySetup(t *testing.T) {
   printf '%s\n' "$*" >> '` + log + `'
   case "$1" in
     tee|mv|rm|install) "$@" ;;
-    env) cat >/dev/null; return ` + map[bool]string{true: "0", false: "100"}[apt == 0] + ` ;;
+    env) cat >/dev/null
+      case "$*" in *" -s purge "*) cat '` + slash + `/simulate' 2>/dev/null ;; esac
+      return ` + map[bool]string{true: "0", false: "100"}[apt == 0] + ` ;;
   esac
 }
 dpkg() { echo amd64; }
-dpkg-query() { if [ -f '` + slash + `/installed' ]; then echo 'install ok installed'; fi; }
+uname() { cat '` + slash + `/uname' 2>/dev/null || echo 6.12.48+deb13-cloud-amd64; }
+dpkg-query() {
+  case "$*" in
+    *cloud-amd64*) if [ -f '` + slash + `/cloud' ]; then printf 'linux-image-cloud-amd64\tinstall ok installed\nlinux-image-6.12.48+deb13-cloud-amd64\tinstall ok installed\nlinux-image-6.1.0-9-cloud-amd64\tdeinstall ok config-files\n'; fi ;;
+    *) if [ -f '` + slash + `/installed' ]; then echo 'install ok installed'; fi ;;
+  esac
+}
 getent() { [ -f '` + slash + `/accounts' ]; }
 id() { [ -f '` + slash + `/accounts' ]; }
 systemctl() { return 1; }
@@ -108,14 +118,24 @@ cage_prepare_debian_sources() { :; }
 			if !strings.Contains(out, "after the environment restarts") {
 				t.Errorf("no restart notice:\n%s", out)
 			}
-			// It names its steps in order and says when it is through.
-			at := -1
-			for _, step := range []string{"CAGE_STEP gpu-packages\n", "CAGE_STEP gpu-kernel\n", "CAGE_STEP gpu-service\n", "CAGE_STEP gpu-done\n"} {
-				next := strings.Index(out, step)
-				if next <= at {
-					t.Fatalf("step %q missing or out of order:\n%s", strings.TrimSpace(step), out)
+			// A start asks for one more boot, after its steps; the base
+			// build (the request) is stopped and cloned instead.
+			if asked := strings.Contains(out, "CAGE_STEP gpu-done\nCAGE_GPU_DISPLAY restart\n"); asked != (c.name == "device") {
+				t.Errorf("restart asked: %v\n%s", asked, out)
+			}
+			// At a start it names its steps in order and says when it is
+			// through; the base build names none and says what it installs.
+			if c.name == "device" {
+				at := -1
+				for _, step := range []string{"CAGE_STEP gpu-packages\n", "CAGE_STEP gpu-kernel\n", "CAGE_STEP gpu-service\n", "CAGE_STEP gpu-done\n"} {
+					next := strings.Index(out, step)
+					if next <= at {
+						t.Fatalf("step %q missing or out of order:\n%s", strings.TrimSpace(step), out)
+					}
+					at = next
 				}
-				at = next
+			} else if strings.Contains(out, "CAGE_") || !strings.Contains(out, "Installing the GPU display packages: linux-image-amd64") {
+				t.Fatalf("the base build named steps or no packages:\n%s", out)
 			}
 			grub, _ := os.ReadFile(filepath.Join(root, "etc/default/grub.d/90-gpu-display.cfg"))
 			unit, _ := os.ReadFile(filepath.Join(root, "etc/systemd/system/gpu-display.service"))
@@ -128,8 +148,8 @@ cage_prepare_debian_sources() { :; }
 			os.WriteFile(filepath.Join(root, "installed"), nil, 0o644)
 			os.WriteFile(filepath.Join(root, "accounts"), nil, 0o644)
 			out, recorded = run(t, root, c.env, 0)
-			if strings.Contains(out, "CAGE_STEP") {
-				t.Errorf("second run named steps with nothing to install:\n%s", out)
+			if strings.Contains(out, "CAGE_") {
+				t.Errorf("second run named steps or asked for a restart with nothing to install:\n%s", out)
 			}
 			for _, unwanted := range []string{"apt-get", "update-grub", "daemon-reload", "groupadd", "useradd"} {
 				if strings.Contains(recorded, unwanted) {
@@ -142,8 +162,40 @@ cage_prepare_debian_sources() { :; }
 		root := t.TempDir()
 		device(t, root, "0x1af4", "0x1050")
 		os.MkdirAll(filepath.Join(root, "sys/class/drm/card0-Virtual-1"), 0o755)
-		if _, recorded := run(t, root, "", 0); !strings.Contains(recorded, "systemctl start gpu-display.service") {
-			t.Fatalf("service not started with outputs:\n%s", recorded)
+		out, recorded := run(t, root, "", 0)
+		if !strings.Contains(recorded, "systemctl start gpu-display.service") || strings.Contains(out, "CAGE_GPU_DISPLAY restart") {
+			t.Fatalf("service not started with outputs, or a restart asked:\n%s\n%s", out, recorded)
+		}
+	})
+	// In place, the cloud kernel installed: what the generic kernel running
+	// and APT's plan for the removal make of it.
+	cleanup := func(t *testing.T, running, simulate string) (string, string) {
+		root := t.TempDir()
+		device(t, root, "0x1af4", "0x1050")
+		for name, body := range map[string]string{"installed": "", "accounts": "", "cloud": "", "uname": running + "\n", "simulate": simulate} {
+			os.WriteFile(filepath.Join(root, name), []byte(body), 0o644)
+		}
+		// The first run writes the boot entry and the unit.
+		run(t, root, "", 0)
+		return run(t, root, "", 0)
+	}
+	const purge = "apt-get purge -y linux-image-cloud-amd64 linux-image-6.12.48+deb13-cloud-amd64\n"
+	kernels := "Purg linux-image-cloud-amd64 [20250630]\nPurg linux-image-6.12.48+deb13-cloud-amd64 [6.12.48-1]\n"
+	t.Run("cloud kernel goes under the generic one", func(t *testing.T) {
+		out, recorded := cleanup(t, "6.12.48+deb13-amd64", kernels)
+		if !strings.Contains(recorded, purge) || !strings.Contains(out, "Removing the former cloud kernel") {
+			t.Fatalf("cloud kernel not removed:\n%s\n%s", out, recorded)
+		}
+	})
+	t.Run("cloud kernel running", func(t *testing.T) {
+		if _, recorded := cleanup(t, "6.12.48+deb13-cloud-amd64", kernels); strings.Contains(recorded, "purge") {
+			t.Fatalf("touched the running kernel:\n%s", recorded)
+		}
+	})
+	t.Run("cloud kernel would take more", func(t *testing.T) {
+		out, recorded := cleanup(t, "6.12.48+deb13-amd64", kernels+"Remv cloud-guest-utils [0.33-1]\n")
+		if strings.Contains(recorded, "purge -y") || !strings.Contains(out, "would also remove cloud-guest-utils.") {
+			t.Fatalf("removed more than the cloud kernel, or said nothing:\n%s\n%s", out, recorded)
 		}
 	})
 	t.Run("install fails", func(t *testing.T) {
@@ -153,11 +205,30 @@ cage_prepare_debian_sources() { :; }
 		if !strings.Contains(out, "CAGE_STEP gpu-packages\n") || !strings.Contains(out, "CAGE_STEP gpu-done\n") {
 			t.Fatalf("a failed install left its steps open:\n%s", out)
 		}
-		if !strings.Contains(out, "GPU display setup failed") || strings.Contains(recorded, "useradd") {
+		if !strings.Contains(out, "GPU display setup failed") || strings.Contains(recorded, "useradd") || strings.Contains(out, "CAGE_GPU_DISPLAY restart") {
 			t.Fatalf("a failed install went on or stopped the start:\n%s\n%s", out, recorded)
 		}
 		if !strings.Contains(recorded, "-o APT::Update::Error-Mode=any update") {
 			t.Fatalf("no index update before the second try:\n%s", recorded)
 		}
 	})
+}
+
+// The base environment carries the direct display's parts where the host
+// offers the direct display, and where the full package's data is collected.
+func TestBaseSetupCarriesDisplayParts(t *testing.T) {
+	profile, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Config{GuestProfile: profile}
+	t.Setenv(DisplayPartsEnv, "1")
+	script := c.SetupScript()
+	if !strings.Contains(script, "\nGPU_DISPLAY_INSTALL=1\n") || !strings.Contains(script, "usermod -a -G gpu-desktops alex") {
+		t.Fatalf("no display parts in the base setup")
+	}
+	t.Setenv(DisplayPartsEnv, "")
+	if got := strings.Contains(c.SetupScript(), "GPU_DISPLAY_INSTALL=1"); got != (runtime.GOOS == "windows") {
+		t.Fatalf("display parts in the base setup on %s: %v", runtime.GOOS, got)
+	}
 }

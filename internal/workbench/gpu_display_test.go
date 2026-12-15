@@ -1,7 +1,6 @@
 package workbench
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -79,21 +78,6 @@ func TestGPUDisplayWaitsForARestart(t *testing.T) {
 	}
 }
 
-func TestGPUDisplayInstallUsesTheGuestScript(t *testing.T) {
-	s := testServer(t)
-	var got string
-	s.gpuDisplayInstall = func(_ context.Context, script string) error {
-		got = script
-		return nil
-	}
-	if err := s.installGPUDisplay(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, "GPU_DISPLAY_INSTALL=1") || !strings.Contains(got, "gpu_display_setup") {
-		t.Fatalf("not the GPU display install: %.200q", got)
-	}
-}
-
 func TestGPUDisplaySettingRoundTrips(t *testing.T) {
 	b, err := json.Marshal(Preferences{})
 	if err != nil || strings.Contains(string(b), "gpu_display") {
@@ -102,5 +86,48 @@ func TestGPUDisplaySettingRoundTrips(t *testing.T) {
 	var p Preferences
 	if err := json.Unmarshal([]byte(`{"gpu_display":true}`), &p); err != nil || !p.GPUDisplay {
 		t.Fatalf("on not read: %+v %v", p, err)
+	}
+}
+
+// A boot whose guest installed the display's parts under the cloud kernel
+// asks for one more (gpuRestartMarker): the line reaches the job's own code
+// once, and not its log; another job does not hear it.
+func TestGPURestartMarkerReachesTheJobOnce(t *testing.T) {
+	if os.Getenv("CAGE_TEST_GPU_RESTART_HELPER") == "1" {
+		fmt.Println("CAGE_STEP gpu-done")
+		fmt.Println("CAGE_GPU_DISPLAY restart")
+		os.Exit(0)
+	}
+	t.Setenv("CAGE_TEST_GPU_RESTART_HELPER", "1")
+	s := testServer(t)
+	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.exe = exe
+	asked := make(chan []bool, 1)
+	if _, err := s.submitJob("setup", func() error {
+		err := s.runCage("-test.run=^TestGPURestartMarkerReachesTheJobOnce$")
+		asked <- []bool{s.jobs.execution().takeGPURestart(), s.jobs.execution().takeGPURestart()}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitJobIdle(t, &s.jobs)
+	if got := <-asked; !slices.Equal(got, []bool{true, false}) || job.Error != "" || strings.Contains(job.Log, "CAGE_GPU_DISPLAY") {
+		t.Fatalf("restart asked %v, job %+v", got, job)
+	}
+	if _, err := s.submitJob("setup", func() error {
+		asked <- []bool{s.jobs.execution().takeGPURestart()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &s.jobs)
+	if got := <-asked; got[0] {
+		t.Fatal("the next job heard the restart")
 	}
 }

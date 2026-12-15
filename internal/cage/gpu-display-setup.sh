@@ -1,16 +1,23 @@
-# GPU display. While it is on, the host gives a start a virtio-gpu device
-# (PCI 1af4:1050), and asks for the parts below ahead of that start with
-# GPU_DISPLAY_INSTALL=1. The software display gives a start the device's 2D
-# variant, which has the same PCI ID and needs the same parts. The guest
-# then gets what its desktops need to show on the device's outputs: the generic kernel (the cloud kernel has no
-# driver for it) as the default boot entry, sway, seatd and Xwayland, the
-# account that owns the outputs and the service that hands them out
-# (gpu-display). A missing part never stops the start: the desktops keep
-# Xtigervnc. Without the device and the request nothing is installed, and
-# what is there stays. A run that has something to install names its steps
-# for the job that started it (CAGE_STEP lines: packages, boot kernel,
-# service) and says when it is through; a run that finds everything in place
-# names none.
+# The direct display's parts. GPU 加速 and the software display both give a
+# start a virtio-gpu device (PCI 1af4:1050; the software display its 2D
+# variant), and the desktops show on its outputs with: the generic kernel
+# (the cloud kernel has no driver for the device) as the default boot entry,
+# sway, seatd and Xwayland, the account that owns the outputs and the service
+# that hands them out (gpu-display). The base environment is built with them
+# where the host offers the direct display (GPU_DISPLAY_INSTALL=1,
+# Config.SetupScript), so an environment made from it has them from its
+# first start. A start with the device installs what is missing: an
+# environment made by an earlier version gets them there once, under the
+# cloud kernel, and asks its start for one more boot, with the generic kernel
+# (CAGE_GPU_DISPLAY restart; not in the base build). A missing part never
+# stops the start: the desktops keep Xtigervnc. Without the device and the
+# request nothing is installed, and what is there stays. At a start, a run
+# that has something to install names its steps for the start's job
+# (CAGE_STEP lines: packages, boot kernel, service) and says when it is
+# through; a run that finds everything in place names none. The base build
+# names no steps: its install has its own progress, read from the
+# "Installing the GPU display packages" line (setup_progress.go). Once the
+# generic kernel runs, the cloud kernel it replaced goes (gpu_display_cleanup).
 gpu_display_wanted=${GPU_DISPLAY_INSTALL:-}
 for gpu_display_path in /sys/bus/pci/devices/*; do
   if [ "$(cat "$gpu_display_path/vendor" 2>/dev/null)" = 0x1af4 ] && [ "$(cat "$gpu_display_path/device" 2>/dev/null)" = 0x1050 ]; then
@@ -18,6 +25,8 @@ for gpu_display_path in /sys/bus/pci/devices/*; do
   fi
 done
 gpu_display_steps=
+gpu_display_restart=
+gpu_display_step() { [ -n "${GPU_DISPLAY_INSTALL:-}" ] || echo "CAGE_STEP $1"; }
 gpu_display_setup() {
   local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
@@ -49,7 +58,7 @@ GRUB_DEFAULTS
   done
   if [ -n "$missing" ]; then
     gpu_display_steps=1
-    echo 'CAGE_STEP gpu-packages'
+    gpu_display_step gpu-packages
     echo "Installing the GPU display packages:$missing"
     # The full package's archives are in APT's cache: try without fetching
     # the indexes first.
@@ -64,10 +73,10 @@ GRUB_DEFAULTS
   fi
   if [ "$grub_changed" = 1 ]; then
     gpu_display_steps=1
-    echo 'CAGE_STEP gpu-kernel'
+    gpu_display_step gpu-kernel
     sudo update-grub || return 1
   fi
-  if [ "$gpu_display_steps" = 1 ]; then echo 'CAGE_STEP gpu-service'; fi
+  if [ "$gpu_display_steps" = 1 ]; then gpu_display_step gpu-service; fi
   getent group gpu-desktops >/dev/null || sudo groupadd --system gpu-desktops || return 1
   if ! id -u gpu-display >/dev/null 2>&1; then
     sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --groups video,render gpu-display || return 1
@@ -108,11 +117,38 @@ UNIT
     sudo systemctl start gpu-display.service || return 1
   else
     echo 'GPU display installed; it starts with the generic kernel after the environment restarts.'
+    if [ "$gpu_display_steps" = 1 ] && [ -z "${GPU_DISPLAY_INSTALL:-}" ]; then gpu_display_restart=1; fi
   fi
+}
+# The cloud kernel the generic one replaced: removed once the generic kernel
+# runs (never the running kernel), and only when APT would remove nothing
+# else with it. A removal that does not happen leaves it as a second boot
+# entry; the start goes on.
+gpu_display_cleanup() {
+  local cloud others
+  [ "$(dpkg --print-architecture)" = amd64 ] || return 0
+  case "$(uname -r)" in *-cloud-amd64) return 0 ;; esac
+  dpkg-query -W -f='${Status}' linux-image-amd64 2>/dev/null | grep -qx 'install ok installed' || return 0
+  cloud=$(dpkg-query -W -f='${Package}\t${Status}\n' 'linux-image-*cloud-amd64' 2>/dev/null | awk -F '\t' '$2 == "install ok installed" { printf "%s ", $1 }') || true
+  [ -n "$cloud" ] || return 0
+  others=$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -s purge $cloud </dev/null |
+    awk -v keep=" $cloud" '/^(Purg|Remv) / && index(keep, " " $2 " ") == 0 { printf " %s", $2 }') || {
+    echo 'The former cloud kernel stays: APT could not say what removing it would take.' >&2
+    return 0
+  }
+  if [ -n "$others" ]; then
+    echo "The former cloud kernel stays: removing it would also remove$others." >&2
+    return 0
+  fi
+  echo "Removing the former cloud kernel: $cloud"
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get purge -y $cloud </dev/null ||
+    echo "The former cloud kernel stays: removing $cloud failed." >&2
 }
 if [ "$gpu_display_wanted" = 1 ]; then
   gpu_display_setup || echo 'GPU display setup failed; the desktops keep their VNC display.' >&2
-  if [ "$gpu_display_steps" = 1 ]; then echo 'CAGE_STEP gpu-done'; fi
+  if [ "$gpu_display_steps" = 1 ]; then gpu_display_step gpu-done; fi
+  if [ "$gpu_display_restart" = 1 ]; then echo 'CAGE_GPU_DISPLAY restart'; fi
+  gpu_display_cleanup
 fi
-unset gpu_display_wanted gpu_display_path gpu_display_steps
-unset -f gpu_display_setup
+unset gpu_display_wanted gpu_display_path gpu_display_steps gpu_display_restart
+unset -f gpu_display_setup gpu_display_cleanup gpu_display_step

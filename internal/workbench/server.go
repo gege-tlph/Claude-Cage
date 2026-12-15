@@ -71,8 +71,6 @@ type Server struct {
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
-	// gpuDisplayInstall replaces the guest maintenance run in tests.
-	gpuDisplayInstall func(context.Context, string) error
 	desktopViews           displayViewDemand
 	desktopDisplayUpdate   func(bool) error
 	browserTabReload       func(context.Context) error

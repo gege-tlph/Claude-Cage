@@ -18,6 +18,8 @@ const STEPS = [
   [/Claude Code/, 9],
   [/code-server/, 8],
   [/^正在配置桌面服务/, 7],
+  // Windows only: the generic kernel is most of it (about 110 MB).
+  [/^正在安装显示组件/, 6],
   [/^正在启动浏览器和编辑器/, 5],
 ];
 const TOTAL = STEPS.reduce((sum, [, weight]) => sum + weight, 0);

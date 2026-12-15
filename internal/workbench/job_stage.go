@@ -14,6 +14,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("首次准备 Linux 环境与开发工具"), "准备环境"},
 	{messagePrefix("正在启动浏览器与共享文件"), "启动浏览器"},
 	{messagePrefix("正在重启环境以加载 VM 外网络门槛"), "重启环境"},
+	{messagePrefix("正在重启环境以启用显示组件"), "重启环境"},
 	{messagePrefix("正在停止环境"), "停止环境"},
 	{messagePrefix("正在停止当前环境"), "停止环境"},
 	{messagePrefix("正在连接项目文件夹"), "连接项目"},

@@ -44,16 +44,31 @@ var jobStepLabels = map[string]string{
 
 // gpuSteps are the parts of the direct display (GPU 加速 or the software
 // display) a guest script installs (gpu-display-setup.sh). No job plans
-// them: the script runs at every start and when the setting is turned on,
-// mostly finds everything in place and then names none. The first one a job without steps of its own hears
-// begins the list, and the job says what it is doing; gpuStepsDone ends the
-// list and gives the job its message back.
+// them: the base environment is built with them, and the script runs at
+// every start, finds everything in place and names none, except in an
+// environment made by an earlier version, once. The first one a job without
+// steps of its own hears begins the list, and the job says what it is doing;
+// gpuStepsDone ends the list and gives the job its message back.
 var gpuSteps = []string{"gpu-packages", "gpu-kernel", "gpu-service"}
 
 const (
 	gpuStepsDone    = "gpu-done"
 	gpuStepsMessage = "正在安装显示组件…"
+	// gpuRestartMarker: the guest installed the parts at this boot, under a
+	// kernel without the device's driver; the start boots once more to show
+	// them (startEnvironmentDisk).
+	gpuRestartMarker = "CAGE_GPU_DISPLAY restart"
 )
+
+// takeGPURestart reports, once, whether the job's output carried
+// gpuRestartMarker.
+func (e *jobExecution) takeGPURestart() bool {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	asked := e.gpuRestart
+	e.gpuRestart = false
+	return asked
+}
 
 // beginGPUStepsLocked: see gpuSteps. It reports whether key is now planned.
 func (m *jobManager) beginGPUStepsLocked(key string) bool {

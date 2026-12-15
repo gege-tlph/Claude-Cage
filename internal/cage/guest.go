@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -129,12 +130,6 @@ func gpuNamesScript() string {
 fi
 unset gpu_names
 `
-}
-
-// GPUDisplayInstallScript installs the GPU display's parts now, for a start
-// that will have the device (gpu-display-setup.sh).
-func GPUDisplayInstallScript() string {
-	return "set -euo pipefail\n" + APTBootstrapScript + "\nGPU_DISPLAY_INSTALL=1\n" + gpuDisplaySetup
 }
 
 func displayGovernorScript() string {
@@ -516,7 +511,19 @@ func (c Config) StartScript() string {
 	return c.GuestProfile.Linux(markGuestStart(body))
 }
 
-func (c Config) SetupScript() string { return c.GuestProfile.Linux(GuestSetup) }
+// DisplayPartsEnv set to 1 builds the base environment with the direct
+// display's parts (gpu-display-setup.sh) on any host. Windows hosts, which
+// offer the direct display, always build it with them; the full package's
+// data is collected on Linux with it set, so that its archives hold them.
+const DisplayPartsEnv = "CAGE_DISPLAY_PARTS"
+
+func (c Config) SetupScript() string {
+	script := GuestSetup
+	if runtime.GOOS == "windows" || os.Getenv(DisplayPartsEnv) == "1" {
+		script += "\nGPU_DISPLAY_INSTALL=1\n" + gpuDisplaySetup
+	}
+	return c.GuestProfile.Linux(script)
+}
 
 // clearAccountComment empties the work account's comment field. Environments
 // created by earlier versions copied the host account's full name into it.
