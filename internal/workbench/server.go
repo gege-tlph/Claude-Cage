@@ -262,7 +262,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		return err
 	}
 	defer lock.Close()
-	if err = lockControllerForStart(lock); err != nil {
+	if err = waitForControllerProbe(func() error { return lockController(lock) }, controllerLockContended); err != nil {
 		if controllerLockContended(err) {
 			return errors.New("此配置已有工作台服务正在运行")
 		}
@@ -275,7 +275,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	// restart) names a controller that is gone: holding the lock proves it.
 	// Drop it before binding, so a launcher polling during startup does not
 	// send its old token to this controller and give up on the 401 (#1183).
-	if err := os.Remove(filepath.Join(profile, "control.json")); err != nil && !os.IsNotExist(err) {
+	if err := removeStaleControlRecord(profile); err != nil {
 		return err
 	}
 	if err := store.ImportLegacy(filepath.Dir(configPath)); err != nil {
