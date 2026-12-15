@@ -81,6 +81,13 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
   return parts.join(" · ");
 }
 
+// 优先流畅 and GPU 显示 are never on together (settings.go settleDisplay).
+// The draft after GPU 显示 is switched: on turns 优先流畅 off, off brings back
+// the saved choice.
+export function withGpuDisplay(draft, saved, on) {
+  return { ...draft, gpu_display: on, balanced_display: !on && Boolean(saved.balanced_display) && !saved.gpu_display };
+}
+
 // Saved settings the running environment reads only at its next start
 // (restart_pending.go): with only these changed, the page may apply them
 // now with a restart or leave them for the next start.

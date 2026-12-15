@@ -4,6 +4,7 @@
   "正在安装 GPU 显示组件…": "Installing the GPU display components…",
   "浏览器和桌面的画面由显卡直接显示在这台电脑的窗口里。": "The browser and desktops are drawn by the graphics card and shown in this computer's window.",
   "无可用显卡": "No usable graphics card",
+  "GPU 显示已开启": "GPU display is on",
   "GPU 显示": "GPU display",
   "GPU 显示（实验）": "GPU display (experimental)",
   "GPU 画面仅本机窗口可见": "GPU picture shows only in this computer's window",

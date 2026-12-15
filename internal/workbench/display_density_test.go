@@ -82,3 +82,13 @@ func TestBalancedDisplayOffOnceOnHighDensityScreens(t *testing.T) {
 		t.Fatal("record missing from workbench.json")
 	}
 }
+
+func TestBalancedDisplayGivesWayToGPUDisplay(t *testing.T) {
+	for _, tc := range []struct{ balanced, gpu, want bool }{{true, false, true}, {true, true, false}, {false, true, false}, {false, false, false}} {
+		p := Preferences{BalancedDisplay: tc.balanced, GPUDisplay: tc.gpu}
+		p.settleDisplay()
+		if p.BalancedDisplay != tc.want || p.GPUDisplay != tc.gpu {
+			t.Fatalf("balanced=%t gpu=%t settled to balanced=%t gpu=%t", tc.balanced, tc.gpu, p.BalancedDisplay, p.GPUDisplay)
+		}
+	}
+}

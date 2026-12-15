@@ -340,6 +340,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			// 优先流畅 is on for new installs only; a saved profile keeps its value.
 			s.preferences.BalancedDisplay = false
 			_ = json.Unmarshal(b, &s.preferences)
+			s.preferences.settleDisplay()
 		}
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
 		if !s.storageRecoveryStatus().Required {
@@ -1070,6 +1071,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	// this computer's window; saving settings never changes them.
 	input.HostTools, input.HostPluginsOff, input.HostModeOn = hostTools, hostPluginsOff, hostModeOn
 	input.DisplayDensityChecked = densityChecked
+	input.settleDisplay()
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		requestError(w, err)

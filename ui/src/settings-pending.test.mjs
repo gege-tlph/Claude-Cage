@@ -126,3 +126,17 @@ test("a resource draft is out of range when a field is empty, not whole or outsi
   assert.deepEqual(resourceOutOfRange({ ...draft, cpus: 64, disk_gib: 256 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), []);
   assert.deepEqual(resourceOutOfRange({ ...draft, disk_gib: 257 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), ["disk_gib"]);
 });
+
+test("GPU display on turns balanced display off; off brings back the saved choice", async () => {
+  const { withGpuDisplay } = await import("./settings-pending.mjs");
+  const saved = { balanced_display: true, gpu_display: false, other: 1 };
+  const on = withGpuDisplay(saved, saved, true);
+  assert.deepEqual(on, { balanced_display: false, gpu_display: true, other: 1 });
+  assert.deepEqual(withGpuDisplay(on, saved, false), saved);
+  // Saved with GPU display on: balanced display was off there, and stays off.
+  const gpuSaved = { balanced_display: false, gpu_display: true };
+  assert.deepEqual(withGpuDisplay(gpuSaved, gpuSaved, false), { balanced_display: false, gpu_display: false });
+  // A profile from before the two excluded each other.
+  assert.equal(withGpuDisplay({}, { balanced_display: true, gpu_display: true }, false).balanced_display, false);
+});
+

@@ -37,6 +37,7 @@ func TestServeShutdownHandoff(t *testing.T) {
 		{"saved automatic choice", `{"auto_timezone":true,"auto_language":true}`, true, true, false},
 		{"saved sharp display", `{"balanced_display":false}`, true, false, false},
 		{"saved balanced display", `{"balanced_display":true}`, true, false, true},
+		{"saved balanced display with GPU display", `{"balanced_display":true,"gpu_display":true}`, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testServeShutdownHandoff(t, tc.saved, tc.timezone, tc.language, tc.balanced) })
 	}

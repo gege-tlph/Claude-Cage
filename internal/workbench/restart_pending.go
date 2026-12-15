@@ -126,6 +126,7 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 			resources = true
 		}
 	}
+	next.settleDisplay()
 	if resources {
 		// The allocation it started with: memory, CPUs, 启动时分配全部内存
 		// and the disk size it set then (the disk only grows at a start).

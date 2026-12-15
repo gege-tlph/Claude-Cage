@@ -236,6 +236,7 @@ func TestGuestDisplayScale(t *testing.T) {
 		{"legacy missing field stays sharp", `{"keyboard":"native"}`, "2"},
 		{"explicit sharp", `{"balanced_display":false}`, "2"},
 		{"explicit balanced", `{"balanced_display":true}`, "1.5"},
+		{"balanced gives way to GPU display", `{"balanced_display":true,"gpu_display":true}`, "2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
