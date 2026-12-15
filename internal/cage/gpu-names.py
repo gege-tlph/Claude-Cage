@@ -41,14 +41,18 @@ def card(renderer):
     # parenthesis may then be missing.
     if name.endswith('...'):
         name = name[:-3].rstrip()
-    # Windows draws through Direct3D 12 or through zink on Vulkan (which
-    # adds the Vulkan driver's name in parentheses), macOS through ANGLE.
+    # Windows draws through Direct3D 12 or through zink on Vulkan (whose own
+    # name adds the Vulkan driver's in parentheses), macOS through ANGLE.
     match = re.fullmatch(r'D3D12 \((.*?)\)?', name)
     if match:
         name = match.group(1).strip()
     match = re.fullmatch(r'zink Vulkan [\d.]+\((.*?)\)?', name)
     if match:
         name = re.sub(r'\s*\([^()]*\)?$', '', match.group(1)).strip()
+    # Cage names zink's card the way D3D12 does.
+    match = re.fullmatch(r'zink \((.*?)\)?', name)
+    if match:
+        name = match.group(1).strip()
     match = re.fullmatch(r'ANGLE \((.*)\)', name)
     if match:
         parts = [part.strip() for part in match.group(1).split(',')]

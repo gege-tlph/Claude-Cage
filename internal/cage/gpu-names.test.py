@@ -26,8 +26,11 @@ class CardTest(unittest.TestCase):
         self.assertEqual(gn.card('virgl (D3D12 (NVIDIA GeForce RTX 2080 Super with Max-Q Desig...)'), 'NVIDIA GeForce RTX 2080 Super with Max-Q Desig')
         self.assertEqual(gn.card('virgl (zink Vulkan 1.4(Intel(R) Iris(R) Xe Gra...)'), 'Intel(R) Iris(R) Xe Gra')
 
-    def test_the_host_names_the_card(self):
-        self.assertEqual(gn.card('virgl (NVIDIA GeForce RTX 3050 Ti Laptop GPU)'), 'NVIDIA GeForce RTX 3050 Ti Laptop GPU')
+    def test_cage_names_the_zink_card(self):
+        # What the guest read with force_gl_renderer set on the host.
+        self.assertEqual(gn.card('virgl (zink (NVIDIA GeForce RTX 3050 Ti Laptop GPU))'), 'NVIDIA GeForce RTX 3050 Ti Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink (AMD Radeon(TM) Graphics))'), 'AMD Radeon(TM) Graphics')
+        self.assertEqual(gn.card('virgl (zink (NVIDIA GeForce GTX 1650 Ti with Max-Q Design))'), 'NVIDIA GeForce GTX 1650 Ti with Max-Q Design')
 
     def test_other_hosts(self):
         self.assertEqual(gn.card('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))'), 'Intel(R) Xe Graphics (TGL GT2)')
