@@ -383,6 +383,37 @@ class ServerRefitTest(unittest.TestCase):
             listener.close()
 
 
+class HeldTest(unittest.TestCase):
+    def test_press_and_release(self):
+        held = di.Held()
+        self.assertEqual(held.steps(22, True), [True])
+        self.assertEqual(held.steps(22, False), [False])
+        self.assertEqual(held.steps(22, True), [True])
+
+    def test_a_held_key_pressed_again_is_let_go_and_pressed(self):
+        held = di.Held()
+        held.steps(22, True)
+        self.assertEqual(held.steps(22, True), [False, True])
+        self.assertEqual(held.steps(22, True), [False, True])
+        self.assertEqual(held.steps(22, False), [False])
+
+    def test_another_key_between_does_not_end_the_repeat(self):
+        held = di.Held()
+        held.steps(22, True)
+        self.assertEqual(held.steps(248, True), [True])
+        self.assertEqual(held.steps(248, False), [False])
+        self.assertEqual(held.steps(22, True), [False, True])
+
+    def test_a_modifier_pressed_again_stays_down(self):
+        held = di.Held(modifiers=[50, 37])
+        self.assertEqual(held.steps(50, True), [True])
+        self.assertEqual(held.steps(50, True), [])
+        self.assertEqual(held.steps(50, False), [False])
+
+    def test_a_release_of_a_key_not_held_still_goes_out(self):
+        self.assertEqual(di.Held().steps(22, False), [False])
+
+
 class KeymapTest(unittest.TestCase):
     def test_main_block_and_extended_keys(self):
         self.assertEqual(di.x_keycode(0x01), 9)      # Escape

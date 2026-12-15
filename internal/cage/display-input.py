@@ -540,6 +540,33 @@ class Session:
 
 # --- X display ---------------------------------------------------------------
 
+class Held:
+    """The keys held down on one display, and what each key event does.
+
+    A viewer repeats a held key by pressing it again without letting go,
+    at the rate of its own keyboard. The X server can repeat a key too, but
+    only the last key pressed on a keyboard, and every program that sends
+    keys by XTEST shares one keyboard: a key any of them presses ends the
+    repeat. So the server's repeat is off for the display, and a further
+    press lets the key go and presses it again, as the X server does for a
+    key it repeats. A modifier pressed again stays down.
+    """
+
+    def __init__(self, modifiers=()):
+        self.modifiers = frozenset(modifiers)
+        self.down = set()
+
+    def steps(self, keycode, down):
+        """The key states to send, in order: True is a press."""
+        if not down:
+            self.down.discard(keycode)
+            return [False]
+        if keycode not in self.down:
+            self.down.add(keycode)
+            return [True]
+        return [] if keycode in self.modifiers else [False, True]
+
+
 class XBackend:
     """XTEST input, clipboard ownership and root size for one display."""
 
@@ -572,6 +599,8 @@ class XBackend:
         self.guest_owner = False
         self.spare = []
         self.bound = {}
+        self.held = Held(code for codes in self.d.get_modifier_mapping() for code in codes if code)
+        self.d.change_keyboard_control(auto_repeat_mode=X.AutoRepeatModeOff)
         self.xfixes_event = None
         self.cursor_event = None
         self.shape = None
@@ -665,7 +694,8 @@ class XBackend:
             keycode = self._keycode_for(keysym)
             if keycode is None:
                 return None
-        self.xtest.fake_input(self.d, self.X.KeyPress if down else self.X.KeyRelease, keycode)
+        for press in self.held.steps(keycode, down):
+            self.xtest.fake_input(self.d, self.X.KeyPress if press else self.X.KeyRelease, keycode)
         self.d.flush()
         return keycode
 
