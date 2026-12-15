@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
-import { createDisplaySettings, densitySettings, displayDensity } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags } from "./display-density.mjs";
 
 function fakeManager() {
   const child = new EventEmitter();
@@ -14,6 +14,17 @@ function fakeManager() {
   child.kill = signal => { child.signals.push(signal ?? "SIGTERM"); };
   return child;
 }
+
+test("the connected output names the display's kind and Chromium's switches for it", () => {
+  const xvnc = "Screen 0: minimum 32 x 32, current 1540 x 1052, maximum 32768 x 32768\nVNC-0 connected primary 1540x1052+0+0 0mm x 0mm\n   mode-1540x1052  60.00*+\n";
+  const gpu = "Screen 0: minimum 16 x 16, current 1540 x 1052, maximum 32767 x 32767\nXWAYLAND0 connected 1540x1052+0+0 677mm x 381mm\n   mode-1540x1052  60.00* \nVirtual-1 disconnected (normal left inverted right x axis y axis)\n";
+  assert.equal(connectedOutput(xvnc), "VNC-0");
+  assert.equal(connectedOutput(gpu), "XWAYLAND0");
+  for (const none of ["", undefined, "Virtual-1 disconnected (normal)\n"]) assert.equal(connectedOutput(none), "VNC-0");
+  assert.deepEqual(outputFlags(xvnc), []);
+  assert.deepEqual(outputFlags(""), []);
+  assert.deepEqual(outputFlags(gpu), ["--disable-gl-extensions=GL_EXT_disjoint_timer_query,GL_ARB_timer_query,GL_EXT_timer_query"]);
+});
 
 test("densities are bounded and take Chromium's 1/64 steps", () => {
   assert.equal(displayDensity(2), 2);

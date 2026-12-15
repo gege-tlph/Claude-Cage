@@ -15,6 +15,23 @@ export function densitySettings(scale, theme = "") {
   return output;
 }
 
+// The display's connected output in an `xrandr --query` listing: VNC-0 on
+// Xtigervnc, XWAYLAND0 on a GPU output.
+export const connectedOutput = (query) => /^(\S+) connected/m.exec(String(query ?? ""))?.[1] || "VNC-0";
+
+// Chromium's switches for the display of that listing. On a GPU output it
+// draws through the host's GPU, whose clock answers GL timer queries.
+// Chromium times each frame's presentation by them, finds the time outside
+// the frame's own and counts the frame as never shown. Its full-screen
+// notice then never counts as shown either, and Chromium leaves full screen
+// 1.5 s after entering it. Without the queries a frame's presentation time
+// is its completion, on this display's clock.
+export function outputFlags(query) {
+  return connectedOutput(query).startsWith("XWAYLAND")
+    ? ["--disable-gl-extensions=GL_EXT_disjoint_timer_query,GL_ARB_timer_query,GL_EXT_timer_query"]
+    : [];
+}
+
 // A display's pixel density is an XSETTINGS value, and Chromium follows a
 // change without restarting. Each viewer can then have the density of its own
 // screen. Without xsettingsd the display keeps the density it started with.

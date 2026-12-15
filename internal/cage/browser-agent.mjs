@@ -1,5 +1,5 @@
 // Chromium is controlled through inherited pipes, never an exposed CDP port.
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 const runFile = promisify(execFile);
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants } from "node:fs";
@@ -17,7 +17,7 @@ import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { createDisplaySettings, displayDensity } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, outputFlags } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -75,6 +75,11 @@ function isBrowserTab(target) {
     !auditExclusions.has(target.targetId) && !auditExclusions.has(target.url);
 }
 
+// The display takes connections before this service starts.
+let displayAtStart = "";
+try {
+  displayAtStart = execFileSync("/usr/bin/xrandr", ["--query"], { encoding: "utf8", timeout: 10000 });
+} catch {}
 const flags = [
   `--load-extension=${splitDirectory}`,
   "--user-data-dir=/home/cage-browser/profile",
@@ -99,6 +104,7 @@ const flags = [
   "--disable-features=DownloadBubble,DownloadBubbleV2",
   "--window-size=1440,900",
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
+  ...outputFlags(displayAtStart),
   // The languages offered to websites come from the profile preferences
   // written before this service starts.
   `--lang=${process.env.BROWSER_LANG || "en-US"}`,
@@ -803,8 +809,7 @@ setInterval(() => {
 }, 10000).unref();
 let displaySize = "";
 // The display's output: VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output.
-let displayOutput = "VNC-0";
-const connectedOutput = (query) => /^(\S+) connected/m.exec(query)?.[1] || "VNC-0";
+let displayOutput = connectedOutput(displayAtStart);
 async function resizeDisplay(width, height, density) {
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
