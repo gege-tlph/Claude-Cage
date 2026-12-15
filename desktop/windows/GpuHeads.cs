@@ -24,6 +24,10 @@ internal sealed class GpuHeads
         public IntPtr Window;
         public Report? Last;
         public Size Size;
+        // Whether the window was last told to show. Hiding and showing are
+        // posted to QEMU's thread, which takes them in order within its
+        // display loop; until then IsWindowVisible tells the state before.
+        public bool Shown;
         public Point Parked;
         // The size shown while it changes: the window follows once it has
         // stayed the same for Steady.
@@ -135,6 +139,7 @@ internal sealed class GpuHeads
         Drop(head);
         head.Wanted = Size.Empty;
         head.Held = false;
+        head.Shown = false;
         if (IsWindow(head.Window)) ShowWindowAsync(head.Window, SW_HIDE);
     }
 
@@ -228,6 +233,7 @@ internal sealed class GpuHeads
         SetWindowPos(head.Window, IntPtr.Zero, head.Parked.X, head.Parked.Y, size.Width, size.Height,
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
         head.Size = size;
+        head.Shown = true;
         head.Wanted = Size.Empty;
         head.Resized = Environment.TickCount64;
         head.Fit = 0;
@@ -287,7 +293,7 @@ internal sealed class GpuHeads
         // screens changed, else once the size has held (Settle).
         var parking = Parking();
         var size = new Size(rect.W, rect.H);
-        if (head.Parked != parking || head.Size.IsEmpty || !IsWindowVisible(head.Window))
+        if (head.Parked != parking || head.Size.IsEmpty || !head.Shown || !IsWindowVisible(head.Window))
         {
             head.Parked = parking;
             Resize(head, size);
