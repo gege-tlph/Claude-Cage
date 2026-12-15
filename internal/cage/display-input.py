@@ -4,7 +4,8 @@
 An RFB 3.8 server that sends no pixels. Keys, pointer, clipboard text and
 fences from a viewer reach the X display named by $DISPLAY through XTEST and
 selections this process owns; the display's CLIPBOARD goes back to viewers
-that ask for it. The framebuffer size it reports follows the root window.
+that ask for it. The framebuffer size it reports follows the root window,
+and the pointer's shape goes to viewers as a cursor update.
 
   display-input.py --listen unix:PATH [--password-file FILE]
   display-input.py --listen tcp:127.0.0.1:PORT --password-file FILE
@@ -26,11 +27,15 @@ TEXT_LIMIT = 2 * 1024 * 1024
 WIRE_LIMIT = 8 * 1024 * 1024
 INCR_CHUNK = 128 * 1024
 
+ENC_CURSOR = -239
 ENC_DESKTOP_SIZE = -223
 ENC_QEMU_KEY = -258
 ENC_EXTENDED_DESKTOP_SIZE = -308
 ENC_FENCE = -312
 ENC_EXTENDED_CLIPBOARD = -1063131698  # 0xC0A1E5CE
+ENC_VMWARE_CURSOR = 0x574D5664
+
+CURSOR_LIMIT = 256
 
 CLIP_TEXT = 1
 CLIP_CAPS = 1 << 24
@@ -163,8 +168,60 @@ class ProtocolError(Exception):
     pass
 
 
+SERVER_FORMAT = (32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+
+
 def _pixel_format():
-    return struct.pack('>BBBBHHHBBB3x', 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+    return struct.pack('>BBBBHHHBBB3x', *SERVER_FORMAT)
+
+
+class Cursor:
+    """A pointer shape: size, hot spot and ARGB pixels with premultiplied
+    alpha, as XFixes gives them; serial changes with the shape."""
+
+    def __init__(self, serial, width, height, xhot, yhot, argb):
+        self.serial, self.width, self.height = serial, width, height
+        self.xhot, self.yhot = min(xhot, max(width - 1, 0)), min(yhot, max(height - 1, 0))
+        self.argb = list(argb)[:width * height]
+
+    def rgba(self):
+        """Pixels as straight-alpha (r, g, b, a)."""
+        out = []
+        for p in self.argb:
+            a, r, g, b = p >> 24 & 255, p >> 16 & 255, p >> 8 & 255, p & 255
+            if 0 < a < 255:
+                r, g, b = (min(255, c * 255 // a) for c in (r, g, b))
+            out.append((r, g, b, a))
+        return out
+
+
+def cursor_rect(cursor, encodings, pixel_format):
+    """The cursor as an update rectangle the viewer supports, or None:
+    VMware's alpha cursor where offered, else the classic cursor with a
+    one-bit mask in the viewer's pixel format."""
+    w, h = cursor.width, cursor.height
+    head = struct.pack('>HHHH', cursor.xhot, cursor.yhot, w, h)
+    pixels = cursor.rgba()
+    if ENC_VMWARE_CURSOR in encodings:
+        return head + struct.pack('>iBx', ENC_VMWARE_CURSOR, 1) + b''.join(struct.pack('>BBBB', *p) for p in pixels)
+    if ENC_CURSOR not in encodings:
+        return None
+    bpp, _, big, true_colour, rmax, gmax, bmax, rshift, gshift, bshift = pixel_format
+    if not true_colour or bpp not in (8, 16, 32):
+        return None
+    order = '>' if big else '<'
+    size = {8: 'B', 16: 'H', 32: 'I'}[bpp]
+    data = bytearray()
+    for r, g, b, _ in pixels:
+        value = (r * rmax // 255) << rshift | (g * gmax // 255) << gshift | (b * bmax // 255) << bshift
+        data += struct.pack(order + size, value)
+    row = (w + 7) // 8
+    mask = bytearray(row * h)
+    for i, (_, _, _, a) in enumerate(pixels):
+        if a >= 128:
+            y, x = divmod(i, w)
+            mask[y * row + x // 8] |= 0x80 >> (x % 8)
+    return head + struct.pack('>i', ENC_CURSOR) + bytes(data) + bytes(mask)
 
 
 def clipboard_text(data):
@@ -205,6 +262,8 @@ class Session:
         self.update_pending = False
         self.first_update = True
         self.size = None
+        self.pixel_format = SERVER_FORMAT
+        self.cursor_serial = None
         self.buttons = 0
         self.keys = set()
         self.closed = False
@@ -293,7 +352,11 @@ class Session:
             return 0
         kind = b[0]
         if kind == 0:  # SetPixelFormat
-            return 20 if self._need(20) else 0
+            if not self._need(20):
+                return 0
+            self.pixel_format = struct.unpack('>BBBBHHHBBB', b[4:17])
+            self.cursor_serial = None
+            return 20
         if kind == 2:  # SetEncodings
             if not self._need(4):
                 return 0
@@ -376,6 +439,7 @@ class Session:
 
     def _set_encodings(self, encodings):
         self.encodings = set(encodings)
+        self.cursor_serial = None
         if ENC_FENCE in self.encodings and not self.fence_sent:
             self.fence_sent = True
             self.out += struct.pack('>B3xIB', 248, 1 << 31, 0)
@@ -438,7 +502,8 @@ class Session:
 
     def send_update(self):
         """Answer a pending update request with what changed: nothing but
-        the QEMU key capability (once) and the framebuffer size."""
+        the QEMU key capability (once), the framebuffer size and the
+        pointer's shape."""
         if self.state != 'normal' or not self.update_pending:
             return
         rects = []
@@ -453,6 +518,12 @@ class Session:
                 rects.append(self._extended_size_rect())
             elif ENC_DESKTOP_SIZE in self.encodings:
                 rects.append(struct.pack('>HHHHi', 0, 0, size[0], size[1], ENC_DESKTOP_SIZE))
+        cursor = self.server.backend.cursor()
+        if cursor is not None and cursor.serial != self.cursor_serial:
+            self.cursor_serial = cursor.serial
+            rect = cursor_rect(cursor, self.encodings, self.pixel_format)
+            if rect is not None:
+                rects.append(rect)
         if rects:
             self._send_rects(rects)
 
@@ -502,6 +573,8 @@ class XBackend:
         self.spare = []
         self.bound = {}
         self.xfixes_event = None
+        self.cursor_event = None
+        self.shape = None
         if self.d.has_extension('XFIXES'):
             from Xlib.ext import xfixes
             self.d.xfixes_query_version()
@@ -509,6 +582,12 @@ class XBackend:
                                                  xfixes.XFixesSetSelectionOwnerNotifyMask)
             code = self.d.extension_event.SetSelectionOwnerNotify
             self.xfixes_event = tuple(code) if isinstance(code, (tuple, list)) else (code, None)
+            # The pointer's shape, where this python-xlib has it.
+            if hasattr(self.d, 'xfixes_get_cursor_image') and hasattr(self.d, 'xfixes_select_cursor_input'):
+                self.d.xfixes_select_cursor_input(self.root, xfixes.XFixesDisplayCursorNotifyMask)
+                code = self.d.extension_event.DisplayCursorNotify
+                self.cursor_event = tuple(code) if isinstance(code, (tuple, list)) else (code, None)
+                self._read_cursor()
         self.d.flush()
 
     def fileno(self):
@@ -516,6 +595,16 @@ class XBackend:
 
     def size(self):
         return self.width, self.height
+
+    def cursor(self):
+        return self.shape
+
+    def _read_cursor(self):
+        image = self.d.xfixes_get_cursor_image(self.root)
+        w, h = image.width, image.height
+        if w > CURSOR_LIMIT or h > CURSOR_LIMIT or len(image.cursor_image) < w * h:
+            return
+        self.shape = Cursor(image.cursor_serial, w, h, image.xhot, image.yhot, image.cursor_image)
 
     def sync(self):
         self.d.sync()
@@ -674,6 +763,9 @@ class XBackend:
             if getattr(ev.owner, 'id', ev.owner) not in (0, self.window.id):
                 self.guest_owner = True
                 self.server.guest_clipboard_changed()
+        elif self.cursor_event and (ev.type, getattr(ev, 'sub_code', None)) == self.cursor_event:
+            self._read_cursor()
+            self.server.cursor_changed()
 
 
 # --- server loop ---------------------------------------------------------------
@@ -731,6 +823,10 @@ class Server:
     def size_changed(self):
         if self.on_size:
             self.on_size(*self.backend.size())
+        for session in self.sessions.values():
+            session.send_update()
+
+    def cursor_changed(self):
         for session in self.sessions.values():
             session.send_update()
 

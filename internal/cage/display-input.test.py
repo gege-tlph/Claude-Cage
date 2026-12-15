@@ -17,9 +17,13 @@ class FakeBackend:
         self.text = None
         self.guest_owner = False
         self.syncs = 0
+        self.shape = None
 
     def size(self):
         return self.width, self.height
+
+    def cursor(self):
+        return self.shape
 
     def sync(self):
         self.syncs += 1
@@ -275,6 +279,61 @@ class ClipboardTest(unittest.TestCase):
         server, s = connect()
         with self.assertRaises(di.ProtocolError):
             s.feed(struct.pack('>B3xi', 6, -(di.WIRE_LIMIT + 1)))
+
+
+def update(s, w=1600, h=1000):
+    s.feed(struct.pack('>BBHHHH', 3, 1, 0, 0, w, h))
+    return take(s)
+
+
+class CursorTest(unittest.TestCase):
+    ARROW = di.Cursor(5, 2, 1, 1, 0, [0xff112233, 0x00000000])
+
+    def test_premultiplied_alpha_becomes_straight(self):
+        c = di.Cursor(1, 3, 1, 0, 0, [0x80402010, 0xff0000ff, 0])
+        self.assertEqual(c.rgba(), [(127, 63, 31, 128), (0, 0, 255, 255), (0, 0, 0, 0)])
+
+    def test_hot_spot_stays_inside(self):
+        c = di.Cursor(1, 4, 4, 9, 9, [0] * 16)
+        self.assertEqual((c.xhot, c.yhot), (3, 3))
+
+    def test_alpha_cursor_where_offered(self):
+        server, s = connect(encodings=(di.ENC_VMWARE_CURSOR, di.ENC_CURSOR))
+        server.backend.shape = self.ARROW
+        rect = struct.pack('>HHHHiBx', 1, 0, 2, 1, di.ENC_VMWARE_CURSOR, 1) + bytes([0x11, 0x22, 0x33, 0xff, 0, 0, 0, 0])
+        self.assertEqual(update(s), struct.pack('>BxH', 0, 1) + rect)
+        # The same shape is not sent again.
+        self.assertEqual(update(s), b'')
+        server.backend.shape = di.Cursor(6, 1, 1, 0, 0, [0xff000000])
+        s.send_update()
+        self.assertEqual(take(s), struct.pack('>BxH', 0, 1) + struct.pack('>HHHHiBx', 0, 0, 1, 1, di.ENC_VMWARE_CURSOR, 1) + bytes([0, 0, 0, 255]))
+
+    def test_classic_cursor_in_the_viewer_format(self):
+        server, s = connect(encodings=(di.ENC_CURSOR,))
+        server.backend.shape = self.ARROW
+        pixels = struct.pack('<II', 0x112233, 0)
+        self.assertEqual(update(s), struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 1, 0, 2, 1, di.ENC_CURSOR) + pixels + b'\x80')
+        # RGB565, big endian: sent again in that format.
+        s.feed(struct.pack('>B3xBBBBHHHBBB3x', 0, 16, 16, 1, 1, 31, 63, 31, 11, 5, 0))
+        rgb565 = (0x11 * 31 // 255) << 11 | (0x22 * 63 // 255) << 5 | (0x33 * 31 // 255)
+        self.assertEqual(update(s), struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 1, 0, 2, 1, di.ENC_CURSOR) + struct.pack('>HH', rgb565, 0) + b'\x80')
+
+    def test_mask_rows_are_padded_to_bytes(self):
+        c = di.Cursor(1, 9, 2, 0, 0, [0xff000000] * 9 + [0] * 8 + [0xff000000])
+        rect = di.cursor_rect(c, {di.ENC_CURSOR}, di.SERVER_FORMAT)
+        self.assertEqual(rect[-4:], bytes([0xff, 0x80, 0x00, 0x80]))
+
+    def test_no_cursor_without_the_encoding(self):
+        server, s = connect(encodings=(di.ENC_DESKTOP_SIZE,))
+        server.backend.shape = self.ARROW
+        self.assertEqual(update(s), b'')
+
+    def test_new_encodings_send_the_shape_again(self):
+        server, s = connect(encodings=(di.ENC_VMWARE_CURSOR,))
+        server.backend.shape = self.ARROW
+        self.assertTrue(update(s))
+        s.feed(struct.pack('>BxHi', 2, 1, di.ENC_VMWARE_CURSOR))
+        self.assertTrue(update(s))
 
 
 class ServerSizeTest(unittest.TestCase):
