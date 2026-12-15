@@ -5,12 +5,13 @@ using System.Text.Json;
 
 namespace Cage.Windows;
 
-// The guest's GPU outputs as QEMU shows them: one hidden SDL window per
-// output, titled cage-head-N. A remote screen whose display is on output N
-// (desktop name gpu-head-N) reports where its canvas is in the page, the
-// part in view and the page's layers over it (gpu-head.mjs); the window
-// goes there, owned by this window so it stays above it and nothing else,
-// cut around those layers, and lets input through to the page under it.
+// The guest's GPU outputs as QEMU shows them: one SDL window per output,
+// titled cage-head-N. A remote screen whose display is on output N (desktop
+// name gpu-head-N) reports where its canvas is in the page, the part in view
+// and the page's layers over it (gpu-head.mjs). The window stays off the
+// screens at the size shown; the Desktop Window Manager draws it into this
+// window there, around those layers, as thumbnails: they take no input, so
+// the page under them keeps it.
 internal sealed class GpuHeads
 {
     private readonly Form owner;
@@ -22,6 +23,8 @@ internal sealed class GpuHeads
     {
         public IntPtr Window;
         public Report? Last;
+        public Size Size;
+        public readonly List<IntPtr> Thumbnails = [];
     }
 
     internal readonly record struct Box(int X, int Y, int W, int H);
@@ -43,14 +46,16 @@ internal sealed class GpuHeads
         if (request.TryGetProperty("hide", out var hide) && hide.ValueKind == JsonValueKind.True)
         {
             head.Last = null;
-            if (IsWindow(head.Window)) ShowWindow(head.Window, SW_HIDE);
+            Hide(head);
             return true;
         }
         head.Last = new Report(ReadBox(request, "rect"), ReadBox(request, "clip"),
             request.GetProperty("holes").EnumerateArray().Select(ReadBox).ToArray());
         if (!IsWindow(head.Window))
         {
+            Drop(head);
             head.Window = Find(index);
+            head.Size = Size.Empty;
             if (head.Window == IntPtr.Zero) return false;
             Adopt(head.Window);
         }
@@ -71,21 +76,31 @@ internal sealed class GpuHeads
         foreach (var head in heads.Values)
         {
             head.Last = null;
-            if (IsWindow(head.Window)) ShowWindow(head.Window, SW_HIDE);
+            Hide(head);
         }
     }
 
-    // Before this window is destroyed: a destroyed owner takes its owned
-    // windows with it, and these belong to QEMU.
+    // Before this window is destroyed: the windows belong to QEMU.
     internal void Release()
     {
         foreach (var head in heads.Values)
         {
-            if (!IsWindow(head.Window)) continue;
-            ShowWindow(head.Window, SW_HIDE);
-            SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
+            Hide(head);
+            if (IsWindow(head.Window)) SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
+    }
+
+    private static void Hide(Head head)
+    {
+        Drop(head);
+        if (IsWindow(head.Window)) ShowWindow(head.Window, SW_HIDE);
+    }
+
+    private static void Drop(Head head)
+    {
+        foreach (var thumbnail in head.Thumbnails) DwmUnregisterThumbnail(thumbnail);
+        head.Thumbnails.Clear();
     }
 
     private static Box ReadBox(JsonElement value) =>
@@ -98,17 +113,64 @@ internal sealed class GpuHeads
         var report = head.Last!;
         var page = web();
         var scale = page.DeviceDpi / 96.0 * zoom;
-        var origin = page.PointToScreen(Point.Empty);
         var rect = Scale(report.Rect, scale);
-        var region = Region(report, scale, rect);
-        if (rect.W <= 0 || rect.H <= 0 || region.Count == 0)
+        var parts = Region(report, scale, rect);
+        if (rect.W <= 0 || rect.H <= 0 || parts.Count == 0)
         {
-            ShowWindow(head.Window, SW_HIDE);
+            Hide(head);
             return;
         }
-        SetWindowPos(head.Window, IntPtr.Zero, origin.X + rect.X, origin.Y + rect.Y, rect.W, rect.H,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-        ApplyRegion(head.Window, region, rect);
+        // The window at the size shown, so that it is drawn pixel for pixel.
+        if (head.Size != new Size(rect.W, rect.H) || !IsWindowVisible(head.Window))
+        {
+            var parking = Parking();
+            SetWindowPos(head.Window, IntPtr.Zero, parking.X, parking.Y, rect.W, rect.H,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            head.Size = new Size(rect.W, rect.H);
+        }
+        while (head.Thumbnails.Count > parts.Count)
+        {
+            DwmUnregisterThumbnail(head.Thumbnails[^1]);
+            head.Thumbnails.RemoveAt(head.Thumbnails.Count - 1);
+        }
+        while (head.Thumbnails.Count < parts.Count)
+        {
+            if (DwmRegisterThumbnail(owner.Handle, head.Window, out var thumbnail) != 0) break;
+            head.Thumbnails.Add(thumbnail);
+        }
+        // Thumbnails are placed in the owner's client area. Their source is
+        // in the window's own pixels, which until QEMU has followed a resize
+        // differ from those shown.
+        var origin = owner.PointToClient(page.PointToScreen(Point.Empty));
+        double sx = 1, sy = 1;
+        if (head.Thumbnails.Count > 0 && DwmQueryThumbnailSourceSize(head.Thumbnails[0], out var source) == 0 && source.Width > 0 && source.Height > 0)
+        {
+            sx = (double)source.Width / rect.W;
+            sy = (double)source.Height / rect.H;
+        }
+        for (var i = 0; i < head.Thumbnails.Count; i++)
+        {
+            var part = parts[i];
+            var left = origin.X + rect.X + part.X;
+            var top = origin.Y + rect.Y + part.Y;
+            var properties = new ThumbnailProperties
+            {
+                Flags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+                Destination = new RECT { Left = left, Top = top, Right = left + part.W, Bottom = top + part.H },
+                Source = new RECT { Left = (int)Math.Round(part.X * sx), Top = (int)Math.Round(part.Y * sy), Right = (int)Math.Round((part.X + part.W) * sx), Bottom = (int)Math.Round((part.Y + part.H) * sy) },
+                Opacity = 255,
+                Visible = true,
+                SourceClientAreaOnly = true,
+            };
+            DwmUpdateThumbnailProperties(head.Thumbnails[i], ref properties);
+        }
+    }
+
+    // Beyond the screens' right edge, where the window shows on none.
+    private static Point Parking()
+    {
+        var screens = SystemInformation.VirtualScreen;
+        return new Point(screens.Right + 64, screens.Top);
     }
 
     private static Box Scale(Box b, double scale)
@@ -117,8 +179,8 @@ internal sealed class GpuHeads
         return new(x, y, (int)Math.Round((b.X + b.W) * scale) - x, (int)Math.Round((b.Y + b.H) * scale) - y);
     }
 
-    // The parts of the window to show, in window pixels: the part in view
-    // without the layers over it.
+    // The parts of the head to show, in its window's pixels: the part in
+    // view without the layers over it.
     internal static List<Box> Region(Report report, double scale, Box rect)
     {
         var shown = new List<Box> { Offset(Scale(report.Clip, scale), rect) };
@@ -144,33 +206,15 @@ internal sealed class GpuHeads
         if (right < a.X + a.W) yield return new(right, top, a.X + a.W - right, bottom - top);
     }
 
-    private static void ApplyRegion(IntPtr window, List<Box> parts, Box rect)
-    {
-        if (parts.Count == 1 && parts[0] == new Box(0, 0, rect.W, rect.H))
-        {
-            SetWindowRgn(window, IntPtr.Zero, true);
-            return;
-        }
-        var region = CreateRectRgn(0, 0, 0, 0);
-        foreach (var part in parts)
-        {
-            var piece = CreateRectRgn(part.X, part.Y, part.X + part.W, part.Y + part.H);
-            CombineRgn(region, region, piece, RGN_OR);
-            DeleteObject(piece);
-        }
-        // The window owns the region from here on.
-        if (SetWindowRgn(window, region, true) == 0) DeleteObject(region);
-    }
-
-    // Click-through, never activated, out of the taskbar, above this window.
+    // Out of the taskbar and task switching, never activated, owned by this
+    // window.
     private void Adopt(IntPtr window)
     {
         var style = (long)GetWindowLongPtr(window, GWL_EXSTYLE);
-        style = (style & ~WS_EX_APPWINDOW) | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        style = (style & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         SetWindowLongPtr(window, GWL_EXSTYLE, (IntPtr)style);
-        SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
         SetWindowLongPtr(window, GWLP_HWNDPARENT, owner.Handle);
-        SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+        SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     }
 
     // QEMU's window for the head: SDL's class and title, in a QEMU process.
@@ -199,10 +243,27 @@ internal sealed class GpuHeads
         return found.Count == 1 ? found[0] : IntPtr.Zero;
     }
 
-    private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0, RGN_OR = 2;
-    private const long WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
-    private const uint LWA_ALPHA = 2;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SIZE { public int Width, Height; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThumbnailProperties
+    {
+        public uint Flags;
+        public RECT Destination;
+        public RECT Source;
+        public byte Opacity;
+        [MarshalAs(UnmanagedType.Bool)] public bool Visible;
+        [MarshalAs(UnmanagedType.Bool)] public bool SourceClientAreaOnly;
+    }
+
+    private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0;
+    private const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
     private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200;
+    private const uint DWM_TNP_RECTDESTINATION = 0x1, DWM_TNP_RECTSOURCE = 0x2, DWM_TNP_OPACITY = 0x4, DWM_TNP_VISIBLE = 0x8, DWM_TNP_SOURCECLIENTAREAONLY = 0x10;
 
     private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
@@ -210,13 +271,13 @@ internal sealed class GpuHeads
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
-    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
-    [DllImport("gdi32.dll")] private static extern int CombineRgn(IntPtr destination, IntPtr first, IntPtr second, int mode);
-    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr gdiObject);
+    [DllImport("dwmapi.dll")] private static extern int DwmRegisterThumbnail(IntPtr destination, IntPtr source, out IntPtr thumbnail);
+    [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(IntPtr thumbnail);
+    [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(IntPtr thumbnail, ref ThumbnailProperties properties);
+    [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(IntPtr thumbnail, out SIZE size);
 }

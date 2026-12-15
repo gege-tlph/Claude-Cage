@@ -1,11 +1,14 @@
-With CAGE_SDL_EMBED set, the SDL display serves a host program that places
-each output's window inside its own window: every head gets a hidden,
-borderless window from the start (a disabled head keeps its window), titled
-cage-head-<index>, never resized by QEMU. Each head reports its size as
-soon as its window exists, so the guest sees every output connected from
-boot. Resizing a window from outside only changes how large the head is
-shown: the guest's mode is its own. A head created before the guest's GL
-contexts joins head 0's share group, where guest textures live.
+With CAGE_SDL_EMBED set, the SDL display serves a host program that shows
+each output's window inside its own: every head gets a hidden, borderless
+window from the start (a disabled head keeps its window), titled
+cage-head-<index>, never resized by QEMU. The process is per-monitor DPI
+aware, so the host program sizes the windows in physical pixels, and on
+Windows a head's client area is its whole window, whatever size it is
+given. Each head reports its size as soon as its window exists, so the
+guest sees every output connected from boot. Resizing a window from
+outside only changes how large the head is shown: the guest's mode is its
+own. A head created before the guest's GL contexts joins head 0's share
+group, where guest textures live.
 
 --- a/include/ui/sdl2.h
 +++ b/include/ui/sdl2.h
@@ -19,7 +22,7 @@ contexts joins head 0's share group, where guest textures live.
  void sdl2_window_resize(struct sdl2_console *scon);
 --- a/ui/sdl2.c
 +++ b/ui/sdl2.c
-@@ -80,6 +80,24 @@
+@@ -80,6 +80,63 @@
      return NULL;
  }
  
@@ -27,9 +30,11 @@ contexts joins head 0's share group, where guest textures live.
 + * With CAGE_SDL_EMBED set, another program places each output's window
 + * inside its own: every graphic console gets a window from the start, kept
 + * hidden and borderless until that program shows it, titled
-+ * "cage-head-<index>", and sized only by that program. Each head reports
-+ * a size (ui_info) as soon as its window exists, so the guest sees every
-+ * output connected from boot; later window resizes report new sizes.
++ * "cage-head-<index>", and sized only by that program, in physical pixels
++ * (the process is per-monitor DPI aware). Each head reports a size
++ * (ui_info) as soon as its window exists, so the guest sees every output
++ * connected from boot; later window resizes only change how large the
++ * head is shown.
 + */
 +bool sdl2_embedded(void)
 +{
@@ -41,10 +46,47 @@ contexts joins head 0's share group, where guest textures live.
 +    return embedded;
 +}
 +
++#ifdef CONFIG_WIN32
++static WNDPROC sdl2_embedded_next;
++
++/*
++ * SDL keeps a borderless window's client area at the size SDL last set.
++ * An embedded head is sized from outside: its client area is the whole
++ * window, and SDL learns the new size from it.
++ */
++static LRESULT CALLBACK sdl2_embedded_proc(HWND hwnd, UINT msg,
++                                           WPARAM wparam, LPARAM lparam)
++{
++    if (msg == WM_NCCALCSIZE && wparam) {
++        return 0;
++    }
++    return CallWindowProc(sdl2_embedded_next, hwnd, msg, wparam, lparam);
++}
++
++static void sdl2_embedded_window(SDL_Window *window)
++{
++    SDL_SysWMinfo info;
++    WNDPROC previous;
++
++    SDL_VERSION(&info.version);
++    if (!SDL_GetWindowWMInfo(window, &info) ||
++        info.subsystem != SDL_SYSWM_WINDOWS) {
++        return;
++    }
++    previous = (WNDPROC)GetWindowLongPtr(info.info.win.window, GWLP_WNDPROC);
++    if (previous == sdl2_embedded_proc) {
++        return;
++    }
++    sdl2_embedded_next = previous;
++    SetWindowLongPtr(info.info.win.window, GWLP_WNDPROC,
++                     (LONG_PTR)sdl2_embedded_proc);
++}
++#endif
++
  void sdl2_window_create(struct sdl2_console *scon)
  {
      int flags = 0;
-@@ -97,6 +115,9 @@
+@@ -97,6 +154,9 @@
      if (scon->hidden) {
          flags |= SDL_WINDOW_HIDDEN;
      }
@@ -54,7 +96,7 @@ contexts joins head 0's share group, where guest textures live.
  #ifdef CONFIG_OPENGL
      if (scon->opengl) {
          flags |= SDL_WINDOW_OPENGL;
-@@ -120,6 +141,15 @@
+@@ -120,6 +180,15 @@
          SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver);
          SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
  
@@ -70,7 +112,7 @@ contexts joins head 0's share group, where guest textures live.
          scon->winctx = SDL_GL_CreateContext(scon->real_window);
          SDL_GL_SetSwapInterval(0);
  
-@@ -132,6 +162,15 @@
+@@ -132,6 +201,18 @@
      }
  
      sdl_update_caption(scon);
@@ -81,12 +123,15 @@ contexts joins head 0's share group, where guest textures live.
 +            .height = surface_height(scon->surface),
 +        };
 +
++#ifdef CONFIG_WIN32
++        sdl2_embedded_window(scon->real_window);
++#endif
 +        qemu_console_set_ui_info(scon->dcl.con, &info, false);
 +    }
  }
  
  void sdl2_window_destroy(struct sdl2_console *scon)
-@@ -154,7 +193,7 @@
+@@ -154,7 +235,7 @@
  
  void sdl2_window_resize(struct sdl2_console *scon)
  {
@@ -95,7 +140,7 @@ contexts joins head 0's share group, where guest textures live.
          return;
      }
  
-@@ -180,6 +219,12 @@
+@@ -180,6 +261,12 @@
      char icon_title[1024];
      const char *status = "";
  
@@ -108,7 +153,7 @@ contexts joins head 0's share group, where guest textures live.
      if (!runstate_is_running()) {
          status = " [Stopped]";
      } else if (gui_grab) {
-@@ -601,7 +646,11 @@
+@@ -601,7 +688,11 @@
  
      switch (ev->window.event) {
      case SDL_WINDOWEVENT_RESIZED:
@@ -121,6 +166,16 @@ contexts joins head 0's share group, where guest textures live.
              QemuUIInfo info = {
                  .width = ev->window.data1,
                  .height = ev->window.data2,
+@@ -912,6 +1003,9 @@
+         SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
+     }
+ 
++    if (sdl2_embedded()) {
++        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
++    }
+     if (SDL_Init(SDL_INIT_VIDEO)) {
+         fprintf(stderr, "Could not initialize SDL(%s) - exiting\n",
+                 SDL_GetError());
 --- a/ui/sdl2-gl.c
 +++ b/ui/sdl2-gl.c
 @@ -90,7 +90,8 @@

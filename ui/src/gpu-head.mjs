@@ -1,10 +1,10 @@
 // A remote screen whose picture reaches the host directly: the guest's
 // display has its own GPU output (desktop name gpu-head-N), which the
-// Windows shell shows in a window of its own over the screen's canvas. The
-// connection still carries input, clipboard and the display's size; the
-// canvas stays empty. Per frame this reports where the canvas is, the part
-// of it in view, and the page's layers over it (menus, dialogs), which the
-// shell cuts out of its window so they stay on top.
+// Windows shell draws over the screen's canvas. The connection still
+// carries input, clipboard and the display's size; the canvas stays empty.
+// Per frame this reports where the canvas is, the part of it in view, and
+// the page's layers over it (menus, dialogs), which the shell leaves
+// uncovered so they stay on top.
 
 const HEAD = /^gpu-head-(\d{1,2})$/;
 
