@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { drawsBox, gpuHead, intersect, layerOf, paintStill, report, samplePoints, sameReport, showsNothing, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
+import { drawsBox, gpuHead, intersect, layerOf, paintStill, PASS_THROUGH, report, samplePoints, sameReport, showsNothing, showsThrough, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -258,6 +258,41 @@ test("a layer opens the picture on the next frame and its opening follows it fra
   t.run(2100);
   assert.deepEqual(t.posts.at(-1).holes, []);
   t.stop();
+});
+
+test("layers the pointer goes through open the picture too", () => {
+  const t = setup();
+  // An icon's hint over the screen's left edge; no point's hit finds it.
+  const box = { current: rect(0, 100, 40, 130) };
+  const hint = { ...menu(box), style: { display: "block", visibility: "visible", position: "fixed" } };
+  const hidden = { ...menu({ current: rect(0, 0, 0, 0) }), style: { display: "none" } };
+  const zone = { ...menu({ current: rect(10, 10, 410, 310) }), style: { display: "block", visibility: "hidden" } };
+  let asked = "";
+  t.doc.querySelectorAll = (selector) => { asked = selector; return [hint, hidden, zone]; };
+  t.run(1000);
+  assert.equal(asked, PASS_THROUGH);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 100, w: 30, h: 30 }]);
+  // It moves with no change to the page: the opening follows.
+  box.current = rect(4, 120, 44, 150);
+  t.run(1016);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 120, w: 34, h: 30 }]);
+  t.stop();
+});
+
+test("a layer the pointer goes through shows when laid out, visible and over the view", () => {
+  const view = rect(10, 10, 410, 310);
+  const screen = {};
+  const at = (r, style, contains = () => false) => ({ getBoundingClientRect: () => r, contains, style });
+  const styleOf = (e) => e.style;
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "visible" }), view, screen, styleOf), true);
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "none" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "hidden" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 0, 0, 0), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 400, 40, 430), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  // A drop zone fading out (opacity on its way to 0) still shows.
+  assert.equal(showsThrough(at(rect(10, 10, 410, 310), { display: "block", visibility: "visible", opacity: "0.2" }), view, screen, styleOf), true);
+  // One holding the screen is no layer over it.
+  assert.equal(showsThrough(at(rect(0, 0, 500, 400), { display: "block", visibility: "visible" }, (e) => e === screen), view, screen, styleOf), false);
 });
 
 test("changes inside the screen look for no layers", () => {

@@ -107,6 +107,21 @@ export function showsNothing(e, styleOf) {
   });
 }
 
+// Layers over the screen that let the pointer through, which no point's hit
+// finds: an icon's hint, the composition being typed, a tab being dragged
+// and where it would go.
+export const PASS_THROUGH = ".icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop";
+
+// Whether such a layer shows over view: laid out, not hidden, meeting it,
+// and not holding the screen. A layer fading out stays until it is hidden.
+export function showsThrough(e, view, screen, styleOf) {
+  if (e.contains?.(screen)) return false;
+  const style = styleOf(e);
+  if (!style || style.display === "none" || style.visibility === "hidden") return false;
+  const r = e.getBoundingClientRect();
+  return r.right > r.left && r.bottom > r.top && Boolean(intersect(r, view));
+}
+
 const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
 const edges = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 const samePlace = (a, b) => Boolean(a && b) && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
@@ -176,6 +191,9 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       if (empty.get(hit)) continue;
       const layer = layerOf(hit, screen, position);
       found.set(layer, edges(layer.getBoundingClientRect()));
+    }
+    for (const e of doc.querySelectorAll?.(PASS_THROUGH) || []) {
+      if (!found.has(e) && showsThrough(e, view, screen, styleOf)) found.set(e, edges(e.getBoundingClientRect()));
     }
     return [...found.keys()];
   };

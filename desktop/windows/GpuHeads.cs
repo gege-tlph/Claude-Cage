@@ -34,6 +34,11 @@ internal sealed class GpuHeads
         // thumbnails are placed again as its size changes (Settle).
         public Size Source;
         public long Resized;
+        // The page showed a still last (Held), so the canvas holds the
+        // picture: thumbnails come back once the window has drawn at the size
+        // shown, Fit being when its client area first had that size.
+        public bool Held;
+        public long Fit;
         public readonly List<IntPtr> Thumbnails = [];
     }
 
@@ -52,6 +57,9 @@ internal sealed class GpuHeads
     // thumbnails scaling the picture meanwhile.
     private static readonly TimeSpan Steady = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan Follow = TimeSpan.FromSeconds(1);
+    // A window given a new size shows nothing until QEMU draws it again,
+    // within two of its display loops.
+    private static readonly TimeSpan Present = TimeSpan.FromMilliseconds(70);
     private readonly System.Windows.Forms.Timer settle = new() { Interval = 30 };
     // The page's zoom at the last placement.
     private double zoom = 1;
@@ -126,6 +134,7 @@ internal sealed class GpuHeads
     {
         Drop(head);
         head.Wanted = Size.Empty;
+        head.Held = false;
         if (IsWindow(head.Window)) ShowWindowAsync(head.Window, SW_HIDE);
     }
 
@@ -200,6 +209,12 @@ internal sealed class GpuHeads
                 if (now - head.WantedSince < (long)Steady.TotalMilliseconds) waiting = true;
                 else Resize(head, head.Wanted);
             }
+            if (head.Held && !head.Last.Still)
+            {
+                if (Drawn(head)) Place(head, zoom);
+                else waiting = true;
+                continue;
+            }
             if (now - head.Resized >= (long)Follow.TotalMilliseconds || head.Last.Still || head.Thumbnails.Count == 0) continue;
             if (DwmQueryThumbnailSourceSize(head.Thumbnails[0], out var source) == 0 && new Size(source.Width, source.Height) != head.Source)
                 Place(head, zoom);
@@ -215,7 +230,25 @@ internal sealed class GpuHeads
         head.Size = size;
         head.Wanted = Size.Empty;
         head.Resized = Environment.TickCount64;
+        head.Fit = 0;
         settle.Start();
+    }
+
+    // Whether the window has drawn at the size shown: no size waiting, and
+    // its client area at that size for Present, or its last size given a
+    // while ago.
+    private static bool Drawn(Head head)
+    {
+        var now = Environment.TickCount64;
+        if (!head.Wanted.IsEmpty) return false;
+        if (now - head.Resized >= (long)Follow.TotalMilliseconds) return true;
+        if (!GetClientRect(head.Window, out var client) || new Size(client.Right - client.Left, client.Bottom - client.Top) != head.Size)
+        {
+            head.Fit = 0;
+            return false;
+        }
+        if (head.Fit == 0) head.Fit = now;
+        return now - head.Fit >= (long)Present.TotalMilliseconds;
     }
 
     private static void Drop(Head head)
@@ -269,8 +302,16 @@ internal sealed class GpuHeads
         if (report.Still)
         {
             Drop(head);
+            head.Held = true;
             return;
         }
+        if (head.Held && !Drawn(head))
+        {
+            Drop(head);
+            settle.Start();
+            return;
+        }
+        head.Held = false;
         while (head.Thumbnails.Count > parts.Count)
         {
             DwmUnregisterThumbnail(head.Thumbnails[^1]);
