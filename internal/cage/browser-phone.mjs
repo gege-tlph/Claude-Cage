@@ -8,7 +8,7 @@ import { createConnection } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { phoneError, startPhoneProxy, webAddress } from "./browser-phone-network.mjs";
-import { PhoneHistoryStore } from "./browser-history.mjs";
+import { PhoneHistoryStore, navigationEntry } from "./browser-history.mjs";
 
 const idleTimeout = 2 * 60 * 1000;
 const maxPhoneBrowsers = 8;
@@ -474,7 +474,7 @@ export class PhoneBrowser {
     if (doc.token !== input.document) throw phoneError(409, "页面已切换，请重新读取画面");
     if (type === "back" || type === "forward") {
       const history = await s.send("Page.getNavigationHistory");
-      const entry = history.entries[history.currentIndex + (type === "back" ? -1 : 1)];
+      const entry = navigationEntry(history, type === "back" ? -1 : 1);
       if (entry) { if (entry.url !== "about:blank") webAddress(entry.url); await s.send("Page.navigateToHistoryEntry", { entryId: entry.id }); }
       return;
     }
