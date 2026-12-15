@@ -4,6 +4,31 @@ import { drawsBox, gpuHead, intersect, layerOf, report, samplePoints, sameReport
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
+// A window and document for the tracker: frames, a clock, intervals and
+// listeners the test runs by hand.
+function fakeWindow(extra = {}) {
+  const frames = [], intervals = [], listeners = [];
+  const events = {
+    addEventListener: (type, f) => listeners.push([type, f]),
+    removeEventListener: (type, f) => { const i = listeners.findIndex(([t, g]) => t === type && g === f); if (i >= 0) listeners.splice(i, 1); },
+  };
+  const win = {
+    now: 1000,
+    performance: { now: () => win.now },
+    requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
+    cancelAnimationFrame: () => {},
+    setInterval: (f) => { intervals.push(f); return intervals.length; },
+    clearInterval: (id) => { intervals[id - 1] = null; },
+    MutationObserver: class { constructor(f) { win.mutated = f; } observe() {} disconnect() { win.mutated = null; } },
+    ...events,
+    ...extra,
+  };
+  // Runs the next frame at time now.
+  const run = (now) => { win.now = now; frames.shift()(now); };
+  const fire = (type, target) => { for (const [t, f] of [...listeners]) if (t === type) f({ type, target }); };
+  return { win, frames, intervals, listeners, run, fire, events };
+}
+
 test("only gpu-head-N names a GPU output", () => {
   assert.equal(gpuHead("gpu-head-0"), 0);
   assert.equal(gpuHead("gpu-head-15"), 15);
@@ -98,52 +123,40 @@ test("an element that shows nothing is no layer", () => {
 });
 
 test("the picture opens for layers that show, not for see-through ones", () => {
-  const frames = [];
   const shown = { tagName: "DIV", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgb(30, 30, 30)", backgroundImage: "none", boxShadow: "none" },
     getBoundingClientRect: () => rect(100, 100, 220, 180), contains: () => false, parentElement: null };
   const capture = { tagName: "DIV", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", boxShadow: "none" },
     getBoundingClientRect: () => rect(0, 0, 500, 400), contains: () => false, parentElement: null };
-  const win = {
-    requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
-    cancelAnimationFrame: () => {},
-    MutationObserver: class { observe() {} disconnect() {} },
-    getComputedStyle: (e, pseudo) => pseudo ? undefined : e.style,
-  };
+  const { win, frames, events } = fakeWindow({ getComputedStyle: (e, pseudo) => pseudo ? undefined : e.style });
   const canvas = { getBoundingClientRect: () => rect(10, 10, 410, 310) };
   const screen = { contains: (e) => e === canvas || e === screen };
   canvas.parentElement = screen;
   const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
   let over = capture;
-  const doc = { body: {}, visibilityState: "visible", elementFromPoint: (x, y) => over === shown ? (x >= 100 && x < 220 && y >= 100 && y < 180 ? shown : canvas) : over };
+  const doc = { ...events, body: {}, visibilityState: "visible", elementFromPoint: (x, y) => over === shown ? (x >= 100 && x < 220 && y >= 100 && y < 180 ? shown : canvas) : over };
   const posts = [];
   const stop = trackGpuHead({ _fbName: "gpu-head-0" }, container, { post: (r) => posts.push(r), isShown: () => true, doc, win });
   frames.shift()(1000);
   // The see-through layer is over the whole screen: the picture stays whole.
   assert.deepEqual(posts[0].holes, []);
   over = shown;
+  win.now = 2100; win.mutated();
   frames.shift()(2100);
   assert.deepEqual(posts[1].holes, [{ x: 100, y: 100, w: 120, h: 80 }]);
   stop();
 });
 
 test("the tracker reports changes only, and hides when it stops", () => {
-  const frames = [];
-  const win = {
-    requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
-    cancelAnimationFrame: () => {},
-    MutationObserver: class { observe() {} disconnect() {} },
-    getComputedStyle: () => ({ position: "static" }),
-  };
+  const { win, run, listeners, intervals, events } = fakeWindow({ getComputedStyle: () => ({ position: "static" }) });
   let canvasRect = rect(10, 10, 410, 310);
   const canvas = { getBoundingClientRect: () => canvasRect };
   const screen = { contains: (e) => e === canvas || e === screen };
   canvas.parentElement = screen;
   const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
-  const doc = { body: {}, visibilityState: "visible", elementFromPoint: () => canvas };
+  const doc = { ...events, body: {}, visibilityState: "visible", elementFromPoint: () => canvas };
   const posts = [];
   let shown = true;
   const stop = trackGpuHead({ _fbName: "gpu-head-3" }, container, { post: (r) => posts.push(r), isShown: () => shown, doc, win });
-  const run = (now) => frames.shift()(now);
   run(1000); run(1016);
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0], { head: 3, rect: { x: 10, y: 10, w: 400, h: 300 }, clip: { x: 10, y: 10, w: 400, h: 300 }, holes: [] });
@@ -153,5 +166,45 @@ test("the tracker reports changes only, and hides when it stops", () => {
   assert.deepEqual(posts[2], { head: 3, hide: true });
   stop();
   assert.deepEqual(posts.at(-1), { head: 3, hide: true });
+  assert.equal(listeners.length, 0);
+  assert.ok(intervals.every((f) => f === null));
   assert.equal(trackGpuHead({ _fbName: "x11" }, container, { post: () => assert.fail(), isShown: () => true, doc, win })(), undefined);
+});
+
+test("frames are measured while something may move, then only by the poll", () => {
+  const { win, frames, intervals, run, fire, events } = fakeWindow({ getComputedStyle: () => ({ position: "static" }) });
+  let canvasRect = rect(10, 10, 410, 310);
+  const canvas = { getBoundingClientRect: () => canvasRect };
+  const screen = { contains: (e) => e === canvas || e === screen };
+  canvas.parentElement = screen;
+  const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
+  const doc = { ...events, body: {}, visibilityState: "visible", elementFromPoint: () => canvas };
+  const posts = [];
+  const stop = trackGpuHead({ _fbName: "gpu-head-1" }, container, { post: (r) => posts.push(r), isShown: () => true, doc, win });
+  // Frame by frame for a while after it starts, then none.
+  let now = 1000;
+  while (frames.length) run(now += 16);
+  assert.ok(now >= 1500 && now < 1600, `last frame at ${now}`);
+  // The poll still sees a move that gave no sign.
+  canvasRect = rect(30, 10, 430, 310);
+  win.now = 2000; intervals[0]();
+  assert.deepEqual(posts.at(-1).rect, { x: 30, y: 10, w: 400, h: 300 });
+  assert.equal(frames.length, 0);
+  // An animation far from the screen wakes nothing; one over it does, for longer.
+  const far = { getBoundingClientRect: () => rect(600, 0, 700, 50), contains: () => false };
+  const over = { getBoundingClientRect: () => rect(100, 100, 200, 200), contains: () => false };
+  fire("animationstart", far);
+  assert.equal(frames.length, 0);
+  win.now = 3000; fire("animationstart", over);
+  assert.equal(frames.length, 1);
+  now = 3000;
+  while (frames.length) run(now += 16);
+  assert.ok(now >= 4000 && now < 4100, `last frame at ${now}`);
+  // The page's changes and its size wake it too.
+  win.now = 5000; win.mutated();
+  assert.equal(frames.length, 1);
+  run(5016);
+  win.now = 6000; fire("resize", win);
+  assert.equal(frames.length, 1);
+  stop();
 });

@@ -2,7 +2,7 @@
 // display has its own GPU output (desktop name gpu-head-N), which the
 // Windows shell draws over the screen's canvas. The connection still
 // carries input, clipboard and the display's size; the canvas stays empty.
-// Per frame this reports where the canvas is, the part of it in view, and
+// This reports where the canvas is, the part of it in view, and
 // the page's layers over it (menus, dialogs), which the shell leaves
 // uncovered so they stay on top. Positions are in CSS pixels as laid out,
 // fractions included: the shell rounds them to the screen's pixels, and a
@@ -106,14 +106,24 @@ export function showsNothing(e, styleOf) {
 
 const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
 
+// How long frames keep being measured after something that can move the
+// canvas or cover it: the page's changes, sizes, scrolling, visibility, the
+// end of a transition or animation (SETTLE ms), the start of one on an
+// element that holds the screen or overlaps it (RUN ms; one that runs longer
+// is measured at its end, and every POLL ms in between, like anything that
+// gives no sign at all).
+const SETTLE = 500, RUN = 1000, POLL = 250;
+const MOVES = ["transitionrun", "animationstart"];
+const SETTLES = ["transitionend", "transitioncancel", "animationend", "animationcancel"];
+
 // Watches one connected client. post(report|null) is called when the report
 // changes; isShown() is the screen's own state (on view, picture shown).
+// Frames are measured only while something may be moving, else every POLL ms.
 export function trackGpuHead(client, container, { post, isShown, doc = document, win = window }) {
   const head = gpuHead(client?._fbName);
   if (head < 0) return () => {};
-  let last, frame = 0, holes = [], stale = true, sampled = 0, stopped = false;
-  const observer = new win.MutationObserver(() => { stale = true; });
-  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  let last, frame = 0, until = 0, holes = [], stale = true, sampled = 0, stopped = false;
+  const clock = () => win.performance.now();
   const styleOf = (e, pseudo) => win.getComputedStyle(e, pseudo);
   const position = (e) => styleOf(e).position;
   const findHoles = (screen, view) => {
@@ -130,9 +140,7 @@ export function trackGpuHead(client, container, { post, isShown, doc = document,
     }
     return [...found.values()];
   };
-  const tick = (now) => {
-    if (stopped) return;
-    frame = win.requestAnimationFrame(tick);
+  const measure = (now) => {
     const canvas = container.querySelector("canvas");
     const screen = canvas?.parentElement || container;
     const visible = doc.visibilityState !== "hidden" && isShown();
@@ -153,11 +161,44 @@ export function trackGpuHead(client, container, { post, isShown, doc = document,
       post(next ?? { head, hide: true });
     }
   };
-  frame = win.requestAnimationFrame(tick);
+  const tick = (now) => {
+    frame = 0;
+    if (stopped) return;
+    measure(now);
+    if (now < until) frame = win.requestAnimationFrame(tick);
+  };
+  const wake = (ms = SETTLE) => {
+    if (stopped) return;
+    until = Math.max(until, clock() + ms);
+    if (!frame) frame = win.requestAnimationFrame(tick);
+  };
+  // An element's transition or animation counts if it can move the screen
+  // (it holds it) or cover it (it overlaps it).
+  const near = (e) => {
+    const t = e?.target;
+    if (!t?.getBoundingClientRect) return true;
+    if (t.contains?.(container)) return true;
+    const r = t.getBoundingClientRect(), c = container.getBoundingClientRect();
+    return Boolean(intersect(r, c));
+  };
+  const moving = (e) => { if (near(e)) wake(RUN); };
+  const settling = (e) => { if (near(e)) wake(); };
+  const observer = new win.MutationObserver(() => { stale = true; wake(); });
+  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  const sizes = win.ResizeObserver ? new win.ResizeObserver(() => wake()) : null;
+  sizes?.observe(container);
+  const listen = [[win, "resize", settling], [doc, "scroll", settling], [doc, "visibilitychange", settling],
+    ...MOVES.map((type) => [doc, type, moving]), ...SETTLES.map((type) => [doc, type, settling])];
+  for (const [target, type, f] of listen) target.addEventListener(type, f, { capture: true, passive: true });
+  const poll = win.setInterval(() => { if (!frame) measure(clock()); }, POLL);
+  wake();
   return () => {
     stopped = true;
     win.cancelAnimationFrame(frame);
+    win.clearInterval(poll);
     observer.disconnect();
+    sizes?.disconnect();
+    for (const [target, type, f] of listen) target.removeEventListener(type, f, { capture: true });
     post({ head, hide: true });
   };
 }
