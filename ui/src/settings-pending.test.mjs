@@ -73,6 +73,18 @@ test("an empty string the backend leaves out is not a change", () => {
   assert.equal(pendingSummary({ outbound_interface: "" }, {}, null), "");
 });
 
+test("a switch the backend leaves out while off is not a change when off", () => {
+  // GPU 显示 turned off and applied: the draft keeps false, the saved settings omit the key.
+  assert.equal(settingChanged("gpu_display", { gpu_display: false }, {}), false);
+  assert.equal(settingsChanged({ gpu_display: false }, {}), false);
+  assert.equal(settingChanged("gpu_display", {}, { gpu_display: false }), false);
+  assert.equal(settingChanged("gpu_display", { gpu_display: true }, {}), true);
+  assert.equal(settingChanged("gpu_display", { gpu_display: false }, { gpu_display: true }), true);
+  assert.equal(settingChanged("gpu_display", { gpu_display: true }, { gpu_display: true }), false);
+  // Other switches are always sent: a missing one is not taken for off.
+  assert.equal(settingChanged("balanced_display", { balanced_display: false }, {}), true);
+});
+
 test("a restart-time setting set back to what the environment runs with needs no restart", () => {
   const current = { balanced_display: true, project_file_cache: false };
   // Saved on, not used yet: the environment runs with it off.

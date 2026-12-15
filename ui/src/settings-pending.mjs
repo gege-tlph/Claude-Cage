@@ -19,8 +19,14 @@ const NAMES = {
 // after clearing the field, [""] against []).
 const LISTS = new Set(["dns_fallback_urls", "dns_bootstrap_urls"]);
 
+// Switches the backend leaves out while they are off (omitempty): off in
+// the draft against none saved is not a change (「待应用：GPU 显示」 stayed
+// after the switch was turned off and applied).
+const OFF_WHEN_MISSING = new Set(["gpu_display"]);
+
 function comparable(key, value) {
   if (key === "exit_policy") return canonicalExitPolicy(value);
+  if (OFF_WHEN_MISSING.has(key)) return Boolean(value);
   if (LISTS.has(key) && (value == null || Array.isArray(value))) {
     return (value || []).map((item) => String(item ?? "").trim()).filter(Boolean);
   }

@@ -83,19 +83,20 @@ export function drawsBox(style) {
 
 const OWN_PICTURE = /^(img|canvas|video|iframe|object|embed|svg|input|textarea|select|button|progress|meter)$/i;
 
-// Whether the element under a point shows nothing there: it has no opacity,
-// or it is empty and neither its box nor its ::before / ::after draw. The
-// picture needs no opening for it: the layer that keeps the pointer for a
-// screen while a button is held, a resize handle at rest. styleOf(e, pseudo)
-// is the computed style.
+// Whether the element under a point shows nothing there. It holds nothing
+// (no elements, no text) and either has no opacity or draws neither its box
+// nor a ::before / ::after: the layer that keeps the pointer for a screen
+// while a button is held, a resize handle at rest, a text input kept out of
+// sight. The picture needs no opening for it. An element that holds
+// something counts even without opacity: a menu fades in from there.
+// styleOf(e, pseudo) is the computed style.
 export function showsNothing(e, styleOf) {
-  const style = styleOf(e);
-  if (Number(style?.opacity) === 0) return true;
-  if (OWN_PICTURE.test(e.tagName || "")) return false;
   for (const node of e.childNodes || []) {
     if (node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim())) return false;
   }
-  if (drawsBox(style)) return false;
+  const style = styleOf(e);
+  if (Number(style?.opacity) === 0) return true;
+  if (OWN_PICTURE.test(e.tagName || "") || drawsBox(style)) return false;
   return !["::before", "::after"].some((pseudo) => {
     const made = styleOf(e, pseudo);
     if (!made || !made.content || made.content === "none" || made.content === "normal") return false;

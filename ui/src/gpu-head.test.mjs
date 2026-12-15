@@ -88,8 +88,12 @@ test("an element that shows nothing is no layer", () => {
   assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 1 }] }, styles()), false);
   assert.equal(showsNothing({ tagName: "svg", childNodes: [] }, styles()), false);
   assert.equal(showsNothing({ tagName: "IMG", childNodes: [] }, styles()), false);
-  // No opacity hides whatever it holds.
+  // A text input kept out of sight: no opacity, nothing in it.
   assert.equal(showsNothing({ tagName: "TEXTAREA", childNodes: [] }, styles({ opacity: "0" })), true);
+  assert.equal(showsNothing({ tagName: "TEXTAREA", childNodes: [] }, styles()), false);
+  // A menu fading in holds its items: it counts from the first frame.
+  assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 1 }] }, styles({ opacity: "0" })), false);
+  assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 3, nodeValue: "提示" }] }, styles({ opacity: "0" })), false);
   assert.equal(drawsBox(undefined), false);
 });
 
