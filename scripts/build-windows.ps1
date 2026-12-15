@@ -223,7 +223,7 @@ try {
     $mesaNotices = Join-Path $resources 'licenses/mesa'
     New-Item -ItemType Directory -Path $mesaNotices -Force | Out-Null
     Get-ChildItem -LiteralPath (Join-Path $repository 'packaging/windows/mesa-licenses') -File | Copy-Item -Destination $mesaNotices
-    [IO.File]::WriteAllText((Join-Path $mesaNotices 'NOTICE'), "Mesa $($dependencies.mesa.version), unmodified separate binaries $($dependencies.mesa.runtime -join ' and ') from the mesa-dist-win release-msvc build.`nSource: $($dependencies.mesa.source)`nBuild: $($dependencies.mesa.build) (build scripts: mesa-dist-win-LICENSE)`nLicense: MIT for the core library (MIT); components under Apache-2.0, BSL-1.0 and SGI-B-2.0 as marked in the source. libgallium_wgl.dll contains LLVM, under the Apache License 2.0 with LLVM Exceptions (LLVM-LICENSE.TXT).`nInstalled beside QEMU, which loads them for the guest's OpenGL on Direct3D 12.`n")
+    [IO.File]::WriteAllText((Join-Path $mesaNotices 'NOTICE'), "Mesa $($dependencies.mesa.version), unmodified separate binaries $($dependencies.mesa.runtime -join ', ') from the mesa-dist-win release-msvc build.`nSource: $($dependencies.mesa.source)`nBuild: $($dependencies.mesa.build) (build scripts: mesa-dist-win-LICENSE)`nLicense: MIT for the core library (MIT); components under Apache-2.0, BSL-1.0 and SGI-B-2.0 as marked in the source. libgallium_wgl.dll contains LLVM, under the Apache License 2.0 with LLVM Exceptions (LLVM-LICENSE.TXT).`nInstalled beside QEMU, which loads them for the guest's OpenGL on Direct3D 12.`n")
     $dxcNotices = Join-Path $resources 'licenses/dxc'
     New-Item -ItemType Directory -Path $dxcNotices -Force | Out-Null
     Copy-Item -LiteralPath $dxcLicense -Destination (Join-Path $dxcNotices 'LICENSE-MS.txt')

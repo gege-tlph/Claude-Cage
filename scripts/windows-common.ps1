@@ -706,7 +706,7 @@ function Assert-WindowsQemuRuntime {
 # OpenGL for the GPU display, beside QEMU but not built with it: no entry in
 # cage-build.json. Mesa's files are signed like QEMU's; dxil.dll keeps
 # Microsoft's signature.
-$WindowsMesaRuntime = @('opengl32.dll', 'libgallium_wgl.dll')
+$WindowsMesaRuntime = @('opengl32.dll', 'libgallium_wgl.dll', 'libEGL.dll', 'libGLESv2.dll')
 $WindowsMicrosoftRuntime = @('dxil.dll')
 
 function Get-WindowsQemuBinaries {

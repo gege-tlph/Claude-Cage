@@ -31,8 +31,9 @@ const (
 )
 
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
-// on Direct3D 12.
-var mesaRuntime = []string{"opengl32.dll", "libgallium_wgl.dll", "dxil.dll"}
+// on Direct3D 12. Without libEGL.dll and libGLESv2.dll QEMU's GL display
+// ends at its start (0xc0000005).
+var mesaRuntime = []string{"opengl32.dll", "libgallium_wgl.dll", "libEGL.dll", "libGLESv2.dll", "dxil.dll"}
 
 type gpuFallback struct {
 	Fingerprint string `json:"fingerprint"`

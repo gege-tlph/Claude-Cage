@@ -36,7 +36,7 @@
     "source": "https://gitlab.freedesktop.org/mesa/mesa/-/tree/mesa-26.3.1",
     "build": "https://github.com/pal1000/mesa-dist-win/tree/26.3.1",
     "license": "MIT",
-    "runtime": ["opengl32.dll", "libgallium_wgl.dll"]
+    "runtime": ["opengl32.dll", "libgallium_wgl.dll", "libEGL.dll", "libGLESv2.dll"]
   },
   "dxc": {
     "version": "1.9.2609",
