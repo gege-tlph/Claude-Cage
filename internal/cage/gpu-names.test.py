@@ -37,6 +37,14 @@ class VendorTest(unittest.TestCase):
         self.assertEqual(gn.vendor('Parallels Display Adapter'), 'Parallels')
 
 
+class RendererTest(unittest.TestCase):
+    def test_only_an_nvidia_card_gets_the_suffix(self):
+        self.assertEqual(gn.renderer('NVIDIA GeForce RTX 4070 Laptop GPU'), 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2')
+        self.assertEqual(gn.renderer('GeForce GTX 1650'), 'GeForce GTX 1650/PCIe/SSE2')
+        for name in ('Intel(R) UHD Graphics 620', 'AMD Radeon(TM) Graphics', 'Apple M2', 'Microsoft Basic Render Driver'):
+            self.assertEqual(gn.renderer(name), name)
+
+
 class ConfigurationTest(unittest.TestCase):
     def names(self, text, program=None):
         device = ET.fromstring(text).find('device')
@@ -48,7 +56,7 @@ class ConfigurationTest(unittest.TestCase):
     def test_programs_get_the_card_and_display_servers_the_driver(self):
         driver = 'virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))'
         text = gn.configuration('Mesa', driver)
-        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU'})
+        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2'})
         for program in ('sway', 'Xwayland'):
             self.assertEqual(self.names(text, program), {'force_gl_vendor': 'Mesa', 'force_gl_renderer': driver})
         self.assertNotIn('Mesa', self.names(text).values())

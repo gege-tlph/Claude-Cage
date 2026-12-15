@@ -4,8 +4,9 @@
 Mesa's driver for the guest's virtual GPU calls itself "Mesa" and
 "virgl (<what the host's driver calls itself>)". Programs in the guest, and
 through them the pages in its browsers, read the card's own name instead: the
-vendor it belongs to and its model, without the layers between. The display
-servers keep the driver's names, so what they do for a driver stays as it is.
+vendor it belongs to and its model, without the layers between, written the
+way that vendor's own Linux driver writes it. The display servers keep the
+driver's names, so what they do for a driver stays as it is.
 
   gpu-names.py    print Mesa's configuration file for this guest
 
@@ -50,11 +51,21 @@ def card(renderer):
     return name or None
 
 
+# NVIDIA's Linux driver ends the model with the bus and the processor's
+# instruction set; the guest is a PCI Express machine with SSE2.
+NVIDIA_SUFFIX = '/PCIe/SSE2'
+
+
 def vendor(name):
     for pattern, known in VENDORS:
         if re.search(r'(?i)\b(?:%s)' % pattern, name):
             return known
     return name.split()[0]
+
+
+def renderer(name):
+    """The card's model as its vendor's Linux driver writes it."""
+    return name + NVIDIA_SUFFIX if vendor(name) == 'NVIDIA Corporation' else name
 
 
 def configuration(driver_vendor, driver_renderer):
@@ -65,7 +76,7 @@ def configuration(driver_vendor, driver_renderer):
     option = lambda key, value: f'      <option name="{key}" value={quoteattr(value)}/>\n'
     names = lambda v, r: option('force_gl_vendor', v) + option('force_gl_renderer', r)
     text = '<?xml version="1.0" standalone="yes"?>\n<!-- Written by gpu-names at every start. -->\n<driconf>\n  <device driver="virtio_gpu">\n'
-    text += '    <application name="Default">\n' + names(vendor(name), name) + '    </application>\n'
+    text += '    <application name="Default">\n' + names(vendor(name), renderer(name)) + '    </application>\n'
     for program in DISPLAY_SERVERS:
         text += f'    <application name="{program}" executable="{program}">\n' + names(driver_vendor, driver_renderer) + '    </application>\n'
     return text + '  </device>\n</driconf>\n'
