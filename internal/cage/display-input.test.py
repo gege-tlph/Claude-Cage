@@ -356,6 +356,33 @@ class ServerSizeTest(unittest.TestCase):
         self.assertEqual(sizes, [(1600, 1000), (1000, 700)])
 
 
+class ServerRefitTest(unittest.TestCase):
+    def test_refit_from_another_thread_reaches_the_display_once(self):
+        import socket
+        import threading
+        backend = FakeBackend()
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fits = []
+        backend.fileno = lambda: listener.fileno()
+        backend.tick = lambda: None
+        backend.refit = lambda: fits.append(threading.current_thread())
+        try:
+            server = di.Server('tcp:127.0.0.1:0', None, backend_factory=lambda _: backend)
+            server.turn(timeout=0)
+            self.assertEqual(fits, [])
+            caller = threading.Thread(target=lambda: (server.refit(), server.refit()))
+            caller.start()
+            caller.join()
+            server.turn(timeout=5)
+            # Both calls woke the loop before it ran: one fit, in the loop's thread.
+            self.assertEqual(fits, [threading.current_thread()])
+            server.turn(timeout=0)
+            self.assertEqual(len(fits), 1)
+            server.listener.close()
+        finally:
+            listener.close()
+
+
 class KeymapTest(unittest.TestCase):
     def test_main_block_and_extended_keys(self):
         self.assertEqual(di.x_keycode(0x01), 9)      # Escape

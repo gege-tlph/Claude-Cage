@@ -575,6 +575,8 @@ class XBackend:
         self.xfixes_event = None
         self.cursor_event = None
         self.shape = None
+        self.nudged = False
+        self.whole = None
         if self.d.has_extension('XFIXES'):
             from Xlib.ext import xfixes
             self.d.xfixes_query_version()
@@ -595,6 +597,22 @@ class XBackend:
 
     def size(self):
         return self.width, self.height
+
+    def refit(self):
+        """Has the X server fit its picture to its output as the output is now.
+
+        A rootful Xwayland in full screen stretches its screen to the size
+        the output had when the screen last changed. It looks at the output
+        again when a top-level window moves, and the new stretch goes out
+        with its next picture. This client's own window, never mapped, moves
+        by a pixel; one pixel of the screen copied onto itself is a picture.
+        """
+        self.nudged = not self.nudged
+        self.window.configure(x=-11 if self.nudged else -10)
+        if self.whole is None:
+            self.whole = self.root.create_gc(subwindow_mode=self.X.IncludeInferiors)
+        self.root.copy_area(self.whole, self.root, 0, 0, 1, 1, 0, 0)
+        self.d.flush()
 
     def cursor(self):
         return self.shape
@@ -783,6 +801,11 @@ class Server:
         self.listener = self._listen(listen)
         self.sel.register(self.listener, selectors.EVENT_READ, 'listen')
         self.sel.register(self.backend.fileno(), selectors.EVENT_READ, 'x')
+        # refit() comes from another thread and only wakes this loop.
+        self.woken, self.wake = socket.socketpair()
+        self.woken.setblocking(False)
+        self.wake.setblocking(False)
+        self.sel.register(self.woken, selectors.EVENT_READ, 'wake')
 
     def _listen(self, spec):
         kind, _, where = spec.partition(':')
@@ -826,6 +849,13 @@ class Server:
         for session in self.sessions.values():
             session.send_update()
 
+    def refit(self):
+        """The display's output took the size reported: fit the picture to it. From any thread."""
+        try:
+            self.wake.send(b'r')
+        except (BlockingIOError, InterruptedError):
+            pass  # already woken
+
     def cursor_changed(self):
         for session in self.sessions.values():
             session.send_update()
@@ -855,48 +885,57 @@ class Server:
 
     def run(self):
         while True:
-            ready = self.sel.select(timeout=1)
-            self.backend.tick()
-            for key, mask in ready:
-                if key.data == 'listen':
+            self.turn()
+
+    def turn(self, timeout=1):
+        ready = self.sel.select(timeout=timeout)
+        self.backend.tick()
+        for key, mask in ready:
+            if key.data == 'listen':
+                try:
+                    sock, _ = self.listener.accept()
+                except (BlockingIOError, InterruptedError):
+                    continue
+                sock.setblocking(False)
+                if sock.family == socket.AF_INET:
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                session = Session(self, self.password)
+                self.sessions[sock] = session
+                self.sel.register(sock, selectors.EVENT_READ, 'client')
+                self._flush(sock, session)
+            elif key.data == 'x':
+                self.backend.events()
+            elif key.data == 'wake':
+                try:
+                    self.woken.recv(64)
+                except (BlockingIOError, InterruptedError):
+                    pass
+                self.backend.refit()
+            else:
+                sock = key.fileobj
+                session = self.sessions.get(sock)
+                if session is None:
+                    continue
+                if mask & selectors.EVENT_READ:
                     try:
-                        sock, _ = self.listener.accept()
+                        data = sock.recv(65536)
                     except (BlockingIOError, InterruptedError):
+                        data = None
+                    except OSError:
+                        data = b''
+                    if data == b'':
+                        self._close(sock)
                         continue
-                    sock.setblocking(False)
-                    if sock.family == socket.AF_INET:
-                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    session = Session(self, self.password)
-                    self.sessions[sock] = session
-                    self.sel.register(sock, selectors.EVENT_READ, 'client')
-                    self._flush(sock, session)
-                elif key.data == 'x':
-                    self.backend.events()
-                else:
-                    sock = key.fileobj
-                    session = self.sessions.get(sock)
-                    if session is None:
-                        continue
-                    if mask & selectors.EVENT_READ:
+                    if data:
                         try:
-                            data = sock.recv(65536)
-                        except (BlockingIOError, InterruptedError):
-                            data = None
-                        except OSError:
-                            data = b''
-                        if data == b'':
+                            session.feed(data)
+                        except (ProtocolError, ValueError, struct.error, zlib.error) as error:
+                            print(f'viewer closed: {error}', file=sys.stderr, flush=True)
                             self._close(sock)
                             continue
-                        if data:
-                            try:
-                                session.feed(data)
-                            except (ProtocolError, ValueError, struct.error, zlib.error) as error:
-                                print(f'viewer closed: {error}', file=sys.stderr, flush=True)
-                                self._close(sock)
-                                continue
-                    self.backend.events()
-            for sock, session in list(self.sessions.items()):
-                self._flush(sock, session)
+                self.backend.events()
+        for sock, session in list(self.sessions.items()):
+            self._flush(sock, session)
 
 
 def main(argv=None):

@@ -6,8 +6,9 @@
       alone owns the outputs and sway's socket, and answers requests on
       /run/gpu-display/broker.sock from members of the gpu-desktops group: each
       request gets a free output and an Xwayland on it for as long as the
-      request's connection stays open. /run/gpu-display/heads.json lists the
-      outputs in use.
+      request's connection stays open. Each size the requester reports there
+      becomes the output's mode, and is answered once the output has it.
+      /run/gpu-display/heads.json lists the outputs in use.
 
   gpu-display x XTIGERVNC-ARGUMENTS...
       For a desktop session, with Xtigervnc's arguments: the display and
@@ -16,8 +17,9 @@
       admits whom Xtigervnc would (the -auth cookies, or every local user
       without -auth), and serves the viewer's input on the VNC address
       (display-input) under the desktop name gpu-head-N, N the output's
-      index. The output's mode follows the display's size. Without a free
-      GPU output it becomes Xtigervnc with the same arguments.
+      index. The output's mode follows the display's size, and the display
+      fits its picture to the output again each time. Without a free GPU
+      output it becomes Xtigervnc with the same arguments.
 """
 import binascii
 import importlib.machinery
@@ -93,6 +95,36 @@ default_border none
 xwayland disable
 for_window [app_id=".*"] fullscreen enable
 '''
+
+
+class Lines:
+    """A connection's lines. None is held back from select(): a line that
+    arrived together with the one before it is the next one read."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.held = b''
+
+    def next(self, waiting=lambda: True, limit=4096):
+        """The next line, or None: the connection ended, the line is over
+        the limit, or waiting() turned false (asked once a second)."""
+        while b'\n' not in self.held:
+            if len(self.held) > limit:
+                return None
+            ready, _, _ = select.select([self.conn], [], [], 1)
+            if not waiting():
+                return None
+            if not ready:
+                continue
+            try:
+                chunk = self.conn.recv(4096)
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            self.held += chunk
+        line, _, self.held = self.held.partition(b'\n')
+        return line
 
 
 class Broker:
@@ -200,15 +232,14 @@ class Broker:
         try:
             _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
             user = pwd.getpwuid(uid).pw_name
-            conn.settimeout(10)
-            reader = conn.makefile('rb')
-            request = json.loads(reader.readline(4096) or b'{}')
+            lines = Lines(conn)
+            deadline = time.monotonic() + 10
+            request = json.loads(lines.next(lambda: time.monotonic() < deadline) or b'{}')
             if not isinstance(request, dict):
                 raise ValueError('a request is a JSON object')
             head, xwayland = self.open(request, user)
-            conn.settimeout(None)
             conn.sendall(json.dumps({'display': self.heads[head]['display'], 'head': head, 'output': self.outputs[head]}).encode() + b'\n')
-            self.follow(conn, reader, head, xwayland)
+            self.follow(conn, lines, head, xwayland)
         except Exception as error:  # one request's failure must not end the service
             print(f'request failed: {error}', file=sys.stderr, flush=True)
             try:
@@ -286,20 +317,19 @@ class Broker:
             self.write_heads()
         return head, xwayland
 
-    def follow(self, conn, reader, head, xwayland):
-        """Until the requester or Xwayland ends: apply the sizes it reports."""
-        while xwayland.poll() is None:
-            ready, _, _ = select.select([conn], [], [], 1)
-            if not ready:
-                continue
-            line = reader.readline(4096)
-            if not line:
+    def follow(self, conn, lines, head, xwayland):
+        """Until the requester or Xwayland ends: apply the sizes it reports, and say so."""
+        while True:
+            line = lines.next(lambda: xwayland.poll() is None)
+            if line is None:
                 return
             try:
                 size = geometry(json.loads(line).get('size', ''))
             except (ValueError, AttributeError):
                 size = None
-            if size and size != (self.heads[head]['width'], self.heads[head]['height']):
+            if not size:
+                continue
+            if size != (self.heads[head]['width'], self.heads[head]['height']):
                 try:
                     self.set_mode(self.outputs[head], *size)
                 except (RuntimeError, subprocess.TimeoutExpired) as error:
@@ -308,6 +338,12 @@ class Broker:
                 with self.lock:
                     self.heads[head]['width'], self.heads[head]['height'] = size
                     self.write_heads()
+            # The output has this size now: the display can fit its picture
+            # to it.
+            try:
+                conn.sendall(json.dumps({'size': '%dx%d' % size}).encode() + b'\n')
+            except OSError:
+                return
 
     def close(self, head):
         process = self.heads.get(head, {}).get('process')
@@ -476,7 +512,8 @@ def run_x(argv):
         broker.settimeout(30)
         broker.connect(BROKER)
         broker.sendall(json.dumps(request).encode() + b'\n')
-        reply = json.loads(broker.makefile('rb').readline(4096) or b'{}')
+        answers = broker.makefile('rb')
+        reply = json.loads(answers.readline(4096) or b'{}')
     except (OSError, ValueError) as error:
         print(f'gpu-display: broker: {error}', file=sys.stderr, flush=True)
         return NO_GPU
@@ -504,9 +541,19 @@ def run_x(argv):
         os.close(args['displayfd'])
 
     def watch():
+        # Each line: the output took a size this display reported. Xwayland
+        # fits its picture to the output only when told (display-input).
         try:
-            while broker.recv(4096):
-                pass
+            while True:
+                line = answers.readline(4096)
+                if not line:
+                    break
+                try:
+                    took = geometry(json.loads(line).get('size', ''))
+                except (ValueError, AttributeError):
+                    took = None
+                if took:
+                    server.refit()
         except OSError:
             pass
         os.kill(os.getpid(), signal.SIGTERM)

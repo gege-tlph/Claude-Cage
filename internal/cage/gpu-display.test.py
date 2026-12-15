@@ -86,5 +86,71 @@ class ConnectorsTest(unittest.TestCase):
         self.assertEqual(gd.connectors(os.path.join(tempfile.gettempdir(), 'no-such-drm')), [])
 
 
+class LinesTest(unittest.TestCase):
+    def test_lines_that_arrive_together_and_the_ends(self):
+        import socket
+        ours, theirs = socket.socketpair()
+        try:
+            lines = gd.Lines(theirs)
+            ours.sendall(b'one\ntwo\nthr')
+            self.assertEqual(lines.next(), b'one')
+            self.assertEqual(lines.next(), b'two')
+            calls = []
+            self.assertIsNone(lines.next(lambda: calls.append(1) or len(calls) < 2))
+            ours.sendall(b'ee\n' + b'x' * 5000)
+            self.assertEqual(lines.next(), b'three')
+            self.assertIsNone(lines.next())  # over the limit without an end
+            ours.close()
+            self.assertIsNone(gd.Lines(theirs).next())
+        finally:
+            ours.close()
+            theirs.close()
+
+
+class FollowTest(unittest.TestCase):
+    def test_each_size_becomes_the_mode_and_is_answered(self):
+        import json
+        import socket
+        import threading
+        ours, theirs = socket.socketpair()
+        broker = gd.Broker.__new__(gd.Broker)
+        broker.outputs = ['Virtual-1']
+        broker.lock = threading.Lock()
+        broker.heads = {0: {'width': 2560, 'height': 1440}}
+        modes, written = [], []
+
+        def set_mode(output, width, height):
+            if width == 4000:
+                raise RuntimeError('refused')
+            modes.append((output, width, height))
+        broker.set_mode = set_mode
+        broker.write_heads = lambda: written.append(dict(broker.heads[0]))
+
+        class Running:
+            poll = staticmethod(lambda: None)
+        thread = threading.Thread(target=broker.follow, args=(theirs, gd.Lines(theirs), 0, Running))
+        thread.start()
+        answers = ours.makefile('rb')
+        try:
+            ours.sendall(b'{"size": "1540x1052"}\n')
+            self.assertEqual(json.loads(answers.readline()), {'size': '1540x1052'})
+            # The size the output has already: answered, the mode left alone.
+            ours.sendall(b'{"size": "1540x1052"}\n')
+            self.assertEqual(json.loads(answers.readline()), {'size': '1540x1052'})
+            # Not a size, and a size sway refuses: no answer. Lines that
+            # arrive together are each read.
+            ours.sendall(b'not json\n{"size": "1x1"}\n{"size": "4000x3000"}\n{"size": "800x600"}\n')
+            self.assertEqual(json.loads(answers.readline()), {'size': '800x600'})
+        finally:
+            answers.close()
+            ours.close()
+            thread.join(10)
+            alive = thread.is_alive()
+            theirs.close()
+        self.assertFalse(alive)
+        self.assertEqual(modes, [('Virtual-1', 1540, 1052), ('Virtual-1', 800, 600)])
+        self.assertEqual(written, [{'width': 1540, 'height': 1052}, {'width': 800, 'height': 600}])
+
+
 if __name__ == '__main__':
     unittest.main()
