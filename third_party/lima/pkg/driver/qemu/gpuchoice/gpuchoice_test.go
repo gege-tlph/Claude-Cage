@@ -67,6 +67,29 @@ func TestDeviceAndEnv(t *testing.T) {
 	}
 }
 
+func TestZinkRenderer(t *testing.T) {
+	r := Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink}
+	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800" {
+		t.Fatal(got)
+	}
+	if got := Display(r); got != "sdl,gl=core,window-close=off" {
+		t.Fatal(got)
+	}
+	env := Env(r)
+	if !slices.Contains(env, "GALLIUM_DRIVER=zink") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.Contains(env, "GALLIUM_DRIVER=d3d12") ||
+		!slices.Contains(env, "force_gl_renderer=zink (GPU A)") ||
+		slices.ContainsFunc(env, func(e string) bool { return len(e) > 4 && e[:4] == "MESA" }) {
+		t.Fatal(env)
+	}
+	dir := t.TempDir()
+	if err := Set(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Get(dir); !ok || got != r {
+		t.Fatalf("Get = %+v, %v", got, ok)
+	}
+}
+
 func TestSoftwareDevice(t *testing.T) {
 	r := Request{Heads: 8, Width: 1280, Height: 800, Software: true}
 	if got := Device(r); got != "virtio-gpu-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800" {

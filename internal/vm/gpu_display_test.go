@@ -96,6 +96,7 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(GPUDisplayEnv, "1")
 	t.Setenv(SoftwareDisplayEnv, "0")
+	t.Setenv(GPURendererEnv, "")
 	t.Setenv("AGENT_VM_QEMU_DIR", t.TempDir())
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("GPU display chosen without Mesa next to QEMU")
@@ -114,11 +115,19 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 		}
 		return
 	}
-	if reason != "" || request.Heads != gpuHeads || request.Software || choice.fingerprint == "" || choice.mode != gpuModeD3D12 {
+	renderers := gpuRenderers()
+	if reason != "" || request.Heads != gpuHeads || request.Software || choice.fingerprint == "" || choice.mode != renderers[0] {
 		t.Fatalf("gpuDisplayFor = %+v, %+v, %q", request, choice, reason)
 	}
-	if err := recordGPUFallback(dir, choice); err != nil {
-		t.Fatal(err)
+	// Each renderer that fails gives way to the next one.
+	for i, mode := range renderers {
+		request, next, reason := gpuDisplayFor(dir)
+		if reason != "" || next.mode != mode || request.Software || request.Adapter == "" || (request.Renderer == gpuchoice.RendererZink) != (mode == gpuModeZink) {
+			t.Fatalf("renderer %d: %+v, %+v, %q", i, request, next, reason)
+		}
+		if err := recordGPUFallback(dir, next); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("GPU display chosen despite this host's fallback")
@@ -133,8 +142,10 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 		t.Fatal("another host's fallback was kept")
 	}
 	// The software display follows a failed GPU display unless it is off.
-	if err := recordGPUFallback(dir, choice); err != nil {
-		t.Fatal(err)
+	for _, mode := range renderers {
+		if err := recordGPUFallback(dir, gpuChoice{fingerprint: choice.fingerprint, mode: mode}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv(SoftwareDisplayEnv, "")
 	if request, next, reason := gpuDisplayFor(dir); reason != "" || !request.Software || next.mode != gpuModeSoftware || next.fingerprint != choice.fingerprint {
@@ -182,5 +193,27 @@ func TestSoftwareDisplay(t *testing.T) {
 	t.Setenv(SoftwareDisplayEnv, "0")
 	if _, _, reason := gpuDisplayFor(dir); reason != "off" {
 		t.Fatalf("software display turned off: %q", reason)
+	}
+}
+
+func TestGPURenderers(t *testing.T) {
+	t.Setenv(GPURendererEnv, "d3d12")
+	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeD3D12}) {
+		t.Fatalf("kept to d3d12: %v", got)
+	}
+	t.Setenv(GPURendererEnv, "zink")
+	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeZink}) {
+		t.Fatalf("kept to zink: %v", got)
+	}
+	t.Setenv(GPURendererEnv, "")
+	want := []string{gpuModeD3D12}
+	if hostHasVulkan() {
+		want = []string{gpuModeZink, gpuModeD3D12}
+	}
+	if got := gpuRenderers(); !slices.Equal(got, want) {
+		t.Fatalf("gpuRenderers = %v, want %v", got, want)
+	}
+	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
+		t.Fatalf("gpuModes = %v", gpuModes)
 	}
 }

@@ -5,6 +5,8 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -106,4 +108,15 @@ func ProbeHostGPU() (HostGPU, error) {
 		return HostGPU{}, errors.New("no display adapter")
 	}
 	return HostGPU{}, fmt.Errorf("no Direct3D 12 hardware adapter among %q", skipped)
+}
+
+// hostHasVulkan: whether the Vulkan loader is in the system directory, where
+// GPU drivers with Vulkan put it. Nothing is loaded to find out.
+func hostHasVulkan() bool {
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(system, "vulkan-1.dll"))
+	return err == nil
 }

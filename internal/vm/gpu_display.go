@@ -18,7 +18,8 @@ import (
 
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
 // guest a virtio-gpu-gl device whose outputs the desktop window shows
-// directly (gpuchoice). The software display gives the same outputs on the
+// directly (gpuchoice), rendered through Vulkan where the host has it, else
+// through Direct3D 12. The software display gives the same outputs on the
 // 2D device instead, to every start on Windows without the GPU display: the
 // guest draws in software and the window shows its pictures without the VNC
 // path. A guest
@@ -39,13 +40,20 @@ const (
 	gpuFallbackFile    = "cage-gpu-fallback.json"
 )
 
+// GPURendererEnv set to zink or d3d12 keeps the GPU display to that
+// renderer.
+const GPURendererEnv = "CAGE_GPU_RENDERER"
+
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
-// on Direct3D 12. Without libEGL.dll and libGLESv2.dll QEMU's GL display
-// ends at its start (0xc0000005).
+// on Vulkan and Direct3D 12 (dxil.dll is Direct3D 12's). Without libEGL.dll
+// and libGLESv2.dll QEMU's GL display ends at its start (0xc0000005).
 var mesaRuntime = []string{"opengl32.dll", "libgallium_wgl.dll", "libEGL.dll", "libGLESv2.dll", "dxil.dll"}
 
 // The displays a start can be given, each a device and how QEMU shows it.
 const (
+	// gpuModeZink: virtio-gpu-gl, rendered by Mesa's zink driver on the
+	// first Vulkan device.
+	gpuModeZink = "zink"
 	// gpuModeD3D12: virtio-gpu-gl, rendered by Mesa's D3D12 driver.
 	gpuModeD3D12 = "d3d12"
 	// gpuModeSoftware: the 2D device, the software display.
@@ -53,7 +61,7 @@ const (
 )
 
 // gpuModes lists every mode; a start tries at most this many.
-var gpuModes = []string{gpuModeD3D12, gpuModeSoftware}
+var gpuModes = []string{gpuModeZink, gpuModeD3D12, gpuModeSoftware}
 
 // gpuFallback names the modes that failed on the host of Fingerprint.
 type gpuFallback struct {
@@ -117,8 +125,9 @@ func gpuDisplayHost() (HostGPU, string) {
 
 // gpuDisplayFor: the first mode that has not failed on this host among
 // those that are on: the GPU display's when it is on and this host can give
-// it, then the software display's unless it is turned off. Else the reason
-// for none ("off" when none is on).
+// it (zink where the host has Vulkan, then d3d12), then the software
+// display's unless it is turned off. Else the reason for none ("off" when
+// none is on).
 func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	if runtime.GOOS != "windows" {
 		return gpuchoice.Request{}, gpuChoice{}, "off"
@@ -130,7 +139,7 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 		if unavailable != "" {
 			reason = unavailable
 		} else {
-			candidates = append(candidates, gpuModeD3D12)
+			candidates = append(candidates, gpuRenderers()...)
 		}
 	}
 	if os.Getenv(SoftwareDisplayEnv) != "0" {
@@ -152,9 +161,12 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 			continue
 		}
 		request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}
-		if mode == gpuModeSoftware {
+		switch mode {
+		case gpuModeSoftware:
 			request.Software = true
-		} else {
+		case gpuModeZink:
+			request.Adapter, request.Renderer = gpu.Name, gpuchoice.RendererZink
+		default:
 			request.Adapter = gpu.Name
 		}
 		return request, gpuChoice{fingerprint: fingerprint, mode: mode}, ""
@@ -165,6 +177,23 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 		reason += "; "
 	}
 	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
+}
+
+// gpuRenderers: the GPU display's modes for this host, in order: zink
+// first where a Vulkan loader is installed (a host without a Vulkan driver
+// for its GPU fails that start before the guest's kernel and keeps d3d12).
+// GPURendererEnv keeps one of them.
+func gpuRenderers() []string {
+	switch os.Getenv(GPURendererEnv) {
+	case gpuModeZink:
+		return []string{gpuModeZink}
+	case gpuModeD3D12:
+		return []string{gpuModeD3D12}
+	}
+	if hostHasVulkan() {
+		return []string{gpuModeZink, gpuModeD3D12}
+	}
+	return []string{gpuModeD3D12}
 }
 
 // failedGPUModes: the modes that failed on the host of fingerprint. A
