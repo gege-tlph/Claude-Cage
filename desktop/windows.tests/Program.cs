@@ -61,6 +61,7 @@ TrayStateTests.Run();
 #if WINDOWS
 NativeInputTests.Run();
 GpuHeadsTests.Run();
+HostRefreshTests.Run();
 TrayMenuTests.Run();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
