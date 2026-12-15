@@ -9,10 +9,7 @@ a few frames; an unattended animation runs at a lower one.
 The full rate is 60 Hz, the rate of the modes the size owners make. On a GPU
 output that the host's GPU draws (Xwayland's, with gpu-display's heads.json
 saying accelerated) it is the rate the host names in HOST_RATE instead: the
-refresh rate of the screen showing it, within the host's limit. Such an
-output stays at its full rate: Chromium there, once a lower mode has slowed
-it, keeps the slower pace after the full rate returns, until the display
-changes size.
+refresh rate of the screen showing it, within the host's limit.
 """
 import json
 import os
@@ -39,30 +36,25 @@ PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
 
 
-def target_rate(idle, full=ACTIVE_RATE, steady=False):
-    if steady or idle < ACTIVE_HOLD:
+def target_rate(idle, full=ACTIVE_RATE):
+    if idle < ACTIVE_HOLD:
         return full
     if idle < IDLE_AFTER:
         return min(PASSIVE_RATE, full)
     return min(IDLE_RATE, full)
 
 
-def gpu_output(output, heads=HEADS):
-    """Whether `output` is a GPU output the host's GPU draws."""
-    if not (output or '').startswith('XWAYLAND'):
-        return False
-    try:
-        with open(heads) as f:
-            return json.load(f).get('accelerated') is not False
-    except (OSError, ValueError, AttributeError):
-        return True
-
-
 def full_rate(output, host_rate=HOST_RATE, heads=HEADS):
     """The rate of an attended display on `output`: ACTIVE_RATE, or on a GPU
     output the host's GPU draws the rate the host names."""
-    if not gpu_output(output, heads):
+    if not (output or '').startswith('XWAYLAND'):
         return ACTIVE_RATE
+    try:
+        with open(heads) as f:
+            if json.load(f).get('accelerated') is False:
+                return ACTIVE_RATE
+    except (OSError, ValueError, AttributeError):
+        pass
     try:
         with open(host_rate) as f:
             rate = int(f.read().strip())
@@ -345,9 +337,6 @@ class Governor:
             self.state()
         return full_rate(self.output_name)
 
-    def steady(self):
-        return gpu_output(self.output_name)
-
     def run(self, clock=time.monotonic, wakeup_fd=None):
         last_input, shown = clock(), None
         while not self.stopping:
@@ -356,7 +345,7 @@ class Governor:
             if acted:
                 last_input = clock()
             full = self.full_rate()
-            rate = target_rate(clock() - last_input, full, self.steady())
+            rate = target_rate(clock() - last_input, full)
             # Continuous input at the full rate needs no display request.
             if changed or rate != shown:
                 result = self.apply(rate)

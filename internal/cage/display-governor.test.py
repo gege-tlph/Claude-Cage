@@ -74,9 +74,6 @@ class PolicyTests(unittest.TestCase):
         # Never above the full rate.
         self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 24), 24)
         self.assertEqual(governor.choose_mode(120, base, None, {base}), ('fps120-800x600', base))
-        # A GPU output stays at its full rate.
-        self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 120, steady=True), 120)
-        self.assertEqual(governor.target_rate(governor.IDLE_AFTER + 1, 120, steady=True), 120)
         self.assertEqual(governor.choose_mode(60, ('fps120-800x600', 800, 600), base, {base}), ('cage-800x600', base))
 
     def test_host_rate_applies_only_to_an_accelerated_gpu_output(self):
@@ -90,12 +87,9 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(full(None), 60)
             Path(heads).write_text('{"accelerated": true, "heads": []}')
             self.assertEqual(full('XWAYLAND0'), 120)
-            self.assertTrue(governor.gpu_output('XWAYLAND0', heads))
-            self.assertFalse(governor.gpu_output('VNC-0', heads))
             # The 2D device's outputs draw in software.
             Path(heads).write_text('{"accelerated": false, "heads": []}')
             self.assertEqual(full('XWAYLAND0'), 60)
-            self.assertFalse(governor.gpu_output('XWAYLAND0', heads))
             Path(heads).write_text('not json')
             for text, want in (('144', 144), ('1000', 60), ('0', 60), ('fast', 60), ('', 60)):
                 Path(rate).write_text(text)
