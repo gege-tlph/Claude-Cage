@@ -33,7 +33,7 @@ const closedFailures = new Map();
 // environment from the vendor's own source and shows in a display of its
 // own, as the Claude Desktop page does Claude Desktop: 下载并安装, then
 // 未启动 with 打开 and 管理 (修复, 检查更新 or 更新, 数据管理, 卸载; 有新版本
-// beside it while the vendor offers a newer release), then its screen. Opening the page starts
+// under the title while the vendor offers a newer release), then its screen. Opening the page starts
 // nothing; 打开 alone does. Install, update and remove are jobs; opening and
 // closing are no jobs (desktop_app_ops.go): the page follows them, and their
 // failure, through the application's status. icon: the plugin's picture,
@@ -318,14 +318,14 @@ export function PluginDesktopApp({
       ? tr("{0} 因内存不足被关闭 · 环境内存 {1}", title, appDataSize((state.memory_mib || 0) * 1024 * 1024))
       : tr("{0} 未能启动 · {1}", title, appFailureCause(state, tr)))
     : "";
-  const appActions = <>
+  const appActions = (
     <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
       onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
       <Settings2 size={15} aria-hidden="true" />{tr("管理")}
     </button>
-    {updateInfo?.update && updateInfo.latest && <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
-      onUpdate={(anchor) => run("update", anchor)} />}
-  </>;
+  );
+  const updateBadge = updateInfo?.update && updateInfo.latest ? <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
+    onUpdate={(anchor) => run("update", anchor)} /> : null;
   return (
     <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
       style={accent ? { "--veil-accent": accent } : undefined}>
@@ -394,7 +394,7 @@ export function PluginDesktopApp({
           </div>
         ) : notStarted ? (
           <DesktopNotStarted name={title} icon={icon} opening={opening} disabled={!canSession} onOpen={() => run("start")}
-            control={appActions} />
+            control={appActions} note={updateBadge} />
         ) : !state?.installed && !waitTitle && (
           // Not installed, or its status unread: the same veil as 未启动.
           <Veil title={state ? tr("{0} 未安装", title) : title} icon={icon}

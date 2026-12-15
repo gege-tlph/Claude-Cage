@@ -1,6 +1,6 @@
 // Claude Desktop's 管理 on its page, with the app installed and closed:
 // 打开 and 管理 only; 管理 holds 修复, 检查更新 (更新 once one is known),
-// 数据管理 and 卸载; 有新版本 shows beside it and asks before the update; 修复
+// 数据管理 and 卸载; 有新版本 shows under the title and asks before the update; 修复
 // asks one sentence and sends /repair, named 正在修复 while it runs; 卸载
 // asks what of the default instance's data goes, nothing unless ticked;
 // 数据管理 exports and clears the default instance's sets. A stand-in
@@ -8,6 +8,15 @@
 // a folder, the menu and the badge are saved there.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
+
+// 有新版本 in the line under the title of 未启动: below the title, above 打开,
+// centred on the title.
+async function assertUnderTitle(veil, badge) {
+  const [title, shown, open] = await Promise.all([veil.locator("h2"), badge, veil.locator("button.primary")]
+    .map((item) => item.boundingBox()));
+  assert.ok(shown.y >= title.y + title.height && shown.y + shown.height <= open.y, "有新版本 between the title and 打开");
+  assert.ok(Math.abs(shown.x + shown.width / 2 - (title.x + title.width / 2)) < 1, "有新版本 centred under the title");
+}
 
 const desktop = { installed: true, running: false, managed: true, version: "1.0.0" };
 const posts = [];
@@ -79,13 +88,14 @@ try {
   assert.deepEqual(posts, [], "取消 sends nothing");
 
   // 检查更新 asks at once and turns into 更新 with the version; 有新版本 shows
-  // beside 管理 and asks before the update.
+  // under the title, centred on it, above 打开 and 管理, and asks before the update.
   await manage.click();
   await menu.getByRole("menuitem", { name: /检查更新/ }).click();
   await menu.getByRole("menuitem", { name: /^更新/ }).waitFor();
   assert.match(await menu.getByRole("menuitem", { name: /^更新/ }).innerText(), /1\.1\.0/);
   const badge = page.locator(".claude-desktop-view .app-update-badge");
   assert.equal((await badge.innerText()).trim(), "有新版本 1.1.0");
+  await assertUnderTitle(veil, badge);
   await shot("desktop-manage-menu");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });

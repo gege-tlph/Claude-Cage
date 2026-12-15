@@ -64,6 +64,14 @@
   max-width: 100%;
 }
 .environment-veil-detail > span { display: inline-block; animation: splash-status-in 260ms ease-out; }
+/* A button in that line (有新版本 on 未启动): centred on it, at its own
+   size; the line keeps its height, so nothing under it moves. */
+.environment-veil-detail.environment-veil-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
 /* The dots, the bar and the button share one slot, so none moves the text. */
 .environment-veil-foot {
   position: relative;

@@ -16,6 +16,8 @@ import "./environment-veil.css";
 // instead of drawing itself again.
 // control: a button that ends the wait (停止安装), under the bar or the dots
 // and out of the flow, so it moves neither.
+// note: a button in the line under the title, in place of the step, on a
+// veil without one (有新版本 on 未启动); the line keeps its height either way.
 // icon: an application's own picture in place of the crab, on the pages of
 // that application; the crab comes back if the picture does not load.
 let lastVeilGone = 0;
@@ -25,7 +27,7 @@ const CONTINUE_WITHIN = 800;
 // shows its own at once then, leaving no gap between the two).
 export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
 
-export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, className = "", icon = "" }) {
+export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, note = null, className = "", icon = "" }) {
   const [continued, setContinued] = useState(veilContinues);
   const [iconFailed, setIconFailed] = useState("");
   // The cage shuts only on a veil that opens on a wait; one that starts at
@@ -46,7 +48,9 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
           : <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />}
       </div>
       <h2 key={title}>{title}</h2>
-      <p className="environment-veil-detail"><span key={detail}>{detail}</span></p>
+      <p className={`environment-veil-detail${note ? " environment-veil-note" : ""}`}>
+        {note || <span key={detail}>{detail}</span>}
+      </p>
       <div className="environment-veil-foot">
         {progress ? (
           <div className="environment-veil-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
