@@ -23,7 +23,7 @@ internal static class GpuHeadsTests
 
         // At 150 %: the canvas at (100, 50) CSS pixels, its lower half out of
         // view, a menu over its left side.
-        var report = new GpuHeads.Report(new Box(100, 50, 400, 300), new Box(100, 50, 400, 150), [new Box(80, 60, 60, 300)]);
+        var report = new GpuHeads.Report(new GpuHeads.Area(100, 50, 400, 300), new GpuHeads.Area(100, 50, 400, 150), [new GpuHeads.Area(80, 60, 60, 300)]);
         var rect = new Box(150, 75, 600, 450);
         var parts = GpuHeads.Region(report, 1.5, rect);
         Check(Area(parts) == 600 * 225 - 60 * 210, "scaled region area " + Area(parts) + " " + string.Join(" ", parts));
@@ -31,9 +31,16 @@ internal static class GpuHeadsTests
         Check(parts.All(b => b.X >= 0 && b.Y >= 0 && b.X + b.W <= 600 && b.Y + b.H <= 225), "scaled region bounds " + string.Join(" ", parts));
         Check(!parts.Any(b => b.X < 60 && b.Y + b.H > 15), "scaled region under the menu " + string.Join(" ", parts));
         // Nothing over it: the whole window.
-        Check(GpuHeads.Region(new GpuHeads.Report(new Box(0, 0, 10, 10), new Box(0, 0, 10, 10), []), 2, new Box(0, 0, 20, 20)).SequenceEqual([new Box(0, 0, 20, 20)]), "whole window");
+        Check(GpuHeads.Region(new GpuHeads.Report(new GpuHeads.Area(0, 0, 10, 10), new GpuHeads.Area(0, 0, 10, 10), []), 2, new Box(0, 0, 20, 20)).SequenceEqual([new Box(0, 0, 20, 20)]), "whole window");
         // A dialog over all of it: nothing shows.
-        Check(GpuHeads.Region(new GpuHeads.Report(new Box(0, 0, 10, 10), new Box(0, 0, 10, 10), [new Box(0, 0, 10, 10)]), 1, new Box(0, 0, 10, 10)).Count == 0, "covered window");
+        Check(GpuHeads.Region(new GpuHeads.Report(new GpuHeads.Area(0, 0, 10, 10), new GpuHeads.Area(0, 0, 10, 10), [new GpuHeads.Area(0, 0, 10, 10)]), 1, new Box(0, 0, 10, 10)).Count == 0, "covered window");
+
+        // A canvas of 1540 x 1052 pixels at 150 % starts at a fraction of a
+        // CSS pixel: its window is 1540 x 1052 too, not a pixel more.
+        var canvas = GpuHeads.Scale(new GpuHeads.Area(263.16668701171875, 80, 1026.666748046875, 701.3333740234375), 1.5);
+        Check(canvas == new Box(395, 120, 1540, 1052), "canvas at a fraction " + canvas);
+        Check(GpuHeads.Scale(new GpuHeads.Area(10, 20, 30, 40), 1) == new Box(10, 20, 30, 40), "whole pixels");
+        Check(GpuHeads.Scale(new GpuHeads.Area(0.5, 0.5, 1, 1), 1) == new Box(1, 1, 1, 1), "halves round away from zero");
     }
 }
 #endif

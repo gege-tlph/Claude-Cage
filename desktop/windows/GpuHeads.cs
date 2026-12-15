@@ -28,8 +28,11 @@ internal sealed class GpuHeads
         public readonly List<IntPtr> Thumbnails = [];
     }
 
+    // In this window's pixels.
     internal readonly record struct Box(int X, int Y, int W, int H);
-    internal sealed record Report(Box Rect, Box Clip, Box[] Holes);
+    // In the page's CSS pixels, fractions kept.
+    internal readonly record struct Area(double X, double Y, double W, double H);
+    internal sealed record Report(Area Rect, Area Clip, Area[] Holes);
 
     internal GpuHeads(Form owner, Func<Control> web)
     {
@@ -50,8 +53,8 @@ internal sealed class GpuHeads
             Hide(head);
             return true;
         }
-        head.Last = new Report(ReadBox(request, "rect"), ReadBox(request, "clip"),
-            request.GetProperty("holes").EnumerateArray().Select(ReadBox).ToArray());
+        head.Last = new Report(ReadArea(request, "rect"), ReadArea(request, "clip"),
+            request.GetProperty("holes").EnumerateArray().Select(ReadArea).ToArray());
         if (!IsWindow(head.Window))
         {
             Drop(head);
@@ -105,10 +108,17 @@ internal sealed class GpuHeads
         head.Thumbnails.Clear();
     }
 
-    private static Box ReadBox(JsonElement value) =>
-        new(value.GetProperty("x").GetInt32(), value.GetProperty("y").GetInt32(), value.GetProperty("w").GetInt32(), value.GetProperty("h").GetInt32());
+    private static Area ReadArea(JsonElement value) =>
+        new(Number(value, "x"), Number(value, "y"), Number(value, "w"), Number(value, "h"));
 
-    private static Box ReadBox(JsonElement request, string name) => ReadBox(request.GetProperty(name));
+    private static Area ReadArea(JsonElement request, string name) => ReadArea(request.GetProperty(name));
+
+    private static double Number(JsonElement value, string name)
+    {
+        var number = value.GetProperty(name).GetDouble();
+        if (!double.IsFinite(number) || Math.Abs(number) > 1e6) throw new InvalidDataException("GPU 输出位置无效");
+        return number;
+    }
 
     private void Place(Head head, double zoom)
     {
@@ -177,11 +187,15 @@ internal sealed class GpuHeads
         return new Point(screens.Right + 64, screens.Top);
     }
 
-    private static Box Scale(Box b, double scale)
+    // Each edge to its nearest pixel, so a canvas of N pixels at a fraction
+    // of a CSS pixel is N wide here too.
+    internal static Box Scale(Area a, double scale)
     {
-        int x = (int)Math.Round(b.X * scale), y = (int)Math.Round(b.Y * scale);
-        return new(x, y, (int)Math.Round((b.X + b.W) * scale) - x, (int)Math.Round((b.Y + b.H) * scale) - y);
+        int x = Pixel(a.X * scale), y = Pixel(a.Y * scale);
+        return new(x, y, Pixel((a.X + a.W) * scale) - x, Pixel((a.Y + a.H) * scale) - y);
     }
+
+    private static int Pixel(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 
     // The parts of the head to show, in its window's pixels: the part in
     // view without the layers over it.

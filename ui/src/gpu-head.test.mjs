@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gpuHead, intersect, layerOf, report, samplePoints, sameReport, trackGpuHead } from "./gpu-head.mjs";
+import { drawsBox, gpuHead, intersect, layerOf, report, samplePoints, sameReport, showsNothing, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -23,6 +23,15 @@ test("the report: canvas, the part in view and the layers over it", () => {
   assert.equal(report({ head: 2, shown: true, canvas, frame: rect(0, 600, 10, 700), holes }), null);
   assert.equal(report({ head: 2, shown: true, canvas: undefined, frame, holes }), null);
   assert.ok(sameReport(report({ head: 1, shown: true, canvas, frame, holes: [] }), report({ head: 1, shown: true, canvas, frame, holes: [] })));
+});
+
+test("positions keep their fractions for the shell to round", () => {
+  // A 1540-pixel canvas at 150 %: 1026.667 CSS pixels wide from 263.167.
+  const canvas = rect(263.16668701171875, 80, 1289.8334350585938, 781.3333740234375);
+  const r = report({ head: 0, shown: true, canvas, frame: rect(0, 0, 2000, 2000), holes: [] });
+  assert.equal(r.rect.x, 263.16668701171875);
+  assert.equal(Math.round((r.rect.x + r.rect.w) * 1.5) - Math.round(r.rect.x * 1.5), 1540);
+  assert.equal(Math.round((r.rect.y + r.rect.h) * 1.5) - Math.round(r.rect.y * 1.5), 1052);
 });
 
 test("samples cover the rectangle's inside, edges included", () => {
@@ -51,6 +60,66 @@ test("a layer is its outermost positioned ancestor outside the screen's path", (
   assert.equal(layerOf(inner, screen, position), portal);
   const plain = element("plain", toolbar);
   assert.equal(layerOf(plain, screen, position), plain);
+});
+
+const styles = (own = {}, pseudo = {}) => (e, which) => which ? pseudo[which] : { opacity: "1", backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", boxShadow: "none", ...own };
+
+test("an element that shows nothing is no layer", () => {
+  const empty = { tagName: "DIV", childNodes: [] };
+  // The layer that keeps the pointer while a button is held: see-through, empty.
+  assert.equal(showsNothing(empty, styles()), true);
+  assert.equal(showsNothing(empty, styles({ backgroundColor: "color(srgb 0 0 0 / 0)" })), true);
+  assert.equal(showsNothing(empty, styles({ backgroundColor: "rgba(0, 0, 0, 0.4)" })), false);
+  assert.equal(showsNothing(empty, styles({ backgroundColor: "rgb(255, 0, 0)" })), false);
+  assert.equal(showsNothing(empty, styles({ backgroundColor: "color(srgb 0.8 0.4 0)" })), false);
+  assert.equal(showsNothing(empty, styles({ backgroundImage: "linear-gradient(red, blue)" })), false);
+  assert.equal(showsNothing(empty, styles({ boxShadow: "rgb(0, 0, 0) 0px 0px 4px 0px" })), false);
+  assert.equal(showsNothing(empty, styles({ backdropFilter: "blur(4px)" })), false);
+  assert.equal(showsNothing(empty, styles({ borderTopWidth: "1px", borderTopStyle: "solid", borderTopColor: "rgb(255, 0, 0)" })), false);
+  assert.equal(showsNothing(empty, styles({ borderTopWidth: "1px", borderTopStyle: "solid", borderTopColor: "rgba(0, 0, 0, 0)" })), true);
+  // A resize handle: its line is an ::after that shows only under the pointer.
+  assert.equal(showsNothing(empty, styles({}, { "::after": { content: '""', backgroundColor: "rgba(0, 0, 0, 0)" } })), true);
+  assert.equal(showsNothing(empty, styles({}, { "::after": { content: '""', backgroundColor: "rgb(200, 100, 60)" } })), false);
+  assert.equal(showsNothing(empty, styles({}, { "::before": { content: '"x"', backgroundColor: "rgba(0, 0, 0, 0)" } })), false);
+  assert.equal(showsNothing(empty, styles({}, { "::before": { content: "none" } })), true);
+  // Content of its own, or of children the pointer passes through.
+  assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 3, nodeValue: " 文字 " }] }, styles()), false);
+  assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 3, nodeValue: "\n  " }] }, styles()), true);
+  assert.equal(showsNothing({ tagName: "DIV", childNodes: [{ nodeType: 1 }] }, styles()), false);
+  assert.equal(showsNothing({ tagName: "svg", childNodes: [] }, styles()), false);
+  assert.equal(showsNothing({ tagName: "IMG", childNodes: [] }, styles()), false);
+  // No opacity hides whatever it holds.
+  assert.equal(showsNothing({ tagName: "TEXTAREA", childNodes: [] }, styles({ opacity: "0" })), true);
+  assert.equal(drawsBox(undefined), false);
+});
+
+test("the picture opens for layers that show, not for see-through ones", () => {
+  const frames = [];
+  const shown = { tagName: "DIV", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgb(30, 30, 30)", backgroundImage: "none", boxShadow: "none" },
+    getBoundingClientRect: () => rect(100, 100, 220, 180), contains: () => false, parentElement: null };
+  const capture = { tagName: "DIV", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", boxShadow: "none" },
+    getBoundingClientRect: () => rect(0, 0, 500, 400), contains: () => false, parentElement: null };
+  const win = {
+    requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
+    cancelAnimationFrame: () => {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: (e, pseudo) => pseudo ? undefined : e.style,
+  };
+  const canvas = { getBoundingClientRect: () => rect(10, 10, 410, 310) };
+  const screen = { contains: (e) => e === canvas || e === screen };
+  canvas.parentElement = screen;
+  const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
+  let over = capture;
+  const doc = { body: {}, visibilityState: "visible", elementFromPoint: (x, y) => over === shown ? (x >= 100 && x < 220 && y >= 100 && y < 180 ? shown : canvas) : over };
+  const posts = [];
+  const stop = trackGpuHead({ _fbName: "gpu-head-0" }, container, { post: (r) => posts.push(r), isShown: () => true, doc, win });
+  frames.shift()(1000);
+  // The see-through layer is over the whole screen: the picture stays whole.
+  assert.deepEqual(posts[0].holes, []);
+  over = shown;
+  frames.shift()(2100);
+  assert.deepEqual(posts[1].holes, [{ x: 100, y: 100, w: 120, h: 80 }]);
+  stop();
 });
 
 test("the tracker reports changes only, and hides when it stops", () => {

@@ -4,7 +4,9 @@
 // carries input, clipboard and the display's size; the canvas stays empty.
 // Per frame this reports where the canvas is, the part of it in view, and
 // the page's layers over it (menus, dialogs), which the shell leaves
-// uncovered so they stay on top.
+// uncovered so they stay on top. Positions are in CSS pixels as laid out,
+// fractions included: the shell rounds them to the screen's pixels, and a
+// canvas of N pixels is then N wide there.
 
 const HEAD = /^gpu-head-(\d{1,2})$/;
 
@@ -14,7 +16,7 @@ export function gpuHead(name) {
   return m ? Number(m[1]) : -1;
 }
 
-const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.right - r.left), h: Math.round(r.bottom - r.top) });
+const box = (r) => ({ x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top });
 
 export function intersect(a, b) {
   const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
@@ -64,6 +66,43 @@ export function layerOf(hit, screen, position) {
   return layer;
 }
 
+// A computed colour with no alpha: rgba(…, 0), or a colour function's "/ 0".
+const clear = (color) => !color || color === "transparent" || /^rgba\(.*,\s*0(\.0+)?\)$/.test(color) || /\/\s*0(\.0+)?\)$/.test(color);
+
+// Whether a box of this computed style shows: a fill, an image, a border, a
+// shadow, or what is behind it changed.
+export function drawsBox(style) {
+  if (!style) return false;
+  if (!clear(style.backgroundColor)) return true;
+  if (style.backgroundImage && style.backgroundImage !== "none") return true;
+  if (style.boxShadow && style.boxShadow !== "none") return true;
+  if (style.backdropFilter && style.backdropFilter !== "none") return true;
+  return ["Top", "Right", "Bottom", "Left"].some((side) =>
+    parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== "none" && !clear(style[`border${side}Color`]));
+}
+
+const OWN_PICTURE = /^(img|canvas|video|iframe|object|embed|svg|input|textarea|select|button|progress|meter)$/i;
+
+// Whether the element under a point shows nothing there: it has no opacity,
+// or it is empty and neither its box nor its ::before / ::after draw. The
+// picture needs no opening for it: the layer that keeps the pointer for a
+// screen while a button is held, a resize handle at rest. styleOf(e, pseudo)
+// is the computed style.
+export function showsNothing(e, styleOf) {
+  const style = styleOf(e);
+  if (Number(style?.opacity) === 0) return true;
+  if (OWN_PICTURE.test(e.tagName || "")) return false;
+  for (const node of e.childNodes || []) {
+    if (node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim())) return false;
+  }
+  if (drawsBox(style)) return false;
+  return !["::before", "::after"].some((pseudo) => {
+    const made = styleOf(e, pseudo);
+    if (!made || !made.content || made.content === "none" || made.content === "normal") return false;
+    return drawsBox(made) || !/^(""|'')$/.test(made.content);
+  });
+}
+
 const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
 
 // Watches one connected client. post(report|null) is called when the report
@@ -74,13 +113,16 @@ export function trackGpuHead(client, container, { post, isShown, doc = document,
   let last, frame = 0, holes = [], stale = true, sampled = 0, stopped = false;
   const observer = new win.MutationObserver(() => { stale = true; });
   observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
-  const position = (e) => win.getComputedStyle(e).position;
+  const styleOf = (e, pseudo) => win.getComputedStyle(e, pseudo);
+  const position = (e) => styleOf(e).position;
   const findHoles = (screen, view) => {
-    const found = new Map();
+    const found = new Map(), empty = new Map();
     for (const [x, y] of samplePoints(view, 48)) {
       if (inside([...found.values()], x, y)) continue;
       const hit = doc.elementFromPoint(x, y);
       if (!hit || screen.contains(hit) || hit.contains(screen)) continue;
+      if (!empty.has(hit)) empty.set(hit, showsNothing(hit, styleOf));
+      if (empty.get(hit)) continue;
       const layer = layerOf(hit, screen, position);
       const r = layer.getBoundingClientRect();
       found.set(layer, { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
