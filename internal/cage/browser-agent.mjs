@@ -817,6 +817,14 @@ setInterval(() => {
 let displaySize = "";
 // The display's output: VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output.
 let displayOutput = connectedOutput(displayAtStart);
+// On a GPU output gpu-display switches and keeps the picture: after xrandr's
+// switch to another size the output shows an empty screen until each window
+// has drawn again.
+function switchDisplayMode(name) {
+  return displayOutput.startsWith("XWAYLAND")
+    ? runFile("/usr/local/libexec/gpu-display", ["mode", displayOutput, name])
+    : runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
+}
 async function resizeDisplay(width, height, density) {
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
@@ -837,7 +845,7 @@ async function resizeDisplay(width, height, density) {
     // A display that restarted no longer has this mode and is set up again,
     // instead of keeping its default size behind a successful reply.
     try {
-      await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
+      await switchDisplayMode(name);
       return result;
     } catch {
       displaySize = "";
@@ -864,7 +872,7 @@ async function resizeDisplay(width, height, density) {
     ]);
     await runFile("/usr/bin/xrandr", ["--addmode", displayOutput, name]);
   }
-  await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
+  await switchDisplayMode(name);
   displaySize = name;
   for (const old of stdout.matchAll(/^\s+((?:mode|cage)-\d+x\d+)/gm))
     if (old[1] !== name) {

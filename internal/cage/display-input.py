@@ -27,6 +27,9 @@ import zlib
 TEXT_LIMIT = 2 * 1024 * 1024
 WIRE_LIMIT = 8 * 1024 * 1024
 INCR_CHUNK = 128 * 1024
+# The root window's property with the size the display's output took last,
+# set at each refit (gpu-display mode waits for it).
+OUTPUT_SIZE = 'CAGE_OUTPUT_SIZE'
 
 ENC_CURSOR = -239
 ENC_DESKTOP_SIZE = -223
@@ -616,6 +619,7 @@ class XBackend:
         self.TEXT, self.TIMESTAMP, self.INCR = atom('TEXT'), atom('TIMESTAMP'), atom('INCR')
         self.PLAIN_UTF8, self.PLAIN = atom('text/plain;charset=utf-8'), atom('text/plain')
         self.TRANSFER = atom('CAGE_DISPLAY_INPUT')
+        self.OUTPUT_SIZE = atom(OUTPUT_SIZE)
         self.text = None
         self.owned_since = X.CurrentTime
         self.incr = {}
@@ -658,8 +662,10 @@ class XBackend:
     def size(self):
         return self.width, self.height
 
-    def refit(self):
-        """Has the X server fit its picture to its output as the output is now.
+    def refit(self, size=None):
+        """Has the X server fit its picture to its output as the output is now,
+        and, given the output's size (width, height), sets OUTPUT_SIZE on the
+        root window to it, as WIDTHxHEIGHT.
 
         A rootful Xwayland in full screen stretches its screen to the size
         the output had when the screen last changed. It looks at the output
@@ -678,6 +684,8 @@ class XBackend:
         self.nudged = not self.nudged
         self.mover.configure(x=-21 if self.nudged else -20)
         self.root.copy_area(self.whole, self.root, 0, 0, 1, 1, 0, 0)
+        if size:
+            self.root.change_property(self.OUTPUT_SIZE, self.Xatom.STRING, 8, b'%dx%d' % size)
         self.d.flush()
 
     def cursor(self):
@@ -902,6 +910,7 @@ class Server:
         self.sel.register(self.listener, selectors.EVENT_READ, 'listen')
         self.sel.register(self.backend.fileno(), selectors.EVENT_READ, 'x')
         # refit() comes from another thread and only wakes this loop.
+        self.took = None
         self.woken, self.wake = socket.socketpair()
         self.woken.setblocking(False)
         self.wake.setblocking(False)
@@ -949,8 +958,10 @@ class Server:
         for session in self.sessions.values():
             session.send_update()
 
-    def refit(self):
-        """The display's output took the size reported: fit the picture to it. From any thread."""
+    def refit(self, size=None):
+        """The display's output took the size reported, (width, height) if
+        given: fit the picture to it. From any thread."""
+        self.took = size or self.took
         try:
             self.wake.send(b'r')
         except (BlockingIOError, InterruptedError):
@@ -1014,7 +1025,7 @@ class Server:
                     self.woken.recv(64)
                 except (BlockingIOError, InterruptedError):
                     pass
-                self.backend.refit()
+                self.backend.refit(self.took)
             else:
                 sock = key.fileobj
                 session = self.sessions.get(sock)

@@ -415,17 +415,18 @@ class ServerRefitTest(unittest.TestCase):
         fits = []
         backend.fileno = lambda: listener.fileno()
         backend.tick = lambda: None
-        backend.refit = lambda: fits.append(threading.current_thread())
+        backend.refit = lambda size: fits.append((threading.current_thread(), size))
         try:
             server = di.Server('tcp:127.0.0.1:0', None, backend_factory=lambda _: backend)
             server.turn(timeout=0)
             self.assertEqual(fits, [])
-            caller = threading.Thread(target=lambda: (server.refit(), server.refit()))
+            caller = threading.Thread(target=lambda: (server.refit((1400, 1000)), server.refit()))
             caller.start()
             caller.join()
             server.turn(timeout=5)
-            # Both calls woke the loop before it ran: one fit, in the loop's thread.
-            self.assertEqual(fits, [threading.current_thread()])
+            # Both calls woke the loop before it ran: one fit, in the loop's thread,
+            # with the last size given.
+            self.assertEqual(fits, [(threading.current_thread(), (1400, 1000))])
             server.turn(timeout=0)
             self.assertEqual(len(fits), 1)
             server.listener.close()

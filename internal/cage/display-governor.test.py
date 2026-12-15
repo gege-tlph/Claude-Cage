@@ -109,7 +109,7 @@ class PolicyTests(unittest.TestCase):
         fake_xlib.error = fake_error
         g = governor.Governor.__new__(governor.Governor)
         g.conn, g.root, g.expected, g.base = mock.Mock(), mock.Mock(), None, None
-        info = types.SimpleNamespace(crtc=7, modes=[1, 2])
+        info = types.SimpleNamespace(crtc=7, modes=[1, 2], name='VNC-0')
         crtc = types.SimpleNamespace(mode=1, x=0, y=0, rotation=1, outputs=[5])
         modes = {1: ('mode-800x600', 800, 600), 2: ('fps30-800x600', 800, 600)}
         g.state = mock.Mock(return_value=(types.SimpleNamespace(config_timestamp=0), 5, info, crtc, modes))
@@ -127,6 +127,37 @@ class PolicyTests(unittest.TestCase):
             crtc.mode = 2
             self.assertEqual(g.apply(30), 'shown')
             self.assertEqual(randr(), [])
+
+    def test_an_xwayland_switch_takes_the_picture_along_in_one_batch(self):
+        log = []
+
+        class SetCrtcConfig:
+            def __init__(self, display, opcode, defer, **fields):
+                assert defer
+                log.append(('switch', fields['mode'], fields['outputs']))
+                self.status = 0
+
+            def reply(self):
+                log.append('reply')
+
+        fake_xlib, fake_ext = types.ModuleType('Xlib'), types.ModuleType('Xlib.ext')
+        fake_xlib.X = types.SimpleNamespace(IncludeInferiors=1, CurrentTime=0)
+        fake_ext.randr = types.SimpleNamespace(extname='RANDR', SetCrtcConfig=SetCrtcConfig)
+        g = governor.Governor.__new__(governor.Governor)
+        g.conn = types.SimpleNamespace(display=types.SimpleNamespace(get_extension_major=lambda name: 140),
+                                       flush=lambda: log.append('flush'))
+        picture = types.SimpleNamespace(copy_area=lambda gc, source, *area: log.append(('aside', area)),
+                                        free=lambda: log.append('free'))
+        g.root = types.SimpleNamespace(get_geometry=lambda: types.SimpleNamespace(width=1400, height=1000, depth=24),
+                                       create_pixmap=lambda w, h, depth: picture,
+                                       create_gc=lambda **values: types.SimpleNamespace(free=lambda: None),
+                                       copy_area=lambda gc, source, *area: log.append(('back', area)))
+        info = types.SimpleNamespace(crtc=7, modes=[1, 2], name='XWAYLAND0')
+        crtc = types.SimpleNamespace(mode=1, x=0, y=0, rotation=1, outputs=[5])
+        with mock.patch.dict(sys.modules, {'Xlib': fake_xlib, 'Xlib.ext': fake_ext}):
+            self.assertEqual(g.switch(types.SimpleNamespace(config_timestamp=3), info, crtc, 2), 0)
+        whole = (0, 0, 1400, 1000, 0, 0)
+        self.assertEqual(log, [('aside', whole), ('switch', 2, [5]), ('back', whole), 'free', 'flush', 'reply'])
 
     def test_activity_without_a_path_listens_nowhere(self):
         activity = governor.Activity()
