@@ -24,6 +24,7 @@ internal sealed class GpuHeads
         public IntPtr Window;
         public Report? Last;
         public Size Size;
+        public Point Parked;
         public readonly List<IntPtr> Thumbnails = [];
     }
 
@@ -63,7 +64,8 @@ internal sealed class GpuHeads
         return true;
     }
 
-    // The owner moved, changed size or density, or the page its zoom.
+    // The owner moved, changed size or density, the page its zoom, or the
+    // screens changed.
     internal void Reapply(double zoom)
     {
         foreach (var head in heads.Values)
@@ -120,13 +122,15 @@ internal sealed class GpuHeads
             Hide(head);
             return;
         }
-        // The window at the size shown, so that it is drawn pixel for pixel.
-        if (head.Size != new Size(rect.W, rect.H) || !IsWindowVisible(head.Window))
+        // The window at the size shown, so that it is drawn pixel for pixel,
+        // off the screens as they are now.
+        var parking = Parking();
+        if (head.Size != new Size(rect.W, rect.H) || head.Parked != parking || !IsWindowVisible(head.Window))
         {
-            var parking = Parking();
             SetWindowPos(head.Window, IntPtr.Zero, parking.X, parking.Y, rect.W, rect.H,
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
             head.Size = new Size(rect.W, rect.H);
+            head.Parked = parking;
         }
         while (head.Thumbnails.Count > parts.Count)
         {

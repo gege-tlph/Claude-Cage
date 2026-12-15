@@ -184,7 +184,12 @@ internal sealed class MainWindow : Form
         Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
         Resize += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
         VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
-        FormClosed += (_, _) => gpuHeads.Release();
+        EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => gpuHeads.Reapply(web.ZoomFactor)); };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += screensChanged;
+        FormClosed += (_, _) => {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= screensChanged;
+            gpuHeads.Release();
+        };
         FormClosing += (_, e) => {
             SaveWindowPlacement();
             // A pending update being completed keeps running behind the
