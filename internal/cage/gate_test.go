@@ -364,8 +364,8 @@ func TestGateControlAuthenticationAndConfigInvalidation(t *testing.T) {
 	}
 	bad := *client
 	bad.record.Token = strings.Repeat("0", 64)
-	if _, err = bad.Status(context.Background()); err == nil {
-		t.Fatal("unauthenticated control accepted")
+	if _, err = bad.Status(context.Background()); err == nil || errors.Is(err, ErrGateNotListening) {
+		t.Fatal("authentication failure accepted or classified as an absent controller", err)
 	}
 	fixtureGrant(t, g)
 	// Late control writes must not affect the newer checking session, even

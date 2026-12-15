@@ -23,6 +23,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const gateRecordName = "cage-gate.json"
@@ -34,6 +35,10 @@ type gateRecord struct {
 }
 
 var ErrObservationSuperseded = errors.New("联网检测所属的授权已失效")
+
+// ErrGateNotListening is limited to an absent or refused control socket.
+// Timeouts, permission failures and rejected requests remain distinct.
+var ErrGateNotListening = errors.New("VM 外网络门槛控制器未在监听")
 
 type gateCommand struct {
 	ExpectedEpoch uint64        `json:"expected_epoch,omitempty"`
@@ -330,6 +335,10 @@ func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateSta
 	req.Header.Set("Authorization", "Bearer "+c.record.Token)
 	resp, err := client.Do(req)
 	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" && (errors.Is(op, os.ErrNotExist) || usererror.ConnRefused(op)) {
+			return state, ErrGateNotListening
+		}
 		return state, errors.New("无法连接 VM 外网络门槛控制器")
 	}
 	defer resp.Body.Close()
