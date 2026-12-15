@@ -104,6 +104,8 @@ sudo tee /etc/systemd/system/browser-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
 Wants=display-governor.service
+# The GPU outputs, when the guest has them, are handed out from the start.
+After=gpu-display.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]

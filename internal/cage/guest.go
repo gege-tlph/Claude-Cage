@@ -98,6 +98,8 @@ var displayGovernor string
 // gpu-display.py and display-input.py when the guest offers them
 // (GPUDisplayScript), Xtigervnc otherwise.
 var (
+	//go:embed gpu-display-setup.sh
+	gpuDisplaySetup string
 	//go:embed display-server.sh
 	displayServer string
 	//go:embed gpu-display.py
@@ -105,6 +107,12 @@ var (
 	//go:embed display-input.py
 	displayInput string
 )
+
+// GPUDisplayInstallScript installs the GPU display's parts now, for a start
+// that will have the device (gpu-display-setup.sh).
+func GPUDisplayInstallScript() string {
+	return "set -euo pipefail\n" + APTBootstrapScript + "\nGPU_DISPLAY_INSTALL=1\n" + gpuDisplaySetup
+}
 
 func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
@@ -487,7 +495,7 @@ unset account_name
 `
 
 func componentStartScript() string {
-	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
+	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + gpuDisplaySetup + "\n" + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
 }
 
 func markGuestStart(body string) string {

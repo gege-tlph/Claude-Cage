@@ -101,7 +101,8 @@ class Broker:
         self.runtime = os.path.join(RUN, 'display')
         self.outputs = connectors()
         if not self.outputs:
-            raise SystemExit('no virtio-gpu outputs (Virtual-N under /sys/class/drm)')
+            print('no virtio-gpu outputs (Virtual-N under /sys/class/drm)', file=sys.stderr, flush=True)
+            sys.exit(NO_GPU)
         self.heads = {}  # index -> request dict
         self.lock = threading.Lock()
         self.children = []
@@ -248,6 +249,10 @@ class Broker:
                 os.chown(auth, self.user.pw_uid, self.user.pw_gid)
                 os.chmod(auth, 0o600)
                 args += ['-auth', auth]
+            else:
+                # Xtigervnc without -auth admits every local user from the
+                # start: so does this display, before anyone can connect.
+                args += ['-ac']
             read_fd = write_fd = None
             if wanted:
                 args.insert(1, f':{wanted}')
@@ -263,15 +268,16 @@ class Broker:
             else:
                 display = wanted
             wait_socket(display, xwayland)
-            # Xwayland admits its own account alone, Xtigervnc every local
-            # user unless it has -auth: the requester's account, or all.
-            # With -auth, Xwayland's account needs a cookie too: the file's
-            # records hold for any display.
-            grant = f'+si:localuser:{user}' if cookies else '+local:'
-            env = {'DISPLAY': f':{display}', 'PATH': '/usr/bin:/bin', 'XAUTHORITY': auth or '/nonexistent'}
-            result = subprocess.run(self.drop() + ['xhost', grant], env=env, capture_output=True, text=True, timeout=10)
-            if result.returncode != 0:
-                raise RuntimeError(f'xhost {grant} failed on :{display}: {result.stderr.strip()}')
+            if auth:
+                # The requester's account too, which has the cookie anyway:
+                # its input server connects before the session's Xauthority
+                # names this display. Xwayland's own account sets this with
+                # the cookie, whose records hold for any display.
+                grant = f'+si:localuser:{user}'
+                env = {'DISPLAY': f':{display}', 'PATH': '/usr/bin:/bin', 'XAUTHORITY': auth}
+                result = subprocess.run(self.drop() + ['xhost', grant], env=env, capture_output=True, text=True, timeout=10)
+                if result.returncode != 0:
+                    raise RuntimeError(f'xhost {grant} failed on :{display}: {result.stderr.strip()}')
         except Exception:
             self.close(head)
             raise
