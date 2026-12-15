@@ -592,11 +592,14 @@ async function activate(id, focus = false) {
     console.error("Browser visibility sync deferred during focus:", formatCDPDiagnostic(error));
     await cdp("Target.activateTarget", { targetId: id }).catch(() => {});
   }
-  await session(id);
+  // Chromium shows the tab from here, so the workbench follows at once. A
+  // page still waiting for its site (a link's new tab) answers the session's
+  // page calls only when its document arrives.
   activeId = id;
-  void refreshNavigation();
   rememberSelection();
   broadcastState(focus);
+  await session(id);
+  void refreshNavigation();
 }
 function checkedURL(value) {
   if (value === "about:blank") return value;
