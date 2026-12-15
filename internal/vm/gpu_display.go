@@ -96,6 +96,15 @@ func prepareGPUDisplay(dir string) (gpuChoice, error) {
 	return choice, gpuchoice.Set(dir, request)
 }
 
+// GPUDisplayInUse reports whether the instance in dir started with the GPU
+// display (zink or d3d12). A start that fell back to the software display
+// or to none rewrote its request (prepareGPUDisplay), so this is what the
+// last start runs, not what the setting asked for.
+func GPUDisplayInUse(dir string) bool {
+	request, ok := gpuchoice.Get(dir)
+	return ok && !request.Software
+}
+
 // GPUDisplayHost says whether this host can give the guest the GPU
 // display: "" off Windows, else "ready" or "unavailable" (no Direct3D 12
 // GPU, or Mesa's files missing beside QEMU).

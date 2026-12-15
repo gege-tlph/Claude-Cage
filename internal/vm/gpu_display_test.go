@@ -217,3 +217,31 @@ func TestGPURenderers(t *testing.T) {
 		t.Fatalf("gpuModes = %v", gpuModes)
 	}
 }
+
+func TestGPUDisplayInUse(t *testing.T) {
+	dir := t.TempDir()
+	if GPUDisplayInUse(dir) {
+		t.Fatal("in use without a request")
+	}
+	for _, c := range []struct {
+		request gpuchoice.Request
+		want    bool
+	}{
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Renderer: gpuchoice.RendererZink}, true},
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}, true},
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Software: true}, false},
+	} {
+		if err := gpuchoice.Set(dir, c.request); err != nil {
+			t.Fatal(err)
+		}
+		if got := GPUDisplayInUse(dir); got != c.want {
+			t.Errorf("%+v: GPUDisplayInUse = %v", c.request, got)
+		}
+	}
+	if err := gpuchoice.Clear(dir); err != nil {
+		t.Fatal(err)
+	}
+	if GPUDisplayInUse(dir) {
+		t.Fatal("in use after the request was cleared")
+	}
+}
