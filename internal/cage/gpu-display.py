@@ -24,6 +24,13 @@
       index. The output's mode follows the display's size, and the display
       fits its picture to the output again each time. Without a free GPU
       output it becomes Xtigervnc with the same arguments.
+
+  gpu-display mode OUTPUT MODE
+      Switches OUTPUT of the display in DISPLAY to the mode named MODE, as
+      `xrandr --output OUTPUT --mode MODE` does. Through a size change the
+      screen's picture stays over it (switch_mode) until the display's
+      output reports taking the new size (wait_output), at most COVER_LIMIT
+      seconds; the command returns at once.
 """
 import binascii
 import importlib.machinery
@@ -255,7 +262,12 @@ class Broker:
         return subprocess.run(self.drop() + ['swaymsg', '-s', self.ipc, '--'] + list(args), capture_output=True, text=True, timeout=10)
 
     def set_mode(self, output, width, height):
-        result = self.swaymsg('output', output, 'enable', 'mode', '--custom', f'{width}x{height}')
+        # Each output keeps a place of its own in sway's layout, wide enough
+        # for any size: left to arrange them side by side, an output that
+        # grows would cover its neighbour until sway moves that one along,
+        # and show the neighbour's windows in the frames between.
+        x = self.outputs.index(output) * SIZE_LIMIT
+        result = self.swaymsg('output', output, 'enable', 'position', str(x), '0', 'mode', '--custom', f'{width}x{height}')
         if result.returncode != 0:
             raise RuntimeError(f'sway refused {width}x{height} on {output}: {(result.stderr or result.stdout).strip()}')
 
@@ -626,7 +638,7 @@ def run_x(argv):
                 except (ValueError, AttributeError):
                     took = None
                 if took:
-                    server.refit()
+                    server.refit(took)
         except OSError:
             pass
         os.kill(os.getpid(), signal.SIGTERM)
@@ -635,8 +647,182 @@ def run_x(argv):
     return 0
 
 
+# The longest the picture stays over the screen after a size change, in
+# seconds, when the display's output does not report taking the new size.
+COVER_LIMIT = 1.0
+# The root window's property where display-input puts the size the output
+# took (display-input's OUTPUT_SIZE).
+OUTPUT_SIZE = 'CAGE_OUTPUT_SIZE'
+
+
+def repeat_edge(picture, gc, width, height, new_width, new_height):
+    """Fills picture right of width and below height, up to new_width by
+    new_height, with its last column and then its last row repeated: the
+    first copy one pixel wide, each next one twice what is filled."""
+    x = width
+    while x < new_width:
+        size = 1 if x == width else min(x - width, new_width - x)
+        picture.copy_area(gc, picture, width - 1 if x == width else width, 0, size, height, x, 0)
+        x += size
+    y = height
+    while y < new_height:
+        size = 1 if y == height else min(y - height, new_height - y)
+        picture.copy_area(gc, picture, 0, height - 1 if y == height else height, new_width, size, 0, y)
+        y += size
+
+
+def switch_mode(d, output_name, mode_name):
+    """Switches the output named output_name of the display d (an
+    Xlib.display.Display) to the mode named mode_name.
+
+    A rootful Xwayland gives its screen a new, empty pixmap at every switch.
+    At an unchanged size the output goes on showing what it showed, but the
+    screen holds only what is drawn after the switch, and a copy of the
+    screen, such as a later switch to a new size takes, is black elsewhere.
+    So there the screen's picture, windows included, is copied aside and
+    back onto the new screen in one batch with the switch: the server
+    handles a client's queued requests one after another and hands its next
+    picture to the compositor only after them. At a new size the screen is empty
+    until each client has drawn again, and clients that draw with the GPU,
+    such as Chromium, show black frames of their own for up to about 200 ms
+    after their window takes the new size. So there a window of this
+    client's, override-redirect and without input, holds the screen's
+    picture over everything from before the switch, as large as the larger
+    of the two sizes, the strips the old picture does not reach filled with
+    its last column and row. The server paints it again within the switch.
+    Returns that window, or None at an unchanged size; it stays until
+    destroyed or until d closes.
+    """
+    from Xlib import X
+    from Xlib.ext import randr
+    root = d.screen().root
+    resources = root.xrandr_get_screen_resources()
+    offset, mode = 0, None
+    for candidate in resources.modes:
+        if resources.mode_names[offset:offset + candidate.name_length] == mode_name:
+            mode = candidate
+        offset += candidate.name_length
+    if mode is None:
+        raise ValueError(f'no mode {mode_name}')
+    for output in resources.outputs:
+        info = d.xrandr_get_output_info(output, resources.config_timestamp)
+        if info.name == output_name:
+            break
+    else:
+        raise ValueError(f'no output {output_name}')
+    if not info.crtc:
+        raise ValueError(f'{output_name} has no CRTC')
+    crtc = d.xrandr_get_crtc_info(info.crtc, resources.config_timestamp)
+    screen = root.get_geometry()
+    resized = (mode.width, mode.height) != (screen.width, screen.height)
+    width, height = max(screen.width, mode.width), max(screen.height, mode.height)
+    cover = None
+    # As xrandr does; here it also keeps other clients' drawing out of the
+    # time between the copy of the picture and the switch.
+    d.grab_server()
+    picture = root.create_pixmap(width, height, screen.depth)
+    gc = root.create_gc(subwindow_mode=X.IncludeInferiors, graphics_exposures=False)
+    picture.copy_area(gc, root, 0, 0, screen.width, screen.height, 0, 0)
+    if resized:
+        repeat_edge(picture, gc, screen.width, screen.height, width, height)
+        cover = root.create_window(0, 0, width, height, 0, screen.depth, X.InputOutput, X.CopyFromParent,
+                                   background_pixmap=picture, override_redirect=True)
+        if d.has_extension('SHAPE'):
+            from Xlib.ext import shape
+            # Pointer events go to the windows below.
+            cover.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+        cover.map()
+    # Queued with its reply read afterwards, so a copy back goes out with it.
+    request = randr.SetCrtcConfig(display=d.display, opcode=d.display.get_extension_major(randr.extname), defer=True,
+                                  crtc=info.crtc, timestamp=X.CurrentTime, config_timestamp=resources.config_timestamp,
+                                  x=crtc.x, y=crtc.y, mode=mode.id, rotation=crtc.rotation, outputs=list(crtc.outputs))
+    if not resized:
+        root.copy_area(gc, picture, 0, 0, screen.width, screen.height, 0, 0)
+    # A window keeps its background.
+    picture.free()
+    gc.free()
+    d.ungrab_server()
+    d.flush()
+    request.reply()
+    if request.status != 0:
+        if cover:
+            cover.destroy()
+            d.flush()
+        raise RuntimeError(f'{output_name} refused {mode_name} (RandR status {request.status})')
+    return cover
+
+
+def run_mode(argv):
+    if len(argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    from Xlib import X, display, error
+    try:
+        d = display.Display()
+    except error.DisplayError as failure:
+        print(f'gpu-display: {failure}', file=sys.stderr, flush=True)
+        return 1
+    root = d.screen().root
+    try:
+        # Before the switch: the output's report can come before the child
+        # below runs.
+        root.change_attributes(event_mask=X.PropertyChangeMask)
+        cover = switch_mode(d, argv[0], argv[1])
+    except (ValueError, RuntimeError, error.XError) as failure:
+        print(f'gpu-display: {failure}', file=sys.stderr, flush=True)
+        d.close()
+        return 1
+    if cover is None:
+        d.close()
+        return 0
+    # The caller goes on at once. A child keeps the connection, and with it
+    # the window over the screen, away from the caller's output pipes; the
+    # server destroys the window when the connection closes.
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    try:
+        wait_output(d, root, COVER_LIMIT)
+    except error.XError:
+        pass
+    os._exit(0)
+
+
+def wait_output(d, root, limit):
+    """Waits, at most limit seconds, until OUTPUT_SIZE on root is set anew to
+    the screen's size: the display's output took it. From the output's mode
+    change on, the QEMU head that shows it keeps its last picture while the
+    clients draw at the new size (patches/qemu/0007). Returns whether it was
+    set. The caller has selected PropertyChangeMask on root."""
+    import select
+    from Xlib import X
+    atom = d.intern_atom(OUTPUT_SIZE)
+    deadline = time.monotonic() + limit
+    while True:
+        while d.pending_events():
+            event = d.next_event()
+            if event.type != X.PropertyNotify or event.atom != atom or event.state != X.PropertyNewValue:
+                continue
+            took = root.get_full_property(atom, X.AnyPropertyType)
+            screen = root.get_geometry()
+            value = took.value if took is not None else b''
+            if isinstance(value, str):
+                value = value.encode()
+            if value == b'%dx%d' % (screen.width, screen.height):
+                return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        select.select([d.fileno()], [], [], left)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['mode']:
+        return run_mode(argv[1:])
     if argv[:1] == ['serve']:
         broker = Broker()
         broker.start()

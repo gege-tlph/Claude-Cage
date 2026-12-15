@@ -255,6 +255,39 @@ class Governor:
         self.conn.xrandr_delete_output_mode(output, mode)
         self.conn.xrandr_destroy_mode(mode)
 
+    def switch(self, resources, info, crtc, target):
+        """Switches info's CRTC to the mode target, at the same size, within
+        the caller's grab; returns the reply's status.
+
+        A rootful Xwayland gives its screen a new, empty pixmap at every
+        switch, at an unchanged size too: the output goes on showing what it
+        showed, but a copy of the screen, such as gpu-display's at its next
+        switch to a new size, is black where nothing was drawn since. On an
+        Xwayland output the screen's picture is copied aside and back in one
+        batch with the switch, as gpu-display's switch_mode does: the server
+        hands its next picture to the compositor only after a client's queued
+        requests.
+        """
+        if not info.name.startswith('XWAYLAND'):
+            return self.conn.xrandr_set_crtc_config(info.crtc, resources.config_timestamp, crtc.x, crtc.y,
+                                                    target, crtc.rotation, crtc.outputs).status
+        from Xlib import X
+        from Xlib.ext import randr
+        screen = self.root.get_geometry()
+        picture = self.root.create_pixmap(screen.width, screen.height, screen.depth)
+        gc = self.root.create_gc(subwindow_mode=X.IncludeInferiors, graphics_exposures=False)
+        picture.copy_area(gc, self.root, 0, 0, screen.width, screen.height, 0, 0)
+        request = randr.SetCrtcConfig(display=self.conn.display, opcode=self.conn.display.get_extension_major(randr.extname),
+                                      defer=True, crtc=info.crtc, timestamp=X.CurrentTime,
+                                      config_timestamp=resources.config_timestamp, x=crtc.x, y=crtc.y, mode=target,
+                                      rotation=crtc.rotation, outputs=list(crtc.outputs))
+        self.root.copy_area(gc, picture, 0, 0, screen.width, screen.height, 0, 0)
+        picture.free()
+        gc.free()
+        self.conn.flush()
+        request.reply()
+        return request.status
+
     def apply(self, rate):
         """Show `rate` at the current size and report 'shown' or 'failed'.
 
@@ -281,9 +314,7 @@ class Governor:
                 target = next((key for key, value in modes.items() if value[0] == wanted and key in info.modes), None)
                 if wanted == current[0] or target is not None:
                     if wanted != current[0]:
-                        reply = self.conn.xrandr_set_crtc_config(info.crtc, resources.config_timestamp, crtc.x, crtc.y,
-                                                                 target, crtc.rotation, crtc.outputs)
-                        if reply.status != 0:
+                        if self.switch(resources, info, crtc, target) != 0:
                             return 'failed'
                         self.announce(output, info, modes, *current[1:])
                     self.expected = (wanted,) + current[1:]

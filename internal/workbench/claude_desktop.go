@@ -624,7 +624,10 @@ if test -f /run/phone-desktop/layout.json; then exit 0; fi
 // prefix that runs the mode commands (read from stdin) where the display is
 // reachable.
 func displayResizeScript(run, prelude, hold, enter string, wid, hei int, scale string) string {
-	// The output is VNC-0 on Xtigervnc and XWAYLAND0 on a GPU output.
+	// The output is VNC-0 on Xtigervnc and XWAYLAND0 on a GPU output, where
+	// gpu-display switches and keeps the picture: after xrandr's switch to
+	// another size the output shows an empty screen until each window has
+	// drawn again.
 	modes := fmt.Sprintf(`name=mode-%dx%d
 output=$(xrandr --query | awk '$2 == "connected" {print $1; exit}')
 output=${output:-VNC-0}
@@ -632,7 +635,10 @@ if ! xrandr --query | grep -q " $name "; then
   xrandr --newmode "$name" %.3f %d %d %d %d %d %d %d %d +HSync -VSync
   xrandr --addmode "$output" "$name"
 fi
-xrandr --output "$output" --mode "$name"
+case $output in
+  XWAYLAND*) /usr/local/libexec/gpu-display mode "$output" "$name" ;;
+  *) xrandr --output "$output" --mode "$name" ;;
+esac
 for old in $(xrandr --query | awk '/^ +(mode|cage)-/ {print $1}'); do
   if [ "$old" != "$name" ]; then xrandr --delmode "$output" "$old"; xrandr --rmmode "$old"; fi
 done
