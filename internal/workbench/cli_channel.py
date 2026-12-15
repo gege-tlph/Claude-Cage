@@ -1178,30 +1178,44 @@ def cancel_account_switch(request):
     return {"ok": True}
 
 
+class PurgeNotStarted(ValueError):
+    """A validation failure before any deletion or earlier purge receipt."""
+
+
 def purge_session(request):
     session_id = identifier(request["cli_id"])
     config = Path(request["config"]) if request.get("config") else config_directory(request.get("account") or "default")
     config = config.resolve()
     workspace = request["workspace"].rstrip("/")
+    key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()
+    receipt = ROOT.parent / "cli-deleted" / (key + ".json")
+
+    def rejection(message):
+        # An earlier attempt may already have removed files. Only a confirmed
+        # absence of its receipt allows the host to offer restoration.
+        try:
+            receipt.lstat()
+        except FileNotFoundError:
+            return PurgeNotStarted(message)
+        return ValueError(message)
+
     if active_session(session_id, str(config)):
-        raise ValueError("Claude Code 仍在运行这段会话，请先结束原终端中的 Claude Code")
+        raise rejection("Claude Code 仍在运行这段会话，请先结束原终端中的 Claude Code")
     projects = config / "projects"
     if projects.is_symlink():
-        raise ValueError("会话目录是符号链接，请检查主机配置")
+        raise rejection("会话目录是符号链接，请检查主机配置")
     paths = list(projects.glob("*/" + session_id + ".jsonl"))
     for path in paths:
         if path.is_symlink() or path.parent.is_symlink():
-            raise ValueError("会话历史路径已变化，请检查主机配置")
+            raise rejection("会话历史路径已变化，请检查主机配置")
         directory, _ = history_summary(path)
         if not workspace_within(directory, workspace):
-            raise ValueError("会话历史与已授权项目不一致")
-    key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()
-    receipt = ROOT.parent / "cli-deleted" / (key + ".json")
+            raise rejection("会话历史与已授权项目不一致")
     # Claude Code writes no transcript before the first turn. This guest's own
     # channel for the session under this config proves the config is right,
     # so an empty terminal session has nothing left to verify.
     if not paths and request.get("expect_history") and not receipt.exists() and not connection_for(session_id, config)[0]:
-        raise ValueError("当前账号配置中未找到原始会话，请核对主机配置后重试")
+        raise rejection("当前账号配置中未找到原始会话，请核对主机配置后重试")
     # The SDK's delete_session removes the transcript and its sibling session
     # directory. Keep a content-free receipt so a lost response can be retried.
     save(receipt, {"cli_id": session_id, "config": str(config), "complete": False})
@@ -1581,6 +1595,8 @@ def main():
         elif mode == "purge":
             try:
                 result = purge_session(request)
+            except PurgeNotStarted as error:
+                result = {"error": str(error), "untouched": True}
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 result = {"error": str(error)}
         elif mode == "account-switch":
