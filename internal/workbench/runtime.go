@@ -654,8 +654,11 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	// the device's driver (an environment made by an earlier version): one
 	// more boot shows them, as the generic kernel's (gpuRestartMarker).
 	if s.jobs.execution().takeGPURestart() {
-		s.setMessage("正在重启环境以启用显示组件…")
+		const restarting = "正在重启环境以启用显示组件…"
+		s.setMessage(restarting)
 		if err = s.stopEnvironment(); err == nil {
+			// The stop said what it was doing; the boot is the restart's.
+			s.setMessage(restarting)
 			err = s.runCage("vm-start")
 		}
 		if err != nil {
