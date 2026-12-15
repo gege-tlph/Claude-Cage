@@ -579,10 +579,16 @@ function App() {
       void claudeProfiles.load();
     }
   }, [terminalAccounts, claudeProfiles.load]);
-  const finishedLogins = tabs.filter((tab) => tab.terminalKind === "claude-login" && tab.closed).map((tab) => tab.id).sort().join(",");
+  const finishedLogins = useRef(new Set());
   useEffect(() => {
-    if (finishedLogins) claudeProfiles.load();
-  }, [finishedLogins, claudeProfiles.load]);
+    // Removing an ended login must not refresh accounts for another login
+    // that was already closed. A replacement can reuse the same tab ID.
+    const closed = tabs.filter(tab => tab.terminalKind === "claude-login" && tab.closed)
+      .map(tab => `${tab.id}:${tab.generation ?? 0}`);
+    const newlyClosed = closed.some(id => !finishedLogins.current.has(id));
+    finishedLogins.current = new Set(closed);
+    if (newlyClosed) void claudeProfiles.load();
+  }, [tabs, claudeProfiles.load]);
   const notify = setToast;
   // Ferry signed this computer out of an account limited to some computers
   // (internal/workbench/ferry_revoke.go): said once, wherever the user is.
