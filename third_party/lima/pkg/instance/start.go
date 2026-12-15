@@ -270,12 +270,14 @@ func StartWithPaths(ctx context.Context, inst *limatype.Instance, launchHostAgen
 		if err != nil {
 			return err
 		}
-		// no defer haStdoutW.Close()
+		// The child inherits its own handles. Release both parent copies on
+		// return so an immediate GPU retry can replace the logs on Windows.
+		defer haStdoutW.Close()
 		haStderrW, err := os.Create(haStderrPath)
 		if err != nil {
 			return err
 		}
-		// no defer haStderrW.Close()
+		defer haStderrW.Close()
 
 		var args []string
 		if logrus.GetLevel() >= logrus.DebugLevel {
