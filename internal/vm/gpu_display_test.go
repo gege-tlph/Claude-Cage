@@ -79,13 +79,13 @@ func TestGPUDisplayOffClearsRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(GPUDisplayEnv, "")
-	t.Setenv(SoftwareDisplayEnv, "")
+	t.Setenv(SoftwareDisplayEnv, "0")
 	choice, err := prepareGPUDisplay(dir)
 	if err != nil || choice != (gpuChoice{}) {
 		t.Fatalf("prepareGPUDisplay = %+v, %v", choice, err)
 	}
 	if _, ok := gpuchoice.Get(dir); ok {
-		t.Fatal("request kept with the GPU display off")
+		t.Fatal("request kept with both displays off")
 	}
 }
 
@@ -95,7 +95,7 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv(GPUDisplayEnv, "1")
-	t.Setenv(SoftwareDisplayEnv, "")
+	t.Setenv(SoftwareDisplayEnv, "0")
 	t.Setenv("AGENT_VM_QEMU_DIR", t.TempDir())
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("GPU display chosen without Mesa next to QEMU")
@@ -132,11 +132,11 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	if _, ok := readGPUFallback(dir); ok {
 		t.Fatal("another host's fallback was kept")
 	}
-	// The software display follows a failed GPU display when it is on.
+	// The software display follows a failed GPU display unless it is off.
 	if err := recordGPUFallback(dir, choice); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(SoftwareDisplayEnv, "1")
+	t.Setenv(SoftwareDisplayEnv, "")
 	if request, next, reason := gpuDisplayFor(dir); reason != "" || !request.Software || next.mode != gpuModeSoftware || next.fingerprint != choice.fingerprint {
 		t.Fatalf("after the GPU display failed: %+v, %+v, %q", request, next, reason)
 	}
@@ -147,7 +147,7 @@ func TestSoftwareDisplay(t *testing.T) {
 		t.Skip("Windows hosts only")
 	}
 	dir := t.TempDir()
-	t.Setenv(SoftwareDisplayEnv, "1")
+	t.Setenv(SoftwareDisplayEnv, "")
 	// The GPU display, when on and possible, comes first; without Mesa it
 	// is not possible.
 	t.Setenv(GPUDisplayEnv, "1")
@@ -179,8 +179,8 @@ func TestSoftwareDisplay(t *testing.T) {
 	if _, ok := readGPUFallback(dir); ok {
 		t.Fatal("another host's fallback was kept")
 	}
-	t.Setenv(SoftwareDisplayEnv, "")
+	t.Setenv(SoftwareDisplayEnv, "0")
 	if _, _, reason := gpuDisplayFor(dir); reason != "off" {
-		t.Fatalf("software display without the variable: %q", reason)
+		t.Fatalf("software display turned off: %q", reason)
 	}
 }

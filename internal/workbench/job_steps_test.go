@@ -104,7 +104,7 @@ func TestToolsUpdateScriptNamesEveryPlannedGuestStep(t *testing.T) {
 	}
 }
 
-// The parts of GPU 加速 are named by the guest script that installs them: a
+// The direct display's parts are named by the guest script that installs them: a
 // job without steps of its own gets the list with the first one and says
 // so; the script's last line takes the list away and gives the job its
 // message back. A job with its own steps hears none of it.
@@ -132,7 +132,7 @@ func TestGPUStepsBeginAndEndWithTheScript(t *testing.T) {
 	}
 	before := m.snapshot()
 	_, _ = execution.Write([]byte("CAGE_STEP gpu-done\nCAGE_STEP gpu-packages\nInstalling the GPU display packages: sway\n"))
-	if got, job := look(); got != "gpu-packages=running gpu-kernel= gpu-service=" || job.Message != gpuStepsMessage || job.Stage != "安装 GPU 加速" {
+	if got, job := look(); got != "gpu-packages=running gpu-kernel= gpu-service=" || job.Message != gpuStepsMessage || job.Stage != "安装显示组件" {
 		t.Fatalf("after the first step: %q, message %q, stage %q", got, job.Message, job.Stage)
 	}
 	if job := m.snapshot(); strings.Contains(job.Log, "CAGE_STEP") {

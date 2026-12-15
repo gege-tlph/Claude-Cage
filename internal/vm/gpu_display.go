@@ -19,8 +19,9 @@ import (
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
 // guest a virtio-gpu-gl device whose outputs the desktop window shows
 // directly (gpuchoice). The software display gives the same outputs on the
-// 2D device instead, to a start without the GPU display: the guest draws in
-// software and the window shows its pictures without the VNC path. A guest
+// 2D device instead, to every start on Windows without the GPU display: the
+// guest draws in software and the window shows its pictures without the VNC
+// path. A guest
 // without the display stack ignores either device and keeps its VNC
 // displays. A start that fails before the guest's kernel with one is made
 // again without it, and that is kept for this host until its GPU (for the
@@ -29,8 +30,8 @@ const (
 	// GPUDisplayEnv set to 1 turns the GPU display on (the workbench sets
 	// it for a start when the setting is on).
 	GPUDisplayEnv = "CAGE_GPU_DISPLAY"
-	// SoftwareDisplayEnv set to 1 turns the software display on for starts
-	// without the GPU display.
+	// SoftwareDisplayEnv set to 0 turns the software display off: starts
+	// without the GPU display then keep the VNC displays only.
 	SoftwareDisplayEnv = "CAGE_SOFTWARE_DISPLAY"
 	gpuHeads           = 8
 	gpuOutputWidth     = 1280
@@ -79,7 +80,7 @@ func (c gpuChoice) name() string {
 func prepareGPUDisplay(dir string) (gpuChoice, error) {
 	request, choice, reason := gpuDisplayFor(dir)
 	if reason != "" {
-		if os.Getenv(GPUDisplayEnv) == "1" || os.Getenv(SoftwareDisplayEnv) == "1" {
+		if reason != "off" {
 			diagnostics.Log("info", "vm/gpu", "start without a direct display: "+reason)
 		}
 		return gpuChoice{}, gpuchoice.Clear(dir)
@@ -116,7 +117,8 @@ func gpuDisplayHost() (HostGPU, string) {
 
 // gpuDisplayFor: the first mode that has not failed on this host among
 // those that are on: the GPU display's when it is on and this host can give
-// it, then the software display's. Else the reason for none.
+// it, then the software display's unless it is turned off. Else the reason
+// for none ("off" when none is on).
 func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	if runtime.GOOS != "windows" {
 		return gpuchoice.Request{}, gpuChoice{}, "off"
@@ -131,7 +133,7 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 			candidates = append(candidates, gpuModeD3D12)
 		}
 	}
-	if os.Getenv(SoftwareDisplayEnv) == "1" {
+	if os.Getenv(SoftwareDisplayEnv) != "0" {
 		candidates = append(candidates, gpuModeSoftware)
 	}
 	if len(candidates) == 0 {

@@ -36,23 +36,23 @@ var jobStepLabels = map[string]string{
 	"claude":   "Claude Code",
 	"restart":  "重启浏览器与编辑器",
 	"network":  "联网检查",
-	// GPU 加速's parts (gpuSteps).
+	// The direct display's parts (gpuSteps).
 	"gpu-packages": "软件包",
 	"gpu-kernel":   "启动内核",
 	"gpu-service":  "显示服务",
 }
 
-// gpuSteps are the parts of GPU 加速 a guest script installs
-// (gpu-display-setup.sh). No job plans them: the script runs at every start
-// and when the setting is turned on, mostly finds everything in place and
-// then names none. The first one a job without steps of its own hears
+// gpuSteps are the parts of the direct display (GPU 加速 or the software
+// display) a guest script installs (gpu-display-setup.sh). No job plans
+// them: the script runs at every start and when the setting is turned on,
+// mostly finds everything in place and then names none. The first one a job without steps of its own hears
 // begins the list, and the job says what it is doing; gpuStepsDone ends the
 // list and gives the job its message back.
 var gpuSteps = []string{"gpu-packages", "gpu-kernel", "gpu-service"}
 
 const (
 	gpuStepsDone    = "gpu-done"
-	gpuStepsMessage = "正在安装 GPU 加速组件…"
+	gpuStepsMessage = "正在安装显示组件…"
 )
 
 // beginGPUStepsLocked: see gpuSteps. It reports whether key is now planned.

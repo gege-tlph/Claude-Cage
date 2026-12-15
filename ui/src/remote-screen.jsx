@@ -32,8 +32,9 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   const [attempt, setAttempt] = useState(0),
     [state, setState] = useState(null),
     [nudged, setNudged] = useState(false),
-    // A GPU output's picture that this window cannot show (gpu-head.mjs).
-    [headUnseen, setHeadUnseen] = useState(false);
+    // The output whose window this computer's shell did not find, or -1
+    // (gpu-head.mjs).
+    [headMissing, setHeadMissing] = useState(-1);
   const machine = useRef(null);
   if (!machine.current) machine.current = screenConnection({ onChange: setState, onAttempt: setAttempt });
   const shown = state || machine.current.state();
@@ -91,7 +92,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     refs: { frozen, frozenFrame },
     nudged,
     nudge,
-    headUnseen,
+    headMissing,
     // An attempt this screen still waits on (others are late news).
     wants: (id) => Boolean(id) && machine.current.current(id),
     // Without a picture the keyboard waits on the frozen layer, and goes to
@@ -118,18 +119,16 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           // A display on its own GPU output: only the Windows shell of the
           // computer the environment runs on can show it, over the canvas
           // (gpu-head.mjs).
-          if (gpuHead(client._fbName) >= 0) {
-            const context = getClientContext();
-            if (nativeAvailable() && context.mode === "local" && !context.client_only) {
-              stopHead = trackGpuHead(client, container, {
-                post: (report) => {
-                  void native("gpuHead", report).then(
-                    (placed) => { if (!closed && !report.hide) setHeadUnseen(placed === false); },
-                    () => {});
-                },
-                isShown: () => Boolean(props.current.visible && latest.current.shown),
-              });
-            } else setHeadUnseen(true);
+          const context = getClientContext();
+          if (gpuHead(client._fbName) >= 0 && nativeAvailable() && context.mode === "local" && !context.client_only) {
+            stopHead = trackGpuHead(client, container, {
+              post: (report) => {
+                void native("gpuHead", report).then(
+                  (placed) => { if (!closed && !report.hide) setHeadMissing(placed === false ? report.head : -1); },
+                  () => {});
+              },
+              isShown: () => Boolean(props.current.visible && latest.current.shown),
+            });
           }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).
           releasePointer(client, heldAtDrop.current, RFB.messages);
@@ -147,7 +146,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           if (closed) return;
           stopFrame?.();
           stopHead?.(); stopHead = null;
-          setHeadUnseen(false);
+          setHeadMissing(-1);
           const hadFocus = inputFocused || container.contains(document.activeElement);
           if (connected) heldAtDrop.current = pointer?.held() || null;
           pointer?.dispose();
@@ -220,7 +219,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
 // has an app to reopen. icon: the application's picture in place of the crab.
 export function ScreenCover({ screen, onReopen, icon = "" }) {
   const tr = useTranslation();
-  const { shown, machine, refs, nudged, nudge, headUnseen } = screen;
+  const { shown, machine, refs, nudged, nudge, headMissing } = screen;
   const [reopening, setReopening] = useState(false);
   const reopen = () => {
     if (reopening || !onReopen) return;
@@ -236,8 +235,8 @@ export function ScreenCover({ screen, onReopen, icon = "" }) {
       <div ref={refs.frozenFrame} className="remote-frozen-frame" />
       {shown.label && <div className={`remote-reconnecting${nudged ? " pulse" : ""}`} role="status">{tr("正在重新连接")}</div>}
     </div>
-    {!veil && shown.shown && headUnseen && (
-      <Veil key="gpu" title={tr("GPU 画面仅本机窗口可见")} icon={icon} className="screen-veil" />
+    {!veil && shown.shown && headMissing >= 0 && (
+      <Veil key="gpu" title={tr("未找到画面窗口 cage-head-{0}", headMissing)} icon={icon} className="screen-veil" />
     )}
     {veil === "waiting" && (
       // The first connection is a wait like the environment's: the same
