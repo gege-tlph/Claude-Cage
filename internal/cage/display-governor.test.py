@@ -74,9 +74,6 @@ class PolicyTests(unittest.TestCase):
         # Never above the full rate.
         self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 24), 24)
         self.assertEqual(governor.choose_mode(120, base, None, {base}), ('fps120-800x600', base))
-        # A GPU output stays at its full rate.
-        self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 120, steady=True), 120)
-        self.assertEqual(governor.target_rate(governor.IDLE_AFTER + 1, 120, steady=True), 120)
         self.assertEqual(governor.choose_mode(60, ('fps120-800x600', 800, 600), base, {base}), ('cage-800x600', base))
 
     def test_host_rate_applies_only_to_an_accelerated_gpu_output(self):
@@ -90,12 +87,9 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(full(None), 60)
             Path(heads).write_text('{"accelerated": true, "heads": []}')
             self.assertEqual(full('XWAYLAND0'), 120)
-            self.assertTrue(governor.gpu_output('XWAYLAND0', heads))
-            self.assertFalse(governor.gpu_output('VNC-0', heads))
             # The 2D device's outputs draw in software.
             Path(heads).write_text('{"accelerated": false, "heads": []}')
             self.assertEqual(full('XWAYLAND0'), 60)
-            self.assertFalse(governor.gpu_output('XWAYLAND0', heads))
             Path(heads).write_text('not json')
             for text, want in (('144', 144), ('1000', 60), ('0', 60), ('fast', 60), ('', 60)):
                 Path(rate).write_text(text)
@@ -107,6 +101,32 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(governor.choose_mode(60, current, stale, {stale, current})[0], 'fps60-1024x768')
         # The owner removed its mode while the display was passive.
         self.assertEqual(governor.choose_mode(60, ('fps30-800x600', 800, 600), stale, set())[0], 'fps60-800x600')
+
+    def test_a_rate_switch_has_the_output_gain_a_mode(self):
+        # Chromium reads the refresh rate again only when an output gains a mode.
+        fake_xlib, fake_error = types.ModuleType('Xlib'), types.ModuleType('Xlib.error')
+        fake_error.XError = type('XError', (Exception,), {})
+        fake_xlib.error = fake_error
+        g = governor.Governor.__new__(governor.Governor)
+        g.conn, g.root, g.expected, g.base = mock.Mock(), mock.Mock(), None, None
+        info = types.SimpleNamespace(crtc=7, modes=[1, 2])
+        crtc = types.SimpleNamespace(mode=1, x=0, y=0, rotation=1, outputs=[5])
+        modes = {1: ('mode-800x600', 800, 600), 2: ('fps30-800x600', 800, 600)}
+        g.state = mock.Mock(return_value=(types.SimpleNamespace(config_timestamp=0), 5, info, crtc, modes))
+        g.conn.xrandr_set_crtc_config.return_value = types.SimpleNamespace(status=0)
+        g.root.xrandr_create_mode.return_value = types.SimpleNamespace(mode=9)
+        randr = lambda: [c for c in g.conn.mock_calls if c[0].startswith('xrandr_')]
+        with mock.patch.dict(sys.modules, {'Xlib': fake_xlib, 'Xlib.error': fake_error}):
+            self.assertEqual(g.apply(30), 'shown')
+            self.assertEqual([c[0] for c in randr()], ['xrandr_set_crtc_config', 'xrandr_add_output_mode',
+                                                       'xrandr_delete_output_mode', 'xrandr_destroy_mode'])
+            self.assertEqual([c.args for c in randr()[1:]], [(5, 9), (5, 9), (9,)])
+            self.assertEqual(g.root.xrandr_create_mode.call_args.args[1], 'fps0-800x600')
+            # The rate already shown: nothing switches, nothing is added.
+            g.conn.reset_mock()
+            crtc.mode = 2
+            self.assertEqual(g.apply(30), 'shown')
+            self.assertEqual(randr(), [])
 
     def test_activity_without_a_path_listens_nowhere(self):
         activity = governor.Activity()
@@ -326,6 +346,8 @@ class DisplayTests(unittest.TestCase):
         xtest.fake_input(self.conn, X.KeyRelease, code)
         self.conn.sync()
         self.assertEqual(self.wait(60), original)
+        # The mode each switch adds for Chromium is gone again.
+        self.assertNotIn('fps0-', self.modes())
 
     def test_a_write_to_the_activity_socket_is_viewer_input(self):
         original = self.current()[0]

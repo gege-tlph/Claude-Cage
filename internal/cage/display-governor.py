@@ -9,10 +9,7 @@ a few frames; an unattended animation runs at a lower one.
 The full rate is 60 Hz, the rate of the modes the size owners make. On a GPU
 output that the host's GPU draws (Xwayland's, with gpu-display's heads.json
 saying accelerated) it is the rate the host names in HOST_RATE instead: the
-refresh rate of the screen showing it, within the host's limit. Such an
-output stays at its full rate: Chromium there, once a lower mode has slowed
-it, keeps the slower pace after the full rate returns, until the display
-changes size.
+refresh rate of the screen showing it, within the host's limit.
 """
 import json
 import os
@@ -39,30 +36,25 @@ PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
 
 
-def target_rate(idle, full=ACTIVE_RATE, steady=False):
-    if steady or idle < ACTIVE_HOLD:
+def target_rate(idle, full=ACTIVE_RATE):
+    if idle < ACTIVE_HOLD:
         return full
     if idle < IDLE_AFTER:
         return min(PASSIVE_RATE, full)
     return min(IDLE_RATE, full)
 
 
-def gpu_output(output, heads=HEADS):
-    """Whether `output` is a GPU output the host's GPU draws."""
-    if not (output or '').startswith('XWAYLAND'):
-        return False
-    try:
-        with open(heads) as f:
-            return json.load(f).get('accelerated') is not False
-    except (OSError, ValueError, AttributeError):
-        return True
-
-
 def full_rate(output, host_rate=HOST_RATE, heads=HEADS):
     """The rate of an attended display on `output`: ACTIVE_RATE, or on a GPU
     output the host's GPU draws the rate the host names."""
-    if not gpu_output(output, heads):
+    if not (output or '').startswith('XWAYLAND'):
         return ACTIVE_RATE
+    try:
+        with open(heads) as f:
+            if json.load(f).get('accelerated') is False:
+                return ACTIVE_RATE
+    except (OSError, ValueError, AttributeError):
+        pass
     try:
         with open(host_rate) as f:
             rate = int(f.read().strip())
@@ -90,13 +82,13 @@ def governed(name):
     return name.startswith(PREFIX) and bool(separator and by) and rate.isdigit() and width.isdigit() and height.isdigit()
 
 
-def mode_timing(rate, width, height):
+def mode_timing(rate, width, height, name=None):
     # The same blanking the resize paths use for their 60 Hz modes.
     return {
         'id': 0, 'width': width, 'height': height, 'dot_clock': (width + 32) * (height + 8) * rate,
         'h_sync_start': width + 8, 'h_sync_end': width + 16, 'h_total': width + 32, 'h_skew': 0,
         'v_sync_start': height + 1, 'v_sync_end': height + 2, 'v_total': height + 8,
-        'name_length': len(mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
+        'name_length': len(name or mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
     }
 
 
@@ -244,6 +236,25 @@ class Governor:
             self.conn.xrandr_add_output_mode(output, mode)
         self.conn.sync()
 
+    def announce(self, output, info, modes, width, height):
+        """Have Chromium read the refresh rate again, within the grab.
+
+        Chromium reads it when an output gains a mode, not when the CRTC
+        switches to a mode the output already lists: a display that slowed
+        and returned to its full rate kept the slower pace until its size
+        changed. A mode added and removed at once is enough. Its rate, 0,
+        names it apart from every mode shown.
+        """
+        name = mode_name(0, width, height)
+        mode = next((key for key, value in modes.items() if value[0] == name), None)
+        if mode is None:
+            mode = self.root.xrandr_create_mode(mode_timing(ACTIVE_RATE, width, height, name), name).mode
+        elif mode in info.modes:
+            self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_add_output_mode(output, mode)
+        self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_destroy_mode(mode)
+
     def apply(self, rate):
         """Show `rate` at the current size and report 'shown' or 'failed'.
 
@@ -274,6 +285,7 @@ class Governor:
                                                                  target, crtc.rotation, crtc.outputs)
                         if reply.status != 0:
                             return 'failed'
+                        self.announce(output, info, modes, *current[1:])
                     self.expected = (wanted,) + current[1:]
                     for mode, (name, width, height) in modes.items():
                         # Modes of earlier sizes. Those of this size are reused.
@@ -325,9 +337,6 @@ class Governor:
             self.state()
         return full_rate(self.output_name)
 
-    def steady(self):
-        return gpu_output(self.output_name)
-
     def run(self, clock=time.monotonic, wakeup_fd=None):
         last_input, shown = clock(), None
         while not self.stopping:
@@ -336,7 +345,7 @@ class Governor:
             if acted:
                 last_input = clock()
             full = self.full_rate()
-            rate = target_rate(clock() - last_input, full, self.steady())
+            rate = target_rate(clock() - last_input, full)
             # Continuous input at the full rate needs no display request.
             if changed or rate != shown:
                 result = self.apply(rate)
