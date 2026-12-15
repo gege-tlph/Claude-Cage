@@ -40,7 +40,7 @@ if [ ! -s "$password" ]; then
   od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$password"
 fi
 tigervncpasswd -f < "$password" > "$XDG_RUNTIME_DIR/vnc-password"
-Xtigervnc "$DISPLAY" -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -nolisten tcp -auth "$XAUTHORITY" -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" -AlwaysShared &
+/usr/local/libexec/display-server "$DISPLAY" -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -nolisten tcp -auth "$XAUTHORITY" -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" -AlwaysShared &
 display_pid=$!
 trap 'kill "$display_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 1 100); do

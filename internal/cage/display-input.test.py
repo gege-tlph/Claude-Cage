@@ -277,6 +277,26 @@ class ClipboardTest(unittest.TestCase):
             s.feed(struct.pack('>B3xi', 6, -(di.WIRE_LIMIT + 1)))
 
 
+class ServerSizeTest(unittest.TestCase):
+    def test_size_reaches_callback_at_start_and_on_change(self):
+        sizes = []
+        with tempfile.TemporaryDirectory() as d:
+            backend = FakeBackend()
+            backend.fileno = lambda: listener.fileno()
+            import socket
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                server = di.Server('tcp:127.0.0.1:0', None, backend_factory=lambda _: backend, name='gpu-head-2',
+                                   on_size=lambda w, h: sizes.append((w, h)))
+                self.assertEqual(server.name, 'gpu-head-2')
+                backend.width, backend.height = 1000, 700
+                server.size_changed()
+                server.listener.close()
+            finally:
+                listener.close()
+        self.assertEqual(sizes, [(1600, 1000), (1000, 700)])
+
+
 class KeymapTest(unittest.TestCase):
     def test_main_block_and_extended_keys(self):
         self.assertEqual(di.x_keycode(0x01), 9)      # Escape

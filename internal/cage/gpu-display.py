@@ -1,0 +1,526 @@
+#!/usr/bin/python3
+"""Desktops on the virtio-gpu outputs, one rootful Xwayland per desktop.
+
+  gpu-display serve
+      Root service. Runs seatd and sway as the gpu-display account, which
+      alone owns the outputs and sway's socket, and answers requests on
+      /run/gpu-display/broker.sock from members of the gpu-desktops group: each
+      request gets a free output and an Xwayland on it for as long as the
+      request's connection stays open. /run/gpu-display/heads.json lists the
+      outputs in use.
+
+  gpu-display x XTIGERVNC-ARGUMENTS...
+      For a desktop session, with Xtigervnc's arguments: the display and
+      its -geometry, -displayfd, -auth, -rfbport/-localhost or -rfbunixpath,
+      -SecurityTypes and -PasswordFile. Gets a display on a GPU output that
+      admits whom Xtigervnc would (the -auth cookies, or every local user
+      without -auth), and serves the viewer's input on the VNC address
+      (display-input) under the desktop name gpu-head-N, N the output's
+      index. The output's mode follows the display's size. Without a free
+      GPU output it becomes Xtigervnc with the same arguments.
+"""
+import binascii
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+RUN = '/run/gpu-display'
+BROKER = RUN + '/broker.sock'
+HEADS = RUN + '/heads.json'
+DISPLAY_USER = 'gpu-display'
+CLIENT_GROUP = 'gpu-desktops'
+NO_GPU = 3
+XTIGERVNC = '/usr/bin/Xtigervnc'
+SIZE_LIMIT = 8192
+GEOMETRY = re.compile(r'^([1-9][0-9]{2,4})x([1-9][0-9]{2,4})$')
+COOKIE = re.compile(r'^[0-9a-f]{32}$')
+HERE = os.path.dirname(os.path.realpath(__file__))
+try:
+    import grp
+    import pwd
+except ImportError:  # the tests run on other systems too
+    grp = pwd = None
+
+
+def geometry(text):
+    m = GEOMETRY.match(str(text))
+    if not m:
+        return None
+    width, height = int(m.group(1)), int(m.group(2))
+    if width > SIZE_LIMIT or height > SIZE_LIMIT:
+        return None
+    return width, height
+
+
+def connectors(root='/sys/class/drm'):
+    """virtio-gpu connectors (Virtual-N), in output order."""
+    found = []
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return found
+    for name in names:
+        m = re.match(r'^card[0-9]+-(Virtual-([0-9]+))$', name)
+        if m:
+            found.append((int(m.group(2)), m.group(1)))
+    return [name for _, name in sorted(found)]
+
+
+def sd_notify(message):
+    address = os.environ.get('NOTIFY_SOCKET')
+    if not address:
+        return
+    if address.startswith('@'):
+        address = '\0' + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.sendto(message.encode(), address)
+
+
+# sway only shows the Xwayland windows: it starts no Xwayland of its own.
+SWAY_CONFIG = '''output * bg #000000 solid_color
+output * scale 1
+default_border none
+xwayland disable
+for_window [app_id=".*"] fullscreen enable
+'''
+
+
+class Broker:
+    def __init__(self):
+        self.user = pwd.getpwnam(DISPLAY_USER)
+        self.runtime = os.path.join(RUN, 'display')
+        self.outputs = connectors()
+        if not self.outputs:
+            raise SystemExit('no virtio-gpu outputs (Virtual-N under /sys/class/drm)')
+        self.heads = {}  # index -> request dict
+        self.lock = threading.Lock()
+        self.children = []
+
+    def as_display(self, args, env=None, **kw):
+        base = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': self.runtime, 'XDG_RUNTIME_DIR': self.runtime}
+        base.update(env or {})
+        return subprocess.Popen(self.drop() + args, env=base, **kw)
+
+    def drop(self):
+        return ['setpriv', f'--reuid={self.user.pw_uid}', f'--regid={self.user.pw_gid}', '--init-groups', '--']
+
+    def log(self, name):
+        return open(os.path.join(self.runtime, name), 'ab')
+
+    def start(self):
+        os.makedirs(RUN, mode=0o755, exist_ok=True)
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
+        os.chown(self.runtime, self.user.pw_uid, self.user.pw_gid)
+        os.chmod(self.runtime, 0o700)
+        seat = '/run/seatd.sock'
+        if not os.path.exists(seat):
+            self.children.append(subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],
+                                                  env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'SEATD_VTBOUND': '0'},
+                                                  stdout=self.log('seatd.log'), stderr=subprocess.STDOUT))
+            for _ in range(100):
+                if os.path.exists(seat):
+                    break
+                time.sleep(.05)
+        config = os.path.join(self.runtime, 'sway.conf')
+        with open(config, 'w') as f:
+            f.write(SWAY_CONFIG)
+        os.chown(config, self.user.pw_uid, self.user.pw_gid)
+        self.sway = self.as_display(['sway', '-c', config],
+                                    env={'LIBSEAT_BACKEND': 'seatd', 'WLR_RENDERER': 'gles2', 'WLR_LIBINPUT_NO_DEVICES': '1'},
+                                    stdout=self.log('sway.log'), stderr=subprocess.STDOUT)
+        self.children.append(self.sway)
+        for _ in range(200):
+            names = os.listdir(self.runtime)
+            wayland = [n for n in names if re.match(r'^wayland-[0-9]+$', n)]
+            ipc = [n for n in names if n.startswith('sway-ipc.')]
+            if wayland and ipc:
+                self.wayland, self.ipc = wayland[0], os.path.join(self.runtime, ipc[0])
+                break
+            if self.sway.poll() is not None:
+                raise SystemExit(f'sway exited with {self.sway.returncode}; see {self.runtime}/sway.log')
+            time.sleep(.05)
+        else:
+            raise SystemExit(f'sway did not open its sockets within 10 s; see {self.runtime}/sway.log')
+        for output in self.outputs:
+            self.swaymsg('output', output, 'disable')
+        self.write_heads()
+
+    def write_heads(self):
+        data = {'outputs': len(self.outputs), 'heads': [
+            {'head': i, 'output': self.outputs[i], 'display': r['display'], 'user': r['user'], 'width': r['width'], 'height': r['height']}
+            for i, r in sorted(self.heads.items()) if r['display'] is not None]}
+        temporary = HEADS + '.tmp'
+        with open(temporary, 'w') as f:
+            json.dump(data, f)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, HEADS)
+
+    def swaymsg(self, *args):
+        return subprocess.run(self.drop() + ['swaymsg', '-s', self.ipc] + list(args), capture_output=True, text=True, timeout=10)
+
+    def set_mode(self, output, width, height):
+        result = self.swaymsg('output', output, 'enable', 'mode', '--custom', f'{width}x{height}')
+        if result.returncode != 0:
+            raise RuntimeError(f'sway refused {width}x{height} on {output}: {(result.stderr or result.stdout).strip()}')
+
+    def serve(self):
+        try:
+            os.unlink(BROKER)
+        except FileNotFoundError:
+            pass
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(BROKER)
+        os.chown(BROKER, 0, grp.getgrnam(CLIENT_GROUP).gr_gid)
+        os.chmod(BROKER, 0o660)
+        listener.listen(16)
+        signal.signal(signal.SIGTERM, lambda *_: self.stop())
+        sd_notify('READY=1')
+        while True:
+            conn, _ = listener.accept()
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def stop(self):
+        for child in self.children:
+            child.terminate()
+        sys.exit(0)
+
+    def handle(self, conn):
+        head = None
+        try:
+            _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+            user = pwd.getpwuid(uid).pw_name
+            conn.settimeout(10)
+            reader = conn.makefile('rb')
+            request = json.loads(reader.readline(4096) or b'{}')
+            if not isinstance(request, dict):
+                raise ValueError('a request is a JSON object')
+            head, xwayland = self.open(request, user)
+            conn.settimeout(None)
+            conn.sendall(json.dumps({'display': self.heads[head]['display'], 'head': head, 'output': self.outputs[head]}).encode() + b'\n')
+            self.follow(conn, reader, head, xwayland)
+        except Exception as error:  # one request's failure must not end the service
+            print(f'request failed: {error}', file=sys.stderr, flush=True)
+            try:
+                conn.sendall(json.dumps({'error': str(error)}).encode() + b'\n')
+            except OSError:
+                pass
+        finally:
+            if head is not None:
+                self.close(head)
+            conn.close()
+
+    def open(self, request, user):
+        size = geometry(request.get('geometry', ''))
+        if not size:
+            raise ValueError(f'geometry must be WxH, at most {SIZE_LIMIT} each')
+        wanted = request.get('display')
+        if wanted is not None and not (isinstance(wanted, int) and 1 <= wanted <= 999):
+            raise ValueError('display must be a number from 1 to 999')
+        cookies = request.get('cookies') or []
+        if not isinstance(cookies, list) or len(cookies) > 16 or not all(isinstance(c, str) and COOKIE.match(c) for c in cookies):
+            raise ValueError('cookies must be up to 16 MIT-MAGIC-COOKIE-1 values in hex')
+        with self.lock:
+            free = [i for i in range(len(self.outputs)) if i not in self.heads]
+            if not free:
+                raise RuntimeError(f'all {len(self.outputs)} GPU outputs are in use')
+            head = free[0]
+            self.heads[head] = {'display': None, 'user': user, 'width': size[0], 'height': size[1], 'process': None}
+        try:
+            output = self.outputs[head]
+            self.set_mode(output, *size)
+            args = ['Xwayland', '-fullscreen', '-output', output, '-nolisten', 'tcp', '-noreset']
+            if cookies:
+                auth = os.path.join(self.runtime, f'auth-{head}')
+                with open(auth, 'wb') as f:
+                    for cookie in cookies:
+                        f.write(xauth_entry(binascii.unhexlify(cookie)))
+                os.chown(auth, self.user.pw_uid, self.user.pw_gid)
+                os.chmod(auth, 0o600)
+                args += ['-auth', auth]
+            read_fd = write_fd = None
+            if wanted:
+                args.insert(0, f':{wanted}')
+            else:
+                read_fd, write_fd = os.pipe()
+                args += ['-displayfd', str(write_fd)]
+            xwayland = self.as_display(args, env={'WAYLAND_DISPLAY': self.wayland}, pass_fds=(write_fd,) if write_fd else (),
+                                       stdout=self.log(f'xwayland-{head}.log'), stderr=subprocess.STDOUT)
+            self.heads[head]['process'] = xwayland
+            if write_fd:
+                os.close(write_fd)
+                display = read_display(read_fd, xwayland)
+            else:
+                display = wanted
+            wait_socket(display, xwayland)
+            # Xwayland admits its own account alone, Xtigervnc every local
+            # user unless it has -auth: the requester's account, or all.
+            grant = f'+si:localuser:{user}' if cookies else '+local:'
+            result = subprocess.run(self.drop() + ['xhost', grant], env={'DISPLAY': f':{display}', 'PATH': '/usr/bin:/bin'},
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode != 0:
+                raise RuntimeError(f'xhost {grant} failed on :{display}: {result.stderr.strip()}')
+        except Exception:
+            self.close(head)
+            raise
+        with self.lock:
+            self.heads[head]['display'] = display
+            self.write_heads()
+        return head, xwayland
+
+    def follow(self, conn, reader, head, xwayland):
+        """Until the requester or Xwayland ends: apply the sizes it reports."""
+        while xwayland.poll() is None:
+            ready, _, _ = select.select([conn], [], [], 1)
+            if not ready:
+                continue
+            line = reader.readline(4096)
+            if not line:
+                return
+            try:
+                size = geometry(json.loads(line).get('size', ''))
+            except (ValueError, AttributeError):
+                size = None
+            if size and size != (self.heads[head]['width'], self.heads[head]['height']):
+                try:
+                    self.set_mode(self.outputs[head], *size)
+                except (RuntimeError, subprocess.TimeoutExpired) as error:
+                    print(error, file=sys.stderr, flush=True)
+                    continue
+                with self.lock:
+                    self.heads[head]['width'], self.heads[head]['height'] = size
+                    self.write_heads()
+
+    def close(self, head):
+        process = self.heads.get(head, {}).get('process')
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        try:
+            self.swaymsg('output', self.outputs[head], 'disable')
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.unlink(os.path.join(self.runtime, f'auth-{head}'))
+        except FileNotFoundError:
+            pass
+        with self.lock:
+            self.heads.pop(head, None)
+            self.write_heads()
+
+
+def xauth_entry(cookie):
+    """An Xauthority record for any display, as the server's -auth file."""
+    def field(data):
+        return struct.pack('>H', len(data)) + data
+    return struct.pack('>H', 0xffff) + field(b'') + field(b'') + field(b'MIT-MAGIC-COOKIE-1') + field(cookie)
+
+
+def read_xauthority(path):
+    """MIT-MAGIC-COOKIE-1 values in an Xauthority file, in hex, without repeats."""
+    cookies = []
+    with open(path, 'rb') as f:
+        data = f.read()
+    position = 0
+    try:
+        while position < len(data):
+            position += 2
+            fields = []
+            for _ in range(4):
+                (length,) = struct.unpack_from('>H', data, position)
+                position += 2
+                fields.append(data[position:position + length])
+                position += length
+            if fields[2] == b'MIT-MAGIC-COOKIE-1' and len(fields[3]) == 16:
+                value = binascii.hexlify(fields[3]).decode()
+                if value not in cookies:
+                    cookies.append(value)
+    except struct.error:
+        pass
+    return cookies
+
+
+def read_display(fd, process):
+    data = b''
+    deadline = time.monotonic() + 15
+    try:
+        while b'\n' not in data:
+            if time.monotonic() > deadline or process.poll() is not None:
+                raise RuntimeError('Xwayland did not report its display')
+            ready, _, _ = select.select([fd], [], [], .2)
+            if ready:
+                chunk = os.read(fd, 64)
+                if not chunk:
+                    raise RuntimeError('Xwayland closed its display pipe')
+                data += chunk
+    finally:
+        os.close(fd)
+    return int(data.strip())
+
+
+def wait_socket(display, process):
+    path = f'/tmp/.X11-unix/X{display}'
+    for _ in range(300):
+        if os.path.exists(path):
+            return
+        if process.poll() is not None:
+            raise RuntimeError(f'Xwayland :{display} exited with {process.returncode}')
+        time.sleep(.05)
+    raise RuntimeError(f'Xwayland :{display} did not open its socket within 15 s')
+
+
+# Xtigervnc options that take a value; any other option with one is unknown.
+VALUED = {'-geometry', '-depth', '-rfbport', '-rfbunixpath', '-rfbunixmode', '-auth', '-nolisten', '-SecurityTypes',
+          '-PasswordFile', '-displayfd', '-rendernode', '-desktop', '-FrameRate', '-pixelformat', '-dpi'}
+FLAGS = {'-localhost', '-AlwaysShared', '-NeverShared'}
+
+
+class Unsupported(Exception):
+    pass
+
+
+def xvnc_arguments(argv):
+    """The parts of an Xtigervnc command line a GPU display needs."""
+    options, display = {}, None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if re.match(r'^:[0-9]+$', arg):
+            display = int(arg[1:])
+        elif arg in FLAGS:
+            options[arg] = True
+        elif arg in VALUED:
+            if i + 1 >= len(argv):
+                raise Unsupported(f'{arg} needs a value')
+            options[arg] = argv[i + 1]
+            i += 1
+        else:
+            raise Unsupported(f'unknown Xtigervnc argument {arg}')
+        i += 1
+    size = geometry(options.get('-geometry', '1024x768'))
+    if not size:
+        raise Unsupported(f'geometry {options.get("-geometry")}')
+    if '-rfbunixpath' in options:
+        listen = 'unix:' + options['-rfbunixpath']
+    elif options.get('-rfbport', '5900') != '-1':
+        host = '127.0.0.1' if options.get('-localhost') else '0.0.0.0'
+        listen = f'tcp:{host}:{int(options.get("-rfbport", "5900"))}'
+    else:
+        raise Unsupported('no VNC address')
+    security = options.get('-SecurityTypes', 'VncAuth')
+    if security not in ('VncAuth', 'None'):
+        raise Unsupported(f'security types {security}')
+    password = options.get('-PasswordFile') if security == 'VncAuth' else None
+    if security == 'VncAuth' and not password:
+        raise Unsupported('VncAuth without -PasswordFile')
+    displayfd = int(options['-displayfd']) if '-displayfd' in options else None
+    return {'display': display, 'size': size, 'listen': listen, 'password': password,
+            'auth': options.get('-auth'), 'displayfd': displayfd}
+
+
+def load_display_input():
+    for name in ('display-input', 'display-input.py'):
+        path = os.path.join(HERE, name)
+        if os.path.exists(path):
+            loader = importlib.machinery.SourceFileLoader('display_input', path)
+            spec = importlib.util.spec_from_loader('display_input', loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+            return module
+    raise SystemExit(f'display-input is missing from {HERE}')
+
+
+def run_x(argv):
+    try:
+        args = xvnc_arguments(argv)
+    except (Unsupported, ValueError) as error:
+        print(f'gpu-display: {error}', file=sys.stderr, flush=True)
+        return NO_GPU
+    if not os.path.exists(BROKER):
+        return NO_GPU
+    request = {'geometry': '%dx%d' % args['size']}
+    if args['display'] is not None:
+        request['display'] = args['display']
+    if args['auth']:
+        try:
+            request['cookies'] = read_xauthority(args['auth'])
+        except OSError as error:
+            print(f'gpu-display: {error}', file=sys.stderr, flush=True)
+            return NO_GPU
+        if not request['cookies']:
+            print(f'gpu-display: no MIT-MAGIC-COOKIE-1 in {args["auth"]}', file=sys.stderr, flush=True)
+            return NO_GPU
+    try:
+        broker = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        broker.settimeout(30)
+        broker.connect(BROKER)
+        broker.sendall(json.dumps(request).encode() + b'\n')
+        reply = json.loads(broker.makefile('rb').readline(4096) or b'{}')
+    except (OSError, ValueError) as error:
+        print(f'gpu-display: broker: {error}', file=sys.stderr, flush=True)
+        return NO_GPU
+    if 'display' not in reply:
+        print(f'gpu-display: {reply.get("error", "no reply from the broker")}', file=sys.stderr, flush=True)
+        return NO_GPU
+    broker.settimeout(None)
+    display, head = reply['display'], reply['head']
+    os.environ['DISPLAY'] = f':{display}'
+    module = load_display_input()
+    password = module.read_password_file(args['password']) if args['password'] else None
+    lock = threading.Lock()
+
+    def report(width, height):
+        with lock:
+            try:
+                broker.sendall(json.dumps({'size': f'{width}x{height}'}).encode() + b'\n')
+            except OSError:
+                pass
+
+    server = module.Server(args['listen'], password, name=f'gpu-head-{head}', on_size=report)
+    # The caller learns the display once input is served, as from Xtigervnc.
+    if args['displayfd'] is not None:
+        os.write(args['displayfd'], f'{display}\n'.encode())
+        os.close(args['displayfd'])
+
+    def watch():
+        try:
+            while broker.recv(4096):
+                pass
+        except OSError:
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=watch, daemon=True).start()
+    server.run()
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['serve']:
+        broker = Broker()
+        broker.start()
+        broker.serve()
+        return 0
+    if argv[:1] == ['x']:
+        status = run_x(argv[1:])
+        if status == NO_GPU:
+            os.execv(XTIGERVNC, [XTIGERVNC] + argv[1:])
+        return status
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

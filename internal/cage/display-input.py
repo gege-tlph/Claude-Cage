@@ -679,11 +679,14 @@ class XBackend:
 # --- server loop ---------------------------------------------------------------
 
 class Server:
-    def __init__(self, listen, password, backend_factory=XBackend, name='Cage lite'):
+    def __init__(self, listen, password, backend_factory=XBackend, name='x11', on_size=None):
         self.password = password
         self.name = name
+        self.on_size = on_size
         self.sessions = {}
         self.backend = backend_factory(self)
+        if on_size:
+            on_size(*self.backend.size())
         self.sel = selectors.DefaultSelector()
         self.listener = self._listen(listen)
         self.sel.register(self.listener, selectors.EVENT_READ, 'listen')
@@ -726,6 +729,8 @@ class Server:
             session.notify_clipboard()
 
     def size_changed(self):
+        if self.on_size:
+            self.on_size(*self.backend.size())
         for session in self.sessions.values():
             session.send_update()
 

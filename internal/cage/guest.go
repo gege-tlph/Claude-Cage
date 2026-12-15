@@ -94,10 +94,26 @@ var displayDensity string
 //go:embed display-governor.py
 var displayGovernor string
 
+// The desktops' display server (display-server.sh): a GPU output through
+// gpu-display.py and display-input.py when the guest offers them
+// (GPUDisplayScript), Xtigervnc otherwise.
+var (
+	//go:embed display-server.sh
+	displayServer string
+	//go:embed gpu-display.py
+	gpuDisplay string
+	//go:embed display-input.py
+	displayInput string
+)
+
 func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
-	return "sudo install -d -m 0755 /usr/local/libexec\n" +
+	script := "sudo install -d -m 0755 /usr/local/libexec\n" +
 		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
+	for _, file := range []struct{ name, body string }{{"display-server", displayServer}, {"gpu-display", gpuDisplay}, {"display-input", displayInput}} {
+		script += "sudo tee /usr/local/libexec/" + file.name + " >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 /usr/local/libexec/" + file.name + "\n"
+	}
+	return script
 }
 
 //go:embed browser-phone.mjs

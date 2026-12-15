@@ -1,0 +1,90 @@
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+loader = importlib.machinery.SourceFileLoader('gpu_display', str(Path(__file__).with_name('gpu-display.py')))
+spec = importlib.util.spec_from_loader('gpu_display', loader)
+gd = importlib.util.module_from_spec(spec)
+loader.exec_module(gd)
+
+
+class XvncArgumentsTest(unittest.TestCase):
+    def test_browser_display(self):
+        args = gd.xvnc_arguments(':77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp '
+                                 '-SecurityTypes VncAuth -PasswordFile /home/b/.vnc/passwd -AlwaysShared'.split())
+        self.assertEqual(args, {'display': 77, 'size': (2880, 1800), 'listen': 'tcp:127.0.0.1:15900',
+                                'password': '/home/b/.vnc/passwd', 'auth': None, 'displayfd': None})
+
+    def test_browser_display_with_render_node(self):
+        args = gd.xvnc_arguments(':77 -rendernode /dev/dri/renderD128 -geometry 2880x1800 -rfbport 15900 -localhost '
+                                 '-SecurityTypes VncAuth -PasswordFile p'.split())
+        self.assertEqual(args['size'], (2880, 1800))
+
+    def test_account_desktop(self):
+        args = gd.xvnc_arguments(['-displayfd', '3', '-geometry', '2560x1600', '-depth', '24', '-rfbport', '-1',
+                                  '-rfbunixpath', '/run/user/1000/x/vnc.sock', '-rfbunixmode', '0600', '-auth',
+                                  '/run/user/1000/x/Xauthority', '-nolisten', 'tcp', '-SecurityTypes', 'VncAuth',
+                                  '-PasswordFile', '/run/user/1000/x/vnc-password'])
+        self.assertEqual(args, {'display': None, 'size': (2560, 1600), 'listen': 'unix:/run/user/1000/x/vnc.sock',
+                                'password': '/run/user/1000/x/vnc-password', 'auth': '/run/user/1000/x/Xauthority',
+                                'displayfd': 3})
+
+    def test_claude_desktop_session(self):
+        args = gd.xvnc_arguments([':12', '-geometry', '1600x1000', '-depth', '24', '-rfbport', '-1', '-rfbunixpath', 's',
+                                  '-rfbunixmode', '0600', '-nolisten', 'tcp', '-auth', 'a', '-SecurityTypes', 'VncAuth',
+                                  '-PasswordFile', 'p', '-AlwaysShared'])
+        self.assertEqual((args['display'], args['listen'], args['auth']), (12, 'unix:s', 'a'))
+
+    def test_unknown_or_unsafe_arguments_fall_back(self):
+        for argv in (['-geometry', '800x600', '-rfbport', '5901', '-inetd'],
+                     ['-geometry', '800x600', '-rfbport', '-1'],
+                     ['-geometry', '9000x600', '-rfbport', '5901', '-SecurityTypes', 'None'],
+                     ['-geometry', '800x600', '-rfbport', '5901', '-SecurityTypes', 'Plain'],
+                     ['-geometry', '800x600', '-rfbport', '5901'],
+                     ['-geometry']):
+            with self.assertRaises(gd.Unsupported, msg=argv):
+                gd.xvnc_arguments(argv)
+
+    def test_no_security_needs_no_password(self):
+        args = gd.xvnc_arguments(['-geometry', '800x600', '-rfbport', '5901', '-SecurityTypes', 'None'])
+        self.assertEqual((args['listen'], args['password']), ('tcp:0.0.0.0:5901', None))
+
+
+class XauthorityTest(unittest.TestCase):
+    def test_cookies_round_trip(self):
+        one, two = bytes(range(16)), bytes(range(16, 32))
+        def entry(family, address, number, name, data):
+            field = lambda b: struct.pack('>H', len(b)) + b
+            return struct.pack('>H', family) + field(address) + field(number) + field(name) + field(data)
+        data = (entry(256, b'host', b'0', b'MIT-MAGIC-COOKIE-1', one) + entry(256, b'host', b'7', b'MIT-MAGIC-COOKIE-1', one) +
+                entry(256, b'host', b'7', b'XDM-AUTHORIZATION-1', bytes(16)) + gd.xauth_entry(two))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'Xauthority')
+            with open(path, 'wb') as f:
+                f.write(data + b'\x01')
+            self.assertEqual(gd.read_xauthority(path), [one.hex(), two.hex()])
+
+
+class GeometryTest(unittest.TestCase):
+    def test_limits(self):
+        self.assertEqual(gd.geometry('320x200'), (320, 200))
+        self.assertEqual(gd.geometry('8192x8192'), (8192, 8192))
+        for text in ('8193x100', '99x100', '0x0', '640x480 ', 'x', '', None, '640X480'):
+            self.assertIsNone(gd.geometry(text), text)
+
+
+class ConnectorsTest(unittest.TestCase):
+    def test_virtual_outputs_in_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('card0', 'card0-Virtual-10', 'card0-Virtual-2', 'card0-Virtual-1', 'renderD128', 'card1-HDMI-A-1', 'version'):
+                os.mkdir(os.path.join(d, name))
+            self.assertEqual(gd.connectors(d), ['Virtual-1', 'Virtual-2', 'Virtual-10'])
+        self.assertEqual(gd.connectors(os.path.join(tempfile.gettempdir(), 'no-such-drm')), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

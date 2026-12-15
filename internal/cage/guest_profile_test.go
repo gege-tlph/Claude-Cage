@@ -51,7 +51,7 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		if dependencies < 0 || dri <= dependencies {
 			t.Fatalf("%s checks DRI3 before installing TigerVNC", name)
 		}
-		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl", "/usr/bin/Xtigervnc :77 -rendernode /dev/dri/renderD128"} {
+		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl", "/usr/local/libexec/display-server :77 -rendernode /dev/dri/renderD128"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses the configured graphics/home path %q", name, want)
 			}
@@ -66,7 +66,7 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		}
 	}
 	desktop := p.Linux(ClaudeDesktopProvisionScript())
-	if !strings.Contains(desktop, `Xtigervnc "$DISPLAY" -rendernode /dev/dri/renderD128`) || p.Linux(desktop) != desktop {
+	if !strings.Contains(desktop, `/usr/local/libexec/display-server "$DISPLAY" -rendernode /dev/dri/renderD128`) || p.Linux(desktop) != desktop {
 		t.Fatal("Desktop display does not retain the chosen render node")
 	}
 	cmd := exec.Command("bash", "-n")

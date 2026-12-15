@@ -166,6 +166,7 @@ stub_python() { cat >/dev/null; }
 			script := claudeDesktopSession
 			script = strings.ReplaceAll(script, "/run/desktop-session", runtimeDir)
 			script = strings.ReplaceAll(script, "/usr/local/libexec/display-governor", filepath.Join(dir, "missing-governor"))
+			script = strings.ReplaceAll(script, "/usr/local/libexec/display-server", "Xtigervnc")
 			script = strings.ReplaceAll(script, "/usr/local/libexec/desktop-files", "stub_desktop_files")
 			script = strings.ReplaceAll(script, "/usr/local/libexec/input-session", "stub_app")
 			script = strings.ReplaceAll(script, "/usr/bin/python3", "stub_python")
