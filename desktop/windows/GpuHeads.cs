@@ -30,6 +30,11 @@ internal sealed class GpuHeads
         // the state before. (A posted SetWindowPos that shows an owned window
         // still visible when it is posted is lost after a posted hide.)
         public bool Shown;
+        // A hide is posted Linger after it was asked for, unless the window
+        // is shown again before (HideAt, 0 for none); Hiding: one posted to a
+        // shown window that QEMU has not taken yet. A show waits for it.
+        public long HideAt;
+        public bool Hiding;
         public Point Parked;
         // The size shown while it changes: the window follows once it has
         // stayed the same for Steady.
@@ -66,6 +71,10 @@ internal sealed class GpuHeads
     // A window given a new size shows nothing until QEMU draws it again,
     // within two of its display loops.
     private static readonly TimeSpan Present = TimeSpan.FromMilliseconds(70);
+    // The page hides a head and shows it again at once when its screen
+    // connects again (the window restored from the taskbar): the window keeps
+    // showing meanwhile, off the screens, with no thumbnail.
+    private static readonly TimeSpan Linger = TimeSpan.FromMilliseconds(250);
     private readonly System.Windows.Forms.Timer settle = new() { Interval = 30 };
     // The page's zoom at the last placement.
     private double zoom = 1;
@@ -98,6 +107,8 @@ internal sealed class GpuHeads
             Drop(head);
             head.Window = Find(index);
             head.Size = Size.Empty;
+            head.HideAt = 0;
+            head.Hiding = false;
             if (head.Window == IntPtr.Zero) return false;
             Adopt(head.Window);
         }
@@ -129,20 +140,25 @@ internal sealed class GpuHeads
         settle.Stop();
         foreach (var head in heads.Values)
         {
-            Hide(head);
-            if (IsWindow(head.Window)) SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
+            Drop(head);
+            if (!IsWindow(head.Window)) continue;
+            ShowWindowAsync(head.Window, SW_HIDE);
+            SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
         settle.Dispose();
     }
 
-    private static void Hide(Head head)
+    // The thumbnails go at once; the window hides after Linger (Settle).
+    private void Hide(Head head)
     {
         Drop(head);
         head.Wanted = Size.Empty;
         head.Held = false;
         head.Shown = false;
-        if (IsWindow(head.Window)) ShowWindowAsync(head.Window, SW_HIDE);
+        if (!IsWindow(head.Window) || head.HideAt != 0) return;
+        head.HideAt = Environment.TickCount64 + (long)Linger.TotalMilliseconds;
+        settle.Start();
     }
 
     // The size of the head's picture, for a still (gpu-head.mjs
@@ -202,15 +218,31 @@ internal sealed class GpuHeads
         }
     }
 
-    // Sizes that have held for Steady go to the windows; a window that took
-    // its new size has its thumbnails placed again.
+    // Hides that lingered go to the windows, and a show waiting for one
+    // follows once QEMU took it; sizes that have held for Steady go to the
+    // windows; a window that took its new size has its thumbnails placed
+    // again.
     private void Settle()
     {
         var waiting = false;
         var now = Environment.TickCount64;
         foreach (var head in heads.Values)
         {
-            if (!IsWindow(head.Window) || head.Last == null) { head.Wanted = Size.Empty; continue; }
+            if (!IsWindow(head.Window)) { head.Wanted = Size.Empty; head.HideAt = 0; head.Hiding = false; continue; }
+            if (head.HideAt != 0)
+            {
+                if (now < head.HideAt) { waiting = true; continue; }
+                head.HideAt = 0;
+                head.Hiding = IsWindowVisible(head.Window);
+                ShowWindowAsync(head.Window, SW_HIDE);
+            }
+            if (head.Hiding)
+            {
+                if (IsWindowVisible(head.Window)) { waiting = true; continue; }
+                head.Hiding = false;
+                if (head.Last != null) { Place(head, zoom); waiting = true; continue; }
+            }
+            if (head.Last == null) { head.Wanted = Size.Empty; continue; }
             if (!head.Wanted.IsEmpty)
             {
                 if (now - head.WantedSince < (long)Steady.TotalMilliseconds) waiting = true;
@@ -247,6 +279,7 @@ internal sealed class GpuHeads
     private static bool Drawn(Head head)
     {
         var now = Environment.TickCount64;
+        if (!IsWindowVisible(head.Window)) { head.Fit = 0; return false; }
         if (!head.Wanted.IsEmpty) return false;
         if (now - head.Resized >= (long)Follow.TotalMilliseconds) return true;
         if (!GetClientRect(head.Window, out var client) || new Size(client.Right - client.Left, client.Bottom - client.Top) != head.Size)
@@ -294,6 +327,16 @@ internal sealed class GpuHeads
         // screens changed, else once the size has held (Settle).
         var parking = Parking();
         var size = new Size(rect.W, rect.H);
+        // A hide not posted yet is dropped; one posted that QEMU has not
+        // taken yet is waited for (Settle).
+        head.HideAt = 0;
+        if (head.Hiding)
+        {
+            Drop(head);
+            head.Held = true;
+            settle.Start();
+            return;
+        }
         if (head.Parked != parking || head.Size.IsEmpty || !head.Shown || !IsWindowVisible(head.Window))
         {
             head.Parked = parking;
@@ -310,6 +353,10 @@ internal sealed class GpuHeads
             settle.Start();
         }
         else head.Wanted = Size.Empty;
+        // The thumbnail of a window not shown is the Desktop Window
+        // Manager's stand-in, its icon on white: the thumbnails wait until
+        // QEMU has shown the window and it has drawn (Settle).
+        if (!IsWindowVisible(head.Window)) head.Held = true;
         // The page shows the picture itself while the canvas moves.
         if (report.Still)
         {
