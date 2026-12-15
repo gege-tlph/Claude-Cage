@@ -9,7 +9,8 @@ import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
 import { useAfterUnlock } from "./account-lock.js";
 import { native, nativeAvailable } from "./api";
-import { trackGpuHead } from "./gpu-head.mjs";
+import { getClientContext } from "./client-context.mjs";
+import { gpuHead, trackGpuHead } from "./gpu-head.mjs";
 import "./screen-connection.css";
 
 // One remote screen (noVNC) as the viewer sees it while its connection comes
@@ -30,7 +31,9 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   const view = useRef(), frozen = useRef(), frozenFrame = useRef();
   const [attempt, setAttempt] = useState(0),
     [state, setState] = useState(null),
-    [nudged, setNudged] = useState(false);
+    [nudged, setNudged] = useState(false),
+    // A GPU output's picture that this window cannot show (gpu-head.mjs).
+    [headUnseen, setHeadUnseen] = useState(false);
   const machine = useRef(null);
   if (!machine.current) machine.current = screenConnection({ onChange: setState, onAttempt: setAttempt });
   const shown = state || machine.current.state();
@@ -88,6 +91,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     refs: { frozen, frozenFrame },
     nudged,
     nudge,
+    headUnseen,
     // An attempt this screen still waits on (others are late news).
     wants: (id) => Boolean(id) && machine.current.current(id),
     // Without a picture the keyboard waits on the frozen layer, and goes to
@@ -111,13 +115,21 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           canvas = container.querySelector("canvas");
           connection.connected(id);
           stopFrame = onFirstFrame(client, () => { if (!closed) connection.framed(id); });
-          // A display on its own GPU output: the Windows shell shows it over
-          // the canvas (gpu-head.mjs).
-          if (nativeAvailable()) {
-            stopHead = trackGpuHead(client, container, {
-              post: (report) => { void native("gpuHead", report).catch(() => {}); },
-              isShown: () => Boolean(props.current.visible && latest.current.shown),
-            });
+          // A display on its own GPU output: only the Windows shell of the
+          // computer the environment runs on can show it, over the canvas
+          // (gpu-head.mjs).
+          if (gpuHead(client._fbName) >= 0) {
+            const context = getClientContext();
+            if (nativeAvailable() && context.mode === "local" && !context.client_only) {
+              stopHead = trackGpuHead(client, container, {
+                post: (report) => {
+                  void native("gpuHead", report).then(
+                    (placed) => { if (!closed && !report.hide) setHeadUnseen(placed === false); },
+                    () => {});
+                },
+                isShown: () => Boolean(props.current.visible && latest.current.shown),
+              });
+            } else setHeadUnseen(true);
           }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).
           releasePointer(client, heldAtDrop.current, RFB.messages);
@@ -135,6 +147,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           if (closed) return;
           stopFrame?.();
           stopHead?.(); stopHead = null;
+          setHeadUnseen(false);
           const hadFocus = inputFocused || container.contains(document.activeElement);
           if (connected) heldAtDrop.current = pointer?.held() || null;
           pointer?.dispose();
@@ -207,7 +220,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
 // has an app to reopen. icon: the application's picture in place of the crab.
 export function ScreenCover({ screen, onReopen, icon = "" }) {
   const tr = useTranslation();
-  const { shown, machine, refs, nudged, nudge } = screen;
+  const { shown, machine, refs, nudged, nudge, headUnseen } = screen;
   const [reopening, setReopening] = useState(false);
   const reopen = () => {
     if (reopening || !onReopen) return;
@@ -223,6 +236,9 @@ export function ScreenCover({ screen, onReopen, icon = "" }) {
       <div ref={refs.frozenFrame} className="remote-frozen-frame" />
       {shown.label && <div className={`remote-reconnecting${nudged ? " pulse" : ""}`} role="status">{tr("正在重新连接")}</div>}
     </div>
+    {!veil && shown.shown && headUnseen && (
+      <Veil key="gpu" title={tr("GPU 画面仅本机窗口可见")} icon={icon} className="screen-veil" />
+    )}
     {veil === "waiting" && (
       // The first connection is a wait like the environment's: the same
       // veil and animation (environment-veil.jsx), shown only when the

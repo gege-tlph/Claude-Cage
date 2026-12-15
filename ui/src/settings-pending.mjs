@@ -10,7 +10,7 @@ const NAMES = {
   exit_policy: "IP 变化规则", direct_lan: "局域网直连",
   timezone: "时区", auto_timezone: "时区", locale: "系统语言", auto_language: "系统语言", browser_language: "网页首选语言",
   clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令", reuse_claude_login: "使用无痕标签页登录 Claude",
-  balanced_display: "优先流畅", project_file_cache: "项目文件缓存", transfer_allow_unclean: "允许未支持格式原样传递",
+  balanced_display: "优先流畅", project_file_cache: "项目文件缓存", gpu_display: "GPU 显示", transfer_allow_unclean: "允许未支持格式原样传递",
   keyboard: "键盘习惯", mobile_relay: "远程连接",
 };
 
@@ -78,7 +78,7 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
 // Saved settings the running environment reads only at its next start
 // (restart_pending.go): with only these changed, the page may apply them
 // now with a restart or leave them for the next start.
-export const RESTART_TIME_SETTINGS = ["balanced_display", "project_file_cache"];
+export const RESTART_TIME_SETTINGS = ["balanced_display", "project_file_cache", "gpu_display"];
 
 // restartTimeChanges names those the draft sets to something other than what
 // the running environment uses. pending is the status's restart_pending: a

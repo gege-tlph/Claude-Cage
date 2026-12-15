@@ -21,7 +21,8 @@ import (
 // with it is made again without it, and that is kept for this host until
 // its GPU, its Windows build or Cage changes.
 const (
-	// GPUDisplayEnv set to 1 turns the GPU display on.
+	// GPUDisplayEnv set to 1 turns the GPU display on (the workbench sets
+	// it for a start when the setting is on).
 	GPUDisplayEnv   = "CAGE_GPU_DISPLAY"
 	gpuHeads        = 8
 	gpuOutputWidth  = 1280
@@ -51,19 +52,40 @@ func prepareGPUDisplay(dir string) (string, error) {
 	return fingerprint, gpuchoice.Set(dir, request)
 }
 
-func gpuDisplayFor(dir string) (gpuchoice.Request, string, string) {
-	if runtime.GOOS != "windows" || os.Getenv(GPUDisplayEnv) != "1" {
-		return gpuchoice.Request{}, "", "off"
+// GPUDisplayHost says whether this host can give the guest the GPU
+// display: "" off Windows, else "ready" or "unavailable" (no Direct3D 12
+// GPU, or Mesa's files missing beside QEMU).
+func GPUDisplayHost() string {
+	if runtime.GOOS != "windows" {
+		return ""
 	}
+	if _, reason := gpuDisplayHost(); reason != "" {
+		return "unavailable"
+	}
+	return "ready"
+}
+
+func gpuDisplayHost() (HostGPU, string) {
 	qemuDir := os.Getenv("AGENT_VM_QEMU_DIR")
 	for _, name := range mesaRuntime {
 		if _, err := os.Stat(filepath.Join(qemuDir, name)); err != nil {
-			return gpuchoice.Request{}, "", fmt.Sprintf("%s is missing from the QEMU directory %q", name, qemuDir)
+			return HostGPU{}, fmt.Sprintf("%s is missing from the QEMU directory %q", name, qemuDir)
 		}
 	}
 	gpu, err := ProbeHostGPU()
 	if err != nil {
-		return gpuchoice.Request{}, "", "no usable GPU: " + err.Error()
+		return HostGPU{}, "no usable GPU: " + err.Error()
+	}
+	return gpu, ""
+}
+
+func gpuDisplayFor(dir string) (gpuchoice.Request, string, string) {
+	if runtime.GOOS != "windows" || os.Getenv(GPUDisplayEnv) != "1" {
+		return gpuchoice.Request{}, "", "off"
+	}
+	gpu, reason := gpuDisplayHost()
+	if reason != "" {
+		return gpuchoice.Request{}, "", reason
 	}
 	fingerprint := gpuFingerprint(gpu)
 	if fallback, ok := readGPUFallback(dir); ok {

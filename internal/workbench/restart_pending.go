@@ -19,6 +19,7 @@ import (
 type appliedSettings struct {
 	BalancedDisplay  bool
 	ProjectFileCache bool
+	GPUDisplay       bool
 	Resources        cage.ResourceAllocation
 	resourcesKnown   bool
 	// diskGiB is the size the VM's disk has now (its lima.yaml), 0 unknown.
@@ -39,7 +40,7 @@ func (s *Server) savedRestartSettings() appliedSettings {
 	s.mu.Lock()
 	p := s.preferences
 	s.mu.Unlock()
-	return appliedSettings{BalancedDisplay: p.BalancedDisplay, ProjectFileCache: p.ProjectFileCache, Resources: allocation, resourcesKnown: err == nil, diskGiB: disk}
+	return appliedSettings{BalancedDisplay: p.BalancedDisplay, ProjectFileCache: p.ProjectFileCache, GPUDisplay: p.GPUDisplay, Resources: allocation, resourcesKnown: err == nil, diskGiB: disk}
 }
 
 // markApplied records the settings an environment start is about to use.
@@ -68,6 +69,9 @@ func (s *Server) restartPendingLocked(running bool, now appliedSettings) []strin
 	}
 	if in.ProjectFileCache != now.ProjectFileCache {
 		pending = append(pending, "project_file_cache")
+	}
+	if in.GPUDisplay != now.GPUDisplay {
+		pending = append(pending, "gpu_display")
 	}
 	if in.resourcesKnown && now.resourcesKnown {
 		inMemory, inCPUs, inErr := in.Resources.Limits(cage.HostMemory{})
@@ -116,6 +120,8 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 			next.BalancedDisplay, preferences = applied.BalancedDisplay, true
 		case "project_file_cache":
 			next.ProjectFileCache, preferences = applied.ProjectFileCache, true
+		case "gpu_display":
+			next.GPUDisplay, preferences = applied.GPUDisplay, true
 		default:
 			resources = true
 		}
@@ -143,6 +149,7 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 		s.mu.Lock()
 		s.preferences.BalancedDisplay = next.BalancedDisplay
 		s.preferences.ProjectFileCache = next.ProjectFileCache
+		s.preferences.GPUDisplay = next.GPUDisplay
 		s.mu.Unlock()
 	}
 	saved = s.savedRestartSettings()

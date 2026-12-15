@@ -1033,6 +1033,15 @@ export function SettingsPanel({
                     <input type="checkbox" role="switch" checked={draft.balanced_display}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
+                  {current.gpu_display_host && <label className="settings-row settings-switch-row" title={tr("浏览器和桌面的画面由显卡直接显示在这台电脑的窗口里。")}>
+                    <span className="settings-row-copy">
+                      <strong>{tr("GPU 显示（实验）")}</strong>
+                      {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}
+                    </span>
+                    <input type="checkbox" role="switch" checked={Boolean(draft.gpu_display)}
+                      disabled={current.gpu_display_host !== "ready" && !current.gpu_display}
+                      onChange={(event) => update("gpu_display", event.target.checked)} />
+                  </label>}
                   {typeof current.project_file_cache === "boolean" && <label className="settings-row settings-switch-row" title={tr("减少读取项目文件时与本机的往返。在本机上所做的改动最多 20 秒后在环境中可见，也可以在项目栏点“刷新项目文件”立即同步。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("项目文件缓存")}</strong>

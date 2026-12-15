@@ -31,6 +31,9 @@ type Preferences struct {
 	// for a high-density screen (displayDensity). Owned by the server.
 	DisplayDensityChecked bool `json:"display_density_checked,omitempty"`
 	ProjectFileCache      bool `json:"project_file_cache"`
+	// GPUDisplay gives the guest's desktops a GPU output each, drawn in this
+	// computer's window (vm.GPUDisplayEnv). Read at a start; off by default.
+	GPUDisplay bool `json:"gpu_display,omitempty"`
 	// HostTools lets Claude in the environment run commands on this computer.
 	HostTools bool `json:"host_tools,omitempty"`
 	// HostPluginsOff names the plugins the user turned off, separated by
@@ -194,6 +197,9 @@ type Settings struct {
 	// BindRelayActive: the core runs in the compatibility mode now. Shown
 	// only, never saved.
 	BindRelayActive bool `json:"bind_relay_active,omitempty"`
+	// GPUDisplayHost: vm.GPUDisplayHost(), "" where the setting does not
+	// apply. Shown only, never saved.
+	GPUDisplayHost string `json:"gpu_display_host,omitempty"`
 }
 type Location struct {
 	IP                       string    `json:"ip"`

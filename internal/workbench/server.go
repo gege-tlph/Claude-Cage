@@ -71,6 +71,8 @@ type Server struct {
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
+	// gpuDisplayInstall replaces the guest maintenance run in tests.
+	gpuDisplayInstall func(context.Context, string) error
 	desktopViews           displayViewDemand
 	desktopDisplayUpdate   func(bool) error
 	browserTabReload       func(context.Context) error
@@ -1022,6 +1024,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	view := settingsView(c, p)
 	view.BindRelayActive = !p.BindRelayOff && s.bindRelayActive()
+	view.GPUDisplayHost = gpuDisplayHost()
 	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {
@@ -1039,6 +1042,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.MobileRelay = s.preferences.MobileRelay
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.ProjectFileCache = s.preferences.ProjectFileCache
+	input.GPUDisplay = s.preferences.GPUDisplay
 	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn

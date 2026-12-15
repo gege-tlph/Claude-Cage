@@ -369,7 +369,19 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	s.mu.Lock()
 	mirror := s.preferences.DebianMirror
 	tls12Compat := s.preferences.InstallTLS12Compat
+	gpuDisplay := s.preferences.GPUDisplay
 	s.mu.Unlock()
+	// The setting alone decides, not a variable this process inherited.
+	kept := cmd.Env[:0]
+	for _, entry := range cmd.Env {
+		if key, _, _ := strings.Cut(entry, "="); !strings.EqualFold(key, vm.GPUDisplayEnv) {
+			kept = append(kept, entry)
+		}
+	}
+	cmd.Env = kept
+	if gpuDisplay {
+		cmd.Env = append(cmd.Env, vm.GPUDisplayEnv+"=1")
+	}
 	if mirror != "" {
 		cmd.Env = append(cmd.Env, cage.DebianMirrorEnv+"="+mirror)
 	}
@@ -911,6 +923,14 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		defer cancel()
 		if err = s.setBrowserHome(ctx, token, browserHomeURL(v.Preferences)); err != nil {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
+		}
+	}
+	// Turned on while the environment runs: its parts go in now, so the
+	// next start already boots with them.
+	if !changed && !oldPrefs.GPUDisplay && v.Preferences.GPUDisplay && s.vmRunning() && gpuDisplayHost() == "ready" {
+		s.setMessage("正在安装 GPU 显示组件…")
+		if err = s.installGPUDisplay(s.operationContext()); err != nil {
+			return fmt.Errorf("GPU 显示已开启，下次启动环境时生效；现在在环境中安装它的组件失败，启动时会再装一次，桌面暂时仍用原来的显示方式：%w", err)
 		}
 	}
 	if changed && wasReady {
