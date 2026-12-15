@@ -42,6 +42,8 @@ import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, readGuestChoice, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
+import { createRefreshReporter } from "./display-refresh.mjs";
+import { hostRefresh, watchHostRefresh } from "./host-refresh.mjs";
 import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
@@ -834,6 +836,20 @@ function App() {
       await Promise.all([refreshStatus.current?.(), refreshSettings()]);
     } catch (error) { notify(tr("未能关闭 GPU 加速：{0}", error.message), "error"); }
   };
+  // The refresh rate of the screen under this window goes to the running
+  // environment, whose GPU outputs run at it (display-refresh.mjs). A remote
+  // client's screen does not show those outputs.
+  const refreshReporter = useRef(null);
+  useEffect(() => {
+    if (isRemoteClient()) return undefined;
+    const reporter = createRefreshReporter({ send: (hz) => api("/display/refresh", { hz }) });
+    refreshReporter.current = reporter;
+    reporter.rate(hostRefresh());
+    const stop = watchHostRefresh((hz) => reporter.rate(hz));
+    return () => { stop(); reporter.dispose(); refreshReporter.current = null; };
+  }, []);
+  const environmentUp = Boolean(status?.vm_running && status.ready);
+  useEffect(() => { refreshReporter.current?.environment(environmentUp); }, [environmentUp]);
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
     // Here, not in the page: by then the buttons behind it take no focus.
