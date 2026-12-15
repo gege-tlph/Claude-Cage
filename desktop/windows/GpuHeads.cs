@@ -8,8 +8,8 @@ namespace Cage.Windows;
 // The guest's GPU outputs as QEMU shows them: one SDL window per output,
 // titled cage-head-N. A remote screen whose display is on output N (desktop
 // name gpu-head-N) reports where its canvas is in the page, the part in view
-// and the page's layers over it (gpu-head.mjs). The window stays off the
-// screens at the size shown; the Desktop Window Manager draws it into this
+// and the page's layers over it (gpu-head.mjs). Zink stays cloaked on the
+// monitor and other sources stay off screen; the Desktop Window Manager draws it into this
 // window there, around those layers, as thumbnails: they take no input, so
 // the page under them keeps it.
 internal sealed class GpuHeads
@@ -79,10 +79,46 @@ internal sealed class GpuHeads
     // The page's zoom at the last placement.
     private double zoom = 1;
 
+    private readonly System.Windows.Forms.Timer monitor = new() { Interval = 2000 };
+    internal event Action<bool>? StallChanged;
+    private bool stalled;
+
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
+
+    // A static page is valid. Check the SDL message pump independently of frames.
+    private void CheckSources()
+    {
+        var hung = false;
+        if (owner.Visible && owner.WindowState != FormWindowState.Minimized)
+        {
+            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            foreach (var head in heads.Values)
+            {
+                if (!head.Shown || head.Last == null ||
+                    GetPropW(head.Window, "Cage.ZinkCloaked") == IntPtr.Zero) continue;
+                if (IsHungAppWindow(head.Window)) { hung = true; continue; }
+                if (area.Width <= 0 || area.Height <= 0) continue;
+                if (GetWindowRect(head.Window, out var r) &&
+                    (!area.Contains(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)) ||
+                     head.Parked != area.Location))
+                {
+                    head.Size = Size.Empty;
+                    Place(head, zoom);
+                }
+            }
+        }
+        if (hung == stalled) return;
+        stalled = hung;
+        StallChanged?.Invoke(hung);
+    }
+
     internal GpuHeads(Form owner, Func<Control> web)
     {
         this.owner = owner;
         this.web = web;
+        monitor.Tick += (_, _) => CheckSources();
+        monitor.Start();
         settle.Tick += (_, _) => Settle();
     }
 
@@ -146,6 +182,7 @@ internal sealed class GpuHeads
             SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
+        monitor.Dispose();
         settle.Dispose();
     }
 
@@ -322,11 +359,26 @@ internal sealed class GpuHeads
             Hide(head);
             return;
         }
-        // The window at the size shown, so that it is drawn pixel for pixel,
-        // off the screens as they are now: at once when it shows or the
-        // screens changed, else once the size has held (Settle).
         var parking = Parking();
         var size = new Size(rect.W, rect.H);
+        if (GetPropW(head.Window, "Cage.ZinkCloaked") != IntPtr.Zero)
+        {
+            // Only the source process can cloak its window. Never show it
+            // on the desktop if the application cloak has been lost.
+            if (DwmGetWindowAttribute(head.Window, DWMWA_CLOAKED, out var flags, sizeof(int)) != 0 ||
+                (flags & DWM_CLOAKED_APP) == 0)
+            {
+                Hide(head);
+                return;
+            }
+            // On Vulkan only the part intersecting a monitor stays live.
+            // A fixed origin keeps pane drags on the normal resize timer.
+            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            if (area.Width <= 0 || area.Height <= 0) return;
+            if (!area.Contains(new Rectangle(head.Parked, head.Size))) head.Size = Size.Empty;
+            parking = area.Location;
+            size = FitSource(size, area.Size);
+        }
         // A hide not posted yet is dropped; one posted that QEMU has not
         // taken yet is waited for (Settle).
         head.HideAt = 0;
@@ -411,6 +463,20 @@ internal sealed class GpuHeads
         }
     }
 
+    internal static Size FitSource(Size requested, Size available)
+    {
+        if (requested.Width <= available.Width && requested.Height <= available.Height) return requested;
+        var ratio = Math.Min((double)available.Width / requested.Width, (double)available.Height / requested.Height);
+        return new Size(Math.Max(1, (int)Math.Floor(requested.Width * ratio)),
+                        Math.Max(1, (int)Math.Floor(requested.Height * ratio)));
+    }
+
+    private const int DWMWA_CLOAKED = 14, DWM_CLOAKED_APP = 1;
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetPropW(IntPtr window, string name);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
     // Beyond the screens' right edge, where the window shows on none.
     private static Point Parking()
     {
@@ -467,11 +533,14 @@ internal sealed class GpuHeads
     }
 
     // QEMU's window for the head: SDL's class and title, in a QEMU process.
-    // Two environments both with the head show neither.
+    // Two matches within the same installation are still ambiguous.
     private static IntPtr Find(int index)
     {
         var title = "cage-head-" + index;
         var found = new List<IntPtr>();
+        // Separate installations use the same head titles. Never adopt a
+        // source owned by a different bundled QEMU.
+        var bundled = Path.Combine(AppContext.BaseDirectory, "resources", "runtime", "qemu", "qemu-system-x86_64.exe");
         EnumWindows((window, _) => {
             var text = new StringBuilder(32);
             GetWindowText(window, text, text.Capacity);
@@ -483,10 +552,13 @@ internal sealed class GpuHeads
             try
             {
                 using var process = Process.GetProcessById((int)pid);
-                if (string.Equals(process.ProcessName, "qemu-system-x86_64", StringComparison.OrdinalIgnoreCase)) found.Add(window);
+                if (process.MainModule?.FileName is string image && Backend.SameFile(image, bundled))
+                    found.Add(window);
             }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (IOException) { }
             return true;
         }, IntPtr.Zero);
         return found.Count == 1 ? found[0] : IntPtr.Zero;

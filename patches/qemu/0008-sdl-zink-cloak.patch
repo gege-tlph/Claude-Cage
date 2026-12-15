@@ -1,0 +1,58 @@
+Keep embedded Zink sources cloaked but composed before the first show.
+Fail the GPU start if the shell cannot safely place the window.
+
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -163,6 +163,9 @@
+ 
+ if sdl.found()
+   sdl_ss = ss.source_set()
++  if host_os == 'windows'
++    sdl_ss.add(cc.find_library('dwmapi'))
++  endif
+   sdl_ss.add(sdl, sdl_image, pixman, glib, files(
+     'sdl2-2d.c',
+     'sdl2-input.c',
+--- a/ui/sdl2.c
++++ b/ui/sdl2.c
+@@ -24,6 +24,9 @@
+ /* Ported SDL 1.2 code to 2.0 by Dave Airlie. */
+ 
+ #include "qemu/osdep.h"
++#ifdef CONFIG_WIN32
++#include <dwmapi.h>
++#endif
+ #include "qemu/module.h"
+ #include "qemu/cutils.h"
+ #include "ui/console.h"
+@@ -173,6 +176,30 @@
+                                          surface_width(scon->surface),
+                                          surface_height(scon->surface),
+                                          flags);
++#ifdef CONFIG_WIN32
++    if (sdl2_embedded() && scon->opengl &&
++        g_strcmp0(g_getenv("GALLIUM_DRIVER"), "zink") == 0 &&
++        g_strcmp0(g_getenv("CAGE_SDL_CLOAK"), "1") == 0) {
++        SDL_SysWMinfo wm;
++        BOOL cloak = TRUE;
++        DWORD cloak_flags = 0;
++
++        SDL_VERSION(&wm.version);
++        if (!scon->real_window ||
++            !SDL_GetWindowWMInfo(scon->real_window, &wm) ||
++            wm.subsystem != SDL_SYSWM_WINDOWS ||
++            FAILED(DwmSetWindowAttribute(wm.info.win.window, DWMWA_CLOAK,
++                                         &cloak, sizeof(cloak))) ||
++            FAILED(DwmGetWindowAttribute(wm.info.win.window, DWMWA_CLOAKED,
++                                         &cloak_flags, sizeof(cloak_flags))) ||
++            !(cloak_flags & DWM_CLOAKED_APP) ||
++            !SetPropW(wm.info.win.window, L"Cage.ZinkCloaked", (HANDLE)1)) {
++            fprintf(stderr, "Cannot cloak embedded Zink display %d\n",
++                    scon->idx);
++            exit(EXIT_FAILURE);
++        }
++    }
++#endif
+     if (scon->opengl) {
+         const char *driver = "opengl";
+ 

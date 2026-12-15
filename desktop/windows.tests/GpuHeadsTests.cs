@@ -11,6 +11,13 @@ internal static class GpuHeadsTests
         static void Check(bool condition, string message) { if (!condition) throw new Exception("GPU heads: " + message); }
         static long Area(IEnumerable<Box> boxes) => boxes.Sum(b => (long)b.W * b.H);
 
+        // Keep a cloaked source wholly within the monitor without stretching.
+        var available = new Size(1600, 900);
+        Check(GpuHeads.FitSource(new Size(1280, 800), available) == new Size(1280, 800), "no upscale");
+        Check(GpuHeads.FitSource(new Size(3200, 1200), available) == new Size(1600, 600), "fit width");
+        Check(GpuHeads.FitSource(new Size(2000, 1800), available) == new Size(1000, 900), "fit height");
+        Check(GpuHeads.FitSource(new Size(1, 1800), available) == new Size(1, 900), "one pixel");
+
         // A hole in the middle leaves four parts around it.
         var around = GpuHeads.Subtract(new Box(0, 0, 100, 100), new Box(40, 40, 20, 20)).ToList();
         Check(around.Count == 4 && Area(around) == 100 * 100 - 20 * 20, "middle hole " + string.Join(" ", around));

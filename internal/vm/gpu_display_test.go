@@ -206,8 +206,8 @@ func TestGPURenderers(t *testing.T) {
 		t.Fatalf("kept to zink: %v", got)
 	}
 	t.Setenv(GPURendererEnv, "")
-	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeD3D12}) {
-		t.Fatalf("gpuRenderers = %v, want d3d12 alone", got)
+	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeZink, gpuModeD3D12}) {
+		t.Fatalf("gpuRenderers = %v, want zink then d3d12", got)
 	}
 	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
 		t.Fatalf("gpuModes = %v", gpuModes)
