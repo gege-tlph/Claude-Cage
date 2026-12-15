@@ -51,7 +51,13 @@ cage_prepare_debian_sources() { :; }
 			}
 		}
 		_ = os.Remove(filepath.Join(root, "sudo.log"))
-		cmd := exec.Command(shell, "-c", "set -euo pipefail\n"+env+stubs+script+"\necho setup-finished")
+		// From a file: as one argument a script of this length is cut short
+		// on Windows, and what is left of it ends without an error.
+		file := filepath.Join(root, "start.sh")
+		if err := os.WriteFile(file, []byte("set -euo pipefail\n"+env+stubs+script+"\necho setup-finished\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(shell, filepath.ToSlash(file))
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "setup-finished") {
 			t.Fatalf("the start stopped: %v\n%s", err, out)
@@ -102,6 +108,15 @@ cage_prepare_debian_sources() { :; }
 			if !strings.Contains(out, "after the environment restarts") {
 				t.Errorf("no restart notice:\n%s", out)
 			}
+			// It names its steps in order and says when it is through.
+			at := -1
+			for _, step := range []string{"CAGE_STEP gpu-packages\n", "CAGE_STEP gpu-kernel\n", "CAGE_STEP gpu-service\n", "CAGE_STEP gpu-done\n"} {
+				next := strings.Index(out, step)
+				if next <= at {
+					t.Fatalf("step %q missing or out of order:\n%s", strings.TrimSpace(step), out)
+				}
+				at = next
+			}
 			grub, _ := os.ReadFile(filepath.Join(root, "etc/default/grub.d/90-gpu-display.cfg"))
 			unit, _ := os.ReadFile(filepath.Join(root, "etc/systemd/system/gpu-display.service"))
 			if !strings.Contains(string(grub), `GRUB_DEFAULT="gnulinux-advanced-$gpu_display_root>gnulinux-$gpu_display_kernel-advanced-$gpu_display_root"`) ||
@@ -112,7 +127,10 @@ cage_prepare_debian_sources() { :; }
 			// Installed: the next start writes and reloads nothing.
 			os.WriteFile(filepath.Join(root, "installed"), nil, 0o644)
 			os.WriteFile(filepath.Join(root, "accounts"), nil, 0o644)
-			_, recorded = run(t, root, c.env, 0)
+			out, recorded = run(t, root, c.env, 0)
+			if strings.Contains(out, "CAGE_STEP") {
+				t.Errorf("second run named steps with nothing to install:\n%s", out)
+			}
 			for _, unwanted := range []string{"apt-get", "update-grub", "daemon-reload", "groupadd", "useradd"} {
 				if strings.Contains(recorded, unwanted) {
 					t.Errorf("second run did %q:\n%s", unwanted, recorded)
@@ -132,6 +150,9 @@ cage_prepare_debian_sources() { :; }
 		root := t.TempDir()
 		device(t, root, "0x1af4", "0x1050")
 		out, recorded := run(t, root, "", 1)
+		if !strings.Contains(out, "CAGE_STEP gpu-packages\n") || !strings.Contains(out, "CAGE_STEP gpu-done\n") {
+			t.Fatalf("a failed install left its steps open:\n%s", out)
+		}
 		if !strings.Contains(out, "GPU display setup failed") || strings.Contains(recorded, "useradd") {
 			t.Fatalf("a failed install went on or stopped the start:\n%s\n%s", out, recorded)
 		}

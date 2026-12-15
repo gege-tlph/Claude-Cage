@@ -80,6 +80,10 @@ type jobManager struct {
 	closed   bool
 	workers  sync.WaitGroup
 	log      jobLog
+	// gpuSteps: the running job's step list is the one a guest script began
+	// (job_steps.go gpuSteps); gpuStepsResume is the job's message before.
+	gpuSteps       bool
+	gpuStepsResume string
 }
 
 // prepare runs synchronously only for a new admission. Neither prepare nor

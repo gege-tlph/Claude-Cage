@@ -6,13 +6,17 @@
 # account that owns the outputs and the service that hands them out
 # (gpu-display). A missing part never stops the start: the desktops keep
 # Xtigervnc. Without the device and the request nothing is installed, and
-# what is there stays.
+# what is there stays. A run that has something to install names its steps
+# for the job that started it (CAGE_STEP lines: packages, boot kernel,
+# service) and says when it is through; a run that finds everything in place
+# names none.
 gpu_display_wanted=${GPU_DISPLAY_INSTALL:-}
 for gpu_display_path in /sys/bus/pci/devices/*; do
   if [ "$(cat "$gpu_display_path/vendor" 2>/dev/null)" = 0x1af4 ] && [ "$(cat "$gpu_display_path/device" 2>/dev/null)" = 0x1050 ]; then
     gpu_display_wanted=1
   fi
 done
+gpu_display_steps=
 gpu_display_setup() {
   local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
@@ -43,6 +47,8 @@ GRUB_DEFAULTS
     dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed' || missing="$missing $package"
   done
   if [ -n "$missing" ]; then
+    gpu_display_steps=1
+    echo 'CAGE_STEP gpu-packages'
     echo "Installing the GPU display packages:$missing"
     # The full package's archives are in APT's cache: try without fetching
     # the indexes first.
@@ -55,7 +61,12 @@ GRUB_DEFAULTS
     fi
     grub_changed=1
   fi
-  if [ "$grub_changed" = 1 ]; then sudo update-grub || return 1; fi
+  if [ "$grub_changed" = 1 ]; then
+    gpu_display_steps=1
+    echo 'CAGE_STEP gpu-kernel'
+    sudo update-grub || return 1
+  fi
+  if [ "$gpu_display_steps" = 1 ]; then echo 'CAGE_STEP gpu-service'; fi
   getent group gpu-desktops >/dev/null || sudo groupadd --system gpu-desktops || return 1
   if ! id -u gpu-display >/dev/null 2>&1; then
     sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --groups video,render gpu-display || return 1
@@ -100,6 +111,7 @@ UNIT
 }
 if [ "$gpu_display_wanted" = 1 ]; then
   gpu_display_setup || echo 'GPU display setup failed; the desktops keep their VNC display.' >&2
+  if [ "$gpu_display_steps" = 1 ]; then echo 'CAGE_STEP gpu-done'; fi
 fi
-unset gpu_display_wanted gpu_display_path
+unset gpu_display_wanted gpu_display_path gpu_display_steps
 unset -f gpu_display_setup

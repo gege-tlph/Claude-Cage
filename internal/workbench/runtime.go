@@ -928,7 +928,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	// Turned on while the environment runs: its parts go in now, so the
 	// next start already boots with them.
 	if !changed && !oldPrefs.GPUDisplay && v.Preferences.GPUDisplay && s.vmRunning() && gpuDisplayHost() == "ready" {
-		s.setMessage("正在安装 GPU 加速组件…")
+		s.setMessage(gpuStepsMessage)
 		if err = s.installGPUDisplay(s.operationContext()); err != nil {
 			return fmt.Errorf("GPU 加速已开启，下次启动环境时生效；现在在环境中安装它的组件失败，启动时会再装一次，桌面暂时仍用原来的显示方式：%w", err)
 		}

@@ -36,6 +36,61 @@ var jobStepLabels = map[string]string{
 	"claude":   "Claude Code",
 	"restart":  "重启浏览器与编辑器",
 	"network":  "联网检查",
+	// GPU 加速's parts (gpuSteps).
+	"gpu-packages": "软件包",
+	"gpu-kernel":   "启动内核",
+	"gpu-service":  "显示服务",
+}
+
+// gpuSteps are the parts of GPU 加速 a guest script installs
+// (gpu-display-setup.sh). No job plans them: the script runs at every start
+// and when the setting is turned on, mostly finds everything in place and
+// then names none. The first one a job without steps of its own hears
+// begins the list, and the job says what it is doing; gpuStepsDone ends the
+// list and gives the job its message back.
+var gpuSteps = []string{"gpu-packages", "gpu-kernel", "gpu-service"}
+
+const (
+	gpuStepsDone    = "gpu-done"
+	gpuStepsMessage = "正在安装 GPU 加速组件…"
+)
+
+// beginGPUStepsLocked: see gpuSteps. It reports whether key is now planned.
+func (m *jobManager) beginGPUStepsLocked(key string) bool {
+	if len(m.state.Steps) > 0 || !m.state.Running {
+		return false
+	}
+	found := false
+	steps := make([]JobStep, 0, len(gpuSteps))
+	for _, name := range gpuSteps {
+		found = found || name == key
+		steps = append(steps, JobStep{Key: name, Label: jobStepLabels[name]})
+	}
+	if !found {
+		return false
+	}
+	m.state.Steps = steps
+	m.gpuSteps, m.gpuStepsResume = true, m.state.Message
+	if m.state.Message != gpuStepsMessage {
+		m.state.Message = gpuStepsMessage
+		m.state.Stage = jobStage(m.state.Kind, gpuStepsMessage)
+		m.log.progress(m.state)
+	}
+	return true
+}
+
+func (m *jobManager) endGPUStepsLocked() {
+	if !m.gpuSteps {
+		return
+	}
+	m.gpuSteps = false
+	m.state.Steps = nil
+	// A message the job has set since stays.
+	if m.state.Running && m.state.Message == gpuStepsMessage && m.gpuStepsResume != gpuStepsMessage {
+		m.state.Message = m.gpuStepsResume
+		m.state.Stage = jobStage(m.state.Kind, m.gpuStepsResume)
+		m.log.progress(m.state)
+	}
 }
 
 // jobStepMessages: the job's message while the step runs, when the step's
@@ -79,6 +134,11 @@ func (m *jobManager) beginStepLocked(key string) {
 	if !m.state.Running {
 		return
 	}
+	if key == gpuStepsDone {
+		m.endGPUStepsLocked()
+		return
+	}
+	m.beginGPUStepsLocked(key)
 	at := -1
 	for i, step := range m.state.Steps {
 		if step.Key == key {
@@ -121,6 +181,7 @@ func (m *jobManager) stepLine(line string) bool {
 func (m *jobManager) finishStepsLocked(succeeded bool) {
 	now := time.Now()
 	m.state.ended = now
+	m.gpuSteps = false
 	if len(m.state.Steps) == 0 {
 		return
 	}
