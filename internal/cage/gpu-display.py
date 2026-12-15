@@ -78,6 +78,18 @@ def connectors(root='/sys/class/drm'):
     return [name for _, name in sorted(found)]
 
 
+def clear_sockets(directory):
+    """Removes what an earlier run left in the outputs' runtime directory:
+    its sway and Wayland sockets, which would be taken for this run's, and
+    its displays' authority files. Logs stay."""
+    for name in os.listdir(directory):
+        if name.startswith(('sway-ipc.', 'wayland-', 'auth-')):
+            try:
+                os.unlink(os.path.join(directory, name))
+            except OSError:
+                pass
+
+
 def sd_notify(message):
     address = os.environ.get('NOTIFY_SOCKET')
     if not address:
@@ -155,6 +167,7 @@ class Broker:
         os.makedirs(self.runtime, mode=0o700, exist_ok=True)
         os.chown(self.runtime, self.user.pw_uid, self.user.pw_gid)
         os.chmod(self.runtime, 0o700)
+        clear_sockets(self.runtime)
         seat = '/run/seatd.sock'
         if not os.path.exists(seat):
             self.children.append(subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],

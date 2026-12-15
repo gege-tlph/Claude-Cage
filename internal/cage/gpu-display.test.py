@@ -86,6 +86,16 @@ class ConnectorsTest(unittest.TestCase):
         self.assertEqual(gd.connectors(os.path.join(tempfile.gettempdir(), 'no-such-drm')), [])
 
 
+class ClearSocketsTest(unittest.TestCase):
+    def test_an_earlier_runs_sockets_go_and_logs_stay(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('sway-ipc.999.974.sock', 'wayland-1', 'wayland-1.lock', 'auth-0', 'sway.log', 'sway.conf', 'xwayland-0.log', 'seatd.log'):
+                open(os.path.join(d, name), 'w').close()
+            os.mkdir(os.path.join(d, '.cache'))
+            gd.clear_sockets(d)
+            self.assertEqual(sorted(os.listdir(d)), ['.cache', 'seatd.log', 'sway.conf', 'sway.log', 'xwayland-0.log'])
+
+
 class LinesTest(unittest.TestCase):
     def test_lines_that_arrive_together_and_the_ends(self):
         import socket

@@ -575,8 +575,9 @@ class XBackend:
         self.xfixes_event = None
         self.cursor_event = None
         self.shape = None
-        self.nudged = False
+        self.mover = None
         self.whole = None
+        self.nudged = False
         if self.d.has_extension('XFIXES'):
             from Xlib.ext import xfixes
             self.d.xfixes_query_version()
@@ -604,13 +605,19 @@ class XBackend:
         A rootful Xwayland in full screen stretches its screen to the size
         the output had when the screen last changed. It looks at the output
         again when a top-level window moves, and the new stretch goes out
-        with its next picture. This client's own window, never mapped, moves
-        by a pixel; one pixel of the screen copied onto itself is a picture.
+        with its next picture. A window of this client's, never mapped,
+        moves by a pixel; one pixel of the screen copied onto itself is a
+        picture. The window is override-redirect: the server moves it at
+        once, before the copy, where a window manager would move any other
+        in its own time.
         """
+        X = self.X
+        if self.mover is None:
+            self.mover = self.root.create_window(-20, -20, 1, 1, 0, X.CopyFromParent, X.InputOnly,
+                                                 X.CopyFromParent, override_redirect=True)
+            self.whole = self.root.create_gc(subwindow_mode=X.IncludeInferiors)
         self.nudged = not self.nudged
-        self.window.configure(x=-11 if self.nudged else -10)
-        if self.whole is None:
-            self.whole = self.root.create_gc(subwindow_mode=self.X.IncludeInferiors)
+        self.mover.configure(x=-21 if self.nudged else -20)
         self.root.copy_area(self.whole, self.root, 0, 0, 1, 1, 0, 0)
         self.d.flush()
 

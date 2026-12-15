@@ -118,9 +118,18 @@ func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
 	script := "sudo install -d -m 0755 /usr/local/libexec\n" +
 		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
+	// The service that hands out the GPU outputs started with the guest, on
+	// the program as it was then. A program that differs now takes its place
+	// here, before the desktops' displays ask it for their outputs.
+	script += "display_outputs_program=$(sha256sum /usr/local/libexec/gpu-display 2>/dev/null || true)\n"
 	for _, file := range []struct{ name, body string }{{"display-server", displayServer}, {"gpu-display", gpuDisplay}, {"display-input", displayInput}} {
 		script += "sudo tee /usr/local/libexec/" + file.name + " >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 /usr/local/libexec/" + file.name + "\n"
 	}
+	script += `if [ "$display_outputs_program" != "$(sha256sum /usr/local/libexec/gpu-display)" ] && systemctl is-active --quiet gpu-display.service; then
+  sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+fi
+unset display_outputs_program
+`
 	return script
 }
 
