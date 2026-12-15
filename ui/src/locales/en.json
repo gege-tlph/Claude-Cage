@@ -4630,6 +4630,7 @@
   "检测到软件渲染：{0}": "Software rendering detected: {0}",
   "未观测到渲染器，不能声称已启用硬件加速。": "No renderer observed, so hardware acceleration can't be claimed.",
   "虚拟 GPU 驱动：{0}": "Virtual GPU driver: {0}",
+  "虚拟 GPU 驱动 {0}，程序读到的名称：{1}": "Virtual GPU driver {0}; programs read the name {1}",
   "所选软件后端与实际渲染器不一致：{0}": "The chosen software backend doesn't match the actual renderer: {0}",
   "驱动报告未能确认所选 API：{0}": "The driver report didn't confirm the chosen API: {0}",
   "未观测到请求的 VirGL 渲染器：{0}": "The requested VirGL renderer wasn't observed: {0}",

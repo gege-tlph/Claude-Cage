@@ -1,0 +1,68 @@
+import importlib.util
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+
+spec = importlib.util.spec_from_file_location('gpu_names', Path(__file__).with_name('gpu-names.py'))
+gn = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gn)
+
+
+class CardTest(unittest.TestCase):
+    def test_windows_host(self):
+        self.assertEqual(gn.card('virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (D3D12 (Intel(R) UHD Graphics 620))'), 'Intel(R) UHD Graphics 620')
+        self.assertEqual(gn.card('virgl (D3D12 (AMD Radeon(TM) Graphics))'), 'AMD Radeon(TM) Graphics')
+
+    def test_other_hosts(self):
+        self.assertEqual(gn.card('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))'), 'Intel(R) Xe Graphics (TGL GT2)')
+        self.assertEqual(gn.card('virgl (ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version))'), 'Apple M2')
+        self.assertEqual(gn.card('virgl (ANGLE (Apple, Apple M1 Pro, OpenGL 4.1 Metal))'), 'Apple M1 Pro')
+
+    def test_another_driver_keeps_its_names(self):
+        for renderer in ('llvmpipe (LLVM 19.1.7, 256 bits)', 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)', '', 'virgl', 'virgl ()'):
+            self.assertIsNone(gn.card(renderer), renderer)
+            self.assertEqual(gn.configuration('Mesa', renderer), '')
+
+
+class VendorTest(unittest.TestCase):
+    def test_known_vendors(self):
+        for name, vendor in (('NVIDIA GeForce RTX 4070 Laptop GPU', 'NVIDIA Corporation'), ('GeForce GTX 1650', 'NVIDIA Corporation'),
+                             ('Intel(R) UHD Graphics 620', 'Intel'), ('AMD Radeon(TM) Graphics', 'AMD'), ('Radeon RX 580 Series', 'AMD'),
+                             ('Apple M2', 'Apple'), ('Qualcomm(R) Adreno(TM) 690 GPU', 'Qualcomm'), ('Microsoft Basic Render Driver', 'Microsoft Corporation')):
+            self.assertEqual(gn.vendor(name), vendor, name)
+
+    def test_unknown_vendor_is_the_first_word(self):
+        self.assertEqual(gn.vendor('Matrox G200'), 'Matrox')
+        self.assertEqual(gn.vendor('Parallels Display Adapter'), 'Parallels')
+
+
+class ConfigurationTest(unittest.TestCase):
+    def names(self, text, program=None):
+        device = ET.fromstring(text).find('device')
+        self.assertEqual(device.get('driver'), 'virtio_gpu')
+        for application in device.findall('application'):
+            if application.get('executable') == program:
+                return {option.get('name'): option.get('value') for option in application.findall('option')}
+
+    def test_programs_get_the_card_and_display_servers_the_driver(self):
+        driver = 'virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))'
+        text = gn.configuration('Mesa', driver)
+        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU'})
+        for program in ('sway', 'Xwayland'):
+            self.assertEqual(self.names(text, program), {'force_gl_vendor': 'Mesa', 'force_gl_renderer': driver})
+        self.assertNotIn('Mesa', self.names(text).values())
+
+    def test_the_default_comes_first(self):
+        # Mesa takes the last match: a display server's own names must follow the default.
+        applications = ET.fromstring(gn.configuration('Mesa', 'virgl (D3D12 (AMD Radeon(TM) Graphics))')).find('device').findall('application')
+        self.assertEqual([a.get('executable') for a in applications], [None, 'sway', 'Xwayland'])
+
+    def test_names_are_escaped(self):
+        text = gn.configuration('Mesa', 'virgl (D3D12 (A&B "Fast" <1>))')
+        self.assertEqual(self.names(text)['force_gl_renderer'], 'A&B "Fast" <1>')
+        self.assertEqual(self.names(text, 'sway')['force_gl_renderer'], 'virgl (D3D12 (A&B "Fast" <1>))')
+
+
+if __name__ == '__main__':
+    unittest.main()

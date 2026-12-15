@@ -106,7 +106,30 @@ var (
 	gpuDisplay string
 	//go:embed display-input.py
 	displayInput string
+	//go:embed gpu-names.py
+	gpuNames string
 )
+
+// gpuNamesScript has the guest's programs read the name of the card that
+// draws for the virtual GPU (gpu-names.py), asked at every start: the disk
+// may have moved to a computer with another card. Without the virtual GPU
+// the file goes; when the card cannot be asked, the one in place stays.
+func gpuNamesScript() string {
+	return "sudo install -d -m 0755 /usr/local/libexec\n" +
+		"sudo tee /usr/local/libexec/gpu-names >/dev/null <<'CAGE_GPU_NAMES'\n" + strings.TrimRight(gpuNames, "\n") + "\nCAGE_GPU_NAMES\nsudo chmod 0755 /usr/local/libexec/gpu-names\n" + `if [ -d /usr/share/drirc.d ]; then
+  if gpu_names=$(sudo /usr/local/libexec/gpu-names); then
+    if [ -n "$gpu_names" ]; then
+      printf '%s\n' "$gpu_names" | sudo tee /usr/share/drirc.d/99-gpu-names.conf.new >/dev/null && sudo mv -f /usr/share/drirc.d/99-gpu-names.conf.new /usr/share/drirc.d/99-gpu-names.conf || echo 'The graphics card keeps the names it had: its configuration file could not be written.' >&2
+    else
+      sudo rm -f /usr/share/drirc.d/99-gpu-names.conf
+    fi
+  else
+    echo 'The graphics card keeps the names it had: the card could not be asked.' >&2
+  fi
+fi
+unset gpu_names
+`
+}
 
 // GPUDisplayInstallScript installs the GPU display's parts now, for a start
 // that will have the device (gpu-display-setup.sh).
@@ -504,7 +527,7 @@ unset account_name
 `
 
 func componentStartScript() string {
-	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + gpuDisplaySetup + "\n" + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
+	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + gpuDisplaySetup + "\n" + gpuNamesScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
 }
 
 func markGuestStart(body string) string {
