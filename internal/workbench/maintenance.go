@@ -355,7 +355,7 @@ umask 022
 // which is on for a new install (no saved preferences yet), as in serve,
 // and off with GPU 加速 (settleDisplay).
 func guestDisplayScale(profile string) (string, error) {
-	prefs := Preferences{BalancedDisplay: true}
+	prefs := Preferences{BalancedDisplay: true, GPUDisplay: defaultGPUDisplay()}
 	data, err := os.ReadFile(filepath.Join(profile, "workbench.json"))
 	if err == nil {
 		prefs.BalancedDisplay = false

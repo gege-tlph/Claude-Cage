@@ -290,7 +290,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		return err
 	}
 	defer listener.Close()
-	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true}}
+	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true, GPUDisplay: defaultGPUDisplay()}}
 	s.jobs.decorate = s.ferryFailureTools
 	if !clientOnly && fullConfigPath == "" {
 		suspected := s.bindRelaySuspected
@@ -338,8 +338,8 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			// 优先流畅 is on for new installs only; a saved profile keeps its value.
 			s.preferences.BalancedDisplay = false
 			_ = json.Unmarshal(b, &s.preferences)
-			s.preferences.settleDisplay()
 		}
+		s.preferences.settleDisplay()
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
 		if !s.storageRecoveryStatus().Required {
 			if err = s.prepareEnvironment(); err != nil {
@@ -662,6 +662,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.claudeDesktopVNC)
 	mux.HandleFunc("POST /api/claude-desktop/resize", s.claudeDesktopResize)
 	mux.HandleFunc("POST /api/display/refresh", s.displayRefresh)
+	mux.HandleFunc("POST /api/display/gpu", s.gpuDisplaySwitch)
 	mux.HandleFunc("POST /api/claude-desktop/cancel", s.claudeDesktopCancel)
 	mux.HandleFunc("GET /api/claude-desktop/data", s.claudeDesktopData)
 	mux.HandleFunc("GET /api/claude-desktop/update", s.claudeDesktopUpdate)
@@ -968,6 +969,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	running := s.vmRunning()
 	orphaned := !running && s.vmOrphaned()
 	saved := s.savedRestartSettings()
+	gpuInUse := running && gpuDisplayInUse(s.instanceDir())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -994,6 +996,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 		"restart_pending": s.restartPendingLocked(running, saved),
+		// GPU 加速 is on and the running environment started with it, not
+		// with the display it falls back to.
+		"gpu_acceleration": gpuInUse && s.ready && s.preferences.GPUDisplay,
 		// When Ferry signed this computer out while Cage ran (ferry_revoke.go):
 		// the page says so once.
 		"ferry_revoked": s.ferryRevokedAt.Load(),

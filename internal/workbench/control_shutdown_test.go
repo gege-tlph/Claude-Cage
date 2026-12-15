@@ -27,23 +27,29 @@ func TestServeShutdownHandoff(t *testing.T) {
 		}
 		return
 	}
+	// The service runs where GPU 加速 cannot be had (no Mesa beside QEMU):
+	// 优先流畅 keeps its value beside it (settleDisplay).
+	gpuDefault := defaultGPUDisplay()
 	for _, tc := range []struct {
-		name, saved                  string
-		timezone, language, balanced bool
+		name, saved                       string
+		timezone, language, balanced, gpu bool
 	}{
-		{"fresh profile", "", true, true, true}, // 优先流畅 on for new installs
-		{"legacy missing fields", `{"keyboard":"native"}`, true, false, false},
-		{"saved manual choice", `{"auto_timezone":false,"auto_language":false}`, false, false, false},
-		{"saved automatic choice", `{"auto_timezone":true,"auto_language":true}`, true, true, false},
-		{"saved sharp display", `{"balanced_display":false}`, true, false, false},
-		{"saved balanced display", `{"balanced_display":true}`, true, false, true},
-		{"saved balanced display with GPU display", `{"balanced_display":true,"gpu_display":true}`, true, false, false},
+		{"fresh profile", "", true, true, true, gpuDefault}, // 优先流畅 on for new installs
+		{"legacy missing fields", `{"keyboard":"native"}`, true, false, false, gpuDefault},
+		{"saved manual choice", `{"auto_timezone":false,"auto_language":false}`, false, false, false, gpuDefault},
+		{"saved automatic choice", `{"auto_timezone":true,"auto_language":true}`, true, true, false, gpuDefault},
+		{"saved sharp display", `{"balanced_display":false}`, true, false, false, gpuDefault},
+		{"saved balanced display", `{"balanced_display":true}`, true, false, true, gpuDefault},
+		{"saved balanced display with GPU display", `{"balanced_display":true,"gpu_display":true}`, true, false, true, true},
+		{"saved GPU display off", `{"gpu_display":false}`, true, false, false, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testServeShutdownHandoff(t, tc.saved, tc.timezone, tc.language, tc.balanced) })
+		t.Run(tc.name, func(t *testing.T) {
+			testServeShutdownHandoff(t, tc.saved, tc.timezone, tc.language, tc.balanced, tc.gpu)
+		})
 	}
 }
 
-func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, balanced bool) {
+func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, balanced, gpu bool) {
 	const helperConfig = "CAGE_TEST_SHUTDOWN_CONFIG"
 
 	// Keep both the profile and its sibling workspace under the test directory.
@@ -66,7 +72,7 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestServeShutdownHandoff$", "-test.timeout=25s")
-	cmd.Env = append(os.Environ(), helperConfig+"="+configPath)
+	cmd.Env = append(os.Environ(), helperConfig+"="+configPath, "AGENT_VM_QEMU_DIR="+t.TempDir())
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -123,8 +129,8 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	if preferences.AutoTimezone != timezone || preferences.AutoLanguage != language {
 		t.Fatalf("automatic defaults/override: timezone=%t language=%t", preferences.AutoTimezone, preferences.AutoLanguage)
 	}
-	if preferences.BalancedDisplay != balanced {
-		t.Fatalf("display default/override: balanced=%t", preferences.BalancedDisplay)
+	if preferences.BalancedDisplay != balanced || preferences.GPUDisplay != gpu {
+		t.Fatalf("display default/override: balanced=%t gpu=%t", preferences.BalancedDisplay, preferences.GPUDisplay)
 	}
 	// New and earlier profiles alike start with the project file cache on.
 	if !preferences.ProjectFileCache {
