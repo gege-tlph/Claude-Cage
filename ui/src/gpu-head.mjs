@@ -158,6 +158,11 @@ const RESAMPLE = 32;
 // taken up to FRESH ms before a move began stands in for the head during
 // it; else one is taken then. Pictures are taken at most every GAP ms.
 const STEADY = 150, FRESH = 2000, GAP = 250;
+// The guest takes the size its viewer asked for (client.cageAskedSize) a
+// moment after the canvas stopped, and its first frames at a new size are
+// blank: the picture keeps standing in until the framebuffer has that size
+// and for AFTER ms more, at most HOLD ms after the move ended.
+const AFTER = 150, HOLD = 1000;
 
 // Watches one connected client. post(report|null) is called when the report
 // changes; when it returns a promise, the next report waits for it and only
@@ -175,6 +180,8 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   // The canvas's place on the last measured frame, when it last changed,
   // and the first change of the latest run of changes and their number.
   let place = null, changed = -Infinity, began = -Infinity, changes = 0;
+  // The framebuffer's size on the last measured frame, and when it changed.
+  let framebuffer = "", sizedAt = -Infinity;
   // The picture in the canvas: when it was asked for, its bitmap and the
   // framebuffer size it was drawn at; a request on its way.
   let still = null, asking = false, asked = -Infinity;
@@ -254,14 +261,21 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       changes++; changed = now;
     }
     if (rect) place = edges(rect);
+    const size = client.cageFramebufferSize;
+    const sized = size ? `${size.width}x${size.height}` : "";
+    if (sized !== framebuffer) { framebuffer = sized; sizedAt = now; }
     const moving = changes >= 2 && now - changed < STEADY;
     if (moving && !(still?.at >= began - FRESH)) ask(now);
+    const wanted = client.cageAskedSize?.();
+    const behind = Boolean(wanted && size) && (wanted.width !== size.width || wanted.height !== size.height);
+    const holding = !moving && changes >= 2 && now - changed < STEADY + HOLD && (behind || now - sizedAt < AFTER);
+    // Frames keep being measured until the hold ends.
+    if (holding) until = Math.max(until, now + AFTER);
     // noVNC kept the picture at its pixel size when the framebuffer changed
     // size: it is drawn again over the whole of it.
-    const size = client.cageFramebufferSize;
-    if (still?.bitmap && size && still.size !== `${size.width}x${size.height}`) draw(still.bitmap);
+    if (still?.bitmap && size && still.size !== sized) draw(still.bitmap);
     const next = report({ head, shown: visible, canvas: rect, frame: bounds, holes,
-      still: moving && still?.at >= began - FRESH && Boolean(still?.size) });
+      still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size) });
     if (!sameReport(next, last)) {
       last = next;
       send(next ?? { head, hide: true });

@@ -385,6 +385,52 @@ test("while the canvas moves its picture stands in for the head, until it holds 
   assert.deepEqual(closed, [1, 2]);
 });
 
+test("after a move the picture stays until the guest has the size asked, and a moment more", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  t.win.now = 1100; t.fire("pointerdown", {});
+  await tick();
+  const step = (at) => { t.win.now = at; if (!t.frames.length) t.fire("resize", t.win); t.run(at); };
+  t.client.cageAskedSize = () => ({ width: 640, height: 450 });
+  let now = 1200, x = 10;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  // The canvas holds; the framebuffer is still at the old size.
+  step(now += 400);
+  assert.equal(t.posts.at(-1).still, true);
+  // It arrives: the picture stays 150 ms more, measured without a page event.
+  t.client.cageFramebufferSize = { width: 640, height: 450 };
+  assert.ok(t.frames.length);
+  t.run(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  t.run(now += 100);
+  assert.equal(t.posts.at(-1).still, true);
+  t.run(now += 60);
+  assert.equal(t.posts.at(-1).still, undefined);
+  t.stop();
+});
+
+test("a guest that keeps another size shows the head one second after the move", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  t.win.now = 1100; t.fire("pointerdown", {});
+  await tick();
+  const step = (at) => { t.win.now = at; if (!t.frames.length) t.fire("resize", t.win); t.run(at); };
+  t.client.cageAskedSize = () => ({ width: 640, height: 450 });
+  let now = 1200, x = 10;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  const moved = now;
+  while (t.frames.length && now < moved + 2000) t.run(now += 16);
+  const shown = t.posts.findIndex((p, i) => i > 0 && !p.still && t.posts[i - 1].still);
+  assert.ok(shown > 0);
+  assert.equal(t.posts.at(-1).still, undefined);
+  // The last frame measured with the picture is within 150 ms + 1 s of the move.
+  assert.ok(now - moved <= 150 + 1000 + 150 + 16, `measured until ${now - moved} ms`);
+  t.stop();
+});
+
 test("without pictures a move shows the head as it goes", () => {
   const t = setup();
   t.run(1000);

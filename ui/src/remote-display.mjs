@@ -184,6 +184,10 @@ export function followDisplaySize({
       },
     },
   );
+  // The size last asked of the guest: a GPU output's picture waits for it
+  // after the pane moved (gpu-head.mjs).
+  const asked = () => sizeSync.target() ?? null;
+  client.cageAskedSize = asked;
   container.addEventListener("pointerdown", reassert, true);
   view.addEventListener?.("cage-display-scale", update);
   const observer = new view.ResizeObserver(update);
@@ -202,6 +206,7 @@ export function followDisplaySize({
       if (disposed) return;
       disposed = true;
       sizeSync.dispose();
+      if (client.cageAskedSize === asked) delete client.cageAskedSize;
       clearTimeout(verifyTimer);
       container.removeEventListener("pointerdown", reassert, true);
       view.removeEventListener?.("cage-display-scale", update);
