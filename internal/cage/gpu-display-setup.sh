@@ -1,7 +1,8 @@
 # GPU display. While it is on, the host gives a start a virtio-gpu device
 # (PCI 1af4:1050), and asks for the parts below ahead of that start with
-# GPU_DISPLAY_INSTALL=1. The guest then gets what its desktops need to show
-# on the device's outputs: the generic kernel (the cloud kernel has no
+# GPU_DISPLAY_INSTALL=1. The software display gives a start the device's 2D
+# variant, which has the same PCI ID and needs the same parts. The guest
+# then gets what its desktops need to show on the device's outputs: the generic kernel (the cloud kernel has no
 # driver for it) as the default boot entry, sway, seatd and Xwayland, the
 # account that owns the outputs and the service that hands them out
 # (gpu-display). A missing part never stops the start: the desktops keep

@@ -120,6 +120,25 @@ class AcceptTest(unittest.TestCase):
             listener.close()
 
 
+class AcceleratedTest(unittest.TestCase):
+    def test_no_render_node_is_not_accelerated(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(gd.accelerated(d))
+            self.assertFalse(gd.accelerated(os.path.join(d, 'missing')))
+            open(os.path.join(d, 'card0'), 'w').close()
+            self.assertFalse(gd.accelerated(d))
+
+    @unittest.skipIf(os.name != 'posix', 'ioctl needs a POSIX system')
+    def test_a_node_that_is_no_virtio_gpu_is_not_accelerated(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, 'renderD128'), 'w').close()
+            self.assertFalse(gd.accelerated(d))
+
+    def test_request_number(self):
+        # _IOWR('d', DRM_COMMAND_BASE + DRM_VIRTGPU_GETPARAM, struct drm_virtgpu_getparam)
+        self.assertEqual(gd.VIRTGPU_GETPARAM, (3 << 30) | (16 << 16) | (ord('d') << 8) | (0x40 + 0x03))
+
+
 class ClearSocketsTest(unittest.TestCase):
     def test_an_earlier_runs_sockets_go_and_logs_stay(self):
         with tempfile.TemporaryDirectory() as d:

@@ -17,7 +17,7 @@ import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { connectedOutput, createDisplaySettings, displayDensity, outputFlags } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -80,6 +80,10 @@ let displayAtStart = "";
 try {
   displayAtStart = execFileSync("/usr/bin/xrandr", ["--query"], { encoding: "utf8", timeout: 10000 });
 } catch {}
+let gpuOutputs = "";
+try {
+  gpuOutputs = readFileSync("/run/gpu-display/heads.json", "utf8");
+} catch {}
 const flags = [
   `--load-extension=${splitDirectory}`,
   "--user-data-dir=/home/cage-browser/profile",
@@ -104,7 +108,7 @@ const flags = [
   "--disable-features=DownloadBubble,DownloadBubbleV2",
   "--window-size=1440,900",
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
-  ...outputFlags(displayAtStart),
+  ...outputFlags(displayAtStart, outputsAccelerated(gpuOutputs)),
   // The languages offered to websites come from the profile preferences
   // written before this service starts.
   `--lang=${process.env.BROWSER_LANG || "en-US"}`,

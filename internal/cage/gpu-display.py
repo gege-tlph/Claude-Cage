@@ -8,7 +8,11 @@
       request gets a free output and an Xwayland on it for as long as the
       request's connection stays open. Each size the requester reports there
       becomes the output's mode, and is answered once the output has it.
-      /run/gpu-display/heads.json lists the outputs in use.
+      /run/gpu-display/heads.json lists the outputs in use, and says whether
+      they are accelerated: on a device with 3D (virgl) sway and Xwayland
+      draw on the host's GPU and sway shows Xwayland's buffers as they are;
+      on the 2D device both draw in memory (pixman, shared memory) and QEMU
+      shows what sway composed.
 
   gpu-display x XTIGERVNC-ARGUMENTS...
       For a desktop session, with Xtigervnc's arguments: the display and
@@ -76,6 +80,39 @@ def connectors(root='/sys/class/drm'):
         if m:
             found.append((int(m.group(2)), m.group(1)))
     return [name for _, name in sorted(found)]
+
+
+# DRM_IOCTL_VIRTGPU_GETPARAM (_IOWR('d', 0x43, 16 bytes)) for
+# VIRTGPU_PARAM_3D_FEATURES.
+VIRTGPU_GETPARAM = 0xc0106443
+VIRTGPU_PARAM_3D_FEATURES = 1
+
+
+def accelerated(root='/dev/dri'):
+    """Whether the virtio-gpu device has 3D (virgl): asked of its render
+    node. False for the 2D device, and where no render node answers."""
+    try:
+        names = sorted(n for n in os.listdir(root) if n.startswith('renderD'))
+    except OSError:
+        return False
+    if not names:
+        return False
+    import ctypes
+    import fcntl
+    for name in names:
+        try:
+            fd = os.open(os.path.join(root, name), os.O_RDWR | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            value = ctypes.c_uint32(0)
+            fcntl.ioctl(fd, VIRTGPU_GETPARAM, struct.pack('QQ', VIRTGPU_PARAM_3D_FEATURES, ctypes.addressof(value)))
+            return value.value != 0
+        except OSError:
+            continue  # not a virtio-gpu device
+        finally:
+            os.close(fd)
+    return False
 
 
 def clear_sockets(directory):
@@ -147,6 +184,7 @@ class Broker:
         if not self.outputs:
             print('no virtio-gpu outputs (Virtual-N under /sys/class/drm)', file=sys.stderr, flush=True)
             sys.exit(NO_GPU)
+        self.accelerated = accelerated()
         self.heads = {}  # index -> request dict
         self.lock = threading.Lock()
         self.children = []
@@ -183,7 +221,8 @@ class Broker:
             f.write(SWAY_CONFIG)
         os.chown(config, self.user.pw_uid, self.user.pw_gid)
         self.sway = self.as_display(['sway', '-c', config],
-                                    env={'LIBSEAT_BACKEND': 'seatd', 'WLR_RENDERER': 'gles2', 'WLR_LIBINPUT_NO_DEVICES': '1'},
+                                    env={'LIBSEAT_BACKEND': 'seatd', 'WLR_RENDERER': 'gles2' if self.accelerated else 'pixman',
+                                         'WLR_LIBINPUT_NO_DEVICES': '1'},
                                     stdout=self.log('sway.log'), stderr=subprocess.STDOUT)
         self.children.append(self.sway)
         for _ in range(200):
@@ -203,7 +242,7 @@ class Broker:
         self.write_heads()
 
     def write_heads(self):
-        data = {'outputs': len(self.outputs), 'heads': [
+        data = {'outputs': len(self.outputs), 'accelerated': self.accelerated, 'heads': [
             {'head': i, 'output': self.outputs[i], 'display': r['display'], 'user': r['user'], 'width': r['width'], 'height': r['height']}
             for i, r in sorted(self.heads.items()) if r['display'] is not None]}
         temporary = HEADS + '.tmp'
@@ -300,6 +339,11 @@ class Broker:
             output = self.outputs[head]
             self.set_mode(output, *size)
             args = ['Xwayland', '-fullscreen', '-output', output, '-geometry', f'{size[0]}x{size[1]}', '-nolisten', 'tcp', '-noreset']
+            if not self.accelerated:
+                # Without 3D Xwayland would set up its GL drawing on Mesa's
+                # software rasterizer and hand sway buffers it cannot show
+                # directly anyway.
+                args.append('-shm')
             auth = None
             if cookies:
                 auth = os.path.join(self.runtime, f'auth-{head}')

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
-import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
 
 function fakeManager() {
   const child = new EventEmitter();
@@ -24,6 +24,17 @@ test("the connected output names the display's kind and Chromium's switches for 
   assert.deepEqual(outputFlags(xvnc), []);
   assert.deepEqual(outputFlags(""), []);
   assert.deepEqual(outputFlags(gpu), ["--disable-gl-extensions=GL_EXT_disjoint_timer_query,GL_ARB_timer_query,GL_EXT_timer_query"]);
+  assert.deepEqual(outputFlags(gpu, false), []);
+  assert.deepEqual(outputFlags(xvnc, true), []);
+});
+
+test("heads.json says whether the GPU outputs are accelerated", () => {
+  assert.equal(outputsAccelerated('{"outputs":8,"accelerated":false,"heads":[]}'), false);
+  assert.equal(outputsAccelerated('{"outputs":8,"accelerated":true,"heads":[]}'), true);
+  // Written before the field existed: the 3D device only.
+  assert.equal(outputsAccelerated('{"outputs":8,"heads":[]}'), true);
+  assert.equal(outputsAccelerated(""), true);
+  assert.equal(outputsAccelerated(undefined), true);
 });
 
 test("densities are bounded and take Chromium's 1/64 steps", () => {
