@@ -1,0 +1,120 @@
+// A remote screen whose picture reaches the host directly: the guest's
+// display has its own GPU output (desktop name gpu-head-N), which the
+// Windows shell shows in a window of its own over the screen's canvas. The
+// connection still carries input, clipboard and the display's size; the
+// canvas stays empty. Per frame this reports where the canvas is, the part
+// of it in view, and the page's layers over it (menus, dialogs), which the
+// shell cuts out of its window so they stay on top.
+
+const HEAD = /^gpu-head-(\d{1,2})$/;
+
+// The output index a desktop name stands for, or -1.
+export function gpuHead(name) {
+  const m = HEAD.exec(String(name ?? ""));
+  return m ? Number(m[1]) : -1;
+}
+
+const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.right - r.left), h: Math.round(r.bottom - r.top) });
+
+export function intersect(a, b) {
+  const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right), bottom = Math.min(a.bottom, b.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+// Points to test for layers over a rectangle: a grid of step pixels and the
+// edges' midpoints, inside by one pixel.
+export function samplePoints(rect, step = 40) {
+  const points = [];
+  const left = rect.left + 1, top = rect.top + 1, right = rect.right - 1, bottom = rect.bottom - 1;
+  if (right <= left || bottom <= top) return points;
+  const columns = Math.max(1, Math.ceil((right - left) / step)), rows = Math.max(1, Math.ceil((bottom - top) / step));
+  for (let row = 0; row <= rows; row++) {
+    for (let column = 0; column <= columns; column++) {
+      points.push([left + (right - left) * column / columns, top + (bottom - top) * row / rows]);
+    }
+  }
+  return points;
+}
+
+// The report for the shell: null hides the window.
+export function report({ head, shown, canvas, frame, holes }) {
+  if (!shown || head < 0 || !canvas) return null;
+  const view = intersect(canvas, frame);
+  if (!view) return null;
+  return {
+    head,
+    rect: box(canvas),
+    clip: box(view),
+    holes: holes.map((h) => intersect(h, view)).filter(Boolean).map(box),
+  };
+}
+
+export const sameReport = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// The layer over the screen that hit belongs to: its outermost positioned
+// (fixed or absolute) ancestor short of those holding the screen, whose box
+// is the layer's even where it overflows its parent; else hit itself.
+export function layerOf(hit, screen, position) {
+  let layer = hit;
+  for (let e = hit; e && !e.contains(screen); e = e.parentElement) {
+    const p = position(e);
+    if (p === "fixed" || p === "absolute") layer = e;
+  }
+  return layer;
+}
+
+const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+
+// Watches one connected client. post(report|null) is called when the report
+// changes; isShown() is the screen's own state (on view, picture shown).
+export function trackGpuHead(client, container, { post, isShown, doc = document, win = window }) {
+  const head = gpuHead(client?._fbName);
+  if (head < 0) return () => {};
+  let last, frame = 0, holes = [], stale = true, sampled = 0, stopped = false;
+  const observer = new win.MutationObserver(() => { stale = true; });
+  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  const position = (e) => win.getComputedStyle(e).position;
+  const findHoles = (screen, view) => {
+    const found = new Map();
+    for (const [x, y] of samplePoints(view, 48)) {
+      if (inside([...found.values()], x, y)) continue;
+      const hit = doc.elementFromPoint(x, y);
+      if (!hit || screen.contains(hit) || hit.contains(screen)) continue;
+      const layer = layerOf(hit, screen, position);
+      const r = layer.getBoundingClientRect();
+      found.set(layer, { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    }
+    return [...found.values()];
+  };
+  const tick = (now) => {
+    if (stopped) return;
+    frame = win.requestAnimationFrame(tick);
+    const canvas = container.querySelector("canvas");
+    const screen = canvas?.parentElement || container;
+    const visible = doc.visibilityState !== "hidden" && isShown();
+    const rect = canvas?.getBoundingClientRect();
+    const bounds = container.getBoundingClientRect();
+    if (visible && rect) {
+      const view = intersect(rect, bounds);
+      // Layers come and go with the page's changes; at most five times a
+      // second, and once a second for animations without any.
+      if (view && (stale ? now - sampled > 200 : now - sampled > 1000)) {
+        holes = findHoles(screen, view);
+        stale = false; sampled = now;
+      }
+    }
+    const next = report({ head, shown: visible, canvas: rect, frame: bounds, holes });
+    if (!sameReport(next, last)) {
+      last = next;
+      post(next ?? { head, hide: true });
+    }
+  };
+  frame = win.requestAnimationFrame(tick);
+  return () => {
+    stopped = true;
+    win.cancelAnimationFrame(frame);
+    observer.disconnect();
+    post({ head, hide: true });
+  };
+}

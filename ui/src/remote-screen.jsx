@@ -8,6 +8,8 @@ import { freezeFrame, heldPointer, onFirstFrame, releasePointer } from "./screen
 import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
 import { useAfterUnlock } from "./account-lock.js";
+import { native, nativeAvailable } from "./api";
+import { trackGpuHead } from "./gpu-head.mjs";
 import "./screen-connection.css";
 
 // One remote screen (noVNC) as the viewer sees it while its connection comes
@@ -35,7 +37,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   const latest = useRef(shown);
   latest.current = shown;
   const props = useRef();
-  props.current = { onStatus, onDisconnect, keepsFocus };
+  props.current = { onStatus, onDisconnect, keepsFocus, visible };
   // A drop since the picture last showed (focus goes back only if it stayed),
   // and the mouse button held at the drop (released on the next connection).
   const afterDrop = useRef(false), heldAtDrop = useRef(null);
@@ -101,7 +103,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     // One attempt's connection, for the caller's RFB client in container.
     link(id, container) {
       const connection = machine.current;
-      let closed = false, connected = false, canvas, pointer, stopFrame;
+      let closed = false, connected = false, canvas, pointer, stopFrame, stopHead;
       return {
         connected(client) {
           if (closed) return;
@@ -109,6 +111,14 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           canvas = container.querySelector("canvas");
           connection.connected(id);
           stopFrame = onFirstFrame(client, () => { if (!closed) connection.framed(id); });
+          // A display on its own GPU output: the Windows shell shows it over
+          // the canvas (gpu-head.mjs).
+          if (nativeAvailable()) {
+            stopHead = trackGpuHead(client, container, {
+              post: (report) => { void native("gpuHead", report).catch(() => {}); },
+              isShown: () => Boolean(props.current.visible && latest.current.shown),
+            });
+          }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).
           releasePointer(client, heldAtDrop.current, RFB.messages);
           heldAtDrop.current = null;
@@ -124,6 +134,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         drop({ inputFocused = false, release } = {}) {
           if (closed) return;
           stopFrame?.();
+          stopHead?.(); stopHead = null;
           const hadFocus = inputFocused || container.contains(document.activeElement);
           if (connected) heldAtDrop.current = pointer?.held() || null;
           pointer?.dispose();
@@ -144,6 +155,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         close() {
           closed = true;
           stopFrame?.();
+          stopHead?.(); stopHead = null;
           pointer?.dispose();
         },
       };

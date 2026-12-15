@@ -39,6 +39,7 @@ internal sealed class MainWindow : Form
         catch (System.Runtime.InteropServices.COMException) { }
     }
     private readonly NativeInput nativeInput;
+    private readonly GpuHeads gpuHeads;
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(720, 0), Text = InterfaceLanguage.Text("正在启动工作台…"), Margin = new Padding(12) };
     private readonly FlowLayoutPanel status = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(48), WrapContents = false, Visible = false };
     private readonly Button retry = new() { Text = InterfaceLanguage.Text("重试连接"), AutoSize = true, Visible = false };
@@ -85,6 +86,7 @@ internal sealed class MainWindow : Form
     public MainWindow()
     {
         nativeInput = new NativeInput(value => Script("window.dispatchEvent(new CustomEvent('cage-native-input',{detail:" + JsonSerializer.Serialize(value) + "}));"));
+        gpuHeads = new GpuHeads(this, () => web);
         Activated += (_, _) => {
             PublishFocus(true);
             // The page can release the native field while the window is inactive.
@@ -177,6 +179,12 @@ internal sealed class MainWindow : Form
             await Initialize();
         };
         Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
+        // The GPU outputs shown over the page follow this window; hidden to
+        // the tray, they hide too, and the page reports them again.
+        Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
+        Resize += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
+        VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
+        FormClosed += (_, _) => gpuHeads.Release();
         FormClosing += (_, e) => {
             SaveWindowPlacement();
             // A pending update being completed keeps running behind the
@@ -245,6 +253,7 @@ internal sealed class MainWindow : Form
     {
         base.OnDpiChanged(e);
         MinimumSize = WindowLayout.Minimum(Screen.FromHandle(Handle).WorkingArea, e.DeviceDpiNew);
+        gpuHeads.Reapply(web.ZoomFactor);
     }
 
     private void SaveWindowPlacement()
@@ -524,7 +533,7 @@ internal sealed class MainWindow : Form
                     splashPending = false; splashNavigation = e.NavigationId; return;
                 }
                 if (!UpdatePolicy.IsWorkbench(e.Uri, expectedPort)) e.Cancel = true;
-                else { trayState.PageLeaves(); UpdateTrayIcon(); }
+                else { trayState.PageLeaves(); UpdateTrayIcon(); gpuHeads.HideAll(); }
             };
             // The new document: drops what the old page still said meanwhile.
             core.ContentLoading += (_, _) => { trayState.PageLeaves(); UpdateTrayIcon(); };
@@ -543,6 +552,7 @@ internal sealed class MainWindow : Form
                     or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                 {
                     webFailed = true;
+                    gpuHeads.HideAll();
                     Error(InterfaceLanguage.Text("工作台显示进程已退出。后台任务保留，可重试连接。"));
                 }
             };
@@ -814,6 +824,9 @@ internal sealed class MainWindow : Form
             object? result;
             switch (request.Text("action"))
             {
+                case "gpuHead":
+                    result = gpuHeads.Handle(request, web.ZoomFactor);
+                    break;
                 case "remoteInput":
                     var accepted = nativeInput.ProcessRequest(request, web, web.ZoomFactor, out var returnedFocus);
                     result = request.TryGetProperty("returnFocus", out var restore) && restore.ValueKind == JsonValueKind.True

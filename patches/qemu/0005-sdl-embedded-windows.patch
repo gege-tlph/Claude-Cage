@@ -3,9 +3,9 @@ each output's window inside its own window: every head gets a hidden,
 borderless window from the start (a disabled head keeps its window), titled
 cage-head-<index>, never resized by QEMU. Each head reports its size as
 soon as its window exists, so the guest sees every output connected from
-boot; resizing a window from outside reports the new size. A head created
-before the guest's GL contexts joins head 0's share group, where guest
-textures live.
+boot. Resizing a window from outside only changes how large the head is
+shown: the guest's mode is its own. A head created before the guest's GL
+contexts joins head 0's share group, where guest textures live.
 
 --- a/include/ui/sdl2.h
 +++ b/include/ui/sdl2.h
@@ -108,6 +108,19 @@ textures live.
      if (!runstate_is_running()) {
          status = " [Stopped]";
      } else if (gui_grab) {
+@@ -601,7 +646,11 @@
+ 
+     switch (ev->window.event) {
+     case SDL_WINDOWEVENT_RESIZED:
+-        {
++        /*
++         * An embedded window's size is how large its host shows the head,
++         * not a size for the guest.
++         */
++        if (!sdl2_embedded()) {
+             QemuUIInfo info = {
+                 .width = ev->window.data1,
+                 .height = ev->window.data2,
 --- a/ui/sdl2-gl.c
 +++ b/ui/sdl2-gl.c
 @@ -90,7 +90,8 @@
