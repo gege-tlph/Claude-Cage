@@ -12,7 +12,7 @@ import { anchoredLeft, regionOf } from "./place-under.mjs";
 // stays on the workbench side of the sidebar, expanded or collapsed (12-08).
 // align "center": centred on the button, but never left of the button's
 // container (the status bar), so it still stays off the sidebar (the network
-// item).
+// item). A popup of a status bar button sits on the bar's top edge, above it.
 export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -25,8 +25,10 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
       const floor = centred ? Math.max(8, anchor.parentElement?.getBoundingClientRect().left ?? 8) : 8;
       const left = align === "end" ? anchoredLeft(box, width, window.innerWidth, regionOf(box))
         : Math.max(floor, Math.min(align === "start" ? box.left : box.left + (box.width - width) / 2, window.innerWidth - width - 8));
+      const bar = anchor.closest?.(".status-bar");
       const below = box.bottom + 6;
-      const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
+      const top = bar ? Math.max(8, bar.getBoundingClientRect().top - height)
+        : below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;
       element.style.top = `${Math.round(top)}px`;
       element.style.visibility = "visible";
