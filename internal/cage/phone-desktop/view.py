@@ -84,15 +84,17 @@ def save_layout(layout):
 def display_size(width, height):
     name = f'phone-{width}x{height}'
     modes = run('xrandr', '--query')
+    # VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output.
+    output = next((line.split()[0] for line in modes.splitlines() if line.split()[1:2] == ['connected']), 'VNC-0')
     if name not in modes:
         run('xrandr', '--newmode', name, f'{(width+32)*(height+8)*60/1000000:.3f}',
             *[str(v) for v in (width, width+8, width+16, width+32, height, height+1, height+2, height+8)], '+HSync', '-VSync')
-        run('xrandr', '--addmode', 'VNC-0', name)
-    run('xrandr', '--output', 'VNC-0', '--mode', name)
+        run('xrandr', '--addmode', output, name)
+    run('xrandr', '--output', output, '--mode', name)
     for line in modes.splitlines():
         fields = line.split()
         if fields and fields[0].startswith(('phone-', 'cage-phone-')) and fields[0] != name:
-            run('xrandr', '--delmode', 'VNC-0', fields[0])
+            run('xrandr', '--delmode', output, fields[0])
             run('xrandr', '--rmmode', fields[0])
 
 

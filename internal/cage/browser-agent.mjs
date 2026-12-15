@@ -802,6 +802,9 @@ setInterval(() => {
   for (const stream of events) stream.write(": heartbeat\n\n");
 }, 10000).unref();
 let displaySize = "";
+// The display's output: VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output.
+let displayOutput = "VNC-0";
+const connectedOutput = (query) => /^(\S+) connected/m.exec(query)?.[1] || "VNC-0";
 async function resizeDisplay(width, height, density) {
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
@@ -822,13 +825,14 @@ async function resizeDisplay(width, height, density) {
     // A display that restarted no longer has this mode and is set up again,
     // instead of keeping its default size behind a successful reply.
     try {
-      await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
+      await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
       return result;
     } catch {
       displaySize = "";
     }
   }
   const { stdout } = await runFile("/usr/bin/xrandr", ["--query"]);
+  displayOutput = connectedOutput(stdout);
   if (!stdout.includes(name)) {
     const rate = (((width + 32) * (height + 8) * 60) / 1000000).toFixed(3);
     await runFile("/usr/bin/xrandr", [
@@ -846,13 +850,13 @@ async function resizeDisplay(width, height, density) {
       "+HSync",
       "-VSync",
     ]);
-    await runFile("/usr/bin/xrandr", ["--addmode", "VNC-0", name]);
+    await runFile("/usr/bin/xrandr", ["--addmode", displayOutput, name]);
   }
-  await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
+  await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
   displaySize = name;
   for (const old of stdout.matchAll(/^\s+((?:mode|cage)-\d+x\d+)/gm))
     if (old[1] !== name) {
-      await runFile("/usr/bin/xrandr", ["--delmode", "VNC-0", old[1]]).catch(
+      await runFile("/usr/bin/xrandr", ["--delmode", displayOutput, old[1]]).catch(
         () => {},
       );
       await runFile("/usr/bin/xrandr", ["--rmmode", old[1]]).catch(() => {});

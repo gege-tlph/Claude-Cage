@@ -624,14 +624,17 @@ if test -f /run/phone-desktop/layout.json; then exit 0; fi
 // prefix that runs the mode commands (read from stdin) where the display is
 // reachable.
 func displayResizeScript(run, prelude, hold, enter string, wid, hei int, scale string) string {
+	// The output is VNC-0 on Xtigervnc and XWAYLAND0 on a GPU output.
 	modes := fmt.Sprintf(`name=mode-%dx%d
+output=$(xrandr --query | awk '$2 == "connected" {print $1; exit}')
+output=${output:-VNC-0}
 if ! xrandr --query | grep -q " $name "; then
   xrandr --newmode "$name" %.3f %d %d %d %d %d %d %d %d +HSync -VSync
-  xrandr --addmode VNC-0 "$name"
+  xrandr --addmode "$output" "$name"
 fi
-xrandr --output VNC-0 --mode "$name"
+xrandr --output "$output" --mode "$name"
 for old in $(xrandr --query | awk '/^ +(mode|cage)-/ {print $1}'); do
-  if [ "$old" != "$name" ]; then xrandr --delmode VNC-0 "$old"; xrandr --rmmode "$old"; fi
+  if [ "$old" != "$name" ]; then xrandr --delmode "$output" "$old"; xrandr --rmmode "$old"; fi
 done
 `, wid, hei, float64((wid+32)*(hei+8)*60)/1000000, wid, wid+8, wid+16, wid+32, hei, hei+1, hei+2, hei+8)
 	if enter != "" {
