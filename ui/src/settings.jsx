@@ -1033,7 +1033,7 @@ export function SettingsPanel({
                     <input type="checkbox" role="switch" checked={draft.balanced_display}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
-                  {current.gpu_display_host && <label className="settings-row settings-switch-row" title={tr("浏览器和桌面的画面由显卡直接显示在这台电脑的窗口里。")}>
+                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("浏览器和桌面的画面由显卡直接显示在这台电脑的窗口里。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("GPU 显示（实验）")}</strong>
                       {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}
