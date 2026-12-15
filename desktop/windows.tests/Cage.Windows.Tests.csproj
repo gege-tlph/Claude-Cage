@@ -32,6 +32,7 @@
   <ItemGroup Condition="'$(WindowsNativeInputTests)' == 'true'">
     <Compile Include="../windows/NativeInput.cs" Link="NativeInput.cs" />
     <Compile Include="../windows/GpuHeads.cs" Link="GpuHeads.cs" />
+    <Compile Include="../windows/HostRefresh.cs" Link="HostRefresh.cs" />
     <Compile Include="../windows/SharedClipboard.cs" Link="SharedClipboard.cs" />
     <Compile Include="../windows/TrayMenu.cs" Link="TrayMenu.cs" />
     <Compile Include="../windows/WindowChrome.cs" Link="WindowChrome.cs" />

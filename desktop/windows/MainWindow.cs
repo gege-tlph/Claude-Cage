@@ -65,6 +65,9 @@ internal sealed class MainWindow : Form
     private int expectedPort;
     private bool controllerNeedsUpdate, allowQuit, bootstrapping, completingUpdate, initializing, webFailed, quitProbeInFlight, pickerOpen;
     private bool? lastPublishedVisible, lastPublishedFocused;
+    // The refresh rate last given to the page, and the screen it was read on.
+    private int? lastPublishedRefresh;
+    private string? refreshScreen;
     private bool completingSmoke;
     // Set once the workbench page confirmed it runs on this controller.
     private volatile bool workbenchConfirmed;
@@ -183,11 +186,17 @@ internal sealed class MainWindow : Form
         // the tray, they hide too, and the page reports them again.
         Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
         Resize += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
+        // The screen's refresh rate follows the window to another screen.
+        Move += (_, _) => PublishRefresh();
         VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
-        EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => gpuHeads.Reapply(web.ZoomFactor)); };
+        EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { gpuHeads.Reapply(web.ZoomFactor); PublishRefresh(reread: true); }); };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += screensChanged;
+        // A screen's mode can change while the computer sleeps.
+        Microsoft.Win32.PowerModeChangedEventHandler resumed = (_, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume && IsHandleCreated && !IsDisposed) BeginInvoke(() => PublishRefresh(reread: true)); };
+        Microsoft.Win32.SystemEvents.PowerModeChanged += resumed;
         FormClosed += (_, _) => {
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= screensChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= resumed;
             gpuHeads.Release();
         };
         FormClosing += (_, e) => {
@@ -259,6 +268,7 @@ internal sealed class MainWindow : Form
         base.OnDpiChanged(e);
         MinimumSize = WindowLayout.Minimum(Screen.FromHandle(Handle).WorkingArea, e.DeviceDpiNew);
         gpuHeads.Reapply(web.ZoomFactor);
+        PublishRefresh();
     }
 
     private void SaveWindowPlacement()
@@ -401,6 +411,21 @@ internal sealed class MainWindow : Form
         lastPublishedFocused = focused;
         Script($"window.cageWindowFocused = {(focused ? "true" : "false")}; window.dispatchEvent(new Event('cage-window-focus'));");
     }
+    // The refresh rate of the screen holding most of this window
+    // (HostRefresh), when it changed: read again when the window reaches
+    // another screen, or on reread (the screens' modes changed, a resume).
+    private void PublishRefresh(bool force = false, bool reread = false)
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        var screen = Screen.FromHandle(Handle);
+        if (!force && !reread && screen.DeviceName == refreshScreen) return;
+        refreshScreen = screen.DeviceName;
+        var hz = HostRefresh.Read(screen);
+        if (!force && hz == lastPublishedRefresh) return;
+        lastPublishedRefresh = hz;
+        Script(HostRefresh.Script(hz));
+    }
+
     private void PublishVisibility(bool force = false)
     {
         var visible = Visible && WindowState != FormWindowState.Minimized;
@@ -585,7 +610,7 @@ internal sealed class MainWindow : Form
                     }); return;
                 }
                 EndStartup();
-                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true);
+                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true);
                 trayState.ShowPage();
                 UpdateTrayIcon();
                 AskTrayState();
