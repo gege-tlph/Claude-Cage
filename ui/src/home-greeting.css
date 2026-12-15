@@ -33,6 +33,23 @@
 @keyframes typed-fade { from { opacity: 1; } to { opacity: 0; } }
 @keyframes typed-char-in { from { opacity: 0; } }
 
+/* The card's progress rows under its row (HomeProgress): the look of a
+   Claude Desktop update on 设置 › 关于 (job-steps.css .job-desktop); the
+   running part breathes as on the card's edge (.job-steps-edge). */
+.home-progress-row .text-button { min-height: 0; padding: 0; font-size: var(--s-sm); }
+.home-progress-reason { margin: 4px 0 0; color: var(--muted); font-size: var(--s-xs); line-height: 1.5; overflow-wrap: anywhere; }
+.home-progress .job-desktop-bar > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: job-step-breathe 1.8s ease-in-out infinite;
+  transition: width 400ms var(--ease-out, ease-out), left 400ms var(--ease-out, ease-out);
+}
+@media (prefers-reduced-motion: reduce) { .home-progress .job-desktop-bar > i { animation: none; transition: none; } }
+:root[data-reduced-motion="true"] .home-progress .job-desktop-bar > i { animation: none; transition: none; }
+
 .home-recent { margin-top: 26px; text-align: start; }
 .home-recent-head {
   display: flex;

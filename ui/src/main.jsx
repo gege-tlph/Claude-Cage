@@ -15,9 +15,10 @@ import {
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
-import { HomeGreeting, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
+import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
 import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
+import { installingDisplay } from "./home-progress.mjs";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -703,6 +704,9 @@ function App() {
   // An update started on 设置 › 关于 shows its steps there; the home card
   // says the step, n/m and the time, and 查看详情 goes there.
   const homeDetails = environmentBusy && aboutJob(status?.job);
+  // The display components going in have their row and bar in the card
+  // (HomeProgress), in place of the edge; the greeting names the job only.
+  const homeDisplay = environmentBusy && installingDisplay(status?.job);
   // A new quip each time the home page comes into view: pages such as SSH
   // and settings cover it without unmounting it, so count the returns.
   const homeVisible = Boolean(showHome && !managementPage && !settingsOpen);
@@ -3032,8 +3036,8 @@ function App() {
                   </> : <>
                   {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
-                    {!homeDetails && homeTransitTitle && homeTransitDetail.message && " · "}
-                    {!homeDetails && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                    {!homeDetails && !homeDisplay && homeTransitTitle && homeTransitDetail.message && " · "}
+                    {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
                   </> : null} /> : <>
                   <h1>
                     {environmentBusy
@@ -3144,8 +3148,9 @@ function App() {
                       </button>}
                     </div>
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
+                    <HomeProgress key={homeVisit} job={status.job} updates={appUpdates} />
                     {terminalMenuAt("start")}
-                    {environmentBusy && <StepEdge job={status.job} />}
+                    {environmentBusy && !homeDisplay && <StepEdge job={status.job} />}
                   </div>
                   {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
