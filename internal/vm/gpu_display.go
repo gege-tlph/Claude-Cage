@@ -202,15 +202,17 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
 }
 
-// gpuRenderers: the GPU display's modes for this host: d3d12. zink renders
-// right, but what its window presents does not reach the DWM thumbnails
-// that show the window in the Windows shell (they change only when the
-// window is captured), so it runs only where GPURendererEnv asks for it.
+// Explicit overrides pin the renderer. Normal starts retry through the
+// existing per-host failure record when QEMU cannot start with Zink.
 func gpuRenderers() []string {
-	if os.Getenv(GPURendererEnv) == gpuModeZink {
+	switch os.Getenv(GPURendererEnv) {
+	case gpuModeZink:
 		return []string{gpuModeZink}
+	case gpuModeD3D12:
+		return []string{gpuModeD3D12}
+	default:
+		return []string{gpuModeZink, gpuModeD3D12}
 	}
-	return []string{gpuModeD3D12}
 }
 
 // failedGPUModes: the modes that failed on the host of fingerprint. A

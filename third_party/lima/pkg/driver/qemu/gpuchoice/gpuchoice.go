@@ -151,7 +151,7 @@ func Env(r Request) []string {
 		return env
 	}
 	if r.Renderer == RendererZink {
-		env = append(env, "GALLIUM_DRIVER="+RendererZink)
+		env = append(env, "GALLIUM_DRIVER="+RendererZink, "CAGE_SDL_CLOAK=1")
 		if r.Adapter != "" {
 			// zink's own name carries its Vulkan version and driver, and
 			// the guest's driver cuts what passes 63 characters with its

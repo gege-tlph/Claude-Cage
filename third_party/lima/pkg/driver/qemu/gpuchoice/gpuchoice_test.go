@@ -55,7 +55,7 @@ func TestDeviceAndEnv(t *testing.T) {
 	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=3,xres=1280,yres=800" {
 		t.Fatal(got)
 	}
-	if env := Env(r); !slices.Contains(env, "GALLIUM_DRIVER=d3d12") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.ContainsFunc(env, func(e string) bool { return len(e) > 31 && e[:31] == "MESA_D3D12_DEFAULT_ADAPTER_NAME" }) {
+	if env := Env(r); slices.Contains(env, "CAGE_SDL_CLOAK=1") || !slices.Contains(env, "GALLIUM_DRIVER=d3d12") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.ContainsFunc(env, func(e string) bool { return len(e) > 31 && e[:31] == "MESA_D3D12_DEFAULT_ADAPTER_NAME" }) {
 		t.Fatal(env)
 	}
 	if got := Display(r); got != "sdl,gl=core,window-close=off" {
@@ -76,7 +76,7 @@ func TestZinkRenderer(t *testing.T) {
 		t.Fatal(got)
 	}
 	env := Env(r)
-	if !slices.Contains(env, "GALLIUM_DRIVER=zink") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.Contains(env, "GALLIUM_DRIVER=d3d12") ||
+	if !slices.Contains(env, "CAGE_SDL_CLOAK=1") || !slices.Contains(env, "GALLIUM_DRIVER=zink") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.Contains(env, "GALLIUM_DRIVER=d3d12") ||
 		!slices.Contains(env, "force_gl_renderer=zink (GPU A)") ||
 		slices.ContainsFunc(env, func(e string) bool { return len(e) > 4 && e[:4] == "MESA" }) {
 		t.Fatal(env)
