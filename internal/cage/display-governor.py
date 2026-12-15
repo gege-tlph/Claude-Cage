@@ -90,13 +90,13 @@ def governed(name):
     return name.startswith(PREFIX) and bool(separator and by) and rate.isdigit() and width.isdigit() and height.isdigit()
 
 
-def mode_timing(rate, width, height):
+def mode_timing(rate, width, height, name=None):
     # The same blanking the resize paths use for their 60 Hz modes.
     return {
         'id': 0, 'width': width, 'height': height, 'dot_clock': (width + 32) * (height + 8) * rate,
         'h_sync_start': width + 8, 'h_sync_end': width + 16, 'h_total': width + 32, 'h_skew': 0,
         'v_sync_start': height + 1, 'v_sync_end': height + 2, 'v_total': height + 8,
-        'name_length': len(mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
+        'name_length': len(name or mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
     }
 
 
@@ -244,6 +244,25 @@ class Governor:
             self.conn.xrandr_add_output_mode(output, mode)
         self.conn.sync()
 
+    def announce(self, output, info, modes, width, height):
+        """Have Chromium read the refresh rate again, within the grab.
+
+        Chromium reads it when an output gains a mode, not when the CRTC
+        switches to a mode the output already lists: a display that slowed
+        and returned to its full rate kept the slower pace until its size
+        changed. A mode added and removed at once is enough. Its rate, 0,
+        names it apart from every mode shown.
+        """
+        name = mode_name(0, width, height)
+        mode = next((key for key, value in modes.items() if value[0] == name), None)
+        if mode is None:
+            mode = self.root.xrandr_create_mode(mode_timing(ACTIVE_RATE, width, height, name), name).mode
+        elif mode in info.modes:
+            self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_add_output_mode(output, mode)
+        self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_destroy_mode(mode)
+
     def apply(self, rate):
         """Show `rate` at the current size and report 'shown' or 'failed'.
 
@@ -274,6 +293,7 @@ class Governor:
                                                                  target, crtc.rotation, crtc.outputs)
                         if reply.status != 0:
                             return 'failed'
+                        self.announce(output, info, modes, *current[1:])
                     self.expected = (wanted,) + current[1:]
                     for mode, (name, width, height) in modes.items():
                         # Modes of earlier sizes. Those of this size are reused.
