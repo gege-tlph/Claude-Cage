@@ -5,7 +5,8 @@ An RFB 3.8 server that sends no pixels. Keys, pointer, clipboard text and
 fences from a viewer reach the X display named by $DISPLAY through XTEST and
 selections this process owns; the display's CLIPBOARD goes back to viewers
 that ask for it. The framebuffer size it reports follows the root window,
-and the pointer's shape goes to viewers as a cursor update.
+the pointer's shape goes to viewers as a cursor update, and so does the
+state of the keyboard's locks.
 
   display-input.py --listen unix:PATH [--password-file FILE]
   display-input.py --listen tcp:127.0.0.1:PORT --password-file FILE
@@ -30,12 +31,17 @@ INCR_CHUNK = 128 * 1024
 ENC_CURSOR = -239
 ENC_DESKTOP_SIZE = -223
 ENC_QEMU_KEY = -258
+ENC_LED_STATE = -261
 ENC_EXTENDED_DESKTOP_SIZE = -308
 ENC_FENCE = -312
+ENC_EXTENDED_MOUSE_BUTTONS = -316
 ENC_EXTENDED_CLIPBOARD = -1063131698  # 0xC0A1E5CE
 ENC_VMWARE_CURSOR = 0x574D5664
 
 CURSOR_LIMIT = 256
+
+# Lock state as viewers get it.
+LED_SCROLL, LED_NUM, LED_CAPS = 1, 2, 4
 
 CLIP_TEXT = 1
 CLIP_CAPS = 1 << 24
@@ -264,6 +270,8 @@ class Session:
         self.size = None
         self.pixel_format = SERVER_FORMAT
         self.cursor_serial = None
+        self.leds = None
+        self.more_buttons = False
         self.buttons = 0
         self.keys = set()
         self.closed = False
@@ -381,10 +389,19 @@ class Session:
             if not self._need(6):
                 return 0
             mask, x, y = struct.unpack('>BHH', b[1:6])
+            length = 6
+            if self.more_buttons:
+                # The top bit marks a message with one more byte: buttons
+                # eight and nine, where it would otherwise be button eight.
+                if mask & 0x80:
+                    if not self._need(7):
+                        return 0
+                    length = 7
+                    mask = (mask & 0x7f) | ((b[6] & 3) << 7)
             w, h = self.size
             self.server.backend.pointer(min(x, w - 1), min(y, h - 1), self.buttons, mask)
             self.buttons = mask
-            return 6
+            return length
         if kind == 6:  # ClientCutText
             if not self._need(8):
                 return 0
@@ -440,6 +457,7 @@ class Session:
     def _set_encodings(self, encodings):
         self.encodings = set(encodings)
         self.cursor_serial = None
+        self.leds = None
         if ENC_FENCE in self.encodings and not self.fence_sent:
             self.fence_sent = True
             self.out += struct.pack('>B3xIB', 248, 1 << 31, 0)
@@ -502,8 +520,8 @@ class Session:
 
     def send_update(self):
         """Answer a pending update request with what changed: nothing but
-        the QEMU key capability (once), the framebuffer size and the
-        pointer's shape."""
+        the key and button capabilities (once), the framebuffer size, the
+        pointer's shape and the keyboard's locks."""
         if self.state != 'normal' or not self.update_pending:
             return
         rects = []
@@ -511,6 +529,9 @@ class Session:
             self.first_update = False
             if ENC_QEMU_KEY in self.encodings:
                 rects.append(struct.pack('>HHHHi', 0, 0, 0, 0, ENC_QEMU_KEY))
+            if ENC_EXTENDED_MOUSE_BUTTONS in self.encodings:
+                self.more_buttons = True
+                rects.append(struct.pack('>HHHHi', 0, 0, 0, 0, ENC_EXTENDED_MOUSE_BUTTONS))
         size = self.server.backend.size()
         if size != self.size:
             self.size = size
@@ -524,6 +545,10 @@ class Session:
             rect = cursor_rect(cursor, self.encodings, self.pixel_format)
             if rect is not None:
                 rects.append(rect)
+        leds = self.server.backend.leds()
+        if leds is not None and leds != self.leds and ENC_LED_STATE in self.encodings:
+            self.leds = leds
+            rects.append(struct.pack('>HHHHiB', 0, 0, 0, 0, ENC_LED_STATE, leds))
         if rects:
             self._send_rects(rects)
 
@@ -601,6 +626,11 @@ class XBackend:
         self.bound = {}
         self.held = Held(code for codes in self.d.get_modifier_mapping() for code in codes if code)
         self.d.change_keyboard_control(auto_repeat_mode=X.AutoRepeatModeOff)
+        self.locks = None
+        self.lock_keys = {}
+        self.lock_read = 0.0
+        self._read_lock_keys()
+        self._read_locks()
         self.xfixes_event = None
         self.cursor_event = None
         self.shape = None
@@ -663,6 +693,33 @@ class XBackend:
     def sync(self):
         self.d.sync()
 
+    def leds(self):
+        return self.locks
+
+    def _read_lock_keys(self):
+        """Which modifier each lock key sets on this keyboard."""
+        mapping = self.d.get_modifier_mapping()
+        self.lock_keys = {}
+        for led, keysym in ((LED_CAPS, 0xffe5), (LED_NUM, 0xff7f), (LED_SCROLL, 0xff14)):
+            keycode = self.d.keysym_to_keycode(keysym)
+            for index, codes in enumerate(mapping):
+                if keycode and keycode in codes:
+                    self.lock_keys[keycode] = (led, 1 << index)
+
+    def _read_locks(self):
+        """The locks that are on now; viewers hear of a change."""
+        self.lock_read = time.monotonic()
+        state = self.root.query_pointer().mask
+        locks = 0
+        for led, mask in self.lock_keys.values():
+            if state & mask:
+                locks |= led
+        if locks != self.locks:
+            first = self.locks is None
+            self.locks = locks
+            if not first:
+                self.server.leds_changed()
+
     def _keycode_for(self, keysym):
         keycode = self.d.keysym_to_keycode(keysym)
         if keycode:
@@ -697,13 +754,15 @@ class XBackend:
         for press in self.held.steps(keycode, down):
             self.xtest.fake_input(self.d, self.X.KeyPress if press else self.X.KeyRelease, keycode)
         self.d.flush()
+        if keycode in self.lock_keys:
+            self._read_locks()
         return keycode
 
     def pointer(self, x, y, before, after):
         X = self.X
         if x is not None:
             self.xtest.fake_input(self.d, X.MotionNotify, x=x, y=y)
-        for bit in range(8):
+        for bit in range(9):
             mask = 1 << bit
             if (before ^ after) & mask:
                 self.xtest.fake_input(self.d, X.ButtonPress if after & mask else X.ButtonRelease, bit + 1)
@@ -736,6 +795,9 @@ class XBackend:
         # An owner that never answers must not hold later reads.
         if self.reading and time.monotonic() - self.reading > 3:
             self._finish_read(None)
+        # No event tells of a lock another client changed.
+        if time.monotonic() - self.lock_read >= 1:
+            self._read_locks()
 
     def _finish_read(self, text):
         self.reading = 0.0
@@ -814,6 +876,7 @@ class XBackend:
                 self.server.size_changed()
         elif ev.type == X.MappingNotify:
             self.d.refresh_keyboard_mapping(ev)
+            self._read_lock_keys()
         elif self.xfixes_event and (ev.type, getattr(ev, 'sub_code', None)) == self.xfixes_event:
             if getattr(ev.owner, 'id', ev.owner) not in (0, self.window.id):
                 self.guest_owner = True
@@ -894,6 +957,10 @@ class Server:
             pass  # already woken
 
     def cursor_changed(self):
+        for session in self.sessions.values():
+            session.send_update()
+
+    def leds_changed(self):
         for session in self.sessions.values():
             session.send_update()
 

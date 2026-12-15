@@ -18,12 +18,16 @@ class FakeBackend:
         self.guest_owner = False
         self.syncs = 0
         self.shape = None
+        self.locks = None
 
     def size(self):
         return self.width, self.height
 
     def cursor(self):
         return self.shape
+
+    def leds(self):
+        return self.locks
 
     def sync(self):
         self.syncs += 1
@@ -193,6 +197,52 @@ class InputTest(unittest.TestCase):
         s.release()
         self.assertEqual(server.backend.events, [
             ('pointer', 10, 20, 0, 1), ('pointer', 10, 20, 1, 9), ('pointer', None, None, 9, 0)])
+
+    def test_more_buttons_where_offered(self):
+        server, s = connect(encodings=(di.ENC_EXTENDED_MOUSE_BUTTONS,))
+        s.feed(struct.pack('>BBHHHH', 3, 0, 0, 0, 1600, 1000))
+        self.assertEqual(take(s), struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 0, 0, 0, 0, di.ENC_EXTENDED_MOUSE_BUTTONS))
+        s.feed(struct.pack('>BBHH', 5, 1, 10, 20))
+        message = struct.pack('>BBHHB', 5, 0x80 | 1, 10, 20, 2)
+        s.feed(message[:6])
+        self.assertEqual(len(server.backend.events), 1)
+        s.feed(message[6:])
+        s.feed(struct.pack('>BBHHB', 5, 0x80, 10, 20, 1))
+        s.feed(struct.pack('>BBHH', 5, 0, 10, 20))
+        self.assertEqual(server.backend.events, [
+            ('pointer', 10, 20, 0, 1), ('pointer', 10, 20, 1, 0x101), ('pointer', 10, 20, 0x101, 0x80),
+            ('pointer', 10, 20, 0x80, 0)])
+
+    def test_top_bit_is_button_eight_where_not_offered(self):
+        server, s = connect()
+        s.feed(struct.pack('>BBHHHH', 3, 0, 0, 0, 1600, 1000))
+        s.feed(struct.pack('>BBHH', 5, 0x80, 10, 20) + struct.pack('>BBHH', 5, 0, 10, 20))
+        self.assertEqual(server.backend.events, [('pointer', 10, 20, 0, 0x80), ('pointer', 10, 20, 0x80, 0)])
+
+    def test_lock_state_goes_out_when_it_changes(self):
+        server, s = connect(encodings=(di.ENC_LED_STATE,))
+        led = lambda state: struct.pack('>BxH', 0, 1) + struct.pack('>HHHHiB', 0, 0, 0, 0, di.ENC_LED_STATE, state)
+        server.backend.locks = di.LED_NUM
+        s.feed(struct.pack('>BBHHHH', 3, 0, 0, 0, 1600, 1000))
+        self.assertEqual(take(s), led(di.LED_NUM))
+        s.feed(struct.pack('>BBHHHH', 3, 1, 0, 0, 1600, 1000))
+        self.assertEqual(take(s), b'')
+        server.backend.locks = di.LED_NUM | di.LED_CAPS
+        s.send_update()
+        self.assertEqual(take(s), led(di.LED_NUM | di.LED_CAPS))
+        s.feed(struct.pack('>BBHHHH', 3, 1, 0, 0, 1600, 1000))
+        s.feed(struct.pack('>BxHi', 2, 1, di.ENC_LED_STATE))
+        s.send_update()
+        self.assertEqual(take(s), led(di.LED_NUM | di.LED_CAPS))
+
+    def test_no_lock_state_without_the_encoding_or_a_reading(self):
+        server, s = connect(encodings=(di.ENC_DESKTOP_SIZE,))
+        server.backend.locks = di.LED_CAPS
+        s.feed(struct.pack('>BBHHHH', 3, 0, 0, 0, 1600, 1000))
+        self.assertEqual(take(s), b'')
+        server, s = connect(encodings=(di.ENC_LED_STATE,))
+        s.feed(struct.pack('>BBHHHH', 3, 0, 0, 0, 1600, 1000))
+        self.assertEqual(take(s), b'')
 
     def test_held_keys_released_on_close(self):
         server, s = connect()
