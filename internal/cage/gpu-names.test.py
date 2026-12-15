@@ -81,10 +81,18 @@ class ConfigurationTest(unittest.TestCase):
     def test_programs_get_the_card_and_display_servers_the_driver(self):
         driver = 'virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))'
         text = gn.configuration('Mesa', driver)
-        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2'})
+        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2',
+                                            'glx_extension_override': '-GLX_OML_sync_control -GLX_SGI_video_sync'})
         for program in ('sway', 'Xwayland'):
             self.assertEqual(self.names(text, program), {'force_gl_vendor': 'Mesa', 'force_gl_renderer': driver})
         self.assertNotIn('Mesa', self.names(text).values())
+
+    def test_glx_frame_counters_are_hidden(self):
+        text = gn.configuration('Mesa', 'virgl (zink (NVIDIA GeForce RTX 4070 Laptop GPU))')
+        hidden = self.names(text)['glx_extension_override'].split()
+        self.assertEqual(sorted(hidden), ['-GLX_OML_sync_control', '-GLX_SGI_video_sync'])
+        # Nothing is written, and nothing hidden, without a card.
+        self.assertEqual(gn.configuration('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)'), '')
 
     def test_the_default_comes_first(self):
         # Mesa takes the last match: a display server's own names must follow the default.
