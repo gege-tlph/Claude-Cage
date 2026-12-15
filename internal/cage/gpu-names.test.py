@@ -41,8 +41,15 @@ class RendererTest(unittest.TestCase):
     def test_only_an_nvidia_card_gets_the_suffix(self):
         self.assertEqual(gn.renderer('NVIDIA GeForce RTX 4070 Laptop GPU'), 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2')
         self.assertEqual(gn.renderer('GeForce GTX 1650'), 'GeForce GTX 1650/PCIe/SSE2')
-        for name in ('Intel(R) UHD Graphics 620', 'AMD Radeon(TM) Graphics', 'Apple M2', 'Microsoft Basic Render Driver'):
+        for name in ('Intel(R) UHD Graphics 620', 'Intel(R) Arc(TM) A770 Graphics', 'Apple M2', 'Microsoft Basic Render Driver'):
             self.assertEqual(gn.renderer(name), name)
+
+    def test_an_amd_card_has_no_trademark_signs_and_the_company_first(self):
+        for name, want in (('AMD Radeon(TM) Graphics', 'AMD Radeon Graphics'), ('AMD Radeon (TM) Graphics', 'AMD Radeon Graphics'),
+                           ('AMD Radeon TM Graphics', 'AMD Radeon Graphics'), ('AMD Radeon(TM) 680M', 'AMD Radeon 680M'),
+                           ('Radeon RX 580 Series', 'AMD Radeon RX 580 Series'), ('AMD Radeon RX 6600', 'AMD Radeon RX 6600'),
+                           ('AMD Radeon RX 7900 XT', 'AMD Radeon RX 7900 XT'), ('Radeon(TM) RX 460 Graphics', 'AMD Radeon RX 460 Graphics')):
+            self.assertEqual(gn.renderer(name), want, name)
 
 
 class ConfigurationTest(unittest.TestCase):

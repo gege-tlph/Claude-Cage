@@ -64,8 +64,20 @@ def vendor(name):
 
 
 def renderer(name):
-    """The card's model as its vendor's Linux driver writes it."""
-    return name + NVIDIA_SUFFIX if vendor(name) == 'NVIDIA Corporation' else name
+    """The card's model as its vendor's Linux driver writes it.
+
+    Only what a rule can tell from the model itself: NVIDIA's suffix, and
+    AMD's names without trademark signs and with the company first. What
+    Intel's and AMD's drivers add from their own tables (a platform or chip
+    name) is not known here and is left out.
+    """
+    maker = vendor(name)
+    if maker == 'NVIDIA Corporation':
+        return name + NVIDIA_SUFFIX
+    if maker == 'AMD':
+        plain = ' '.join(re.sub(r'(?i)\s*\((?:TM|R)\)|\s+TM\b', ' ', name).split())
+        return plain if plain.startswith('AMD ') else 'AMD ' + plain
+    return name
 
 
 def configuration(driver_vendor, driver_renderer):
