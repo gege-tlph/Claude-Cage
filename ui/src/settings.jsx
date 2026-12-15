@@ -1035,7 +1035,7 @@ export function SettingsPanel({
                       disabled={gpuDisplayOn(draft, current)}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
-                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Vulkan 渲染（没有 Vulkan 时用 Direct3D 12）。")}>
+                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Direct3D 12 渲染。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("GPU 加速")}</strong>
                       {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}

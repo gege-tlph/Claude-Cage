@@ -206,12 +206,8 @@ func TestGPURenderers(t *testing.T) {
 		t.Fatalf("kept to zink: %v", got)
 	}
 	t.Setenv(GPURendererEnv, "")
-	want := []string{gpuModeD3D12}
-	if hostHasVulkan() {
-		want = []string{gpuModeZink, gpuModeD3D12}
-	}
-	if got := gpuRenderers(); !slices.Equal(got, want) {
-		t.Fatalf("gpuRenderers = %v, want %v", got, want)
+	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeD3D12}) {
+		t.Fatalf("gpuRenderers = %v, want d3d12 alone", got)
 	}
 	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
 		t.Fatalf("gpuModes = %v", gpuModes)

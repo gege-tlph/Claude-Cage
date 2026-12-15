@@ -18,5 +18,3 @@ func ProbeHostGPU() (HostGPU, error) {
 }
 
 func gpuFingerprint(HostGPU) string { return "" }
-
-func hostHasVulkan() bool { return false }

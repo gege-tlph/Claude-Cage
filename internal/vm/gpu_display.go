@@ -202,19 +202,13 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
 }
 
-// gpuRenderers: the GPU display's modes for this host, in order: zink
-// first where a Vulkan loader is installed (a host without a Vulkan driver
-// for its GPU fails that start before the guest's kernel and keeps d3d12).
-// GPURendererEnv keeps one of them.
+// gpuRenderers: the GPU display's modes for this host: d3d12. zink renders
+// right, but what its window presents does not reach the DWM thumbnails
+// that show the window in the Windows shell (they change only when the
+// window is captured), so it runs only where GPURendererEnv asks for it.
 func gpuRenderers() []string {
-	switch os.Getenv(GPURendererEnv) {
-	case gpuModeZink:
+	if os.Getenv(GPURendererEnv) == gpuModeZink {
 		return []string{gpuModeZink}
-	case gpuModeD3D12:
-		return []string{gpuModeD3D12}
-	}
-	if hostHasVulkan() {
-		return []string{gpuModeZink, gpuModeD3D12}
 	}
 	return []string{gpuModeD3D12}
 }
