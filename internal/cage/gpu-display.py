@@ -166,7 +166,7 @@ class Broker:
         os.replace(temporary, HEADS)
 
     def swaymsg(self, *args):
-        return subprocess.run(self.drop() + ['swaymsg', '-s', self.ipc] + list(args), capture_output=True, text=True, timeout=10)
+        return subprocess.run(self.drop() + ['swaymsg', '-s', self.ipc, '--'] + list(args), capture_output=True, text=True, timeout=10)
 
     def set_mode(self, output, width, height):
         result = self.swaymsg('output', output, 'enable', 'mode', '--custom', f'{width}x{height}')
@@ -238,7 +238,8 @@ class Broker:
         try:
             output = self.outputs[head]
             self.set_mode(output, *size)
-            args = ['Xwayland', '-fullscreen', '-output', output, '-nolisten', 'tcp', '-noreset']
+            args = ['Xwayland', '-fullscreen', '-output', output, '-geometry', f'{size[0]}x{size[1]}', '-nolisten', 'tcp', '-noreset']
+            auth = None
             if cookies:
                 auth = os.path.join(self.runtime, f'auth-{head}')
                 with open(auth, 'wb') as f:
@@ -249,7 +250,7 @@ class Broker:
                 args += ['-auth', auth]
             read_fd = write_fd = None
             if wanted:
-                args.insert(0, f':{wanted}')
+                args.insert(1, f':{wanted}')
             else:
                 read_fd, write_fd = os.pipe()
                 args += ['-displayfd', str(write_fd)]
@@ -264,9 +265,11 @@ class Broker:
             wait_socket(display, xwayland)
             # Xwayland admits its own account alone, Xtigervnc every local
             # user unless it has -auth: the requester's account, or all.
+            # With -auth, Xwayland's account needs a cookie too: the file's
+            # records hold for any display.
             grant = f'+si:localuser:{user}' if cookies else '+local:'
-            result = subprocess.run(self.drop() + ['xhost', grant], env={'DISPLAY': f':{display}', 'PATH': '/usr/bin:/bin'},
-                                    capture_output=True, text=True, timeout=10)
+            env = {'DISPLAY': f':{display}', 'PATH': '/usr/bin:/bin', 'XAUTHORITY': auth or '/nonexistent'}
+            result = subprocess.run(self.drop() + ['xhost', grant], env=env, capture_output=True, text=True, timeout=10)
             if result.returncode != 0:
                 raise RuntimeError(f'xhost {grant} failed on :{display}: {result.stderr.strip()}')
         except Exception:
