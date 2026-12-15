@@ -37,10 +37,18 @@ def card(renderer):
     if not match:
         return None
     name = match.group(1).strip()
-    # Windows draws through Direct3D 12, macOS through ANGLE.
-    match = re.fullmatch(r'D3D12 \((.*)\)', name)
+    # The driver cuts a long name and ends it with "...": a closing
+    # parenthesis may then be missing.
+    if name.endswith('...'):
+        name = name[:-3].rstrip()
+    # Windows draws through Direct3D 12 or through zink on Vulkan (which
+    # adds the Vulkan driver's name in parentheses), macOS through ANGLE.
+    match = re.fullmatch(r'D3D12 \((.*?)\)?', name)
     if match:
         name = match.group(1).strip()
+    match = re.fullmatch(r'zink Vulkan [\d.]+\((.*?)\)?', name)
+    if match:
+        name = re.sub(r'\s*\([^()]*\)?$', '', match.group(1)).strip()
     match = re.fullmatch(r'ANGLE \((.*)\)', name)
     if match:
         parts = [part.strip() for part in match.group(1).split(',')]

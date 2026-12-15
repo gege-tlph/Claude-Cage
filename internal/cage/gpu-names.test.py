@@ -14,6 +14,21 @@ class CardTest(unittest.TestCase):
         self.assertEqual(gn.card('virgl (D3D12 (Intel(R) UHD Graphics 620))'), 'Intel(R) UHD Graphics 620')
         self.assertEqual(gn.card('virgl (D3D12 (AMD Radeon(TM) Graphics))'), 'AMD Radeon(TM) Graphics')
 
+    def test_windows_host_on_zink(self):
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (NVIDIA_PROPRIETARY)))'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.3(Intel(R) Iris(R) Xe Graphics (Intel Corporation)))'), 'Intel(R) Iris(R) Xe Graphics')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.3(AMD Radeon(TM) Graphics (AMD proprietary driver)))'), 'AMD Radeon(TM) Graphics')
+
+    def test_a_cut_name(self):
+        # What the guest's driver reads on this host: 63 characters at most.
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (...)'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (NVIDI...)'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (D3D12 (NVIDIA GeForce RTX 2080 Super with Max-Q Desig...)'), 'NVIDIA GeForce RTX 2080 Super with Max-Q Desig')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(Intel(R) Iris(R) Xe Gra...)'), 'Intel(R) Iris(R) Xe Gra')
+
+    def test_the_host_names_the_card(self):
+        self.assertEqual(gn.card('virgl (NVIDIA GeForce RTX 3050 Ti Laptop GPU)'), 'NVIDIA GeForce RTX 3050 Ti Laptop GPU')
+
     def test_other_hosts(self):
         self.assertEqual(gn.card('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))'), 'Intel(R) Xe Graphics (TGL GT2)')
         self.assertEqual(gn.card('virgl (ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version))'), 'Apple M2')
