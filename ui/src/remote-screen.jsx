@@ -34,7 +34,10 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     [nudged, setNudged] = useState(false),
     // The output whose window this computer's shell did not find, or -1
     // (gpu-head.mjs).
-    [headMissing, setHeadMissing] = useState(-1);
+    [headMissing, setHeadMissing] = useState(-1),
+    // The connection is to a GPU output this computer's shell shows: it
+    // carries input only.
+    [onHead, setOnHead] = useState(false);
   const machine = useRef(null);
   if (!machine.current) machine.current = screenConnection({ onChange: setState, onAttempt: setAttempt });
   const shown = state || machine.current.state();
@@ -93,6 +96,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     nudged,
     nudge,
     headMissing,
+    onHead,
     // An attempt this screen still waits on (others are late news).
     wants: (id) => Boolean(id) && machine.current.current(id),
     // Without a picture the keyboard waits on the frozen layer, and goes to
@@ -129,6 +133,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
               isShown: () => Boolean(props.current.visible && latest.current.shown),
               takeStill: () => takeGpuStill(head, { native }),
             });
+            setOnHead(true);
           }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).
           releasePointer(client, heldAtDrop.current, RFB.messages);
@@ -147,6 +152,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           stopFrame?.();
           stopHead?.(); stopHead = null;
           setHeadMissing(-1);
+          setOnHead(false);
           const hadFocus = inputFocused || container.contains(document.activeElement);
           if (connected) heldAtDrop.current = pointer?.held() || null;
           pointer?.dispose();
@@ -168,6 +174,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           closed = true;
           stopFrame?.();
           stopHead?.(); stopHead = null;
+          setOnHead(false);
           pointer?.dispose();
         },
       };
