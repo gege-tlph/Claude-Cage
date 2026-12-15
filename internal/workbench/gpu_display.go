@@ -16,6 +16,36 @@ var gpuDisplayHost = sync.OnceValue(vm.GPUDisplayHost)
 // gpuDisplayInUse is vm.GPUDisplayInUse. Tests replace it.
 var gpuDisplayInUse = vm.GPUDisplayInUse
 
+// defaultDisplayRate is the full rate of the guest's GPU outputs until it is
+// given the screen's (display-governor.py ACTIVE_RATE). Server.displayRate
+// holds the rate last given (displayRefresh), 0 from each start: the guest
+// forgets it.
+const defaultDisplayRate = 60
+
+// runningGPUDisplay reads the GPU display the running environment started
+// with.
+func (s *Server) runningGPUDisplay(running bool) (vm.GPUDisplayUse, bool) {
+	if !running {
+		return vm.GPUDisplayUse{}, false
+	}
+	return gpuDisplayInUse(s.instanceDir())
+}
+
+// gpuAccelerationLocked is what the status bar's GPU 加速 shows: nil unless
+// GPU 加速 is on and the running, ready environment started with it, not
+// with the display it falls back to. Else the GPU, Mesa's driver and the
+// outputs' full rate.
+func (s *Server) gpuAccelerationLocked(use vm.GPUDisplayUse, inUse bool) map[string]any {
+	if !inUse || !s.ready || !s.preferences.GPUDisplay {
+		return nil
+	}
+	rate := s.displayRate.Load()
+	if rate == 0 {
+		rate = defaultDisplayRate
+	}
+	return map[string]any{"adapter": use.Adapter, "renderer": use.Renderer, "refresh": rate}
+}
+
 // gpuDisplayReady reports whether this host can give GPU 加速.
 func gpuDisplayReady() bool { return gpuDisplayHost() == "ready" }
 

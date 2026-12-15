@@ -50,9 +50,14 @@
 .status-bar button.status-privacy-mask { justify-content: center; width: 24px; padding: 0; color: var(--muted); }
 .status-host-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-orange); }
 
-/* GPU 加速已启用: the bolt fills and empties, as if charging, while the GPU
-   display runs; still where motion is reduced. */
-.status-bar .status-gpu { color: var(--accent); }
+/* GPU 加速已启用: the bolt alone, in the bar's own colour; it fills and
+   empties, as if charging, while the GPU display runs, and is still where
+   motion is reduced. Its popup lays out like the network one. */
+.status-bar button.status-gpu { justify-content: center; width: 24px; padding: 0; }
+.status-gpu-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
+.status-gpu-menu .popup-menu-group > * { grid-column: 1 / -1; }
+.status-gpu-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 16px; align-items: center; }
+.status-gpu-menu .status-menu-key { width: auto; }
 .status-gpu-bolt { flex: none; fill: currentColor; fill-opacity: 0.2; animation: status-gpu-charge 2.4s ease-in-out infinite; }
 @keyframes status-gpu-charge {
   0%, 100% { fill-opacity: 0.15; filter: none; }

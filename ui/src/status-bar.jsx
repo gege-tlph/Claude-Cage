@@ -5,7 +5,7 @@
 // 「⋯」, which also chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState } from "react";
-import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2, Zap } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2, Zap, ZapOff } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
@@ -101,20 +101,51 @@ export function HostModeButton({ unasked, current, onOpen }) {
   </button>;
 }
 
-// GpuAccelerationButton: 「GPU 加速已启用」 with a bolt that pulses while the
-// running environment draws on this computer's GPU. A click turns GPU 加速
-// off for the next start (onTurnOff); the tooltip names that.
-export function GpuAccelerationButton({ onTurnOff }) {
+// Mesa's drivers by the API they render with (status gpu_acceleration).
+const GPU_RENDERERS = { zink: "Vulkan", d3d12: "Direct3D 12" };
+
+// GpuAccelerationButton: a bolt alone, pulsing while the running environment
+// draws on this computer's GPU (info: status gpu_acceleration). Its popup
+// holds the GPU, the API, the outputs' refresh rate and 关闭 GPU 加速, which
+// applies at the next start (onTurnOff).
+export function GpuAccelerationButton({ info, onTurnOff }) {
   const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
+  const name = tr("GPU 加速已启用");
   const turnOff = async () => {
     setBusy(true);
-    try { await onTurnOff(); } finally { setBusy(false); }
+    try {
+      await onTurnOff();
+      setAnchor(null);
+    } finally { setBusy(false); }
   };
-  return <button className="status-gpu" disabled={busy} title={tr("关闭 GPU 加速")} onClick={turnOff}>
-    <Zap size={12} className="status-gpu-bolt" aria-hidden="true" />
-    <span>{tr("GPU 加速已启用")}</span>
-  </button>;
+  return <>
+    <button className="status-gpu" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <Zap size={13} className="status-gpu-bolt" aria-hidden="true" />
+    </button>
+    {anchor && <PopupMenu anchor={anchor} role="dialog" label={name} className="status-gpu-menu" align="center" onClose={() => setAnchor(null)}>
+      <MenuGroup label={name}>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("显卡")}</span>
+          <span className="status-menu-value" title={info.adapter}>{info.adapter}</span>
+        </div>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("渲染")}</span>
+          <span className="status-menu-value">{GPU_RENDERERS[info.renderer] ?? info.renderer}</span>
+        </div>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("刷新率")}</span>
+          <span className="status-menu-value">{info.refresh} Hz</span>
+        </div>
+      </MenuGroup>
+      <div className="status-menu-sep" />
+      <button type="button" className="popup-menu-item" disabled={busy} onClick={turnOff}>
+        <ZapOff size={14} /><span>{tr("关闭 GPU 加速")}</span>
+      </button>
+    </PopupMenu>}
+  </>;
 }
 
 // useFold: while the bar overflows, hide its [data-fold] items, lowest number

@@ -220,28 +220,29 @@ func TestGPURenderers(t *testing.T) {
 
 func TestGPUDisplayInUse(t *testing.T) {
 	dir := t.TempDir()
-	if GPUDisplayInUse(dir) {
+	if _, ok := GPUDisplayInUse(dir); ok {
 		t.Fatal("in use without a request")
 	}
 	for _, c := range []struct {
 		request gpuchoice.Request
-		want    bool
+		want    GPUDisplayUse
+		ok      bool
 	}{
-		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Renderer: gpuchoice.RendererZink}, true},
-		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}, true},
-		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Software: true}, false},
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Adapter: "GPU A", Renderer: gpuchoice.RendererZink}, GPUDisplayUse{"GPU A", gpuModeZink}, true},
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Adapter: "GPU A"}, GPUDisplayUse{"GPU A", gpuModeD3D12}, true},
+		{gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Software: true}, GPUDisplayUse{}, false},
 	} {
 		if err := gpuchoice.Set(dir, c.request); err != nil {
 			t.Fatal(err)
 		}
-		if got := GPUDisplayInUse(dir); got != c.want {
-			t.Errorf("%+v: GPUDisplayInUse = %v", c.request, got)
+		if got, ok := GPUDisplayInUse(dir); got != c.want || ok != c.ok {
+			t.Errorf("%+v: GPUDisplayInUse = %+v %v", c.request, got, ok)
 		}
 	}
 	if err := gpuchoice.Clear(dir); err != nil {
 		t.Fatal(err)
 	}
-	if GPUDisplayInUse(dir) {
+	if _, ok := GPUDisplayInUse(dir); ok {
 		t.Fatal("in use after the request was cleared")
 	}
 }

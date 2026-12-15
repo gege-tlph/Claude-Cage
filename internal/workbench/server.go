@@ -59,6 +59,7 @@ type Server struct {
 	shellLoginWatch        shellLoginWatchState
 	desktopCatalogRevision atomic.Uint64
 	versionsRevision       atomic.Uint64
+	displayRate            atomic.Int64 // gpu_display.go
 	versionsMu             sync.Mutex
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState
@@ -969,7 +970,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	running := s.vmRunning()
 	orphaned := !running && s.vmOrphaned()
 	saved := s.savedRestartSettings()
-	gpuInUse := running && gpuDisplayInUse(s.instanceDir())
+	gpuUse, gpuInUse := s.runningGPUDisplay(running)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -995,10 +996,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
-		"restart_pending": s.restartPendingLocked(running, saved),
-		// GPU 加速 is on and the running environment started with it, not
-		// with the display it falls back to.
-		"gpu_acceleration": gpuInUse && s.ready && s.preferences.GPUDisplay,
+		"restart_pending":  s.restartPendingLocked(running, saved),
+		"gpu_acceleration": s.gpuAccelerationLocked(gpuUse, gpuInUse),
 		// When Ferry signed this computer out while Cage ran (ferry_revoke.go):
 		// the page says so once.
 		"ferry_revoked": s.ferryRevokedAt.Load(),

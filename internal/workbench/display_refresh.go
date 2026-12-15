@@ -56,5 +56,6 @@ func (s *Server) displayRefresh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("未能把屏幕刷新率 %d Hz 告诉环境（GPU 输出应为 %d Hz）：%v", input.Hz, rate, err), 502)
 		return
 	}
+	s.displayRate.Store(int64(rate))
 	jsonReply(w, map[string]any{"ok": true, "rate": rate})
 }

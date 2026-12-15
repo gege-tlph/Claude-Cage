@@ -96,13 +96,27 @@ func prepareGPUDisplay(dir string) (gpuChoice, error) {
 	return choice, gpuchoice.Set(dir, request)
 }
 
-// GPUDisplayInUse reports whether the instance in dir started with the GPU
-// display (zink or d3d12). A start that fell back to the software display
-// or to none rewrote its request (prepareGPUDisplay), so this is what the
-// last start runs, not what the setting asked for.
-func GPUDisplayInUse(dir string) bool {
+// GPUDisplayUse is the GPU display a start was given: the host GPU's name
+// and Mesa's driver, gpuModeZink or gpuModeD3D12.
+type GPUDisplayUse struct {
+	Adapter  string
+	Renderer string
+}
+
+// GPUDisplayInUse reports the GPU display the instance in dir started with,
+// false when it has none. A start that fell back to the software display or
+// to none rewrote its request (prepareGPUDisplay), so this is what the last
+// start runs, not what the setting asked for.
+func GPUDisplayInUse(dir string) (GPUDisplayUse, bool) {
 	request, ok := gpuchoice.Get(dir)
-	return ok && !request.Software
+	if !ok || request.Software {
+		return GPUDisplayUse{}, false
+	}
+	renderer := gpuModeD3D12
+	if request.Renderer == gpuchoice.RendererZink {
+		renderer = gpuModeZink
+	}
+	return GPUDisplayUse{Adapter: request.Adapter, Renderer: renderer}, true
 }
 
 // GPUDisplayHost says whether this host can give the guest the GPU

@@ -826,10 +826,11 @@ function App() {
       await Promise.all([refreshStatus.current?.(), refreshSettings()]);
     } catch (error) { notify(error.message, "error"); }
   };
-  // 「GPU 加速已启用」 while the running environment uses the GPU display
-  // (status gpu_acceleration), on this computer's window only. A click
-  // turns GPU 加速 off for the next start; 待重启 then takes its place.
-  const gpuAcceleration = Boolean(status?.gpu_acceleration) && !isRemoteClient();
+  // The status bar's GPU 加速 while the running environment uses the GPU
+  // display (status gpu_acceleration: the GPU, the API, the rate), on this
+  // computer's window only. Turning it off applies at the next start;
+  // 待重启 then takes its place.
+  const gpuAcceleration = isRemoteClient() ? null : status?.gpu_acceleration ?? null;
   const turnOffGpuAcceleration = async () => {
     try {
       await api("/display/gpu", { on: false });
@@ -3555,7 +3556,7 @@ function StatusBar(p) {
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
-      {p.running && p.gpuAcceleration && <GpuAccelerationButton onTurnOff={p.turnOffGpuAcceleration} />}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} />}
     </span>
     <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
