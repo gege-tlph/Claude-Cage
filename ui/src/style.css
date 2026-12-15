@@ -3741,6 +3741,8 @@ svg {
    stands 6px above the bar's top border (7px over the slot), not on it. */
 .status-bar .status-slot[data-fold-key="audio"],
 .status-bar .audio-controls { align-self: stretch; }
+/* On the status bar's top edge: the controls fill the bar inside its border. */
+.status-bar .audio-volume-panel { bottom: calc(100% + 1px); }
 .mic-indicator {
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 5px; border-radius: var(--radius-sm);

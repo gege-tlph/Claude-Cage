@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { drawsBox, gpuHead, intersect, layerOf, report, samplePoints, sameReport, showsNothing, trackGpuHead } from "./gpu-head.mjs";
+import { drawsBox, gpuHead, intersect, layerOf, paintStill, PASS_THROUGH, report, samplePoints, sameReport, showsNothing, showsThrough, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -207,4 +207,295 @@ test("frames are measured while something may move, then only by the poll", () =
   win.now = 6000; fire("resize", win);
   assert.equal(frames.length, 1);
   stop();
+});
+
+// A screen in a container, a layer that can be put over it, and a tracker
+// with its posts.
+function setup({ takeStill = null, post } = {}) {
+  const fake = fakeWindow({ getComputedStyle: (e, pseudo) => pseudo ? undefined : (e.style || { position: "static", opacity: "1" }) });
+  const state = { canvasRect: rect(10, 10, 410, 310), layer: null };
+  const canvas = { getBoundingClientRect: () => state.canvasRect };
+  const screen = { contains: (e) => e === canvas || e === screen };
+  canvas.parentElement = screen;
+  const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
+  const doc = { ...fake.events, body: {}, visibilityState: "visible",
+    elementFromPoint: (x, y) => {
+      const l = state.layer, r = l?.getBoundingClientRect();
+      return l && x >= r.left && x < r.right && y >= r.top && y < r.bottom ? l : canvas;
+    } };
+  const posts = [], painted = [];
+  const client = { _fbName: "gpu-head-0", cageFramebufferSize: { width: 600, height: 450 } };
+  const stop = trackGpuHead(client, container, {
+    post: post || ((r) => { posts.push(r); }), isShown: () => true, takeStill,
+    paint: (c, bitmap) => { painted.push([bitmap, `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`]); return `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`; },
+    doc, win: fake.win });
+  return { ...fake, state, canvas, screen, container, doc, posts, painted, client, stop };
+}
+
+const menu = (box) => ({ tagName: "DIV", childNodes: [{ nodeType: 1 }], parentElement: null, contains: () => false,
+  style: { opacity: "1", position: "fixed", backgroundColor: "rgb(40, 40, 40)", backgroundImage: "none", boxShadow: "none" },
+  getBoundingClientRect: () => box.current });
+
+test("a layer opens the picture on the next frame and its opening follows it frame by frame", () => {
+  const t = setup();
+  t.run(1000);
+  assert.deepEqual(t.posts.at(-1).holes, []);
+  // A menu fades in from a little lower and smaller: found at once.
+  while (t.frames.length) t.run(t.win.now + 16);
+  const box = { current: rect(100, 106, 216, 186) };
+  t.state.layer = menu(box);
+  t.win.now = 2000; t.win.mutated([{ target: {} }]);
+  t.run(2016);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 100, y: 106, w: 116, h: 80 }]);
+  // Its animation moves it, with no change to the page: the opening follows.
+  box.current = rect(98, 100, 218, 180);
+  t.run(2032);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 98, y: 100, w: 120, h: 80 }]);
+  // It leaves the document: looked for again, the picture is whole.
+  t.state.layer.isConnected = false;
+  t.state.layer = null;
+  t.run(2048);
+  t.run(2100);
+  assert.deepEqual(t.posts.at(-1).holes, []);
+  t.stop();
+});
+
+test("layers the pointer goes through open the picture too", () => {
+  const t = setup();
+  // An icon's hint over the screen's left edge; no point's hit finds it.
+  const box = { current: rect(0, 100, 40, 130) };
+  const hint = { ...menu(box), style: { display: "block", visibility: "visible", position: "fixed" } };
+  const hidden = { ...menu({ current: rect(0, 0, 0, 0) }), style: { display: "none" } };
+  const zone = { ...menu({ current: rect(10, 10, 410, 310) }), style: { display: "block", visibility: "hidden" } };
+  let asked = "";
+  t.doc.querySelectorAll = (selector) => { asked = selector; return [hint, hidden, zone]; };
+  t.run(1000);
+  assert.equal(asked, PASS_THROUGH);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 100, w: 30, h: 30 }]);
+  // It moves with no change to the page: the opening follows.
+  box.current = rect(4, 120, 44, 150);
+  t.run(1016);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 120, w: 34, h: 30 }]);
+  t.stop();
+});
+
+test("a layer the pointer goes through shows when laid out, visible and over the view", () => {
+  const view = rect(10, 10, 410, 310);
+  const screen = {};
+  const at = (r, style, contains = () => false) => ({ getBoundingClientRect: () => r, contains, style });
+  const styleOf = (e) => e.style;
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "visible" }), view, screen, styleOf), true);
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "none" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "hidden" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 0, 0, 0), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  assert.equal(showsThrough(at(rect(0, 400, 40, 430), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  // A drop zone fading out (opacity on its way to 0) still shows.
+  assert.equal(showsThrough(at(rect(10, 10, 410, 310), { display: "block", visibility: "visible", opacity: "0.2" }), view, screen, styleOf), true);
+  // One holding the screen is no layer over it.
+  assert.equal(showsThrough(at(rect(0, 0, 500, 400), { display: "block", visibility: "visible" }, (e) => e === screen), view, screen, styleOf), false);
+});
+
+test("changes inside the screen look for no layers", () => {
+  const t = setup();
+  t.run(1000);
+  while (t.frames.length) t.run(t.win.now + 16);
+  t.win.mutated([{ target: t.canvas }]);
+  assert.equal(t.frames.length, 0);
+  t.win.mutated([{ target: t.canvas }, { target: {} }]);
+  assert.equal(t.frames.length, 1);
+  t.stop();
+});
+
+test("a report waits for the answer to the one before; only the latest follows", async () => {
+  const answers = [], sent = [];
+  const t = setup({ post: (r) => { sent.push(r); return new Promise((resolve) => answers.push(resolve)); } });
+  t.run(1000);
+  assert.equal(sent.length, 1);
+  for (const [i, x] of [20, 30, 40].entries()) { t.state.canvasRect = rect(x, 10, x + 400, 310); t.run(1016 + i * 16); }
+  assert.equal(sent.length, 1);
+  answers.shift()(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].rect.x, 40);
+  // The hide at the end goes at once.
+  t.stop();
+  assert.deepEqual(sent.at(-1), { head: 0, hide: true });
+});
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a press on the page outside the screen takes the picture; one on the screen does not", async () => {
+  let taken = 0;
+  const t = setup({ takeStill: async () => { taken++; return { bitmap: { id: taken, close() {} } }; } });
+  t.run(1000);
+  t.fire("pointerdown", t.canvas);
+  await tick();
+  assert.equal(taken, 0);
+  t.win.now = 2000; t.fire("pointerdown", {});
+  await tick();
+  assert.equal(taken, 1);
+  assert.equal(t.painted.length, 1);
+  // At most one every 250 ms.
+  t.win.now = 2100; t.fire("pointerdown", {});
+  await tick();
+  assert.equal(taken, 1);
+  t.stop();
+});
+
+test("while the canvas moves its picture stands in for the head, until it holds still", async () => {
+  const closed = [];
+  let taken = 0;
+  const t = setup({ takeStill: async () => { taken++; return { bitmap: { id: taken, close() { closed.push(this.id); } } }; } });
+  t.run(1000);
+  // The press on the pane's edge, then the drag.
+  t.win.now = 1100; t.fire("pointerdown", {});
+  await tick();
+  assert.equal(taken, 1);
+  // Each step is a frame woken by the container's size, as when a pane is
+  // dragged.
+  const step = (at) => { t.win.now = at; if (!t.frames.length) t.fire("resize", t.win); t.run(at); };
+  let now = 1200, x = 10;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, undefined);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  // The framebuffer follows the new size: the picture is drawn again over it.
+  t.client.cageFramebufferSize = { width: 580, height: 450 };
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.deepEqual(t.painted.at(-1), [t.painted[0][0], "580x450"]);
+  assert.equal(t.posts.at(-1).still, true);
+  // It holds: after 150 ms the head shows again.
+  step(now += 100);
+  assert.equal(t.posts.at(-1).still, true);
+  step(now += 60);
+  assert.equal(t.posts.at(-1).still, undefined);
+  assert.equal(taken, 1);
+  // A move long after the last picture takes a new one, and shows the head
+  // until it is there.
+  now = 9000;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, undefined);
+  await tick();
+  assert.equal(taken, 2);
+  assert.deepEqual(closed, [1]);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  t.stop();
+  assert.deepEqual(closed, [1, 2]);
+});
+
+test("after a move the picture stays until the guest has the size asked, and a moment more", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  t.win.now = 1100; t.fire("pointerdown", {});
+  await tick();
+  const step = (at) => { t.win.now = at; if (!t.frames.length) t.fire("resize", t.win); t.run(at); };
+  t.client.cageAskedSize = () => ({ width: 640, height: 450 });
+  let now = 1200, x = 10;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  // The canvas holds; the framebuffer is still at the old size.
+  step(now += 400);
+  assert.equal(t.posts.at(-1).still, true);
+  // It arrives: the picture stays 150 ms more, measured without a page event.
+  t.client.cageFramebufferSize = { width: 640, height: 450 };
+  assert.ok(t.frames.length);
+  t.run(now += 16);
+  assert.equal(t.posts.at(-1).still, true);
+  t.run(now += 100);
+  assert.equal(t.posts.at(-1).still, true);
+  t.run(now += 60);
+  assert.equal(t.posts.at(-1).still, undefined);
+  t.stop();
+});
+
+test("a guest that keeps another size shows the head one second after the move", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  t.win.now = 1100; t.fire("pointerdown", {});
+  await tick();
+  const step = (at) => { t.win.now = at; if (!t.frames.length) t.fire("resize", t.win); t.run(at); };
+  t.client.cageAskedSize = () => ({ width: 640, height: 450 });
+  let now = 1200, x = 10;
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  t.state.canvasRect = rect(x += 8, 10, 410, 310); step(now += 16);
+  const moved = now;
+  while (t.frames.length && now < moved + 2000) t.run(now += 16);
+  const shown = t.posts.findIndex((p, i) => i > 0 && !p.still && t.posts[i - 1].still);
+  assert.ok(shown > 0);
+  assert.equal(t.posts.at(-1).still, undefined);
+  // The last frame measured with the picture is within 150 ms + 1 s of the move.
+  assert.ok(now - moved <= 150 + 1000 + 150 + 16, `measured until ${now - moved} ms`);
+  t.stop();
+});
+
+test("without pictures a move shows the head as it goes", () => {
+  const t = setup();
+  t.run(1000);
+  for (let i = 1; i <= 4; i++) { t.state.canvasRect = rect(10 + i * 8, 10, 410, 310); t.run(1000 + i * 16); }
+  assert.ok(t.posts.every((p) => !p.still));
+  t.stop();
+});
+
+test("the picture goes over the whole framebuffer in noVNC's buffer", () => {
+  const calls = [];
+  const display = {
+    _drawCtx: { drawImage: (...args) => calls.push(["draw", ...args]) },
+    _damage: (...args) => calls.push(["damage", ...args]),
+    flip: () => calls.push(["flip"]),
+  };
+  const bitmap = { width: 300, height: 200 };
+  assert.equal(paintStill({ _display: display, cageFramebufferSize: { width: 600, height: 400 } }, bitmap), "600x400");
+  assert.deepEqual(calls, [["draw", bitmap, 0, 0, 600, 400], ["damage", 0, 0, 600, 400], ["flip"]]);
+  assert.equal(paintStill({ _display: display, cageFramebufferSize: { width: 0, height: 0 } }, bitmap), "");
+  assert.equal(paintStill({}, bitmap), "");
+});
+
+// The page's side of WebView2's shared buffers.
+function fakeWebview() {
+  const listeners = new Set(), released = [];
+  return {
+    released,
+    addEventListener: (type, f) => listeners.add(f),
+    removeEventListener: (type, f) => listeners.delete(f),
+    releaseBuffer: (b) => released.push(b),
+    deliver: (additionalData, buffer) => { for (const f of [...listeners]) f({ additionalData, getBuffer: () => buffer }); },
+    get listening() { return listeners.size; },
+  };
+}
+const stillWin = { createImageBitmap: async (data) => ({ data, close() {} }), ImageData: class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } },
+  setTimeout, clearTimeout };
+
+test("a picture comes as a shared buffer for this request, which is released", async () => {
+  const webview = fakeWebview();
+  let asked;
+  const native = (action, extra) => { asked = [action, extra]; return Promise.resolve({ width: 2, height: 1 }); };
+  const pending = takeGpuStill(3, { native, webview, win: stillWin });
+  assert.equal(asked[0], "gpuHeadStill");
+  assert.equal(asked[1].head, 3);
+  const buffer = new Uint8Array([1, 2, 3, 255, 4, 5, 6, 255]).buffer;
+  // Another request's buffer is not this one's.
+  webview.deliver({ still: asked[1].still + 1000, width: 2, height: 1 }, new ArrayBuffer(8));
+  webview.deliver({ still: asked[1].still, width: 2, height: 1 }, buffer);
+  const picture = await pending;
+  assert.equal(picture.width, 2);
+  assert.deepEqual([...picture.bitmap.data.data], [1, 2, 3, 255, 4, 5, 6, 255]);
+  assert.deepEqual(webview.released, [buffer]);
+  assert.equal(webview.listening, 0);
+});
+
+test("no picture: the shell said no, a buffer of the wrong size, no WebView2", async () => {
+  const webview = fakeWebview();
+  assert.equal(await takeGpuStill(0, { native: () => Promise.resolve(false), webview, win: stillWin }), null);
+  assert.equal(await takeGpuStill(0, { native: () => Promise.reject(new Error("x")), webview, win: stillWin }), null);
+  let id;
+  const pending = takeGpuStill(0, { native: (a, e) => { id = e.still; return new Promise(() => {}); }, webview, win: stillWin });
+  const wrong = new ArrayBuffer(4);
+  webview.deliver({ still: id, width: 2, height: 1 }, wrong);
+  assert.equal(await pending, null);
+  assert.deepEqual(webview.released, [wrong]);
+  assert.equal(await takeGpuStill(0, { native: () => assert.fail(), webview: undefined, win: stillWin }), null);
+  assert.equal(webview.listening, 0);
 });

@@ -345,6 +345,17 @@ test("a guest that kept another size is asked again, at most every three seconds
   } finally { sizing.dispose(); }
 });
 
+test("the client tells the size last asked of the guest until sizing stops", async () => {
+  const fixture = displayFixture({ ratio: 2, framebuffer: { width: 2560, height: 1600 } });
+  const sizing = followDisplaySize({
+    ...fixture, desktop: true, density: 2, follow: true,
+    resize: async (size) => ({ scale: size.scale }),
+  });
+  assert.deepEqual(fixture.client.cageAskedSize(), { width: 2000, height: 1400, scale: 2 });
+  sizing.dispose();
+  assert.equal(fixture.client.cageAskedSize, undefined);
+});
+
 test("Linux X11 host DPI scale updates guest density while keeping a 1:1 physical framebuffer", async () => {
   assert.equal(hostDisplayScale({}), 1);
   assert.equal(hostDisplayScale({ cageHostDisplayScale: 0.5 }), 1);

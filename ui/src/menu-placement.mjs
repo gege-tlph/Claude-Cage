@@ -13,7 +13,8 @@ import { anchoredLeft, regionOf } from "./place-under.mjs";
 // align "center": centred on the button, but never left of the status bar
 // that holds it, so it still stays off the sidebar (the network item); near
 // the right edge it moves left as far as it needs (the GPU bolt). Outside
-// the status bar the button's own container bounds it.
+// the status bar the button's own container bounds it. A popup of a status
+// bar button sits on the bar's top edge, above it.
 export function useAnchoredPlacement(ref, anchor, align = "end") {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -23,12 +24,14 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
       const box = anchor.getBoundingClientRect();
       const { width, height } = element.getBoundingClientRect();
       const centred = align === "center";
-      const container = anchor.closest(".status-bar") ?? anchor.parentElement;
+      const bar = anchor.closest?.(".status-bar");
+      const container = bar ?? anchor.parentElement;
       const floor = centred ? Math.max(8, container?.getBoundingClientRect().left ?? 8) : 8;
       const left = align === "end" ? anchoredLeft(box, width, window.innerWidth, regionOf(box))
         : Math.max(floor, Math.min(align === "start" ? box.left : box.left + (box.width - width) / 2, window.innerWidth - width - 8));
       const below = box.bottom + 6;
-      const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
+      const top = bar ? Math.max(8, bar.getBoundingClientRect().top - height)
+        : below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;
       element.style.top = `${Math.round(top)}px`;
       element.style.visibility = "visible";
