@@ -404,6 +404,16 @@ func TestGateControlAuthenticationAndConfigInvalidation(t *testing.T) {
 	if g.Status().Mode != GateClosed {
 		t.Fatal("changed configuration retained network authorization")
 	}
+	stop()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = client.Status(cancelled); err == nil || errors.Is(err, ErrGateNotListening) {
+		t.Fatal("canceled probe treated as evidence of a stopped controller", err)
+	}
+	if _, err = client.Status(t.Context()); !errors.Is(err, ErrGateNotListening) {
+		_, socketErr := os.Lstat(client.record.Socket)
+		t.Fatalf("stopped controller returned %v (socket absent: %v)", err, errors.Is(socketErr, os.ErrNotExist))
+	}
 }
 
 func TestStatusAfterWakeCommitsExpiredLeaseBeforeRecovery(t *testing.T) {

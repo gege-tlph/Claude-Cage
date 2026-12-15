@@ -109,10 +109,23 @@ func (c Config) RecordRunningAt(dir string) error {
 // directory. Glob interprets brackets in profile names and hides read errors,
 // either of which can make a running environment appear stopped.
 func RunningRecordPaths(root string) ([]string, error) {
-	entries, err := os.ReadDir(root)
+	dir, err := os.Open(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	// On Windows ReadDir on a regular file can look like an empty listing.
+	info, err := dir.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("环境运行状态目录无效")
+	}
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}

@@ -249,6 +249,8 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 			nodes.close()
 			gate.Close("网络控制服务已停止")
 			_ = server.Close()
+			// Serve may not have registered the listener yet.
+			_ = listener.Close()
 			// The watcher may be writing a diagnostic into the instance folder;
 			// the caller can remove that folder once stop returns.
 			<-watched
@@ -336,8 +338,11 @@ func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateSta
 	resp, err := client.Do(req)
 	if err != nil {
 		var op *net.OpError
-		if errors.As(err, &op) && op.Op == "dial" && (errors.Is(op, os.ErrNotExist) || usererror.ConnRefused(op)) {
-			return state, ErrGateNotListening
+		if ctx.Err() == nil && errors.As(err, &op) && op.Op == "dial" && !op.Timeout() && !errors.Is(op, os.ErrPermission) {
+			// Winsock need not report a removed Unix socket as a missing file.
+			if _, statErr := os.Lstat(c.record.Socket); errors.Is(statErr, os.ErrNotExist) || usererror.ConnRefused(op) {
+				return state, ErrGateNotListening
+			}
 		}
 		return state, errors.New("无法连接 VM 外网络门槛控制器")
 	}

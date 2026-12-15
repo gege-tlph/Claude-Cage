@@ -3574,6 +3574,7 @@
   "网络门槛控制记录无效": "Invalid network gate control record",
   "无法连接 VM 外网络门槛控制器": "Can't connect to the network gate controller outside the VM",
   "VM 外网络门槛控制器未在监听": "The network gate controller outside the VM isn't listening",
+  "环境运行状态目录无效": "The environment's runtime state folder is invalid",
   "网络门槛操作被拒绝": "Network gate action refused",
   "网络门槛状态不属于当前运行实例": "The network gate state doesn't belong to the running instance",
   "通过所选代理查询出口 IP": "Look up the exit IP through the selected proxy",
