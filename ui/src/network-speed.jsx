@@ -23,12 +23,12 @@ function speedLabel(value) {
 }
 
 // One sampler for the whole status bar (useSpeedSampler in StatusBar): the
-// bar item, the 「⋯」 row and the network popup all show its last rate, so
+// bar item, the bar's menu and the network popup all show its last rate, so
 // opening any of them shows a number at once. It reads every
 // second while one of them is on screen, every 5 s otherwise.
 let viewers = 0;
 const wakers = new Set();
-// A bar slot folded into 「⋯」 stays mounted but is not on screen: it passes
+// A folded bar slot stays mounted but is not on screen: it passes
 // watch false and is not counted (review 12-08 P-2).
 function useSpeedViewer(on) {
   useEffect(() => {
@@ -121,4 +121,21 @@ export function NetworkSpeed({ enabled, rates, watch = true }) {
       </> : <span className="status-network-speed-empty">{tr("暂无数据")}</span>}
     </span>
   );
+}
+
+// Both rates in a popup's 速度 row, after the up/down icon, on one line at
+// their own width: 「1.3 KiB/s / 62 B/s」, upload first as the icon's arrows;
+// without a rate the icon and 暂无数据 greyed out, as the latency row.
+export function SpeedRates({ enabled, rates }) {
+  const tr = useTranslation();
+  useSpeedViewer(true);
+  const empty = !(enabled && rates);
+  return <span className={`status-network-speed status-speed-rates${empty ? " is-empty" : ""}`} role="group" aria-label={tr("代理实时速度")}>
+    <SpeedIcon />
+    {empty ? <span>{tr("暂无数据")}</span> : <span>
+      <span title={tr("上行速度")}>{speedLabel(rates.up)}</span>
+      <span className="status-speed-sep"> / </span>
+      <span title={tr("下行速度")}>{speedLabel(rates.down)}</span>
+    </span>}
+  </span>;
 }

@@ -127,8 +127,8 @@ import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
-import { NetworkSpeed, useSpeedSampler } from "./network-speed";
-import { GpuAccelerationButton, HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
+import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
+import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -3520,16 +3520,24 @@ function StatusBar(p) {
   const speedLive = p.running && !p.connectionError && p.windowVisible;
   const speedKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${Boolean(p.connectionError)}`;
   const folded = useFold(bar, [items, p.privacyMask]);
+  const [menuAt, setMenuAt] = useState(null);
   // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
-  // One sample of each feeds the bar items, 「⋯」 and the network popup.
+  // One sample of each feeds the bar items, the bar's menu and the network popup.
   const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });
   const rates = useSpeedSampler(speedLive, speedKey);
   const latency = <NetworkLatency enabled={live} sample={latencySample.sample} onRemeasure={latencySample.remeasure} />;
   const speed = <NetworkSpeed enabled={speedLive} rates={rates} />;
   const audio = <AudioControls audio={p.audio} />;
-  return <footer ref={bar} className="status-bar">
+  // A right click anywhere on the bar opens its menu; one inside the menu,
+  // which React bubbles here through the portal, does not move it.
+  const openMenu = event => {
+    if (!event.currentTarget.contains(event.target)) return;
+    event.preventDefault();
+    setMenuAt(statusMenuX(event));
+  };
+  return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
     {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
       <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
@@ -3540,7 +3548,7 @@ function StatusBar(p) {
       speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
-    {/* A slot folded into 「⋯」 is not on screen: it does not keep the samplers going. */}
+    {/* A folded slot is not on screen: it does not keep the samplers going. */}
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{React.cloneElement(latency, { watch: !folded.includes("latency") })}</span>}
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
@@ -3558,7 +3566,8 @@ function StatusBar(p) {
       )}
       {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} />}
     </span>
-    <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
+    {menuAt !== null && <StatusBarMenu at={menuAt} folded={folded} items={items} setItem={setItem}
+      rows={{ latency, speed: <SpeedRates enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
     {items.clock && <span className="status-slot" data-fold="0" data-fold-key="clock">{clock}</span>}
     {/* One rule with the tray's 停止环境 (action-availability.mjs canStop). */}
