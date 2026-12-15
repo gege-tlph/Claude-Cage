@@ -150,6 +150,7 @@ class Broker:
         self.heads = {}  # index -> request dict
         self.lock = threading.Lock()
         self.children = []
+        self.stopping = False
 
     def as_display(self, args, env=None, **kw):
         base = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': self.runtime, 'XDG_RUNTIME_DIR': self.runtime}
@@ -229,16 +230,31 @@ class Broker:
         os.chown(BROKER, 0, grp.getgrnam(CLIENT_GROUP).gr_gid)
         os.chmod(BROKER, 0o660)
         listener.listen(16)
-        signal.signal(signal.SIGTERM, lambda *_: self.stop())
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, 'stopping', True))
         sd_notify('READY=1')
-        while True:
-            conn, _ = listener.accept()
+        self.accept(listener)
+        self.stop()
+
+    def accept(self, listener):
+        """Serves requests until a stop is asked for, and notices that within
+        a second. Python runs a signal's handler in this thread only, between
+        its own steps: a signal the kernel hands to another thread would
+        leave an accept() without a time limit asleep, and the service
+        running until systemd gives up on the stop (90 s of a shutdown)."""
+        listener.settimeout(1)
+        while not self.stopping:
+            try:
+                conn, _ = listener.accept()
+            except (socket.timeout, InterruptedError):
+                continue
+            conn.settimeout(None)
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
 
     def stop(self):
         for child in self.children:
             child.terminate()
-        sys.exit(0)
+        # At once: the requests' threads are not waited for.
+        os._exit(0)
 
     def handle(self, conn):
         head = None

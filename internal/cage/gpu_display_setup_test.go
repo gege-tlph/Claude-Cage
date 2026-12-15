@@ -105,7 +105,8 @@ cage_prepare_debian_sources() { :; }
 			grub, _ := os.ReadFile(filepath.Join(root, "etc/default/grub.d/90-gpu-display.cfg"))
 			unit, _ := os.ReadFile(filepath.Join(root, "etc/systemd/system/gpu-display.service"))
 			if !strings.Contains(string(grub), `GRUB_DEFAULT="gnulinux-advanced-$gpu_display_root>gnulinux-$gpu_display_kernel-advanced-$gpu_display_root"`) ||
-				!strings.Contains(string(unit), "ExecStart=/usr/local/libexec/gpu-display serve") {
+				!strings.Contains(string(unit), "ExecStart=/usr/local/libexec/gpu-display serve") ||
+				!strings.Contains(string(unit), "\nTimeoutStopSec=10\n") {
 				t.Fatalf("grub defaults or unit not written:\n%s\n%s", grub, unit)
 			}
 			// Installed: the next start writes and reloads nothing.

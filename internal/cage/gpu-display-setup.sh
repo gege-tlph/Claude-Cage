@@ -78,6 +78,9 @@ ExecStart=/usr/local/libexec/gpu-display serve
 RestartPreventExitStatus=3
 Restart=on-failure
 RestartSec=2
+# The outputs' programs end with it at once; a stop that hangs must not
+# hold a shutdown for systemd's 90 s.
+TimeoutStopSec=10
 LogNamespace=services
 [Install]
 WantedBy=multi-user.target

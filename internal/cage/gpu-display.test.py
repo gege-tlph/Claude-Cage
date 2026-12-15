@@ -86,6 +86,40 @@ class ConnectorsTest(unittest.TestCase):
         self.assertEqual(gd.connectors(os.path.join(tempfile.gettempdir(), 'no-such-drm')), [])
 
 
+class AcceptTest(unittest.TestCase):
+    def test_requests_are_served_until_a_stop_is_asked_for(self):
+        import socket
+        import threading
+        import time
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(4)
+        broker = gd.Broker.__new__(gd.Broker)
+        broker.stopping = False
+        served = []
+        broker.handle = lambda conn: (served.append(conn.gettimeout()), conn.close())
+        loop = threading.Thread(target=broker.accept, args=(listener,))
+        loop.start()
+        try:
+            client = socket.create_connection(listener.getsockname())
+            client.close()
+            for _ in range(100):
+                if served:
+                    break
+                time.sleep(.02)
+            # A request's connection has no time limit of its own.
+            self.assertEqual(served, [None])
+            # Asked to stop with nothing arriving: noticed within the loop's second.
+            asked = time.monotonic()
+            broker.stopping = True
+            loop.join(5)
+            self.assertFalse(loop.is_alive())
+            self.assertLess(time.monotonic() - asked, 3)
+        finally:
+            broker.stopping = True
+            listener.close()
+
+
 class ClearSocketsTest(unittest.TestCase):
     def test_an_earlier_runs_sockets_go_and_logs_stay(self):
         with tempfile.TemporaryDirectory() as d:
