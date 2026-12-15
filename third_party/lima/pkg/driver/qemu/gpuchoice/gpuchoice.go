@@ -8,9 +8,10 @@
 // With a request on a Windows host, QEMU gets a virtio-gpu device with one
 // output per head and the SDL display in embedded mode: each output's window
 // starts hidden and borderless, titled cage-head-<index>, for the desktop
-// program to place. The device is virtio-gpu-gl, whose 3D Mesa's D3D12
-// driver renders on the host GPU, or for a software request the plain 2D
-// device: the guest draws in its own memory and SDL only shows the result.
+// program to place. The device is virtio-gpu-gl, whose 3D Mesa renders on
+// the host GPU (its zink driver on Vulkan, or its D3D12 driver), or for a
+// software request the plain 2D device: the guest draws in its own memory
+// and SDL only shows the result.
 package gpuchoice
 
 import (
@@ -39,10 +40,22 @@ type Request struct {
 	Height int `json:"height"`
 	// Adapter names the host GPU Mesa renders on; "" lets Mesa choose.
 	Adapter string `json:"adapter,omitempty"`
+	// Renderer is Mesa's driver for the 3D device: RendererZink or
+	// RendererD3D12 ("" is RendererD3D12).
+	Renderer string `json:"renderer,omitempty"`
 	// Software asks for the 2D device: no 3D for the guest, no Mesa on
 	// the host.
 	Software bool `json:"software,omitempty"`
 }
+
+// Mesa's drivers for the 3D device.
+const (
+	// RendererD3D12 renders through Direct3D 12; it takes the adapter by
+	// name.
+	RendererD3D12 = "d3d12"
+	// RendererZink renders through Vulkan on the first Vulkan device.
+	RendererZink = "zink"
+)
 
 func (r Request) validate() error {
 	if r.Heads < 1 || r.Heads > MaxHeads {
@@ -126,7 +139,8 @@ func Display(r Request) string {
 
 // Env is what QEMU's environment gains for r: the embedded SDL display and
 // per-monitor DPI awareness, so that a window's pixels are the guest's
-// pixels, and for the 3D device Mesa's D3D12 driver (on the named adapter).
+// pixels, and for the 3D device Mesa's driver (D3D12 on the named adapter;
+// zink with the adapter's name as its renderer's).
 func Env(r Request) []string {
 	env := []string{
 		"CAGE_SDL_EMBED=1",
@@ -136,7 +150,17 @@ func Env(r Request) []string {
 	if r.Software {
 		return env
 	}
-	env = append(env, "GALLIUM_DRIVER=d3d12")
+	if r.Renderer == RendererZink {
+		env = append(env, "GALLIUM_DRIVER="+RendererZink)
+		if r.Adapter != "" {
+			// zink's own name carries its Vulkan version and driver, and
+			// the guest's driver cuts what passes 63 characters with its
+			// "virgl (" prefix: name the card the way D3D12 does.
+			env = append(env, "force_gl_renderer="+RendererZink+" ("+r.Adapter+")")
+		}
+		return env
+	}
+	env = append(env, "GALLIUM_DRIVER="+RendererD3D12)
 	if r.Adapter != "" {
 		env = append(env, "MESA_D3D12_DEFAULT_ADAPTER_NAME="+r.Adapter)
 	}

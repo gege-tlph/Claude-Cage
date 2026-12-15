@@ -3,6 +3,7 @@ package workbench
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,9 +80,10 @@ func TestGPUDisplayWaitsForARestart(t *testing.T) {
 }
 
 func TestGPUDisplaySettingRoundTrips(t *testing.T) {
+	// Off is saved: a profile without the key takes the default.
 	b, err := json.Marshal(Preferences{})
-	if err != nil || strings.Contains(string(b), "gpu_display") {
-		t.Fatalf("off is not omitted: %s", b)
+	if err != nil || !strings.Contains(string(b), `"gpu_display":false`) {
+		t.Fatalf("off is not saved: %s", b)
 	}
 	var p Preferences
 	if err := json.Unmarshal([]byte(`{"gpu_display":true}`), &p); err != nil || !p.GPUDisplay {
@@ -129,5 +131,80 @@ func TestGPURestartMarkerReachesTheJobOnce(t *testing.T) {
 	awaitJobIdle(t, &s.jobs)
 	if got := <-asked; got[0] {
 		t.Fatal("the next job heard the restart")
+	}
+}
+
+// The status bar's GPU 加速 turns the setting off as 设置 does: saved, and
+// 优先流畅 settled when it is turned on again.
+func TestGPUDisplaySwitch(t *testing.T) {
+	setGPUDisplayHost(t, "ready")
+	s := testServer(t)
+	s.preferences.BalancedDisplay, s.preferences.GPUDisplay = true, false
+	post := func(body string) map[string]any {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest("POST", "/api/display/gpu", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		s.gpuDisplaySwitch(response, request)
+		var reply map[string]any
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &reply) != nil {
+			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+		var stored Preferences
+		if b, err := os.ReadFile(filepath.Join(s.profile, "workbench.json")); err != nil || json.Unmarshal(b, &stored) != nil {
+			t.Fatalf("not saved: %s %v", b, err)
+		} else if stored.GPUDisplay != s.preferences.GPUDisplay || stored.BalancedDisplay != s.preferences.BalancedDisplay {
+			t.Fatalf("saved %+v, kept %+v", stored, s.preferences)
+		}
+		return reply
+	}
+	if reply := post(`{"on":true}`); reply["gpu_display"] != true || reply["balanced_display"] != false || !s.preferences.GPUDisplay || s.preferences.BalancedDisplay {
+		t.Fatalf("on: %v %+v", reply, s.preferences)
+	}
+	if reply := post(`{"on":false}`); reply["gpu_display"] != false || s.preferences.GPUDisplay {
+		t.Fatalf("off: %v %+v", reply, s.preferences)
+	}
+}
+
+// The status names GPU 加速 only while the running environment uses it.
+func TestStatusGPUAccelerationNeedsARunningEnvironment(t *testing.T) {
+	previous := gpuDisplayInUse
+	gpuDisplayInUse = func(string) (vm.GPUDisplayUse, bool) {
+		return vm.GPUDisplayUse{Adapter: "GPU A", Renderer: "zink"}, true
+	}
+	t.Cleanup(func() { gpuDisplayInUse = previous })
+	s := testServer(t)
+	s.preferences.GPUDisplay, s.ready = true, true
+	response := httptest.NewRecorder()
+	s.status(response, httptest.NewRequest("GET", "/api/status", nil))
+	var status map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil || string(status["gpu_acceleration"]) != "null" {
+		t.Fatalf("stopped environment: %s", status["gpu_acceleration"])
+	}
+}
+
+// What the status bar's GPU 加速 shows: the GPU, the driver and the rate the
+// outputs run at, 60 until the screen's was given.
+func TestGPUAccelerationFacts(t *testing.T) {
+	s := testServer(t)
+	use := vm.GPUDisplayUse{Adapter: "GPU A", Renderer: "zink"}
+	s.preferences.GPUDisplay, s.ready = true, true
+	if got := s.gpuAccelerationLocked(use, false); got != nil {
+		t.Fatalf("not in use: %v", got)
+	}
+	if got := s.gpuAccelerationLocked(use, true); got["adapter"] != "GPU A" || got["renderer"] != "zink" || got["refresh"] != int64(defaultDisplayRate) {
+		t.Fatalf("in use: %v", got)
+	}
+	s.displayRate.Store(120)
+	if got := s.gpuAccelerationLocked(use, true); got["refresh"] != int64(120) {
+		t.Fatalf("rate given: %v", got)
+	}
+	s.preferences.GPUDisplay = false
+	if got := s.gpuAccelerationLocked(use, true); got != nil {
+		t.Fatalf("turned off: %v", got)
+	}
+	s.preferences.GPUDisplay, s.ready = true, false
+	if got := s.gpuAccelerationLocked(use, true); got != nil {
+		t.Fatalf("not ready: %v", got)
 	}
 }

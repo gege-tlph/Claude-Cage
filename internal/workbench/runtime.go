@@ -642,6 +642,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	s.setMessage("正在启动浏览器与共享文件…")
 	s.markApplied()
+	s.displayRate.Store(0)
 	// Since #1090 the public "up" only opens the desktop; vm-start boots the guest.
 	boot := []string{"vm-start"}
 	if rebuild {

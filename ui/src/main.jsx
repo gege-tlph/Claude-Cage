@@ -42,6 +42,8 @@ import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, readGuestChoice, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
+import { createRefreshReporter } from "./display-refresh.mjs";
+import { hostRefresh, watchHostRefresh } from "./host-refresh.mjs";
 import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
@@ -126,7 +128,7 @@ import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enab
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, useSpeedSampler } from "./network-speed";
-import { HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
+import { GpuAccelerationButton, HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -824,6 +826,31 @@ function App() {
       await Promise.all([refreshStatus.current?.(), refreshSettings()]);
     } catch (error) { notify(error.message, "error"); }
   };
+  // The status bar's GPU 加速 while the running environment uses the GPU
+  // display (status gpu_acceleration: the GPU, the API, the rate), on this
+  // computer's window only. Turning it off applies at the next start;
+  // 待重启 then takes its place.
+  const gpuAcceleration = isRemoteClient() ? null : status?.gpu_acceleration ?? null;
+  const turnOffGpuAcceleration = async () => {
+    try {
+      await api("/display/gpu", { on: false });
+      await Promise.all([refreshStatus.current?.(), refreshSettings()]);
+    } catch (error) { notify(tr("未能关闭 GPU 加速：{0}", error.message), "error"); }
+  };
+  // The refresh rate of the screen under this window goes to the running
+  // environment, whose GPU outputs run at it (display-refresh.mjs). A remote
+  // client's screen does not show those outputs.
+  const refreshReporter = useRef(null);
+  useEffect(() => {
+    if (isRemoteClient()) return undefined;
+    const reporter = createRefreshReporter({ send: (hz) => api("/display/refresh", { hz }) });
+    refreshReporter.current = reporter;
+    reporter.rate(hostRefresh());
+    const stop = watchHostRefresh((hz) => reporter.rate(hz));
+    return () => { stop(); reporter.dispose(); refreshReporter.current = null; };
+  }, []);
+  const environmentUp = Boolean(status?.vm_running && status.ready);
+  useEffect(() => { refreshReporter.current?.environment(environmentUp); }, [environmentUp]);
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
     // Here, not in the page: by then the buttons behind it take no focus.
@@ -3212,7 +3239,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3476,7 +3503,7 @@ export default function Workbench() {
 }
 
 // The status bar (status-bar.jsx). Fixed items at both ends; items that come
-// and go (update, microphone, 待重启, host mode) sit together before the
+// and go (update, microphone, 待重启, host mode, GPU 加速) sit together before the
 // right-hand fixed items, the longest-lived nearest them, so none pushes a
 // fixed button. The sidebar's reveal stays at the start, where the sidebar
 // was (upstream 8bf7dae9, #1263).
@@ -3529,6 +3556,7 @@ function StatusBar(p) {
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} />}
     </span>
     <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}

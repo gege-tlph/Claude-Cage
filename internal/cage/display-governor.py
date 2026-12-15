@@ -1,11 +1,20 @@
 #!/usr/bin/python3
 """Pace a Cage virtual display by what its viewer is doing.
 
-Chromium and Electron render in software here, and take their frame interval
-from the display's RandR refresh rate. Rendering, capture, encoding, transport
-and host decoding therefore all scale with that one number. Input restores the
-full rate within a few frames; an unattended animation runs at a lower one.
+Chromium and Electron take their frame interval from the display's RandR
+refresh rate. Rendering, capture, encoding, transport and host decoding
+therefore all scale with that one number. Input restores the full rate within
+a few frames; an unattended animation runs at a lower one.
+
+The full rate is 60 Hz, the rate of the modes the size owners make. On a GPU
+output that the host's GPU draws (Xwayland's, with gpu-display's heads.json
+saying accelerated) it is the rate the host names in HOST_RATE instead: the
+refresh rate of the screen showing it, within the host's limit. Such an
+output stays at its full rate: Chromium there, once a lower mode has slowed
+it, keeps the slower pace after the full rate returns, until the display
+changes size.
 """
+import json
 import os
 import select
 import signal
@@ -17,6 +26,11 @@ import time
 ACTIVE_RATE = 60
 PASSIVE_RATE = 30
 IDLE_RATE = 20
+# Whole hertz, written by the host. Read again at least this often.
+HOST_RATE = '/run/gpu-display/refresh'
+HEADS = '/run/gpu-display/heads.json'
+HOST_RATE_RANGE = (24, 360)
+HOST_RATE_RECHECK = 2.0
 ACTIVE_HOLD = 3.0
 IDLE_AFTER = 180.0
 # Size owners name their modes mode-<w>x<h> and phone-<w>x<h> (legacy cage-*), and remove
@@ -25,12 +39,36 @@ PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
 
 
-def target_rate(idle):
-    if idle < ACTIVE_HOLD:
-        return ACTIVE_RATE
+def target_rate(idle, full=ACTIVE_RATE, steady=False):
+    if steady or idle < ACTIVE_HOLD:
+        return full
     if idle < IDLE_AFTER:
-        return PASSIVE_RATE
-    return IDLE_RATE
+        return min(PASSIVE_RATE, full)
+    return min(IDLE_RATE, full)
+
+
+def gpu_output(output, heads=HEADS):
+    """Whether `output` is a GPU output the host's GPU draws."""
+    if not (output or '').startswith('XWAYLAND'):
+        return False
+    try:
+        with open(heads) as f:
+            return json.load(f).get('accelerated') is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def full_rate(output, host_rate=HOST_RATE, heads=HEADS):
+    """The rate of an attended display on `output`: ACTIVE_RATE, or on a GPU
+    output the host's GPU draws the rate the host names."""
+    if not gpu_output(output, heads):
+        return ACTIVE_RATE
+    try:
+        with open(host_rate) as f:
+            rate = int(f.read().strip())
+    except (OSError, ValueError):
+        return ACTIVE_RATE
+    return rate if HOST_RATE_RANGE[0] <= rate <= HOST_RATE_RANGE[1] else ACTIVE_RATE
 
 
 def next_change(idle):
@@ -155,7 +193,10 @@ class Activity:
 
 
 class Governor:
-    def __init__(self, connection, output='VNC-0', activity=None):
+    """Paces the display's output named `output`, or without a name its first
+    connected one (VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output)."""
+
+    def __init__(self, connection, output=None, activity=None):
         from Xlib.ext import randr, xinput
         self.conn = connection
         self.activity = activity or Activity()
@@ -182,6 +223,8 @@ class Governor:
             position += mode.name_length
         for output in resources.outputs:
             info = self.conn.xrandr_get_output_info(output, resources.config_timestamp)
+            if self.output_name is None and info.connection == 0 and info.crtc:
+                self.output_name = info.name
             if info.name == self.output_name and info.crtc:
                 crtc = self.conn.xrandr_get_crtc_info(info.crtc, resources.config_timestamp)
                 if crtc.mode in modes:
@@ -276,6 +319,15 @@ class Governor:
                 acted = True
         return acted, changed
 
+    def full_rate(self):
+        if self.output_name is None:
+            # Finds the connected output.
+            self.state()
+        return full_rate(self.output_name)
+
+    def steady(self):
+        return gpu_output(self.output_name)
+
     def run(self, clock=time.monotonic, wakeup_fd=None):
         last_input, shown = clock(), None
         while not self.stopping:
@@ -283,12 +335,13 @@ class Governor:
             acted = self.activity.acted() or acted
             if acted:
                 last_input = clock()
-            rate = target_rate(clock() - last_input)
+            full = self.full_rate()
+            rate = target_rate(clock() - last_input, full, self.steady())
             # Continuous input at the full rate needs no display request.
             if changed or rate != shown:
                 result = self.apply(rate)
                 if result == 'foreign':
-                    last_input, rate = clock(), ACTIVE_RATE
+                    last_input, rate = clock(), full
                     result = self.apply(rate)
                 shown = rate if result == 'shown' else None
             if acted:
@@ -298,6 +351,9 @@ class Governor:
             if self.conn.pending_events():
                 continue
             wait = next_change(clock() - last_input) if shown is not None else 5
+            if (self.output_name or '').startswith('XWAYLAND'):
+                # The host may name another rate at any time.
+                wait = HOST_RATE_RECHECK if wait is None else min(wait, HOST_RATE_RECHECK)
             readers = [self.conn.fileno(), *self.activity.files()]
             if wakeup_fd is not None:
                 readers.append(wakeup_fd)
@@ -339,7 +395,7 @@ def main():
             if not negotiate_input(connection):
                 print('display governor: XI 2.1 unavailable; keeping the full rate', file=sys.stderr)
                 return 0
-            governor = Governor(connection, os.environ.get('DISPLAY_OUTPUT', 'VNC-0'),
+            governor = Governor(connection, os.environ.get('DISPLAY_OUTPUT') or None,
                                 Activity(os.environ.get('DISPLAY_ACTIVITY_SOCKET')))
         except disconnect_errors:
             return 0
@@ -360,8 +416,9 @@ def main():
             # A stopped governor leaves the display at its full rate.
             if not disconnected:
                 try:
-                    if governor.apply(ACTIVE_RATE) == 'foreign':
-                        governor.apply(ACTIVE_RATE)
+                    full = governor.full_rate()
+                    if governor.apply(full) == 'foreign':
+                        governor.apply(full)
                 except Exception:
                     pass
             signal.signal(signal.SIGTERM, previous_handler)

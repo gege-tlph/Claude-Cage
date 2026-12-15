@@ -66,6 +66,41 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(governor.choose_mode(60, passive, base, {base, passive}), ('cage-800x600', base))
         self.assertEqual(governor.choose_mode(60, base, base, {base}), ('cage-800x600', base))
 
+    def test_a_faster_full_rate_has_modes_of_its_own(self):
+        base = ('cage-800x600', 800, 600)
+        self.assertEqual(governor.target_rate(0, 120), 120)
+        self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 120), governor.PASSIVE_RATE)
+        self.assertEqual(governor.target_rate(governor.IDLE_AFTER + 1, 120), governor.IDLE_RATE)
+        # Never above the full rate.
+        self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 24), 24)
+        self.assertEqual(governor.choose_mode(120, base, None, {base}), ('fps120-800x600', base))
+        # A GPU output stays at its full rate.
+        self.assertEqual(governor.target_rate(governor.ACTIVE_HOLD + 1, 120, steady=True), 120)
+        self.assertEqual(governor.target_rate(governor.IDLE_AFTER + 1, 120, steady=True), 120)
+        self.assertEqual(governor.choose_mode(60, ('fps120-800x600', 800, 600), base, {base}), ('cage-800x600', base))
+
+    def test_host_rate_applies_only_to_an_accelerated_gpu_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            rate, heads = os.path.join(d, 'refresh'), os.path.join(d, 'heads.json')
+            full = lambda output: governor.full_rate(output, rate, heads)
+            self.assertEqual(full('XWAYLAND0'), 60)  # nothing named
+            Path(rate).write_text('120\n')
+            self.assertEqual(full('XWAYLAND0'), 120)
+            self.assertEqual(full('VNC-0'), 60)
+            self.assertEqual(full(None), 60)
+            Path(heads).write_text('{"accelerated": true, "heads": []}')
+            self.assertEqual(full('XWAYLAND0'), 120)
+            self.assertTrue(governor.gpu_output('XWAYLAND0', heads))
+            self.assertFalse(governor.gpu_output('VNC-0', heads))
+            # The 2D device's outputs draw in software.
+            Path(heads).write_text('{"accelerated": false, "heads": []}')
+            self.assertEqual(full('XWAYLAND0'), 60)
+            self.assertFalse(governor.gpu_output('XWAYLAND0', heads))
+            Path(heads).write_text('not json')
+            for text, want in (('144', 144), ('1000', 60), ('0', 60), ('fast', 60), ('', 60)):
+                Path(rate).write_text(text)
+                self.assertEqual(full('XWAYLAND0'), want, text)
+
     def test_full_rate_never_restores_another_size(self):
         stale = ('cage-800x600', 800, 600)
         current = ('fps30-1024x768', 1024, 768)
@@ -167,11 +202,12 @@ class PolicyTests(unittest.TestCase):
         fake_display.Display = mock.Mock(return_value=connection)
         instance = mock.Mock()
         instance.apply.return_value = 'shown'
+        instance.full_rate.return_value = 120
         with mock.patch.dict(sys.modules, {'Xlib': fake_xlib, 'Xlib.display': fake_display, 'Xlib.error': fake_error}), \
                 mock.patch.object(governor, 'negotiate_input', return_value=True), \
                 mock.patch.object(governor, 'Governor', return_value=instance):
             self.assertEqual(governor.main(), 0)
-        instance.apply.assert_called_once_with(governor.ACTIVE_RATE)
+        instance.apply.assert_called_once_with(120)
         connection.close.assert_called_once()
 
         # Disconnect during Governor setup also exits cleanly without traceback.

@@ -140,3 +140,11 @@ test("GPU display on turns balanced display off; off brings back the saved choic
   assert.equal(withGpuDisplay({}, { balanced_display: true, gpu_display: true }, false).balanced_display, false);
 });
 
+
+test("GPU display shows on only where the host can give it", async () => {
+  const { gpuDisplayOn } = await import("./settings-pending.mjs");
+  assert.equal(gpuDisplayOn({ gpu_display: true }, { gpu_display_host: "ready" }), true);
+  assert.equal(gpuDisplayOn({ gpu_display: false }, { gpu_display_host: "ready" }), false);
+  assert.equal(gpuDisplayOn({ gpu_display: true }, { gpu_display_host: "unavailable" }), false);
+  assert.equal(gpuDisplayOn({ gpu_display: true }, {}), false);
+});

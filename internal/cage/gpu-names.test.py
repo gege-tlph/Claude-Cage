@@ -14,6 +14,24 @@ class CardTest(unittest.TestCase):
         self.assertEqual(gn.card('virgl (D3D12 (Intel(R) UHD Graphics 620))'), 'Intel(R) UHD Graphics 620')
         self.assertEqual(gn.card('virgl (D3D12 (AMD Radeon(TM) Graphics))'), 'AMD Radeon(TM) Graphics')
 
+    def test_windows_host_on_zink(self):
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (NVIDIA_PROPRIETARY)))'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.3(Intel(R) Iris(R) Xe Graphics (Intel Corporation)))'), 'Intel(R) Iris(R) Xe Graphics')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.3(AMD Radeon(TM) Graphics (AMD proprietary driver)))'), 'AMD Radeon(TM) Graphics')
+
+    def test_a_cut_name(self):
+        # What the guest's driver reads on this host: 63 characters at most.
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (...)'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(NVIDIA GeForce RTX 4070 Laptop GPU (NVIDI...)'), 'NVIDIA GeForce RTX 4070 Laptop GPU')
+        self.assertEqual(gn.card('virgl (D3D12 (NVIDIA GeForce RTX 2080 Super with Max-Q Desig...)'), 'NVIDIA GeForce RTX 2080 Super with Max-Q Desig')
+        self.assertEqual(gn.card('virgl (zink Vulkan 1.4(Intel(R) Iris(R) Xe Gra...)'), 'Intel(R) Iris(R) Xe Gra')
+
+    def test_cage_names_the_zink_card(self):
+        # What the guest read with force_gl_renderer set on the host.
+        self.assertEqual(gn.card('virgl (zink (NVIDIA GeForce RTX 3050 Ti Laptop GPU))'), 'NVIDIA GeForce RTX 3050 Ti Laptop GPU')
+        self.assertEqual(gn.card('virgl (zink (AMD Radeon(TM) Graphics))'), 'AMD Radeon(TM) Graphics')
+        self.assertEqual(gn.card('virgl (zink (NVIDIA GeForce GTX 1650 Ti with Max-Q Design))'), 'NVIDIA GeForce GTX 1650 Ti with Max-Q Design')
+
     def test_other_hosts(self):
         self.assertEqual(gn.card('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))'), 'Intel(R) Xe Graphics (TGL GT2)')
         self.assertEqual(gn.card('virgl (ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version))'), 'Apple M2')
@@ -63,10 +81,18 @@ class ConfigurationTest(unittest.TestCase):
     def test_programs_get_the_card_and_display_servers_the_driver(self):
         driver = 'virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))'
         text = gn.configuration('Mesa', driver)
-        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2'})
+        self.assertEqual(self.names(text), {'force_gl_vendor': 'NVIDIA Corporation', 'force_gl_renderer': 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2',
+                                            'glx_extension_override': '-GLX_OML_sync_control -GLX_SGI_video_sync'})
         for program in ('sway', 'Xwayland'):
             self.assertEqual(self.names(text, program), {'force_gl_vendor': 'Mesa', 'force_gl_renderer': driver})
         self.assertNotIn('Mesa', self.names(text).values())
+
+    def test_glx_frame_counters_are_hidden(self):
+        text = gn.configuration('Mesa', 'virgl (zink (NVIDIA GeForce RTX 4070 Laptop GPU))')
+        hidden = self.names(text)['glx_extension_override'].split()
+        self.assertEqual(sorted(hidden), ['-GLX_OML_sync_control', '-GLX_SGI_video_sync'])
+        # Nothing is written, and nothing hidden, without a card.
+        self.assertEqual(gn.configuration('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)'), '')
 
     def test_the_default_comes_first(self):
         # Mesa takes the last match: a display server's own names must follow the default.

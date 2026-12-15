@@ -340,7 +340,7 @@ func (b *workspaceControlBridge) handlePreferences(w http.ResponseWriter, r *htt
 	s.mu.Lock()
 	next := s.preferences
 	if patch.BalancedDisplay != nil {
-		if *patch.BalancedDisplay && next.GPUDisplay {
+		if *patch.BalancedDisplay && next.GPUDisplay && gpuDisplayReady() {
 			s.mu.Unlock()
 			http.Error(w, "balanced_display cannot be turned on while GPU acceleration is on", http.StatusConflict)
 			return

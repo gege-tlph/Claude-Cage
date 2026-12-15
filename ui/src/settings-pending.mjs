@@ -81,6 +81,13 @@ export function pendingSummary(draft, current, proxyPending, tr = (text, ...valu
   return parts.join(" · ");
 }
 
+// GPU 加速 is on where this host can give it: on by default, a host without
+// a usable GPU keeps the setting but starts with the software display
+// (settings.go settleDisplay), so its switch shows off.
+export function gpuDisplayOn(draft, saved) {
+  return Boolean(draft.gpu_display) && saved.gpu_display_host === "ready";
+}
+
 // 优先流畅 and GPU 加速 are never on together (settings.go settleDisplay).
 // The draft after GPU 加速 is switched: on turns 优先流畅 off, off brings back
 // the saved choice.

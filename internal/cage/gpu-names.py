@@ -8,6 +8,12 @@ vendor it belongs to and its model, without the layers between, written the
 way that vendor's own Linux driver writes it. The display servers keep the
 driver's names, so what they do for a driver stays as it is.
 
+Programs drawing through GLX also go without its frame counters
+(GLX_OML_sync_control, GLX_SGI_video_sync). On Xwayland those count a copied
+frame on a fixed timer of about 17 ms, so a program that paces its frames by
+them, as Chromium does, stays near 55 frames a second whatever the display's
+refresh rate. Without them it paces by the display's mode.
+
   gpu-names.py    print Mesa's configuration file for this guest
 
 Prints nothing where the guest has no such card. Exits 1 when the card could
@@ -20,6 +26,9 @@ from xml.sax.saxutils import quoteattr
 
 # The programs that keep the driver's own names.
 DISPLAY_SERVERS = ('sway', 'Xwayland')
+
+# GLX's frame counters, hidden from every program.
+GLX_HIDDEN = '-GLX_OML_sync_control -GLX_SGI_video_sync'
 
 VENDORS = (
     (r'nvidia|geforce|quadro', 'NVIDIA Corporation'),
@@ -37,8 +46,20 @@ def card(renderer):
     if not match:
         return None
     name = match.group(1).strip()
-    # Windows draws through Direct3D 12, macOS through ANGLE.
-    match = re.fullmatch(r'D3D12 \((.*)\)', name)
+    # The driver cuts a long name and ends it with "...": a closing
+    # parenthesis may then be missing.
+    if name.endswith('...'):
+        name = name[:-3].rstrip()
+    # Windows draws through Direct3D 12 or through zink on Vulkan (whose own
+    # name adds the Vulkan driver's in parentheses), macOS through ANGLE.
+    match = re.fullmatch(r'D3D12 \((.*?)\)?', name)
+    if match:
+        name = match.group(1).strip()
+    match = re.fullmatch(r'zink Vulkan [\d.]+\((.*?)\)?', name)
+    if match:
+        name = re.sub(r'\s*\([^()]*\)?$', '', match.group(1)).strip()
+    # Cage names zink's card the way D3D12 does.
+    match = re.fullmatch(r'zink \((.*?)\)?', name)
     if match:
         name = match.group(1).strip()
     match = re.fullmatch(r'ANGLE \((.*)\)', name)
@@ -88,7 +109,8 @@ def configuration(driver_vendor, driver_renderer):
     option = lambda key, value: f'      <option name="{key}" value={quoteattr(value)}/>\n'
     names = lambda v, r: option('force_gl_vendor', v) + option('force_gl_renderer', r)
     text = '<?xml version="1.0" standalone="yes"?>\n<!-- Written by gpu-names at every start. -->\n<driconf>\n  <device driver="virtio_gpu">\n'
-    text += '    <application name="Default">\n' + names(vendor(name), renderer(name)) + '    </application>\n'
+    text += ('    <application name="Default">\n' + names(vendor(name), renderer(name))
+             + option('glx_extension_override', GLX_HIDDEN) + '    </application>\n')
     for program in DISPLAY_SERVERS:
         text += f'    <application name="{program}" executable="{program}">\n' + names(driver_vendor, driver_renderer) + '    </application>\n'
     return text + '  </device>\n</driconf>\n'
