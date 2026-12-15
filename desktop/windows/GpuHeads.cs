@@ -25,8 +25,10 @@ internal sealed class GpuHeads
         public Report? Last;
         public Size Size;
         // Whether the window was last told to show. Hiding and showing are
-        // posted to QEMU's thread, which takes them in order within its
-        // display loop; until then IsWindowVisible tells the state before.
+        // both posted with ShowWindowAsync, which QEMU's thread takes in
+        // order within its display loop; until then IsWindowVisible tells
+        // the state before. (A posted SetWindowPos that shows an owned window
+        // still visible when it is posted is lost after a posted hide.)
         public bool Shown;
         public Point Parked;
         // The size shown while it changes: the window follows once it has
@@ -231,9 +233,8 @@ internal sealed class GpuHeads
     private void Resize(Head head, Size size)
     {
         SetWindowPos(head.Window, IntPtr.Zero, head.Parked.X, head.Parked.Y, size.Width, size.Height,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
         head.Size = size;
-        head.Shown = true;
         head.Wanted = Size.Empty;
         head.Resized = Environment.TickCount64;
         head.Fit = 0;
@@ -297,6 +298,11 @@ internal sealed class GpuHeads
         {
             head.Parked = parking;
             Resize(head, size);
+            if (!head.Shown || !IsWindowVisible(head.Window))
+            {
+                ShowWindowAsync(head.Window, SW_SHOWNOACTIVATE);
+                head.Shown = true;
+            }
         }
         else if (head.Size != size)
         {
@@ -464,9 +470,9 @@ internal sealed class GpuHeads
         public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant;
     }
 
-    private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0;
+    private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
     private const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
-    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
+    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
     private const uint PW_CLIENTONLY = 0x1, PW_RENDERFULLCONTENT = 0x2;
     private const uint DWM_TNP_RECTDESTINATION = 0x1, DWM_TNP_RECTSOURCE = 0x2, DWM_TNP_OPACITY = 0x4, DWM_TNP_VISIBLE = 0x8, DWM_TNP_SOURCECLIENTAREAONLY = 0x10;
 
