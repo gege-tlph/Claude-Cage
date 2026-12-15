@@ -8,7 +8,10 @@ given. Each head reports its size as soon as its window exists, so the
 guest sees every output connected from boot. Resizing a window from
 outside only changes how large the head is shown: the guest's mode is its
 own. A head created before the guest's GL contexts joins head 0's share
-group, where guest textures live.
+group, where guest textures live. Without GL a head fills its window
+(no letterbox: the host program keeps the proportions), shows the guest's
+pixels as opaque, and on Windows draws with Direct3D 11, whose pictures
+reach DWM thumbnails of a window parked off the screens.
 
 --- a/include/ui/sdl2.h
 +++ b/include/ui/sdl2.h
@@ -112,7 +115,21 @@ group, where guest textures live.
          scon->winctx = SDL_GL_CreateContext(scon->real_window);
          SDL_GL_SetSwapInterval(0);
  
-@@ -132,6 +201,18 @@
+@@ -128,10 +197,32 @@
+ #endif
+     } else {
+         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
++#ifdef CONFIG_WIN32
++        /*
++         * An embedded head is shown through DWM thumbnails of its window,
++         * which is parked off the screens: what Direct3D 9, SDL's first
++         * choice, presents there never reaches them. Direct3D 11's does.
++         */
++        if (sdl2_embedded()) {
++            SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
++        }
++#endif
+         scon->real_renderer = SDL_CreateRenderer(scon->real_window, -1, 0);
      }
  
      sdl_update_caption(scon);
@@ -131,7 +148,7 @@ group, where guest textures live.
  }
  
  void sdl2_window_destroy(struct sdl2_console *scon)
-@@ -154,7 +235,7 @@
+@@ -154,7 +245,7 @@
  
  void sdl2_window_resize(struct sdl2_console *scon)
  {
@@ -140,7 +157,7 @@ group, where guest textures live.
          return;
      }
  
-@@ -180,6 +261,12 @@
+@@ -180,6 +271,12 @@
      char icon_title[1024];
      const char *status = "";
  
@@ -153,7 +170,7 @@ group, where guest textures live.
      if (!runstate_is_running()) {
          status = " [Stopped]";
      } else if (gui_grab) {
-@@ -601,7 +688,11 @@
+@@ -601,7 +698,11 @@
  
      switch (ev->window.event) {
      case SDL_WINDOWEVENT_RESIZED:
@@ -166,7 +183,7 @@ group, where guest textures live.
              QemuUIInfo info = {
                  .width = ev->window.data1,
                  .height = ev->window.data2,
-@@ -912,6 +1003,9 @@
+@@ -912,6 +1013,9 @@
          SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
      }
  
@@ -200,3 +217,33 @@ group, where guest textures live.
          sdl2_window_destroy(scon);
          return;
      }
+@@ -85,9 +86,15 @@
+         sdl2_window_resize(scon);
+     }
+ 
+-    SDL_RenderSetLogicalSize(scon->real_renderer,
+-                             surface_width(new_surface),
+-                             surface_height(new_surface));
++    /*
++     * An embedded head fills the window its host sized, as a GL head does;
++     * the host keeps the window at the guest's proportions.
++     */
++    if (!sdl2_embedded()) {
++        SDL_RenderSetLogicalSize(scon->real_renderer,
++                                 surface_width(new_surface),
++                                 surface_height(new_surface));
++    }
+ 
+     switch (surface_format(scon->surface)) {
+     case PIXMAN_x1r5g5b5:
+@@ -121,6 +128,10 @@
+                                       SDL_TEXTUREACCESS_STREAMING,
+                                       surface_width(new_surface),
+                                       surface_height(new_surface));
++    /* The guest's pixels are opaque, whatever their unused byte holds. */
++    if (sdl2_embedded()) {
++        SDL_SetTextureBlendMode(scon->texture, SDL_BLENDMODE_NONE);
++    }
+     sdl2_2d_redraw(scon);
+ }
+ 
