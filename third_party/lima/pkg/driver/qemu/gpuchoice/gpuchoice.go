@@ -5,10 +5,12 @@
 // driver: a file in the instance directory, written before a start and
 // removed for a start without it.
 //
-// With a request on a Windows host, QEMU gets a virtio-gpu-gl device with
-// one output per head, rendered by Mesa's D3D12 driver on the host GPU, and
-// the SDL display in embedded mode: each output's window starts hidden and
-// borderless, titled cage-head-<index>, for the desktop program to place.
+// With a request on a Windows host, QEMU gets a virtio-gpu device with one
+// output per head and the SDL display in embedded mode: each output's window
+// starts hidden and borderless, titled cage-head-<index>, for the desktop
+// program to place. The device is virtio-gpu-gl, whose 3D Mesa's D3D12
+// driver renders on the host GPU, or for a software request the plain 2D
+// device: the guest draws in its own memory and SDL only shows the result.
 package gpuchoice
 
 import (
@@ -37,6 +39,9 @@ type Request struct {
 	Height int `json:"height"`
 	// Adapter names the host GPU Mesa renders on; "" lets Mesa choose.
 	Adapter string `json:"adapter,omitempty"`
+	// Software asks for the 2D device: no 3D for the guest, no Mesa on
+	// the host.
+	Software bool `json:"software,omitempty"`
 }
 
 func (r Request) validate() error {
@@ -102,22 +107,36 @@ func Used(instanceDir string, since time.Time) bool {
 
 // Device is the QEMU -device value for r.
 func Device(r Request) string {
-	return fmt.Sprintf("virtio-gpu-gl-pci,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", r.Heads, r.Width, r.Height)
+	device := "virtio-gpu-gl-pci"
+	if r.Software {
+		device = "virtio-gpu-pci"
+	}
+	return fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
 }
 
-// Display is the QEMU -display value for a GPU start.
-const Display = "sdl,gl=core,window-close=off"
+// Display is the QEMU -display value for r: SDL with OpenGL for the 3D
+// device, without it for the 2D one (SDL then shows each output through its
+// own renderer).
+func Display(r Request) string {
+	if r.Software {
+		return "sdl,gl=off,window-close=off"
+	}
+	return "sdl,gl=core,window-close=off"
+}
 
-// Env is what QEMU's environment gains for r: Mesa's D3D12 driver (on the
-// named adapter), the embedded SDL display, and per-monitor DPI awareness so
-// that a window's pixels are the guest's pixels.
+// Env is what QEMU's environment gains for r: the embedded SDL display and
+// per-monitor DPI awareness, so that a window's pixels are the guest's
+// pixels, and for the 3D device Mesa's D3D12 driver (on the named adapter).
 func Env(r Request) []string {
 	env := []string{
-		"GALLIUM_DRIVER=d3d12",
 		"CAGE_SDL_EMBED=1",
 		"SDL_WINDOWS_DPI_AWARENESS=permonitorv2",
 		"SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0",
 	}
+	if r.Software {
+		return env
+	}
+	env = append(env, "GALLIUM_DRIVER=d3d12")
 	if r.Adapter != "" {
 		env = append(env, "MESA_D3D12_DEFAULT_ADAPTER_NAME="+r.Adapter)
 	}

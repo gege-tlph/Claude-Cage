@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 
@@ -16,18 +18,24 @@ import (
 
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
 // guest a virtio-gpu-gl device whose outputs the desktop window shows
-// directly (gpuchoice). A guest without the GPU stack ignores the device
-// and keeps its VNC displays. A start that fails before the guest's kernel
-// with it is made again without it, and that is kept for this host until
-// its GPU, its Windows build or Cage changes.
+// directly (gpuchoice). The software display gives the same outputs on the
+// 2D device instead, to a start without the GPU display: the guest draws in
+// software and the window shows its pictures without the VNC path. A guest
+// without the display stack ignores either device and keeps its VNC
+// displays. A start that fails before the guest's kernel with one is made
+// again without it, and that is kept for this host until its GPU (for the
+// GPU display), its Windows build or Cage changes.
 const (
 	// GPUDisplayEnv set to 1 turns the GPU display on (the workbench sets
 	// it for a start when the setting is on).
-	GPUDisplayEnv   = "CAGE_GPU_DISPLAY"
-	gpuHeads        = 8
-	gpuOutputWidth  = 1280
-	gpuOutputHeight = 800
-	gpuFallbackFile = "cage-gpu-fallback.json"
+	GPUDisplayEnv = "CAGE_GPU_DISPLAY"
+	// SoftwareDisplayEnv set to 1 turns the software display on for starts
+	// without the GPU display.
+	SoftwareDisplayEnv = "CAGE_SOFTWARE_DISPLAY"
+	gpuHeads           = 8
+	gpuOutputWidth     = 1280
+	gpuOutputHeight    = 800
+	gpuFallbackFile    = "cage-gpu-fallback.json"
 )
 
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
@@ -35,22 +43,48 @@ const (
 // ends at its start (0xc0000005).
 var mesaRuntime = []string{"opengl32.dll", "libgallium_wgl.dll", "libEGL.dll", "libGLESv2.dll", "dxil.dll"}
 
+// The displays a start can be given, each a device and how QEMU shows it.
+const (
+	// gpuModeD3D12: virtio-gpu-gl, rendered by Mesa's D3D12 driver.
+	gpuModeD3D12 = "d3d12"
+	// gpuModeSoftware: the 2D device, the software display.
+	gpuModeSoftware = "2d"
+)
+
+// gpuModes lists every mode; a start tries at most this many.
+var gpuModes = []string{gpuModeD3D12, gpuModeSoftware}
+
+// gpuFallback names the modes that failed on the host of Fingerprint.
 type gpuFallback struct {
-	Fingerprint string `json:"fingerprint"`
+	Fingerprint string   `json:"fingerprint"`
+	Failed      []string `json:"failed,omitempty"`
 }
 
-// prepareGPUDisplay sets or clears the GPU request of the next start of the
-// instance in dir, and returns the host fingerprint a fallback is recorded
-// under ("" without a request).
-func prepareGPUDisplay(dir string) (string, error) {
-	request, fingerprint, reason := gpuDisplayFor(dir)
-	if reason != "" {
-		if os.Getenv(GPUDisplayEnv) == "1" {
-			diagnostics.Log("info", "vm/gpu", "start without the GPU display: "+reason)
-		}
-		return "", gpuchoice.Clear(dir)
+// gpuChoice is the display a start was given: its mode and the host it is
+// kept off after a failure. Zero without a display.
+type gpuChoice struct {
+	fingerprint string
+	mode        string
+}
+
+func (c gpuChoice) name() string {
+	if c.mode == gpuModeSoftware {
+		return "the software display"
 	}
-	return fingerprint, gpuchoice.Set(dir, request)
+	return "the GPU display (" + c.mode + ")"
+}
+
+// prepareGPUDisplay sets or clears the display request of the next start of
+// the instance in dir, and returns what it chose.
+func prepareGPUDisplay(dir string) (gpuChoice, error) {
+	request, choice, reason := gpuDisplayFor(dir)
+	if reason != "" {
+		if os.Getenv(GPUDisplayEnv) == "1" || os.Getenv(SoftwareDisplayEnv) == "1" {
+			diagnostics.Log("info", "vm/gpu", "start without a direct display: "+reason)
+		}
+		return gpuChoice{}, gpuchoice.Clear(dir)
+	}
+	return choice, gpuchoice.Set(dir, request)
 }
 
 // GPUDisplayHost says whether this host can give the guest the GPU
@@ -80,22 +114,73 @@ func gpuDisplayHost() (HostGPU, string) {
 	return gpu, ""
 }
 
-func gpuDisplayFor(dir string) (gpuchoice.Request, string, string) {
-	if runtime.GOOS != "windows" || os.Getenv(GPUDisplayEnv) != "1" {
-		return gpuchoice.Request{}, "", "off"
+// gpuDisplayFor: the first mode that has not failed on this host among
+// those that are on: the GPU display's when it is on and this host can give
+// it, then the software display's. Else the reason for none.
+func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
+	if runtime.GOOS != "windows" {
+		return gpuchoice.Request{}, gpuChoice{}, "off"
 	}
-	gpu, reason := gpuDisplayHost()
-	if reason != "" {
-		return gpuchoice.Request{}, "", reason
+	var candidates []string
+	reason := "off"
+	gpu, unavailable := gpuDisplayHost()
+	if os.Getenv(GPUDisplayEnv) == "1" {
+		if unavailable != "" {
+			reason = unavailable
+		} else {
+			candidates = append(candidates, gpuModeD3D12)
+		}
+	}
+	if os.Getenv(SoftwareDisplayEnv) == "1" {
+		candidates = append(candidates, gpuModeSoftware)
+	}
+	if len(candidates) == 0 {
+		return gpuchoice.Request{}, gpuChoice{}, reason
+	}
+	// The host is named by its GPU whether or not the GPU display can be
+	// had: a mode that failed is tried again once the GPU, the Windows
+	// build or Cage changed.
+	if unavailable != "" {
+		gpu, _ = ProbeHostGPU()
 	}
 	fingerprint := gpuFingerprint(gpu)
-	if fallback, ok := readGPUFallback(dir); ok {
-		if fallback.Fingerprint == fingerprint {
-			return gpuchoice.Request{}, "", "a start with it failed on this host (" + fingerprint + ")"
+	failed := failedGPUModes(dir, fingerprint)
+	for _, mode := range candidates {
+		if slices.Contains(failed, mode) {
+			continue
 		}
-		_ = forgetGPUFallback(dir)
+		request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}
+		if mode == gpuModeSoftware {
+			request.Software = true
+		} else {
+			request.Adapter = gpu.Name
+		}
+		return request, gpuChoice{fingerprint: fingerprint, mode: mode}, ""
 	}
-	return gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Adapter: gpu.Name}, fingerprint, ""
+	if reason == "off" {
+		reason = ""
+	} else {
+		reason += "; "
+	}
+	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
+}
+
+// failedGPUModes: the modes that failed on the host of fingerprint. A
+// record of another host goes. One written before records named modes
+// stands for the GPU display's only mode then.
+func failedGPUModes(dir, fingerprint string) []string {
+	fallback, ok := readGPUFallback(dir)
+	if !ok {
+		return nil
+	}
+	if fallback.Fingerprint != fingerprint {
+		_ = forgetGPUFallback(dir)
+		return nil
+	}
+	if len(fallback.Failed) == 0 {
+		return []string{gpuModeD3D12}
+	}
+	return fallback.Failed
 }
 
 func readGPUFallback(dir string) (gpuFallback, bool) {
@@ -107,8 +192,14 @@ func readGPUFallback(dir string) (gpuFallback, bool) {
 	return fallback, true
 }
 
-func recordGPUFallback(dir, fingerprint string) error {
-	data, err := json.Marshal(gpuFallback{Fingerprint: fingerprint})
+// recordGPUFallback keeps the mode of choice off its host; the other modes
+// that failed there stay recorded.
+func recordGPUFallback(dir string, choice gpuChoice) error {
+	failed := failedGPUModes(dir, choice.fingerprint)
+	if !slices.Contains(failed, choice.mode) {
+		failed = append(slices.Clip(failed), choice.mode)
+	}
+	data, err := json.Marshal(gpuFallback{Fingerprint: choice.fingerprint, Failed: failed})
 	if err != nil {
 		return err
 	}
@@ -126,10 +217,10 @@ func forgetGPUFallback(dir string) error {
 	return nil
 }
 
-// gpuRetry: whether a failed start that had the GPU display is made again
+// gpuRetry: whether a failed start that had a direct display is made again
 // without it. Only a start that ended before its kernel for a reason other
-// than the processor watch's verdict counts against the GPU: QEMU that
-// cannot set up OpenGL exits at once.
+// than the processor watch's verdict counts against the display: QEMU that
+// cannot set up OpenGL or SDL exits at once.
 func gpuRetry(err error, used, kernel bool) bool {
 	return err != nil && used && !kernel && !errors.Is(err, errHostCPUBoot)
 }

@@ -981,7 +981,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	// A GPU request (gpuchoice) replaces the absent display on a Windows
 	// host: the "none" display below then only adds -vga none.
 	if gpu, ok := gpuRequest(cfg.InstanceDir, y); ok {
-		args = appendArgsIfNoConflict(args, "-display", gpuchoice.Display)
+		args = appendArgsIfNoConflict(args, "-display", gpuchoice.Display(gpu))
 		args = append(args, "-device", gpuchoice.Device(gpu))
 	}
 	if *y.Video.Display == "egl-headless" && (runtime.GOOS != "linux" || *y.OS != limatype.LINUX) {

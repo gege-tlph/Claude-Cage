@@ -58,9 +58,34 @@ func TestDeviceAndEnv(t *testing.T) {
 	if env := Env(r); !slices.Contains(env, "GALLIUM_DRIVER=d3d12") || !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.ContainsFunc(env, func(e string) bool { return len(e) > 31 && e[:31] == "MESA_D3D12_DEFAULT_ADAPTER_NAME" }) {
 		t.Fatal(env)
 	}
+	if got := Display(r); got != "sdl,gl=core,window-close=off" {
+		t.Fatal(got)
+	}
 	r.Adapter = "GPU A"
 	if env := Env(r); !slices.Contains(env, "MESA_D3D12_DEFAULT_ADAPTER_NAME=GPU A") {
 		t.Fatal(env)
+	}
+}
+
+func TestSoftwareDevice(t *testing.T) {
+	r := Request{Heads: 8, Width: 1280, Height: 800, Software: true}
+	if got := Device(r); got != "virtio-gpu-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800" {
+		t.Fatal(got)
+	}
+	if got := Display(r); got != "sdl,gl=off,window-close=off" {
+		t.Fatal(got)
+	}
+	r.Adapter = "GPU A"
+	env := Env(r)
+	if !slices.Contains(env, "CAGE_SDL_EMBED=1") || slices.ContainsFunc(env, func(e string) bool { return len(e) > 7 && (e[:7] == "GALLIUM" || e[:4] == "MESA") }) {
+		t.Fatal(env)
+	}
+	dir := t.TempDir()
+	if err := Set(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Get(dir); !ok || got != r {
+		t.Fatalf("Get = %+v, %v", got, ok)
 	}
 }
 
