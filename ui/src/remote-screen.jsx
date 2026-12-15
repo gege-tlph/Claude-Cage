@@ -10,7 +10,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { useAfterUnlock } from "./account-lock.js";
 import { native, nativeAvailable } from "./api";
 import { getClientContext } from "./client-context.mjs";
-import { gpuHead, trackGpuHead } from "./gpu-head.mjs";
+import { gpuHead, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 import "./screen-connection.css";
 
 // One remote screen (noVNC) as the viewer sees it while its connection comes
@@ -121,13 +121,13 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           // (gpu-head.mjs).
           const context = getClientContext();
           if (gpuHead(client._fbName) >= 0 && nativeAvailable() && context.mode === "local" && !context.client_only) {
+            const head = gpuHead(client._fbName);
             stopHead = trackGpuHead(client, container, {
-              post: (report) => {
-                void native("gpuHead", report).then(
-                  (placed) => { if (!closed && !report.hide) setHeadMissing(placed === false ? report.head : -1); },
-                  () => {});
-              },
+              post: (report) => native("gpuHead", report).then(
+                (placed) => { if (!closed && !report.hide) setHeadMissing(placed === false ? report.head : -1); },
+                () => {}),
               isShown: () => Boolean(props.current.visible && latest.current.shown),
+              takeStill: () => takeGpuStill(head, { native }),
             });
           }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).

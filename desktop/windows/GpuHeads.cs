@@ -25,6 +25,15 @@ internal sealed class GpuHeads
         public Report? Last;
         public Size Size;
         public Point Parked;
+        // The size shown while it changes: the window follows once it has
+        // stayed the same for Steady.
+        public Size Wanted;
+        public long WantedSince;
+        // The window's size as the thumbnails were last placed for it, and
+        // when it was last given a size: until QEMU has followed, the
+        // thumbnails are placed again as its size changes (Settle).
+        public Size Source;
+        public long Resized;
         public readonly List<IntPtr> Thumbnails = [];
     }
 
@@ -32,12 +41,26 @@ internal sealed class GpuHeads
     internal readonly record struct Box(int X, int Y, int W, int H);
     // In the page's CSS pixels, fractions kept.
     internal readonly record struct Area(double X, double Y, double W, double H);
-    internal sealed record Report(Area Rect, Area Clip, Area[] Holes);
+    // Still: the page shows the head's picture in the canvas itself while
+    // the canvas moves; no thumbnail is drawn.
+    internal sealed record Report(Area Rect, Area Clip, Area[] Holes, bool Still = false);
+
+    // A window of another process answers a move only when its thread reads
+    // its messages (QEMU's display loop, every 30 ms or so), so moves are
+    // posted, not waited for; and a size that keeps changing (a pane being
+    // dragged) is given to the window once it has held for this long, the
+    // thumbnails scaling the picture meanwhile.
+    private static readonly TimeSpan Steady = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan Follow = TimeSpan.FromSeconds(1);
+    private readonly System.Windows.Forms.Timer settle = new() { Interval = 30 };
+    // The page's zoom at the last placement.
+    private double zoom = 1;
 
     internal GpuHeads(Form owner, Func<Control> web)
     {
         this.owner = owner;
         this.web = web;
+        settle.Tick += (_, _) => Settle();
     }
 
     // A page report: { head, hide } or { head, rect, clip, holes } in CSS
@@ -54,7 +77,8 @@ internal sealed class GpuHeads
             return true;
         }
         head.Last = new Report(ReadArea(request, "rect"), ReadArea(request, "clip"),
-            request.GetProperty("holes").EnumerateArray().Select(ReadArea).ToArray());
+            request.GetProperty("holes").EnumerateArray().Select(ReadArea).ToArray(),
+            request.TryGetProperty("still", out var still) && still.ValueKind == JsonValueKind.True);
         if (!IsWindow(head.Window))
         {
             Drop(head);
@@ -88,18 +112,110 @@ internal sealed class GpuHeads
     // Before this window is destroyed: the windows belong to QEMU.
     internal void Release()
     {
+        settle.Stop();
         foreach (var head in heads.Values)
         {
             Hide(head);
             if (IsWindow(head.Window)) SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
+        settle.Dispose();
     }
 
     private static void Hide(Head head)
     {
         Drop(head);
-        if (IsWindow(head.Window)) ShowWindow(head.Window, SW_HIDE);
+        head.Wanted = Size.Empty;
+        if (IsWindow(head.Window)) ShowWindowAsync(head.Window, SW_HIDE);
+    }
+
+    // The size of the head's picture, for a still (gpu-head.mjs
+    // takeGpuStill): its window's client area, or null when it shows nothing.
+    internal Size? StillSize(int index)
+    {
+        if (index is < 0 or > 15) throw new InvalidDataException("GPU 输出编号无效");
+        if (!heads.TryGetValue(index, out var head) || head.Last == null || !IsWindow(head.Window) || !IsWindowVisible(head.Window)) return null;
+        if (!GetClientRect(head.Window, out var client)) return null;
+        int width = client.Right - client.Left, height = client.Bottom - client.Top;
+        return width is > 0 and <= 16384 && height is > 0 and <= 16384 ? new Size(width, height) : null;
+    }
+
+    // The head's picture as it is now, at size, into target as RGBA rows,
+    // off this thread. False when the window went away or gave no picture.
+    internal Task<bool> Still(int index, Size size, IntPtr target)
+    {
+        if (!heads.TryGetValue(index, out var head) || !IsWindow(head.Window)) return Task.FromResult(false);
+        var window = head.Window;
+        return Task.Run(() => Capture(window, size.Width, size.Height, target));
+    }
+
+    // The window's client area, drawn by the Desktop Window Manager as shown
+    // (PW_RENDERFULLCONTENT: a Direct3D or OpenGL picture too), into target
+    // as RGBA rows.
+    private static bool Capture(IntPtr window, int width, int height, IntPtr target)
+    {
+        var info = new BITMAPINFOHEADER { Size = Marshal.SizeOf<BITMAPINFOHEADER>(), Width = width, Height = -height, Planes = 1, BitCount = 32 };
+        var dc = CreateCompatibleDC(IntPtr.Zero);
+        if (dc == IntPtr.Zero) return false;
+        var bitmap = CreateDIBSection(dc, ref info, 0, out var bits, IntPtr.Zero, 0);
+        if (bitmap == IntPtr.Zero) { DeleteDC(dc); return false; }
+        var before = SelectObject(dc, bitmap);
+        try
+        {
+            if (!PrintWindow(window, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) return false;
+            GdiFlush();
+            var row = new int[width];
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(bits + y * width * 4, row, 0, width);
+                // BGRA to RGBA, opaque.
+                for (var x = 0; x < row.Length; x++)
+                {
+                    var p = row[x];
+                    row[x] = (int)(0xFF000000u | ((uint)p & 0xFF00u) | (((uint)p & 0xFFu) << 16) | (((uint)p >> 16) & 0xFFu));
+                }
+                Marshal.Copy(row, 0, target + y * width * 4, width);
+            }
+            return true;
+        }
+        finally
+        {
+            SelectObject(dc, before);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+        }
+    }
+
+    // Sizes that have held for Steady go to the windows; a window that took
+    // its new size has its thumbnails placed again.
+    private void Settle()
+    {
+        var waiting = false;
+        var now = Environment.TickCount64;
+        foreach (var head in heads.Values)
+        {
+            if (!IsWindow(head.Window) || head.Last == null) { head.Wanted = Size.Empty; continue; }
+            if (!head.Wanted.IsEmpty)
+            {
+                if (now - head.WantedSince < (long)Steady.TotalMilliseconds) waiting = true;
+                else Resize(head, head.Wanted);
+            }
+            if (now - head.Resized >= (long)Follow.TotalMilliseconds || head.Last.Still || head.Thumbnails.Count == 0) continue;
+            if (DwmQueryThumbnailSourceSize(head.Thumbnails[0], out var source) == 0 && new Size(source.Width, source.Height) != head.Source)
+                Place(head, zoom);
+            if (head.Source != head.Size) waiting = true;
+        }
+        if (!waiting) settle.Stop();
+    }
+
+    private void Resize(Head head, Size size)
+    {
+        SetWindowPos(head.Window, IntPtr.Zero, head.Parked.X, head.Parked.Y, size.Width, size.Height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        head.Size = size;
+        head.Wanted = Size.Empty;
+        head.Resized = Environment.TickCount64;
+        settle.Start();
     }
 
     private static void Drop(Head head)
@@ -122,6 +238,7 @@ internal sealed class GpuHeads
 
     private void Place(Head head, double zoom)
     {
+        this.zoom = zoom;
         var report = head.Last!;
         var page = web();
         var scale = page.DeviceDpi / 96.0 * zoom;
@@ -133,14 +250,26 @@ internal sealed class GpuHeads
             return;
         }
         // The window at the size shown, so that it is drawn pixel for pixel,
-        // off the screens as they are now.
+        // off the screens as they are now: at once when it shows or the
+        // screens changed, else once the size has held (Settle).
         var parking = Parking();
-        if (head.Size != new Size(rect.W, rect.H) || head.Parked != parking || !IsWindowVisible(head.Window))
+        var size = new Size(rect.W, rect.H);
+        if (head.Parked != parking || head.Size.IsEmpty || !IsWindowVisible(head.Window))
         {
-            SetWindowPos(head.Window, IntPtr.Zero, parking.X, parking.Y, rect.W, rect.H,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-            head.Size = new Size(rect.W, rect.H);
             head.Parked = parking;
+            Resize(head, size);
+        }
+        else if (head.Size != size)
+        {
+            if (head.Wanted != size) { head.Wanted = size; head.WantedSince = Environment.TickCount64; }
+            settle.Start();
+        }
+        else head.Wanted = Size.Empty;
+        // The page shows the picture itself while the canvas moves.
+        if (report.Still)
+        {
+            Drop(head);
+            return;
         }
         while (head.Thumbnails.Count > parts.Count)
         {
@@ -157,10 +286,12 @@ internal sealed class GpuHeads
         // differ from those shown.
         var origin = owner.PointToClient(page.PointToScreen(Point.Empty));
         double sx = 1, sy = 1;
+        head.Source = Size.Empty;
         if (head.Thumbnails.Count > 0 && DwmQueryThumbnailSourceSize(head.Thumbnails[0], out var source) == 0 && source.Width > 0 && source.Height > 0)
         {
             sx = (double)source.Width / rect.W;
             sy = (double)source.Height / rect.H;
+            head.Source = new Size(source.Width, source.Height);
         }
         for (var i = 0; i < head.Thumbnails.Count; i++)
         {
@@ -232,7 +363,7 @@ internal sealed class GpuHeads
         style = (style & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         SetWindowLongPtr(window, GWL_EXSTYLE, (IntPtr)style);
         SetWindowLongPtr(window, GWLP_HWNDPARENT, owner.Handle);
-        SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
     }
 
     // QEMU's window for the head: SDL's class and title, in a QEMU process.
@@ -278,9 +409,18 @@ internal sealed class GpuHeads
         [MarshalAs(UnmanagedType.Bool)] public bool SourceClientAreaOnly;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public int Size, Width, Height;
+        public short Planes, BitCount;
+        public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant;
+    }
+
     private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0;
     private const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
-    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200;
+    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
+    private const uint PW_CLIENTONLY = 0x1, PW_RENDERFULLCONTENT = 0x2;
     private const uint DWM_TNP_RECTDESTINATION = 0x1, DWM_TNP_RECTSOURCE = 0x2, DWM_TNP_OPACITY = 0x4, DWM_TNP_VISIBLE = 0x8, DWM_TNP_SOURCECLIENTAREAONLY = 0x10;
 
     private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
@@ -290,7 +430,15 @@ internal sealed class GpuHeads
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr item);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr item);
+    [DllImport("gdi32.dll")] private static extern bool GdiFlush();
     [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);

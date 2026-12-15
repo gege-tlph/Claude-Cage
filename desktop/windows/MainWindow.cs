@@ -802,6 +802,23 @@ internal sealed class MainWindow : Form
         return new { fileSelection = selection, count = paths.Length };
     }
 
+    // A GPU output's picture as it is now (GpuHeads.Still), handed to the
+    // page that asked as a shared buffer of RGBA rows, with { still, head,
+    // width, height }, before the answer. False when there is none, or the
+    // page was made again meanwhile.
+    private async Task<object> GpuHeadStill(JsonElement request)
+    {
+        var index = request.GetProperty("head").GetInt32();
+        var id = request.GetProperty("still").GetInt64();
+        if (web.CoreWebView2 is not { } core || gpuHeads.StillSize(index) is not { } size) return false;
+        using var buffer = core.Environment.CreateSharedBuffer((ulong)size.Width * (ulong)size.Height * 4);
+        if (!await gpuHeads.Still(index, size, buffer.Buffer)) return false;
+        if (IsDisposed || web.IsDisposed || !ReferenceEquals(web.CoreWebView2, core)) return false;
+        core.PostSharedBufferToScript(buffer, CoreWebView2SharedBufferAccess.ReadOnly,
+            JsonSerializer.Serialize(new { still = id, head = index, width = size.Width, height = size.Height }));
+        return new { width = size.Width, height = size.Height };
+    }
+
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         // CoreWebView2.WebMessageReceived is top-document only. Frame messages
@@ -831,6 +848,9 @@ internal sealed class MainWindow : Form
             {
                 case "gpuHead":
                     result = gpuHeads.Handle(request, web.ZoomFactor);
+                    break;
+                case "gpuHeadStill":
+                    result = await GpuHeadStill(request);
                     break;
                 case "remoteInput":
                     var accepted = nativeInput.ProcessRequest(request, web, web.ZoomFactor, out var returnedFocus);
