@@ -175,9 +175,10 @@ export function useScreenWanted(screen, wanted, session = "") {
 // sent; the same veil waits under the Desktop page's own words for it, so
 // only the crab and the title change. disabled: action-availability.mjs
 // canDesktopAction, or a request of this page still on its way. control: a
-// second button under 打开 (the page's 管理).
+// second button beside 打开 (the page's 管理). note: a button under the
+// title (the page's 有新版本); like control, gone while it opens.
 // name: the application, Claude Desktop unless a plugin desktop application.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "", icon = "" }) {
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "" }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
@@ -187,7 +188,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}
-    control={opening ? null : control} />;
+    control={opening ? null : control} note={opening ? null : note} />;
 }
 
 // The frozen frame and the screen's veils, over the screen in rootProps'

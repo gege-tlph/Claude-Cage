@@ -47,8 +47,8 @@ export function AppManageMenu({ anchor, title, update = null, checking = false, 
   );
 }
 
-// 有新版本 and the version, beside 管理 while the vendor offers a newer release:
-// the update, after its question.
+// 有新版本 and the version, under the title of 未启动 while the vendor offers a
+// newer release: the update, after its question.
 export function UpdateBadge({ latest, disabled = false, onUpdate }) {
   const tr = useTranslation();
   return (
