@@ -901,6 +901,42 @@ test("a composition begins from the last reading of a quiet viewer", async () =>
   }
 });
 
+test("the input stays where a composition began while its text moves the guest caret", async () => {
+  const clock = fakeClock();
+  let x = 240;
+  const f = fixture(false, true, { ...clock,
+    surface: { getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 600 }) },
+    caretRect: async () => ({ available: true, context: "a".repeat(32), rect: [x, 120, 0, 24], width: 800, height: 600 }),
+  });
+  try {
+    f.rfb.focus(); await clock.advance(0);
+    assert.equal(f.target.style.left, "250px");
+    // A key just before the composition moved the caret: one reading catches up.
+    x = 260;
+    inputEvent(f, "compositionstart");
+    await clock.advance(caretPollFast);
+    assert.equal(f.target.style.left, "270px");
+    for (const [text, at] of [["n", 271], ["ni", 275], ["nih", 287]]) {
+      x = at; f.target.value = text;
+      inputEvent(f, "compositionupdate", { data: text });
+      await clock.advance(caretPollFast * 2);
+      assert.equal(f.target.style.left, "270px");
+    }
+    x = 294;
+    inputEvent(f, "compositionend", { data: "你" });
+    await clock.advance(caretPollFast);
+    assert.equal(f.target.style.left, "304px");
+    // The next composition is placed again, once.
+    x = 300;
+    inputEvent(f, "compositionstart");
+    await clock.advance(caretPollFast);
+    assert.equal(f.target.style.left, "310px");
+    x = 322;
+    await clock.advance(caretPollFast * 2);
+    assert.equal(f.target.style.left, "310px");
+  } finally { f.controller.dispose(); }
+});
+
 test("queued composition stays bound to its original browser tab", async () => {
   const f = fixture(false, true);
   await new Promise((resolve) => setTimeout(resolve, 5));

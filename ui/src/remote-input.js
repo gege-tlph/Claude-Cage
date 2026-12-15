@@ -43,6 +43,7 @@ export function installRemoteInput(
     caretWait = caretPollFast,
     lastAction = Date.now(),
     caretPending = false,
+    anchored = false,
     nativeOwner = "",
     nativeTarget = "",
     nativeOwned = false,
@@ -190,6 +191,12 @@ export function installRemoteInput(
       caretKnown = true;
       if (!value?.available) { showPreedit(); deactivateNative(true); return; }
       if (!value.rect || value.rect[3] <= 0) return;
+      // The host's candidate window stands by this input. A composition's
+      // text is shown at the guest's caret, so every letter moves that caret,
+      // and an input that followed it would walk the candidates across the
+      // screen. One reading places the input after the composition begins,
+      // for what the viewer did just before; then it stays until the end.
+      if (composing && anchored) { showPreedit(); return; }
       const canvas = surface?.() || container.querySelector("canvas");
       const width = value.width || canvas?.width, imageHeight = value.height || canvas?.height;
       if (!width || !imageHeight) return;
@@ -200,6 +207,7 @@ export function installRemoteInput(
       const x = bounds.left + (value.rect[0] / width) * bounds.width;
       const y = bounds.top + (value.rect[1] / imageHeight) * bounds.height;
       position(x, y);
+      anchored = composing;
       showPreedit();
       updateNative({ x, y, height });
     } catch {} finally { caretPending = false; }
@@ -359,6 +367,7 @@ export function installRemoteInput(
     lateSymbolComposition = symbols.some(entry => entry.state === "committed");
     cancelSymbols();
     composing = true;
+    anchored = false;
     compositionTarget = getTargetId();
     if (insertComposition && !afterClick && caretState?.context && caretState.target === compositionTarget &&
         Date.now() - caretState.time < caretFreshFor) {
