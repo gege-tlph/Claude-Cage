@@ -79,10 +79,46 @@ internal sealed class GpuHeads
     // The page's zoom at the last placement.
     private double zoom = 1;
 
+    private readonly System.Windows.Forms.Timer monitor = new() { Interval = 2000 };
+    internal event Action<bool>? StallChanged;
+    private bool stalled;
+
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
+
+    // A static page is valid. Check the SDL message pump independently of frames.
+    private void CheckSources()
+    {
+        var hung = false;
+        if (owner.Visible && owner.WindowState != FormWindowState.Minimized)
+        {
+            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            foreach (var head in heads.Values)
+            {
+                if (!head.Shown || head.Last == null ||
+                    GetPropW(head.Window, "Cage.ZinkCloaked") == IntPtr.Zero) continue;
+                if (IsHungAppWindow(head.Window)) { hung = true; continue; }
+                if (area.Width <= 0 || area.Height <= 0) continue;
+                if (GetWindowRect(head.Window, out var r) &&
+                    (!area.Contains(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)) ||
+                     head.Parked != area.Location))
+                {
+                    head.Size = Size.Empty;
+                    Place(head, zoom);
+                }
+            }
+        }
+        if (hung == stalled) return;
+        stalled = hung;
+        StallChanged?.Invoke(hung);
+    }
+
     internal GpuHeads(Form owner, Func<Control> web)
     {
         this.owner = owner;
         this.web = web;
+        monitor.Tick += (_, _) => CheckSources();
+        monitor.Start();
         settle.Tick += (_, _) => Settle();
     }
 
@@ -146,6 +182,7 @@ internal sealed class GpuHeads
             SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
+        monitor.Dispose();
         settle.Dispose();
     }
 
@@ -337,6 +374,8 @@ internal sealed class GpuHeads
             // On Vulkan only the part intersecting a monitor stays live.
             // A fixed origin keeps pane drags on the normal resize timer.
             var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            if (area.Width <= 0 || area.Height <= 0) return;
+            if (!area.Contains(new Rectangle(head.Parked, head.Size))) head.Size = Size.Empty;
             parking = area.Location;
             size = FitSource(size, area.Size);
         }
