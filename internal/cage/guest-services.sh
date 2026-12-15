@@ -104,6 +104,8 @@ sudo tee /etc/systemd/system/browser-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
 Wants=display-governor.service
+# The GPU outputs, when the guest has them, are handed out from the start.
+After=gpu-display.service
 StartLimitIntervalSec=15
 StartLimitBurst=20
 [Service]
@@ -112,7 +114,7 @@ User=cage-browser
 ExecStartPre=/usr/bin/rm -f /home/cage-browser/.vnc/display.sock
 # A socket a killed display left behind would end the wait below at once.
 ExecStartPre=-/usr/bin/rm -f /tmp/.X11-unix/X77
-ExecStart=/usr/local/libexec/service-log /usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/cage-browser/.vnc/passwd -AlwaysShared
+ExecStart=/usr/local/libexec/service-log /usr/local/libexec/display-server :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/cage-browser/.vnc/passwd -AlwaysShared
 # Started only once the display takes connections: the window manager after
 # it would otherwise fail to open it, and its restart takes the browser down.
 ExecStartPost=/usr/bin/timeout 30 /bin/sh -c 'until [ -S /tmp/.X11-unix/X77 ]; do sleep 0.1; done'

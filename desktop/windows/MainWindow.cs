@@ -39,6 +39,7 @@ internal sealed class MainWindow : Form
         catch (System.Runtime.InteropServices.COMException) { }
     }
     private readonly NativeInput nativeInput;
+    private readonly GpuHeads gpuHeads;
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(720, 0), Text = InterfaceLanguage.Text("正在启动工作台…"), Margin = new Padding(12) };
     private readonly FlowLayoutPanel status = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(48), WrapContents = false, Visible = false };
     private readonly Button retry = new() { Text = InterfaceLanguage.Text("重试连接"), AutoSize = true, Visible = false };
@@ -64,6 +65,9 @@ internal sealed class MainWindow : Form
     private int expectedPort;
     private bool controllerNeedsUpdate, allowQuit, bootstrapping, completingUpdate, initializing, webFailed, quitProbeInFlight, pickerOpen;
     private bool? lastPublishedVisible, lastPublishedFocused;
+    // The refresh rate last given to the page, and the screen it was read on.
+    private int? lastPublishedRefresh;
+    private string? refreshScreen;
     private bool completingSmoke;
     // Set once the workbench page confirmed it runs on this controller.
     private volatile bool workbenchConfirmed;
@@ -85,6 +89,7 @@ internal sealed class MainWindow : Form
     public MainWindow()
     {
         nativeInput = new NativeInput(value => Script("window.dispatchEvent(new CustomEvent('cage-native-input',{detail:" + JsonSerializer.Serialize(value) + "}));"));
+        gpuHeads = new GpuHeads(this, () => web);
         Activated += (_, _) => {
             PublishFocus(true);
             // The page can release the native field while the window is inactive.
@@ -177,6 +182,27 @@ internal sealed class MainWindow : Form
             await Initialize();
         };
         Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
+        // The GPU outputs shown over the page follow this window; hidden to
+        // the tray, they hide too, and the page reports them again.
+        Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
+        Resize += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
+        // The screen's refresh rate follows the window to another screen.
+        Move += (_, _) => PublishRefresh();
+        VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
+        EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { gpuHeads.Reapply(web.ZoomFactor); PublishRefresh(reread: true); }); };
+        gpuHeads.StallChanged += hung => tray.ShowBalloonTip(5000, "Cage lite",
+            hung ? "Zink 显示窗口无响应，画面可能已冻结。请保存工作后重启环境。" : "Zink 显示窗口无响应警报已解除。",
+            hung ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        DpiChanged += (_, _) => screensChanged(this, EventArgs.Empty);
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += screensChanged;
+        // A screen's mode can change while the computer sleeps.
+        Microsoft.Win32.PowerModeChangedEventHandler resumed = (_, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) screensChanged(this, EventArgs.Empty); };
+        Microsoft.Win32.SystemEvents.PowerModeChanged += resumed;
+        FormClosed += (_, _) => {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= screensChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= resumed;
+            gpuHeads.Release();
+        };
         FormClosing += (_, e) => {
             SaveWindowPlacement();
             // A pending update being completed keeps running behind the
@@ -245,6 +271,8 @@ internal sealed class MainWindow : Form
     {
         base.OnDpiChanged(e);
         MinimumSize = WindowLayout.Minimum(Screen.FromHandle(Handle).WorkingArea, e.DeviceDpiNew);
+        gpuHeads.Reapply(web.ZoomFactor);
+        PublishRefresh();
     }
 
     private void SaveWindowPlacement()
@@ -387,6 +415,21 @@ internal sealed class MainWindow : Form
         lastPublishedFocused = focused;
         Script($"window.cageWindowFocused = {(focused ? "true" : "false")}; window.dispatchEvent(new Event('cage-window-focus'));");
     }
+    // The refresh rate of the screen holding most of this window
+    // (HostRefresh), when it changed: read again when the window reaches
+    // another screen, or on reread (the screens' modes changed, a resume).
+    private void PublishRefresh(bool force = false, bool reread = false)
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        var screen = Screen.FromHandle(Handle);
+        if (!force && !reread && screen.DeviceName == refreshScreen) return;
+        refreshScreen = screen.DeviceName;
+        var hz = HostRefresh.Read(screen);
+        if (!force && hz == lastPublishedRefresh) return;
+        lastPublishedRefresh = hz;
+        Script(HostRefresh.Script(hz));
+    }
+
     private void PublishVisibility(bool force = false)
     {
         var visible = Visible && WindowState != FormWindowState.Minimized;
@@ -524,7 +567,7 @@ internal sealed class MainWindow : Form
                     splashPending = false; splashNavigation = e.NavigationId; return;
                 }
                 if (!UpdatePolicy.IsWorkbench(e.Uri, expectedPort)) e.Cancel = true;
-                else { trayState.PageLeaves(); UpdateTrayIcon(); }
+                else { trayState.PageLeaves(); UpdateTrayIcon(); gpuHeads.HideAll(); }
             };
             // The new document: drops what the old page still said meanwhile.
             core.ContentLoading += (_, _) => { trayState.PageLeaves(); UpdateTrayIcon(); };
@@ -543,6 +586,7 @@ internal sealed class MainWindow : Form
                     or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                 {
                     webFailed = true;
+                    gpuHeads.HideAll();
                     Error(InterfaceLanguage.Text("工作台显示进程已退出。后台任务保留，可重试连接。"));
                 }
             };
@@ -570,7 +614,7 @@ internal sealed class MainWindow : Form
                     }); return;
                 }
                 EndStartup();
-                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true);
+                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true);
                 trayState.ShowPage();
                 UpdateTrayIcon();
                 AskTrayState();
@@ -787,6 +831,23 @@ internal sealed class MainWindow : Form
         return new { fileSelection = selection, count = paths.Length };
     }
 
+    // A GPU output's picture as it is now (GpuHeads.Still), handed to the
+    // page that asked as a shared buffer of RGBA rows, with { still, head,
+    // width, height }, before the answer. False when there is none, or the
+    // page was made again meanwhile.
+    private async Task<object> GpuHeadStill(JsonElement request)
+    {
+        var index = request.GetProperty("head").GetInt32();
+        var id = request.GetProperty("still").GetInt64();
+        if (web.CoreWebView2 is not { } core || gpuHeads.StillSize(index) is not { } size) return false;
+        using var buffer = core.Environment.CreateSharedBuffer((ulong)size.Width * (ulong)size.Height * 4);
+        if (!await gpuHeads.Still(index, size, buffer.Buffer)) return false;
+        if (IsDisposed || web.IsDisposed || !ReferenceEquals(web.CoreWebView2, core)) return false;
+        core.PostSharedBufferToScript(buffer, CoreWebView2SharedBufferAccess.ReadOnly,
+            JsonSerializer.Serialize(new { still = id, head = index, width = size.Width, height = size.Height }));
+        return new { width = size.Width, height = size.Height };
+    }
+
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         // CoreWebView2.WebMessageReceived is top-document only. Frame messages
@@ -814,6 +875,12 @@ internal sealed class MainWindow : Form
             object? result;
             switch (request.Text("action"))
             {
+                case "gpuHead":
+                    result = gpuHeads.Handle(request, web.ZoomFactor);
+                    break;
+                case "gpuHeadStill":
+                    result = await GpuHeadStill(request);
+                    break;
                 case "remoteInput":
                     var accepted = nativeInput.ProcessRequest(request, web, web.ZoomFactor, out var returnedFocus);
                     result = request.TryGetProperty("returnFocus", out var restore) && restore.ValueKind == JsonValueKind.True

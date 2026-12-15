@@ -75,8 +75,8 @@ function Build-WindowsQemuRuntime {
         # Use the selected MSYS2 tools without running login scripts that can
         # change the working directory or PATH on a contributor's machine.
         $shell = @('--noprofile', '--norc', (Join-Path $PSScriptRoot 'build-qemu-windows.sh'))
-        try { Invoke-BuildTool (Join-Path $uclib 'pkg-config.exe') @('--print-errors', '--exists', 'glib-2.0', 'pixman-1', 'slirp') }
-        catch { throw 'Missing QEMU libraries in MSYS2 UCRT64. Install glib2, pixman and libslirp from the packages listed in docs/windows.md#windows-源码构建.' }
+        try { Invoke-BuildTool (Join-Path $uclib 'pkg-config.exe') @('--print-errors', '--exists', 'glib-2.0', 'pixman-1', 'slirp', 'epoxy', 'virglrenderer', 'sdl2') }
+        catch { throw 'Missing QEMU libraries in MSYS2 UCRT64. Install glib2, pixman, libslirp, libepoxy, virglrenderer and SDL2 from the packages listed in docs/windows.md#windows-源码构建.' }
         # Capture the check so a failure can be explained; PowerShell 7.0 and 7.1
         # turn redirected native stderr into terminating errors under Stop.
         $preflightLog = Join-Path $stage 'compiler-preflight.log'

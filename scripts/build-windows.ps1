@@ -198,6 +198,36 @@ try {
     }
     Remove-Item -LiteralPath (Join-Path $qemuTarget '$PLUGINSDIR') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $qemuTarget 'qemu-uninstall.exe') -Force -ErrorAction SilentlyContinue
+    # OpenGL for the GPU display: Mesa's D3D12 driver beside QEMU, which
+    # loads it in place of the system opengl32.dll, and the DXIL signer it
+    # needs from Microsoft's DirectX Shader Compiler release.
+    $mesaArchive = Get-VerifiedDependency $dependencies.mesa $DependencyCache
+    $mesaStage = Join-Path $stage 'mesa'
+    Expand-BuildArchive $mesaArchive $mesaStage $sevenZip
+    foreach ($name in $dependencies.mesa.runtime) {
+        $file = Join-Path $mesaStage "x64/$name"
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Mesa archive lacks x64/$name" }
+        Copy-Item -LiteralPath $file -Destination (Join-Path $qemuTarget $name) -Force
+    }
+    $dxcArchive = Get-VerifiedDependency $dependencies.dxc $DependencyCache
+    $dxcStage = Join-Path $stage 'dxc'
+    Expand-BuildArchive $dxcArchive $dxcStage $sevenZip
+    $dxil = Join-Path $dxcStage 'bin/x64/dxil.dll'
+    $dxcLicense = Join-Path $dxcStage 'LICENSE-MS.txt'
+    foreach ($file in @($dxil, $dxcLicense)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "DirectX Shader Compiler archive lacks $file" }
+    }
+    Assert-MicrosoftSignature $dxil
+    if (Compare-Object @($dependencies.mesa.runtime) $WindowsMesaRuntime) { throw 'packaging/windows/dependencies.json mesa.runtime differs from the Mesa files windows-common.ps1 signs.' }
+    Copy-Item -LiteralPath $dxil -Destination (Join-Path $qemuTarget 'dxil.dll') -Force
+    $mesaNotices = Join-Path $resources 'licenses/mesa'
+    New-Item -ItemType Directory -Path $mesaNotices -Force | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $repository 'packaging/windows/mesa-licenses') -File | Copy-Item -Destination $mesaNotices
+    [IO.File]::WriteAllText((Join-Path $mesaNotices 'NOTICE'), "Mesa $($dependencies.mesa.version), unmodified separate binaries $($dependencies.mesa.runtime -join ', ') from the mesa-dist-win release-msvc build.`nSource: $($dependencies.mesa.source)`nBuild: $($dependencies.mesa.build) (build scripts: mesa-dist-win-LICENSE)`nLicense: MIT for the core library (MIT); components under Apache-2.0, BSL-1.0 and SGI-B-2.0 as marked in the source. libgallium_wgl.dll contains LLVM, under the Apache License 2.0 with LLVM Exceptions (LLVM-LICENSE.TXT).`nInstalled beside QEMU, which loads them for the guest's OpenGL on Direct3D 12.`n")
+    $dxcNotices = Join-Path $resources 'licenses/dxc'
+    New-Item -ItemType Directory -Path $dxcNotices -Force | Out-Null
+    Copy-Item -LiteralPath $dxcLicense -Destination (Join-Path $dxcNotices 'LICENSE-MS.txt')
+    [IO.File]::WriteAllText((Join-Path $dxcNotices 'NOTICE'), "Microsoft DirectX Shader Compiler $($dependencies.dxc.version): dxil.dll only, unmodified, signed by Microsoft.`nSource: $($dependencies.dxc.url)`nLicense: Microsoft Software License Terms in LICENSE-MS.txt, distributable code.`nMesa's Direct3D 12 driver loads it beside QEMU to sign the shaders it compiles.`n")
     $webviewArchive = Get-VerifiedDependency $dependencies.webview2 $DependencyCache
     Copy-Item -LiteralPath $webviewArchive -Destination (Join-Path $resources 'runtime/MicrosoftEdgeWebView2RuntimeInstallerX64.exe')
     Invoke-BuildTool $node @('scripts/collect-app-licenses.mjs', (Join-Path $resources 'licenses'))
@@ -240,7 +270,7 @@ try {
     if ($signed) {
         $signTool = Get-SigningTool
         foreach ($file in @('Cage.exe', 'resources/cage.exe', 'resources/mihomo.exe')) { Sign-CageFile (Join-Path $app $file) $signTool }
-        foreach ($file in (Get-WindowsQemuBinaries $qemuTarget)) {
+        foreach ($file in @(Get-WindowsQemuBinaries $qemuTarget) + @(Get-WindowsMesaBinaries $qemuTarget)) {
             Sign-CageFile $file.FullName $signTool
             Assert-CageReleaseSignature $file.FullName
         }

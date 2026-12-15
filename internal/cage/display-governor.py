@@ -1,11 +1,17 @@
 #!/usr/bin/python3
 """Pace a Cage virtual display by what its viewer is doing.
 
-Chromium and Electron render in software here, and take their frame interval
-from the display's RandR refresh rate. Rendering, capture, encoding, transport
-and host decoding therefore all scale with that one number. Input restores the
-full rate within a few frames; an unattended animation runs at a lower one.
+Chromium and Electron take their frame interval from the display's RandR
+refresh rate. Rendering, capture, encoding, transport and host decoding
+therefore all scale with that one number. Input restores the full rate within
+a few frames; an unattended animation runs at a lower one.
+
+The full rate is 60 Hz, the rate of the modes the size owners make. On a GPU
+output that the host's GPU draws (Xwayland's, with gpu-display's heads.json
+saying accelerated) it is the rate the host names in HOST_RATE instead: the
+refresh rate of the screen showing it, within the host's limit.
 """
+import json
 import os
 import select
 import signal
@@ -17,6 +23,11 @@ import time
 ACTIVE_RATE = 60
 PASSIVE_RATE = 30
 IDLE_RATE = 20
+# Whole hertz, written by the host. Read again at least this often.
+HOST_RATE = '/run/gpu-display/refresh'
+HEADS = '/run/gpu-display/heads.json'
+HOST_RATE_RANGE = (24, 360)
+HOST_RATE_RECHECK = 2.0
 ACTIVE_HOLD = 3.0
 IDLE_AFTER = 180.0
 # Size owners name their modes mode-<w>x<h> and phone-<w>x<h> (legacy cage-*), and remove
@@ -25,12 +36,31 @@ PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
 
 
-def target_rate(idle):
+def target_rate(idle, full=ACTIVE_RATE):
     if idle < ACTIVE_HOLD:
-        return ACTIVE_RATE
+        return full
     if idle < IDLE_AFTER:
-        return PASSIVE_RATE
-    return IDLE_RATE
+        return min(PASSIVE_RATE, full)
+    return min(IDLE_RATE, full)
+
+
+def full_rate(output, host_rate=HOST_RATE, heads=HEADS):
+    """The rate of an attended display on `output`: ACTIVE_RATE, or on a GPU
+    output the host's GPU draws the rate the host names."""
+    if not (output or '').startswith('XWAYLAND'):
+        return ACTIVE_RATE
+    try:
+        with open(heads) as f:
+            if json.load(f).get('accelerated') is False:
+                return ACTIVE_RATE
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with open(host_rate) as f:
+            rate = int(f.read().strip())
+    except (OSError, ValueError):
+        return ACTIVE_RATE
+    return rate if HOST_RATE_RANGE[0] <= rate <= HOST_RATE_RANGE[1] else ACTIVE_RATE
 
 
 def next_change(idle):
@@ -52,13 +82,13 @@ def governed(name):
     return name.startswith(PREFIX) and bool(separator and by) and rate.isdigit() and width.isdigit() and height.isdigit()
 
 
-def mode_timing(rate, width, height):
+def mode_timing(rate, width, height, name=None):
     # The same blanking the resize paths use for their 60 Hz modes.
     return {
         'id': 0, 'width': width, 'height': height, 'dot_clock': (width + 32) * (height + 8) * rate,
         'h_sync_start': width + 8, 'h_sync_end': width + 16, 'h_total': width + 32, 'h_skew': 0,
         'v_sync_start': height + 1, 'v_sync_end': height + 2, 'v_total': height + 8,
-        'name_length': len(mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
+        'name_length': len(name or mode_name(rate, width, height)), 'flags': 1 | 8,  # +HSync -VSync
     }
 
 
@@ -155,7 +185,10 @@ class Activity:
 
 
 class Governor:
-    def __init__(self, connection, output='VNC-0', activity=None):
+    """Paces the display's output named `output`, or without a name its first
+    connected one (VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output)."""
+
+    def __init__(self, connection, output=None, activity=None):
         from Xlib.ext import randr, xinput
         self.conn = connection
         self.activity = activity or Activity()
@@ -182,6 +215,8 @@ class Governor:
             position += mode.name_length
         for output in resources.outputs:
             info = self.conn.xrandr_get_output_info(output, resources.config_timestamp)
+            if self.output_name is None and info.connection == 0 and info.crtc:
+                self.output_name = info.name
             if info.name == self.output_name and info.crtc:
                 crtc = self.conn.xrandr_get_crtc_info(info.crtc, resources.config_timestamp)
                 if crtc.mode in modes:
@@ -200,6 +235,58 @@ class Governor:
         if mode not in info.modes:
             self.conn.xrandr_add_output_mode(output, mode)
         self.conn.sync()
+
+    def announce(self, output, info, modes, width, height):
+        """Have Chromium read the refresh rate again, within the grab.
+
+        Chromium reads it when an output gains a mode, not when the CRTC
+        switches to a mode the output already lists: a display that slowed
+        and returned to its full rate kept the slower pace until its size
+        changed. A mode added and removed at once is enough. Its rate, 0,
+        names it apart from every mode shown.
+        """
+        name = mode_name(0, width, height)
+        mode = next((key for key, value in modes.items() if value[0] == name), None)
+        if mode is None:
+            mode = self.root.xrandr_create_mode(mode_timing(ACTIVE_RATE, width, height, name), name).mode
+        elif mode in info.modes:
+            self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_add_output_mode(output, mode)
+        self.conn.xrandr_delete_output_mode(output, mode)
+        self.conn.xrandr_destroy_mode(mode)
+
+    def switch(self, resources, info, crtc, target):
+        """Switches info's CRTC to the mode target, at the same size, within
+        the caller's grab; returns the reply's status.
+
+        A rootful Xwayland gives its screen a new, empty pixmap at every
+        switch, at an unchanged size too: the output goes on showing what it
+        showed, but a copy of the screen, such as gpu-display's at its next
+        switch to a new size, is black where nothing was drawn since. On an
+        Xwayland output the screen's picture is copied aside and back in one
+        batch with the switch, as gpu-display's switch_mode does: the server
+        hands its next picture to the compositor only after a client's queued
+        requests.
+        """
+        if not info.name.startswith('XWAYLAND'):
+            return self.conn.xrandr_set_crtc_config(info.crtc, resources.config_timestamp, crtc.x, crtc.y,
+                                                    target, crtc.rotation, crtc.outputs).status
+        from Xlib import X
+        from Xlib.ext import randr
+        screen = self.root.get_geometry()
+        picture = self.root.create_pixmap(screen.width, screen.height, screen.depth)
+        gc = self.root.create_gc(subwindow_mode=X.IncludeInferiors, graphics_exposures=False)
+        picture.copy_area(gc, self.root, 0, 0, screen.width, screen.height, 0, 0)
+        request = randr.SetCrtcConfig(display=self.conn.display, opcode=self.conn.display.get_extension_major(randr.extname),
+                                      defer=True, crtc=info.crtc, timestamp=X.CurrentTime,
+                                      config_timestamp=resources.config_timestamp, x=crtc.x, y=crtc.y, mode=target,
+                                      rotation=crtc.rotation, outputs=list(crtc.outputs))
+        self.root.copy_area(gc, picture, 0, 0, screen.width, screen.height, 0, 0)
+        picture.free()
+        gc.free()
+        self.conn.flush()
+        request.reply()
+        return request.status
 
     def apply(self, rate):
         """Show `rate` at the current size and report 'shown' or 'failed'.
@@ -227,10 +314,9 @@ class Governor:
                 target = next((key for key, value in modes.items() if value[0] == wanted and key in info.modes), None)
                 if wanted == current[0] or target is not None:
                     if wanted != current[0]:
-                        reply = self.conn.xrandr_set_crtc_config(info.crtc, resources.config_timestamp, crtc.x, crtc.y,
-                                                                 target, crtc.rotation, crtc.outputs)
-                        if reply.status != 0:
+                        if self.switch(resources, info, crtc, target) != 0:
                             return 'failed'
+                        self.announce(output, info, modes, *current[1:])
                     self.expected = (wanted,) + current[1:]
                     for mode, (name, width, height) in modes.items():
                         # Modes of earlier sizes. Those of this size are reused.
@@ -276,6 +362,12 @@ class Governor:
                 acted = True
         return acted, changed
 
+    def full_rate(self):
+        if self.output_name is None:
+            # Finds the connected output.
+            self.state()
+        return full_rate(self.output_name)
+
     def run(self, clock=time.monotonic, wakeup_fd=None):
         last_input, shown = clock(), None
         while not self.stopping:
@@ -283,12 +375,13 @@ class Governor:
             acted = self.activity.acted() or acted
             if acted:
                 last_input = clock()
-            rate = target_rate(clock() - last_input)
+            full = self.full_rate()
+            rate = target_rate(clock() - last_input, full)
             # Continuous input at the full rate needs no display request.
             if changed or rate != shown:
                 result = self.apply(rate)
                 if result == 'foreign':
-                    last_input, rate = clock(), ACTIVE_RATE
+                    last_input, rate = clock(), full
                     result = self.apply(rate)
                 shown = rate if result == 'shown' else None
             if acted:
@@ -298,6 +391,9 @@ class Governor:
             if self.conn.pending_events():
                 continue
             wait = next_change(clock() - last_input) if shown is not None else 5
+            if (self.output_name or '').startswith('XWAYLAND'):
+                # The host may name another rate at any time.
+                wait = HOST_RATE_RECHECK if wait is None else min(wait, HOST_RATE_RECHECK)
             readers = [self.conn.fileno(), *self.activity.files()]
             if wakeup_fd is not None:
                 readers.append(wakeup_fd)
@@ -339,7 +435,7 @@ def main():
             if not negotiate_input(connection):
                 print('display governor: XI 2.1 unavailable; keeping the full rate', file=sys.stderr)
                 return 0
-            governor = Governor(connection, os.environ.get('DISPLAY_OUTPUT', 'VNC-0'),
+            governor = Governor(connection, os.environ.get('DISPLAY_OUTPUT') or None,
                                 Activity(os.environ.get('DISPLAY_ACTIVITY_SOCKET')))
         except disconnect_errors:
             return 0
@@ -360,8 +456,9 @@ def main():
             # A stopped governor leaves the display at its full rate.
             if not disconnected:
                 try:
-                    if governor.apply(ACTIVE_RATE) == 'foreign':
-                        governor.apply(ACTIVE_RATE)
+                    full = governor.full_rate()
+                    if governor.apply(full) == 'foreign':
+                        governor.apply(full)
                 except Exception:
                     pass
             signal.signal(signal.SIGTERM, previous_handler)

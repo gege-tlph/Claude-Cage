@@ -80,6 +80,10 @@ type jobManager struct {
 	closed   bool
 	workers  sync.WaitGroup
 	log      jobLog
+	// gpuSteps: the running job's step list is the one a guest script began
+	// (job_steps.go gpuSteps); gpuStepsResume is the job's message before.
+	gpuSteps       bool
+	gpuStepsResume string
 }
 
 // prepare runs synchronously only for a new admission. Neither prepare nor
@@ -146,6 +150,10 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 	}, func(line string) bool {
 		if m.state.ID == execution.id {
 			m.state.outputAt = time.Now()
+			if strings.TrimSpace(line) == gpuRestartMarker {
+				execution.gpuRestart = true
+				return true
+			}
 			if m.stepLine(line) {
 				return true
 			}
@@ -482,6 +490,9 @@ type jobExecution struct {
 	// savedAnnounced: the first progress after the settings were saved said
 	// so; later steps name only themselves.
 	savedAnnounced bool
+	// gpuRestart: the output carried gpuRestartMarker (takeGPURestart).
+	// Guarded by owner.mu.
+	gpuRestart bool
 }
 
 func (e *jobExecution) message(message string) {

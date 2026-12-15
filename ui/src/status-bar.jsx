@@ -1,16 +1,16 @@
 // The status bar's own parts (notes/ui-demo-2026-12-07).
 // Fixed items keep their place at both ends; items that come and go sit
 // together between the message and the right-hand fixed items, so they take
-// the message's room and push no fixed button. What does not fit folds into
-// 「⋯」, which also chooses what the bar shows. The bar only carries reminders
+// the message's room and push no fixed button. What does not fit folds away;
+// a right click on the bar lists it and chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState } from "react";
-import { ChevronUp, Eye, EyeOff, MoreHorizontal, RefreshCw, Settings2, TerminalSquare, Undo2 } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, RefreshCw, Settings2, TerminalSquare, Undo2, Zap, ZapOff } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
-import { NetworkSpeed } from "./network-speed";
+import { SpeedRates } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
 import "./status-parts.css";
 
@@ -68,7 +68,7 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, timezo
         </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
-          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} rates={rates} /></span>
+          <span className="status-menu-value"><SpeedRates enabled={speedEnabled} rates={rates} /></span>
         </div>
       </MenuGroup>
       <div className="status-menu-sep" />
@@ -101,8 +101,55 @@ export function HostModeButton({ unasked, current, onOpen }) {
   </button>;
 }
 
+// Mesa's drivers by the API they render with (status gpu_acceleration).
+const GPU_RENDERERS = { zink: "Vulkan", d3d12: "Direct3D 12" };
+
+// GpuAccelerationButton: a bolt alone, pulsing while the running environment
+// draws on this computer's GPU (info: status gpu_acceleration). Its popup
+// holds the GPU, the API, the outputs' refresh rate and 关闭 GPU 加速, which
+// applies at the next start (onTurnOff).
+export function GpuAccelerationButton({ info, onTurnOff }) {
+  const tr = useTranslation();
+  const [anchor, setAnchor] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const name = tr("GPU 加速已启用");
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await onTurnOff();
+      setAnchor(null);
+    } finally { setBusy(false); }
+  };
+  return <>
+    <button className="status-gpu" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <Zap size={13} className="status-gpu-bolt" aria-hidden="true" />
+    </button>
+    {anchor && <PopupMenu anchor={anchor} role="dialog" label={name} className="status-gpu-menu" align="center" onClose={() => setAnchor(null)}>
+      <MenuGroup label={name}>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("显卡")}</span>
+          <span className="status-menu-value" title={info.adapter}>{info.adapter}</span>
+        </div>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("渲染")}</span>
+          <span className="status-menu-value">{GPU_RENDERERS[info.renderer] ?? info.renderer}</span>
+        </div>
+        <div className="status-menu-row">
+          <span className="status-menu-key">{tr("刷新率")}</span>
+          <span className="status-menu-value">{info.refresh} Hz</span>
+        </div>
+      </MenuGroup>
+      <div className="status-menu-sep" />
+      <button type="button" className="popup-menu-item" disabled={busy} onClick={turnOff}>
+        <ZapOff size={14} /><span>{tr("关闭 GPU 加速")}</span>
+      </button>
+    </PopupMenu>}
+  </>;
+}
+
 // useFold: while the bar overflows, hide its [data-fold] items, lowest number
-// first, and return the keys of those hidden for 「⋯」.
+// first, and return the keys of those hidden for the bar's menu.
 export function useFold(bar, deps) {
   const [folded, setFolded] = useState([]);
   useLayoutEffect(() => {
@@ -133,18 +180,16 @@ export function useFold(bar, deps) {
   return folded;
 }
 
-// MoreMenu 「⋯」: the items folded away (已收起), then which the bar shows.
-export function MoreMenu({ folded, items, setItem, rows }) {
+// StatusBarMenu: opened by a right click anywhere on the bar, at the
+// pointer's x on the bar's top edge: the items folded away (已收起), then
+// which the bar shows. at: the pointer's x in the window.
+export function StatusBarMenu({ at, folded, items, setItem, rows, onClose }) {
   const tr = useTranslation();
-  const [anchor, setAnchor] = useState(null);
+  const [point, setPoint] = useState(null);
   const shown = folded.filter(key => rows[key]);
   return <>
-    <button className="status-more" aria-haspopup="menu" aria-expanded={Boolean(anchor)} aria-label={tr("更多")} title={tr("更多")}
-      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <MoreHorizontal size={14} />
-      {shown.length > 0 && <span className="status-more-count" aria-hidden="true">{shown.length}</span>}
-    </button>
-    {anchor && <PopupMenu anchor={anchor} label={tr("更多")} className="status-more-menu" onClose={() => setAnchor(null)}>
+    <span ref={setPoint} className="status-menu-point" style={{ left: at }} aria-hidden="true" />
+    {point && <PopupMenu key={at} anchor={point} label={tr("底栏显示")} className="status-bar-menu" align="start" onClose={onClose}>
       {shown.length > 0 && <>
         <MenuGroup label={tr("已收起")}>
           {shown.map(key => <div key={key} className="status-menu-row">
@@ -159,6 +204,12 @@ export function MoreMenu({ folded, items, setItem, rows }) {
       </MenuGroup>
     </PopupMenu>}
   </>;
+}
+
+// The x a right click on the bar opens its menu at: the pointer's, or the
+// focused item's left edge for the keyboard's menu key.
+export function statusMenuX(event) {
+  return event.clientX > 0 ? event.clientX : Math.round(event.target.getBoundingClientRect?.().left ?? 8);
 }
 
 // RestartButton: the one place that says 待重启 for the whole app. It lists

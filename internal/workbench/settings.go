@@ -31,6 +31,11 @@ type Preferences struct {
 	// for a high-density screen (displayDensity). Owned by the server.
 	DisplayDensityChecked bool `json:"display_density_checked,omitempty"`
 	ProjectFileCache      bool `json:"project_file_cache"`
+	// GPUDisplay gives the guest's desktops a GPU output each, drawn in this
+	// computer's window (vm.GPUDisplayEnv). Read at a start. On by default
+	// where it exists (defaultGPUDisplay); off is saved, so a profile
+	// without the key takes the default.
+	GPUDisplay bool `json:"gpu_display"`
 	// HostTools lets Claude in the environment run commands on this computer.
 	HostTools bool `json:"host_tools,omitempty"`
 	// HostPluginsOff names the plugins the user turned off, separated by
@@ -178,6 +183,18 @@ func (s *Server) prepareEnvironment() error {
 	return nil
 }
 
+// settleDisplay keeps 优先流畅 and GPU 加速 from being on together. The first
+// lowers the picture's density and quality to spare drawing and encoding in
+// software; a GPU output does neither, so with it on the picture would only
+// lose sharpness. With GPU 加速 on and this host able to give it, 优先流畅 is
+// off; a host without it starts with the software display, which 优先流畅
+// still spares. The host is probed only when both are on.
+func (p *Preferences) settleDisplay() {
+	if p.GPUDisplay && p.BalancedDisplay && gpuDisplayReady() {
+		p.BalancedDisplay = false
+	}
+}
+
 type Settings struct {
 	Preferences
 	DNSURL string `json:"dns_url"`
@@ -194,6 +211,9 @@ type Settings struct {
 	// BindRelayActive: the core runs in the compatibility mode now. Shown
 	// only, never saved.
 	BindRelayActive bool `json:"bind_relay_active,omitempty"`
+	// GPUDisplayHost: vm.GPUDisplayHost(), "" where the setting does not
+	// apply. Shown only, never saved.
+	GPUDisplayHost string `json:"gpu_display_host,omitempty"`
 }
 type Location struct {
 	IP                       string    `json:"ip"`

@@ -14,9 +14,8 @@
 .app-manage-menu .app-manage-danger > svg { color: var(--danger); }
 .app-manage-menu .app-manage-danger:hover:not(:disabled) { color: var(--danger); }
 
-/* 有新版本 beside 管理: small, green, no frame. */
-.app-update-badge,
-.environment-veil-control .app-update-badge {
+/* 有新版本 under the title of 未启动: small, green, no frame. */
+.app-update-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -30,5 +29,4 @@
   font-size: 0.7857rem;
   font-weight: 540;
 }
-.environment-veil-control .app-update-badge:hover:not(:disabled),
 .app-update-badge:hover:not(:disabled) { background: color-mix(in srgb, var(--success, #1f9d55) 10%, transparent); }

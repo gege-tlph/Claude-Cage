@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
+// 有新版本 in the line under the title of 未启动: below the title, above 打开,
+// centred on the title.
+async function assertUnderTitle(veil, badge) {
+  const [title, shown, open] = await Promise.all([veil.locator("h2"), badge, veil.locator("button.primary")]
+    .map((item) => item.boundingBox()));
+  assert.ok(shown.y >= title.y + title.height && shown.y + shown.height <= open.y, "有新版本 between the title and 打开");
+  assert.ok(Math.abs(shown.x + shown.width / 2 - (title.x + title.width / 2)) < 1, "有新版本 centred under the title");
+}
+
 // A plugin desktop application's page (plugin-desktop-app.jsx): its entry in
 // the sidebar, 下载并安装 behind one sentence, the wait under its job, the
 // failure card with the application's own tools, and 未启动 with 打开 and
-// 管理 (修复, 检查更新 / 更新, 数据管理, 卸载), 有新版本 beside it once the
+// 管理 (修复, 检查更新 / 更新, 数据管理, 卸载), 有新版本 under the title once the
 // vendor offers a newer release; no header over the page. Opening the page starts
 // nothing. Opening and closing are no jobs: they run beside another
 // application's job, and their failure is the page's, from the
@@ -120,7 +129,7 @@ try {
   await page.getByRole("button", { name: "打开 Codex", exact: true }).click();
   await page.getByText("Codex 未启动", { exact: true }).waitFor();
   await page.getByRole("button", { name: "管理", exact: true }).waitFor();
-  assert.deepEqual(await page.locator(".plugin-desktop-app .desktop-not-started .environment-veil-foot > button, .plugin-desktop-app .desktop-not-started .environment-veil-control > button:not(.app-update-badge)").allInnerTexts().then((texts) => texts.map((text) => text.trim()).filter(Boolean)), ["打开", "管理"], "打开 and 管理 alone");
+  assert.deepEqual(await page.locator(".plugin-desktop-app .desktop-not-started .environment-veil-foot > button, .plugin-desktop-app .desktop-not-started .environment-veil-control > button").allInnerTexts().then((texts) => texts.map((text) => text.trim()).filter(Boolean)), ["打开", "管理"], "打开 and 管理 alone");
   // Another application's install: 打开 stays offered, the jobs wait.
   state.status.job = { id: "other-install", kind: "desktop-app-install", target: "antigravity-app/antigravity", running: true, message: "" };
   const notStarted = page.locator(".plugin-desktop-app");
@@ -157,7 +166,8 @@ try {
   await removeDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("remove"), false, "取消 sends nothing");
   // 检查更新 asks at once and turns into 更新 with the version; 有新版本
-  // shows beside 管理 and asks before the update.
+  // shows under the title, centred on it, above 打开 and 管理, and asks
+  // before the update.
   await manage.click();
   await manageMenu.getByRole("menuitem", { name: /检查更新/ }).click();
   await manageMenu.getByRole("menuitem", { name: /正在检查更新/ }).waitFor();
@@ -165,6 +175,7 @@ try {
   assert.match(await manageMenu.getByRole("menuitem", { name: /^更新/ }).innerText(), /1\.1/);
   const badge = page.locator(".app-update-badge");
   assert.equal((await badge.innerText()).trim(), "有新版本 1.1");
+  await assertUnderTitle(page.locator(".plugin-desktop-app .desktop-not-started"), badge);
   if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/manage-menu.png" });
   await page.keyboard.press("Escape");
   if (process.env.CAGE_SMOKE_SHOTS) await page.screenshot({ path: process.env.CAGE_SMOKE_SHOTS + "/update-badge.png" });

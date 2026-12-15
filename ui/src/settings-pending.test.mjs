@@ -73,6 +73,18 @@ test("an empty string the backend leaves out is not a change", () => {
   assert.equal(pendingSummary({ outbound_interface: "" }, {}, null), "");
 });
 
+test("a switch the backend leaves out while off is not a change when off", () => {
+  // GPU 加速 turned off and applied: the draft keeps false, the saved settings omit the key.
+  assert.equal(settingChanged("gpu_display", { gpu_display: false }, {}), false);
+  assert.equal(settingsChanged({ gpu_display: false }, {}), false);
+  assert.equal(settingChanged("gpu_display", {}, { gpu_display: false }), false);
+  assert.equal(settingChanged("gpu_display", { gpu_display: true }, {}), true);
+  assert.equal(settingChanged("gpu_display", { gpu_display: false }, { gpu_display: true }), true);
+  assert.equal(settingChanged("gpu_display", { gpu_display: true }, { gpu_display: true }), false);
+  // Other switches are always sent: a missing one is not taken for off.
+  assert.equal(settingChanged("balanced_display", { balanced_display: false }, {}), true);
+});
+
 test("a restart-time setting set back to what the environment runs with needs no restart", () => {
   const current = { balanced_display: true, project_file_cache: false };
   // Saved on, not used yet: the environment runs with it off.
@@ -113,4 +125,26 @@ test("a resource draft is out of range when a field is empty, not whole or outsi
   // No upper bound from the backend: none here either; the disk has its defaults.
   assert.deepEqual(resourceOutOfRange({ ...draft, cpus: 64, disk_gib: 256 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), []);
   assert.deepEqual(resourceOutOfRange({ ...draft, disk_gib: 257 }, { min_memory_gib: 2, max_memory_gib: 16 }, false), ["disk_gib"]);
+});
+
+test("GPU display on turns balanced display off; off brings back the saved choice", async () => {
+  const { withGpuDisplay } = await import("./settings-pending.mjs");
+  const saved = { balanced_display: true, gpu_display: false, other: 1 };
+  const on = withGpuDisplay(saved, saved, true);
+  assert.deepEqual(on, { balanced_display: false, gpu_display: true, other: 1 });
+  assert.deepEqual(withGpuDisplay(on, saved, false), saved);
+  // Saved with GPU display on: balanced display was off there, and stays off.
+  const gpuSaved = { balanced_display: false, gpu_display: true };
+  assert.deepEqual(withGpuDisplay(gpuSaved, gpuSaved, false), { balanced_display: false, gpu_display: false });
+  // A profile from before the two excluded each other.
+  assert.equal(withGpuDisplay({}, { balanced_display: true, gpu_display: true }, false).balanced_display, false);
+});
+
+
+test("GPU display shows on only where the host can give it", async () => {
+  const { gpuDisplayOn } = await import("./settings-pending.mjs");
+  assert.equal(gpuDisplayOn({ gpu_display: true }, { gpu_display_host: "ready" }), true);
+  assert.equal(gpuDisplayOn({ gpu_display: false }, { gpu_display_host: "ready" }), false);
+  assert.equal(gpuDisplayOn({ gpu_display: true }, { gpu_display_host: "unavailable" }), false);
+  assert.equal(gpuDisplayOn({ gpu_display: true }, {}), false);
 });

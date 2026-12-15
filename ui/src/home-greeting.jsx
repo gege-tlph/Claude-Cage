@@ -7,6 +7,11 @@ import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { reducedMotion } from "./status-phase.mjs";
+import { useJobClock } from "./job-steps.jsx";
+import { clock } from "./job-steps.mjs";
+import { displayRow, updateRow, updateRunning } from "./home-progress.mjs";
+import { localizeBackendMessage } from "./backend-message.mjs";
+import { updateFailureLine } from "./update-failure.mjs";
 import "./home-greeting.css";
 
 // Microcopy: the one place exempt from "names and states only".
@@ -152,6 +157,64 @@ export function HomeGreeting({ name, status, mood, arrival }) {
     <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />
     <h1>{hello}</h1>
     <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
+  </div>;
+}
+
+// Two long operations under the home card's row, each with its bar, as
+// 设置 › 关于 shows an update (home-progress.mjs): the display components
+// going into the environment during a start and the App's own update.
+// Mounted again on each visit to the home page (main.jsx homeVisit), so an
+// update's failure shows only to the visit that saw it run. updates:
+// useAppUpdates; in a browser, none.
+export function HomeProgress({ job, updates }) {
+  const own = updates?.available ? updates : null;
+  const [sawUpdate, setSawUpdate] = useState(false);
+  if (own && updateRunning(own.state) && !sawUpdate) setSawUpdate(true);
+  const display = displayRow(job);
+  const update = own ? updateRow(own.state, { watched: sawUpdate, coolingDown: own.coolingDown }) : null;
+  if (!display && !update) return null;
+  return <div className="home-progress">
+    {display && <DisplayProgress job={job} row={display} />}
+    {update && <UpdateProgress row={update} onAction={() => void own.run("install")} />}
+  </div>;
+}
+
+// n/m and the job's clock, as the card's line says an update's.
+function DisplayProgress({ job, row }) {
+  const tr = useTranslation();
+  const time = useJobClock(job);
+  return <ProgressRow state={row.state} label={tr(...row.label)} detail={`${row.count} · ${clock(time.elapsed)}`} bar={row.bar} />;
+}
+
+// The percent while it downloads; 安装并重启 once downloaded (the install
+// prompt); a failure's first line with the whole text over it, and 重试更新.
+function UpdateProgress({ row, onAction }) {
+  const tr = useTranslation();
+  return <ProgressRow state={row.state} label={tr(...row.label)} detail={row.percent != null ? `${row.percent}%` : ""} bar={row.bar}
+    reason={row.reason && localizeBackendMessage(updateFailureLine(row.reason), tr)}
+    reasonTitle={row.reason && localizeBackendMessage(row.reason, tr)}
+    action={row.action && <button type="button" className="text-button" disabled={row.waiting} onClick={onAction}>{tr(row.action)}</button>} />;
+}
+
+// One row in the look of DesktopJobProgress (job-steps.css .job-desktop).
+function ProgressRow({ state, label, detail, bar, reason, reasonTitle, action }) {
+  return <div className={`job-desktop home-progress-row ${state}`} role="group" aria-label={label}>
+    <div className="job-desktop-line" role="status">
+      <span className="job-steps-label">{label}</span>
+      <span className="job-steps-detail">{detail}{action}</span>
+    </div>
+    {reason && <p className="home-progress-reason" title={reasonTitle}>{reason}</p>}
+    {bar && <ProgressBar bar={bar} label={label} />}
+  </div>;
+}
+
+// What is done, and the running part breathing after it, as on the card's
+// edge (job-steps.jsx StepEdge); without a measure the whole length breathes.
+function ProgressBar({ bar, label }) {
+  return <div className="job-desktop-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+    aria-valuenow={bar.pending ? undefined : Math.round(bar.done * 100)}>
+    {bar.done > 0 && <span style={{ width: `${bar.done * 100}%` }} />}
+    {bar.current > 0 && <i style={{ left: `${bar.done * 100}%`, width: `${bar.current * 100}%` }} />}
   </div>;
 }
 

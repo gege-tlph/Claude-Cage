@@ -39,6 +39,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/driver"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/entitlementutil"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/executil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
@@ -483,6 +484,12 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	}
 	qCmd := exec.CommandContext(ctx, qExe, qArgsFinal...)
 	qCmd.Dir = workingDir
+	if gpu, ok := gpuRequest(l.Instance.Dir, l.Instance.Config); ok && slices.Contains(qArgsFinal, gpuchoice.Device(gpu)) {
+		qCmd.Env = append(os.Environ(), gpuchoice.Env(gpu)...)
+		if err := gpuchoice.Attempted(l.Instance.Dir, gpu); err != nil {
+			logrus.WithError(err).Warn("Cannot record the GPU display of this start")
+		}
+	}
 	qCmd.ExtraFiles = append(qCmd.ExtraFiles, applier.files...)
 	qCmd.SysProcAttr = executil.BackgroundSysProcAttr
 	qStdout, err := qCmd.StdoutPipe()

@@ -229,15 +229,26 @@ func TestMaintenanceScriptRetriesStalledDownloads(t *testing.T) {
 }
 
 func TestGuestDisplayScale(t *testing.T) {
+	// GPU 加速 is on by default where it exists: with a usable GPU it takes
+	// 优先流畅's place.
+	gpuFirst := "1.5"
+	if defaultGPUDisplay() {
+		gpuFirst = "2"
+	}
 	for _, tc := range []struct {
-		name, saved, want string
+		name, host, saved, want string
 	}{
-		{"fresh profile defaults to 优先流畅", "", "1.5"},
-		{"legacy missing field stays sharp", `{"keyboard":"native"}`, "2"},
-		{"explicit sharp", `{"balanced_display":false}`, "2"},
-		{"explicit balanced", `{"balanced_display":true}`, "1.5"},
+		{"fresh profile defaults to 优先流畅", "unavailable", "", "1.5"},
+		{"fresh profile with a usable GPU", "ready", "", gpuFirst},
+		{"legacy missing field stays sharp", "ready", `{"keyboard":"native"}`, "2"},
+		{"explicit sharp", "ready", `{"balanced_display":false}`, "2"},
+		{"explicit balanced", "unavailable", `{"balanced_display":true}`, "1.5"},
+		{"explicit balanced with GPU display off", "ready", `{"balanced_display":true,"gpu_display":false}`, "1.5"},
+		{"balanced gives way to GPU display", "ready", `{"balanced_display":true,"gpu_display":true}`, "2"},
+		{"balanced stays without a usable GPU", "unavailable", `{"balanced_display":true,"gpu_display":true}`, "1.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			setGPUDisplayHost(t, tc.host)
 			dir := t.TempDir()
 			if tc.saved != "" {
 				if err := os.WriteFile(filepath.Join(dir, "workbench.json"), []byte(tc.saved), 0o600); err != nil {

@@ -22,7 +22,7 @@ DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 ## 安装并开始工作
 
 1. 在[项目主页](https://claude-cage.com/#download)点击“下载应用”并选择 Windows，核对对应发行条目的 `SHA256SUMS`。签名安装包名为 `Cage-<版本>-windows-amd64-setup.exe`；单独标明未签名的开发预览包名为 `Cage-<版本>-windows-amd64-setup-unsigned.exe`。未签名包可能触发未知发布者提示，需手动安装和更新。
-2. 运行安装程序，选择安装位置。首次安装时，如果本地固定 D 盘根目录可创建暂存目录，默认选择 `D:\Cage`；否则使用当前用户的 `%LOCALAPPDATA%\Programs\Cage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端、代理核心，以及给 Windows 10 全屏终端转发滚轮的 OpenConsole ConPTY（`resources/runtime/conpty`）。无需另装 Go、Node.js 或 Clash。Windows 11 仍使用系统控制台主机。
+2. 运行安装程序，选择安装位置。首次安装时，如果本地固定 D 盘根目录可创建暂存目录，默认选择 `D:\Cage`；否则使用当前用户的 `%LOCALAPPDATA%\Programs\Cage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端、代理核心，给 Windows 10 全屏终端转发滚轮的 OpenConsole ConPTY（`resources/runtime/conpty`），以及 GPU 加速用的 Mesa OpenGL（经 Vulkan 或 D3D12 渲染）和微软 dxil.dll（D3D12 用）（与 QEMU 同在 `resources/runtime/qemu`，许可在 `resources/licenses/mesa` 与 `resources/licenses/dxc`）。无需另装 Go、Node.js 或 Clash。Windows 11 仍使用系统控制台主机。
 3. 在“快捷方式”页选择“添加桌面快捷方式”和“添加到开始菜单”。首次安装默认勾选两项，覆盖安装沿用上次选择，旧安装按已有快捷方式恢复选择。卸载会清理 Cage 创建的快捷方式。
 4. 从选中的快捷方式启动 Cage。如果 C 盘空间有限，在初始化界面的“存储目录”中选择其他磁盘的专用空文件夹，再导入代理并启动环境；已有环境也可以从设置迁移。见[选盘与迁移步骤](getting-started.md#选择环境存储位置)。
 
@@ -104,7 +104,7 @@ Get-Content .\third_party\lima\pkg\cidata\cloud-config.yaml -TotalCount 1
 
 ```bash
 pacman -S --needed make patch diffutils git tar gzip findutils curl \
-  mingw-w64-ucrt-x86_64-{gcc,glib2,pixman,libslirp,dtc,ninja,python,pkgconf}
+  mingw-w64-ucrt-x86_64-{gcc,glib2,pixman,libslirp,libepoxy,virglrenderer,SDL2,dtc,ninja,python,pkgconf}
 ```
 
 仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限用硬链接还原这些条目，目录条目使用目录联接。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标更新后硬链接不会跟随，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。

@@ -328,15 +328,15 @@ export function ClaudeDesktop({
     statusRequest.current = null;
     refresh().finally(() => setJobID((current) => current === done ? "" : current));
   }, [status.job, jobID]);
-  // 未启动: 打开, then 管理 and, with an update offered, its badge.
-  const manageActions = <>
+  // 未启动: 打开, then 管理; with an update offered, its badge under the title.
+  const manageActions = (
     <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
       onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
       <Settings2 size={15} aria-hidden="true" />{tr("管理")}
     </button>
-    {updateInfo?.update && updateInfo.latest && <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
-      onUpdate={(anchor) => run("update", anchor)} />}
-  </>;
+  );
+  const updateBadge = updateInfo?.update && updateInfo.latest ? <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
+    onUpdate={(anchor) => run("update", anchor)} /> : null;
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
       {manageMenu && <AppManageMenu anchor={manageMenu} title="Claude Desktop" update={updateInfo} checking={checkingNow} checked={checkedNow}
@@ -399,7 +399,8 @@ export function ClaudeDesktop({
             onReopen={() => desktopTool("reopen-desktop")}
           />
         ) : notStarted ? (
-          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")} control={manageActions} />
+          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")} control={manageActions}
+            note={updateBadge} />
         ) : !desktop?.installed && (
           <div className="desktop-empty">
             <Monitor size={36} />

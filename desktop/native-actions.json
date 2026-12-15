@@ -20,6 +20,8 @@
     "exportDiagnostics",
     "exportTheme",
     "focusWindow",
+    "gpuHead",
+    "gpuHeadStill",
     "importTheme",
     "notificationStatus",
     "openNotificationSettings",
@@ -39,6 +41,14 @@
     "workbenchReady"
   ],
   "unsupported": {
+    "gpuHead": {
+      "macos": "the guest's GPU outputs are shown directly only by the Windows shell",
+      "linux": "the guest's GPU outputs are shown directly only by the Windows shell"
+    },
+    "gpuHeadStill": {
+      "macos": "the guest's GPU outputs are shown directly only by the Windows shell",
+      "linux": "the guest's GPU outputs are shown directly only by the Windows shell"
+    },
     "trayState": {
       "macos": "Cage lite ships the tray menu only on Windows",
       "linux": "Cage lite ships the tray menu only on Windows"

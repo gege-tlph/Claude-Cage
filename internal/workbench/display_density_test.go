@@ -82,3 +82,29 @@ func TestBalancedDisplayOffOnceOnHighDensityScreens(t *testing.T) {
 		t.Fatal("record missing from workbench.json")
 	}
 }
+
+func TestBalancedDisplayGivesWayToGPUDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		host                string
+		balanced, gpu, want bool
+	}{
+		{"ready", true, false, true}, {"ready", true, true, false}, {"ready", false, true, false}, {"ready", false, false, false},
+		// Without a usable GPU the software display runs: 优先流畅 stays.
+		{"unavailable", true, true, true}, {"", true, true, true},
+	} {
+		setGPUDisplayHost(t, tc.host)
+		p := Preferences{BalancedDisplay: tc.balanced, GPUDisplay: tc.gpu}
+		p.settleDisplay()
+		if p.BalancedDisplay != tc.want || p.GPUDisplay != tc.gpu {
+			t.Fatalf("host %q balanced=%t gpu=%t settled to balanced=%t gpu=%t", tc.host, tc.balanced, tc.gpu, p.BalancedDisplay, p.GPUDisplay)
+		}
+	}
+}
+
+// setGPUDisplayHost makes gpuDisplayHost answer host for the test.
+func setGPUDisplayHost(t *testing.T, host string) {
+	t.Helper()
+	previous := gpuDisplayHost
+	gpuDisplayHost = func() string { return host }
+	t.Cleanup(func() { gpuDisplayHost = previous })
+}

@@ -11,7 +11,8 @@ test("labels map to the install's steps", () => {
   assert.equal(stepOf("正在复制安装文件"), 4);
   assert.equal(stepOf("正在安装 Chromium 浏览器"), 8);
   assert.equal(stepOf("正在下载网页编辑器 code-server"), 12);
-  assert.equal(stepOf("正在启动浏览器和编辑器"), 14);
+  assert.equal(stepOf("正在安装显示组件"), 14);
+  assert.equal(stepOf("正在启动浏览器和编辑器"), 15);
   assert.equal(stepOf("something else"), -1);
 });
 

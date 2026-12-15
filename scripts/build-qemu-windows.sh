@@ -85,6 +85,7 @@ if [[ "$phase" == configure ]]; then
         --prefix=C:/CageQemu --bindir=. --datadir=share --with-suffix= \
         --extra-cflags=-D_WIN32_WINNT=0x0A00 \
         --enable-whpx --enable-tcg --enable-pixman --enable-slirp --enable-tools \
+        --enable-opengl --enable-virglrenderer --enable-sdl \
         --disable-docs --disable-guest-agent --disable-werror \
         --disable-debug-info -Dcage_install_bundle=false || {
         status=$?

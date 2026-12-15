@@ -116,6 +116,11 @@ func parseSetupProgress(line string) *SetupProgress {
 	if strings.HasPrefix(line, "Running custom setup from ") {
 		return &SetupProgress{Phase: "services", Label: "正在配置桌面服务"}
 	}
+	// The base build's direct display parts (gpu-display-setup.sh), on
+	// Windows hosts and for the full package's data.
+	if strings.HasPrefix(line, "Installing the GPU display packages:") {
+		return &SetupProgress{Phase: "services", Label: "正在安装显示组件"}
+	}
 	if label := cloudInitAPTLabel(line); label != "" {
 		return &SetupProgress{Phase: "image", Label: label}
 	}

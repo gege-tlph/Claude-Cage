@@ -352,9 +352,10 @@ umask 022
 }
 
 // guestDisplayScale is the configured density: "1.5" stands for 优先流畅,
-// which is on for a new install (no saved preferences yet), as in serve.
+// which is on for a new install (no saved preferences yet), as in serve,
+// and off with GPU 加速 (settleDisplay).
 func guestDisplayScale(profile string) (string, error) {
-	prefs := Preferences{BalancedDisplay: true}
+	prefs := Preferences{BalancedDisplay: true, GPUDisplay: defaultGPUDisplay()}
 	data, err := os.ReadFile(filepath.Join(profile, "workbench.json"))
 	if err == nil {
 		prefs.BalancedDisplay = false
@@ -364,6 +365,7 @@ func guestDisplayScale(profile string) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
+	prefs.settleDisplay()
 	if prefs.BalancedDisplay {
 		return "1.5", nil
 	}

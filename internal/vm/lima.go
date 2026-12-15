@@ -29,6 +29,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/imgutil/nativeimgutil"
@@ -937,7 +938,32 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			}
 			return started, kernel.Load(), err
 		}
+		display, err := prepareGPUDisplay(inst.Dir)
+		if err != nil {
+			return err
+		}
 		started, kernel, err := boot(inst)
+		// Once more without the display that failed (gpu_display.go), which
+		// this host keeps until its GPU, Windows build or Cage changes: the
+		// software display after the GPU display when it is on, else none.
+		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), kernel); retries++ {
+			diagnostics.Log("warn", "vm/start", "start with "+display.name()+" ended before the guest's kernel, starting without it: "+diagnostics.Redact(err.Error()))
+			if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
+				return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+			}
+			dir := inst.Dir
+			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
+				return vmStartError(errors.Join(err, recordErr), dir, started)
+			}
+			var prepareErr error
+			if display, prepareErr = prepareGPUDisplay(dir); prepareErr != nil {
+				return vmStartError(errors.Join(err, prepareErr), dir, started)
+			}
+			if inst, err = l.inspect(ctx, name); err != nil {
+				return err
+			}
+			started, kernel, err = boot(inst)
+		}
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
 			return vmStartError(err, inst.Dir, started)
 		}

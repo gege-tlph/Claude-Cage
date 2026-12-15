@@ -122,3 +122,31 @@ func TestDeviceChecksSavedOptionsAndIdentityConsistency(t *testing.T) {
 		t.Fatal("inconsistent browser version passed")
 	}
 }
+
+func TestGraphicsEvidenceWhereProgramsReadTheCardsName(t *testing.T) {
+	p, err := guestprofile.New(guestprofile.Options{GPUBackend: "virgl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := sampleDevice()
+	v.WebGL.Renderer = "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4070 Laptop GPU, OpenGL 4.2)"
+	items, class := evaluateDevice(p, v)
+	if class != "driver-reported" || checkState(items, "graphics-backend") != "failed" {
+		t.Fatalf("a card's name alone confirmed the virtual GPU: %s %s", class, checkState(items, "graphics-backend"))
+	}
+	v.GraphicsDriver = "virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))"
+	items, class = evaluateDevice(p, v)
+	if class != "virtual-gpu" || checkState(items, "graphics-backend") != "passed" {
+		t.Fatalf("the driver's own name did not confirm the virtual GPU: %s %s", class, checkState(items, "graphics-backend"))
+	}
+	for _, item := range items {
+		if item.ID == "graphics-backend" && (!strings.Contains(item.Evidence, v.GraphicsDriver) || !strings.Contains(item.Evidence, v.WebGL.Renderer)) {
+			t.Fatalf("evidence names only one of the two: %s", item.Evidence)
+		}
+	}
+	// Software rendering stays software, whatever the card is called.
+	v.WebGL.Renderer = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 16.0.0)), SwiftShader driver)"
+	if _, class = evaluateDevice(p, v); class != "software" {
+		t.Fatalf("software renderer classified as %s", class)
+	}
+}

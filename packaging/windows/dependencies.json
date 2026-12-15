@@ -27,6 +27,26 @@
     "source": "https://github.com/microsoft/terminal",
     "license": "MIT"
   },
+  "mesa": {
+    "version": "26.3.1",
+    "file": "mesa3d-26.3.1-release-msvc.7z",
+    "url": "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z",
+    "algorithm": "SHA256",
+    "hash": "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1",
+    "source": "https://gitlab.freedesktop.org/mesa/mesa/-/tree/mesa-26.3.1",
+    "build": "https://github.com/pal1000/mesa-dist-win/tree/26.3.1",
+    "license": "MIT",
+    "runtime": ["opengl32.dll", "libgallium_wgl.dll", "libEGL.dll", "libGLESv2.dll"]
+  },
+  "dxc": {
+    "version": "1.9.2609",
+    "file": "dxc_2026_09_29.zip",
+    "url": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip",
+    "algorithm": "SHA256",
+    "hash": "ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1",
+    "source": "https://github.com/microsoft/DirectXShaderCompiler",
+    "license": "Microsoft Software License Terms (LICENSE-MS.txt); dxil.dll only"
+  },
   "openssh": {
     "version": "10.4.0.0p1-Preview",
     "file": "OpenSSH-Win64.zip",

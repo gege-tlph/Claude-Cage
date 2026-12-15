@@ -49,6 +49,9 @@ type deviceObservation struct {
 		Labels []string `json:"labels"`
 	} `json:"audio"`
 	WebGPU bool `json:"webgpu"`
+	// GraphicsDriver is deviceSystemObservation.GraphicsDriver, for the
+	// checks that read the renderer.
+	GraphicsDriver string `json:"-"`
 }
 
 type deviceSystemObservation struct {
@@ -57,6 +60,10 @@ type deviceSystemObservation struct {
 	Home             string `json:"home"`
 	AudioName        string `json:"audio_name"`
 	AudioDescription string `json:"audio_description"`
+	// GraphicsDriver is what the virtual GPU's driver calls its renderer
+	// where the guest's programs read the card's own name instead
+	// (gpu-names.py); empty where they read the driver's.
+	GraphicsDriver string `json:"graphics_driver,omitempty"`
 }
 
 type deviceCheckItem struct {
@@ -163,7 +170,7 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 		class = "driver-reported"
 		if softwareRenderer.MatchString(v.WebGL.Renderer) {
 			class = "software"
-		} else if virtualRenderer.MatchString(v.WebGL.Renderer) {
+		} else if virtualRenderer.MatchString(v.WebGL.Renderer) || virtualRenderer.MatchString(v.GraphicsDriver) {
 			class = "virtual-gpu"
 		}
 	}
@@ -195,7 +202,9 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 	} else {
 		state := "passed"
 		evidence := v.WebGL.Renderer
-		if class == "virtual-gpu" {
+		if class == "virtual-gpu" && v.GraphicsDriver != "" {
+			evidence = "虚拟 GPU 驱动 " + v.GraphicsDriver + "，程序读到的名称：" + evidence
+		} else if class == "virtual-gpu" {
 			evidence = "虚拟 GPU 驱动：" + evidence
 		}
 		if backend == "software" && class != "software" {
@@ -207,7 +216,7 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 			state = "unknown"
 			evidence = "驱动报告未能确认所选 API：" + evidence
 		}
-		if p != nil && p.GPUBackend == "virgl" && !strings.Contains(strings.ToLower(v.WebGL.Renderer), "virgl") {
+		if p != nil && p.GPUBackend == "virgl" && !strings.Contains(strings.ToLower(v.WebGL.Renderer+" "+v.GraphicsDriver), "virgl") {
 			state = "failed"
 			evidence = "未观测到请求的 VirGL 渲染器：" + evidence
 		}
@@ -237,7 +246,16 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 const deviceSystemProbe = `python3 - <<'CAGE_DEVICE_SYSTEM'
 import json, os, pwd, socket, subprocess
 account=pwd.getpwuid(os.getuid())
-result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':''}
+result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','graphics_driver':''}
+try:
+    import xml.etree.ElementTree as ET
+    for program in ET.parse('/usr/share/drirc.d/99-gpu-names.conf').getroot().iter('application'):
+        if program.get('executable')=='Xwayland':
+            for option in program.iter('option'):
+                if option.get('name')=='force_gl_renderer':
+                    result['graphics_driver']=str(option.get('value',''))[:256]
+except Exception:
+    pass
 try:
     text=subprocess.run(['pactl','--server=unix:/run/audio-output/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
     sinks=json.loads(text)
@@ -283,7 +301,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	report := deviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []deviceCheckItem{}}
 	if data, e := s.guest(ctx, deviceSystemProbe); e == nil {
 		var machine deviceSystemObservation
-		if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) {
+		if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) && publicDeviceText(machine.GraphicsDriver, 256) {
 			report.System = &machine
 		}
 	}
@@ -329,6 +347,9 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			report.Checks = append(report.Checks, deviceCheckItem{"browser-evidence", "浏览器观测", "unknown", "本地诊断文档未完成，请确认浏览器及环境组件可用后重测。"})
 		} else {
+			if observation.Device != nil && report.System != nil {
+				observation.Device.GraphicsDriver = report.System.GraphicsDriver
+			}
 			items, class := evaluateDevice(p, observation.Device)
 			report.Checks = append(report.Checks, items...)
 			report.RendererClass = class

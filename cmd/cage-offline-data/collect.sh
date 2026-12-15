@@ -9,6 +9,10 @@ stage=/var/tmp/cage-offline-collect
 sudo rm -rf "$stage"
 sudo install -d -m 0755 "$stage" "$stage/lists" "$stage/archives" "$stage/tools" "$stage/keys" "$stage/schemas"
 trap 'sudo rm -rf "$stage"' EXIT
+# The GPU display's packages (internal/cage/gpu-display-setup.sh), which an
+# installation gets only once it turns the display on: downloaded into APT's
+# cache with the indexes the installation used, not installed.
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only --no-install-recommends linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 </dev/null >&2
 # Hard links: the same file system, no second copy.
 sudo find /var/lib/apt/lists -maxdepth 1 -type f \( -name '*_InRelease' -o -name '*_Packages' -o -name '*_Packages.*' \) -exec cp -l {} "$stage/lists/" \;
 for archives in /var/cache/apt/archives /var/cache/apt/install-archives; do

@@ -66,7 +66,11 @@ export const RemoteView = forwardRef(function RemoteView(
   const { attempt, shown } = screen;
   const [warm, setWarm] = useState(false);
   const retain = retainWhileHidden && windowVisible && shown.connected;
-  const streamWanted = screenVisible || (retain && warm);
+  // A GPU output's connection carries no picture (the shell shows it): it
+  // stays while the window is minimized or in the tray, so the picture is
+  // back as soon as the window is.
+  const keptOnHead = visible && !windowVisible && screen.onHead && shown.connected;
+  const streamWanted = screenVisible || keptOnHead || (retain && warm);
   useScreenWanted(screen, streamWanted);
   useEffect(() => {
     if (!retain) { setWarm(false); return; }

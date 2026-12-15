@@ -112,6 +112,15 @@ export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault =
   return updated;
 }
 
+// The workbench holds one clipboard connection to the guest at a time: a new
+// one ends the one before it. A numbered Desktop in front and a plugin desktop
+// application's page each connect their own, so the workbench's own connection
+// stands down while either shows. Left open, the two end each other in turn,
+// and each new connection sends the whole clipboard to the guest again.
+export function workbenchClipboardEnabled({ ready, native, viewingAccountDesktop, viewingDesktopApp }) {
+  return Boolean(ready && native && !viewingAccountDesktop && !viewingDesktopApp);
+}
+
 export function desktopClipboardState({ ready, focused, visible, windowVisible, native }) {
   const connected = Boolean(ready && focused && native);
   return {

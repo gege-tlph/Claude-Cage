@@ -369,7 +369,19 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	s.mu.Lock()
 	mirror := s.preferences.DebianMirror
 	tls12Compat := s.preferences.InstallTLS12Compat
+	gpuDisplay := s.preferences.GPUDisplay
 	s.mu.Unlock()
+	// The setting alone decides, not a variable this process inherited.
+	kept := cmd.Env[:0]
+	for _, entry := range cmd.Env {
+		if key, _, _ := strings.Cut(entry, "="); !strings.EqualFold(key, vm.GPUDisplayEnv) {
+			kept = append(kept, entry)
+		}
+	}
+	cmd.Env = kept
+	if gpuDisplay {
+		cmd.Env = append(cmd.Env, vm.GPUDisplayEnv+"=1")
+	}
 	if mirror != "" {
 		cmd.Env = append(cmd.Env, cage.DebianMirrorEnv+"="+mirror)
 	}
@@ -630,6 +642,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	s.setMessage("正在启动浏览器与共享文件…")
 	s.markApplied()
+	s.displayRate.Store(0)
 	// Since #1090 the public "up" only opens the desktop; vm-start boots the guest.
 	boot := []string{"vm-start"}
 	if rebuild {
@@ -637,6 +650,21 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	if err = s.runCage(boot...); err != nil {
 		return err
+	}
+	// The direct display's parts went in at this boot, under a kernel without
+	// the device's driver (an environment made by an earlier version): one
+	// more boot shows them, as the generic kernel's (gpuRestartMarker).
+	if s.jobs.execution().takeGPURestart() {
+		const restarting = "正在重启环境以启用显示组件…"
+		s.setMessage(restarting)
+		if err = s.stopEnvironment(); err == nil {
+			// The stop said what it was doing; the boot is the restart's.
+			s.setMessage(restarting)
+			err = s.runCage("vm-start")
+		}
+		if err != nil {
+			return fmt.Errorf("显示组件已装好，重启环境以启用它们时失败，下次启动时生效：%w", err)
+		}
 	}
 	waited := time.Now()
 	for i := 0; i < 8; i++ {

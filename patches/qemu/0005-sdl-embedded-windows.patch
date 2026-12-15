@@ -1,0 +1,249 @@
+With CAGE_SDL_EMBED set, the SDL display serves a host program that shows
+each output's window inside its own: every head gets a hidden, borderless
+window from the start (a disabled head keeps its window), titled
+cage-head-<index>, never resized by QEMU. The process is per-monitor DPI
+aware, so the host program sizes the windows in physical pixels, and on
+Windows a head's client area is its whole window, whatever size it is
+given. Each head reports its size as soon as its window exists, so the
+guest sees every output connected from boot. Resizing a window from
+outside only changes how large the head is shown: the guest's mode is its
+own. A head created before the guest's GL contexts joins head 0's share
+group, where guest textures live. Without GL a head fills its window
+(no letterbox: the host program keeps the proportions), shows the guest's
+pixels as opaque, and on Windows draws with Direct3D 11, whose pictures
+reach DWM thumbnails of a window parked off the screens.
+
+--- a/include/ui/sdl2.h
++++ b/include/ui/sdl2.h
+@@ -55,6 +55,7 @@
+ #endif
+ };
+ 
++bool sdl2_embedded(void);
+ void sdl2_window_create(struct sdl2_console *scon);
+ void sdl2_window_destroy(struct sdl2_console *scon);
+ void sdl2_window_resize(struct sdl2_console *scon);
+--- a/ui/sdl2.c
++++ b/ui/sdl2.c
+@@ -80,6 +80,63 @@
+     return NULL;
+ }
+ 
++/*
++ * With CAGE_SDL_EMBED set, another program places each output's window
++ * inside its own: every graphic console gets a window from the start, kept
++ * hidden and borderless until that program shows it, titled
++ * "cage-head-<index>", and sized only by that program, in physical pixels
++ * (the process is per-monitor DPI aware). Each head reports a size
++ * (ui_info) as soon as its window exists, so the guest sees every output
++ * connected from boot; later window resizes only change how large the
++ * head is shown.
++ */
++bool sdl2_embedded(void)
++{
++    static int embedded = -1;
++
++    if (embedded < 0) {
++        embedded = g_getenv("CAGE_SDL_EMBED") != NULL;
++    }
++    return embedded;
++}
++
++#ifdef CONFIG_WIN32
++static WNDPROC sdl2_embedded_next;
++
++/*
++ * SDL keeps a borderless window's client area at the size SDL last set.
++ * An embedded head is sized from outside: its client area is the whole
++ * window, and SDL learns the new size from it.
++ */
++static LRESULT CALLBACK sdl2_embedded_proc(HWND hwnd, UINT msg,
++                                           WPARAM wparam, LPARAM lparam)
++{
++    if (msg == WM_NCCALCSIZE && wparam) {
++        return 0;
++    }
++    return CallWindowProc(sdl2_embedded_next, hwnd, msg, wparam, lparam);
++}
++
++static void sdl2_embedded_window(SDL_Window *window)
++{
++    SDL_SysWMinfo info;
++    WNDPROC previous;
++
++    SDL_VERSION(&info.version);
++    if (!SDL_GetWindowWMInfo(window, &info) ||
++        info.subsystem != SDL_SYSWM_WINDOWS) {
++        return;
++    }
++    previous = (WNDPROC)GetWindowLongPtr(info.info.win.window, GWLP_WNDPROC);
++    if (previous == sdl2_embedded_proc) {
++        return;
++    }
++    sdl2_embedded_next = previous;
++    SetWindowLongPtr(info.info.win.window, GWLP_WNDPROC,
++                     (LONG_PTR)sdl2_embedded_proc);
++}
++#endif
++
+ void sdl2_window_create(struct sdl2_console *scon)
+ {
+     int flags = 0;
+@@ -97,6 +154,9 @@
+     if (scon->hidden) {
+         flags |= SDL_WINDOW_HIDDEN;
+     }
++    if (sdl2_embedded()) {
++        flags |= SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS;
++    }
+ #ifdef CONFIG_OPENGL
+     if (scon->opengl) {
+         flags |= SDL_WINDOW_OPENGL;
+@@ -120,6 +180,15 @@
+         SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver);
+         SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
+ 
++        /*
++         * Guest textures come from contexts shared with head 0's. A head
++         * created before them must join that share group explicitly.
++         */
++        if (sdl2_embedded() && scon->idx && sdl2_console[0].winctx) {
++            SDL_GL_MakeCurrent(sdl2_console[0].real_window,
++                               sdl2_console[0].winctx);
++            SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
++        }
+         scon->winctx = SDL_GL_CreateContext(scon->real_window);
+         SDL_GL_SetSwapInterval(0);
+ 
+@@ -128,10 +197,32 @@
+ #endif
+     } else {
+         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
++#ifdef CONFIG_WIN32
++        /*
++         * An embedded head is shown through DWM thumbnails of its window,
++         * which is parked off the screens: what Direct3D 9, SDL's first
++         * choice, presents there never reaches them. Direct3D 11's does.
++         */
++        if (sdl2_embedded()) {
++            SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
++        }
++#endif
+         scon->real_renderer = SDL_CreateRenderer(scon->real_window, -1, 0);
+     }
+ 
+     sdl_update_caption(scon);
++
++    if (sdl2_embedded()) {
++        QemuUIInfo info = {
++            .width = surface_width(scon->surface),
++            .height = surface_height(scon->surface),
++        };
++
++#ifdef CONFIG_WIN32
++        sdl2_embedded_window(scon->real_window);
++#endif
++        qemu_console_set_ui_info(scon->dcl.con, &info, false);
++    }
+ }
+ 
+ void sdl2_window_destroy(struct sdl2_console *scon)
+@@ -154,7 +245,7 @@
+ 
+ void sdl2_window_resize(struct sdl2_console *scon)
+ {
+-    if (!scon->real_window) {
++    if (!scon->real_window || sdl2_embedded()) {
+         return;
+     }
+ 
+@@ -180,6 +271,12 @@
+     char icon_title[1024];
+     const char *status = "";
+ 
++    if (sdl2_embedded()) {
++        snprintf(win_title, sizeof(win_title), "cage-head-%d", scon->idx);
++        SDL_SetWindowTitle(scon->real_window, win_title);
++        return;
++    }
++
+     if (!runstate_is_running()) {
+         status = " [Stopped]";
+     } else if (gui_grab) {
+@@ -601,7 +698,11 @@
+ 
+     switch (ev->window.event) {
+     case SDL_WINDOWEVENT_RESIZED:
+-        {
++        /*
++         * An embedded window's size is how large its host shows the head,
++         * not a size for the guest.
++         */
++        if (!sdl2_embedded()) {
+             QemuUIInfo info = {
+                 .width = ev->window.data1,
+                 .height = ev->window.data2,
+@@ -912,6 +1013,9 @@
+         SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
+     }
+ 
++    if (sdl2_embedded()) {
++        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
++    }
+     if (SDL_Init(SDL_INIT_VIDEO)) {
+         fprintf(stderr, "Could not initialize SDL(%s) - exiting\n",
+                 SDL_GetError());
+--- a/ui/sdl2-gl.c
++++ b/ui/sdl2-gl.c
+@@ -90,7 +90,8 @@
+ 
+     scon->surface = new_surface;
+ 
+-    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con)) {
++    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con) &&
++        !sdl2_embedded()) {
+         qemu_gl_fini_shader(scon->gls);
+         scon->gls = NULL;
+         sdl2_window_destroy(scon);
+--- a/ui/sdl2-2d.c
++++ b/ui/sdl2-2d.c
+@@ -72,7 +72,8 @@
+         scon->texture = NULL;
+     }
+ 
+-    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con)) {
++    if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con) &&
++        !sdl2_embedded()) {
+         sdl2_window_destroy(scon);
+         return;
+     }
+@@ -85,9 +86,15 @@
+         sdl2_window_resize(scon);
+     }
+ 
+-    SDL_RenderSetLogicalSize(scon->real_renderer,
+-                             surface_width(new_surface),
+-                             surface_height(new_surface));
++    /*
++     * An embedded head fills the window its host sized, as a GL head does;
++     * the host keeps the window at the guest's proportions.
++     */
++    if (!sdl2_embedded()) {
++        SDL_RenderSetLogicalSize(scon->real_renderer,
++                                 surface_width(new_surface),
++                                 surface_height(new_surface));
++    }
+ 
+     switch (surface_format(scon->surface)) {
+     case PIXMAN_x1r5g5b5:
+@@ -121,6 +128,10 @@
+                                       SDL_TEXTUREACCESS_STREAMING,
+                                       surface_width(new_surface),
+                                       surface_height(new_surface));
++    /* The guest's pixels are opaque, whatever their unused byte holds. */
++    if (sdl2_embedded()) {
++        SDL_SetTextureBlendMode(scon->texture, SDL_BLENDMODE_NONE);
++    }
+     sdl2_2d_redraw(scon);
+ }
+ 

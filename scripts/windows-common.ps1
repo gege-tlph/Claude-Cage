@@ -703,12 +703,38 @@ function Assert-WindowsQemuRuntime {
     }
 }
 
+# OpenGL for the GPU display, beside QEMU but not built with it: no entry in
+# cage-build.json. Mesa's files are signed like QEMU's; dxil.dll keeps
+# Microsoft's signature.
+$WindowsMesaRuntime = @('opengl32.dll', 'libgallium_wgl.dll', 'libEGL.dll', 'libGLESv2.dll')
+$WindowsMicrosoftRuntime = @('dxil.dll')
+
 function Get-WindowsQemuBinaries {
     param([string]$Directory)
     foreach ($binary in @('qemu-system-x86_64.exe', 'qemu-img.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $binary) -PathType Leaf)) { throw "Missing QEMU runtime executable: $binary" }
     }
-    return Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object Extension -in @('.exe', '.dll')
+    $vendor = $WindowsMesaRuntime + $WindowsMicrosoftRuntime
+    return Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object {
+        $_.Extension -in @('.exe', '.dll') -and -not ($_.DirectoryName -eq (Get-Item -LiteralPath $Directory).FullName -and $_.Name -in $vendor)
+    }
+}
+
+function Get-WindowsMesaBinaries {
+    param([string]$Directory)
+    foreach ($name in $WindowsMesaRuntime) {
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Mesa runtime file: $name" }
+        Get-Item -LiteralPath $path
+    }
+}
+
+function Assert-MicrosoftSignature {
+    param([string]$Path)
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        throw "Not signed by Microsoft: $Path ($($signature.Status))"
+    }
 }
 
 function Assert-CageReleaseSignature {

@@ -8,6 +8,9 @@ import { freezeFrame, heldPointer, onFirstFrame, releasePointer } from "./screen
 import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
 import { useAfterUnlock } from "./account-lock.js";
+import { native, nativeAvailable } from "./api";
+import { getClientContext } from "./client-context.mjs";
+import { gpuHead, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 import "./screen-connection.css";
 
 // One remote screen (noVNC) as the viewer sees it while its connection comes
@@ -28,14 +31,20 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   const view = useRef(), frozen = useRef(), frozenFrame = useRef();
   const [attempt, setAttempt] = useState(0),
     [state, setState] = useState(null),
-    [nudged, setNudged] = useState(false);
+    [nudged, setNudged] = useState(false),
+    // The output whose window this computer's shell did not find, or -1
+    // (gpu-head.mjs).
+    [headMissing, setHeadMissing] = useState(-1),
+    // The connection is to a GPU output this computer's shell shows: it
+    // carries input only.
+    [onHead, setOnHead] = useState(false);
   const machine = useRef(null);
   if (!machine.current) machine.current = screenConnection({ onChange: setState, onAttempt: setAttempt });
   const shown = state || machine.current.state();
   const latest = useRef(shown);
   latest.current = shown;
   const props = useRef();
-  props.current = { onStatus, onDisconnect, keepsFocus };
+  props.current = { onStatus, onDisconnect, keepsFocus, visible };
   // A drop since the picture last showed (focus goes back only if it stayed),
   // and the mouse button held at the drop (released on the next connection).
   const afterDrop = useRef(false), heldAtDrop = useRef(null);
@@ -86,6 +95,8 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     refs: { frozen, frozenFrame },
     nudged,
     nudge,
+    headMissing,
+    onHead,
     // An attempt this screen still waits on (others are late news).
     wants: (id) => Boolean(id) && machine.current.current(id),
     // Without a picture the keyboard waits on the frozen layer, and goes to
@@ -101,7 +112,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     // One attempt's connection, for the caller's RFB client in container.
     link(id, container) {
       const connection = machine.current;
-      let closed = false, connected = false, canvas, pointer, stopFrame;
+      let closed = false, connected = false, canvas, pointer, stopFrame, stopHead;
       return {
         connected(client) {
           if (closed) return;
@@ -109,6 +120,21 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           canvas = container.querySelector("canvas");
           connection.connected(id);
           stopFrame = onFirstFrame(client, () => { if (!closed) connection.framed(id); });
+          // A display on its own GPU output: only the Windows shell of the
+          // computer the environment runs on can show it, over the canvas
+          // (gpu-head.mjs).
+          const context = getClientContext();
+          if (gpuHead(client._fbName) >= 0 && nativeAvailable() && context.mode === "local" && !context.client_only) {
+            const head = gpuHead(client._fbName);
+            stopHead = trackGpuHead(client, container, {
+              post: (report) => native("gpuHead", report).then(
+                (placed) => { if (!closed && !report.hide) setHeadMissing(placed === false ? report.head : -1); },
+                () => {}),
+              isShown: () => Boolean(props.current.visible && latest.current.shown),
+              takeStill: () => takeGpuStill(head, { native }),
+            });
+            setOnHead(true);
+          }
           // A drag cut off by the last drop ends where it was (screen-frame.mjs).
           releasePointer(client, heldAtDrop.current, RFB.messages);
           heldAtDrop.current = null;
@@ -124,6 +150,9 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         drop({ inputFocused = false, release } = {}) {
           if (closed) return;
           stopFrame?.();
+          stopHead?.(); stopHead = null;
+          setHeadMissing(-1);
+          setOnHead(false);
           const hadFocus = inputFocused || container.contains(document.activeElement);
           if (connected) heldAtDrop.current = pointer?.held() || null;
           pointer?.dispose();
@@ -144,6 +173,8 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         close() {
           closed = true;
           stopFrame?.();
+          stopHead?.(); stopHead = null;
+          setOnHead(false);
           pointer?.dispose();
         },
       };
@@ -175,9 +206,10 @@ export function useScreenWanted(screen, wanted, session = "") {
 // sent; the same veil waits under the Desktop page's own words for it, so
 // only the crab and the title change. disabled: action-availability.mjs
 // canDesktopAction, or a request of this page still on its way. control: a
-// second button under 打开 (the page's 管理).
+// second button beside 打开 (the page's 管理). note: a button under the
+// title (the page's 有新版本); like control, gone while it opens.
 // name: the application, Claude Desktop unless a plugin desktop application.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, name = "", icon = "" }) {
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "" }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
@@ -187,7 +219,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}
-    control={opening ? null : control} />;
+    control={opening ? null : control} note={opening ? null : note} />;
 }
 
 // The frozen frame and the screen's veils, over the screen in rootProps'
@@ -195,7 +227,7 @@ export function DesktopNotStarted({ opening = false, disabled = false, onOpen, c
 // has an app to reopen. icon: the application's picture in place of the crab.
 export function ScreenCover({ screen, onReopen, icon = "" }) {
   const tr = useTranslation();
-  const { shown, machine, refs, nudged, nudge } = screen;
+  const { shown, machine, refs, nudged, nudge, headMissing } = screen;
   const [reopening, setReopening] = useState(false);
   const reopen = () => {
     if (reopening || !onReopen) return;
@@ -211,6 +243,9 @@ export function ScreenCover({ screen, onReopen, icon = "" }) {
       <div ref={refs.frozenFrame} className="remote-frozen-frame" />
       {shown.label && <div className={`remote-reconnecting${nudged ? " pulse" : ""}`} role="status">{tr("正在重新连接")}</div>}
     </div>
+    {!veil && shown.shown && headMissing >= 0 && (
+      <Veil key="gpu" title={tr("未找到画面窗口 cage-head-{0}", headMissing)} icon={icon} className="screen-veil" />
+    )}
     {veil === "waiting" && (
       // The first connection is a wait like the environment's: the same
       // veil and animation (environment-veil.jsx), shown only when the

@@ -70,7 +70,8 @@ func (p *Profile) BrowserHomePath() string {
 	return "/home/" + p.BrowserUsername
 }
 
-// Platform refers to the guest OS, not the host. No renderer names are spoofed.
+// Platform refers to the guest OS, not the host. A backend never changes a
+// renderer's name; the virtual GPU's card is named in the guest (gpu-names.py).
 func (o Options) ValidatePlatform(platform string) error {
 	if o.GraphicsBackend == "metal" && platform != "darwin" {
 		return errors.New("Metal 后端仅支持 macOS 环境")

@@ -15,9 +15,10 @@ import {
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
-import { HomeGreeting, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
+import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
 import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
+import { installingDisplay } from "./home-progress.mjs";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -41,6 +42,8 @@ import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, readGuestChoice, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
+import { createRefreshReporter } from "./display-refresh.mjs";
+import { hostRefresh, watchHostRefresh } from "./host-refresh.mjs";
 import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
@@ -73,6 +76,7 @@ import {
   desktopTitle,
   fallbackDesktopInstance,
   workbenchAudioEnabled,
+  workbenchClipboardEnabled,
 } from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./claude-accounts";
@@ -123,8 +127,8 @@ import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
-import { NetworkSpeed, useSpeedSampler } from "./network-speed";
-import { HostModeButton, MoreMenu, NetworkChip, PrivacyMaskButton, RestartButton, useFold, useStatusItems } from "./status-bar";
+import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
+import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
   createNotificationDeduplicator,
@@ -702,6 +706,9 @@ function App() {
   // An update started on 设置 › 关于 shows its steps there; the home card
   // says the step, n/m and the time, and 查看详情 goes there.
   const homeDetails = environmentBusy && aboutJob(status?.job);
+  // The display components going in have their row and bar in the card
+  // (HomeProgress), in place of the edge; the greeting names the job only.
+  const homeDisplay = environmentBusy && installingDisplay(status?.job);
   // A new quip each time the home page comes into view: pages such as SSH
   // and settings cover it without unmounting it, so count the returns.
   const homeVisible = Boolean(showHome && !managementPage && !settingsOpen);
@@ -742,7 +749,7 @@ function App() {
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
   useEffect(() => {
-    if (!liveReady || viewingAccountDesktop || !nativeAvailable()) return;
+    if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
       onStatus: setToast,
@@ -753,7 +760,7 @@ function App() {
     clipboardRef.current = clipboard;
     window.cageSyncClipboard = () => clipboard.sync();
     return () => { clipboardRef.current = null; clipboard.dispose(); delete window.cageSyncClipboard; };
-  }, [liveReady, viewingAccountDesktop, clipboardConnection]);
+  }, [liveReady, viewingAccountDesktop, appPageOpen, clipboardConnection]);
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
@@ -819,6 +826,31 @@ function App() {
       await Promise.all([refreshStatus.current?.(), refreshSettings()]);
     } catch (error) { notify(error.message, "error"); }
   };
+  // The status bar's GPU 加速 while the running environment uses the GPU
+  // display (status gpu_acceleration: the GPU, the API, the rate), on this
+  // computer's window only. Turning it off applies at the next start;
+  // 待重启 then takes its place.
+  const gpuAcceleration = isRemoteClient() ? null : status?.gpu_acceleration ?? null;
+  const turnOffGpuAcceleration = async () => {
+    try {
+      await api("/display/gpu", { on: false });
+      await Promise.all([refreshStatus.current?.(), refreshSettings()]);
+    } catch (error) { notify(tr("未能关闭 GPU 加速：{0}", error.message), "error"); }
+  };
+  // The refresh rate of the screen under this window goes to the running
+  // environment, whose GPU outputs run at it (display-refresh.mjs). A remote
+  // client's screen does not show those outputs.
+  const refreshReporter = useRef(null);
+  useEffect(() => {
+    if (isRemoteClient()) return undefined;
+    const reporter = createRefreshReporter({ send: (hz) => api("/display/refresh", { hz }) });
+    refreshReporter.current = reporter;
+    reporter.rate(hostRefresh());
+    const stop = watchHostRefresh((hz) => reporter.rate(hz));
+    return () => { stop(); reporter.dispose(); refreshReporter.current = null; };
+  }, []);
+  const environmentUp = Boolean(status?.vm_running && status.ready);
+  useEffect(() => { refreshReporter.current?.environment(environmentUp); }, [environmentUp]);
   const [settingsCarryOn, setSettingsCarryOn] = useState("");
   const openSettings = (section = "keyboard") => {
     // Here, not in the page: by then the buttons behind it take no focus.
@@ -3031,8 +3063,8 @@ function App() {
                   </> : <>
                   {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
-                    {!homeDetails && homeTransitTitle && homeTransitDetail.message && " · "}
-                    {!homeDetails && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                    {!homeDetails && !homeDisplay && homeTransitTitle && homeTransitDetail.message && " · "}
+                    {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
                   </> : null} /> : <>
                   <h1>
                     {environmentBusy
@@ -3143,8 +3175,9 @@ function App() {
                       </button>}
                     </div>
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
+                    <HomeProgress key={homeVisit} job={status.job} updates={appUpdates} />
                     {terminalMenuAt("start")}
-                    {environmentBusy && <StepEdge job={status.job} />}
+                    {environmentBusy && !homeDisplay && <StepEdge job={status.job} />}
                   </div>
                   {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
@@ -3206,7 +3239,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3470,7 +3503,7 @@ export default function Workbench() {
 }
 
 // The status bar (status-bar.jsx). Fixed items at both ends; items that come
-// and go (update, microphone, 待重启, host mode) sit together before the
+// and go (update, microphone, 待重启, host mode, GPU 加速) sit together before the
 // right-hand fixed items, the longest-lived nearest them, so none pushes a
 // fixed button. The sidebar's reveal stays at the start, where the sidebar
 // was (upstream 8bf7dae9, #1263).
@@ -3487,16 +3520,24 @@ function StatusBar(p) {
   const speedLive = p.running && !p.connectionError && p.windowVisible;
   const speedKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${Boolean(p.connectionError)}`;
   const folded = useFold(bar, [items, p.privacyMask]);
+  const [menuAt, setMenuAt] = useState(null);
   // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
-  // One sample of each feeds the bar items, 「⋯」 and the network popup.
+  // One sample of each feeds the bar items, the bar's menu and the network popup.
   const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });
   const rates = useSpeedSampler(speedLive, speedKey);
   const latency = <NetworkLatency enabled={live} sample={latencySample.sample} onRemeasure={latencySample.remeasure} />;
   const speed = <NetworkSpeed enabled={speedLive} rates={rates} />;
   const audio = <AudioControls audio={p.audio} />;
-  return <footer ref={bar} className="status-bar">
+  // A right click anywhere on the bar opens its menu; one inside the menu,
+  // which React bubbles here through the portal, does not move it.
+  const openMenu = event => {
+    if (!event.currentTarget.contains(event.target)) return;
+    event.preventDefault();
+    setMenuAt(statusMenuX(event));
+  };
+  return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
     {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
       <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
@@ -3507,7 +3548,7 @@ function StatusBar(p) {
       speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}
       onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
-    {/* A slot folded into 「⋯」 is not on screen: it does not keep the samplers going. */}
+    {/* A folded slot is not on screen: it does not keep the samplers going. */}
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{React.cloneElement(latency, { watch: !folded.includes("latency") })}</span>}
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
@@ -3523,8 +3564,10 @@ function StatusBar(p) {
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} />}
     </span>
-    <MoreMenu folded={folded} items={items} setItem={setItem} rows={{ latency, speed, clock, audio }} />
+    {menuAt !== null && <StatusBarMenu at={menuAt} folded={folded} items={items} setItem={setItem}
+      rows={{ latency, speed: <SpeedRates enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
     {items.clock && <span className="status-slot" data-fold="0" data-fold-key="clock">{clock}</span>}
     {/* One rule with the tray's 停止环境 (action-availability.mjs canStop). */}

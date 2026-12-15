@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -94,10 +95,60 @@ var displayDensity string
 //go:embed display-governor.py
 var displayGovernor string
 
+// The desktops' display server (display-server.sh): a GPU output through
+// gpu-display.py and display-input.py when the guest offers them
+// (GPUDisplayScript), Xtigervnc otherwise.
+var (
+	//go:embed gpu-display-setup.sh
+	gpuDisplaySetup string
+	//go:embed display-server.sh
+	displayServer string
+	//go:embed gpu-display.py
+	gpuDisplay string
+	//go:embed display-input.py
+	displayInput string
+	//go:embed gpu-names.py
+	gpuNames string
+)
+
+// gpuNamesScript has the guest's programs read the name of the card that
+// draws for the virtual GPU (gpu-names.py), asked at every start: the disk
+// may have moved to a computer with another card. Without the virtual GPU
+// the file goes; when the card cannot be asked, the one in place stays.
+func gpuNamesScript() string {
+	return "sudo install -d -m 0755 /usr/local/libexec\n" +
+		"sudo tee /usr/local/libexec/gpu-names >/dev/null <<'CAGE_GPU_NAMES'\n" + strings.TrimRight(gpuNames, "\n") + "\nCAGE_GPU_NAMES\nsudo chmod 0755 /usr/local/libexec/gpu-names\n" + `if [ -d /usr/share/drirc.d ]; then
+  if gpu_names=$(sudo /usr/local/libexec/gpu-names); then
+    if [ -n "$gpu_names" ]; then
+      printf '%s\n' "$gpu_names" | sudo tee /usr/share/drirc.d/99-gpu-names.conf.new >/dev/null && sudo mv -f /usr/share/drirc.d/99-gpu-names.conf.new /usr/share/drirc.d/99-gpu-names.conf || echo 'The graphics card keeps the names it had: its configuration file could not be written.' >&2
+    else
+      sudo rm -f /usr/share/drirc.d/99-gpu-names.conf
+    fi
+  else
+    echo 'The graphics card keeps the names it had: the card could not be asked.' >&2
+  fi
+fi
+unset gpu_names
+`
+}
+
 func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
-	return "sudo install -d -m 0755 /usr/local/libexec\n" +
+	script := "sudo install -d -m 0755 /usr/local/libexec\n" +
 		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
+	// The service that hands out the GPU outputs started with the guest, on
+	// the program as it was then. A program that differs now takes its place
+	// here, before the desktops' displays ask it for their outputs.
+	script += "display_outputs_program=$(sha256sum /usr/local/libexec/gpu-display 2>/dev/null || true)\n"
+	for _, file := range []struct{ name, body string }{{"display-server", displayServer}, {"gpu-display", gpuDisplay}, {"display-input", displayInput}} {
+		script += "sudo tee /usr/local/libexec/" + file.name + " >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 /usr/local/libexec/" + file.name + "\n"
+	}
+	script += `if [ "$display_outputs_program" != "$(sha256sum /usr/local/libexec/gpu-display)" ] && systemctl is-active --quiet gpu-display.service; then
+  sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+fi
+unset display_outputs_program
+`
+	return script
 }
 
 //go:embed browser-phone.mjs
@@ -460,7 +511,19 @@ func (c Config) StartScript() string {
 	return c.GuestProfile.Linux(markGuestStart(body))
 }
 
-func (c Config) SetupScript() string { return c.GuestProfile.Linux(GuestSetup) }
+// DisplayPartsEnv set to 1 builds the base environment with the direct
+// display's parts (gpu-display-setup.sh) on any host. Windows hosts, which
+// offer the direct display, always build it with them; the full package's
+// data is collected on Linux with it set, so that its archives hold them.
+const DisplayPartsEnv = "CAGE_DISPLAY_PARTS"
+
+func (c Config) SetupScript() string {
+	script := GuestSetup
+	if runtime.GOOS == "windows" || os.Getenv(DisplayPartsEnv) == "1" {
+		script += "\nGPU_DISPLAY_INSTALL=1\n" + gpuDisplaySetup
+	}
+	return c.GuestProfile.Linux(script)
+}
 
 // clearAccountComment empties the work account's comment field. Environments
 // created by earlier versions copied the host account's full name into it.
@@ -471,7 +534,7 @@ unset account_name
 `
 
 func componentStartScript() string {
-	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
+	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + gpuDisplaySetup + "\n" + gpuNamesScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
 }
 
 func markGuestStart(body string) string {

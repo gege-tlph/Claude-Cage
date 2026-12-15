@@ -1,0 +1,63 @@
+The guest's scanouts are XRGB, with undefined alpha bytes. Mesa's zink
+driver on Windows presents a window through a Vulkan swapchain with
+premultiplied alpha, so a window showing such a scanout lets the desktop
+behind it show through (and a DWM thumbnail of it shows its background).
+GL windows now get an alpha channel, and the SDL display makes the
+window's alpha opaque before every swap. Drivers that present windows
+opaque (Mesa d3d12) show the same picture as before.
+
+--- a/ui/sdl2.c
++++ b/ui/sdl2.c
+@@ -160,6 +160,11 @@
+ #ifdef CONFIG_OPENGL
+     if (scon->opengl) {
+         flags |= SDL_WINDOW_OPENGL;
++        /*
++         * With an alpha channel the window's alpha can be made opaque
++         * (sdl2_gl_make_opaque); some drivers present it premultiplied.
++         */
++        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+     }
+ #endif
+ 
+--- a/ui/sdl2-gl.c
++++ b/ui/sdl2-gl.c
+@@ -48,6 +48,22 @@
+     }
+ }
+ 
++/*
++ * The guest's scanouts are XRGB: their alpha bytes are undefined. Some GL
++ * drivers (Mesa zink on Windows) present the window with premultiplied
++ * alpha, so the desktop would show through. Make the window opaque before
++ * each swap.
++ */
++static void sdl2_gl_make_opaque(void)
++{
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
++    glClearColor(0, 0, 0, 1);
++    glClear(GL_COLOR_BUFFER_BIT);
++    glClearColor(0, 0, 0, 0);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++}
++
+ static void sdl2_gl_render_surface(struct sdl2_console *scon)
+ {
+     int ww, wh;
+@@ -58,6 +74,7 @@
+     surface_gl_setup_viewport(scon->gls, scon->surface, ww, wh);
+ 
+     surface_gl_render_texture(scon->gls, scon->surface);
++    sdl2_gl_make_opaque();
+     SDL_GL_SwapWindow(scon->real_window);
+ }
+ 
+@@ -250,6 +267,7 @@
+     SDL_GetWindowSize(scon->real_window, &ww, &wh);
+     egl_fb_setup_default(&scon->win_fb, ww, wh, 0, 0);
+     egl_fb_blit(&scon->win_fb, &scon->guest_fb, !scon->y0_top);
++    sdl2_gl_make_opaque();
+ 
+     SDL_GL_SwapWindow(scon->real_window);
+ }

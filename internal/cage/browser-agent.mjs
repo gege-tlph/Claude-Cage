@@ -1,5 +1,5 @@
 // Chromium is controlled through inherited pipes, never an exposed CDP port.
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 const runFile = promisify(execFile);
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants } from "node:fs";
@@ -17,7 +17,7 @@ import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { createDisplaySettings, displayDensity } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -75,6 +75,15 @@ function isBrowserTab(target) {
     !auditExclusions.has(target.targetId) && !auditExclusions.has(target.url);
 }
 
+// The display takes connections before this service starts.
+let displayAtStart = "";
+try {
+  displayAtStart = execFileSync("/usr/bin/xrandr", ["--query"], { encoding: "utf8", timeout: 10000 });
+} catch {}
+let gpuOutputs = "";
+try {
+  gpuOutputs = readFileSync("/run/gpu-display/heads.json", "utf8");
+} catch {}
 const flags = [
   `--load-extension=${splitDirectory}`,
   "--user-data-dir=/home/cage-browser/profile",
@@ -99,6 +108,7 @@ const flags = [
   "--disable-features=DownloadBubble,DownloadBubbleV2",
   "--window-size=1440,900",
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
+  ...outputFlags(displayAtStart, outputsAccelerated(gpuOutputs)),
   // The languages offered to websites come from the profile preferences
   // written before this service starts.
   `--lang=${process.env.BROWSER_LANG || "en-US"}`,
@@ -582,11 +592,14 @@ async function activate(id, focus = false) {
     console.error("Browser visibility sync deferred during focus:", formatCDPDiagnostic(error));
     await cdp("Target.activateTarget", { targetId: id }).catch(() => {});
   }
-  await session(id);
+  // Chromium shows the tab from here, so the workbench follows at once. A
+  // page still waiting for its site (a link's new tab) answers the session's
+  // page calls only when its document arrives.
   activeId = id;
-  void refreshNavigation();
   rememberSelection();
   broadcastState(focus);
+  await session(id);
+  void refreshNavigation();
 }
 function checkedURL(value) {
   if (value === "about:blank") return value;
@@ -802,6 +815,16 @@ setInterval(() => {
   for (const stream of events) stream.write(": heartbeat\n\n");
 }, 10000).unref();
 let displaySize = "";
+// The display's output: VNC-0 on Xtigervnc, XWAYLAND0 on a GPU output.
+let displayOutput = connectedOutput(displayAtStart);
+// On a GPU output gpu-display switches and keeps the picture: after xrandr's
+// switch to another size the output shows an empty screen until each window
+// has drawn again.
+function switchDisplayMode(name) {
+  return displayOutput.startsWith("XWAYLAND")
+    ? runFile("/usr/local/libexec/gpu-display", ["mode", displayOutput, name])
+    : runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
+}
 async function resizeDisplay(width, height, density) {
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
@@ -822,13 +845,14 @@ async function resizeDisplay(width, height, density) {
     // A display that restarted no longer has this mode and is set up again,
     // instead of keeping its default size behind a successful reply.
     try {
-      await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
+      await switchDisplayMode(name);
       return result;
     } catch {
       displaySize = "";
     }
   }
   const { stdout } = await runFile("/usr/bin/xrandr", ["--query"]);
+  displayOutput = connectedOutput(stdout);
   if (!stdout.includes(name)) {
     const rate = (((width + 32) * (height + 8) * 60) / 1000000).toFixed(3);
     await runFile("/usr/bin/xrandr", [
@@ -846,13 +870,13 @@ async function resizeDisplay(width, height, density) {
       "+HSync",
       "-VSync",
     ]);
-    await runFile("/usr/bin/xrandr", ["--addmode", "VNC-0", name]);
+    await runFile("/usr/bin/xrandr", ["--addmode", displayOutput, name]);
   }
-  await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
+  await switchDisplayMode(name);
   displaySize = name;
   for (const old of stdout.matchAll(/^\s+((?:mode|cage)-\d+x\d+)/gm))
     if (old[1] !== name) {
-      await runFile("/usr/bin/xrandr", ["--delmode", "VNC-0", old[1]]).catch(
+      await runFile("/usr/bin/xrandr", ["--delmode", displayOutput, old[1]]).catch(
         () => {},
       );
       await runFile("/usr/bin/xrandr", ["--rmmode", old[1]]).catch(() => {});

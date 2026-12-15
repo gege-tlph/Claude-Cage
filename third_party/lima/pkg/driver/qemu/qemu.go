@@ -30,6 +30,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/driver"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/fileutils"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/iso9660util"
@@ -977,6 +978,12 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		}
 	}
 	// Graphics
+	// A GPU request (gpuchoice) replaces the absent display on a Windows
+	// host: the "none" display below then only adds -vga none.
+	if gpu, ok := gpuRequest(cfg.InstanceDir, y); ok {
+		args = appendArgsIfNoConflict(args, "-display", gpuchoice.Display(gpu))
+		args = append(args, "-device", gpuchoice.Device(gpu))
+	}
 	if *y.Video.Display == "egl-headless" && (runtime.GOOS != "linux" || *y.OS != limatype.LINUX) {
 		return "", nil, errors.New("egl-headless VirGL requires a Linux host and Linux guest")
 	}
