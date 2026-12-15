@@ -2,6 +2,8 @@
   "安装显示组件": "Install display components",
   "正在安装显示组件…": "Installing the display components…",
   "环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Vulkan 渲染（没有 Vulkan 时用 Direct3D 12）。": "OpenGL in the environment goes through VirGL to this computer's graphics card and is rendered with Vulkan (Direct3D 12 where Vulkan is missing).",
+  "屏幕刷新率无效": "Invalid screen refresh rate",
+  "未能把屏幕刷新率 {0} Hz 告诉环境（GPU 输出应为 {1} Hz）：{2}": "Could not pass the screen refresh rate of {0} Hz to the environment (its GPU outputs were to run at {1} Hz): {2}",
   "无可用显卡": "No usable graphics card",
   "软件包": "Packages",
   "启动内核": "Boot kernel",
