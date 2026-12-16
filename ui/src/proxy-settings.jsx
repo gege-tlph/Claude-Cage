@@ -46,7 +46,7 @@ import { StatusIcon } from "./status-icon";
 import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
-import { choose, toChain, toSingle } from "./proxy-route.mjs";
+import { appliedRouteSourceErrors, choose, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { canTestLatency } from "./action-availability.mjs";
 import { withHttps } from "./web-address.mjs";
@@ -294,16 +294,17 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         // Imports report their counts; other actions show their result in
         // the summary and lists, so no "done" line lingers below (S4). A
         // confirmed update says the network is off only once it is.
+        const dropped = input.confirm_refresh && !updated.selected && !updated.network_open;
         setNotice(
           importedSource && !input.confirm_refresh
             ? tr("已导入 {0} 个节点，跳过 {1} 个", importedSource.nodes.length, importedSource.skipped?.length || 0)
-            : action === "refresh" && input.confirm_refresh && !updated.selected && !updated.network_open
-              ? tr("订阅已更新，网络已断开")
+            : dropped
+              ? action === "refresh" ? tr("订阅已更新，网络已断开") : tr("配置已导入，网络已断开")
               : "",
         );
         setDelays({});
         if (action === "import") { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); }
-        if (action === "import-local") { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); setNotice(tr("配置已导入")); }
+        if (action === "import-local" && !input.confirm_refresh) { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); setNotice(tr("配置已导入")); }
       }
       return true;
     } catch (e) {
@@ -314,19 +315,19 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       if (alive.current) setPending("");
     }
   };
-  // An update without a node of the applied route (#1136) keeps the old
-  // configuration unless the user accepts disconnecting: the second update
-  // clears the whole route. A Ferry chain is then paired again from the
-  // updated nodes; otherwise the network stays closed until a node is
-  // applied. Cancel keeps the failure on the page.
-  const refreshSource = async (input) => {
-    if (await mutate("refresh", input)) return true;
+  // An update, or a local re-import, without a node of the applied route
+  // (#1136) keeps the old configuration unless the user accepts
+  // disconnecting: the second request clears the whole route. A Ferry chain
+  // is then paired again from the updated nodes; otherwise the network stays
+  // closed until a node is applied. Cancel keeps the failure on the page.
+  const updateSource = async (action, input) => {
+    if (await mutate(action, input)) return true;
     const jobID = failedRefreshJob.current;
     if (!jobID || !alive.current) return false;
     const { ferry, ok } = await confirmRouteRemoved(api, (options) =>
       onConfirm({ ...options, title: tr(options.title), body: tr(options.body), confirm: tr(options.confirm) }));
     if (!ok) return false;
-    if (!(await mutate("refresh", { id: input.id, confirm_refresh: jobID }))) return false;
+    if (!(await mutate(action, { id: input.id, confirm_refresh: jobID }))) return false;
     try {
       if (ferry) {
         setPending("ferry-repair");
@@ -345,11 +346,13 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (alive.current) {
       setTab("nodes");
       setSearch("");
-      setSource(input.id);
+      // A local import names its configuration, not the source.
+      setSource(action === "refresh" ? input.id : "");
       setRegion("");
     }
     return true;
   };
+  const refreshSource = (input) => updateSource("refresh", input);
   const applyRoute = async (nodeIDs) => {
     if (
       (!proxy.active && !needsMigration || Number(port) !== proxy.port) &&
@@ -882,7 +885,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
-          {thisComputer && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
+          {thisComputer && <LocalConfigImport busy={busy} onImport={id => updateSource("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
           <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
@@ -991,6 +994,11 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   <SafetyMessage message={proxy.route_error} />
                 </p>
               )}
+              {!needsMigration && appliedRouteSourceErrors(proxy).filter((s) => s.error !== error).map((s) => (
+                <p key={s.id} role="alert" className="proxy-source-error">
+                  {s.name} · {localizeBackendMessage(s.error, tr)}
+                </p>
+              ))}
               {failureBlock("error-message")}
             </section>
           )}

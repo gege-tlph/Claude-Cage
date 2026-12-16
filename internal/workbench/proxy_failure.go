@@ -265,7 +265,17 @@ func routeRemovedFailure(action string, err error, source string) *usererror.Fai
 	if removed.Skipped != "" {
 		reason = fmt.Sprintf("原因是更新后的订阅跳过了所选节点（%s）", removed.Skipped)
 	}
-	f := usererror.Fail(lead, reason, "更新订阅并确认断网，或先换节点", err, usererror.ToolRefresh, usererror.ToolSettingsNetwork).WithLevel(usererror.LevelWarn)
+	next, tools := "更新订阅并确认断网，或先换节点", []string{usererror.ToolRefresh, usererror.ToolSettingsNetwork}
+	if action == "import-local" {
+		// A configuration read from this computer: it is confirmed from the
+		// same import, never by downloading (a refresh has no new content).
+		reason = "原因是新配置里没有所选节点"
+		if removed.Skipped != "" {
+			reason = fmt.Sprintf("原因是新配置跳过了所选节点（%s）", removed.Skipped)
+		}
+		next, tools = "重新导入并确认断网，或先换节点", []string{usererror.ToolSettingsNetwork}
+	}
+	f := usererror.Fail(lead, reason, next, err, tools...).WithLevel(usererror.LevelWarn)
 	f.Subject = removed.Node
 	f.Target = source
 	return f

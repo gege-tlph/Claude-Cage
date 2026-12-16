@@ -350,9 +350,13 @@ func networkNotRestored(err error) error {
 // subscription can contain node credentials and must not be sent to the UI.
 type pendingProxyRefresh struct {
 	jobID, sourceID, sourceURL, revision string
-	updated                              time.Time
-	data                                 []byte
-	usage                                string
+	// localHandle: the content-bound handle of the configuration a local
+	// import read. Only an import-local with that handle may confirm it, and
+	// a pending refresh (empty) only a refresh.
+	localHandle string
+	updated     time.Time
+	data        []byte
+	usage       string
 }
 
 func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
@@ -538,7 +542,7 @@ var proxyCoreActions = map[string]bool{"import": true, "import-local": true, "re
 // workbench keep their wording, and translation. Checks against saved sources
 // and nodes stay in changeProxy, which runs serialized with other operations.
 func checkProxyInput(action string, in proxyInput) error {
-	if in.ConfirmRefresh != "" && (action != "refresh" || in.Content != "" || in.URL != "" || in.HostDownload) {
+	if in.ConfirmRefresh != "" && (action != "refresh" && action != "import-local" || in.Content != "" || in.URL != "" || in.HostDownload) {
 		return errors.New("确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh")
 	}
 	switch action {
@@ -715,12 +719,21 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	ctx := s.operationContext()
 	// Nobody asked for this change and waits for its result.
 	automatic := resumeVersion == nil
+	var localHandle string
 	if action == "import-local" {
+		localHandle = in.ID
 		// Resolve the content-bound handle again inside the serialized job.
 		// Never accept a path, subscription URL, or raw node secrets from the UI.
+		confirm := in.ConfirmRefresh
 		in, err = s.localProxyConfig(in.ID)
 		if err != nil {
 			return err
+		}
+		if confirm != "" {
+			// Re-importing a saved local source that dropped a hop of the
+			// applied route is confirmed as a refresh is: the content that
+			// job read replaces the source and the route is cleared (#1574).
+			action, in = "refresh", proxyInput{ID: in.ID, ConfirmRefresh: confirm}
 		}
 	}
 	if action == "stop" {
@@ -891,7 +904,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			src := p.Sources[index]
 			if in.ConfirmRefresh != "" {
 				pending := s.pendingProxyRefresh
-				if pending == nil || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
+				if pending == nil || pending.localHandle != localHandle || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
 					pending.sourceURL != src.URL || !pending.updated.Equal(src.Updated) || pending.revision != p.Revision {
 					return errors.New("这次更新的确认已过期，请重新更新来源")
 				}
@@ -983,13 +996,14 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if next, followed := s.ferryFollowExitOn(action, p, index, in, data, usage); followed {
 			p = next
 		} else if prunedRelayNodes, err = importSource(in.Name, in.URL, data, in.ID, in.Interval, usage); err != nil {
-			// A manual update keeps what it downloaded for the user's
-			// confirmation (confirm_refresh), in memory only.
+			// A manual update, or a local import of a saved source, keeps
+			// what it read for the user's confirmation (confirm_refresh), in
+			// memory only.
 			var removed *managedproxy.RouteRemovedError
-			if action == "refresh" && resumeVersion != nil && errors.As(err, &removed) {
+			if (action == "refresh" || action == "import-local") && index >= 0 && resumeVersion != nil && errors.As(err, &removed) {
 				src := p.Sources[index]
 				s.pendingProxyRefresh = &pendingProxyRefresh{
-					jobID: s.jobs.execution().id, sourceID: src.ID, sourceURL: src.URL,
+					localHandle: localHandle, jobID: s.jobs.execution().id, sourceID: src.ID, sourceURL: src.URL,
 					updated: src.Updated, revision: p.Revision, data: data, usage: usage,
 				}
 			}
