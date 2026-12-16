@@ -13,6 +13,8 @@ import {
   defaultTerminalAccount,
   eligibleAutoAccounts,
   reconcileTerminalAccount,
+  terminalWorktreeNameValid,
+  terminalWorktreeRequest,
 } from "./terminal-menu-state.mjs";
 import { composingKey } from "./ime-key.mjs";
 
@@ -33,6 +35,9 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
   const [configuring, setConfiguring] = useState(false);
   const [account, setAccount] = useState("auto");
   const [handoff, setHandoff] = useState(false);
+  const [worktree, setWorktree] = useState(false);
+  const [worktreeName, setWorktreeName] = useState("");
+  const worktreeField = useRef(null);
   const manualAccount = useRef(false);
   const manualHandoff = useRef(false);
   const close = useRef(onClose);
@@ -120,6 +125,8 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     manualAccount.current = false;
     manualHandoff.current = false;
     applyAccount(defaultTerminalAccount(codeAccounts));
+    setWorktree(false);
+    setWorktreeName("");
     setConfiguring(true);
     void profiles.load();
   };
@@ -142,6 +149,9 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${accountName(a, masked)}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
     const signInWaits = (a) => installRunning && browserSignIn(a);
     const chosenWaits = signInWaits(accounts.find(a => a.id === account));
+    const worktreeInvalid = worktree && !terminalWorktreeNameValid(worktreeName);
+    const createDisabled = busy || chosenWaits || (autoDisabled && account === "auto") || worktreeInvalid;
+    const create = () => onSelect("claude", account, handoff, terminalWorktreeRequest(worktree, worktreeName));
     return float(<div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
       role="group" aria-label={tr("新建 Claude Code 终端")}>
       <div className="popup-menu-scroll">
@@ -158,9 +168,21 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
       <SwitchItem checked={handoff} disabled={busy} label={tr("额度用尽后自动接续")}
         onChange={checked => { manualHandoff.current = true; setHandoff(checked); }} />
       {handoff && <p className="popup-menu-note">{tr(handoffNote)}</p>}
+      <SwitchItem checked={worktree} disabled={busy} label={tr("独立工作树")}
+        title={tr("在项目的 .claude/worktrees/ 下新建 Git 工作树，Claude 在里面工作")}
+        onChange={checked => { setWorktree(checked); if (checked) requestAnimationFrame(() => worktreeField.current?.focus()); }} />
+      {worktree && <div className="terminal-worktree-name">
+        <input ref={worktreeField} type="text" value={worktreeName} disabled={busy} maxLength={64}
+          spellCheck={false} autoComplete="off" aria-label={tr("工作树名称")} placeholder={tr("自动")}
+          title={tr("英文字母、数字、- 和 _，字母或数字开头，最多 64 个字符，不能全是数字")}
+          aria-invalid={worktreeInvalid || undefined} aria-describedby={worktreeInvalid ? "terminal-worktree-state" : undefined}
+          onChange={event => setWorktreeName(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && !composingKey(event) && !createDisabled) { event.preventDefault(); create(); } }} />
+        {worktreeInvalid && <small id="terminal-worktree-state" role="status">{tr("名称无效")}</small>}
+      </div>}
       <div className="popup-menu-footer">
-        <button type="button" className="primary" disabled={busy || chosenWaits || (autoDisabled && account === "auto")}
-          onClick={() => onSelect("claude", account, handoff)}>{tr("创建 Claude Code 终端")}</button>
+        <button type="button" className="primary" disabled={createDisabled}
+          onClick={create}>{tr("创建 Claude Code 终端")}</button>
       </div>
     </div>);
   }

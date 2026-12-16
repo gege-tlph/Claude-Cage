@@ -228,7 +228,7 @@ try {
     if (automatic && revokeAtAutoLaunch) { selected.enabled = false; revokeAtAutoLaunch = false; }
     if (body.kind === "claude" && automatic && profiles.length && !selected?.enabled)
       return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "没有可用 Claude 账号" });
-    const terminal = { id: String(starts.length), title: "终端 " + starts.length, kind: body.kind,
+    const terminal = { id: String(starts.length), title: "终端 " + starts.length, kind: body.kind, worktree: body.worktree,
       workspace: body.workspace || state.settings.workspace, background_login: body.background_login,
       claude_account_id: selected?.id, claude_account_source: selected?.source };
     state.terminals.push(terminal);
@@ -239,7 +239,7 @@ try {
   await page.getByRole("button", { name: /^在 .* 新建终端$/ }).waitFor();
   assert.equal(usageRequests.filter((r) => r.action === "usage_panel").length, 0, "launching the workbench must not query subscription usage");
   const plus = page.getByRole("button", { name: /^在 .* 新建终端$/ });
-  const launchClaude = async (account, handoff = false, expectedDefault) => {
+  const launchClaude = async (account, handoff = false, expectedDefault, worktreeName) => {
     await plus.click();
     await page.getByRole("menuitem", { name: /Claude 终端$/ }).press("Enter");
     // 启动账号 is a radio list in the popup, not a nested dropdown.
@@ -255,7 +255,21 @@ try {
       await checkbox.check();
       await page.getByText(/目前没有同组备用账号/).waitFor();
     }
-    await page.getByRole("button", {name:"创建 Claude Code 终端"}).click();
+    const create = page.getByRole("button", {name:"创建 Claude Code 终端"});
+    const worktree = page.getByRole("switch", {name:"独立工作树"});
+    assert.equal(await worktree.isChecked(), false);
+    assert.equal(await page.getByRole("textbox", {name:"工作树名称"}).count(), 0);
+    if (worktreeName !== undefined) {
+      await worktree.check();
+      const name = page.getByRole("textbox", {name:"工作树名称"});
+      assert.equal(await name.evaluate(node => node === document.activeElement), true);
+      await name.fill("../outside");
+      assert.ok(await create.isDisabled());
+      await page.getByText("名称无效", { exact: true }).waitFor();
+      await name.fill(worktreeName);
+      assert.ok(await create.isEnabled());
+    }
+    await create.click();
   };
   const back = () => page.getByRole("button", { name: "首页", exact: true }).click();
   const rename = async (before, label) => {
@@ -355,10 +369,10 @@ try {
   await launchClaude(undefined, false, "auto");
   await page.getByText("没有可用 Claude 账号", { exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /^终端 / }).count(), 1);
-  await launchClaude("one", true, "one");
+  await launchClaude("one", true, "one", "topic-a");
   await page.getByRole("tab", { name: "终端 4 · 工作", exact: true }).waitFor();
-  await page.getByText("Claude · 工作", { exact: true }).waitFor();
-  assert.deepEqual(starts.at(-1), { workspace: state.settings.workspace, kind: "claude", claude_account_id:"one", auto_handoff:true });
+  await page.getByText("Claude · 工作 · 工作树 topic-a", { exact: true }).waitFor();
+  assert.deepEqual(starts.at(-1), { workspace: state.settings.workspace, kind: "claude", claude_account_id:"one", auto_handoff:true, worktree:"topic-a" });
 
   const identityA = { identity: "a-in-org", email: "a@example.test", organization: "Org", plan: "Pro" };
   defaultLogin = identityA;
@@ -430,7 +444,7 @@ try {
   await page.getByRole("tab", { name: "终端 5 · 个人", exact: true }).click();
   await page.getByText("Claude · 个人（启动时账号）", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "终端 4 · 工作", exact: true }).click();
-  await page.getByText("Claude · 工作", { exact: true }).waitFor();
+  await page.getByText("Claude · 工作 · 工作树 topic-a", { exact: true }).waitFor();
   assert.equal(starts.length, 5, "changing the environment identity must never replay a session");
   detectionError = "无法读取普通终端状态";
   await openAccounts();

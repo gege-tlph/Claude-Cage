@@ -457,6 +457,8 @@
 .claude-profile-empty p { margin: 6px 0; font-weight: 550; }
 .claude-profile-empty small { color: var(--muted); }
 .claude-tab-profile { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48%; color: var(--muted); font-size: 0.78rem; }
+/* A session in its own worktree: the name at the row's end. */
+.session-worktree-label { flex: 0 1 auto; min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; color: var(--muted); font-size: 0.78rem; }
 @container (max-width: 370px) {
   .claude-profile { padding: 11px 10px 8px; }
   .claude-profile-heading { column-gap: 6px; }
