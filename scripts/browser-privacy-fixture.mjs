@@ -79,16 +79,38 @@ export async function createPrivacyController({ preferences, headless = true } =
       if ((name.startsWith('browser-') && name.endsWith('.mjs')) || name === 'device-observation.mjs' || name === 'display-density.mjs' || name === 'native-input.mjs' || name === 'browser-extension-archive.py')
         await cp(new URL(name, sourceDirectory), join(directory, name));
     await cp(new URL('split-extension', sourceDirectory), join(directory, 'extension'), { recursive: true });
+    // The archive check runs the guest's Python; on Windows, the one uv finds.
+    if (process.platform === 'win32') {
+      const python = spawnSync('uv', ['python', 'find'], { encoding: 'utf8' }).stdout?.trim();
+      assert.ok(python, 'Install Python with uv for the extension archive check');
+      const extensions = join(directory, 'browser-extensions.mjs');
+      const text = await readFile(extensions, 'utf8');
+      const call = "run('/usr/bin/python3', [";
+      assert.ok(text.includes(call), 'Update the extension archive check adapter');
+      // UTF-8 output, as on Linux; Windows would print in the console code page.
+      await writeFile(extensions, text.replace(call, `run(${JSON.stringify(python)}, ["-X", "utf8", `));
+    }
     const source = await readFile(new URL('browser-agent.mjs', sourceDirectory), 'utf8');
     const marker = 'const input = JSON.parse(text || "{}");';
     assert.ok(source.includes(marker));
     assert.ok(source.includes('spawn(browserBinary, flags'), 'Update the isolated browser launch adapter');
+    const extensionHash = 'createHash("sha256").update(splitDirectory)';
+    assert.ok(source.includes(extensionHash), 'Update the controller extension ID adapter');
+    // Chromium on Windows derives an unpacked extension's ID from the UTF-16
+    // bytes of its backslash path, not from the string the agent hashes.
+    const windowsHash = `createHash("sha256").update(Buffer.from(${JSON.stringify(join(directory, 'extension'))}, "utf16le"))`;
+    // The same for extensions the controller installs (BrowserExtensions idForPath).
+    const extensionsOptions = 'protectedID: extensionId });';
+    assert.ok(source.includes(extensionsOptions), 'Update the installed extension ID adapter');
+    const windowsOptions = 'protectedID: extensionId, idForPath: p => createHash("sha256").update(Buffer.from(p.replaceAll("/", "\\\\"), "utf16le")).digest("hex").slice(0, 32).replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16))) });';
     // Written into string literals of the agent: forward slashes, so a Windows
     // path keeps its separators (Node takes C:/... as it is).
     const literal = path => path.replaceAll('\\', '/');
     const adapted = source.replaceAll('/home/cage-browser', literal(directory))
       .replace('/etc/workbench/browser-control.json', literal(join(directory, 'control.json')))
       .replace('/usr/local/lib/cage-split', literal(join(directory, 'extension')))
+      .replace(extensionHash, process.platform === 'win32' ? windowsHash : extensionHash)
+      .replace(extensionsOptions, process.platform === 'win32' ? windowsOptions : extensionsOptions)
       .replace('spawn(browserBinary, flags', `spawn(${JSON.stringify(browserPath)}, [...flags, "--use-mock-keychain", "--password-store=basic"]`)
       .replace('"--start-fullscreen",', headless ? '"--headless=new", "--disable-background-networking",' : '"--start-fullscreen", "--disable-background-networking",')
       .replace('server.listen(18500, "127.0.0.1");', 'server.listen(0,"127.0.0.1",()=>console.log("PORT="+server.address().port));')
