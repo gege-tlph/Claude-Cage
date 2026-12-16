@@ -50,6 +50,14 @@ test("the report: canvas, the part in view and the layers over it", () => {
   assert.ok(sameReport(report({ head: 1, shown: true, canvas, frame, holes: [] }), report({ head: 1, shown: true, canvas, frame, holes: [] })));
 });
 
+test("the page's device pixels per CSS pixel go along when known", () => {
+  const base = { head: 1, shown: true, canvas: rect(0, 0, 100, 50), frame: rect(0, 0, 100, 50), holes: [] };
+  assert.equal(report({ ...base, dpr: 1.875 }).dpr, 1.875);
+  assert.equal("dpr" in report(base), false);
+  assert.equal("dpr" in report({ ...base, dpr: NaN }), false);
+  assert.equal("dpr" in report({ ...base, dpr: 0 }), false);
+});
+
 test("positions keep their fractions for the shell to round", () => {
   // A 1540-pixel canvas at 150 %: 1026.667 CSS pixels wide from 263.167.
   const canvas = rect(263.16668701171875, 80, 1289.8334350585938, 781.3333740234375);

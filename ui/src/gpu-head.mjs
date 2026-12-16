@@ -42,7 +42,9 @@ export function samplePoints(rect, step = 40) {
 
 // The report for the shell: null hides the window. still: the canvas holds
 // the head's picture (paintStill) and shows it in its place while it moves.
-export function report({ head, shown, canvas, frame, holes, still = false }) {
+// dpr: device pixels per CSS pixel as the page has them (devicePixelRatio),
+// which holds Windows' text size as well as the screen's scale and the zoom.
+export function report({ head, shown, canvas, frame, holes, still = false, dpr }) {
   if (!shown || head < 0 || !canvas) return null;
   const view = intersect(canvas, frame);
   if (!view) return null;
@@ -52,6 +54,7 @@ export function report({ head, shown, canvas, frame, holes, still = false }) {
     clip: box(view),
     holes: holes.map((h) => intersect(h, view)).filter(Boolean).map(box),
     ...(still ? { still: true } : {}),
+    ...(Number.isFinite(dpr) && dpr > 0 ? { dpr } : {}),
   };
 }
 
@@ -275,7 +278,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     // size: it is drawn again over the whole of it.
     if (still?.bitmap && size && still.size !== sized) draw(still.bitmap);
     const next = report({ head, shown: visible, canvas: rect, frame: bounds, holes,
-      still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size) });
+      still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size), dpr: win.devicePixelRatio });
     if (!sameReport(next, last)) {
       last = next;
       send(next ?? { head, hide: true });

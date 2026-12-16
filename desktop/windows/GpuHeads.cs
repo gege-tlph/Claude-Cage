@@ -63,6 +63,10 @@ internal sealed class GpuHeads
         // When placing the thumbnails again after the Desktop Window Manager
         // refused one (0 for none).
         public long Retry;
+        // The page's device pixels per CSS pixel over the control's density
+        // and zoom: Windows' text size, which WebView2 adds to the page's
+        // scale. 1 without it.
+        public double TextScale = 1;
         public readonly List<IntPtr> Thumbnails = [];
     }
 
@@ -198,6 +202,8 @@ internal sealed class GpuHeads
         head.Last = new Report(ReadArea(request, "rect"), ReadArea(request, "clip"),
             request.GetProperty("holes").EnumerateArray().Select(ReadArea).ToArray(),
             request.TryGetProperty("still", out var still) && still.ValueKind == JsonValueKind.True);
+        if (request.TryGetProperty("dpr", out var dpr) && dpr.ValueKind == JsonValueKind.Number)
+            head.TextScale = TextScale(dpr.GetDouble(), web().DeviceDpi / 96.0 * zoom);
         if (!IsWindow(head.Window))
         {
             Drop(head);
@@ -213,6 +219,16 @@ internal sealed class GpuHeads
         }
         Place(head, zoom);
         return true;
+    }
+
+    // The page's scale over the control's (TextScale): near 1 is 1, and a
+    // value outside what Windows' text size gives (100% to 225%) is not
+    // taken.
+    internal static double TextScale(double pageScale, double controlScale)
+    {
+        if (!double.IsFinite(pageScale) || !double.IsFinite(controlScale) || pageScale <= 0 || controlScale <= 0) return 1;
+        var ratio = pageScale / controlScale;
+        return Math.Abs(ratio - 1) < 0.01 || ratio < 0.99 || ratio > 2.3 ? 1 : ratio;
     }
 
     // The owner moved, changed size or density, the page its zoom, or the
@@ -432,7 +448,7 @@ internal sealed class GpuHeads
         }
         var report = head.Last!;
         var page = web();
-        var scale = page.DeviceDpi / 96.0 * zoom;
+        var scale = page.DeviceDpi / 96.0 * zoom * head.TextScale;
         var rect = Scale(report.Rect, scale);
         var parts = Region(report, scale, rect);
         if (rect.W <= 0 || rect.H <= 0 || parts.Count == 0)
