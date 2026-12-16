@@ -73,6 +73,9 @@ let loadingTabs = new Set(), loadingRequest = null;
 // about:blank is complete before the page is asked for. Settled ones leave at
 // the next read of Chromium's state.
 const openingTabs = new Set(), settledOpenings = new Set();
+// Private tabs, which the split extension does not see: loading from their
+// main frame's Page.frameStartedLoading to its frameStoppedLoading.
+const privateLoading = new Set();
 
 function isBrowserTab(target) {
   return target.type === "page" && target.url !== splitURL &&
@@ -386,6 +389,7 @@ chrome.stdio[4].on("data", (chunk) => {
       loadingTabs.delete(p.targetId);
       openingTabs.delete(p.targetId);
       settledOpenings.delete(p.targetId);
+      privateLoading.delete(p.targetId);
       if (splitView && [splitView.left, splitView.right].includes(p.targetId)) splitView = null;
       uploads.cancelTab(p.targetId);
       for (const [sid, tab] of uploadSessions) if (tab === p.targetId) uploadSessions.delete(sid);
@@ -409,6 +413,16 @@ chrome.stdio[4].on("data", (chunk) => {
       broadcastState();
     }
     if (uploadTab && event.method === "Page.loadEventFired") refreshFavicon(uploadTab);
+    if (uploadTab && p.frameId === uploadTab && targets.get(uploadTab)?.incognito) {
+      if (event.method === "Page.frameStartedLoading" && !privateLoading.has(uploadTab)) {
+        privateLoading.add(uploadTab);
+        broadcastState();
+      }
+      if (event.method === "Page.frameStoppedLoading" && privateLoading.delete(uploadTab)) {
+        broadcastState();
+        syncTargetInfo(uploadTab);
+      }
+    }
     if (uploadTab === activeId && (
       event.method === "Page.loadEventFired" ||
       event.method === "Page.navigatedWithinDocument" ||
@@ -574,14 +588,21 @@ function refreshLoading() {
       if (loadingRequest !== request) return;
       if (!Array.isArray(result.value)) return void releaseOpenings();
       const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
-      const same = next.size === loadingTabs.size && [...next].every(id => loadingTabs.has(id));
+      const ended = [...loadingTabs].filter(id => !next.has(id));
+      const same = next.size === loadingTabs.size && !ended.length;
       loadingTabs = next;
       if (!releaseOpenings() && !same) broadcastState();
+      for (const id of ended) syncTargetInfo(id);
     }).catch(() => {
       if (loadingRequest === request) releaseOpenings();
     }).finally(() => {
       if (loadingRequest === request) loadingRequest = null;
     });
+}
+// A new tab's page is asked for: its own loading state takes over.
+function settleOpening(id) {
+  settledOpenings.add(id);
+  refreshLoading();
 }
 // Drops the settled openings; true when that was published.
 function releaseOpenings() {
@@ -596,6 +617,17 @@ function releaseOpenings() {
 setInterval(() => {
   if (loadingTabs.size || openingTabs.size) refreshLoading();
 }, 1000);
+// A navigation that ends without a page keeps the address and title it
+// started with in Chromium's last targetInfoChanged, though the old page
+// stays: read them again when a tab stops loading.
+function syncTargetInfo(id) {
+  void cdp("Target.getTargetInfo", { targetId: id }).then(({ targetInfo }) => {
+    const tab = targets.get(id);
+    if (!tab || tab.url === targetInfo.url && tab.title === targetInfo.title) return;
+    if (auditCreations.size) deferredTargetInfo.set(targetInfo.targetId, targetInfo);
+    else updateTargetInfo(targetInfo);
+  }).catch(() => {});
+}
 
 async function setSplit({ left, right, id }) {
   if (left && (!targets.has(left) || !targets.has(right) || left === right ||
@@ -664,12 +696,19 @@ async function newTab(url = homeURL, incognito = false) {
   openingTargets++;
   try {
     if (incognito) {
-      const result = await privateBrowser.open("about:blank", async tab => {
-        targets.set(tab.targetId, tab);
-        await activate(tab.targetId, true);
-      });
-      await startNavigation(cdp, address, await session(result.id));
-      return result;
+      let opened;
+      try {
+        const result = await privateBrowser.open("about:blank", async tab => {
+          opened = tab.targetId;
+          targets.set(tab.targetId, tab);
+          openingTabs.add(tab.targetId);
+          await activate(tab.targetId, true);
+        });
+        await startNavigation(cdp, address, await session(result.id));
+        return result;
+      } finally {
+        if (opened) settleOpening(opened);
+      }
     }
     const { targetId } = await cdp("Target.createTarget", {
       url: "about:blank",
@@ -683,8 +722,7 @@ async function newTab(url = homeURL, incognito = false) {
       await activate(targetId, true);
       await startNavigation(cdp, address, await session(targetId));
     } finally {
-      settledOpenings.add(targetId);
-      refreshLoading();
+      settleOpening(targetId);
     }
     return { id: targetId };
   } finally {
@@ -853,7 +891,7 @@ function publicState() {
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
       favicon: favicons.get(t.targetId) || "",
-      loading: loadingTabs.has(t.targetId) || openingTabs.has(t.targetId),
+      loading: loadingTabs.has(t.targetId) || openingTabs.has(t.targetId) || privateLoading.has(t.targetId),
       kind: isSettingsTab(t) ? "browser-settings" : t.url.startsWith("http://127.0.0.1:18080/") ? "editor" : "web",
       workspace: t.url.startsWith("http://127.0.0.1:18080/") ? new URL(t.url).searchParams.get("folder") || config.workspace : undefined,
     })),
