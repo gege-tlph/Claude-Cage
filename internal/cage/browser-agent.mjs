@@ -16,6 +16,7 @@ import { BrowserHistory, navigationEntry } from "./browser-history.mjs";
 import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
+import { LoadingPoll } from "./browser-loading.mjs";
 import { nativeInput } from "./native-input.mjs";
 import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
@@ -70,10 +71,11 @@ const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.ur
 let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
 const favicons = new Map(), faviconRequests = new Map(), documents = new Map();
 // The tabs Chromium shows as loading (split-extension readPaneLoading).
-let loadingTabs = new Set(), loadingRequest = null;
+let loadingTabs = new Set();
 // Tabs newTab made, loading until Chromium's own state covers them: their
-// about:blank is complete before the page is asked for. Settled ones leave at
-// the next read of Chromium's state.
+// about:blank is complete before the page is asked for. Settled ones leave
+// with the answer to the first read of Chromium's state that starts after
+// they settle.
 const openingTabs = new Set(), settledOpenings = new Set();
 // Private tabs, which the split extension does not see: loading from their
 // main frame's Page.frameStartedLoading to its frameStoppedLoading.
@@ -580,45 +582,43 @@ function refreshFavicon(id) {
   });
 }
 
-// Reads every loading tab again; an answer to an older read is dropped.
-function refreshLoading() {
+// Reads every loading tab once (browser-loading.mjs keeps one read out at a
+// time). The openings settled when the read starts leave with its answer.
+async function readLoading() {
   if (!splitSession) return void releaseOpenings();
-  const request = {};
-  loadingRequest = request;
-  void cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession)
-    .then(({ result }) => {
-      if (loadingRequest !== request) return;
-      if (!Array.isArray(result.value)) return void releaseOpenings();
-      const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
-      const ended = [...loadingTabs].filter(id => !next.has(id));
-      const same = next.size === loadingTabs.size && !ended.length;
-      loadingTabs = next;
-      if (!releaseOpenings() && !same) broadcastState();
-      for (const id of ended) syncTargetInfo(id);
-    }).catch(() => {
-      if (loadingRequest === request) releaseOpenings();
-    }).finally(() => {
-      if (loadingRequest === request) loadingRequest = null;
-    });
+  const settled = [...settledOpenings];
+  try {
+    const { result } = await cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession);
+    if (!Array.isArray(result.value)) return void releaseOpenings(settled);
+    const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
+    const ended = [...loadingTabs].filter(id => !next.has(id));
+    const same = next.size === loadingTabs.size && !ended.length;
+    loadingTabs = next;
+    if (!releaseOpenings(settled) && !same) broadcastState();
+    for (const id of ended) syncTargetInfo(id);
+  } catch {
+    releaseOpenings(settled);
+  }
+}
+// A page that stops loading without committing (a download, an empty or
+// cancelled answer) changes no tab status: read again while a tab loads.
+const loadingPoll = new LoadingPoll({ read: readLoading, pending: () => loadingTabs.size > 0 || openingTabs.size > 0 });
+function refreshLoading() {
+  loadingPoll.request();
 }
 // A new tab's page is asked for: its own loading state takes over.
 function settleOpening(id) {
   settledOpenings.add(id);
   refreshLoading();
 }
-// Drops the settled openings; true when that was published.
-function releaseOpenings() {
-  if (!settledOpenings.size) return false;
-  for (const id of settledOpenings) openingTabs.delete(id);
-  settledOpenings.clear();
+// Drops the given settled openings; true when that was published.
+function releaseOpenings(ids = [...settledOpenings]) {
+  const released = ids.filter(id => settledOpenings.delete(id));
+  if (!released.length) return false;
+  for (const id of released) openingTabs.delete(id);
   broadcastState();
   return true;
 }
-// A page that stops loading without committing (a download, an empty or
-// cancelled answer) changes no tab status: read again while a tab loads.
-setInterval(() => {
-  if (loadingTabs.size || openingTabs.size) refreshLoading();
-}, 1000);
 // A navigation that ends without a page keeps the address and title it
 // started with in Chromium's last targetInfoChanged, though the old page
 // stays: read them again when a tab stops loading.
