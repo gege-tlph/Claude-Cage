@@ -97,17 +97,36 @@ export const FERRY_ROUTE_REMOVED_CONFIRM = {
   danger: true,
 };
 
+// The same two questions for a configuration imported from this computer,
+// which replaces the source instead of updating a subscription.
+export const LOCAL_ROUTE_REMOVED_CONFIRM = {
+  title: "断开网络并导入？",
+  body: "当前出口或前置不在新配置里，导入后断网，直到应用新节点。",
+  confirm: "断开并导入",
+  danger: true,
+};
+
+export const FERRY_LOCAL_ROUTE_REMOVED_CONFIRM = {
+  ...FERRY_ROUTE_REMOVED_CONFIRM,
+  title: "导入配置并重新配对 Ferry 代理链？",
+  confirm: "导入并重新配对",
+};
+
 // routeRemoved: a job that kept the old configuration because the update
 // dropped a node of the applied route.
 export const routeRemoved = (job) => Boolean(job?.error) && job.recovery === "proxy-route-removed";
 
 // confirmRouteRemoved asks before applying an update that dropped a node of
 // the applied route (job: the failed update); ferry tells a Ferry chain,
-// which is paired again afterwards (repairAfterRouteDropped).
-export async function confirmRouteRemoved(api, confirm) {
+// which is paired again afterwards (repairAfterRouteDropped); local names an
+// import from this computer.
+export async function confirmRouteRemoved(api, confirm, { local = false } = {}) {
   const [proxy, known] = await Promise.all([api("/proxy").catch(() => null), api("/ferry").catch(() => null)]);
   const ferry = ferryChainInUse(proxy, known);
-  return { ferry, ok: Boolean(await confirm(ferry ? FERRY_ROUTE_REMOVED_CONFIRM : ROUTE_REMOVED_CONFIRM)) };
+  const question = local
+    ? (ferry ? FERRY_LOCAL_ROUTE_REMOVED_CONFIRM : LOCAL_ROUTE_REMOVED_CONFIRM)
+    : (ferry ? FERRY_ROUTE_REMOVED_CONFIRM : ROUTE_REMOVED_CONFIRM);
+  return { ferry, ok: Boolean(await confirm(question)) };
 }
 
 // repairAfterRouteDropped: after a confirmed update the route is gone. A

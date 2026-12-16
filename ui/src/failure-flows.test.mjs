@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FERRY_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, reapplyNode, refreshSource, runFerryJob, settleJob, waitForJob } from "./failure-flows.mjs";
+import { FERRY_LOCAL_ROUTE_REMOVED_CONFIRM, FERRY_ROUTE_REMOVED_CONFIRM, LOCAL_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, confirmRouteRemoved, reapplyNode, refreshSource, runFerryJob, settleJob, waitForJob } from "./failure-flows.mjs";
 
 // A fake /status that runs job "r1" for a given number of reads.
 function backend(reads) {
@@ -207,4 +207,18 @@ test("runFerryJob takes a replaced job by how it ended, never as applied when un
   await assert.rejects(runFerryJob(replacedBackend(null), { id: "f1" }, { interval: 0 }), /操作已被其他任务替代/);
   await assert.rejects(runFerryJob(replacedBackend({ id: "f1", running: false, canceled: true }), { id: "f1" }, { interval: 0 }), /已取消/);
   await assert.rejects(runFerryJob(replacedBackend(null), {}, { interval: 0 }), /操作未返回任务编号/);
+});
+
+test("a local import asks about the new configuration, not the subscription", async () => {
+  for (const [ferry, expected] of [[false, LOCAL_ROUTE_REMOVED_CONFIRM], [true, FERRY_LOCAL_ROUTE_REMOVED_CONFIRM]]) {
+    const proxy = ferry
+      ? { sources: [{ id: "ferry", name: "Ferry", remote: true, nodes: [{ id: "exit" }] }], selected: "exit", route: ["relay", "exit"] }
+      : {};
+    const asked = [];
+    const api = async (path) => path === "/proxy" ? proxy : {};
+    await confirmRouteRemoved(api, async (question) => { asked.push(question); return false; }, { local: true });
+    assert.equal(asked.length, 1);
+    assert.doesNotMatch(asked[0].title + asked[0].body + asked[0].confirm, /订阅/);
+    assert.deepEqual(asked, [expected]);
+  }
 });

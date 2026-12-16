@@ -325,7 +325,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const jobID = failedRefreshJob.current;
     if (!jobID || !alive.current) return false;
     const { ferry, ok } = await confirmRouteRemoved(api, (options) =>
-      onConfirm({ ...options, title: tr(options.title), body: tr(options.body), confirm: tr(options.confirm) }));
+      onConfirm({ ...options, title: tr(options.title), body: tr(options.body), confirm: tr(options.confirm) }),
+    { local: action === "import-local" });
     if (!ok) return false;
     if (!(await mutate(action, { id: input.id, confirm_refresh: jobID }))) return false;
     try {
