@@ -29,7 +29,7 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"bind/address-unavailable hop=single", ErrInterfaceDialRefused, []string{"地址不可用", "10049", "TUN"}, false},
 		{"bind/refused", ErrProxyBindFailed, []string{"不允许代理核心", "防火墙"}, false},
 		{"resolve/not-found hop=exit server=domain", ErrProxyResolveFailed, []string{"代理链出口节点的域名没有解析到地址", "更新订阅"}, true},
-		{"resolve/unavailable server=domain", ErrProxyResolveFailed, []string{"DNS 都没有应答"}, false},
+		{"resolve/unavailable server=domain", ErrProxyResolveFailed, []string{"DNS 都没有应答", "VPN", "绑定物理网卡"}, false},
 		{"connect/refused hop=relay", ErrProxyConnectFailed, []string{"代理链前置节点拒绝了连接", "端口没有开放"}, true},
 		{"connect/timeout hop=single", ErrProxyConnectFailed, []string{"连接所选节点超时"}, true},
 		{"connect/unreachable", ErrProxyConnectFailed, []string{"没有到代理节点的路由"}, true},

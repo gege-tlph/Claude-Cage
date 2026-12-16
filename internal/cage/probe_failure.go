@@ -188,7 +188,7 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			return usererror.Because(fmt.Sprintf("原因是%s的域名没有解析到地址", node), "更新订阅，或核对节点的服务器域名",
 				ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics).OnRoute()
 		}
-		return usererror.Because(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答", node), "确认本机网络已连接，或核对节点 DNS",
+		return usererror.Because(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答", node), "确认本机网络已连接并核对节点 DNS；本机能访问这些 DNS 时，检查 VPN 或内容过滤器是否拦截了绑定物理网卡的连接",
 			ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics)
 	case managedproxy.DialStageConnect:
 		reason, next := fmt.Sprintf("原因是连接%s超时（端口没有应答）", node), "检查本机网络，或换一个节点"
