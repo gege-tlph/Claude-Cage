@@ -89,16 +89,25 @@ func (t desktopAppTarget) dataPaths() (data, records []string) {
 // paths under the home ("data", then "records") of an application that runs
 // as one systemd unit, which refuses the export and the clear while active.
 // A plugin's application (desktopAppTarget.dataTarget) or Claude Desktop's
-// default instance (claudeDesktopDataTarget).
+// default instance (claudeDesktopDataTarget). lock, under the home, is the
+// file its opener holds from the start of an opening until the unit is
+// ready or has failed; empty where openings and clears are both jobs.
 type appDataTarget struct {
 	title, unit, key string
 	data, records    []string
+	lock             string
 }
 
 func (t desktopAppTarget) dataTarget() appDataTarget {
 	data, records := t.dataPaths()
-	return appDataTarget{title: t.app.Title, unit: "desktop-" + t.id, key: t.key(), data: data, records: records}
+	return appDataTarget{title: t.app.Title, unit: "desktop-" + t.id, key: t.key(), data: data, records: records,
+		lock: ".local/share/desktop-apps/" + t.id + "/launch.lock"}
 }
+
+// desktopAppLockWait is how long a clear waits for an opening the guest is
+// still running (linux-app-desktop.sh holds the lock until the unit is
+// ready or has failed).
+const desktopAppLockWait = 60
 
 // desktopAppDataPathValid: a path under the home, with no way out of it.
 func desktopAppDataPathValid(path string) bool {
@@ -114,8 +123,11 @@ func desktopAppDataPathValid(path string) bool {
 }
 
 // desktopAppDataScript prints the bytes held by each set of paths ("data"
-// then "records"), or, with clear, first removes the chosen sets. A running
-// application stops it with the desktop-app-running marker.
+// then "records"), or, with clear, first removes the chosen sets. A clear
+// first takes the opener's lock, so it never runs beside an opening, and
+// stops with desktop-app-opening when that is not free in time. A unit in
+// any state but inactive or failed (starting before its window shows,
+// running, stopping) stops it with desktop-app-running and the state.
 func desktopAppDataScript(t appDataTarget, clearData, clearRecords bool) (string, error) {
 	data, records := t.data, t.records
 	quote := func(paths []string) (string, error) {
@@ -140,7 +152,15 @@ func desktopAppDataScript(t appDataTarget, clearData, clearRecords bool) (string
 	b.WriteString("set -euo pipefail\ncd \"$HOME\"\n")
 	b.WriteString("data=(" + dataList + ")\nrecords=(" + recordList + ")\n")
 	if clearData || clearRecords {
-		b.WriteString("if systemctl is-active --quiet " + t.unit + ".service; then echo desktop-app-running >&2; exit 1; fi\n")
+		if t.lock != "" {
+			if !desktopAppDataPathValid(t.lock) {
+				return "", fmt.Errorf("invalid lock path %q", t.lock)
+			}
+			lock := shellescape.Quote(t.lock)
+			fmt.Fprintf(&b, "mkdir -p -- \"$(dirname -- %s)\"\nexec 9>%s\nif ! flock -w %d 9; then echo desktop-app-opening >&2; exit 1; fi\n", lock, lock, desktopAppLockWait)
+		}
+		b.WriteString("state=$(systemctl show --property=ActiveState --value " + t.unit + ".service)\n")
+		b.WriteString("case $state in inactive|failed|'') ;; *) echo \"desktop-app-running state=$state\" >&2; exit 1 ;; esac\n")
 		if clearData {
 			b.WriteString("rm -rf -- \"${data[@]}\"\n")
 		}
@@ -526,9 +546,13 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		displayResizeReply(w, size, scale, output)
 		return
 	case "start", "stop":
+		var abort func()
+		if action == "start" {
+			abort = func() { s.abortDesktopAppOpening(target) }
+		}
 		reply, code, err := s.desktopAppOps.start(s, target, action, func(ctx context.Context) error {
 			return s.runDesktopAppSession(ctx, target, action)
-		})
+		}, abort)
 		if err != nil {
 			http.Error(w, err.Error(), code)
 			return
@@ -537,6 +561,10 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.launchTarget(w, requestInitiator(r), "desktop-app-"+action, target.key(), func() error {
+		// Held until the data is cleared as well: no opening starts beside
+		// the job, and the one in flight ends first.
+		release := s.desktopAppOps.maintain(target.id, action)
+		defer release()
 		if err := s.changeDesktopApp(target, action); err != nil {
 			return err
 		}
@@ -590,8 +618,19 @@ func (s *Server) clearDesktopAppData(t appDataTarget, data, records, removed boo
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	text := string(output) + " " + err.Error()
+	return desktopAppClearFailure(lead, title, string(output)+" "+err.Error(), err)
+}
+
+// desktopAppClearFailure reads what the clear script printed before it
+// failed (desktopAppDataScript).
+func desktopAppClearFailure(lead, title, text string, err error) error {
 	switch {
+	case strings.Contains(text, "desktop-app-opening"):
+		return usererror.Fail(lead, fmt.Sprintf("原因是 %s 仍在打开（等待 %d 秒未结束）", title, desktopAppLockWait), "关闭 "+title+" 后重试清除数据", err)
+	case strings.Contains(text, "desktop-app-running state=activating"):
+		return usererror.Fail(lead, "原因是 "+title+" 正在打开", "关闭 "+title+" 后重试清除数据", err)
+	case strings.Contains(text, "desktop-app-running state=deactivating"):
+		return usererror.Fail(lead, "原因是 "+title+" 正在关闭", "等关闭结束后重试清除数据", err)
 	case strings.Contains(text, "desktop-app-running"):
 		return usererror.Fail(lead, "原因是 "+title+" 正在运行", "关闭 "+title+" 后重试清除数据", err)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -600,10 +639,9 @@ func (s *Server) clearDesktopAppData(t appDataTarget, data, records, removed boo
 	return usererror.Unrecognized(lead, lastErrorLine(text), "重试清除数据", err, usererror.ToolLog, usererror.ToolDiagnostics)
 }
 
-// changeDesktopApp runs one job on the application, after its opening or
-// closing in flight ends.
+// changeDesktopApp runs one job on the application, held for it
+// (desktopAppOpManager.maintain): its opening or closing in flight has ended.
 func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
-	s.desktopAppOps.cancelAndWait(t.id)
 	if s.desktopAppRunner != nil {
 		return s.desktopAppRunner(s.operationContext(), t, action)
 	}
@@ -643,6 +681,22 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown desktop application job %q", action)
+}
+
+// abortDesktopAppOpening stops the unit of an opening a job on the
+// application canceled. Ending the connection does not end the guest's
+// opener, which goes on starting the unit; the stop makes it fail there and
+// release its lock, which the job's clear takes next.
+func (s *Server) abortDesktopAppOpening(t desktopAppTarget) {
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 10*time.Second)
+	defer cancel()
+	if s.desktopAppOpRunner != nil {
+		_ = s.desktopAppOpRunner(ctx, t, "abort")
+		return
+	}
+	if _, err := s.guest(ctx, "sudo systemctl stop desktop-"+t.id+".service"); err != nil {
+		diagnostics.Log("warn", "desktop-app", t.id+" stop after a canceled opening: "+err.Error())
+	}
 }
 
 // runDesktopAppSession opens or closes the application

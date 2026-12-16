@@ -46,6 +46,9 @@ type desktopAppOp struct {
 	failure *usererror.Failure
 	cancel  context.CancelFunc
 	done    chan struct{}
+	// aborted: canceled by a job on the application (maintain), which waits
+	// until the opening's guest unit is stopped as well.
+	aborted bool
 }
 
 // desktopAppOpReply answers 打开 and 关闭: Local marks an operation outside
@@ -70,10 +73,15 @@ type desktopAppOpStatus struct {
 }
 
 type desktopAppOpManager struct {
-	mu     sync.Mutex
-	ops    map[string]*desktopAppOp
+	mu  sync.Mutex
+	ops map[string]*desktopAppOp
+	// held names, by application, the job changing it or its data
+	// (maintain): no opening or closing starts until it ends.
+	held   map[string]*desktopAppHold
 	closed bool
 }
+
+type desktopAppHold struct{ action string }
 
 func (m *desktopAppOpManager) snapshot(appID string) desktopAppOpStatus {
 	m.mu.Lock()
@@ -100,12 +108,22 @@ func (m *desktopAppOpManager) clearError(appID string) {
 	}
 }
 
-// cancelAndWait ends the application's operation before a job changes the
-// application.
-func (m *desktopAppOpManager) cancelAndWait(appID string) {
+// maintain holds the application for a job that changes it or its data
+// (action: install, update, repair, remove or clear). Under the same lock
+// that registers an opening or closing, it first refuses new ones, then
+// cancels the one in flight; it returns once that one has ended, an opening
+// with its guest unit stopped. release ends the hold once the job is done
+// with the application, its data cleared included.
+func (m *desktopAppOpManager) maintain(appID, action string) (release func()) {
+	hold := &desktopAppHold{action: action}
 	m.mu.Lock()
+	if m.held == nil {
+		m.held = make(map[string]*desktopAppHold)
+	}
+	m.held[appID] = hold
 	var done chan struct{}
 	if op := m.ops[appID]; op != nil && op.running {
+		op.aborted = true
 		op.cancel()
 		done = op.done
 	}
@@ -114,6 +132,34 @@ func (m *desktopAppOpManager) cancelAndWait(appID string) {
 		<-done
 	}
 	m.clearError(appID)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.held[appID] == hold {
+				delete(m.held, appID)
+			}
+		})
+	}
+}
+
+// desktopAppHeldMessage refuses an opening or closing while a job changes
+// the application.
+func desktopAppHeldMessage(title, action string) error {
+	switch action {
+	case "install":
+		return fmt.Errorf("%s 正在安装，请稍候", title)
+	case "update":
+		return fmt.Errorf("%s 正在更新，请稍候", title)
+	case "repair":
+		return fmt.Errorf("%s 正在修复，请稍候", title)
+	case "remove":
+		return fmt.Errorf("%s 正在卸载，请稍候", title)
+	case "clear":
+		return fmt.Errorf("正在清除 %s 的数据，请稍候", title)
+	}
+	return errJobBusy
 }
 
 // cancelAll ends every operation: the environment is stopping.
@@ -144,7 +190,9 @@ func (m *desktopAppOpManager) close() {
 // start runs action ("start" or "stop") on the application in the
 // background. The same action already in flight is answered with that
 // operation; the other one, or a job that may not run beside it, is refused.
-func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action string, run func(context.Context) error) (desktopAppOpReply, int, error) {
+// abort, when set, runs after run if a job on the application canceled it
+// (maintain), before that job goes on.
+func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action string, run func(context.Context) error, abort func()) (desktopAppOpReply, int, error) {
 	title := target.app.Title
 	if job := s.jobs.snapshot(); !desktopAppSessionAllowedDuringJob(job, target.key()) {
 		return desktopAppOpReply{}, http.StatusConflict, errJobBusy
@@ -162,6 +210,11 @@ func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action s
 		m.mu.Unlock()
 		finish()
 		return desktopAppOpReply{}, http.StatusServiceUnavailable, errJobsClosed
+	}
+	if hold := m.held[target.id]; hold != nil {
+		m.mu.Unlock()
+		finish()
+		return desktopAppOpReply{}, http.StatusConflict, desktopAppHeldMessage(title, hold.action)
 	}
 	if existing := m.ops[target.id]; existing != nil && existing.running {
 		m.mu.Unlock()
@@ -189,6 +242,12 @@ func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action s
 			finish()
 		}()
 		runErr := run(ctx)
+		m.mu.Lock()
+		aborted := op.aborted
+		m.mu.Unlock()
+		if aborted && abort != nil {
+			abort()
+		}
 		failure := desktopAppOpFailure(title, action, runErr)
 		if failure != nil {
 			diagnostics.Log("error", "desktop-app", fmt.Sprintf("%s %s: %v", target.id, action, runErr))

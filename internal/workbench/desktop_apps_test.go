@@ -722,7 +722,11 @@ func TestDesktopAppJobEndsTheOpeningFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := make(chan struct{})
-	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, _ string) error {
+	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, action string) error {
+		if action == "abort" {
+			// The canceled opening's unit stopped (abortDesktopAppOpening).
+			return nil
+		}
 		close(opened)
 		<-ctx.Done()
 		return ctx.Err()
