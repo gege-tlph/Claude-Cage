@@ -39,6 +39,9 @@ export function projectSessionRows(tabs, sessions, saved, manualOrder, baseline)
     return { ...tab, claudeAccountNumber: session?.account_id ? session.claudeAccountNumber : tab.claudeAccountNumber,
       sessionActive: Boolean(session?.active),
       sessionPaused: Boolean(session?.paused),
+      // The Claude Code worktree the session started in: the session's own
+      // record, or the live terminal's before the list has caught up.
+      sessionWorktree: session?.worktree || tab.worktree || "",
       // A terminal still open here shows for itself that it runs.
       sessionUnverified: Boolean(session?.unverified && (tab.historySession || tab.closed)),
       sessionRunningElsewhere: Boolean(tab.historySession && session?.running && !session.paused),

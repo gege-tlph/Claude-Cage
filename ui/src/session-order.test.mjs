@@ -132,6 +132,18 @@ test("a session nobody could check is marked, unless its terminal is open here",
   assert.equal(mark([{id:"terminal:open", cli_session_id:"original"}]), false);
   assert.equal(projectSessionRows([], [{id:"checked"}], {}, undefined, new Map())[0].sessionUnverified, false);
 });
+test("history and live terminal rows both show the session worktree", () => {
+  const session = { id: "isolated", worktree: "feature-a" };
+  for (const tabs of [[], [{ id: "terminal:live", cli_session_id: "isolated", claudeLabel: "Work" }]]) {
+    const [row] = projectSessionRows(tabs, [session], {}, undefined, new Map());
+    assert.equal(row.sessionWorktree, "feature-a");
+  }
+  const [live] = projectSessionRows([{ id: "terminal:new", cli_session_id: "fresh", worktree: "task-0123abcd", claudeLabel: "Work" }], [], {}, undefined, new Map());
+  assert.equal(live.sessionWorktree, "task-0123abcd");
+  assert.equal(live.claudeLabel, "Work", "the account label is unchanged");
+  const [plain] = projectSessionRows([], [{ id: "plain" }], {}, undefined, new Map());
+  assert.equal(plain.sessionWorktree, "");
+});
 test("a paused terminal and its history row stay selectable from the sidebar", () => {
   const session = {id:"original", running:true, paused:true};
   for (const tabs of [[], [{id:"terminal:owned", cli_session_id:"original"}]]) {
