@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
@@ -27,12 +29,19 @@ type hostMarketFile struct {
 	Index   json.RawMessage `json:"index"`
 }
 
+// The kept list and pictures have a folder of their own under state: state
+// can be a junction to the environment's storage, and private files are
+// written only into a real directory (host.EnsurePrivateDir).
+func (s *Server) hostMarketDir() string {
+	return filepath.Join(s.profile, "state", "plugin-market")
+}
+
 func (s *Server) hostMarketFilePath() string {
-	return filepath.Join(s.profile, "state", "plugin-market.json")
+	return filepath.Join(s.hostMarketDir(), "index.json")
 }
 
 func (s *Server) hostMarketIconDir() string {
-	return filepath.Join(s.profile, "state", "plugin-market-icons")
+	return filepath.Join(s.hostMarketDir(), "icons")
 }
 
 // loadHostMarketLocked fills an empty cache from the kept list, once.
@@ -72,7 +81,9 @@ func (s *Server) storeHostMarketLocked(raw []byte, entries []hostbridge.MarketEn
 	if s.profile == "" {
 		return
 	}
-	_ = writePrivate(s.hostMarketFilePath(), hostMarketFile{Fetched: cache.fetched, Index: json.RawMessage(raw)})
+	if err := writePrivate(s.hostMarketFilePath(), hostMarketFile{Fetched: cache.fetched, Index: json.RawMessage(raw)}); err != nil {
+		diagnostics.Log("warn", "host-tools", fmt.Sprintf("market list not kept: %v", err))
+	}
 	keep := map[string]bool{}
 	for _, entry := range entries {
 		keep[hostMarketIconKey(entry)] = true
@@ -184,7 +195,9 @@ func (s *Server) hostMarketIcon(ctx context.Context, entry hostbridge.MarketEntr
 		return nil, "", errors.New("empty plugin picture")
 	}
 	if s.profile != "" {
-		_ = writePrivateBytes(path, data)
+		if err := writePrivateBytes(path, data); err != nil {
+			diagnostics.Log("warn", "host-tools", fmt.Sprintf("market picture not kept: %v", err))
+		}
 	}
 	return data, kind, nil
 }

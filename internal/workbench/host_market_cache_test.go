@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,13 +84,19 @@ func TestHostMarketKeptListOpensAtOnceAndRefreshesInBackground(t *testing.T) {
 		return rec.Body.String()
 	}
 
+	// state is a link to the environment's storage after that storage moved
+	// (a junction on Windows); the list is kept all the same.
 	profile := t.TempDir()
+	linkState(t, filepath.Join(profile, "state"), t.TempDir())
 	first := &Server{profile: profile}
 	if v := list(first, ""); len(v.Entries) != 1 || v.Entries[0].Version != "1.0.0" || v.Refreshing || indexReads.Load() != 1 {
 		t.Fatalf("first open: %+v, %d reads", v, indexReads.Load())
 	}
 	if got := icon(first); got != "\x89PNG picture" || iconReads.Load() != 1 {
 		t.Fatalf("picture %q after %d reads", got, iconReads.Load())
+	}
+	if _, err := os.Stat(first.hostMarketFilePath()); err != nil {
+		t.Fatalf("the list was not kept: %v", err)
 	}
 
 	// After a restart: the kept list and picture, without the network.
@@ -145,5 +154,20 @@ func TestHostMarketKeptListOpensAtOnceAndRefreshesInBackground(t *testing.T) {
 	reads = indexReads.Load()
 	if v := list(&Server{profile: profile}, ""); len(v.Entries) != 1 || indexReads.Load() != reads+1 {
 		t.Fatalf("unreadable kept list: %+v, %d reads", v, indexReads.Load())
+	}
+}
+
+// linkState makes link point at target: a directory junction on Windows
+// (what a moved environment storage leaves), a symbolic link elsewhere.
+func linkState(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd.exe", "/d", "/v:off", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Fatalf("create directory junction: %v, %s", err, out)
+		}
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
 	}
 }
