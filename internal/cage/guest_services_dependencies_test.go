@@ -53,7 +53,7 @@ func TestGuestServicesInstallAccountBrowserKeyringTools(t *testing.T) {
 			step := guestServices[start : start+end+4]
 			step = strings.ReplaceAll(step, "/usr/sbin/iptables", filepath.Join(bin, "iptables"))
 			step = strings.ReplaceAll(step, "/usr/bin/python3", filepath.Join(bin, "python3"))
-			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+step)
+			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+APTFunctions+step)
 			// Only the stand-ins are on PATH, so the host's own tools do not count.
 			cmd.Env = []string{"PATH=" + bin, "FIXTURE=" + bin}
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -92,13 +92,14 @@ func TestGuestAPTInstallStepsRefreshIndexesAndPreserveStdin(t *testing.T) {
 		return script[start : start+end+4]
 	}
 
-	// guest-setup.sh: its install reads no script input, and it does not
-	// refresh the indexes (see the comment there).
+	// guest-setup.sh: its install goes through cage_apt_get, which reads no
+	// script input, and it does not refresh the indexes (see the comment
+	// there).
 	setupEnd := strings.Index(guestDependencies, "\nif ! id cage-browser")
 	if setupEnd < 0 {
 		t.Fatal("guest-setup.sh browser account step not found")
 	}
-	if setup := guestDependencies[:setupEnd]; !strings.Contains(setup, "xsettingsd </dev/null") || strings.Contains(setup, " update ") {
+	if setup := guestDependencies[:setupEnd]; !strings.Contains(setup, "cage_apt_get install -y --no-install-recommends locales") || strings.Contains(setup, "apt-get") || strings.Contains(setup, " update") {
 		t.Fatalf("guest-setup.sh install step changed: %s", setup)
 	}
 
@@ -276,7 +277,7 @@ esac`,
 
 				cmd := exec.Command(bash, "-s")
 				cmd.Env = envVars
-				cmd.Stdin = strings.NewReader("set -euo pipefail\n" + step + "\nprintf 'AFTER_STEP\\n'\n")
+				cmd.Stdin = strings.NewReader("set -euo pipefail\n" + APTFunctions + step + "\nprintf 'AFTER_STEP\\n'\n")
 				out, err := cmd.CombinedOutput()
 				requestsBytes, _ := os.ReadFile(filepath.Join(dir, "requests"))
 				requests := strings.TrimSpace(string(requestsBytes))

@@ -20,34 +20,17 @@ for desktop_dir in /run/desktop-*; do
   fi
 done
 case "$(dpkg --print-architecture)" in arm64|amd64) ;; *) echo 'Unsupported desktop architecture.' >&2; exit 1;; esac
-# Downloads APT could not finish stay in its partial directory and resume on
-# the next attempt, so a failure reports how much is kept.
-apt_partial_bytes() {
-  local archives=
-  eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell archives Dir::Cache::archives/d 2>/dev/null || :)"
-  [[ -n $archives ]] || return 0
-  { sudo find "${archives%/}/partial" -maxdepth 1 -type f -name '*.deb' -printf '%s\n' 2>/dev/null || :; } | awk '{ s += $1 } END { if (s > 0) printf "%d\n", s }'
-}
 # Index refreshes keep APT's default timeouts. Package transfers retry a
-# stalled read and wait longer, and only they leave downloads to report
-# (upstream cage_desktop_apt, #962).
+# stalled read and wait longer (upstream cage_desktop_apt, #962), and
+# APT::Status-Fd adds dlstatus/pmstatus percentages for the install's bar.
+# cage_apt_get (guest-apt.sh) waits for a dpkg or lists lock another package
+# manager holds, and on a failure reports the downloads APT kept in its
+# partial directory for the next attempt.
 apt_get() {
-  local status partial options=(-o DPkg::Lock::Timeout=60)
   if [[ $1 == install ]]; then
-    # APT::Status-Fd adds dlstatus/pmstatus percentages for the install's bar.
-    options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Status-Fd=1)
+    set -- "$@" -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Status-Fd=1
   fi
-  if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "${options[@]}" "$@" </dev/null; then
-    return 0
-  else
-    status=$?
-  fi
-  if [[ $1 == install ]]; then
-    partial=$(apt_partial_bytes)
-    [[ -z $partial ]] || printf 'APT_PARTIAL bytes=%s\n' "$partial" >&2
-  fi
-  printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
-  return "$status"
+  cage_apt_get "$@"
 }
 printf 'CAGE_DESKTOP_STEP deps\n'
 printf '正在准备安装依赖…\n'

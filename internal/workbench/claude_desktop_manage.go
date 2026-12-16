@@ -102,7 +102,7 @@ func (s *Server) checkClaudeDesktop() (installed, latest string, err error) {
 // instance runs; the default instance's chosen sets of data after.
 func (s *Server) removeClaudeDesktop(data, records bool) error {
 	s.setMessage("正在卸载 Claude Desktop…")
-	if err := s.runDesktopAppScript(claudeDesktopRemove, 5*time.Minute); err != nil {
+	if err := s.runDesktopAppScript(cage.APTFunctions+claudeDesktopRemove, 5*time.Minute); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return err
 		}

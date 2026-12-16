@@ -364,7 +364,7 @@ cage_install_tool_package() {
     sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$cache/$artifact" </dev/null
   else
     if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
-    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
+    cage_apt_get install -y --no-install-recommends "$cache/$artifact" -o Acquire::Retries=3
   fi
 }
 
@@ -412,5 +412,5 @@ cage_complete_interrupted_packages() {
     return 1
   fi
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install --fix-broken -y --no-install-recommends --no-remove </dev/null
+  cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
 }

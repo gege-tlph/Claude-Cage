@@ -130,7 +130,7 @@ func TestUpdateRepairsToolPackagesBeforeAPTRuns(t *testing.T) {
 		t.Fatal("the update script does not repair half-installed tool packages")
 	}
 	steps := strings.Index(script, "echo 'CAGE_STEP sources'")
-	for _, apt := range []string{"apt-get update </dev/null", "\ncage_install_chromium\n", "apt-get install -y --no-install-recommends python3-xlib"} {
+	for _, apt := range []string{"\ncage_apt_get update\n", "\ncage_install_chromium\n", "cage_apt_get install -y --no-install-recommends python3-xlib"} {
 		at := strings.LastIndex(script, apt)
 		if at < 0 || at < call {
 			t.Errorf("%q runs before the repair (or is missing)", apt)
@@ -141,7 +141,7 @@ func TestUpdateRepairsToolPackagesBeforeAPTRuns(t *testing.T) {
 	}
 	// Completing repository packages needs the indexes apt-get update fetched.
 	complete := strings.Index(script, "\ncage_complete_interrupted_packages\n")
-	if complete < 0 || complete < strings.LastIndex(script, "apt-get update </dev/null") || complete > strings.LastIndex(script, "\ncage_install_chromium\n") {
+	if complete < 0 || complete < strings.LastIndex(script, "\ncage_apt_get update\n") || complete > strings.LastIndex(script, "\ncage_install_chromium\n") {
 		t.Error("interrupted repository packages are not completed between apt-get update and the Chromium step")
 	}
 	// What the update wrote outside dpkg is on disk before the update reports done.
