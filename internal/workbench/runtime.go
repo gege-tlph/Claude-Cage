@@ -714,13 +714,15 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if s.jobs.execution().takeGPURestart() {
 		const restarting = "正在重启环境以启用显示组件…"
 		s.setMessage(restarting)
-		if err = s.stopEnvironment(); err == nil {
-			// The stop said what it was doing; the boot is the restart's.
-			s.setMessage(restarting)
-			err = s.runCage("vm-start")
+		if err = s.stopEnvironment(); err != nil {
+			return s.displayRestartStopFailure(err)
 		}
-		if err != nil {
-			return fmt.Errorf("显示组件已装好，重启环境以启用它们时失败，下次启动时生效：%w", err)
+		// The stop said what it was doing; the boot is the restart's.
+		s.setMessage(restarting)
+		// A failed boot names its own step and cause (runCageContext); the
+		// environment is stopped, and the next start boots it again.
+		if err = s.runCage("vm-start"); err != nil {
+			return err
 		}
 	}
 	// The guest's outputs' service did not start at this boot (its parts
@@ -744,6 +746,24 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 func (s *Server) stopEnvironment() error {
 	return s.stopEnvironmentContext(s.operationContext())
 }
+
+// displayRestartStopFailure is the stop's own failure, from the restart that
+// shows the display parts. While the virtual machine still runs, a start
+// boots nothing (vm.Lima.Start returns at once), so the parts stay off until
+// a stop goes through: the lead says the environment still runs. Anything
+// else is returned as it is.
+func (s *Server) displayRestartStopFailure(err error) error {
+	f, ok := usererror.AsFailure(err)
+	if !ok || err.Error() != f.Error() || !s.vmRunning() && !s.vmOrphaned() {
+		return err
+	}
+	copied := *f
+	copied.Tools = append([]string(nil), f.Tools...)
+	copied.Lead = displayRestartStopLead
+	return &copied
+}
+
+const displayRestartStopLead = "停止环境以启用显示组件失败，环境仍在运行"
 
 // stopEnvironmentContext is stopEnvironment with the stop commands run under
 // ctx in place of the operation's context.

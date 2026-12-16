@@ -3074,7 +3074,7 @@
   "正在重新检查环境与出口，通过后自动恢复联网…": "Rechecking the environment and exit; internet access resumes when they pass…",
   "正在重启环境以加载 VM 外网络门槛…": "Restarting the environment to load the VM network gate…",
   "正在重启环境以启用显示组件…": "Restarting the environment to enable the display components…",
-  "显示组件已装好，重启环境以启用它们时失败，下次启动时生效：{0}": "The display components are installed; restarting the environment to enable them failed, and they take effect at the next start: {0}",
+  "停止环境以启用显示组件失败，环境仍在运行": "Stopping the environment to enable the display components failed; the environment is still running",
   "正在验证代理出口…": "Verifying proxy exit…",
   "正在恢复容器连接…": "Restoring the container connection…",
   "正在应用出口所在地的时区与语言建议…": "Applying the exit's timezone and language…",
