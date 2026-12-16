@@ -18,9 +18,17 @@ lock_dir="$HOME/.local/share/desktop-apps/$app_id"
 mkdir -p "$lock_dir"
 exec 8>"$lock_dir/install.lock"
 flock -n 8 || stop_with desktop-app-busy
-if systemctl is-active --quiet "desktop-$app_id.service"; then
-  stop_with desktop-app-running
-fi
+# The opener (linux-app-desktop.sh) holds launch.lock until its unit is
+# ready or has failed: held here, no opening runs beside the install. A unit
+# in any state but inactive or failed (starting before its window shows,
+# running, stopping) uses the installed files.
+exec 9>"$lock_dir/launch.lock"
+flock -w 60 9 || stop_with desktop-app-opening
+state=$(systemctl show --property=ActiveState --value "desktop-$app_id.service")
+case $state in
+  inactive|failed|'') ;;
+  *) stop_with "desktop-app-running state=$state" ;;
+esac
 # Index refreshes keep APT's default timeouts. Package transfers retry a
 # stalled read and wait longer, as the Claude Desktop install does, and pass
 # on APT's percentages (APT::Status-Fd) for the page's bar. cage_apt_get
@@ -190,51 +198,22 @@ case "$app_source" in
     step app
     root="/opt/desktop-apps/$app_id"
     current=$(sudo readlink "$root/current" 2>/dev/null || :)
-    # The release in use is already the latest: nothing to download, unless
-    # it is put in place again.
-    if [[ -z ${app_reinstall:-} && $current == "releases/$release_version" ]] && sudo test -d "$root/$current"; then
+    # The release in use is already the latest (in either of its folders,
+    # place_release): nothing to download, unless it is put in place again.
+    release_in_use=
+    if [[ $current == "releases/$release_version" || $current == "releases/$release_version@r" ]] && sudo test -d "$root/$current"; then
+      release_in_use=1
+    fi
+    if [[ -z ${app_reinstall:-} && -n $release_in_use ]]; then
       :
     else
       download "$temporary/app.archive"
       step unpack
       printf '正在解压 %s…\n' "$release_version"
-      sudo install -d -m 0755 /opt/desktop-apps "$root" "$root/releases"
-      staging="$root/releases/.staging"
-      sudo rm -rf "$staging"
-      sudo install -d -m 0755 "$staging"
-      sudo tar -xf "$temporary/app.archive" -C "$staging" --no-same-owner
-      # A release whose files sit in one folder is used from inside it, so the
-      # command does not depend on the folder's name for each processor.
-      sudo python3 -I - "$staging" "$root/releases/$release_version" <<'PLACE'
-import os, shutil, sys
-staging, target = sys.argv[1], sys.argv[2]
-entries = os.listdir(staging)
-source = staging
-if len(entries) == 1 and os.path.isdir(os.path.join(staging, entries[0])) and not os.path.islink(os.path.join(staging, entries[0])):
-    source = os.path.join(staging, entries[0])
-if os.path.lexists(target):
-    shutil.rmtree(target)
-os.rename(source, target)
-if os.path.exists(staging):
-    shutil.rmtree(staging)
-PLACE
-      release="$root/releases/$release_version"
-      sudo chown -R root:root "$release"
-      sudo chmod -R u+rwX,go+rX,go-w "$release"
-      # Chromium-based applications need their sandbox helper set up as root.
-      sudo find "$release" -maxdepth 3 -type f -name chrome-sandbox -exec chmod 4755 {} +
+      sudo install -d -m 0755 /opt/desktop-apps
       program=$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])[0])' "$app_command")
-      if ! sudo test -x "$release/$program"; then
-        sudo rm -rf "$release"
-        stop_with desktop-app-program-missing
-      fi
-      sudo ln -sfn "releases/$release_version" "$root/current.new"
-      sudo mv -Tf "$root/current.new" "$root/current"
-      # Keep the release before this one to return to; remove older ones.
-      for old in $(sudo find "$root/releases" -mindepth 1 -maxdepth 1 -printf '%f\n'); do
-        [[ "releases/$old" == "$current" || $old == "$release_version" ]] && continue
-        sudo rm -rf -- "${root:?}/releases/$old"
-      done
+      # place_release: linux-app-place.sh, before this script.
+      place_release "$root" "$temporary/app.archive" "$release_version" "$program"
     fi
     command_json=$(python3 -I -c 'import json,sys
 command = json.loads(sys.argv[1])

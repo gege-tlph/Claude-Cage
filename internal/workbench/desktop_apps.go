@@ -40,6 +40,9 @@ var linuxAppInstall string
 //go:embed linux-app-resolve.sh
 var linuxAppResolve string
 
+//go:embed linux-app-place.sh
+var linuxAppPlace string
+
 //go:embed linux-app-check.sh
 var linuxAppCheck string
 
@@ -288,7 +291,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppResolve+linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
 }
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
@@ -948,6 +951,9 @@ func desktopAppInstallFailure(title, action string, cause error, output string) 
 // the stops it makes itself.
 func desktopAppScriptFailure(stage string, cause error, output string) *usererror.Failure {
 	markers := []struct{ marker, reason, next string }{
+		{"desktop-app-opening", fmt.Sprintf("原因是应用仍在打开（等待 %d 秒未结束）", desktopAppLockWait), "关闭应用后重试"},
+		{"desktop-app-running state=activating", "原因是应用正在打开", "关闭应用后重试"},
+		{"desktop-app-running state=deactivating", "原因是应用正在关闭", "等关闭结束后重试"},
 		{"desktop-app-running", "原因是应用正在运行", "关闭应用后重试"},
 		{"desktop-app-busy", "原因是这个应用的另一次安装还没有结束", "等它结束后重试"},
 		{"desktop-app-arch", "原因是应用不支持这台电脑的处理器", "无"},

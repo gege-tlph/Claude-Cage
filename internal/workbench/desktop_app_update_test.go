@@ -197,7 +197,7 @@ func TestUpdateCheckKeepsTheTwoStreamsApart(t *testing.T) {
 
 // The repair reinstalls: the variable reaches each source's install step.
 func TestDesktopAppRepairReinstalls(t *testing.T) {
-	if strings.Count(linuxAppInstall, "${app_reinstall:+--reinstall}") != 2 || !strings.Contains(linuxAppInstall, "-z ${app_reinstall:-} && $current") {
+	if strings.Count(linuxAppInstall, "${app_reinstall:+--reinstall}") != 2 || !strings.Contains(linuxAppInstall, "-z ${app_reinstall:-} && -n $release_in_use") {
 		t.Fatal("修复 does not put the files in place again")
 	}
 	if !strings.Contains(linuxAptLatest, "Dir::State::Lists=$temporary/lists") || !strings.Contains(linuxAppCheck, "apt_latest ") {
