@@ -193,9 +193,9 @@ internal sealed class MainWindow : Form
         Move += (_, _) => PublishRefresh();
         VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
         EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { gpuHeads.Reapply(web.ZoomFactor); PublishRefresh(reread: true); }); };
-        gpuHeads.StallChanged += hung => tray.ShowBalloonTip(5000, "Cage lite",
-            hung ? "Zink 显示窗口无响应，画面可能已冻结。请保存工作后重启环境。" : "Zink 显示窗口无响应警报已解除。",
-            hung ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        // Shown when a stall begins; its end only clears the state.
+        gpuHeads.StallChanged += hung => { if (hung) tray.ShowBalloonTip(5000, "Cage lite",
+            "Zink 显示窗口无响应，画面可能已冻结。请保存工作后重启环境。", ToolTipIcon.Warning); };
         DpiChanged += (_, _) => screensChanged(this, EventArgs.Empty);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += screensChanged;
         // A screen's mode can change while the computer sleeps.

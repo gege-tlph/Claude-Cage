@@ -80,11 +80,28 @@ internal sealed class GpuHeads
     private double zoom = 1;
 
     private readonly System.Windows.Forms.Timer monitor = new() { Interval = 2000 };
+    // True once a source has not answered for StallNotice in a row, false
+    // when every source answers again.
     internal event Action<bool>? StallChanged;
     private bool stalled;
+    private long hungSince;
+    // IsHungAppWindow names a window that has read no message for 5 s; a
+    // stall is reported once that has held this long too, so a pause under
+    // about 10 s goes unreported.
+    internal static readonly TimeSpan StallNotice = TimeSpan.FromSeconds(5);
 
     [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
+
+    // Whether a stall is reported at now (milliseconds), given whether a
+    // source is hung at this check; since is when it was first seen hung,
+    // 0 while all answer.
+    internal static bool Stalled(bool hung, long now, ref long since)
+    {
+        if (!hung) { since = 0; return false; }
+        if (since == 0) since = now;
+        return now - since >= (long)StallNotice.TotalMilliseconds;
+    }
 
     // A static page is valid. Check the SDL message pump independently of frames.
     private void CheckSources()
@@ -92,7 +109,7 @@ internal sealed class GpuHeads
         var hung = false;
         if (owner.Visible && owner.WindowState != FormWindowState.Minimized)
         {
-            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            var area = Screen.FromHandle(owner.Handle).Bounds;
             foreach (var head in heads.Values)
             {
                 if (!head.Shown || head.Last == null ||
@@ -108,9 +125,10 @@ internal sealed class GpuHeads
                 }
             }
         }
-        if (hung == stalled) return;
-        stalled = hung;
-        StallChanged?.Invoke(hung);
+        var report = Stalled(hung, Environment.TickCount64, ref hungSince);
+        if (report == stalled) return;
+        stalled = report;
+        StallChanged?.Invoke(report);
     }
 
     internal GpuHeads(Form owner, Func<Control> web)
@@ -371,9 +389,11 @@ internal sealed class GpuHeads
                 Hide(head);
                 return;
             }
-            // On Vulkan only the part intersecting a monitor stays live.
+            // On Vulkan only the part intersecting a monitor stays live: the
+            // source fits the whole monitor, taskbar included, so a canvas
+            // as large as the monitor (full screen) is not scaled down and up.
             // A fixed origin keeps pane drags on the normal resize timer.
-            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            var area = Screen.FromHandle(owner.Handle).Bounds;
             if (area.Width <= 0 || area.Height <= 0) return;
             if (!area.Contains(new Rectangle(head.Parked, head.Size))) head.Size = Size.Empty;
             parking = area.Location;

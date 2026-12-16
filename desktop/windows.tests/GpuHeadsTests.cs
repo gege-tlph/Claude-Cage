@@ -18,6 +18,16 @@ internal static class GpuHeadsTests
         Check(GpuHeads.FitSource(new Size(2000, 1800), available) == new Size(1000, 900), "fit height");
         Check(GpuHeads.FitSource(new Size(1, 1800), available) == new Size(1, 900), "one pixel");
 
+        // A stall is reported after StallNotice of hung checks in a row, and
+        // a check that answers starts the count again.
+        long since = 0;
+        var notice = (long)GpuHeads.StallNotice.TotalMilliseconds;
+        Check(!GpuHeads.Stalled(true, 10_000, ref since) && since == 10_000, "first hung check");
+        Check(!GpuHeads.Stalled(true, 10_000 + notice - 1, ref since), "hung just under the notice");
+        Check(GpuHeads.Stalled(true, 10_000 + notice, ref since), "hung for the notice");
+        Check(!GpuHeads.Stalled(false, 20_000, ref since) && since == 0, "answers again");
+        Check(!GpuHeads.Stalled(true, 22_000, ref since) && !GpuHeads.Stalled(true, 22_000 + notice - 2_000, ref since), "count restarts");
+
         // A hole in the middle leaves four parts around it.
         var around = GpuHeads.Subtract(new Box(0, 0, 100, 100), new Box(40, 40, 20, 20)).ToList();
         Check(around.Count == 4 && Area(around) == 100 * 100 - 20 * 20, "middle hole " + string.Join(" ", around));
