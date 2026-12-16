@@ -57,6 +57,8 @@ func deploymentError(err error) error {
 			75: "服务器无法获取固定版本的 Debian 基础镜像，请检查云端网络后重试",
 			76: "服务器安装工具失败。详细日志位于配置目录的 cloud-host/build 下",
 			73: "云端 Cage lite 用户服务启动失败，请检查服务器用户服务日志",
+			80: "SSH 用户的 D-Bus 会话总线不可用（没有 /run/user/<UID>/bus）。Debian 或 Ubuntu 请安装 dbus-user-session，重新登录后再部署；开了 linger 的用户还要重启该用户的 systemd 用户服务",
+			81: "服务器在 PATH、/usr/sbin 和 /sbin 里都找不到 iptables 或 ip 命令。请安装 iptables 和 iproute2 后再部署",
 			77: "服务器的 systemd 用户服务未委派 cpu、memory、pids 控制器。请管理员为 user@<UID>.service 添加 drop-in（如 /etc/systemd/system/user@.service.d/delegate.conf，写入 [Service] 与 Delegate=cpu memory pids），执行 systemctl daemon-reload 后重新登录或重启该用户管理器，再重新部署",
 		}
 		if message := messages[exit.ExitStatus()]; message != "" {

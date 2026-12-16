@@ -4066,6 +4066,8 @@
   "云端服务已请求启动，但连接入口尚未就绪，请检查用户服务日志后重连": "The cloud service was asked to start, but its connection entry isn't ready. Check the user service log and reconnect",
   "需要 Linux x86_64 服务器，请使用普通 SSH 用户登录": "Needs a Linux x86_64 server; sign in as a regular SSH user",
   "服务器缺少 rootless 容器所需的用户映射、工具、FUSE、TUN 或 cgroup v2": "The server lacks the user mapping, tools, FUSE, TUN or cgroup v2 that rootless containers need",
+  "SSH 用户的 D-Bus 会话总线不可用（没有 /run/user/<UID>/bus）。Debian 或 Ubuntu 请安装 dbus-user-session，重新登录后再部署；开了 linger 的用户还要重启该用户的 systemd 用户服务": "The SSH user has no D-Bus session bus (/run/user/<UID>/bus is missing). On Debian or Ubuntu, install dbus-user-session, sign in again and deploy again; with linger enabled, also restart that user's systemd user service",
+  "服务器在 PATH、/usr/sbin 和 /sbin 里都找不到 iptables 或 ip 命令。请安装 iptables 和 iproute2 后再部署": "The server has no iptables or ip command in PATH, /usr/sbin or /sbin. Install iptables and iproute2, then deploy again",
   "SSH 用户的 systemd 用户服务不可用": "The SSH user's systemd user services aren't available",
   "自动部署需要由字母、数字、点、短横线、下划线和斜杠组成的绝对配置路径": "Automatic deployment needs an absolute profile path made of letters, digits, dots, hyphens, underscores and slashes",
   "目标目录或服务已属于其他配置。请选择空的配置目录，或填写已安装的 Cage lite 程序路径": "The target folder or service belongs to another profile. Choose an empty profile folder, or enter the path of an installed Cage lite program",
