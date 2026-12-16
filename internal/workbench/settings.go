@@ -24,7 +24,6 @@ import (
 )
 
 type Preferences struct {
-	ReuseClaudeLogin     bool `json:"reuse_claude_login"`
 	TransferAllowUnclean bool `json:"transfer_allow_unclean"`
 	BalancedDisplay      bool `json:"balanced_display"`
 	// DisplayDensityChecked records that BalancedDisplay was turned off once

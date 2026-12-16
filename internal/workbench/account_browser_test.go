@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +387,302 @@ func TestAccountBrowserWindowIsReportedApartFromDesktop(t *testing.T) {
 	}
 	if !seen["a"].BrowserRunning || seen["b"].BrowserRunning {
 		t.Fatalf("%+v", seen)
+	}
+}
+
+// Accounts saved before the browser had its own record keep working after an
+// upgrade: the browser of a numbered Desktop's account is that display's, and
+// the next save records it. Accounts without a browser stay as they were.
+func TestAccountBrowserRecordsFromBeforeTheirOwnInstanceMigrate(t *testing.T) {
+	s := testServer(t)
+	browser, plain, instance := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24)
+	saved := `{"accounts":[` +
+		`{"id":"` + browser + `","source":"managed","status":"ready","email":"work@example.org","organization":"example","browser_profile":true,"desktop_instance_id":"` + instance + `"},` +
+		`{"id":"` + plain + `","source":"managed","status":"ready","email":"home@example.org","organization":"example","desktop_instance_id":"` + plain + `"}]}`
+	if err := os.WriteFile(filepath.Join(s.profile, "claude-accounts.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := list.find(browser); a.BrowserInstanceID != instance || !a.BrowserProfile || a.DesktopInstanceID != instance {
+		t.Fatalf("the browser lost its display: %+v", a)
+	}
+	if a := list.find(plain); a.BrowserProfile || a.BrowserInstanceID != "" {
+		t.Fatalf("an account without a browser got one on load: %+v", a)
+	}
+	if entry := list.desktopEntry(instance); !entry.BrowserProfile || entry.BrowserStandalone || entry.AccountID != browser {
+		t.Fatalf("the shared display is no longer the account's Desktop and browser: %+v", entry)
+	}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(s.profile, "claude-accounts.json"))
+	var written struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err != nil || json.Unmarshal(data, &written) != nil || written.Accounts[0]["browser_instance_id"] != instance || written.Accounts[1]["browser_instance_id"] != nil {
+		t.Fatalf("the browser's display was not saved: %s %v", data, err)
+	}
+	command, err := s.routeAccountCommand(t.Context(), browser, "true")
+	if err != nil || !strings.Contains(command, "LOGIN_OWNER="+instance) {
+		t.Fatalf("Code no longer signs in in the account's browser: %q %v", command, err)
+	}
+	command, err = s.routeAccountCommand(t.Context(), plain, "true")
+	if err != nil || !strings.Contains(command, "LOGIN_OWNER="+plain) || strings.Contains(command, "ACCOUNT_BROWSER=") {
+		t.Fatalf("an account without a browser changed its launch: %q %v", command, err)
+	}
+	// Records that no account can hold are refused, not repaired.
+	for _, bad := range []string{
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_instance_id":"` + instance + `"}`,
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"` + instance + `","desktop_instance_id":"` + plain + `"}`,
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"` + instance + `","desktop_dedicated_network":true}`,
+	} {
+		if err := os.WriteFile(filepath.Join(s.profile, "claude-accounts.json"), []byte(`{"accounts":[`+bad+`]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.loadClaudeAccounts(); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}
+
+// Deleting the numbered Desktop keeps the account's browser on its display,
+// with its sign-ins and site data; a new Desktop opens on it again.
+func TestBrowserSurvivesDesktopRemovalAndRecreation(t *testing.T) {
+	s := testServer(t)
+	id, instance := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	list := claudeAccountList{Accounts: []claudeAccount{{ID: id, Source: "managed", BrowserProfile: true, DesktopInstanceID: instance}}}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || !list.deleteDesktop(instance) {
+		t.Fatal("the numbered Desktop was not deleted", err)
+	}
+	if err = s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	list, err = s.loadClaudeAccounts()
+	if err != nil || list.hasDesktop(instance) || !list.find(id).BrowserProfile || list.find(id).BrowserInstanceID != instance {
+		t.Fatal("deleting Desktop removed the account's browser", err)
+	}
+	if entry := list.desktopEntry(instance); !entry.BrowserStandalone || !entry.BrowserProfile || entry.AccountID != id {
+		t.Fatalf("the browser's display is not listed as a browser of its own: %+v", entry)
+	}
+	command, err := s.routeAccountCommand(t.Context(), id, "true")
+	if err != nil || !strings.Contains(command, "LOGIN_OWNER="+instance) {
+		t.Fatal("Code lost its original browser after deleting Desktop", err)
+	}
+	entry, err := list.createDesktop(id)
+	if err != nil || entry.ID != instance || !entry.BrowserProfile || entry.BrowserStandalone {
+		t.Fatal("recreated Desktop lost the original browser", err)
+	}
+}
+
+// The delete of a numbered Desktop whose account's browser shares the display
+// asks the environment to keep the browser's data (persistent profile).
+func TestDesktopDeleteKeepsTheAccountBrowser(t *testing.T) {
+	s := testServer(t)
+	id, instance := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: id, Source: "managed", BrowserProfile: true, DesktopInstanceID: instance}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	var deleted claudeAccount
+	s.desktopAction = func(_ context.Context, target string, a claudeAccount, action string) error {
+		if action != "delete" || target != instance {
+			t.Errorf("unexpected %s of %s", action, target)
+		}
+		deleted = a
+		return nil
+	}
+	if w := request(s, "DELETE", "/api/desktop-instances/"+instance, s.origin, "", true); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if !deleted.BrowserProfile || deleted.BrowserInstanceID != instance {
+		t.Fatalf("the delete would have cleared the browser's data: %+v", deleted)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || list.find(id).DesktopInstanceID != "" || list.find(id).BrowserInstanceID != instance {
+		t.Fatal("the registry did not keep the browser apart from the deleted Desktop", err)
+	}
+}
+
+// A first Code sign-in reserves an account and its browser, never a numbered
+// Desktop; two sign-ins never share one. A sign-in that finished while the
+// workbench was away is read once after it starts, also with manual quota
+// checks only.
+func TestCodeLoginReservesIndependentBrowsersAndRecoversAfterRestart(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		t.Run(fmt.Sprint("manual=", manual), func(t *testing.T) {
+			s := testServer(t)
+			node, via := strings.Repeat("e", 24), strings.Repeat("f", 24)
+			if manual {
+				list, _ := s.loadClaudeAccounts()
+				list.Scheduling.ManualUsageOnly = true
+				if err := s.saveClaudeAccounts(list); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var ids []string
+			for i := range 2 {
+				selection, err := s.selectClaudeAccount("", true, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i == 0 {
+					list, _ := s.loadClaudeAccounts()
+					list.PendingProxyNode, list.PendingProxyVia = node, via
+					if err := s.saveClaudeAccounts(list); err != nil {
+						t.Fatal(err)
+					}
+				}
+				a, err := s.prepareAccountBrowser(selection.ID, selection.GuestID)
+				if err != nil || !a.browserDraft() || a.ID != selection.ID || a.BrowserInstanceID != selection.ID || a.DesktopInstanceID != "" {
+					t.Fatal("new Code login did not reserve its own browser", err, a)
+				}
+				if i == 0 && (a.ProxyNodeID != node || a.ProxyViaID != via) {
+					t.Fatalf("the sign-in left its chosen route: %+v", a)
+				}
+				ids = append(ids, a.ID)
+			}
+			list, err := s.loadClaudeAccounts()
+			if err != nil || ids[0] == ids[1] || list.PendingLogin != "" || list.PendingProxyNode != "" || list.desktopCount() != 1 {
+				t.Fatal("independent logins shared a pending slot or created numbered Desktops", err)
+			}
+			if again, err := s.prepareAccountBrowser(ids[0], ids[0]); err != nil || again.BrowserInstanceID != ids[0] {
+				t.Fatal("signing in again did not reuse the account's browser", err)
+			}
+			s.ready = true
+			s.claudeAccounts.probe = func(_ context.Context, id string) (claudeGuestSnapshot, error) {
+				if id != ids[0] {
+					t.Error("probed another profile")
+				}
+				return claudeGuestSnapshot{LoggedIn: true, Email: "team@example.org", Organization: "team"}, nil
+			}
+			s.pollClaudeAccounts(list)
+			s.activities.Wait()
+			list, err = s.loadClaudeAccounts()
+			if err != nil || list.find(ids[0]).Status != "ready" || !list.find(ids[1]).browserDraft() {
+				t.Fatal("restart failed to recover the verified identity in its own browser", err)
+			}
+			list.find(ids[1]).BrowserInstanceID = ids[0]
+			if list.validateDesktopBindings() == nil {
+				t.Fatal("two accounts could claim the same browser")
+			}
+		})
+	}
+}
+
+// The environment's default login and an account on a manual network sign
+// in as before, without a browser of their own.
+func TestPrepareAccountBrowserLeavesIneligibleAccounts(t *testing.T) {
+	s := testServer(t)
+	manual := strings.Repeat("a", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: manual, Source: "managed", Status: "signed_out", DesktopDedicatedNetwork: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.prepareAccountBrowser(manual, manual)
+	if err != nil || a.BrowserProfile || a.BrowserInstanceID != "" {
+		t.Fatalf("a manual-network account got a browser: %+v %v", a, err)
+	}
+	if _, err := s.prepareAccountBrowser(strings.Repeat("b", 24), strings.Repeat("b", 24)); !errors.Is(err, errAccountBrowserRecord) {
+		t.Fatal("a sign-in that is no longer pending got an account", err)
+	}
+}
+
+// An account on the default Desktop gets a browser display of its own; its
+// windows close together before its route changes.
+func TestDefaultDesktopAccountBrowserHasItsOwnDisplay(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: id, Source: "managed", Status: "ready", Email: "a@example.org", DesktopInstanceID: "default"}}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.prepareAccountBrowser(id, id)
+	if err != nil || !a.BrowserProfile || a.BrowserInstanceID != id || a.DesktopInstanceID != "default" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := accountDesktopUnits(&list, *list.find(id))
+	if len(units) != 2 || units[0].unit != "desktop-"+id+".service" || units[1].unit != "desktop-session.service" {
+		t.Fatalf("%+v", units)
+	}
+	if entry := list.desktopEntry("default"); entry.BrowserProfile {
+		t.Fatal("the default Desktop's display was said to run the account's browser")
+	}
+	if entry := list.desktopEntry(id); !entry.BrowserProfile || !entry.BrowserStandalone {
+		t.Fatalf("%+v", entry)
+	}
+}
+
+// 返回授权页 reopens only an active sign-in's page, in the account's browser.
+func TestAccountBrowserResumeNeedsAnActiveLogin(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	a := claudeAccount{ID: id, Source: "managed", BrowserProfile: true, BrowserInstanceID: id}
+	var resumed []string
+	s.accountBrowserResume = func(_ context.Context, a claudeAccount) error {
+		resumed = append(resumed, a.BrowserInstanceID)
+		return nil
+	}
+	if err := s.resumeAccountBrowserLogin(t.Context(), a); !errors.Is(err, errAccountBrowserResume) || len(resumed) != 0 {
+		t.Fatal("resumed without a sign-in", err)
+	}
+	login := newTerminalSession(nil)
+	login.id, login.kind, login.claudeAccountID = "1234567890abcdef", "claude-login", id
+	s.terminals.sessions = map[string]*terminalSession{login.id: login}
+	if err := s.resumeAccountBrowserLogin(t.Context(), a); err != nil || len(resumed) != 1 || resumed[0] != id {
+		t.Fatal("the active sign-in was not resumed", err)
+	}
+}
+
+// An account from before account browsers gets its browser on the display of
+// its numbered Desktop when that Desktop next starts; the Desktop then serves
+// it (persistent). A manual network keeps none.
+func TestDesktopStartGivesItsAccountTheBrowser(t *testing.T) {
+	s := testServer(t)
+	plain, manual := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
+		{ID: plain, Source: "managed", Status: "ready", Email: "a@example.org", DesktopInstanceID: plain},
+		{ID: manual, Source: "managed", Status: "ready", Email: "b@example.org", DesktopInstanceID: manual, DesktopDedicatedNetwork: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	started := map[string]claudeAccount{}
+	s.desktopAction = func(_ context.Context, instance string, a claudeAccount, action string) error {
+		if action != "start" {
+			t.Errorf("unexpected %s", action)
+		}
+		started[instance] = a
+		return nil
+	}
+	for _, id := range []string{plain, manual} {
+		if w := request(s, "POST", "/api/desktop-instances/"+id+"/start", s.origin, "{}", true); w.Code != http.StatusOK && w.Code != http.StatusAccepted {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if done := awaitJobIdle(t, &s.jobs); done.Error != "" {
+			t.Fatal(done.Error)
+		}
+	}
+	if a := started[plain]; !a.BrowserProfile || a.BrowserInstanceID != plain {
+		t.Fatalf("the Desktop started without its account's browser: %+v", a)
+	}
+	if a := started[manual]; a.BrowserProfile {
+		t.Fatalf("a manual network got a browser: %+v", a)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || !list.find(plain).BrowserProfile || list.find(manual).BrowserProfile {
+		t.Fatal("the registry did not record the browser", err)
 	}
 }

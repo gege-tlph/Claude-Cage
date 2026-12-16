@@ -162,14 +162,11 @@ func (s *Server) attach() error {
 	} else if !s.vmRunning() {
 		return errors.New("环境尚未启动")
 	}
-	s.mu.Lock()
-	reuseLogin := s.preferences.ReuseClaudeLogin
-	s.mu.Unlock()
-	snapshot := linuxLoginPreferences(reuseLogin) + "\n" + guestConnectionSnapshot
+	snapshot := guestConnectionSnapshot
 	b, err := s.guest(ctx, snapshot)
 	if err != nil && ctx.Err() == nil && guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
-		// The login preference is idempotent. A new connection can read the
-		// snapshot after the first SSH process exited before returning it.
+		// A new connection can read the snapshot after the first SSH
+		// process exited before returning it.
 		select {
 		case <-ctx.Done():
 			err = ctx.Err()
@@ -1028,17 +1025,6 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			return err
 		}
 	}
-	loginPrefsCommitted := false
-	if !changed && oldPrefs.ReuseClaudeLogin != v.Preferences.ReuseClaudeLogin && s.vmRunning() {
-		if err := s.syncLoginPreferences(s.operationContext(), v.Preferences.ReuseClaudeLogin); err != nil {
-			return err
-		}
-		defer func() {
-			if !loginPrefsCommitted {
-				_ = s.syncLoginPreferences(s.operationContext(), oldPrefs.ReuseClaudeLogin)
-			}
-		}()
-	}
 	if oldPrefs.OutboundInterface != v.Preferences.OutboundInterface && s.proxyCoreWanted() {
 		// The running core is still bound to the previous card. Close before
 		// the new card is saved: when binding it fails below, the network
@@ -1067,7 +1053,6 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		_ = cage.SaveDNSOptions(s.configPath, old.DNS)
 		return err
 	}
-	loginPrefsCommitted = true
 	s.mu.Lock()
 	s.preferences = v.Preferences
 	token, ready := s.credentials.Token, s.ready

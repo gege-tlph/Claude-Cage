@@ -487,7 +487,7 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 		return "", err
 	}
 	if a.BrowserProfile {
-		command = "export LOGIN_OWNER=" + a.DesktopInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
+		command = "export LOGIN_OWNER=" + a.BrowserInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
 	} else if a.Source != "" {
 		command = "export LOGIN_OWNER=" + a.ID + "; " + command
 	}
@@ -897,18 +897,28 @@ func runsRestoredDefault(ds []accountDesktop) bool {
 	return slices.ContainsFunc(ds, func(d accountDesktop) bool { return d.restored })
 }
 
-// accountDesktopUnits are the Desktops that run as the account: its own and,
-// when the account is signed in to a restored default Desktop, that one too
-// (upstream 4f1aeefd).
+// accountDesktopUnits are the Desktops that run as the account: its own, the
+// display of its browser when that is not its Desktop's and, when the account
+// is signed in to a restored default Desktop, that one too (upstream
+// 4f1aeefd).
 func accountDesktopUnits(list *claudeAccountList, a claudeAccount) []accountDesktop {
 	id := a.DesktopInstanceID
+	if id == "" && a.BrowserProfile {
+		id = a.BrowserInstanceID
+	}
 	if id == "" {
 		id = a.ID // Directories created by earlier workbenches.
 	}
-	if id == "default" {
-		return []accountDesktop{{id: "default", unit: "desktop-session.service"}}
+	var units []accountDesktop
+	// The account's browser in a display of its own, beside the default
+	// Desktop it signed in to (upstream b1b9c671).
+	if a.BrowserProfile && a.BrowserInstanceID != id {
+		units = append(units, accountDesktop{id: a.BrowserInstanceID, unit: "desktop-" + a.BrowserInstanceID + ".service"})
 	}
-	units := []accountDesktop{{id: id, unit: "desktop-" + id + ".service"}}
+	if id == "default" {
+		return append(units, accountDesktop{id: "default", unit: "desktop-session.service"})
+	}
+	units = append(units, accountDesktop{id: id, unit: "desktop-" + id + ".service"})
 	if list.RestoredDefault != nil && list.RestoredDefault.AccountID == a.ID {
 		units = append(units, accountDesktop{id: "default", unit: "desktop-session.service", restored: true})
 	}

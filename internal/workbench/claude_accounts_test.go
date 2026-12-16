@@ -478,7 +478,7 @@ func TestClaudeDraftCancelChecksTheDesktopItRunsAs(t *testing.T) {
 	if list.find(draft) == nil {
 		t.Fatal("the record of a running browser draft was deleted")
 	}
-	list.Accounts[0].BrowserProfile = false
+	list.Accounts[0].BrowserProfile, list.Accounts[0].BrowserInstanceID = false, ""
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}

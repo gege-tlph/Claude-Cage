@@ -610,7 +610,7 @@ func (s *Server) pollClaudeAccountsFrom(list claudeAccountList, background bool)
 	ready := s.ready && !s.closing
 	s.mu.Unlock()
 	epoch, unlocked := s.account.access()
-	if !unlocked || !ready || (list.PendingLogin == "" && (len(list.Accounts) == 0 || list.Scheduling.ManualUsageOnly)) {
+	if !unlocked || !ready || (list.PendingLogin == "" && (len(list.Accounts) == 0 || list.Scheduling.ManualUsageOnly && !slices.ContainsFunc(list.Accounts, claudeAccount.browserDraft))) {
 		return
 	}
 	now := time.Now()
@@ -630,11 +630,19 @@ func (s *Server) pollClaudeAccountsFrom(list claudeAccountList, background bool)
 	id := ""
 	var oldest time.Time
 	for _, a := range list.Accounts {
-		// With manual quota checks only a pending login is still checked.
-		if list.Scheduling.ManualUsageOnly {
+		attempt := m.attempted[a.ID]
+		// A sign-in in an account's browser may have finished just before
+		// the workbench stopped: a browser not yet bound is read once after
+		// a start, never while it signs in, with manual quota checks too
+		// (upstream b1b9c671, 0d30e4d6).
+		if a.browserDraft() && attempt.IsZero() && !s.claudeLoginActive(a.ID) {
+			id = a.ID
 			break
 		}
-		attempt := m.attempted[a.ID]
+		// With manual quota checks only a pending login is still checked.
+		if list.Scheduling.ManualUsageOnly {
+			continue
+		}
 		interval, polled := claudePollInterval(a, background)
 		if polled && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] == nil && now.Sub(attempt) >= interval && (id == "" || attempt.Before(oldest)) {
 			id, oldest = a.ID, attempt
@@ -694,6 +702,30 @@ func (m *claudeAccountManager) finish(id string, call *claudeRefresh, err error)
 	delete(m.refreshing, id)
 	call.err = err
 	close(call.done)
+}
+
+// finishAccountLogin runs when a sign-in from the accounts page or from a
+// host command ends. One in an account's browser that failed or was closed
+// is not confirmed: the account's credentials may still be the earlier
+// login's, and reading them would report a sign-in that did not happen. The
+// page shows why the login terminal ended instead (upstream eeda42c2).
+func (s *Server) finishAccountLogin(session *terminalSession) {
+	session.mu.Lock()
+	id, notice := session.claudeAccountID, session.loginNotice
+	failed := session.browserInstanceID != "" && (!session.exitOK || session.dismissed)
+	session.mu.Unlock()
+	if failed {
+		m := &s.claudeAccounts
+		m.mu.Lock()
+		if m.loginAccount == id {
+			m.loginNotice = notice
+		}
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*claudeAccountProbeTimeout)
+	defer cancel()
+	_ = s.confirmClaudeLogin(ctx, id)
 }
 
 // A poll begun before login completed might have observed the previous

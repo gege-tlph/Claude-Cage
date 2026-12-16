@@ -165,3 +165,30 @@ func TestBrowserHistoryValidationAndForwarding(t *testing.T) {
 		t.Fatalf("unexpected forwarded payloads: %+v", seen)
 	}
 }
+
+// Opening 返回登录窗口 reads only the HTTP status of a failed email
+// verification: nothing of the page, its address or the browser's error.
+func TestBrowserLoginStatusReportsOnlyHTTPFailure(t *testing.T) {
+	for _, tc := range []struct{ guest, want string }{
+		{`{"status":400,"url":"private","error":"private"}`, `{"status":400}`},
+		{`{"status":200}`, `{}`},
+		{`{"status":"private"}`, `{}`},
+	} {
+		s := testServer(t)
+		s.ready, s.credentials.Token = true, "guest-token"
+		guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var input browserInput
+			if r.URL.Path != "/login-status" || json.NewDecoder(r.Body).Decode(&input) != nil || input.ID != "mail" {
+				t.Error("wrong login diagnostic target")
+			}
+			_, _ = io.WriteString(w, tc.guest)
+		}))
+		s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
+		w := request(s, "POST", "/api/browser/login-status", s.origin, `{"id":"mail"}`, true)
+		if w.Code != http.StatusOK || w.Body.String() != tc.want {
+			t.Errorf("%s: unexpected email diagnostic: %d %s", tc.guest, w.Code, w.Body.String())
+		}
+		s.browserControl.close()
+		guest.Close()
+	}
+}

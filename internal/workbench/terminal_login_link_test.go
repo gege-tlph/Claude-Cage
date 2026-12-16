@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-func TestTerminalLoginLinkUsesGuestPrivateBrowser(t *testing.T) {
+// The sign-in keeps its cookies with its account in the environment's browser
+// (upstream b1b9c671): no private tab.
+func TestTerminalLoginLinkUsesRegularGuestBrowser(t *testing.T) {
 	const address = "https://claude.com/cai/oauth/authorize?state=fixture&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
 	s := testServer(t)
 	s.ready = true
@@ -17,8 +19,11 @@ func TestTerminalLoginLinkUsesGuestPrivateBrowser(t *testing.T) {
 	s.terminals.sessions = map[string]*terminalSession{terminal.id: terminal}
 	finished := make(chan struct{})
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ URL, Login string }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Login != terminal.id {
+		var in struct {
+			URL, Login string
+			Private    bool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Login != terminal.id || in.Private {
 			t.Error("incorrect login request")
 		}
 		switch r.URL.Path {
@@ -41,7 +46,7 @@ func TestTerminalLoginLinkUsesGuestPrivateBrowser(t *testing.T) {
 	s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
 	defer s.browserControl.close()
 	w := request(s, "POST", "/api/terminals/"+terminal.id+"/login-link", s.origin, `{"url":"`+address+`"}`, true)
-	if w.Code != 200 || w.Body.String() != "{\"id\":\"tab\",\"incognito\":true}\n" {
+	if w.Code != 200 || w.Body.String() != "{\"id\":\"tab\",\"incognito\":false}\n" {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	close(terminal.done)

@@ -566,3 +566,50 @@ func TestTerminalInputBurstWaitsForWriterInOrder(t *testing.T) {
 		t.Fatalf("cancelled request returned %v", err)
 	}
 }
+
+type loginTestPTY struct {
+	*controlledTerminal
+	err error
+}
+
+func (f loginTestPTY) Wait() error { return f.err }
+
+// A login terminal that ends by itself names the step from the CLI's own
+// error line, in three parts, and keeps none of its output (upstream
+// eeda42c2).
+func TestLoginFailureNotice(t *testing.T) {
+	for _, tc := range []struct {
+		line, want string
+		ok         bool
+	}{
+		{"No authorization code received", "原因是授权回调没有通过", false},
+		{"Invalid state parameter", "原因是授权回调没有通过", false},
+		{"Token exchange failed: invalid_grant", "原因是 Claude Code 没能用授权码换到凭据", false},
+		{"getaddrinfo ENOTFOUND platform.claude.com", "原因是连不上 Claude 授权服务", false},
+		{"access_denied", "原因是 Claude 拒绝了这次授权", false},
+		{"https://example.test/?error=access_denied", "原因是登录程序在授权完成前退出", false},
+		{"Invalid state parameter", "", true},
+	} {
+		pty := loginTestPTY{newControlledTerminal(), errors.New("exit status 1")}
+		if tc.ok {
+			pty.err = nil
+		}
+		session := newTerminalSession(pty)
+		session.kind = "claude-login"
+		go session.run()
+		text := "https://example.test/?state=private\r\nPaste code here if prompted > Couldn't log in: " + tc.line + " private\r\n"
+		for _, b := range []byte(text) {
+			if _, err := pty.writer.Write([]byte{b}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pty.writer.Close()
+		awaitTerminalSignal(t, session.done)
+		notice := session.summary()["login_notice"].(string)
+		if tc.ok && notice != "" || !tc.ok && (!strings.HasPrefix(notice, "Claude 账号登录失败，") || !strings.Contains(notice, "解决建议：")) ||
+			!strings.Contains(notice, tc.want) || strings.Contains(notice, "private") || len(session.history) != 0 ||
+			strings.Contains(string(session.subscribe().History), "private") {
+			t.Errorf("%q: unexpected notice %q or login output retained", tc.line, notice)
+		}
+	}
+}

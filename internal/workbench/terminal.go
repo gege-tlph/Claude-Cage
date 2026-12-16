@@ -85,15 +85,22 @@ func (s *Server) newTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// browserProfileLogin: a Claude Code terminal for an account with its own
-// browser that is not signed in, which starts its sign-in (createTerminal →
-// startCodeLogin → changeAccountDesktop).
+// browserProfileLogin: a Claude Code terminal whose sign-in opens in an
+// account's own browser (createTerminal → startCodeLogin →
+// changeAccountDesktop): a new sign-in, or an account to sign in again that
+// has a browser or gets one now (upstream b1b9c671).
 func (s *Server) browserProfileLogin(input terminalRequest) bool {
-	if input.Kind != "claude" || !validClaudeID(input.ClaudeAccountID) {
+	if input.Kind != "claude" {
+		return false
+	}
+	if input.ClaudeAccountID == "login" {
+		return s.accountDesktopsSupported()
+	}
+	if !validClaudeID(input.ClaudeAccountID) {
 		return false
 	}
 	a, err := s.accountForRoute(input.ClaudeAccountID)
-	return err == nil && a.BrowserProfile && (a.Status != "ready" || a.CodeUnlinked)
+	return err == nil && (a.BrowserProfile || s.accountDesktopsSupported() && a.accountBrowserEligible()) && (a.Status != "ready" || a.CodeUnlinked)
 }
 
 // closeTerminal: a plain shell's close takes no operation lock; a Claude Code

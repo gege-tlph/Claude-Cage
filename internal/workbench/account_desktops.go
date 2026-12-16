@@ -31,8 +31,11 @@ type desktopEntry struct {
 	Running        bool   `json:"running"`
 	Dedicated      bool   `json:"dedicated"`
 	BrowserProfile bool   `json:"browser_profile,omitempty"`
-	AccountBound   bool   `json:"account_bound,omitempty"`
-	ProxyNodeID    string `json:"proxy_node_id,omitempty"`
+	// BrowserStandalone: the account's browser display, without a numbered
+	// Desktop of the account on it. It is no Desktop instance.
+	BrowserStandalone bool   `json:"browser_standalone,omitempty"`
+	AccountBound      bool   `json:"account_bound,omitempty"`
+	ProxyNodeID       string `json:"proxy_node_id,omitempty"`
 	// ProxyViaID: the 前置 of ProxyNodeID; the pane shows the route.
 	ProxyViaID  string `json:"proxy_via_id,omitempty"`
 	BrowserOnly bool   `json:"browser_only,omitempty"`
@@ -47,7 +50,7 @@ func (s *Server) accountDesktopsSupported() bool {
 
 func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
-	browser := action == "browser" || action == "browser-ip" || action == "browser-claude"
+	browser := action == "browser" || action == "browser-ip" || action == "browser-claude" || action == "browser-resume"
 	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize" || browser)) {
 		http.NotFound(w, r)
 		return
@@ -80,7 +83,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	if list.desktopOwner(id) == nil && list.PendingDesktop != id && (list.find(id) == nil || list.DesktopRedirects[id] != "") {
+	if list.displayOwner(id) == nil && list.PendingDesktop != id && (list.find(id) == nil || list.DesktopRedirects[id] != "") {
 		http.NotFound(w, r)
 		return
 	}
@@ -132,13 +135,28 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			s.claudeAccounts.mu.Unlock()
 			return err
 		}
-		selected := current.desktopOwner(id)
-		// Older callers can launch an existing account by its registry ID.
-		if selected == nil && current.PendingDesktop != id && current.DesktopRedirects[id] == "" {
-			if a := current.find(id); a != nil && a.DesktopInstanceID == "" && action == "start" {
-				a.DesktopInstanceID = id
-				err = s.saveClaudeAccounts(current)
+		selected := current.displayOwner(id)
+		// Older callers can launch an existing account by its registry ID,
+		// while that ID names no display of the account's browser.
+		if action == "start" && selected == nil && current.PendingDesktop != id && current.DesktopRedirects[id] == "" {
+			if a := current.find(id); a != nil && a.DesktopInstanceID == "" && !a.BrowserProfile {
 				selected = a
+			}
+		}
+		// Desktop opens on the display it is started on, which then is the
+		// account's numbered Desktop. Its account's browser runs there too
+		// (upstream b1b9c671); a manual network keeps none.
+		if action == "start" && selected != nil {
+			if selected.DesktopInstanceID != "" && selected.DesktopInstanceID != id {
+				s.claudeAccounts.mu.Unlock()
+				return errAccountDesktopElsewhere
+			}
+			if selected.DesktopInstanceID == "" || !selected.BrowserProfile && selected.Source == "managed" && !selected.DesktopDedicatedNetwork {
+				selected.DesktopInstanceID = id
+				if selected.Source == "managed" && !selected.DesktopDedicatedNetwork {
+					selected.BrowserInstanceID, selected.BrowserProfile = id, true
+				}
+				err = s.saveClaudeAccounts(current)
 			}
 		}
 		var owner claudeAccount
@@ -153,6 +171,9 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			return errors.New("Desktop 归属已变化，请刷新列表")
 		}
 		ctx := s.operationContext()
+		if action == "browser-resume" {
+			return s.resumeAccountBrowserLogin(ctx, owner)
+		}
 		if browser {
 			page := ""
 			if action == "browser-ip" {
@@ -263,8 +284,10 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			envPrefix += "CAGE_ACCOUNT_LANGUAGE=" + shellescape.Quote(lang) + " "
 		}
 	}
+	// Every numbered Desktop starts with its account's browser served in
+	// the display; a deleted one keeps the browser's data (upstream b1b9c671).
 	profile := "legacy"
-	if account.BrowserProfile {
+	if account.BrowserProfile || action == "start" && validClaudeID(instance) {
 		profile = "persistent"
 	}
 	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope, profile, action)
@@ -287,6 +310,10 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		}
 		if action == "restore-default" {
 			return errors.New("恢复默认 Desktop 失败，原因是没能归档环境里的旧应用资料。解决建议：重启环境后重试。")
+		}
+		// A Desktop started before its account had a browser serves none.
+		if bytes.Contains(output, []byte("desktop-without-browser")) {
+			return errAccountBrowserDesktop
 		}
 		msg := "Desktop 操作失败，请确认已安装 Claude Desktop 并检查环境服务"
 		if action == "browser" {

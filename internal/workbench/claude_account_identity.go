@@ -39,6 +39,22 @@ func (s *Server) verifiedCodeAccount(ctx context.Context, guest, routeID string)
 	if err != nil {
 		return empty, err
 	}
+	// A terminal's new sign-in (在此终端登录) may be an identity the list
+	// already has, ready for Code: the terminal goes on as that account, in
+	// its own directory. The new account's browser and web data stay where
+	// they are; its card says the identity is already listed (upstream
+	// b1b9c671).
+	if routeID == "" {
+		if draft := list.find(guest); draft != nil && draft.browserDraft() {
+			if existing := list.bySubject(reading.subject()); existing != nil && existing.Status == "ready" && !existing.CodeUnlinked {
+				draft.Status = "duplicate"
+				if err := s.saveClaudeAccounts(list); err != nil {
+					return empty, err
+				}
+				return list.explicitCodeAccount(existing.ID)
+			}
+		}
+	}
 	return s.archiveCodeReading(ctx, &list, guest, reading)
 }
 

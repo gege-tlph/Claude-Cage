@@ -519,7 +519,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 			cols, rows = 100, 30
 		}
 		p.session, err = s.terminals.startReplacing(terminalRequest{hostInput: true, dismissOnExit: s.autoDismissHostTerminals}, p.cmd, project, "claude", account,
-			func() { s.releaseCLIProcess(use) }, func() (terminalPTY, error) { return startTerminal(p.cmd, cols, rows) })
+			func(*terminalSession) { s.releaseCLIProcess(use) }, func() (terminalPTY, error) { return startTerminal(p.cmd, cols, rows) })
 	} else {
 		p.cmd.Stdout = &hostCLIPipeOutput{conn: c}
 		p.cmd.Stderr = hostCLIOutput{c, 'e'}

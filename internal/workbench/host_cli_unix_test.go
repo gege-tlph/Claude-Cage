@@ -119,6 +119,12 @@ func TestHostCLIFirstLoginWaitsForVerifiedManagedAccount(t *testing.T) {
 				}
 				return claudeGuestSnapshot{LoggedIn: true, Email: "first@example.test"}, nil
 			}
+			s.desktopAction = func(_ context.Context, id string, a claudeAccount, action string) error {
+				if action != "browser" || !a.BrowserProfile || a.BrowserInstanceID != id {
+					t.Errorf("unexpected login browser %s", id)
+				}
+				return nil
+			}
 			mobileTestSSHRewrite(t, s, t.TempDir(), []string{"PATH=/usr/bin:/bin"}, func(command string) string {
 				if strings.Contains(command, "/usr/local/libexec/claude-account") && strings.Contains(command, "login") {
 					return "exit 0"

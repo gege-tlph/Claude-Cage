@@ -71,6 +71,7 @@ type Server struct {
 	desktopAppExports      desktopAppExports
 	desktopAppUpdates      desktopAppUpdates
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	accountBrowserResume   func(context.Context, claudeAccount) error // reopens a pending sign-in page, in tests
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
 	desktopViews           displayViewDemand
@@ -1050,7 +1051,10 @@ func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile,
 func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (savedProfile, bool, bool) {
 	var input struct {
 		Settings
-		SaveStaticDraft bool `json:"save_static_draft"`
+		// An older window still sends the removed login setting; each
+		// sign-in now keeps its cookies with its account (upstream b1b9c671).
+		LegacyLoginPreference *bool `json:"reuse_claude_login,omitempty"`
+		SaveStaticDraft       bool  `json:"save_static_draft"`
 	}
 	// Older clients omit preferences introduced after their release.
 	s.mu.Lock()
@@ -1058,7 +1062,6 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.ProjectFileCache = s.preferences.ProjectFileCache
 	input.GPUDisplay = s.preferences.GPUDisplay
-	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn
 	autoDismissHostTerminals := s.preferences.AutoDismissHostTerminals

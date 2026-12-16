@@ -678,3 +678,27 @@ func TestFinishedLoginKeepsUnconfirmedOrBusyAttempt(t *testing.T) {
 		})
 	}
 }
+
+// A sign-in in an account's browser that failed reports why on the accounts
+// page, to that sign-in only, and does not read the account's credentials,
+// which may still be an earlier login's (upstream eeda42c2).
+func TestFailedBrowserLoginDoesNotConfirmPreviousCredentials(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+		t.Error("a failed sign-in read the account's credentials")
+		return claudeGuestSnapshot{}, nil
+	}
+	s.claudeAccounts.loginAccount = id
+	login := &terminalSession{claudeAccountID: id, browserInstanceID: id, loginNotice: loginFailure("callback").notice()}
+	s.finishAccountLogin(login)
+	if got := s.claudeAccounts.loginNotice; got != login.loginNotice {
+		t.Fatalf("panel lost the callback failure: %q", got)
+	}
+	s.claudeAccounts.loginAccount = strings.Repeat("b", 24)
+	s.claudeAccounts.loginNotice = ""
+	s.finishAccountLogin(login)
+	if got := s.claudeAccounts.loginNotice; got != "" {
+		t.Fatalf("other account received this failure: %q", got)
+	}
+}

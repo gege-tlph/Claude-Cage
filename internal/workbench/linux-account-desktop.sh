@@ -79,8 +79,14 @@ if [[ $scope == delete ]]; then
   sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
   if [[ -d $base ]]; then
     exec 9>&-
-    chmod -R u+rwX -- "$base" 2>/dev/null || :
-    rm -rf -- "$base"
+    if [[ $profile == persistent ]]; then
+      # The account's browser stays: Chromium and its keyring in home/.
+      # Only Desktop's own data goes.
+      rm -rf -- "$base/data" "$base/home/.config/Claude" "$base/home/.cache/Claude" "$base/home/.local/share/Claude"
+    else
+      chmod -R u+rwX -- "$base" 2>/dev/null || :
+      rm -rf -- "$base"
+    fi
   fi
   exit 0
 fi
@@ -99,6 +105,12 @@ else
   [[ $profile == persistent ]]
 fi
 if systemctl is-active --quiet "$unit.service"; then
+  # A Desktop started before its account had a browser serves none; it
+  # closes first (the controller names it: errAccountBrowserDesktop).
+  if [[ $action == browser && ! -S "$runtime/account-browser.sock" ]]; then
+    echo desktop-without-browser >&2
+    exit 1
+  fi
   if [[ $action != start || ! -f "$runtime/browser-only" ]]; then exit 0; fi
   # Switch from the standalone browser to Desktop. Both use the existing
   # Chromium directory and the same network scope.

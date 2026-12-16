@@ -6,8 +6,10 @@ import (
 	"time"
 )
 
-// A Code terminal can start with the official login flow. Each invocation
-// owns a fresh guest directory, even if another terminal is logging in.
+// A Code terminal can start with the official login flow. A new sign-in gets
+// a directory of its own, even if another terminal is signing in. Signing in
+// to a chosen account again reuses its directory, and its browser where the
+// environment has account browsers (upstream b1b9c671).
 func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*terminalSession, error) {
 	epoch, unlocked := s.account.access()
 	if !unlocked {
@@ -37,7 +39,7 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			done()
 			return nil, err
 		}
-		if a.BrowserProfile || a.Source == "managed" && !a.CodeUnlinked && a.Email != "" {
+		if a.BrowserProfile || a.Source == "managed" && (s.accountDesktopsSupported() || !a.CodeUnlinked && a.Email != "") {
 			draft.GuestID = a.guestID()
 			existingProfile = true
 		}
@@ -69,8 +71,9 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			return
 		}
 		login.mu.Lock()
-		if existingProfile && !login.exitOK {
-			login.loginNotice = "本次登录未完成。"
+		// The login terminal's own notice says why it ended (run). A sign-in
+		// in an account's browser keeps that account for another attempt.
+		if (existingProfile || login.browserInstanceID != "") && !login.exitOK {
 			login.mu.Unlock()
 			return
 		}

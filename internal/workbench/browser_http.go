@@ -1,9 +1,13 @@
 package workbench
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
@@ -12,7 +16,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 		action = "tabs"
 	}
 	switch action {
-	case "tabs", "split", "new", "activate", "close", "navigate", "resume-authorization", "back", "forward", "reload", "editor", "editor-restart", "download-retry", "download-discard", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "history", "settings", "extensions", "internal-page", "info":
+	case "tabs", "split", "new", "activate", "close", "navigate", "resume-authorization", "login-status", "back", "forward", "reload", "editor", "editor-restart", "download-retry", "download-discard", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "history", "settings", "extensions", "internal-page", "info":
 	default:
 		http.NotFound(w, r)
 		return
@@ -34,8 +38,27 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 		httpFailure(w, err, browserFailureStatus(err))
 		return
 	}
+	if action == "login-status" {
+		data = loginStatusReply(data)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(data)
+}
+
+// loginStatusReply passes on only the HTTP status of an email verification
+// that failed, read when the 返回登录窗口 menu opens (upstream eeda42c2):
+// nothing of the page, its address or the browser's error.
+func loginStatusReply(data []byte) []byte {
+	var result struct {
+		Status int `json:"status,omitempty"`
+	}
+	if json.Unmarshal(data, &result) != nil || result.Status < 400 || result.Status >= 600 {
+		result.Status = 0
+	} else {
+		diagnostics.Log("warn", "accounts", fmt.Sprintf("Claude login failed: stage=email_verification http=%d", result.Status))
+	}
+	data, _ = json.Marshal(result)
+	return data
 }
 
 func (s *Server) remoteInput(w http.ResponseWriter, r *http.Request) {

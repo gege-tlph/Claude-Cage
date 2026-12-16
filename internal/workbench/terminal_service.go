@@ -50,6 +50,9 @@ type terminalRequest struct {
 	// sharedOp: admitted with the operation lock shared, beside the Claude
 	// Desktop install (op_shared.go); set only by newTerminal.
 	sharedOp bool
+	// browserInstanceID: the account browser a sign-in opens in, which the
+	// login terminal reports (upstream b1b9c671).
+	browserInstanceID string
 }
 
 // terminalManager owns host PTYs; subscriptions only borrow their output. The
@@ -64,15 +67,15 @@ type terminalManager struct {
 	exits    atomic.Uint64 // finished sessions, for cached session lists
 }
 
-func (m *terminalManager) startSession(cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func()) (*terminalSession, error) {
+func (m *terminalManager) startSession(cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(*terminalSession)) (*terminalSession, error) {
 	return m.startSessionWithPTY(cmd, workspace, kind, selection, finished, func() (terminalPTY, error) { return startTerminal(cmd, 100, 30) })
 }
 
-func (m *terminalManager) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
+func (m *terminalManager) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(*terminalSession), start func() (terminalPTY, error)) (*terminalSession, error) {
 	return m.startReplacing(terminalRequest{}, cmd, workspace, kind, selection, finished, start)
 }
 
-func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
+func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(*terminalSession), start func() (terminalPTY, error)) (*terminalSession, error) {
 	previous, background := input.afterLogin, input.BackgroundLogin
 	var evicted []*terminalSession
 	m.mu.Lock()
@@ -109,6 +112,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 	session.kind, session.claudeAccountID, session.physicalProfile = kind, selection.ID, selection.GuestID
 	if kind == "claude-login" {
 		session.loginGuestID = selection.GuestID
+		session.browserInstanceID = input.browserInstanceID
 	}
 	if selection.GuestID == "default" {
 		session.claudeAccountSource = "default"
@@ -128,7 +132,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 		session.run()
 		m.exits.Add(1)
 		if finished != nil {
-			finished()
+			finished(session)
 		}
 		if background {
 			m.mu.Lock()
@@ -636,7 +640,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	}
 	script := terminalScript(guestPath(workspace), input.Kind, launchCommand)
 	var selection claudeSelection
-	var finished func()
+	var finished func(*terminalSession)
 	if managed {
 		login := input.Kind == "claude-login"
 		// The route must be in the core before the sign-in starts; putting
@@ -688,36 +692,41 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			}
 			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login)
 			if login {
-				if selection.ID != "" {
-					a, err := s.accountForRoute(selection.ID)
+				var a claudeAccount
+				if s.accountDesktopsSupported() {
+					// The sign-in opens in the account's own browser, made
+					// here for a new sign-in (upstream b1b9c671).
+					a, err = s.prepareAccountBrowser(selection.ID, selection.GuestID)
 					if err != nil {
 						return nil, err
 					}
-					if a.BrowserProfile {
-						// It rewrites the Desktop's files the install writes:
-						// never beside it. newTerminal admits such a sign-in
-						// exclusively; this only guards that rule.
-						if input.sharedOp {
-							return nil, errTerminalBusy
-						}
-						if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
-							return nil, err
-						}
+					selection.ID = a.ID
+				} else if selection.ID != "" {
+					if a, err = s.accountForRoute(selection.ID); err != nil {
+						return nil, err
+					}
+				}
+				if a.BrowserProfile {
+					// It rewrites the Desktop's files the install writes:
+					// never beside it. newTerminal admits such a sign-in
+					// exclusively; this only guards that rule.
+					if input.sharedOp {
+						return nil, errTerminalBusy
+					}
+					input.browserInstanceID = a.BrowserInstanceID
+					if err := s.changeAccountDesktop(s.operationContext(), a.BrowserInstanceID, a, "browser"); err != nil {
+						return nil, err
 					}
 				}
 				if input.loginDraft == nil {
-					finished = func() {
-						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*claudeAccountProbeTimeout)
-						defer cancel()
-						_ = s.confirmClaudeLogin(ctx, selection.ID)
-					}
+					finished = s.finishAccountLogin
 				}
 			}
 		}
 	}
 	ordinaryShell := !managed && !componentUpdate
 	if ordinaryShell {
-		finished = s.refreshShellLoginWatch
+		finished = func(*terminalSession) { s.refreshShellLoginWatch() }
 	}
 	var conversation *mobileRecord
 	if input.Kind == "claude" && sharedCLILauncher(command) {

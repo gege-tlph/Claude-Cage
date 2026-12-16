@@ -69,6 +69,10 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 			}
 		}
 	}
+	// A login terminal that ended by itself (terminal_session.go).
+	for _, stage := range []loginFailure{"callback", "exchange", "network", "denied", "unknown"} {
+		checkFailure(stage.failure())
+	}
 	for _, status := range []int{401, 404, 409, 413, 429, 502, 504} {
 		checkFailure(serviceHTTPFailure("传递文件", status))
 	}
