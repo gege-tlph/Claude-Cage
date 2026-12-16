@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   batchCloseRows,
   isClientProjectPath,
+  liveBrowserSnapshot,
   mergeBrowserTabs,
   splitTab,
   paneDropSide,
@@ -194,3 +195,14 @@ test("batch close rows skip pinned tabs and the tab the menu is on", () => {
   assert.deepEqual(ids(batchCloseRows([tabs[0]], tabs[0], saved)).map(([, , list]) => list), [[], [], []]);
 });
 
+test("a delayed focus for a closed download popup keeps the selected page and download", () => {
+  const tabs = [{ id: "oldest" }, { id: "report" }];
+  const downloads = [{ id: "export", state: "saved" }];
+  const stale = { active: "popup", focus: true, tabs, downloads };
+  assert.deepEqual(liveBrowserSnapshot(stale, "report"), {
+    active: "report", focus: false, tabs, downloads,
+  });
+  assert.equal(liveBrowserSnapshot({ ...stale, tabs: [] }, "report").active, "");
+  const next = { ...stale, active: "oldest" };
+  assert.equal(liveBrowserSnapshot(next, "report"), next);
+});

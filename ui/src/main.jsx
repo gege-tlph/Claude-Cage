@@ -110,6 +110,7 @@ import {
   persistProjectAppearance,
   tabName,
   sameState,
+  liveBrowserSnapshot,
   mergeTabs,
   mergeBrowserTabs,
   shouldShowBrowserError,
@@ -1647,7 +1648,7 @@ function App() {
             api("/terminals"),
           ]);
           if (!live) return;
-          const b = browserResult || browserSnapshot.current;
+          const b = browserResult ? liveBrowserSnapshot(browserResult, browserSnapshot.current.active) : browserSnapshot.current;
           const legacyMetadata = readLocal(clientStorageKey("cage-tab-layout"), {})[next.environment_identity_directory || next.environment_directory || next.workspace] || {};
           for (const item of t) {
             const saved = legacyMetadata["terminal:" + item.id];
@@ -1937,7 +1938,7 @@ function App() {
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
     stream.onmessage = (event) => {
-      const b = JSON.parse(event.data);
+      const b = liveBrowserSnapshot(JSON.parse(event.data), browserSnapshot.current.active);
       setBrowserError("");
       if (b.desktopFocus === true) {
         const currentDesktops = notificationViewRef.current.accountDesktops;

@@ -669,6 +669,9 @@ async function activate(id, focus = false) {
     console.error("Browser visibility sync deferred during focus:", formatCDPDiagnostic(error));
     await cdp("Target.activateTarget", { targetId: id }).catch(() => {});
   }
+  // A download popup can close while it is being shown; targetDestroyed
+  // has then selected a live tab already.
+  if (!targets.has(id)) throw new Error("Tab no longer exists");
   // Chromium shows the tab from here, so the workbench follows at once. A
   // page still waiting for its site (a link's new tab) answers the session's
   // page calls only when its document arrives.
