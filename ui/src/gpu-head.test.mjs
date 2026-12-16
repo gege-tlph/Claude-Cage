@@ -375,6 +375,21 @@ test("a press on the page outside the screen takes the picture; one on the scree
   t.stop();
 });
 
+test("the picture in the canvas counts as fresh for two seconds after it was asked for", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  assert.equal(t.stop.pictureFresh(), false);
+  t.win.now = 2000; t.fire("pointerdown", {});
+  await tick();
+  assert.equal(t.painted.length, 1);
+  const stop = t.stop;
+  t.win.now = 3900;
+  assert.equal(stop.pictureFresh(), true);
+  t.win.now = 4100;
+  assert.equal(stop.pictureFresh(), false);
+  stop();
+});
+
 test("while the canvas moves its picture stands in for the head, until it holds still", async () => {
   const closed = [];
   let taken = 0;

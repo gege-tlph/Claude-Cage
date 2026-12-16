@@ -332,7 +332,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   // until the page shows, and the hide is measured here meanwhile.
   const poll = win.setInterval(() => { if (!frame || doc.visibilityState === "hidden") measure(clock()); }, POLL);
   wake();
-  return () => {
+  const stop = () => {
     stopped = true;
     queued = null;
     win.cancelAnimationFrame(frame);
@@ -343,6 +343,10 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     still?.bitmap?.close?.();
     post({ head, hide: true });
   };
+  // Whether the canvas holds the head's picture as taken less than FRESH ms
+  // ago: else the canvas shows an older one, or none.
+  stop.pictureFresh = () => Boolean(still?.size) && still.at > clock() - FRESH;
+  return stop;
 }
 
 // Asks this computer's shell for the head's picture as it is now. The shell

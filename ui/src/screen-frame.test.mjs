@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
+import { blankFrame, freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
 
 // noVNC's Display: flip() draws now, or queues while decoded images wait.
 class Display {
@@ -114,4 +114,15 @@ test("a held button is released once on the new connection, where it was", () =>
   assert.equal(releasePointer(client, null, messages), false, "nothing held, nothing sent");
   assert.equal(releasePointer({ ...client, _rfbConnectionState: "connecting" }, { x: 1, y: 1 }, messages), false);
   assert.equal(sent.length, 1);
+});
+
+test("a frame painted over in one colour, when it has pixels and a 2D context", () => {
+  const calls = [];
+  const context = { set fillStyle(v) { calls.push(["fill", v]); }, fillRect: (...a) => calls.push(["rect", ...a]) };
+  const canvas = { width: 640, height: 400, getContext: (kind) => kind === "2d" ? context : null };
+  assert.equal(blankFrame(canvas), true);
+  assert.deepEqual(calls, [["fill", "#000"], ["rect", 0, 0, 640, 400]]);
+  assert.equal(blankFrame({ width: 0, height: 400, getContext: () => context }), false);
+  assert.equal(blankFrame({ width: 10, height: 10, getContext: () => null }), false);
+  assert.equal(blankFrame(null), false);
 });
