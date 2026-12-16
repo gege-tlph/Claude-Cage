@@ -141,7 +141,9 @@ func runInstaller(t *testing.T, target desktopAppTarget) (string, error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-s")
-	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppInstall)
+	// The parts desktopAppInstallScript sends, without the privileged
+	// support setup: the resolver (linux-app-resolve.sh) precedes the install.
+	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppResolve + linuxAppInstall)
 	cmd.Env = append(os.Environ(), "HOME="+stubs, "PATH="+stubs+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
