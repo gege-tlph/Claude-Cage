@@ -2364,7 +2364,7 @@
   "业务 DNS、联网检查与内置核心使用同一组端点，均经所选节点发出，按顺序尝试。默认只使用上面的加密 DNS；开启公共 DNS 备用后，查询可能发给第二家服务商。": "Business DNS, network checks and the built-in core use the same endpoints, all sent through the selected node and tried in order. By default only the encrypted DNS above is used; with the public DNS fallback on, queries may go to a second provider.",
   "节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）": "Node domain resolution (one numeric-IP DoH per line; empty uses the default)",
   "安装与工具下载兼容模式（限制 curl 最高使用 TLS 1.2）": "Install and tool download compatibility mode (limit curl to TLS 1.2)",
-  "默认关闭。仅当所选代理出口会中断 curl 的 TLS 1.3 握手、导致安装或工具下载失败时开启；不影响正常浏览与对话连接。": "Off by default. Turn on only if the selected proxy exit breaks curl's TLS 1.3 handshake and makes installs or tool downloads fail; normal browsing and chat connections aren't affected.",
+  "默认关闭。仅当所选代理中断 curl 的 TLS 1.3 握手，导致安装或工具下载失败时开启。不影响 APT 下载、浏览或对话。": "Off by default. Turn on only if the selected proxy breaks curl's TLS 1.3 handshake and makes installs or tool downloads fail. APT downloads, browsing and chat aren't affected.",
   "控制服务器": "Control server",
   "Tailscale 官方": "Tailscale official",
   "自建控制服务器地址（HTTPS，留空为官方）": "Self-hosted control server URL (HTTPS; empty for official)",

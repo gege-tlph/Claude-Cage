@@ -15,6 +15,7 @@ import (
 const (
 	aptFailureMarker  = "APT_FAILED "
 	aptPartialMarker  = "APT_PARTIAL bytes="
+	aptRetryMarker    = "APT_RETRY "
 	aptTailLines      = 6
 	aptTailLineBytes  = 200
 	aptCommandBytes   = 300
@@ -152,6 +153,12 @@ func parseAPTFailure(log string) *aptEvidence {
 		}
 	}
 	for i := start; i >= 0 && len(ev.tail) < aptTailLines; i-- {
+		// apt-bootstrap.sh retried an interrupted download: only the last
+		// attempt's output explains the failure, so a short final attempt
+		// does not inherit the earlier download error.
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), aptRetryMarker) {
+			break
+		}
 		if line := strings.TrimSpace(aptEndpointNote.ReplaceAllString(lines[i], "")); line != "" {
 			ev.tail = append([]string{clip(line, aptTailLineBytes)}, ev.tail...)
 		}
