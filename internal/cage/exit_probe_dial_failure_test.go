@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -280,5 +281,43 @@ func TestConnectTimeoutNamesHostTUN(t *testing.T) {
 	withHostTUN(t, "")
 	if f := probeDialFailure(timeout); strings.Contains(f.Reason+f.Next, "TUN") {
 		t.Fatalf("without TUN: %q / %q", f.Reason, f.Next)
+	}
+}
+
+// An SSH node that answers with another host key is named as such, ahead of
+// a refused fallback address, and the key it sent stays out of the log.
+func TestSSHHostKeyMismatchSurvivesFallbackAndRedaction(t *testing.T) {
+	store := useDiagnosticStore(t)
+	stream := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
+	const dial = "[TCP] dial CAGE --> site.example:443 error: ssh.example:22 connect error: "
+	const key = "AAAAbcd/ECH+XXX/EOF+1234"
+	for _, cause := range []string{"connection refused", "ssh: handshake failed: host key mismatch, server send: ssh-ed25519 " + key} {
+		if _, err := stream.Write([]byte(dial + cause + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-time.Minute)
+	failure, _, onlyTimeouts := coreDialFailure(since, false)
+	if failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "host-key" || onlyTimeouts {
+		t.Fatalf("missing SSH diagnosis: %+v", failure)
+	}
+	f := probeDialFailure(failure)
+	if !errors.Is(f, ErrProxyHandshakeFailed) || ExitProbeTransient(f) || !strings.Contains(f.Error(), "host-key-algorithms") {
+		t.Fatalf("unexpected SSH diagnosis: %v", f)
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Message, key) {
+			t.Fatal("server key appeared in diagnostics")
+		}
+	}
+	if got := diagnostics.Redact("ssh: handshake failed: host key mismatch, server send: ssh-ed25519 " + key); strings.Contains(got, key) {
+		t.Fatalf("server key survived redaction: %q", got)
 	}
 }

@@ -19,6 +19,8 @@ func TestClassifyDialFailure(t *testing.T) {
 		// Written by the bundled core v1.19.33 on Linux.
 		{"interface gone", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: no such device"`, DialStageBind, "interface-missing"},
 		{"name not found", dial + `node.example.com:443 connect error: dns resolve failed: couldn't find ip"`, DialStageResolve, "not-found"},
+		{"SSH host key algorithms", dial + "ssh: handshake failed: ssh: no common algorithm for host key", DialStageHandshake, "host-key"},
+		{"SSH verification", dial + "ssh: handshake failed: host key verification failed", DialStageHandshake, "host-key"},
 		{"peer domain timed out", dial + "resolve endpoint domain: context deadline exceeded", DialStageResolve, "unavailable"},
 		{"multiple peers", dial + "resolve endpoint domain for peer 3: dns resolve failed: couldn't find ip", DialStageResolve, "not-found"},
 		{"relayed domain", dial + "198.51.100.7:443 connect error: relay.example.com:443 connect error: no such host", DialStageResolve, "not-found"},

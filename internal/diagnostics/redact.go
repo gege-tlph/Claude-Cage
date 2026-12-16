@@ -19,6 +19,7 @@ var patterns = []struct {
 }{
 	{regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`), ""},
 	{regexp.MustCompile(`(?im)^(\s*(?:cookie|set-cookie|authorization|proxy-authorization)\s*[:=]).*$`), "${1} [redacted]"},
+	{regexp.MustCompile(`(?i)(host key mismatch, server send:)\s*[^\r\n"]+`), "${1} [redacted key]"},
 	{regexp.MustCompile(`(?is)-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]+-----|$)`), "[redacted key]"},
 	{regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `]+`), "[url]"},
 	{regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[a-z0-9._~+/=-]+`), "[redacted authorization]"},

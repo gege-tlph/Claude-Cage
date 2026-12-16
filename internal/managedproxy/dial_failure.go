@@ -112,6 +112,8 @@ var dialFailureRules = []struct {
 	pattern      *regexp.Regexp
 	stage, cause string
 }{
+	// A returned host key can contain ECH or EOF as part of its Base64.
+	{regexp.MustCompile(`(?i)\b(?:host key mismatch|host key verification failed|no common algorithm for host key)\b`), DialStageHandshake, "host-key"},
 	{realityFailureLine, DialStageHandshake, "reality"},
 	// Go's TLS: "EncryptedClientHelloConfigList contains no valid configs",
 	// "server rejected ECH" and other ECH failures.

@@ -407,6 +407,12 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 			most = k
 		}
 	}
+	// A refused fallback address cannot explain a confirmed identity failure
+	// on the address where SSH already reached the server.
+	hostKey := kind{managedproxy.DialStageHandshake, "host-key"}
+	if most.stage == managedproxy.DialStageConnect && counts[hostKey] > 0 {
+		most = hostKey
+	}
 	if counts[most] == 0 {
 		return failure, logged, false
 	}

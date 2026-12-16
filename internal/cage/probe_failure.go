@@ -230,6 +230,8 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		return probeReality(failure.Hop, errors.Join(ErrProxyHandshakeFailed, ErrRealityAuthFailed))
 	case "ech":
 		reason, next = fmt.Sprintf("原因是%s的 ECH 配置不可用或被服务端拒绝", node), "向服务商要有效的 ECH 配置后重新导入，或关闭节点的 ech-opts"
+	case "host-key":
+		reason, next = fmt.Sprintf("原因是%s的 SSH 主机密钥校验没有通过，或主机密钥算法不匹配", node), "经可信渠道向服务商核对公钥，再检查节点的 host-key 和 host-key-algorithms"
 	case "certificate":
 		reason, next = fmt.Sprintf("原因是%s的证书没有通过验证", node), "核对节点的 servername 和证书设置后重新导入"
 	case "not-tls":
