@@ -33,6 +33,18 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
     setActiveIndex(-1);
   }, [tab.id, url]);
 
+  // A navigation that stops without a new page (a 204 answer, a download)
+  // leaves the tab's address as it was: show it again, unless an edit not
+  // yet opened is in the field.
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    const ended = wasLoading.current && !tab.loading;
+    wasLoading.current = Boolean(tab.loading);
+    if (!ended || focused || typed) return;
+    setAddress(url);
+    setTyped("");
+  }, [tab.loading]);
+
   const loadFavorites = useCallback(async () => {
     const now = Date.now();
     if (now - lastFavoritesFetch.current < 4000) return;
