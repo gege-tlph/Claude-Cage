@@ -5148,6 +5148,7 @@
   "内置核心未就绪；不会直连回退": "Built-in core not ready; no direct-connection fallback",
   "代理配置无法读取，外网保持关闭": "The proxy configuration can't be read; internet access stays closed",
   "物理网卡已变化，正在重新绑定代理并检查出口": "The physical network adapter changed; rebinding the proxy and checking the exit",
+  "出口网卡已更改": "The outbound network adapter changed",
   "代理节点路由接口已变化，正在重新绑定代理并检查出口": "The proxy node's route interface changed; rebinding the proxy and checking the exit",
   "无法取得云端一次性入口": "Can't get a one-time cloud entry",
   "云端入口无效": "Invalid cloud entry",

@@ -517,7 +517,7 @@ func TestSettingsProbeRebindsActiveCoreOnlyWithoutBootstrapPreflight(t *testing.
 		restarts++
 		return os.WriteFile(filepath.Join(profile, "proxy", "config.yaml"), []byte("interface-name: wlp4s0\n"), 0600)
 	}
-	startPreflightProxy = func(context.Context, string, managedproxy.Store) (*managedproxy.PreflightProxy, error) {
+	startPreflightProxy = func(context.Context, string, managedproxy.Store, string) (*managedproxy.PreflightProxy, error) {
 		preflights++
 		return &managedproxy.PreflightProxy{Endpoint: preflightEndpoint}, nil
 	}

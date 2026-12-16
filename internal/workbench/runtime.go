@@ -863,11 +863,36 @@ func needsBootstrapPreflight(old, candidate cage.Config, p managedproxy.Store) b
 		(p.Selected != "" && !slices.Equal(p.NodeResolvers(), candidate.BootstrapEndpoints()))
 }
 
+// outboundInterfaceChanged: a settings draft binds the core to another card
+// than the saved setting.
+func (s *Server) outboundInterfaceChanged(prefs Preferences) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return prefs.OutboundInterface != s.preferences.OutboundInterface
+}
+
+// needsCandidatePreflight: a settings draft is tested on a core of its own,
+// not on the running one, when its node bootstrap DNS differs or it binds
+// another card. The running core still uses the saved resolvers and card.
+func (s *Server) needsCandidatePreflight(old, candidate cage.Config, p managedproxy.Store, prefs Preferences) bool {
+	return s.outboundInterfaceChanged(prefs) || needsBootstrapPreflight(old, candidate, p)
+}
+
+// startCandidateProxy starts the core a settings draft is tested on: the
+// applied node and routes, with the draft's DNS, bound to the draft's card.
+// The running core and the gate stay as they are.
+func (s *Server) startCandidateProxy(ctx context.Context, p managedproxy.Store, candidate cage.Config, prefs Preferences) (*managedproxy.PreflightProxy, error) {
+	p.GuestDNS = candidate.DNSEndpoints()
+	p.BootstrapDNS = candidate.BootstrapEndpoints()
+	return startPreflightProxy(ctx, s.profile, p, prefs.OutboundInterface)
+}
+
 // probeCandidateLocation probes exit IP and location for candidate settings.
 // When the effective node bootstrap DNS differs from the saved config or the
-// active core's resolvers, it validates through an isolated temporary core so
-// replacing a failing bootstrap resolver can recover without touching the
-// active proxy or guest gate (#748).
+// active core's resolvers, or the draft binds another card, it validates
+// through an isolated temporary core so replacing a failing bootstrap
+// resolver or card can recover without touching the active proxy or guest
+// gate (#748).
 func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage.Config, prefs Preferences) (Location, *cage.GateStatus, error) {
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
@@ -875,10 +900,8 @@ func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage
 	}
 	probeCfg := candidate
 	var observed *cage.GateStatus
-	if needsBootstrapPreflight(old, candidate, p) {
-		p.GuestDNS = candidate.DNSEndpoints()
-		p.BootstrapDNS = candidate.BootstrapEndpoints()
-		preflight, err := startPreflightProxy(ctx, s.profile, p)
+	if s.needsCandidatePreflight(old, candidate, p, prefs) {
+		preflight, err := s.startCandidateProxy(ctx, p, candidate, prefs)
 		if err != nil {
 			return Location{}, nil, err
 		}
@@ -1015,6 +1038,14 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 				_ = s.syncLoginPreferences(s.operationContext(), oldPrefs.ReuseClaudeLogin)
 			}
 		}()
+	}
+	if oldPrefs.OutboundInterface != v.Preferences.OutboundInterface && s.proxyCoreWanted() {
+		// The running core is still bound to the previous card. Close before
+		// the new card is saved: when binding it fails below, the network
+		// stays closed instead of staying open on the previous card.
+		if err := s.closeProxyGate("出口网卡已更改"); err != nil {
+			return err
+		}
 	}
 	if v.Config.RequireManagedProxy(s.profile) == nil {
 		err = s.saveExitPolicyConfig(v.Config)

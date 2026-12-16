@@ -57,6 +57,26 @@ func TestManualOutboundInterfaceIsTheOnlyCard(t *testing.T) {
 	}
 }
 
+// A settings draft's card is looked up as the draft names it, not as the
+// card in use; a draft card that cannot be used fails as the saved one would.
+func TestDraftOutboundInterfaceIsLookedUpOverTheCardInUse(t *testing.T) {
+	cards := []PhysicalNIC{
+		{Name: "Wi-Fi 2", IPv4: "10.0.0.8", DefaultRoute: true, Up: true},
+		{Name: "Ethernet", IPv4: "192.168.1.20", Up: true},
+	}
+	useOutbound(t, "Wi-Fi 2", cards, nil)
+	if name, err := PhysicalInterfaceFor(context.Background(), " Ethernet "); err != nil || name != "Ethernet" {
+		t.Fatalf("draft card: %q, %v", name, err)
+	}
+	name, err := PhysicalInterfaceFor(context.Background(), "Gone")
+	if f, ok := usererror.AsFailure(err); name != "" || !ok || f.Reason != "原因是找不到出口网卡「Gone」" {
+		t.Fatalf("missing draft card: %q, %v", name, err)
+	}
+	if name, err := PhysicalInterface(context.Background()); err != nil || name != "Wi-Fi 2" {
+		t.Fatalf("card in use changed: %q, %v", name, err)
+	}
+}
+
 func TestLoadOutboundInterfaceFromWorkbenchPreferences(t *testing.T) {
 	old := OutboundInterface()
 	t.Cleanup(func() { SetOutboundInterface(old) })

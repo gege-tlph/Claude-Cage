@@ -195,3 +195,61 @@ func TestSettingsSaveAppliesNodeOnceForRelayAndCard(t *testing.T) {
 		t.Fatalf("both changed: %d applies, want one more", reapplies)
 	}
 }
+
+// #1639: a draft that binds another card is checked on a core of its own on
+// that card, not through the running core on the saved one; the running
+// core and the open network stay. Saving it closes the network before the
+// card is saved, so a card that cannot be bound leaves it closed.
+func TestDraftCardIsCheckedOnItsOwnCoreAndSavedBehindAClosedGate(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	grantTestGate(t, gate)
+	s.publishGate(gate.Status())
+	oldPreflight, oldProbe, oldDNS, oldReapply, oldName := startPreflightProxy, probeEnvironmentLocation, checkDNSEndpoints, reapplyAfterSettings, managedproxy.OutboundInterface()
+	t.Cleanup(func() {
+		startPreflightProxy, probeEnvironmentLocation, checkDNSEndpoints, reapplyAfterSettings = oldPreflight, oldProbe, oldDNS, oldReapply
+		managedproxy.SetOutboundInterface(oldName)
+	})
+	const candidate = "socks5://cage:onetime@127.0.0.1:19878"
+	var cards []string
+	startPreflightProxy = func(_ context.Context, _ string, _ managedproxy.Store, card string) (*managedproxy.PreflightProxy, error) {
+		cards = append(cards, card)
+		return &managedproxy.PreflightProxy{Endpoint: candidate}, nil
+	}
+	probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+		if c.ProxyURL != candidate {
+			return Location{}, errors.New("probed through the running core")
+		}
+		return Location{IP: "8.8.8.8", CountryCode: "US", CheckedAt: time.Now()}, nil
+	}
+	var dnsVia string
+	checkDNSEndpoints = func(_ context.Context, c cage.Config, _ string) ([]cage.DNSEndpointCheck, error) {
+		dnsVia = c.ProxyURL
+		return []cage.DNSEndpointCheck{}, nil
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := settingsView(cfg, s.preferences)
+	view.OutboundInterface = "Ethernet"
+	body, _ := json.Marshal(view)
+	if w := request(s, "POST", "/api/settings/probe", s.origin, string(body), true); w.Code != 200 {
+		t.Fatalf("probe: %d %s", w.Code, w.Body)
+	}
+	if w := request(s, "POST", "/api/settings/dns-check", s.origin, string(body), true); w.Code != 200 || dnsVia != candidate {
+		t.Fatalf("DNS check through %q: %d %s", dnsVia, w.Code, w.Body)
+	}
+	if len(cards) != 2 || cards[0] != "Ethernet" || cards[1] != "Ethernet" || gate.Status().Mode != cage.GateOpen || s.preferences.OutboundInterface != "" {
+		t.Fatalf("draft checks: cards %v, gate %s, saved %q", cards, gate.Status().Mode, s.preferences.OutboundInterface)
+	}
+	reapplyAfterSettings = func(*Server) error {
+		return usererror.Because("原因是找不到出口网卡「Ethernet」", "把出口网卡改回自动，或换一张网卡", nil, usererror.ToolInterfaceAuto, usererror.ToolSettingsNetwork)
+	}
+	_, prefs, err := proposedSettings(view, cfg, s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.apply(savedProfile{cfg, prefs}, true); err == nil || s.preferences.OutboundInterface != "Ethernet" || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("save: err %v, saved %q, gate %s", err, s.preferences.OutboundInterface, gate.Status().Mode)
+	}
+}

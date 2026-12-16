@@ -1108,9 +1108,10 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	// A candidate bootstrap DNS is tested on an isolated preflight core, so the
-	// active core is only rebound when the probe will actually use it.
-	if !needsBootstrapPreflight(old, v.Config, p) {
+	// A candidate bootstrap DNS or card is tested on an isolated preflight
+	// core, so the active core is only rebound when the probe will actually
+	// use it.
+	if !s.needsCandidatePreflight(old, v.Config, p, v.Preferences) {
 		// A stopped environment has no running core to verify the exit with.
 		if !s.vmRunning() {
 			checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -1162,9 +1163,12 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, loc)
 }
 
+var checkDNSEndpoints = cage.CheckDNS
+
 // dnsCheck queries a settings draft's encrypted DNS endpoints for the Debian
 // source through the selected proxy. A first installation whose APT cannot
-// resolve can test and change them before continuing (#815).
+// resolve can test and change them before continuing (#815). A draft that
+// binds another card is checked through a core of its own on that card.
 func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.proposed(w, r)
 	if !ok {
@@ -1176,8 +1180,22 @@ func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
+	if s.outboundInterfaceChanged(v.Preferences) {
+		p, err := managedproxy.Applied(s.profile, v.Config.ProxyURL, v.Config.ProxyRevision)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		preflight, err := s.startCandidateProxy(ctx, p, v.Config, v.Preferences)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		defer preflight.Close()
+		v.Config.ProxyURL = preflight.Endpoint
+	}
 	started := time.Now()
-	checks, err := cage.CheckDNS(ctx, v.Config, cage.DNSCheckHost)
+	checks, err := checkDNSEndpoints(ctx, v.Config, cage.DNSCheckHost)
 	if err != nil {
 		requestError(w, err)
 		return

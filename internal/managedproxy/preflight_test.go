@@ -245,14 +245,14 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		preflightPhysicalInterface, preflightCorePath = oldIface, oldCore
 	})
 	mockHostNetwork(t, nil, func(netip.Addr) (netip.Addr, bool) { return netip.Addr{}, false })
-	preflightPhysicalInterface = func(context.Context) (string, error) { return "en0", nil }
+	preflightPhysicalInterface = func(context.Context, string) (string, error) { return "en0", nil }
 	preflightCorePath = func() (string, error) { return wrapper, nil }
 
 	candidate := s
 	candidate.BootstrapDNS = []string{"https://223.6.6.6/dns-query", "https://1.12.12.12/dns-query"}
 	candidate.GuestDNS = []string{"https://dns.quad9.net/dns-query"}
 
-	preflight, err := StartPreflight(t.Context(), profile, candidate)
+	preflight, err := StartPreflight(t.Context(), profile, candidate, "")
 	if err != nil {
 		t.Fatalf("StartPreflight failed: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	unready, err := StartPreflight(ctx, profile, candidate)
+	unready, err := StartPreflight(ctx, profile, candidate, "")
 	if unready != nil {
 		unready.Close()
 		t.Fatal("returned a candidate endpoint without a listening proxy")
@@ -374,7 +374,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		if err := os.WriteFile(modeFile, []byte(tc.mode), 0600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := StartPreflight(t.Context(), profile, candidate)
+		_, err := StartPreflight(t.Context(), profile, candidate, "")
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != tc.code || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), profile) {
 			t.Errorf("%s: want status %d and %q without private paths, got %v", tc.mode, tc.code, tc.message, err)
@@ -393,7 +393,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 	// #1408: failing to launch the executable says nothing about the candidate.
 	missing := filepath.Join(profile, "private-core-path")
 	preflightCorePath = func() (string, error) { return missing, nil }
-	_, err = StartPreflight(t.Context(), profile, candidate)
+	_, err = StartPreflight(t.Context(), profile, candidate, "")
 	preflightCorePath = func() (string, error) { return wrapper, nil }
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "无法启动") || strings.Contains(err.Error(), missing) {
 		t.Errorf("launch failure misreported: %v", err)
@@ -404,7 +404,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		t.Fatal(err)
 	}
 	started := time.Now()
-	if _, err := StartPreflight(t.Context(), profile, candidate); err == nil {
+	if _, err := StartPreflight(t.Context(), profile, candidate, ""); err == nil {
 		t.Fatal("expected early exit error")
 	} else if time.Since(started) > 5*time.Second {
 		t.Fatalf("early exit waited too long: %v", time.Since(started))
@@ -445,9 +445,9 @@ func TestStartPreflightWithRealBundledMihomo(t *testing.T) {
 			iface = "lo"
 		}
 	}
-	preflightPhysicalInterface = func(context.Context) (string, error) { return iface, nil }
+	preflightPhysicalInterface = func(context.Context, string) (string, error) { return iface, nil }
 
-	preflight, err := StartPreflight(t.Context(), profile, s)
+	preflight, err := StartPreflight(t.Context(), profile, s, "")
 	if err != nil {
 		t.Fatalf("real mihomo preflight failed: %v", err)
 	}

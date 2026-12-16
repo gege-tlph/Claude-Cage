@@ -41,7 +41,14 @@ var (
 // the only one used then: when it is missing, not connected or without
 // IPv4, this fails rather than falling back to another card (D31).
 func PhysicalInterface(ctx context.Context) (string, error) {
-	if name := OutboundInterface(); name != "" {
+	return PhysicalInterfaceFor(ctx, OutboundInterface())
+}
+
+// PhysicalInterfaceFor is PhysicalInterface for the card setting outbound
+// (empty: automatic) in place of the one in use, as a settings draft that
+// has not been saved names it.
+func PhysicalInterfaceFor(ctx context.Context, outbound string) (string, error) {
+	if name := strings.TrimSpace(outbound); name != "" {
 		return manualInterface(ctx, name)
 	}
 	if runtime.GOOS == "windows" {
