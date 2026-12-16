@@ -38,7 +38,7 @@ import "./proxy-layout.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
-import { isSourceFormDirty } from "./proxy-source-form.mjs";
+import { editableSourceNodes, isSourceFormDirty, nodeEditChanges, nodeEditOf } from "./proxy-source-form.mjs";
 import { FailureCard } from "./failure-card";
 import { failureOf } from "./failure-text.mjs";
 import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, repairAfterRouteDropped, restartEnvironment, restoreFerry } from "./failure-flows.mjs";
@@ -123,7 +123,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [notice, setNotice] = useState(""),
     [delays, setDelays] = useState({}),
     [fastest, setFastest] = useState(""),
-    [nodeEdit, setNodeEdit] = useState({ id: "", server: "", port: "" }),
+    [nodeEdit, setNodeEdit] = useState(nodeEditOf(null)),
     [connections, setConnections] = useState({ connections: [] }),
     [logs, setLogs] = useState([]),
     [port, setPort] = useState("17896"),
@@ -512,10 +512,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     }
     importPhase.finish(await mutate(form.id ? "edit" : "import", value));
   };
-  const editNodeAddress = () => {
-    const port = Number(nodeEdit.port);
-    if (!nodeEdit.id || !nodeEdit.server.trim() || !Number.isInteger(port) || port < 1 || port > 65535) return;
-    mutate("edit-node", { id: form.id, node_id: nodeEdit.id, server: nodeEdit.server.trim(), server_port: port });
+  // 编辑来源's node editor: a node's address (local sources) and a REALITY
+  // node's X25519-MLKEM768 choice; saving sends only what changed.
+  const editedSource = form?.id ? { ...proxy?.sources?.find((src) => src.id === form.id), remote: form.remote } : null;
+  const nodeChange = nodeEditChanges(editedSource, nodeEdit);
+  const saveNode = () => {
+    if (nodeChange.changed && nodeChange.valid) mutate("edit-node", nodeChange.input);
   };
   const savedRoute = hopsFromProxy(proxy) || (proxy?.route?.length
     ? proxy.route
@@ -746,6 +748,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       disabled={
         busy ||
         readingFile ||
+        (form.id && nodeChange.changed) ||
         (!form.id &&
           (mode === "url"
             ? !form.url.trim() || !form.name
@@ -1229,8 +1232,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                       interval_hours: s.interval_hours,
                       remote: s.remote,
                     });
-                    const first = !s.remote && s.nodes.find((node) => !node.multiple_endpoints);
-                    setNodeEdit(first ? { id: first.id, server: String(first.server ?? ""), port: String(first.port ?? "") } : { id: "", server: "", port: "" });
+                    setNodeEdit(nodeEditOf(editableSourceNodes(s)[0]));
                     setMode("url");
                   }}
                 >
@@ -1390,54 +1392,64 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </label>
                 </>
               )}
-              {form.id && !form.remote && (() => {
-                const source = proxy.sources.find((src) => src.id === form.id);
-                // A WireGuard node with several peers has no single address.
-                const nodesOfSource = source?.nodes.filter((node) => !node.multiple_endpoints) ?? [];
-                return (
-                  <>
-                    {nodesOfSource.length > 0 && <div className="proxy-node-edit">
-                      <strong>{tr("修改节点地址")}</strong>
-                      <div className="field-row">
-                        <label>
-                          {tr("节点")}
-                          <InlineSelect
-                            aria-label={tr("节点")}
-                            value={nodeEdit.id}
-                            disabled={busy}
-                            onValueChange={(value) => {
-                              const n = nodesOfSource.find((x) => x.id === value);
-                              setNodeEdit({ id: value, server: String(n?.server ?? ""), port: String(n?.port ?? "") });
-                            }}
-                          >
-                            {nodesOfSource.map((n) => (
-                              <option key={n.id} value={n.id}>{n.name}</option>
-                            ))}
-                          </InlineSelect>
-                        </label>
-                        <label>
-                          {tr("服务器")}
-                          <input value={nodeEdit.server} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, server: e.target.value })} />
-                        </label>
-                        <label>
-                          {tr("端口")}
-                          <input inputMode="numeric" value={nodeEdit.port} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, port: e.target.value })} />
-                        </label>
-                      </div>
-                      <button type="button" disabled={busy || !nodeEdit.id || !nodeEdit.server.trim() || !nodeEdit.port} onClick={editNodeAddress}>
-                        {tr("保存地址")}
-                      </button>
-                    </div>}
-                    <ProxyYAMLInput
-                      content={form.content}
-                      disabled={busy}
-                      onReadingChange={setReadingFile}
-                      onContentChange={(content) => setForm((old) => ({ ...old, content }))}
-                      onFileRead={(_, content) => setForm((old) => ({ ...old, content }))}
-                    />
-                  </>
-                );
+              {form.id && (() => {
+                const nodesOfSource = editableSourceNodes(editedSource);
+                const node = nodesOfSource.find((item) => item.id === nodeEdit.id);
+                const reality = Boolean(node?.reality_mlkem);
+                return node && <div className="proxy-node-edit">
+                  <strong>{reality ? tr("节点配置") : tr("修改节点地址")}</strong>
+                  <div className="field-row">
+                    <label>
+                      {tr("节点")}
+                      <InlineSelect
+                        aria-label={tr("节点")}
+                        value={nodeEdit.id}
+                        disabled={busy}
+                        onValueChange={(value) => setNodeEdit(nodeEditOf(nodesOfSource.find((x) => x.id === value)))}
+                      >
+                        {nodesOfSource.map((n) => (
+                          <option key={n.id} value={n.id}>{n.name}</option>
+                        ))}
+                      </InlineSelect>
+                    </label>
+                    {reality && <label title={tr("选「始终开启」或「始终关闭」后，来源刷新时保留这个选择")}>
+                      X25519-MLKEM768
+                      <InlineSelect
+                        aria-label="X25519-MLKEM768"
+                        value={nodeEdit.exchange}
+                        disabled={busy}
+                        onValueChange={(value) => setNodeEdit({ ...nodeEdit, exchange: value })}
+                      >
+                        <option value="source">{tr("跟随来源")}</option>
+                        <option value="on">{tr("始终开启")}</option>
+                        <option value="off">{tr("始终关闭")}</option>
+                      </InlineSelect>
+                    </label>}
+                    {!form.remote && <>
+                      <label>
+                        {tr("服务器")}
+                        <input value={nodeEdit.server} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, server: e.target.value })} />
+                      </label>
+                      <label>
+                        {tr("端口")}
+                        <input inputMode="numeric" value={nodeEdit.port} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, port: e.target.value })} />
+                      </label>
+                    </>}
+                  </div>
+                  <button type="button" disabled={busy || !nodeChange.changed || !nodeChange.valid} onClick={saveNode}>
+                    {reality ? tr("保存节点设置") : tr("保存地址")}
+                  </button>
+                </div>;
               })()}
+              {form.id && !form.remote && (
+                <ProxyYAMLInput
+                  content={form.content}
+                  disabled={busy}
+                  onReadingChange={setReadingFile}
+                  onContentChange={(content) => setForm((old) => ({ ...old, content }))}
+                  onFileRead={(_, content) => setForm((old) => ({ ...old, content }))}
+                />
+              )}
               {mode === "file" && !form.id && (
                 <ProxyYAMLInput
                   content={form.content}
