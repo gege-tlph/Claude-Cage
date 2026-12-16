@@ -385,7 +385,7 @@ func queryInfrastructureDNS(ctx context.Context, client *http.Client, server str
 // BundledCoreVersion is the Mihomo release packaging/proxy-core.json pins;
 // TestBundledCoreVersionMatchesThePin keeps the two the same, so a core update
 // also moves the subscription User-Agent (upstream issue #1594).
-const BundledCoreVersion = "v1.19.34"
+const BundledCoreVersion = "v1.19.35"
 
 // subscriptionUserAgent matches the bundled Mihomo core version without
 // exposing any product-specific identifier to subscription providers.

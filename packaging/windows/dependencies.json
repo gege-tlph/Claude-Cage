@@ -4,19 +4,19 @@
     "runtimeVersion": "10.0.15"
   },
   "mihomo": {
-    "version": "v1.19.34",
-    "file": "mihomo-windows-amd64-compatible-v1.19.34.zip",
-    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-windows-amd64-compatible-v1.19.34.zip",
+    "version": "v1.19.35",
+    "file": "mihomo-windows-amd64-compatible-v1.19.35.zip",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip",
     "algorithm": "SHA256",
-    "hash": "cd6738d4648cc1a5f48049a1343b697ab510889d648f045c5c780fc1ab443a79",
-    "source": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.34.tar.gz"
+    "hash": "ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a",
+    "source": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz"
   },
   "mihomoSource": {
-    "version": "v1.19.34",
-    "file": "mihomo-v1.19.34-source.tar.gz",
-    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.34.tar.gz",
+    "version": "v1.19.35",
+    "file": "mihomo-v1.19.35-source.tar.gz",
+    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz",
     "algorithm": "SHA256",
-    "hash": "e3284a44f1052f1c454c90d418faa244516c2470bf232b455ea18fc4f5fa6028"
+    "hash": "e12ba99db5c0d551c32d1701e86e06827942c2e87e675570cdcffacc08fa5647"
   },
   "conpty": {
     "version": "1.25.261109001",
