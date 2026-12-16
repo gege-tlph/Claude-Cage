@@ -53,13 +53,28 @@ const (
 	hostCPUWatch = 90 * time.Second
 )
 
-// serialOffset: where the serial console of a start begins, the log being
-// kept across starts or not.
-func serialOffset(instanceDir string) int64 {
-	if info, err := os.Stat(filepath.Join(instanceDir, filenames.SerialLog)); err == nil {
-		return info.Size()
+// serialStart: where the serial console of a start begins. The HCS driver
+// appends to the log across starts; QEMU's driver removes it and writes a new
+// one, read then from its beginning whatever its size.
+type serialStart struct {
+	file   os.FileInfo
+	offset int64
+}
+
+// serialOffset takes the log as it is before a start. The file's identity
+// comes from its open handle: on Windows a FileInfo from a path reads it
+// later, by then from the log that replaced it.
+func serialOffset(instanceDir string) serialStart {
+	f, err := os.Open(filepath.Join(instanceDir, filenames.SerialLog))
+	if err != nil {
+		return serialStart{}
 	}
-	return 0
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return serialStart{}
+	}
+	return serialStart{file: info, offset: info.Size()}
 }
 
 // hostCPUBootFailure reads the console of a start: a kernel panic, or a
@@ -73,7 +88,7 @@ func hostCPUBootFailure(console []byte) (kernel, failed bool) {
 // guest the host's processor and whose console shows no kernel in time, a
 // panic or a reset; kernel is set once its console shows the kernel. It
 // returns when the start ends or the boot is past.
-func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, instanceDir string, since time.Time, offset int64, kernel *atomic.Bool) {
+func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, instanceDir string, since time.Time, start serialStart, kernel *atomic.Bool) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var chosen, kernelAt time.Time
@@ -95,7 +110,7 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 				}
 				chosen = now
 			}
-			booted, failed := hostCPUBootFailure(readConsole(instanceDir, offset))
+			booted, failed := hostCPUBootFailure(readConsole(instanceDir, start))
 			if booted {
 				kernel.Store(true)
 			}
@@ -117,9 +132,9 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 	}
 }
 
-// readConsole: the serial console written since offset (all of it when the
-// log was started again), at most its last 4 MiB.
-func readConsole(instanceDir string, offset int64) []byte {
+// readConsole: the serial console written since start (all of it when the
+// log is another file or was started again), at most its last 4 MiB.
+func readConsole(instanceDir string, start serialStart) []byte {
 	f, err := os.Open(filepath.Join(instanceDir, filenames.SerialLog))
 	if err != nil {
 		return nil
@@ -129,7 +144,8 @@ func readConsole(instanceDir string, offset int64) []byte {
 	if err != nil {
 		return nil
 	}
-	if info.Size() < offset {
+	offset := start.offset
+	if start.file == nil || !os.SameFile(start.file, info) || info.Size() < offset {
 		offset = 0
 	}
 	if info.Size()-offset > 4<<20 {

@@ -95,3 +95,40 @@ func TestHostCPURetry(t *testing.T) {
 		}
 	}
 }
+
+// QEMU's driver replaces the serial log at each start: the new log is read
+// from its beginning even once it is longer than the old one, so its kernel
+// banner is seen. The HCS driver appends: only what this start wrote counts.
+func TestReadConsoleFollowsAReplacedLog(t *testing.T) {
+	filler := strings.Repeat("firmware line\n", 200)
+	for _, replaced := range []bool{true, false} {
+		dir := t.TempDir()
+		serial := filepath.Join(dir, "serial.log")
+		if err := os.WriteFile(serial, []byte("Linux version old boot\n"+filler), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := serialOffset(dir)
+		if replaced {
+			if err := os.Remove(serial); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(serial, []byte("Linux version new boot\n"+filler+filler), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			f, err := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.WriteString("Linux version new boot\n")
+			_ = f.Close()
+		}
+		console := readConsole(dir, start)
+		if !strings.HasPrefix(string(console), "Linux version new boot\n") {
+			t.Fatalf("replaced=%v: console starts %q", replaced, console[:min(len(console), 40)])
+		}
+		if kernel, failed := hostCPUBootFailure(console); !kernel || failed {
+			t.Fatalf("replaced=%v: kernel %v failed %v", replaced, kernel, failed)
+		}
+	}
+}
