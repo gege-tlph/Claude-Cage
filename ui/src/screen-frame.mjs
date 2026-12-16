@@ -37,8 +37,21 @@ export function freezeFrame(canvas, frame) {
   canvas.removeAttribute("tabindex");
   canvas.style.removeProperty("cursor");
   canvas.style.margin = "auto";
+  releaseFrame(frame, canvas);
   frame.replaceChildren(canvas);
   return true;
+}
+
+// Empties frame. A WebView keeps a canvas's pixels until the element is
+// collected; noVNC left the frozen one to the page, so its pixels go here.
+export function releaseFrame(frame, keep = null) {
+  if (!frame) return;
+  for (const canvas of frame.querySelectorAll("canvas")) {
+    if (canvas === keep) continue;
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  if (!keep) frame.replaceChildren();
 }
 
 // The mouse button held on the screen, in framebuffer pixels where it was

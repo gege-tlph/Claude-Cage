@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { freezeFrame, heldPointer, onFirstFrame, releasePointer } from "./screen-frame.mjs";
+import { freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
 
 // noVNC's Display: flip() draws now, or queues while decoded images wait.
 class Display {
@@ -45,12 +45,29 @@ test("the last frame moves into the frozen layer without its focus and cursor", 
     removeAttribute: name => removed.push(name),
   };
   let children = [];
-  const frame = { replaceChildren: (...nodes) => { children = nodes; } };
+  const frame = { replaceChildren: (...nodes) => { children = nodes; }, querySelectorAll: () => children };
   assert.equal(freezeFrame(canvas, frame), true);
   assert.deepEqual(children, [canvas]);
   assert.deepEqual(removed.sort(), ["cursor", "tabindex"]);
   assert.equal(canvas.style.margin, "auto");
   assert.equal(freezeFrame({ ...canvas, width: 0 }, frame), false, "a connection that drew nothing leaves no frame");
+  assert.deepEqual(children, [canvas]);
+});
+
+test("a frozen frame's pixels are released when the layer lets it go or a newer one replaces it", () => {
+  const canvas = (width, height) => ({ width, height, style: { margin: "", removeProperty() {} }, removeAttribute() {} });
+  let children = [];
+  const frame = { replaceChildren: (...nodes) => { children = nodes; }, querySelectorAll: () => children };
+  const first = canvas(1600, 1000), second = canvas(1280, 800);
+  freezeFrame(first, frame);
+  freezeFrame(second, frame);
+  assert.deepEqual(children, [second]);
+  assert.deepEqual([first.width, first.height], [0, 0], "the replaced frame still holds its pixels");
+  assert.deepEqual([second.width, second.height], [1280, 800]);
+  releaseFrame(frame);
+  assert.deepEqual(children, []);
+  assert.deepEqual([second.width, second.height], [0, 0]);
+  assert.doesNotThrow(() => releaseFrame(null));
 });
 
 // Listeners by type, as an EventTarget keeps them.
