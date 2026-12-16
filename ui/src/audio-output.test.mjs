@@ -89,72 +89,32 @@ async function connected(h) {
   await flush();
   const ws = h.sockets.at(-1);
   ws.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
-  ws.onmessage({ data: JSON.stringify({ demand: false }) });
   await flush();
   return ws;
 }
 
-test("silent guest suspends the host audio device and does not play PCM", async () => {
+test("PCM from /audio plays as it arrives", async () => {
   const h = createHarness();
   try {
-    h.output.setActive(true);
-    await flush();
-    await flush();
-    assert.equal(h.sockets.length, 1, "the watcher socket stays up so playback can start later");
-    const ws = h.sockets[0];
-    ws.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
-    ws.onmessage({ data: JSON.stringify({ demand: false }) });
-    await flush();
-    assert.equal(h.context.state, "suspended");
-    assert.ok(h.context.suspends >= 1);
-    assert.equal(h.states.at(-1), "idle");
-    const frame = new ArrayBuffer(8);
-    ws.onmessage({ data: frame });
-    assert.equal(h.posted.includes(frame), false, "PCM must not reach the worklet while the guest is silent");
-    assert.equal(ws.closed, false);
-  } finally {
-    h.output.close();
-  }
-});
-
-test("guest playback resumes the host audio device and forwards PCM", async () => {
-  const h = createHarness();
-  try {
-    h.output.setActive(true);
-    await flush();
-    await flush();
-    const ws = h.sockets[0];
-    ws.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
-    ws.onmessage({ data: JSON.stringify({ demand: false }) });
-    await flush();
-    const suspends = h.context.suspends;
-    ws.onmessage({ data: JSON.stringify({ demand: true }) });
-    await flush();
+    const ws = await connected(h);
+    assert.match(ws.url, /\/audio$/);
     assert.equal(h.context.state, "running");
     const frame = new ArrayBuffer(8);
     ws.onmessage({ data: frame });
     assert.equal(h.posted.at(-1), frame);
     assert.equal(h.states.at(-1), "playing");
-    ws.onmessage({ data: JSON.stringify({ demand: false }) });
-    await flush();
-    assert.ok(h.context.suspends > suspends);
-    assert.equal(h.context.state, "suspended");
-    assert.equal(h.states.at(-1), "idle");
     assert.equal(ws.closed, false);
   } finally {
     h.output.close();
   }
 });
 
-test("keys and clicks while idle neither wake the device nor open another stream", async () => {
+test("keys and clicks while connected do not open another stream", async () => {
   const h = createHarness();
   try {
     await connected(h);
-    const { resumes, suspends } = h.context;
     for (let i = 0; i < 5; i++) h.output.activate();
     await flush();
-    assert.equal(h.context.resumes, resumes, "typing must not resume a device that has nothing to play");
-    assert.equal(h.context.suspends, suspends);
     assert.equal(h.sockets.length, 1);
     assert.equal(h.calls.api, 1);
   } finally {
@@ -162,16 +122,12 @@ test("keys and clicks while idle neither wake the device nor open another stream
   }
 });
 
-test("a dropped stream releases the device, backs off, and stops after the last attempt (#1613)", async () => {
+test("a dropped stream backs off and stops after the last attempt (#1613)", async () => {
   const h = createHarness();
   try {
     const ws = await connected(h);
-    ws.onmessage({ data: JSON.stringify({ demand: true }) });
-    await flush();
-    assert.equal(h.context.state, "running");
     ws.close();
     await flush();
-    assert.equal(h.context.state, "suspended", "no stream, so nothing may keep the device running");
     assert.equal(h.states.at(-1), "disconnected");
     assert.equal(h.timers.at(-1).delay, audioRetryDelay(1));
     // A key during the wait does not reconnect early.
@@ -219,27 +175,6 @@ test("a confirmed stream clears earlier failures", async () => {
     await flush();
     h.sockets.at(-1).onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
     assert.equal(h.output.failures, 0);
-  } finally {
-    h.output.close();
-  }
-});
-
-test("asks for demand messages and plays PCM from a server that never sends them", async () => {
-  const h = createHarness();
-  try {
-    h.output.setActive(true);
-    await flush();
-    await flush();
-    const ws = h.sockets[0];
-    assert.match(ws.url, /\/audio\?demand=1$/);
-    ws.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 2 }) });
-    await flush();
-    const frame = new ArrayBuffer(8);
-    ws.onmessage({ data: frame });
-    await flush();
-    assert.equal(h.posted.includes(frame), true, "an older server's PCM must still play");
-    assert.equal(h.context.state, "running");
-    assert.equal(ws.closed, false);
   } finally {
     h.output.close();
   }
