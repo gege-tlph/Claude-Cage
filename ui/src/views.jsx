@@ -109,7 +109,10 @@ export const RemoteView = forwardRef(function RemoteView(
       stopMotion;
     setSizeError(false);
     const desktopPrefix = desktop ? "/claude-desktop" : "";
-    api(`${desktopPrefix}/vnc-credentials`)
+    // A hidden or unmounted screen drops its unanswered credentials request:
+    // only the next connection's answer opens a session.
+    const credentials = new AbortController();
+    api(`${desktopPrefix}/vnc-credentials`, undefined, "GET", {}, { signal: credentials.signal })
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
         if (disposed) return;
         client = new RFB(
@@ -257,6 +260,7 @@ export const RemoteView = forwardRef(function RemoteView(
       .catch(link.fail);
     return () => {
       disposed = true;
+      credentials.abort();
       link.close();
       sizing?.dispose();
       displayResize.current = null;

@@ -884,7 +884,10 @@ export function DesktopPane({
       sizing = undefined;
       sizingRef.current = null;
     };
-    api(path + "/vnc-credentials")
+    // A hidden or unmounted screen drops its unanswered credentials request:
+    // only the next connection's answer opens a session.
+    const credentials = new AbortController();
+    api(path + "/vnc-credentials", undefined, "GET", {}, { signal: credentials.signal })
       .then(({ password, native_input, display_scale, dynamic_scale }) => {
         if (!live) return;
         client = new RFB(container, runtimeSocketURL(path + "/vnc"), {
@@ -1015,6 +1018,7 @@ export function DesktopPane({
       .catch(link.fail);
     return () => {
       live = false;
+      credentials.abort();
       link.close();
       stopSizing();
       input.current?.dispose();
