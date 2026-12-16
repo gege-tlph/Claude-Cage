@@ -8,11 +8,17 @@ const writes = [];
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
 const { browser, page, state, errors } = await createWorkbench({
   mockWebSockets: false, url: display.url,
-  nativeRequest: body => { if (body.action === "clipboardWrite") writes.push(body.text); return true; },
+  // The native clipboard is written against the revision read when the copy was prepared.
+  nativeRequest: body => {
+    if (body.action === "clipboardRevision") return 1;
+    if (body.action === "clipboardSyncWrite") { writes.push(body.text); return {}; }
+    return true;
+  },
 });
 await page.addInitScript(() => {
   window.EventSource = class extends EventTarget {
-    constructor() { super(); window.metadataEvents = this; queueMicrotask(() => this.onopen?.()); }
+    // Only the browser stream; the page also opens one for notifications.
+    constructor(url) { super(); if (String(url).includes("/browser/events")) window.metadataEvents = this; queueMicrotask(() => this.onopen?.()); }
     close() {}
   };
 });
