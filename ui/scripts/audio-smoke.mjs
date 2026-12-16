@@ -33,10 +33,14 @@ const packet = Buffer.alloc(3840), silence = Buffer.alloc(3840);
 let continuous = true, pulse = false;
 for (let i = 0; i < 960; i++) for (let channel = 0; channel < 2; channel++) packet.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 1000 / 48000) * 10000), i * 4 + channel * 2);
 await page.routeWebSocket("**/api/audio**", socket => {
+  assert.equal(new URL(socket.url()).searchParams.get("silence"), "compact");
+  let silent = 0;
   connected++; open++;
   socket.send(JSON.stringify(format));
   const timer = setInterval(() => {
-    socket.send(continuous || pulse ? packet : silence);
+    if (continuous || pulse) silent = 0;
+    else silent++;
+    if (silent <= 51 || silent % 50 === 1) socket.send(continuous || pulse ? packet : silence);
     pulse = false;
   }, 20);
   timers.add(timer);
@@ -125,13 +129,29 @@ try {
   assert.equal(open, 1, "silence must not disconnect the output monitor");
   await page.evaluate(() => { window.testAudioAnalyser.fftSize = 8192; });
   assert.ok(await rms() < 0.001, "output must be silent before the test pulse");
+  // Capture the short pulse on the audio thread. A busy browser can miss
+  // the entire notification between two Playwright analyser reads.
+  await page.evaluate(async () => {
+    const source = `registerProcessor("pulse-meter", class extends AudioWorkletProcessor {
+      process(inputs) {
+        const samples = inputs[0]?.[0];
+        if (!samples) return true;
+        const rms = Math.sqrt(samples.reduce((sum, v) => sum + v*v, 0) / samples.length);
+        if (rms > .025) this.port.postMessage(rms);
+        return rms <= .025;
+      }
+    });`;
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    try { await window.testAudioContext.audioWorklet.addModule(url); }
+    finally { URL.revokeObjectURL(url); }
+    const meter = new AudioWorkletNode(window.testAudioContext, "pulse-meter");
+    window.pulseRMS = new Promise(resolve => { meter.port.onmessage = event => resolve(event.data); });
+    window.testAudioGain.connect(meter).connect(window.testAudioContext.destination);
+  });
   pulse = true;
-  let peak = 0;
-  for (let i = 0; i < 100; i++) {
-    peak = Math.max(peak, await rms());
-    if (peak > .025) break;
-    await page.waitForTimeout(10);
-  }
+  const peak = await page.evaluate(() => Promise.race([
+    window.pulseRMS, new Promise(resolve => setTimeout(() => resolve(0), 2500)),
+  ]));
   assert.ok(peak > .025, `lost 20 ms notification after silence: RMS ${peak}`);
   await page.getByRole("button", { name: "停止测试环境" }).click();
   await waitFor(() => open === 0);

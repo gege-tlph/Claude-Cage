@@ -149,7 +149,7 @@ export class AudioOutput {
       if (!live()) return;
       if (format.format !== "s16le" || format.sample_rate !== 48000 || format.channels !== 2) throw new Error("声音格式不兼容");
       this.onError("");
-      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio"));
+      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio?silence=compact"));
       socket.binaryType = "arraybuffer";
       this.socket = socket;
       const opened = this.deps.now();

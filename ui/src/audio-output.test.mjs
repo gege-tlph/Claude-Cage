@@ -60,12 +60,12 @@ function tone() {
   return data;
 }
 
-test("PCM from /audio plays as it arrives", async t => {
+test("PCM plays as it arrives, and the stream asks for compact silence", async t => {
   const h = harness(t);
   h.player.setActive(true);
   await flush();
   const [socket] = h.sockets;
-  assert.equal(socket.url, "/audio");
+  assert.equal(socket.url, "/audio?silence=compact");
   socket.header();
   socket.send(tone());
   assert.equal(h.state, "playing");
