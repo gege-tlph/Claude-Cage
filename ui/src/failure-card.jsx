@@ -31,6 +31,8 @@ const TOOLS = {
   diagnostics: { label: "导出诊断包", icon: <ArrowDownToLine size={15} />, busy: "导出中", waits: true },
   log: { label: "操作日志", icon: <LogIcon /> },
   checklist: { label: "查看检查清单", icon: <ListChecks size={15} /> },
+  // 设置 › 关于, where the environment components are updated.
+  "settings:about": { label: "查看并更新", icon: <RefreshCw size={15} />, settings: true },
   "settings:network": { label: "网络与代理", icon: <Globe2 size={15} />, settings: true },
   "settings:dns": { label: "加密 DNS", icon: <SlidersHorizontal size={15} />, settings: true },
   "settings:project": { label: "环境与恢复", icon: <RotateCcw size={15} />, settings: true },
@@ -115,6 +117,14 @@ function namedReason(failure, tr) {
   return reason.replace(tr("所选节点"), tr("「{0}」", failure.subject));
 }
 
+// A note that opens with the card's lead goes on from after it: 「环境组件
+// 需要更新，请先保存…」 under 「环境组件需要更新」 reads 「请先保存…」.
+export function afterLead(note, lead) {
+  if (!lead || !note.startsWith(lead)) return note;
+  const rest = note.slice(lead.length).replace(/^[，,。.；;：:\s]+/, "");
+  return rest || note;
+}
+
 // Keeps a value in parentheses on one line: 「（10 分钟）」.
 function Unbroken({ text }) {
   const parts = text.split(/(（[^）]{1,24}）|\([^)]{1,24}\))/);
@@ -123,6 +133,8 @@ function Unbroken({ text }) {
 
 // FailureCard shows a failure in three lines: what failed and why, the
 // suggestion (下一步 for a notice), and tool buttons, the suggested one first.
+// A state notice (safety-state welcomeNotice) has a note in place of the
+// suggestion: the backend's sentence under the state's name, unlabelled.
 // Its color follows the level. onTool(name) runs every tool but the log,
 // checklist and diagnostics, each carrying the whole flow through; tools
 // listed in hide are left out (a page does not offer to open itself).
@@ -153,6 +165,7 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
       {reason && <>{failure.lead ? tr("，") : ""}<Unbroken text={reason} /></>}
       {failure.raw && <span className="failure-card-raw">{tr("（最后一条错误：{0}）", failure.raw)}</span>}
     </p>
+    {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), failure.lead && localizeBackendMessage(failure.lead, tr))}</p>}
     {failure.next && <p className="failure-card-next">
       <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
     </p>}

@@ -110,7 +110,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkState, isGuestLocalURL, welcomeStatus } from "./safety-state.mjs";
+import { networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
@@ -698,6 +698,9 @@ function App() {
     ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
   const homeTransitDetail = homeTransit ? welcomeStatus(status, environmentBusy, network, tr) : { message: "" };
+  // The welcome line names the state; its sentence is a card under the
+  // environment card, unless a failure's card is there.
+  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy, network, tr) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
@@ -1517,6 +1520,7 @@ function App() {
     if (name === "settings:network") return openSettings("network");
     if (name === "settings:dns") { openSettings("network"); return openSettingsSection("dns"); }
     if (name === "settings:project" || name === "settings:resources") return openSettings("project");
+    if (name === "settings:about") return openSettings("about");
     if (name === "reapply") return reapplyNode(api);
     if (name === "recheck") return recheckNetwork(api);
     if (name === "refresh" || name === "refresh-host" || name === "refresh-node") {
@@ -2973,7 +2977,7 @@ function App() {
               </section>
             )}
             {!storageRecovery && desktopOpen && desktopVeil && environmentVeilFor("desktop")}
-            {status.environment_update_required && !busy && (
+            {status.environment_update_required && !busy && !(showHome && homeNotice) && (
               <div className="environment-update-banner" role="status">
                 <span>{status.environment_update_error || tr("环境组件需要更新。请先保存编辑器中的文件。")}</span>
                 {/* 更新环境组件 is in 关于 (environment-versions.jsx), not in 环境与恢复 (audit A4). */}
@@ -3229,6 +3233,7 @@ function App() {
                     </div>
                   )}
                   {failureCard && status.job.failure && <FailureCard failure={status.job.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {failureCard && !status.job.failure && (() => {
                     const heading = status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">

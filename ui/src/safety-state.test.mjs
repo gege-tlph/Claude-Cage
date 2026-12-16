@@ -8,6 +8,7 @@ import {
   canonicalExitPolicy,
   gateCloseReasons,
   isSafetyCheckMessage,
+  welcomeNotice,
   welcomeStatus,
 } from "./safety-state.mjs";
 import { formatMessage } from "./message-catalog.mjs";
@@ -54,29 +55,31 @@ test("network close reasons link to the checklist in the new and the old wording
   ]) assert.equal(isSafetyCheckMessage(message), false, message);
 });
 
-test("the welcome line decides the checklist link on the Chinese reason in every interface language", () => {
+test("the welcome line names the state; the notice decides the checklist on the Chinese reason in every interface language", () => {
   const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
   const english = (source, ...values) => formatMessage(Object.hasOwn(en, source) ? en[source] : source, ...values);
   const chinese = (source, ...values) => formatMessage(source, ...values);
   const network = { mode: "closed", label: "外网已关闭" };
   const status = { ready: true, network_interruption: { reason: "内置代理已停止" } };
   const line = welcomeStatus(status, false, network, english);
-  assert.equal(line.message, "First closed because: The built-in proxy stopped");
-  assert.equal(isSafetyCheckMessage(line.message), false);
-  assert.equal(isSafetyCheckMessage(line.source), true);
-  assert.equal(welcomeStatus(status, false, network, chinese).message, "首次关闭原因：内置代理已停止");
-  assert.equal(isSafetyCheckMessage(welcomeStatus(status, false, network, chinese).source), true);
+  assert.deepEqual(line, { message: "Internet access closed", source: "" });
+  assert.deepEqual(welcomeStatus(status, false, network, chinese), { message: "外网已关闭", source: "" });
+  const checklist = (value, tr) => welcomeNotice({ vm_running: true, ...value }, false, network, tr)?.tools.includes("checklist") ?? false;
   for (const tr of [english, chinese]) {
+    assert.equal(checklist(status, tr), true);
     // Old wording from an old host agent, an unrecorded reason, a pause.
-    assert.equal(isSafetyCheckMessage(welcomeStatus({ ready: true, network_interruption: { reason: "本机中转已撤销，外网保持关闭" } }, false, network, tr).source), true);
-    assert.equal(isSafetyCheckMessage(welcomeStatus({ ready: true, network_interruption: {} }, false, network, tr).source), false);
-    assert.equal(isSafetyCheckMessage(welcomeStatus({ ...status, network_paused: true }, false, network, tr).source), false);
+    assert.equal(checklist({ ready: true, network_interruption: { reason: "本机中转已撤销，外网保持关闭" } }, tr), true);
+    assert.equal(checklist({ ready: true, network_interruption: {} }, tr), false);
+    assert.equal(checklist({ ...status, network_paused: true }, tr), false);
   }
   const busy = welcomeStatus({ job: { message: "正在启动环境…" } }, true, network, english);
   assert.equal(busy.source, "正在启动环境…");
   assert.notEqual(busy.message, busy.source);
-  assert.deepEqual(welcomeStatus({ ready: false, environment_update_error: "环境组件需要更新，请先保存浏览器和编辑器中的修改。" }, false, network, english),
-    { message: "环境组件需要更新，请先保存浏览器和编辑器中的修改。" });
+  // Not ready: a state's name, never the backend's sentence.
+  assert.deepEqual(welcomeStatus({ ready: false, environment_update_required: true, environment_update_error: "环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。" }, false, network, english),
+    { message: "环境组件需要更新", source: "" });
+  assert.deepEqual(welcomeStatus({ ready: false, environment_update_error: "环境组件清单缺失或上次更新中断，请重新启动环境以重建组件清单。" }, false, network, english),
+    { message: "浏览器连接暂时不可用", source: "" });
 });
 
 test("the welcome card hands the Chinese source to SafetyMessage, which decides the link on it", () => {
@@ -152,4 +155,25 @@ test("offline browser previews allow guest loopback only", () => {
   assert.equal(isGuestLocalURL("https://localhost.attacker.example"), false);
   assert.equal(isGuestLocalURL("http://192.168.5.2:17777"), false);
   assert.equal(isGuestLocalURL("https://example.com"), false);
+});
+
+test("the home notice carries the sentence the welcome line leaves out", () => {
+  const tr = (source, ...values) => formatMessage(source, ...values);
+  const closed = { mode: "closed", label: "外网已关闭" };
+  const open = { mode: "open", label: "外网已放行" };
+  const update = "环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。";
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: false, environment_update_required: true, environment_update_error: update }, false, open, tr),
+    { level: "warn", lead: "环境组件需要更新", note: update, tools: ["settings:about"] });
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: false, environment_update_error: "连接信息无法读取" }, false, open, tr),
+    { level: "warn", lead: "浏览器连接暂时不可用", note: "连接信息无法读取", tools: [] });
+  assert.equal(welcomeNotice({ vm_running: true, ready: false }, false, open, tr), null);
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, closed, tr),
+    { level: "warn", lead: "外网已关闭", note: "首次关闭原因：内置代理已停止", tools: ["checklist", "recheck"] });
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: {} }, false, closed, tr).tools, ["recheck"]);
+  // Nothing while a job runs, when stopped, paused, open or unbroken.
+  assert.equal(welcomeNotice({ vm_running: true, ready: false, environment_update_required: true }, true, open, tr), null);
+  assert.equal(welcomeNotice({ vm_running: false, ready: false, environment_update_required: true }, false, open, tr), null);
+  assert.equal(welcomeNotice({ vm_running: true, ready: true, network_paused: true, network_interruption: { reason: "内置代理已停止" } }, false, closed, tr), null);
+  assert.equal(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, open, tr), null);
+  assert.equal(welcomeNotice({ vm_running: true, ready: true }, false, closed, tr), null);
 });

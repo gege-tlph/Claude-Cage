@@ -38,13 +38,35 @@ export function interruptionReason(interruption, tr) {
 
 // The line under the welcome title while a job runs or networking is not
 // open, as SafetyMessage props: source is the backend text a translated
-// message stands for.
+// message stands for. Outside a job it is a state's name only, with no
+// checklist link: the sentence and the tools are on the home's notice card
+// (welcomeNotice).
 export function welcomeStatus(status, busy, network, tr) {
   if (busy) return { message: localizeBackendMessage(status.job.message, tr), source: status.job.message };
-  if (!status.ready) return { message: status.environment_update_error || "浏览器连接暂时不可用" };
+  if (!status.ready) return { message: status.environment_update_required ? "环境组件需要更新" : "浏览器连接暂时不可用", source: "" };
   const interruption = status.network_interruption;
-  if (interruption && !status.network_paused) return { message: interruptionReason(interruption, tr), source: interruption.reason || "" };
+  if (interruption && !status.network_paused) return { message: tr(network.label), source: "" };
   return { message: tr(network.label), source: network.label };
+}
+
+// The sentence behind the state welcomeStatus names, as a FailureCard
+// notice under the home's environment card: the update the running
+// environment needs (查看并更新), a broken browser connection, or why
+// networking was closed (查看检查清单 for a check's reason, 重新检测).
+// null while a job runs, the environment is stopped or nothing is wrong.
+export function welcomeNotice(status, busy, network, tr) {
+  if (busy || !status?.vm_running) return null;
+  if (!status.ready) {
+    const note = status.environment_update_error || "";
+    if (status.environment_update_required) return { level: "warn", lead: "环境组件需要更新", note, tools: ["settings:about"] };
+    return note ? { level: "warn", lead: "浏览器连接暂时不可用", note, tools: [] } : null;
+  }
+  const interruption = status.network_interruption;
+  if (!interruption || status.network_paused || network.mode === "open") return null;
+  return {
+    level: "warn", lead: network.label, note: interruptionReason(interruption, tr),
+    tools: [...(isSafetyCheckMessage(interruption.reason) ? ["checklist"] : []), "recheck"],
+  };
 }
 
 export function networkState(status, now = Date.now()) {
