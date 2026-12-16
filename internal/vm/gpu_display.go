@@ -268,9 +268,16 @@ func forgetGPUFallback(dir string) error {
 }
 
 // gpuRetry: whether a failed start that had a direct display is made again
-// without it. Only a start that ended before its kernel for a reason other
-// than the processor watch's verdict counts against the display: QEMU that
-// cannot set up OpenGL or SDL exits at once.
-func gpuRetry(err error, used, kernel bool) bool {
-	return err != nil && used && !kernel && !errors.Is(err, errHostCPUBoot)
+// without it. The processor watch's verdict never counts against the
+// display. A start that ended before its kernel does: QEMU that cannot set
+// up OpenGL or SDL exits at once. After the kernel, only QEMU ending by
+// itself does, for no cause of its own that its error output names (WHPX,
+// guest memory): a renderer that fails at the guest's first drawing, or a
+// GPU that resets, ends QEMU then. A start that failed otherwise after its
+// kernel (SSH, provisioning, a wait that ran out) was not the display's.
+func gpuRetry(err error, used bool, end startEnd) bool {
+	if err == nil || !used || errors.Is(err, errHostCPUBoot) {
+		return false
+	}
+	return !end.kernel || end.qemuEnded
 }

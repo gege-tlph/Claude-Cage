@@ -14,18 +14,21 @@ import (
 func TestGPURetry(t *testing.T) {
 	failed := errors.New("qemu exited")
 	for _, c := range []struct {
-		name         string
-		err          error
-		used, kernel bool
-		want         bool
+		name string
+		err  error
+		used bool
+		end  startEnd
+		want bool
 	}{
-		{"succeeded", nil, true, false, false},
-		{"without the GPU display", failed, false, false, false},
-		{"QEMU ended before the kernel", failed, true, false, true},
-		{"after the kernel", failed, true, true, false},
-		{"the processor watch's verdict", errors.Join(errHostCPUBoot, failed), true, false, false},
+		{"succeeded", nil, true, startEnd{}, false},
+		{"without the GPU display", failed, false, startEnd{}, false},
+		{"QEMU ended before the kernel", failed, true, startEnd{qemuEnded: true}, true},
+		{"before the kernel, QEMU still running", failed, true, startEnd{}, true},
+		{"after the kernel, QEMU still running (SSH, a wait)", failed, true, startEnd{kernel: true}, false},
+		{"QEMU ended after the kernel", failed, true, startEnd{kernel: true, qemuEnded: true}, true},
+		{"the processor watch's verdict", errors.Join(errHostCPUBoot, failed), true, startEnd{qemuEnded: true}, false},
 	} {
-		if got := gpuRetry(c.err, c.used, c.kernel); got != c.want {
+		if got := gpuRetry(c.err, c.used, c.end); got != c.want {
 			t.Errorf("%s: gpuRetry = %v", c.name, got)
 		}
 	}

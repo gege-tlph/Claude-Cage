@@ -14,6 +14,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/instance"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
 
 func TestHostCPUBootFailure(t *testing.T) {
@@ -69,6 +70,41 @@ func TestWatchHostCPUBoot(t *testing.T) {
 			t.Fatalf("compatible=%v: kernel seen %v", compatible, kernel.Load())
 		}
 		cancel(nil)
+	}
+}
+
+// What a failed start shows, in any processor mode: the kernel on this
+// start's console, and QEMU ending under the hostagent for no cause its
+// error output names.
+func TestEndOfStart(t *testing.T) {
+	for _, c := range []struct {
+		name, console, agent string
+		want                 startEnd
+	}{
+		{"nothing yet", "", "", startEnd{}},
+		{"kernel, a wait ran out", "Linux version 6.12\n", `{"msg":"Waiting for the essential requirement"}` + "\n", startEnd{kernel: true}},
+		{"kernel, QEMU ended", "Linux version 6.12\n", `{"msg":"Driver stopped due to error: \"exit status 0xc0000005\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
+		{"QEMU ended before the kernel", "", `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{qemuEnded: true}},
+		{"WHPX named", "Linux version 6.12\n", `{"msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true}},
+		{"WHPX warning only", "Linux version 6.12\n", `{"msg":"qemu[stderr]: warning: WHPX: no XSAVE"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
+		{"guest memory", "", `{"msg":"qemu[stderr]: cannot set up guest memory 'pc.ram'"}` + "\n" + `{"msg":"Driver stopped due to error"}` + "\n", startEnd{}},
+	} {
+		dir := t.TempDir()
+		serial := filepath.Join(dir, filenames.SerialLog)
+		if err := os.WriteFile(serial, []byte("Linux version earlier start\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := serialOffset(dir)
+		since := time.Now().Add(-time.Second)
+		f, _ := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
+		_, _ = f.WriteString(c.console)
+		_ = f.Close()
+		if err := os.WriteFile(filepath.Join(dir, filenames.HostAgentStderrLog), []byte(c.agent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := endOfStart(dir, start, since); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
@@ -134,6 +136,41 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 			}
 		}
 	}
+}
+
+// startEnd: what a failed start's serial console and hostagent log show,
+// whatever processor the guest had. kernel: the console shows this start's
+// kernel. qemuEnded: QEMU ended by itself during the start (the hostagent
+// logged its driver's end, which a stop asked for does not), and its error
+// output names no cause of its own.
+type startEnd struct {
+	kernel, qemuEnded bool
+}
+
+// hostAgentDriverEnd is what the hostagent logs when QEMU ends under it
+// (hostagent.go startRoutinesAndWait).
+const hostAgentDriverEnd = "Driver stopped due to error"
+
+func endOfStart(instanceDir string, start serialStart, since time.Time) startEnd {
+	kernel, _ := hostCPUBootFailure(readConsole(instanceDir, start))
+	agent := recentBootLog(filepath.Join(instanceDir, filenames.HostAgentStderrLog), since)
+	return startEnd{kernel: kernel, qemuEnded: bytes.Contains(agent, []byte(hostAgentDriverEnd)) && !qemuNamedCause(agent)}
+}
+
+// qemuNamedCause: QEMU's error output in the hostagent log names a cause of
+// its own for ending: the hypervisor platform (an error, not a warning,
+// from WHPX) or the guest's memory.
+func qemuNamedCause(agent []byte) bool {
+	for _, line := range strings.Split(string(agent), "\n") {
+		if !strings.Contains(line, "qemu[stderr]") && !strings.Contains(line, "qemu[loader]") {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.Contains(line, cage.QEMUGuestMemoryFailure) || strings.Contains(lower, "whpx") && !strings.Contains(lower, "warning:") {
+			return true
+		}
+	}
+	return false
 }
 
 // readConsole: the serial console written since start (all of it when the
