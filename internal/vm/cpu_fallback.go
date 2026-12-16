@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
 
@@ -29,9 +30,15 @@ var errHostCPUBoot = errors.New("the guest did not boot with the host processor"
 // start that ended before its kernel for another reason (QEMU exited, a
 // port was taken) is made again once with it, not kept: the next start
 // tries the host's processor again. A start that failed after its kernel
-// was not the processor's doing.
-func hostCPURetry(err error, kernel bool) (retry, keep bool) {
-	if errors.Is(err, errHostCPUBoot) {
+// was not the processor's doing, unless that kernel oopsed in its
+// processor-cache lookup (cacheDivideError, #1102) and the boot then made
+// no progress until the wait ran out: that lookup divides by what the
+// processor model reports. It is made again with the compatible model and,
+// when that boots, the model is kept. The watch does not end a start at
+// such an oops: a kernel can boot on after one, and the compatible model is
+// the one #1102 saw it with.
+func hostCPURetry(err error, kernel, cacheDivide bool) (retry, keep bool) {
+	if errors.Is(err, errHostCPUBoot) || cacheDivide && errors.Is(err, instance.ErrBootProgressTimeout) {
 		return true, true
 	}
 	return !kernel, false

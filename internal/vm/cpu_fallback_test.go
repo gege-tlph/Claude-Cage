@@ -3,13 +3,16 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/instance"
 )
 
 func TestHostCPUBootFailure(t *testing.T) {
@@ -82,8 +85,11 @@ func TestHostCPURetry(t *testing.T) {
 		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), true, true, true},
 		{"ended before the kernel", other, false, true, false},
 		{"failed after the kernel", other, true, false, false},
+		{"a cache divide error, then no boot progress", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, true, true},
+		{"a cache divide error, then another failure", other, true, false, false},
+		{"no boot progress without that error", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, false, false},
 	} {
-		retry, keep := hostCPURetry(c.err, c.kernel)
+		retry, keep := hostCPURetry(c.err, c.kernel, strings.HasPrefix(c.name, "a cache divide error"))
 		if retry != c.retry || keep != c.keep {
 			t.Errorf("%s: retry %v keep %v, want %v %v", c.name, retry, keep, c.retry, c.keep)
 		}

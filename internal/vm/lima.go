@@ -949,15 +949,15 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), kernel); retries++ {
 			diagnostics.Log("warn", "vm/start", "start with "+display.name()+" ended before the guest's kernel, starting without it: "+diagnostics.Redact(err.Error()))
 			if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
-				return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+				return vmStartError(errors.Join(err, stopErr), inst, started)
 			}
 			dir := inst.Dir
 			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
-				return vmStartError(errors.Join(err, recordErr), dir, started)
+				return vmStartError(errors.Join(err, recordErr), inst, started)
 			}
 			var prepareErr error
 			if display, prepareErr = prepareGPUDisplay(dir); prepareErr != nil {
-				return vmStartError(errors.Join(err, prepareErr), dir, started)
+				return vmStartError(errors.Join(err, prepareErr), inst, started)
 			}
 			if inst, err = l.inspect(ctx, name); err != nil {
 				return err
@@ -965,22 +965,22 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			started, kernel, err = boot(inst)
 		}
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
-			return vmStartError(err, inst.Dir, started)
+			return vmStartError(err, inst, started)
 		}
-		retry, keep := hostCPURetry(err, kernel)
+		retry, keep := hostCPURetry(err, kernel, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
-			return vmStartError(err, inst.Dir, started)
+			return vmStartError(err, inst, started)
 		}
 		// Once more with the compatible model (hostCPURetry). When that
 		// fails too the processor was not the cause, and the next start
 		// tries it again.
 		diagnostics.Log("warn", "vm/start", fmt.Sprintf("start with the host processor failed (compatible model kept: %v), starting with the compatible model: %s", keep, diagnostics.Redact(err.Error())))
 		if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
-			return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+			return vmStartError(errors.Join(err, stopErr), inst, started)
 		}
 		dir := inst.Dir
 		if markErr := cpuchoice.UseCompatibleCPU(dir); markErr != nil {
-			return vmStartError(err, dir, started)
+			return vmStartError(err, inst, started)
 		}
 		if inst, err = l.inspect(ctx, name); err != nil {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
@@ -990,7 +990,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return vmStartError(err, dir, started)
+		return vmStartError(err, inst, started)
 	})
 }
 

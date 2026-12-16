@@ -376,6 +376,20 @@ func qemuFailure(action string, cause error, output string, facts failureFacts) 
 	fail := func(reason, next string, tools ...string) *usererror.Failure {
 		return usererror.Fail(action, reason, next, cause, tools...)
 	}
+	// The guest's kernel oopsed in its processor-cache lookup and the boot
+	// stopped (vm.CacheDivideErrorFailure, #1102). The start already tried
+	// the compatible processor model where it had begun with the host's.
+	if strings.Contains(message, "cpuid4_cache_lookup_regs") {
+		reason := "原因是 Linux 内核读取 CPU 缓存信息时发生除零错误，之后没有启动进展"
+		if m := limaNoProgress.FindAllStringSubmatch(output, -1); len(m) > 0 {
+			if wait := limaDuration(m[len(m)-1][1]); wait != "" {
+				reason = "原因是 Linux 内核读取 CPU 缓存信息时发生除零错误，之后没有启动进展（" + wait + "）"
+			}
+		}
+		f := fail(reason, "导出诊断包反馈；重试会停在同一处", usererror.ToolDiagnostics, usererror.ToolLog)
+		f.Raw = lastErrorLine(message)
+		return f
+	}
 	switch {
 	case containsAny(lower, `failed to get "write" lock`, "is another process using the image"):
 		return fail("原因是环境磁盘正被另一个进程使用", "重启环境", usererror.ToolRestart, usererror.ToolDiagnostics)
