@@ -708,3 +708,70 @@ func TestSettingsProbeHTTPReportsTimeoutWithoutClosingGrant(t *testing.T) {
 		t.Fatalf("probe failure %s (%v)", data, err)
 	}
 }
+
+// A successful process start is not a successful recovery. Exercise the path
+// through applyProxy and its subsequent, failing safety check (#1612): the
+// wait grows with each failure in a row and starts over on another uplink.
+func TestInterfaceRecoveryBacksOffAfterCoreStart(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	physical, validate, start := physicalProxyInterface, validateProxyCore, startProxyCore
+	t.Cleanup(func() {
+		physicalProxyInterface, validateProxyCore, startProxyCore = physical, validate, start
+	})
+	nic := "en7"
+	physicalProxyInterface = func(context.Context) (string, error) { return nic, nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	starts := 0
+	startProxyCore = func(context.Context, string, managedproxy.Store) error {
+		starts++
+		s.mu.Lock()
+		s.storageRecoveryError = "test: runtime unavailable"
+		s.mu.Unlock()
+		return nil
+	}
+	attempt := func() Job {
+		t.Helper()
+		s.op.Lock()
+		s.mu.Lock()
+		s.storageRecoveryError = ""
+		s.mu.Unlock()
+		s.applyProxyInterfaceObservation(s.observeProxyInterface(t.Context()))
+		s.op.Unlock()
+		job := awaitJobIdle(t, &s.jobs)
+		s.op.Lock()
+		s.op.Unlock()
+		return job
+	}
+	var last Job
+	for i, seconds := range []int{15, 30, 60, 120, 240, 300, 300} {
+		before := time.Now()
+		job := attempt()
+		if job.ID == last.ID || job.Error == "" || starts != i+1 || gate.Status().Mode != cage.GateClosed {
+			t.Fatalf("attempt %d: starts=%d job=%+v", i+1, starts, job)
+		}
+		last = job
+		s.mu.Lock()
+		retry := s.proxyNetworkRetry
+		s.mu.Unlock()
+		if wait := retry.Sub(before); wait < time.Duration(seconds)*time.Second || wait > time.Duration(seconds+5)*time.Second {
+			t.Fatalf("attempt %d retries after %s, want %ds", i+1, wait, seconds)
+		}
+		if job := attempt(); job.ID != last.ID || starts != i+1 {
+			t.Fatalf("attempt %d retried before its wait", i+1)
+		}
+		s.mu.Lock()
+		s.proxyNetworkRetry = time.Time{} // simulate expiry without sleeping
+		s.mu.Unlock()
+	}
+	nic = "en9"
+	before := time.Now()
+	if job := attempt(); job.ID == last.ID || starts != 8 {
+		t.Fatal("new interface did not retry at once")
+	}
+	s.mu.Lock()
+	retry := s.proxyNetworkRetry
+	s.mu.Unlock()
+	if wait := retry.Sub(before); wait > 20*time.Second {
+		t.Fatalf("new interface kept the old wait: %s", wait)
+	}
+}

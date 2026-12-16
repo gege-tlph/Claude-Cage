@@ -472,6 +472,11 @@ func proxyRebindDelay(failures int) time.Duration {
 
 func (s *Server) rebindProxyInterface() (returned error) {
 	s.invalidateProxyBindingCheck()
+	// applyProxy starts its own count at zero. A core that starts but then
+	// fails the exit check still continues this run of failures (#1612).
+	s.mu.Lock()
+	failures := s.proxyNetworkFailures
+	s.mu.Unlock()
 	defer func() {
 		s.invalidateProxyBindingCheck()
 		s.mu.Lock()
@@ -491,8 +496,9 @@ func (s *Server) rebindProxyInterface() (returned error) {
 		// 15 seconds (#1612).
 		s.proxyNetworkLost = true
 		if !errors.Is(returned, context.Canceled) {
-			s.proxyNetworkFailures++
+			failures++
 		}
+		s.proxyNetworkFailures = failures
 		s.proxyNetworkRetry = time.Now().Add(proxyRebindDelay(s.proxyNetworkFailures))
 		if !errors.Is(returned, context.Canceled) {
 			s.safety.monitorError = diagnostics.Redact(usererror.Display("恢复代理连接", returned, "连接恢复后会自动重试，也可手动重新检测。").Error())
