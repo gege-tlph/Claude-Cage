@@ -10,6 +10,8 @@ for (const platform of ["darwin", "windows", "linux"]) {
       clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform },
       beforeNavigate: async page => {
         if (install) await page.route("**/api/environment/storage", route => route.fulfill({ json: { directory: "/preview/cage-state", has_environment: false } }));
+        // The software source was chosen before (as initialization-smoke has it).
+        if (install) await page.route("**/api/host/debian-mirrors", route => route.fulfill({ json: { decided: true } }));
         await page.route("**/api/host/git", route => { gitRequests++; return route.fulfill({ status: 503, body: "Git is unavailable" }); });
       },
     });
@@ -17,7 +19,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       const { page, state, errors } = f;
       if (install) {
         await page.getByRole("button", { name: "下一步：配置代理" }).click();
-        await page.getByRole("button", { name: "开始安装", exact: true }).click();
+        await page.getByRole("button", { name: "下一步：安装", exact: true }).click();
       } else {
         await page.getByRole("button", { name: "启动环境", exact: true }).click();
       }
