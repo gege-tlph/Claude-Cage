@@ -36,6 +36,7 @@ import { F11, guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
 import { useAfterUnlock } from "./account-lock.js";
+import { localizeBackendMessage } from "./backend-message.mjs";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
@@ -829,7 +830,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       {!connected && (
         <div className="terminal-note">
           {session.closed
-            ? session.login_notice || tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")
+            ? session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")
             : tr("正在连接终端…")}
           {!session.closed && (
             <button onClick={() => reconnectNow.current?.()}>

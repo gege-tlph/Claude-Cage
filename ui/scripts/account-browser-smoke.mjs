@@ -6,10 +6,13 @@ import { chooseInline, createWorkbench, revealDesktopTitleBar } from "./workbenc
 // (version B), its card, and a route change while it runs, which names the
 // closing windows (version B). Also (cage-7d, 2026-12-03):
 // an ordinary account whose Desktop runs is asked the same way; 浏览器运行中
-// only while a window of the browser is open; an account in the list asks
-// before it becomes a browser account, a draft does not. 撤销添加 names the
-// draft by its number and, with its browser running, asks once and closes it
-// (live test 12-13). A stand-in for the backend;
+// only while a window of the browser is open. 撤销添加 names the draft by its
+// number and, with its browser running, asks once and closes it (live test
+// 12-13). Upstream b1b9c671, eeda42c2, as the mock-up M4: the browser runs in
+// a display of its own (browser_standalone); while it signs in, 打开 ▾ has
+// 返回授权页, the accounts page 返回登录窗口, and an email verification page
+// in the environment's browser 返回登录窗口 with its menu under it. An account
+// in the list opens its browser without a question. A stand-in for the backend;
 // nothing here reaches a running Cage. With CAGE_SHOTS set to a folder, each
 // state is saved there as an image.
 const shots = process.env.CAGE_SHOTS || "";
@@ -23,7 +26,7 @@ const sources = [
 const work = { id: workID, number: 1, label: "工作", email: "work@example.test", source: "managed", status: "ready", enabled: true };
 const draft = {
   id, number: 2, label: "", source: "managed", status: "signed_out", enabled: false,
-  browser_profile: true, desktop_instance_id: id, proxy_node_id: "", proxy_via_id: "",
+  browser_profile: true, browser_instance_id: id, proxy_node_id: "", proxy_via_id: "",
 };
 let created = false;
 let running = false;
@@ -44,7 +47,7 @@ const actions = [];
 const changes = [];
 const instance = () => ({
   id, account_id: id, number: draft.number, label: "", proxy_node_id: draft.proxy_node_id, proxy_via_id: draft.proxy_via_id,
-  browser_profile: true, browser_only: true, running, browser_running: running && browserWindow, generation: 1, dedicated: true,
+  browser_profile: true, browser_standalone: true, browser_only: true, running, browser_running: running && browserWindow, generation: 1, dedicated: true,
 });
 const workInstance = () => ({
   id: workID, account_id: workID, number: 1, label: "工作", proxy_node_id: work.proxy_node_id || "", proxy_via_id: "",
@@ -107,7 +110,7 @@ await page.route("**/api/claude-account-browsers", (route) => {
   created_with.push(body);
   if (body.account_id === workID) {
     workBrowser = work.browser_profile = true;
-    Object.assign(work, { desktop_instance_id: workID });
+    Object.assign(work, { desktop_instance_id: workID, browser_instance_id: workID });
     return route.fulfill({ json: workInstance() });
   }
   if (!routeApplied && !body.confirm_apply) return asks(route, "account-route-confirm");
@@ -116,6 +119,12 @@ await page.route("**/api/claude-account-browsers", (route) => {
   Object.assign(draft, { proxy_node_id: body.proxy_node_id, proxy_via_id: body.proxy_via_id });
   state.status = { ...state.status, job: { id: "route-job", kind: "proxy", running: false, error: "" } };
   return route.fulfill({ json: { ...instance(), apply_job: "route-job" } });
+});
+// Read once when 返回登录窗口 opens on an email verification page.
+const loginStatus = [];
+await page.route("**/api/browser/login-status", (route) => {
+  loginStatus.push(route.request().postDataJSON());
+  return route.fulfill({ json: { status: 403 } });
 });
 await page.route("**/api/desktop-instances", (route) => route.fulfill({ json: {
   supported: true, instances: [...(created ? [instance()] : []), ...(workBrowser || workRunning ? [workInstance()] : [])], accounts: [], redirects: {},
@@ -143,7 +152,8 @@ await page.route("**/api/terminals**", (route) => {
   if (request.method() !== "POST" || !request.url().endsWith("/api/terminals")) return route.fallback();
   const body = request.postDataJSON();
   assert.deepEqual(body, { kind: "claude-login", background_login: true, claude_account_id: id });
-  state.terminals = [{ id: "fixture-login", kind: "claude-login", background_login: true, claude_account_id: id }];
+  // The controller names the account browser the sign-in opens in.
+  state.terminals = [{ id: "fixture-login", kind: "claude-login", background_login: true, claude_account_id: id, browser_instance_id: id }];
   actions.push("code-login");
   return route.fulfill({ json: state.terminals[0] });
 });
@@ -233,13 +243,73 @@ try {
   await page.waitForFunction(() => !document.querySelector(".account-browser-actions button:disabled"));
   assert.deepEqual(actions, ["browser", "browser-ip", "browser-claude"]);
 
-  // 授权 Code signs in here; 取消授权 replaces it while that runs.
+  // 授权 Code signs in here; 取消授权 replaces it while that runs, and 打开 ▾
+  // has 返回授权页, which opens this sign-in's page again.
   await header.getByRole("button", { name: "授权 Code", exact: true }).click();
   await header.getByRole("button", { name: "取消授权", exact: true }).waitFor();
   await shot("signing-in");
-  await header.getByRole("button", { name: "取消授权", exact: true }).click();
+  await open.click();
+  assert.deepEqual(await openMenu.getByRole("menuitem").allTextContents(), ["浏览器窗口", "查询出口 IP", "claude.ai", "返回授权页", "Claude Desktop"]);
+  assert.equal(await openMenu.getByRole("menuitem", { name: "Claude Desktop" }).isDisabled(), true);
+  await openMenu.getByRole("menuitem", { name: "返回授权页" }).click();
+  await until(() => actions.at(-1) === "browser-resume");
+
+  // The accounts page: 返回登录窗口 beside 正在等待 Claude 授权… shows it.
+  await nav.getByRole("button", { name: "Claude 账号管理", exact: true }).click();
+  await pane.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "返回登录窗口", exact: true }).click();
+  await pane.waitFor();
+
+  // The environment's browser on an email verification page: 返回登录窗口
+  // between reload and the address bar (悬停提示 says where each code goes);
+  // its menu floats under it, lists the sign-in's browser and the sign-in
+  // tab, and the failed check's HTTP status names the group of 取消授权.
+  state.tabs = [
+    { id: "login", title: "Claude", kind: "web", url: "https://claude.ai/login", login: true },
+    { id: "mail", title: "账号授权", kind: "web", emailVerification: true, url: "https://claude.ai/magic-link" },
+  ];
+  state.active = "mail";
+  await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
+  // Once the page has read the tabs, the verification page is chosen.
+  await page.getByRole("tab", { name: /账号授权/ }).first().click();
+  const mailHeader = page.locator('.browser-chrome[data-browser-tab="mail"]');
+  await mailHeader.waitFor();
+  const back = mailHeader.getByRole("button", { name: "返回登录窗口", exact: true });
+  await back.waitFor();
+  assert.equal(await back.getAttribute("title"), "邮箱验证码填回原登录网页，Claude Code 授权码填入终端");
+  assert.deepEqual(await back.evaluate((el) => [el.previousElementSibling?.className, el.nextElementSibling?.className.split(" ")[0]]),
+    ["nav-actions", "address-bar-wrap"]);
+  const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  await back.click();
+  const loginMenu = page.getByRole("menu", { name: "返回登录窗口" });
+  await loginMenu.getByText("邮箱验证失败（HTTP 403）", { exact: true }).waitFor();
+  assert.deepEqual(loginStatus, [{ id: "mail" }]);
+  assert.deepEqual(await loginMenu.getByRole("menuitem").allTextContents(), ["#02 · 账号浏览器", "Claude标签页", "取消授权"]);
+  const [anchorBox, menuBox] = [await back.boundingBox(), await loginMenu.boundingBox()];
+  assert.ok(menuBox.y >= anchorBox.y + anchorBox.height - 1 && Math.abs(menuBox.x - anchorBox.x) < 2, "the menu is under its button");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), pageHeight);
+  await shot("login-return");
+  // A second click closes it; Escape too, giving the button its focus back.
+  await back.click();
+  await loginMenu.waitFor({ state: "detached" });
+  await back.click();
+  await loginMenu.waitFor();
+  await page.keyboard.press("Escape");
+  await loginMenu.waitFor({ state: "detached" });
+  assert.ok(await back.evaluate((el) => document.activeElement === el));
+  await back.click();
+  await loginMenu.getByRole("menuitem", { name: "#02 · 账号浏览器" }).click();
+  await pane.waitFor();
+  await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
+  await mailHeader.waitFor();
+  await back.click();
+  await loginMenu.getByRole("menuitem", { name: "取消授权" }).click();
+  await until(() => actions.at(-1) === "cancel-login");
+  state.tabs = [];
+  state.active = "";
+  await row.click();
   await header.getByRole("button", { name: "授权 Code", exact: true }).waitFor();
-  assert.deepEqual(actions.slice(3), ["code-login", "cancel-login"]);
+  assert.deepEqual(actions.slice(3), ["code-login", "browser-resume", "cancel-login"]);
 
   // The card: 浏览器运行中, and its own 账号浏览器 button.
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
@@ -326,24 +396,16 @@ try {
   await card.getByRole("button", { name: "账号浏览器", exact: true }).click();
   await until(() => actions.length > opened);
   await pane.waitFor();
-  assert.equal(await page.getByRole("dialog").filter({ hasText: "改成浏览器账号？" }).count(), 0);
   assert.deepEqual(actions.slice(opened), ["browser"]);
 
-  // On an account in the list it asks first; 取消 leaves it as it was.
+  // On an account in the list too: every account signs in to Code in its
+  // own browser where the environment has them (upstream b1b9c671).
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
-  const browserDialog = page.getByRole("dialog").filter({ hasText: "改成浏览器账号？" });
   const asked = created_with.length;
   await workCard.getByRole("button", { name: "账号浏览器", exact: true }).click();
-  await browserDialog.waitFor();
-  assert.match(await browserDialog.textContent(), /此账号的 Claude Code 授权将在它自己的浏览器里打开。/);
-  await shot("to-browser-account");
-  await browserDialog.getByRole("button", { name: "取消", exact: true }).click();
-  await browserDialog.waitFor({ state: "hidden" });
-  assert.equal(created_with.length, asked);
-  await workCard.getByRole("button", { name: "账号浏览器", exact: true }).click();
-  await browserDialog.getByRole("button", { name: "改成浏览器账号", exact: true }).click();
   await page.locator("#desktop-pane-" + workID).waitFor();
   await until(() => actions.at(-1) === "work:browser");
+  assert.equal(await page.getByRole("dialog").count(), 0);
   assert.deepEqual(created_with.slice(asked), [{ account_id: workID }]);
 
   // 撤销添加 names the draft by its number, as its card does (live test

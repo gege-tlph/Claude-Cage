@@ -90,6 +90,7 @@ import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
+import { LoginReturn } from "./login-return";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
 import { BrowserSettingsPage } from "./browser-settings";
@@ -575,6 +576,12 @@ function App() {
   // The sign-in that runs in an account's own browser (upstream 3fef1ebc):
   // its end does not move the page to 账号管理.
   const accountBrowserLogin = useRef("");
+  // The sign-in whose account browser showed in front, and where it began
+  // ("terminal", "accounts" or "browser"): when it ends while that browser
+  // still shows, the view goes back there (upstream b1b9c671).
+  const loginReturn = useRef(null);
+  // The browser displays of the sign-ins without a tab (account page, host).
+  const [backgroundBrowsers, setBackgroundBrowsers] = useState([]);
   const tabsBeforeLogin = useRef("");
   const [enrollmentID, setEnrollmentID] = useState("");
   const [enrollmentAccountID, setEnrollmentAccountID] = useState("");
@@ -1136,6 +1143,8 @@ function App() {
       ...(kind === "claude" && typeof worktree === "string" && { worktree }),
     });
     showTerminal(result, split);
+    // A sign-in first: it opens in the account's own browser.
+    if (result.browser_instance_id) await showAccountLogin(result, "terminal");
     sessionsChanged();
     if (kind === "claude" && result.claude_account_id &&
         !claudeProfiles.accounts?.some((profile) => profile.id === result.claude_account_id)) {
@@ -1144,9 +1153,19 @@ function App() {
   };
   // The account browser (upstream 3fef1ebc): an account's own Chromium in
   // the environment, on its route. A card without one gets it here.
+  // A sign-in's account browser shows in front.
+  const showAccountLogin = async (result, origin) => {
+    const id = result.browser_instance_id;
+    const pending = { id, session: result.id, origin };
+    loginReturn.current = pending;
+    const catalog = await accountDesktops.refresh(true);
+    if (loginReturn.current !== pending) return;
+    const entry = catalog?.instances?.find(item => item.id === id);
+    if (entry) await accountDesktops.act(entry, "focus");
+  };
   const openAccountBrowser = async (profile) => {
     const entry = profile.account_id ? profile : profile.browser_profile
-      ? { ...profile, id: profile.desktop_instance_id, account_id: profile.id }
+      ? { ...profile, id: profile.browser_instance_id || profile.desktop_instance_id, account_id: profile.id }
       : await api("/claude-account-browsers", { account_id: profile.id });
     return accountDesktops.act(entry, "browser");
   };
@@ -1169,10 +1188,14 @@ function App() {
     terminalListRevision.current++;
     accountLogin.current = result.id;
     loginAccount.current = result.claude_account_id || id || "";
-    accountBrowserLogin.current = browserProfile ? result.id : "";
+    // Where account browsers exist, every sign-in opens in its account's
+    // (upstream b1b9c671): the controller names it.
+    const inAccountBrowser = browserProfile || Boolean(result.browser_instance_id);
+    accountBrowserLogin.current = inAccountBrowser ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || id || "");
-    if (browserProfile) return result.id;
+    if (result.browser_instance_id) await showAccountLogin(result, browserProfile ? "browser" : "accounts");
+    if (inAccountBrowser) return result.id;
     const tab = browserSnapshot.current?.tabs?.find(t => t.id === browserSnapshot.current.active && t.login);
     if (tab) showBrowserResult(tab);
     return result.id;
@@ -1731,7 +1754,21 @@ function App() {
           }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
+          const returning = loginReturn.current;
+          if (returning && !t.some(item => item.id === returning.session && item.kind === "claude-login" && !item.closed)) {
+            loginReturn.current = null;
+            const view = notificationViewRef.current;
+            if (view.desktopOpen && !view.managementPage && !view.settingsOpen && view.activeDesktopID === returning.id) {
+              if (returning.origin === "terminal") void view.select("terminal:" + returning.session);
+              if (returning.origin === "accounts") {
+                setDesktopOpen(false);
+                setManagementPage("claude-accounts");
+              }
+            }
+          }
           const logins = t.filter(item => item.background_login);
+          const loginIDs = logins.filter(item => !item.closed && item.browser_instance_id).map(item => item.browser_instance_id);
+          setBackgroundBrowsers(previous => sameState(previous, loginIDs) ? previous : loginIDs);
           const enrollment = accountLogin.current
             ? logins.find(item => item.id === accountLogin.current && (item.claude_account_id || "") === loginAccount.current)
             : logins.length === 1 ? logins[0] : undefined;
@@ -1876,6 +1913,7 @@ function App() {
   const desktopUpdatePromptingRef = useRef(false);
   const notificationViewRef = useRef({});
   notificationViewRef.current = {
+    activeDesktopID,
     settingsOpen,
     managementPage,
     desktopOpen,
@@ -1973,6 +2011,16 @@ function App() {
     const stream = new EventSource(runtimeURL("/browser/events"));
     stream.addEventListener("clipboard", (event) => {
       remote.current?.receiveCopy?.(JSON.parse(event.data));
+    });
+    // An account's browser asked to open, for a sign-in link the CLI opened
+    // there (desktop-auth-browser.py): only its display's ID comes here.
+    stream.addEventListener("account-browser", async (event) => {
+      let id = "";
+      try { ({ id } = JSON.parse(event.data)); } catch { return; }
+      const desktops = notificationViewRef.current.accountDesktops;
+      const catalog = await desktops?.refresh(true);
+      const entry = catalog?.instances?.find(item => item.id === id && item.browser_profile);
+      if (entry) await desktops.act(entry, entry.running ? "focus" : "browser");
     });
     stream.addEventListener("desktop-update", () => {
       const state = notificationViewRef.current;
@@ -2592,7 +2640,18 @@ function App() {
   };
   const paneTabs = tab => !dualBrowser ? browserTabs : browserTabs.filter(item =>
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
+  // The account browsers Code sign-ins run in: the accounts page's, a host
+  // command's and each login terminal's (upstream eeda42c2).
+  const loginBrowsers = backgroundBrowsers.concat(tabs.filter(t => t.terminalKind === "claude-login" && !t.closed && t.browser_instance_id)
+    .map(t => t.browser_instance_id));
+  const loginWindows = (accountDesktops.catalog?.instances || []).filter(entry =>
+    entry.running && entry.browser_profile && (loginBrowsers.includes(entry.id) ||
+      (enrollmentID && entry.account_id === enrollmentAccountID)));
+  const enrollmentWindow = enrollmentID ? loginWindows.find(entry => entry.account_id === enrollmentAccountID) : undefined;
   const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
+    loginReturn={<LoginReturn key={tab.id + ":" + (tab.document || "")} tab={tab} windows={loginWindows} tabs={browserTabs}
+      usable={canUseBrowser(availability)} select={select} focus={entry => accountDesktops.act(entry, "focus")}
+      onCancelLogin={enrollmentID ? () => cancelAccountLogin().catch(error => notify(error.message, "error")) : undefined} />}
     vertical={browserTabLayout === "vertical"}
     availability={availability} progress={environmentBusy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
@@ -3012,6 +3071,7 @@ function App() {
                   }} /> : <ClaudeAccountsPanel proxySources={proxy?.sources || []} ferryVia={proxy?.account_via_auto ? tr("自动前置") : proxy?.account_via || ""} desktopNetwork={status.account_desktops_supported} store={claudeProfiles} tabs={tabs} onConfirm={confirm}
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
+                  returnToLogin={enrollmentWindow && (() => accountDesktops.act(enrollmentWindow, "focus"))}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
                   runningDesktops={new Map((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => [item.id, item]))}
                   onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
@@ -3038,6 +3098,7 @@ function App() {
               authorizeAccount={authorizeAccount}
               enrollmentID={enrollmentID}
               enrollmentAccountID={enrollmentAccountID}
+              loginBrowsers={loginBrowsers}
               cancelLogin={cancelAccountLogin}
               ready={Boolean(status.ready)}
               availability={availability}

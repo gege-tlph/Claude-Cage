@@ -6,6 +6,7 @@ import {
   canDeleteDesktop,
   claudeDesktopUpdateEventAction,
   desktopClipboardState,
+  desktopInstances,
   desktopMergeNoticeTarget,
   desktopLabel,
   desktopTitle,
@@ -347,4 +348,21 @@ test("pasteActiveDesktopPane reports unavailable focused pane without falling ba
   );
   assert.equal(unavailable, 2);
   assert.deepEqual(pasted, [["default", "for-default"], ["b", "for-b"]]);
+});
+
+test("an account browser's own display is no Desktop instance (upstream b1b9c671)", () => {
+  const defaultEntry = { id: "default", number: 0, label: "默认 Desktop", running: true };
+  const browser = { id: "b".repeat(24), account_id: "b".repeat(24), number: 3, label: "", browser_profile: true, browser_standalone: true, running: true, browser_only: true };
+  const catalog = { supported: true, instances: [defaultEntry, browser], redirects: {}, default_removed: false };
+  assert.deepEqual(desktopInstances(catalog), [defaultEntry]);
+  assert.equal(visibleDesktopCount(catalog), 1);
+  assert.equal(isMultiDesktopMode(catalog), false);
+  assert.equal(canDeleteDesktop(catalog), false);
+  assert.deepEqual(soleDesktopInstance(catalog), defaultEntry);
+  // Only a browser's display is left once the default Desktop is gone.
+  const removed = { ...catalog, instances: [browser], default_removed: true };
+  assert.equal(fallbackDesktopInstance(removed), null);
+  // A Desktop opened on the browser's display shares it, and counts.
+  const shared = { ...catalog, instances: [defaultEntry, { ...browser, browser_standalone: false }] };
+  assert.equal(visibleDesktopCount(shared), 2);
 });

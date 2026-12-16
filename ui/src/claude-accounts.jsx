@@ -302,14 +302,6 @@ export const accountRouteDialog = (recovery = "account-route-confirm") => ({
   confirm: translate("应用"),
 });
 
-// Asked before an account in the list gets its own browser; a draft and an
-// account that has one open it at once (cage-7d, 2026-12-03).
-export const browserAccountDialog = () => ({
-  title: translate("改成浏览器账号？"),
-  body: translate("此账号的 Claude Code 授权将在它自己的浏览器里打开。"),
-  confirm: translate("改成浏览器账号"),
-});
-
 // A Desktop signed in as an identity that is not its account's (upstream
 // 3fef1ebc): which card it belongs to, when one does, in three parts.
 function desktopConflictText(tr, profile, accounts, masked) {
@@ -352,7 +344,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser, confirmBrowserAccount }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -373,10 +365,10 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权")
     : conflict ? tr("Desktop 登录身份不符")
     : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
-  // The account browser (upstream 3fef1ebc): not for the 普通终端 account,
-  // the default Desktop's or one with a manual network.
-  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork && !fromTerminal &&
-    profile.desktop_instance_id !== "default" && !profile.desktop_dedicated_network;
+  // The account browser (upstream 3fef1ebc): not for the 普通终端 account or
+  // one with a manual network. An account on the default Desktop has one in
+  // a display of its own (upstream b1b9c671).
+  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork && !fromTerminal && !profile.desktop_dedicated_network;
   const boundNode = nodeName(proxySources, profile.proxy_node_id) ? profile.proxy_node_id : "";
   const boundFerry = ferryNode(proxySources, boundNode);
   const savedVia = profile.proxy_via_id || "";
@@ -565,16 +557,11 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     <ProfileNotices notices={profile.notices} redact={accountRedactor({ accounts }, masked)} />
     <div className="claude-profile-actions">
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
-        <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(async () => {
-          // An account with its own browser signs in there (upstream 3fef1ebc).
-          if (profile.browser_profile && !(await openAccountBrowser?.(profile))) return;
-          await login(profile.id, undefined, undefined, Boolean(profile.browser_profile));
-        })}>
+        // The sign-in opens in the account's own browser where the
+        // environment has them, made for it if needed (upstream b1b9c671).
+        <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(() => login(profile.id))}>
           <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
-      {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(async () => {
-        if (!isDraft && !profile.browser_profile && !(await confirmBrowserAccount())) return;
-        await openAccountBrowser(profile);
-      })}>
+      {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(() => openAccountBrowser(profile))}>
         <Globe2 size={14} />{tr("账号浏览器")}</button>}
       <button className="quiet-button" disabled={busy || !!usageEnvironment || profile.code_unlinked || usage.state === "checking"} onClick={usage.check}>
         <RefreshCw size={14} className={usage.state === "checking" ? "spin" : undefined} />{tr("检查状态")}</button>
@@ -601,7 +588,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, cancelLogin, onConfirm, openAccountBrowser, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -780,6 +767,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
       ferryVia={ferryVia} node={node} onNode={(id) => { setNode(id); setVia(viaForExit(proxySources, id, via)); }} via={via} onVia={setVia} disabled={busy} onStart={startLogin}
       onBrowser={openAccountBrowser ? startBrowser : undefined} />}
     {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span>
+      {returnToLogin && <button type="button" onClick={returnToLogin}>{tr("返回登录窗口")}</button>}
       <button type="button" onClick={() => setOpenLoginTerminal(enrollmentID)}>{tr("打开授权终端")}</button>
       <button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
     {enrollmentID && openLoginTerminal === enrollmentID && <Modal title="Claude 账号登录" wide onClose={() => setOpenLoginTerminal("")}>
@@ -805,8 +793,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser}
-          confirmBrowserAccount={() => onConfirm(browserAccountDialog())}
+          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>

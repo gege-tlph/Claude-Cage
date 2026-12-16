@@ -9,7 +9,7 @@ const NAMES = {
   outbound_interface: "出口网卡",
   exit_policy: "IP 变化规则", direct_lan: "局域网直连",
   timezone: "时区", auto_timezone: "时区", locale: "系统语言", auto_language: "系统语言", browser_language: "网页首选语言",
-  clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令", reuse_claude_login: "使用无痕标签页登录 Claude",
+  clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令",
   balanced_display: "优先流畅", project_file_cache: "项目文件缓存", gpu_display: "GPU 加速", transfer_allow_unclean: "允许未支持格式原样传递",
   keyboard: "键盘习惯", mobile_relay: "远程连接",
 };

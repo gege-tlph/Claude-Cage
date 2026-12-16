@@ -1020,13 +1020,6 @@ export function SettingsPanel({
                   </div>
                 </div>
                 <div className="settings-card">
-                  {typeof current.reuse_claude_login === "boolean" && <label className="settings-row settings-switch-row" title={tr("每次授权使用独立的浏览器会话。关闭后可复用登录状态。")}>
-                    <span className="settings-row-copy">
-                      <strong>{tr("使用无痕标签页登录 Claude")}</strong>
-                    </span>
-                    <input type="checkbox" role="switch" checked={!draft.reuse_claude_login}
-                      onChange={(event) => update("reuse_claude_login", !event.target.checked)} />
-                  </label>}
                   {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>

@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { InlineSelect } from "./inline-select";
@@ -37,6 +38,7 @@ import {
   addDesktopBeside,
   canDeleteDesktop,
   desktopClipboardState,
+  desktopInstances,
   desktopLabel,
   desktopMergeNoticeTarget,
   desktopTitle,
@@ -190,9 +192,12 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
 }
 
 // An account browser (upstream 3fef1ebc): an account's Desktop unit running
-// its browser only. Stopped, or once its Desktop starts, it is a Desktop.
+// its browser only. Stopped, or once its Desktop starts, it is a Desktop. A
+// display of the browser alone (browser_standalone, upstream b1b9c671) is
+// never a Desktop: stopped, it has no row.
 function isAccountBrowser(a, opening = "") {
   if (!a || a.id === "default") return false;
+  if (a.browser_standalone) return Boolean(a.running) || a.id === opening;
   return a.running ? Boolean(a.browser_only) : a.id === opening;
 }
 
@@ -367,7 +372,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     const confirmed = await confirm({
       title: translate("删除 {0}？", title(account)),
       body: account.browser_profile
-        ? translate("删除会清除该账号浏览器和 Desktop 在环境内的资料与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。")
+        ? translate("删除会清除此 Desktop 的资料，账号浏览器的登录和网站数据保留。")
         : account.running
         ? translate("删除会先关闭此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。")
         : translate("删除会移除此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。"),
@@ -476,7 +481,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   const { catalog, expanded, panes, pending } = model;
   const [creating, setCreating] = useState(false);
   const [accountID, setAccountID] = useState("");
-  const instances = catalog?.instances ?? catalog?.accounts ?? [];
+  const instances = desktopInstances(catalog);
   const multiMode = isMultiDesktopMode(catalog);
   const showDefault = hasDefaultDesktop(catalog);
   const showDelete = canDeleteDesktop(catalog);
@@ -1096,6 +1101,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     authorizeAccount,
     enrollmentID,
     enrollmentAccountID,
+    // loginBrowsers: the browser displays a Code sign-in runs in.
+    loginBrowsers = [],
     cancelLogin,
   },
   ref,
@@ -1151,11 +1158,15 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
     const run = Boolean(model.pending) || !ready || !canDesktopAction(availability);
     const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
+    // A sign-in runs in this browser: from the accounts page, or a terminal's
+    // (upstream b1b9c671). 返回授权页 opens its page again.
+    const authorizing = enrolling || loginBrowsers.includes(a.id);
     const fail = (error) => onStatus?.(error.message, "error");
     const items = [
       ["browser", tr("浏览器窗口"), Globe2],
       ["browser-ip", tr("查询出口 IP"), ExternalLink],
       ["browser-claude", "claude.ai", ExternalLink],
+      ...(authorizing ? [["browser-resume", tr("返回授权页"), Undo2]] : []),
       ...(a.browser_only ? [["start", "Claude Desktop", Monitor]] : []),
     ];
     const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ");
@@ -1183,7 +1194,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         </button>
         {openMenu?.id === a.id && <PopupMenu anchor={openMenu.anchor} label={openLabel} onClose={() => setOpenMenu(null)} className="account-browser-menu">
           {items.map(([action, label, Icon]) => <button key={action} type="button" role="menuitem" className="popup-menu-item"
-            disabled={run || action !== "browser" && blocked || action === "start" && Boolean(enrollmentID)}
+            disabled={run || action !== "browser" && blocked || action === "start" && (Boolean(enrollmentID) || authorizing)}
             onClick={() => { setOpenMenu(null); void model.act(a, action); }}>
             <Icon size={14} aria-hidden="true" /><span>{label}</span>
           </button>)}
@@ -1191,7 +1202,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         {!a.account_bound && (enrolling
           ? <button type="button" disabled={Boolean(model.pending) || !canCloseTerminal(availability, { kind: "terminal" })}
             onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
-          : <button type="button" disabled={run || blocked || Boolean(enrollmentID)}
+          : <button type="button" disabled={run || blocked || Boolean(enrollmentID) || authorizing}
             onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch(fail)}>{tr("授权 Code")}</button>)}
       </span>,
     };
@@ -1205,7 +1216,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     ...(hasDefaultDesktop(catalog) && panes[0].id !== "default"
       ? [{ account: instances.find((item) => item.id === "default") || { id: "default", label: translate("默认 Desktop") }, enabled: canOpenDesktopPage(availability) }]
       : []),
-    ...instances.filter((item) => item.id !== "default" && item.id !== panes[0].id)
+    // A browser's own display that is not running has nothing to show.
+    ...instances.filter((item) => item.id !== "default" && item.id !== panes[0].id && (!item.browser_standalone || item.running))
       .map((account) => ({ account, enabled: canShowDesktop(availability) })),
   ];
   const splitActions = (id) => panes.length > 1

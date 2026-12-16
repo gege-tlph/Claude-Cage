@@ -28,7 +28,7 @@ const { browser, page } = await createWorkbench({
     // is state.recoveryKey (workbench-fixture.mjs), for 忘记密码 › 重置密码.
     state.account.recovery_ready = true;
     // 设置 › 通用 shows these switches only when the backend sends them.
-    Object.assign(state.settings, { reuse_claude_login: false, balanced_display: false, project_file_cache: true });
+    Object.assign(state.settings, { balanced_display: false, project_file_cache: true });
     await page.route("**/api/client/language", async (route) => {
       const request = route.request();
       if (request.method() === "POST") {
