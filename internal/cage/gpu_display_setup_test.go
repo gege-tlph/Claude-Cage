@@ -211,6 +211,10 @@ cage_prepare_debian_sources() { :; }
 		if !strings.Contains(recorded, "-o APT::Update::Error-Mode=any update") {
 			t.Fatalf("no index update before the second try:\n%s", recorded)
 		}
+		// The status bar learns that the outputs' service does not run.
+		if !strings.Contains(out, "CAGE_GPU_DISPLAY off\n") {
+			t.Fatalf("the service's state was not told:\n%s", out)
+		}
 	})
 }
 

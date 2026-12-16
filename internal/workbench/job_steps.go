@@ -58,7 +58,19 @@ const (
 	// kernel without the device's driver; the start boots once more to show
 	// them (startEnvironmentDisk).
 	gpuRestartMarker = "CAGE_GPU_DISPLAY restart"
+	// gpuStateMarker, then on or off: whether the guest's outputs' service
+	// runs at this boot (gpu-display-setup.sh). The last one a job's output
+	// carried counts (gpuDisplayState).
+	gpuStateMarker = "CAGE_GPU_DISPLAY "
 )
+
+// gpuDisplayState is the last state gpuStateMarker gave in the job's
+// output: "on", "off", or "" when none came.
+func (e *jobExecution) gpuDisplayState() string {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	return e.gpuDisplay
+}
 
 // takeGPURestart reports, once, whether the job's output carried
 // gpuRestartMarker.

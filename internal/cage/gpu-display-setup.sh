@@ -148,6 +148,14 @@ if [ "$gpu_display_wanted" = 1 ]; then
   gpu_display_setup || echo 'GPU display setup failed; the desktops keep their VNC display.' >&2
   if [ "$gpu_display_steps" = 1 ]; then gpu_display_step gpu-done; fi
   if [ "$gpu_display_restart" = 1 ]; then echo 'CAGE_GPU_DISPLAY restart'; fi
+  # The outputs' service as this boot has it, for the status bar: without it
+  # every desktop has the VNC display.
+  if [ -z "${GPU_DISPLAY_INSTALL:-}" ]; then
+    case $(systemctl is-active gpu-display.service 2>/dev/null) in
+      active|activating|reloading) echo 'CAGE_GPU_DISPLAY on' ;;
+      *) echo 'CAGE_GPU_DISPLAY off' ;;
+    esac
+  fi
   gpu_display_cleanup
 fi
 unset gpu_display_wanted gpu_display_path gpu_display_steps gpu_display_restart

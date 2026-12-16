@@ -169,6 +169,10 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 				execution.gpuRestart = true
 				return true
 			}
+			if state, ok := strings.CutPrefix(strings.TrimSpace(line), gpuStateMarker); ok && (state == "on" || state == "off") {
+				execution.gpuDisplay = state
+				return true
+			}
 			if m.stepLine(line) {
 				return true
 			}
@@ -518,6 +522,9 @@ type jobExecution struct {
 	// gpuRestart: the output carried gpuRestartMarker (takeGPURestart).
 	// Guarded by owner.mu.
 	gpuRestart bool
+	// gpuDisplay: the last gpuStateMarker state (gpuDisplayState). Guarded
+	// by owner.mu.
+	gpuDisplay string
 	// What a proxy job imported and whether its network check waits for the
 	// environment; published on success only. Guarded by owner.mu.
 	proxyImport       *ProxyImportResult

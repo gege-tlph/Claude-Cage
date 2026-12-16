@@ -61,6 +61,7 @@ type Server struct {
 	desktopCatalogRevision atomic.Uint64
 	versionsRevision       atomic.Uint64
 	displayRate            atomic.Int64 // gpu_display.go
+	gpuDisplayOff          atomic.Bool  // gpu_display.go
 	versionsMu             sync.Mutex
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState

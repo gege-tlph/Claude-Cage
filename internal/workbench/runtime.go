@@ -699,6 +699,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	s.setMessage("正在启动浏览器与共享文件…")
 	s.markApplied()
 	s.displayRate.Store(0)
+	s.gpuDisplayOff.Store(false)
 	// Since #1090 the public "up" only opens the desktop; vm-start boots the guest.
 	boot := []string{"vm-start"}
 	if rebuild {
@@ -722,6 +723,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return fmt.Errorf("显示组件已装好，重启环境以启用它们时失败，下次启动时生效：%w", err)
 		}
 	}
+	// The guest's outputs' service did not start at this boot (its parts
+	// could not be installed, or it failed): every display is VNC's.
+	s.gpuDisplayOff.Store(s.jobs.execution().gpuDisplayState() == "off")
 	waited := time.Now()
 	for i := 0; i < 8; i++ {
 		if s.operationContext().Err() != nil {
