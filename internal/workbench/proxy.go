@@ -1388,6 +1388,17 @@ type proxyDelayResult struct {
 	Delay  int    `json:"delay,omitempty"`
 	Target string `json:"target,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Failure: the DelayFailure code (unloaded, timeout, upstream), if any.
+	Failure string `json:"failure,omitempty"`
+}
+
+// delayFailureCode is the fixed code of a delay test that failed, or "".
+func delayFailureCode(err error) string {
+	var failure *managedproxy.DelayFailure
+	if errors.As(err, &failure) {
+		return failure.Code
+	}
+	return ""
 }
 
 type proxyDelayReply struct {
@@ -1437,6 +1448,9 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
+			if code := delayFailureCode(err); code != "" {
+				w.Header().Set("X-Cage-Proxy-Delay", code)
+			}
 			requestError(w, err)
 			return
 		}
@@ -1490,7 +1504,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 				delay, target, err := measureProxyDelay(r.Context(), s.profile, id)
 				results[i] = proxyDelayResult{NodeID: id, Delay: delay, Target: delayTarget(target)}
 				if err != nil {
-					results[i] = proxyDelayResult{NodeID: id, Error: err.Error()}
+					results[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}
 				}
 			}
 		}()

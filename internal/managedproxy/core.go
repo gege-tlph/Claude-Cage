@@ -265,6 +265,16 @@ func requestOnSocket(ctx context.Context, socketPath, method, path string, body 
 // reported; node addresses and core output stay out of the message.
 //
 // CoreUnreachable tells the ones that say nothing about the node.
+// DelayFailure carries a fixed code next to the message: unloaded, timeout
+// or upstream. Other failures have no code and make no claim about whether
+// the node is loaded.
+type DelayFailure struct {
+	Code string
+	error
+}
+
+func (e *DelayFailure) Unwrap() error { return e.error }
+
 func DelayError(err error) error {
 	var core *coreError
 	if !errors.As(err, &core) {
@@ -272,11 +282,11 @@ func DelayError(err error) error {
 	}
 	switch {
 	case core.status == http.StatusNotFound:
-		return errors.New("节点未载入核心；请先应用节点以载入当前列表")
+		return &DelayFailure{"unloaded", errors.New("节点未载入核心；请先应用节点以载入当前列表")}
 	case core.status == http.StatusGatewayTimeout || core.status == http.StatusRequestTimeout:
-		return errors.New("测速超时：5 秒内没有响应")
+		return &DelayFailure{"timeout", errors.New("测速超时：5 秒内没有响应")}
 	case core.status == http.StatusServiceUnavailable:
-		return errors.New("测速失败：连接节点或前置失败")
+		return &DelayFailure{"upstream", errors.New("测速失败：连接节点或前置失败")}
 	case core.status != 0:
 		return fmt.Errorf("测速失败：代理核心返回 HTTP %d", core.status)
 	case strings.HasPrefix(core.stage, "api.transport"):

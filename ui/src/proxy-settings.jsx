@@ -99,6 +99,10 @@ const emptyManual = {
 // first run it keeps its own 应用代理 row.
 // availability: the workbench's state (action-availability.mjs), for the
 // latency tests (canTestLatency, as the status bar asks it).
+// The label of a failed delay test, from the server's fixed code.
+export const delayFailureLabel = (failure) =>
+  ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
+
 export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
@@ -400,7 +404,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               // failures; keep its reason instead of a fixed guess.
               delayReasons.current[id] = e.message;
               if (alive.current)
-                setDelays((old) => ({ ...old, [id]: "不可用 / 未载入" }));
+                setDelays((old) => ({ ...old, [id]: delayFailureLabel(e.delayFailure) }));
             }
           }
         }),
@@ -440,7 +444,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             delete delayReasons.current[result.node_id];
             delayTargets.current[result.node_id] = result.target;
           } else delayReasons.current[result.node_id] = result.error;
-          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : "不可用 / 未载入" }));
+          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : delayFailureLabel(result.failure) }));
         },
       });
       const pick = pickRelay({ region, candidates, results });
