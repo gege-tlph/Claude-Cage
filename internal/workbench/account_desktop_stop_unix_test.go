@@ -315,7 +315,9 @@ systemctl() {
 `
 				cmd := exec.Command("sh", "-c", service+"set -e\n"+stopDefaultDesktop+"\ntouch \"$HOME/install\"")
 				if action == "restore" {
-					cmd = exec.Command("bash", "-c", service+linuxAccountDesktop, "--", "default", "default", "stop", "legacy", "restore-default")
+					// The arguments changeAccountDesktop passes for restore-default:
+					// the scope carries the action.
+					cmd = exec.Command("bash", "-c", service+linuxAccountDesktop, "--", "default", "default", "restore-default", "legacy", "restore-default")
 				}
 				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "STATUS=" + strconv.Itoa(code)}
 				out, err := cmd.CombinedOutput()
