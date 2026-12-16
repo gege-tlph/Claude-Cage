@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 type accountProbeError struct {
@@ -679,7 +680,10 @@ func (s *Server) confirmClaudeLogin(ctx context.Context, id string) error {
 		// step, and the next step is the card's own button.
 		notice := "确认登录失败，原因是读取账号状态失败。解决建议：在账号卡片点「检查状态」。"
 		var route *accountRouteError
+		var failure *usererror.Failure
 		switch {
+		case errors.As(err, &failure) && failure.Lead == usererror.LeadOf("确认登录"):
+			notice = failure.Error()
 		case errors.Is(err, context.DeadlineExceeded):
 			notice = "确认登录失败，原因是读取账号状态超时。解决建议：等待环境启动完成后在账号卡片点「检查状态」。"
 		case errors.As(err, &route):
@@ -876,16 +880,26 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					notice = "已保存 Claude 账号，可在创建实例时选择"
 				}
 				list.PendingLogin, list.PendingProxyNode, list.PendingProxyVia = "", "", ""
+			case reading.LoggedIn:
+				// Credentials without a confirmed identity: the directory is
+				// neither discarded nor given to another login.
+				err = usererror.Fail("确认登录", "原因是 Claude Code 已登录，但还没确认是哪个账号，这次登录已保留", "不用重新登录，几分钟内会自动再确认", nil)
 			case finished:
-				notice = "本次登录未完成，没有添加账号"
 				// A new attempt may already be entering this guest profile.
 				// Keep its ID unless terminal admission is certainly idle.
 				if s.op.TryLock() {
 					if !s.claudeLoginActive(id) {
 						list.PendingLogin, list.PendingProxyNode, list.PendingProxyVia = "", "", ""
+						notice = "本次登录未完成，没有添加账号"
 						discard = true
 					}
 					s.op.Unlock()
+				}
+				if !discard {
+					// A login or shutdown overlapped this check: the next idle
+					// read checks the identity again without the poll delay.
+					delete(m.attempted, id)
+					return
 				}
 			}
 		} else if a := list.find(id); a != nil && a.BrowserProfile {

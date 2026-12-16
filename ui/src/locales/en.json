@@ -7263,6 +7263,8 @@
   "确认登录失败，原因是读取账号状态失败。解决建议：在账号卡片点「检查状态」。": "Confirming sign-in failed: reading the account status failed. Suggestion: Click \"Check status\" on the account card.",
   "确认登录失败，原因是读取账号状态超时。解决建议：等待环境启动完成后在账号卡片点「检查状态」。": "Confirming sign-in failed: reading the account status timed out. Suggestion: Wait for the environment to finish starting, then click \"Check status\" on the account card.",
   "确认登录失败，原因是账号出口不可用。解决建议：检查账号出口后在账号卡片点「检查状态」。": "Confirming sign-in failed: the account exit is unavailable. Suggestion: Check the account exit, then click \"Check status\" on the account card.",
+  "原因是 Claude Code 已登录，但还没确认是哪个账号，这次登录已保留": "Claude Code is signed in, but which account it is hasn't been confirmed yet; this sign-in was kept",
+  "不用重新登录，几分钟内会自动再确认": "No need to sign in again; it will be confirmed automatically within a few minutes",
   "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。": "Reading the account status failed: preparing the terminal failed. Suggestion: Click \"Update environment tools\" under \"Versions and components\".",
   "停止 Claude Desktop": "Stop Claude Desktop",
   "停止 Claude Desktop失败": "Stopping Claude Desktop failed",
