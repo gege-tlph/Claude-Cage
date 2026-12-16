@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -50,8 +51,10 @@ type guestSession struct {
 	idle    *time.Timer
 	// opening ends when the connection being opened is ready or failed.
 	// The opening runs outside mu: callers that do not need the connection
-	// being opened, and close, do not wait for it.
-	opening chan struct{}
+	// being opened do not wait for it. close cancels it with openCancel and
+	// waits for its process to be reaped.
+	opening    chan struct{}
+	openCancel context.CancelFunc
 	// openErr is why the last opening failed; it is given until retryAt.
 	openErr error
 	// epoch counts close calls: a connection opened across one is not kept.
@@ -59,18 +62,29 @@ type guestSession struct {
 }
 
 type guestSessionConn struct {
-	cancel  context.CancelFunc
-	stdin   io.WriteCloser
-	writing sync.Mutex
+	cancel    context.CancelFunc
+	stdin     io.WriteCloser
+	stdout    io.Closer
+	closeOnce sync.Once
+	// writing holds one frame writer at a time; a writer waiting for it
+	// leaves when its context ends.
+	writing chan struct{}
 	mu      sync.Mutex
 	waiting map[uint64]chan guestSessionReply
 	next    uint64
-	ended   chan struct{}
+	// ended closes after the process was reaped.
+	ended chan struct{}
 	// timeouts counts requests that timed out since the last reply.
 	timeouts atomic.Int32
 }
 
-func (c *guestSessionConn) close() { c.cancel(); _ = c.stdin.Close() }
+func (c *guestSessionConn) close() {
+	c.closeOnce.Do(func() {
+		c.cancel()
+		_ = c.stdin.Close()
+		_ = c.stdout.Close()
+	})
+}
 
 func (c *guestSessionConn) alive() bool {
 	select {
@@ -82,8 +96,8 @@ func (c *guestSessionConn) alive() bool {
 }
 
 func (c *guestSessionConn) receive(output *bufio.Reader, done func()) {
-	defer done()
 	defer close(c.ended)
+	defer done()
 	defer c.close()
 	for {
 		line, err := output.ReadString('\n')
@@ -126,16 +140,27 @@ func openGuestSession(parent context.Context, command func(context.Context) *exe
 		cancel()
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// The read end is ours, so closing it ends a blocked read even when
+	// another process inherited the child's end.
+	stdout, childOut, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		cancel()
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
+	cmd.Stdout = childOut
+	err = cmd.Start()
+	_ = childOut.Close()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
 		cancel()
 		return nil, err
 	}
-	conn := &guestSessionConn{cancel: cancel, stdin: stdin, waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
+	conn := &guestSessionConn{
+		cancel: cancel, stdin: stdin, stdout: stdout, writing: make(chan struct{}, 1),
+		waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{}),
+	}
 	output := bufio.NewReaderSize(stdout, 64<<10)
 	ready, readerDone := make(chan error, 1), make(chan struct{})
 	go func() {
@@ -163,12 +188,7 @@ func openGuestSession(parent context.Context, command func(context.Context) *exe
 	}
 	if err != nil {
 		conn.close()
-		// Wait reads no more after it returns: the start's reader ends
-		// first, as the closed process ends its output.
-		select {
-		case <-readerDone:
-		case <-time.After(2 * time.Second):
-		}
+		<-readerDone
 		_ = cmd.Wait()
 		return nil, err
 	}
@@ -242,14 +262,10 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 	g.mu.Unlock()
 	defer g.release(conn)
 	forget := func() { conn.mu.Lock(); delete(conn.waiting, id); conn.mu.Unlock() }
-	conn.writing.Lock()
-	_, err = io.WriteString(conn.stdin, fmt.Sprintf("R %d %d%s\n%s%s", id, len(script), header, script, input))
-	conn.writing.Unlock()
+	sent, err = g.writeFrame(ctx, conn, fmt.Sprintf("R %d %d%s\n%s%s", id, len(script), header, script, input))
 	if err != nil {
-		// A partial request never runs: the server needs its full length.
 		forget()
-		conn.close()
-		return reply, false, err
+		return reply, sent, err
 	}
 	select {
 	case reply = <-waiter:
@@ -263,11 +279,12 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 			return reply, true, ctx.Err()
 		}
 		// The cancel write must not hold up the caller when the transport
-		// stops reading; closing the connection ends a blocked write.
+		// stops reading. It is bounded too, as polls that keep coming would
+		// keep the connection from closing when idle.
 		go func() {
-			conn.writing.Lock()
-			defer conn.writing.Unlock()
-			_, _ = io.WriteString(conn.stdin, fmt.Sprintf("C %d\n", id))
+			ctx, cancel := context.WithTimeout(lifetime, guestSessionIdle)
+			defer cancel()
+			_, _ = g.writeFrame(ctx, conn, fmt.Sprintf("C %d\n", id))
 		}()
 		return reply, true, ctx.Err()
 	case <-conn.ended:
@@ -276,29 +293,71 @@ func (g *guestSession) runInput(ctx context.Context, lifetime context.Context, c
 	}
 }
 
+// writeFrame writes one whole frame. A writer still waiting for its turn
+// leaves when ctx ends without touching the frame being written; once its
+// own write has begun, ctx ending closes the connection, since anything
+// after a partial frame would be read as part of it. sent reports whether
+// the guest may have read the whole frame: such a request is never sent
+// again.
+func (g *guestSession) writeFrame(ctx context.Context, c *guestSessionConn, frame string) (sent bool, err error) {
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-c.ended:
+		return false, errGuestSessionEnded
+	case c.writing <- struct{}{}:
+		defer func() { <-c.writing }()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { g.abandon(c); close(interrupted) })
+	n, err := io.WriteString(c.stdin, frame)
+	if !stop() {
+		<-interrupted
+		return true, ctx.Err()
+	}
+	if err != nil {
+		c.close()
+		// The server drops a frame shorter than its declared length.
+		return n == len(frame), err
+	}
+	return true, nil
+}
+
 // open starts opening a connection in the background; g.mu is held. The
-// connection outlives the caller that asked for it: it ends with lifetime.
+// connection outlives the caller that asked for it: it ends with lifetime
+// or close.
 func (g *guestSession) open(lifetime context.Context, command func(context.Context) *exec.Cmd) {
+	ctx, cancel := context.WithCancel(lifetime)
 	opening, epoch := make(chan struct{}), g.epoch
-	g.opening = opening
+	g.opening, g.openCancel = opening, cancel
 	go func() {
-		conn, err := openGuestSession(lifetime, command)
+		defer close(opening)
+		conn, err := openGuestSession(ctx, command)
 		g.mu.Lock()
-		g.opening = nil
+		g.opening, g.openCancel = nil, nil
 		switch {
+		case g.epoch != epoch:
+			// Closed meanwhile: the callers waiting get errGuestSessionEnded.
+			g.mu.Unlock()
+			cancel()
+			if conn != nil {
+				conn.close()
+				<-conn.ended
+			}
+			return
 		case err != nil:
 			g.retryAt, g.openErr = time.Now().Add(guestSessionRetry), err
-		case g.epoch != epoch:
-			conn.close()
-		default:
-			g.conn = conn
+			g.mu.Unlock()
+			cancel()
+			return
 		}
+		g.conn = conn
 		g.mu.Unlock()
-		close(opening)
-		if err == nil {
-			// Closes after the idle period when no caller uses it.
-			g.release(conn)
-		}
+		// Closes after the idle period when no caller uses it.
+		g.release(conn)
 	}()
 }
 
@@ -339,19 +398,29 @@ func (g *guestSession) release(conn *guestSessionConn) {
 	})
 }
 
-// close ends the connection; a script still running on it reports an error.
+// close ends the connection and an opening, and returns once their
+// processes were reaped; a script still running on it reports an error.
 func (g *guestSession) close() {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	opening, cancel, conn := g.opening, g.openCancel, g.conn
+	g.conn = nil
 	if g.idle != nil {
 		g.idle.Stop()
-	}
-	if g.conn != nil {
-		g.conn.close()
-		g.conn = nil
+		g.idle = nil
 	}
 	g.retryAt, g.openErr = time.Time{}, nil
 	g.epoch++
+	g.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if opening != nil {
+		<-opening
+	}
+	if conn != nil {
+		conn.close()
+		<-conn.ended
+	}
 }
 
 // guestShared runs a script on the shared connection. ok is false when the
