@@ -653,6 +653,10 @@ type hostMarketCache struct {
 	entries []hostbridge.MarketEntry
 	fetched time.Time
 	err     error
+	// diskRead: the kept list (host_market_cache.go) was looked for.
+	diskRead bool
+	// refreshing is closed when the running background read ends.
+	refreshing chan struct{}
 }
 
 type marketStatsCall struct {
@@ -737,21 +741,17 @@ func (s *Server) hostMarketClient() *http.Client {
 
 // hostMarketEntries reads the community list, at most once per max age
 // unless refresh is set. A failed read keeps the last good list.
+// An install and the environment's catalog wait for a list within the max
+// age; the market page takes the kept one at once (hostMarketList).
 func (s *Server) hostMarketEntries(ctx context.Context, refresh bool) ([]hostbridge.MarketEntry, time.Time, error) {
 	cache := &s.hostMarket
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	s.loadHostMarketLocked()
 	if !refresh && !cache.fetched.IsZero() && time.Since(cache.fetched) < hostMarketMaxAge {
 		return cache.entries, cache.fetched, cache.err
 	}
-	fetch, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	entries, err := hostbridge.CommunityMarket.Fetch(fetch, s.hostMarketClient())
-	cache.err = err
-	if err == nil {
-		cache.entries, cache.fetched = entries, time.Now()
-	} else if cache.fetched.IsZero() {
-		// Do not ask again on every poll while the list cannot be reached.
+	if err := s.fetchHostMarketLocked(ctx); err != nil && cache.fetched.IsZero() {
 		return nil, time.Time{}, err
 	}
 	return cache.entries, cache.fetched, cache.err
@@ -808,15 +808,13 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 	var kind string
 	var err error
 	if r.URL.Query().Get("market") == "1" {
-		entries, _, _ := s.hostMarketEntries(r.Context(), false)
+		entries, _, _, _ := s.hostMarketList(r.Context(), false)
 		index := slices.IndexFunc(entries, func(entry hostbridge.MarketEntry) bool { return entry.Name == name })
 		if index < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		fetch, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		defer cancel()
-		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, s.hostMarketClient(), entries[index])
+		data, kind, err = s.hostMarketIcon(r.Context(), entries[index])
 	} else {
 		data, kind, err = hostbridge.ReadIcon(filepath.Join(s.hostPluginDir(), name))
 	}
@@ -832,16 +830,19 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
-	entries, fetched, err := s.hostMarketEntries(r.Context(), r.URL.Query().Get("refresh") == "1")
+	entries, fetched, err, refreshing := s.hostMarketList(r.Context(), r.URL.Query().Get("refresh") == "1")
 	downloads := s.hostMarketStats.snapshot()
 	view := struct {
 		Source  string `json:"source"`
 		Fetched string `json:"fetched"`
 		Error   string `json:"error,omitempty"`
+		// Refreshing: the list shown is the kept one and a newer one is
+		// being read.
+		Refreshing bool `json:"refreshing,omitempty"`
 		// Categories are the market's sections, in the order to show them.
 		Categories []string              `json:"categories"`
 		Entries    []hostMarketEntryView `json:"entries"`
-	}{Source: "https://github.com/Lee-xeo/cage-plugins", Categories: hostbridge.KnownCategories, Entries: []hostMarketEntryView{}}
+	}{Source: "https://github.com/Lee-xeo/cage-plugins", Categories: hostbridge.KnownCategories, Entries: []hostMarketEntryView{}, Refreshing: refreshing}
 	if !fetched.IsZero() {
 		view.Fetched = fetched.UTC().Format(time.RFC3339)
 	}

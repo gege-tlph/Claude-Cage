@@ -313,9 +313,28 @@ func (m Market) FetchStats(ctx context.Context, client *http.Client) (map[string
 
 // Fetch reads the list. Entries that are not well formed are left out.
 func (m Market) Fetch(ctx context.Context, client *http.Client) ([]MarketEntry, error) {
+	_, entries, err := m.FetchIndex(ctx, client)
+	return entries, err
+}
+
+// FetchIndex downloads the list and returns it as read, to be kept, with
+// the entries Parse gives.
+func (m Market) FetchIndex(ctx context.Context, client *http.Client) ([]byte, []MarketEntry, error) {
 	data, err := fetchLimited(ctx, client, m.IndexURL, marketIndexLimit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	entries, err := m.Parse(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, entries, nil
+}
+
+// Parse reads a list as FetchIndex returned it.
+func (m Market) Parse(data []byte) ([]MarketEntry, error) {
+	if len(data) > marketIndexLimit {
+		return nil, fmt.Errorf("plugin list is larger than %d bytes", marketIndexLimit)
 	}
 	var index struct {
 		Version int           `json:"version"`

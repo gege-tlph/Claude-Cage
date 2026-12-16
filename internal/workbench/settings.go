@@ -237,7 +237,13 @@ func writePrivate(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
+	return writePrivateBytes(path, append(b, '\n'))
+}
+
+// writePrivateBytes replaces path with data, readable only by this user.
+func writePrivateBytes(path string, data []byte) error {
+	err := host.EnsurePrivateDir(filepath.Dir(path))
+	if err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".cage-write-*")
@@ -246,7 +252,7 @@ func writePrivate(path string, v any) error {
 	}
 	defer os.Remove(f.Name())
 	if err = host.ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
+		_, err = f.Write(data)
 	}
 	if err == nil {
 		err = f.Sync()

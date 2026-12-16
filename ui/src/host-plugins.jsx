@@ -204,13 +204,19 @@ export function useHostPlugins(active) {
       }
     } catch { /* Stats are optional and must never delay or break loading the market list. */ }
   }, []);
-  const loadMarket = useCallback(async (fresh = false) => {
+  // The host answers with its kept list at once; refreshing says a newer one
+  // is being read, which is asked for again until it is in.
+  const loadMarket = useCallback(async (fresh = false, quiet = false, tries = 0) => {
     const current = ++marketRevision.current;
-    setMarket(previous => ({ ...previous, loading: true }));
-    void loadMarketStats(fresh);
+    if (!quiet) setMarket(previous => ({ ...previous, loading: true }));
+    if (!quiet) void loadMarketStats(fresh);
     try {
       const value = await api(`/host-tools/market${fresh ? "?refresh=1" : ""}`);
-      if (mounted.current && current === marketRevision.current) setMarket({ ...value, loading: false, loaded: true });
+      if (!mounted.current || current !== marketRevision.current) return;
+      setMarket({ ...value, loading: false, loaded: true });
+      if (value?.refreshing && tries < 20) setTimeout(() => {
+        if (mounted.current && current === marketRevision.current) void loadMarket(false, true, tries + 1);
+      }, 1500);
     } catch (e) {
       if (mounted.current && current === marketRevision.current)
         setMarket(previous => ({ ...previous, loading: false, loaded: true, missing: e.status === 404, error: e.status === 404 ? "" : e.message }));
@@ -787,7 +793,7 @@ function Market({ model, onConfirm, onPage }) {
             <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={tr("搜索插件市场")} aria-label={tr("搜索插件市场")} />
           </label>
           {!market.missing && <button type="button" disabled={market.loading} onClick={() => model.loadMarket(true)}>
-            <RefreshCw size={15} className={market.loading ? "spin" : undefined} />{tr("刷新")}
+            <RefreshCw size={15} className={market.loading || market.refreshing ? "spin" : undefined} />{tr("刷新")}
           </button>}
         </div>
         {fetched && !Number.isNaN(fetched.getTime()) && <small className="plugin-market-fetched">{tr("更新于") + " "}{fetched.toLocaleString(activeInterfaceLanguage())}</small>}
