@@ -17,7 +17,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
       },
     });
     await page.reload();
-    await page.locator(".home-greeting-state", { hasText: "首次关闭原因：" + firstReason }).waitFor();
+    // The home names the state; the reason is on the notice card under it.
+    await page.locator(".home-greeting-state", { hasText: "外网已关闭" }).waitFor();
+    await page.locator(".failure-card", { hasText: "首次关闭原因：" + firstReason }).waitFor();
+    assert.equal(await page.locator(".home-greeting-state", { hasText: firstReason }).count(), 0);
     // The status bar's network item opens its popup; 网络检查 opens the panel.
     const openPanel = async () => {
       await page.locator(".status-bar").getByRole("button", { name: "外网已关闭" }).click();
