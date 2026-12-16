@@ -91,6 +91,11 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 		return f
 	}
 	switch {
+	// A container's network worker printed only the failed stage: its file
+	// share did not come up (containerenv.ErrShareStartup). The container
+	// and its files stay; a new start brings the worker up again.
+	case op == "up" && strings.Contains(output, containerenv.ErrShareStartup.Error()):
+		return fail("原因是容器文件共享没有连上", "重试启动；仍失败时导出诊断包", usererror.ToolStart, usererror.ToolDiagnostics)
 	// 启动时分配全部内存 checked the computer before QEMU. With the virtual
 	// machine up, an earlier try in this job did.
 	case strings.Contains(output, cage.StartupMemoryNotReserved) && facts.vm() != vmUp:

@@ -40,6 +40,33 @@ type networkRecord struct {
 
 var errSharedDirectoryChanged = errors.New("下载目录与运行中的文件共享不一致，请保存工作后完整停止并重新启动环境；文件和登录状态会保留")
 
+// The detached worker logs to a private file. Pass only the failed stage
+// back to the parent, never arbitrary SSH stderr or an earlier log entry.
+var ErrShareStartup = errors.New("容器文件共享连接失败")
+
+const ShareStartupExitCode = 74
+
+// NeedsNetworkRecovery identifies a container left running when its
+// worker exited before publishing a working file share. A live gate, a
+// rejected request or an unreadable record is not evidence of an exit.
+func (r *Runtime) NeedsNetworkRecovery(ctx context.Context, state State) bool {
+	if !state.Running || state.Ready || !state.ResourcesVerified || !state.MountsReady {
+		return false
+	}
+	for _, name := range []string{"network.json", "cage-running.json"} {
+		if _, err := os.Lstat(filepath.Join(r.InstanceDir(), name)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	client, err := cage.OpenGateClient(r.InstanceDir())
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	// A normal worker shutdown removes its socket but leaves its record.
+	_, err = client.Status(ctx)
+	return errors.Is(err, cage.ErrGateNotListening)
+}
+
 func (r *Runtime) networkState(ctx context.Context, containerID string) (networkRecord, error) {
 	path := filepath.Join(r.InstanceDir(), "network.json")
 	if err := host.CheckPrivateFile(path); err != nil {
@@ -180,6 +207,13 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 	for {
 		select {
 		case err := <-done:
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == ShareStartupExitCode {
+				return ErrShareStartup
+			}
+			if err == nil {
+				err = io.ErrUnexpectedEOF
+			}
 			return fmt.Errorf("容器网络服务退出，请查看容器网络日志: %w", err)
 		case <-ctx.Done():
 			_ = command.Process.Kill()
@@ -278,7 +312,7 @@ func (r *Runtime) ServeNetwork(ctx context.Context, configPath string) error {
 	sharedDirectory := cage.EnvironmentDir(r.profile)
 	shareDone, stopShare, err := r.shareEnvironment(ctx, client, sharedDirectory)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrShareStartup, err)
 	}
 	defer stopShare()
 	sshListener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -500,6 +534,9 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 			return nil, nil, errors.New("容器项目共享验证超时")
 		case err := <-done:
 			stop()
+			if err == nil {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, nil, fmt.Errorf("容器项目共享失败: %w", err)
 		case <-time.After(150 * time.Millisecond):
 		}

@@ -402,7 +402,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return context.Canceled
 		}
-		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
+		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
 		if action == "" {
 			action = "执行环境操作"
 		}
@@ -417,7 +417,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 			return installFailure(stage, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts())
 		}
 		// Starting and stopping say where they got stuck (environment_failure.go).
-		if failure := environmentFailure(failureOperation(args[0]), action, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts()); failure != nil {
+		if failure := environmentFailure(failureOperation(args...), action, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts()); failure != nil {
 			diagnostics.Log("error", "environment-operation", fmt.Sprintf("operation=%s error=%v context=%v", args[0], err, ctx.Err()))
 			return failure
 		}
@@ -517,6 +517,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if _, err := validateWorkspace(s.environmentDir(), s.profile); err != nil {
 		return err
 	}
+	reconnectContainer := false
 	if containerenv.Configured(s.profile) {
 		environment, err := containerenv.Load(s.profile)
 		if err != nil {
@@ -534,6 +535,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			_ = s.closeProxyGate(failure.Message)
 			return failure
 		}
+		reconnectContainer = !rebuild && environment.NeedsNetworkRecovery(s.operationContext(), state)
 	} else if err := mountableEnvironmentDir(s.environmentDir()); err != nil {
 		// A container's share is sshfs over a quoted path, a VM's is Lima's.
 		return err
@@ -561,13 +563,26 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			_ = s.closeProxyGate(e.Error())
 			return e
 		}
+		// The container runs, but its network worker exited before the file
+		// share came up: no gate answers. Proxy recovery and the checks both
+		// need one. Start only the worker again, with a new closed gate, then
+		// go on through the normal start below: attach, then the check.
+		if reconnectContainer {
+			if err := cfg.CheckRunning(filepath.Join(s.profile, "state")); err != nil {
+				return err
+			}
+			s.setMessage("正在恢复容器连接…")
+			if err := s.runCage("container-runtime", "start"); err != nil {
+				return err
+			}
+		}
 		configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
 		// DNS settings saved since the core started reach it here: the save
 		// already restarts the environment, so reloading the core now adds no
 		// further outage and its resolvers match guest DNS and the check.
 		if !s.bindingMatches(s.operationContext(), configPath, name, nil) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
 			// Every core start changes the report generation, including recovery.
-			if e = s.applyProxy(p, cfg, proxyApplyOptions{}); e != nil {
+			if e = s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: reconnectContainer}); e != nil {
 				return e
 			}
 			cfg, e = loadConfig(s.configPath)
@@ -1244,10 +1259,15 @@ func EnvironmentRunning(configPath string) bool {
 
 // failureOperation is the name our failure rules (environment_failure.go)
 // know an environment subprocess by: the boot is "up", which #1090 renamed
-// to the subprocess vm-start.
-func failureOperation(subcommand string) string {
-	if subcommand == "vm-start" {
+// to the subprocess vm-start. Starting a container's network worker again
+// is part of a start too.
+func failureOperation(args ...string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	switch {
+	case args[0] == "vm-start", args[0] == "container-runtime" && len(args) > 1 && args[1] == "start":
 		return "up"
 	}
-	return subcommand
+	return args[0]
 }
