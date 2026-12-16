@@ -21,6 +21,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在连接项目文件夹"), "连接项目"},
 	{messagePrefix("虚拟机关闭时间超出预期"), "停止环境"},
 	{messagePrefix("正在重新连接环境"), "连接环境"},
+	{messagePrefix("正在恢复容器连接"), "连接环境"},
 	// Proxy and exit.
 	{messagePrefix("正在验证新出口"), "验证出口"},
 	{messagePrefix("正在下载节点订阅"), "下载订阅"},
