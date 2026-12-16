@@ -107,17 +107,18 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.clientWorkspace = workspace
 		s.mu.Unlock()
 	} else if activateLocal {
-		preferences.Workspace = workspace
-		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), preferences); err != nil {
+		if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+			p.Workspace = workspace
+			return true, nil
+		}); err != nil {
 			requestError(w, err)
 			return
 		}
-		s.mu.Lock()
 		if input.Activate {
+			s.mu.Lock()
 			s.clientWorkspace = ""
+			s.mu.Unlock()
 		}
-		s.preferences.Workspace = workspace
-		s.mu.Unlock()
 	}
 	if input.Activate || activateLocal {
 		// Only plugins taking ${PROJECT_DIR}, in the background.
@@ -489,19 +490,13 @@ func (s *Server) restoreProjectShares() {
 		}
 	}
 	if current == "" && firstRestored != "" {
-		s.mu.Lock()
-		next := s.preferences
-		s.mu.Unlock()
-		if next.Workspace == "" {
-			next.Workspace = firstRestored
-			if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err == nil {
-				s.mu.Lock()
-				if s.preferences.Workspace == "" {
-					s.preferences.Workspace = firstRestored
-				}
-				s.mu.Unlock()
+		_, _ = s.updatePreferences(func(p *Preferences) (bool, error) {
+			if p.Workspace != "" {
+				return false, nil
 			}
-		}
+			p.Workspace = firstRestored
+			return true, nil
+		})
 	}
 	s.mu.Lock()
 	s.projectErrors = failures

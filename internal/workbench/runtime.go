@@ -931,6 +931,13 @@ func (s *Server) apply(v savedProfile, validate bool) error {
 }
 
 func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool) error {
+	return s.applyFrom(v, nil, validate, saveStaticDraft)
+}
+
+// applyFrom is applyWithOptions for preferences built from base, the ones in
+// force when the save was asked for; nil stands for the ones in force when
+// it begins. Fields equal to base's are left to their latest value.
+func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStaticDraft bool) error {
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		return err
@@ -947,6 +954,9 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	}
 	wasReady := vmAlive(s.profile, s.environmentDir())
 	s.mu.Unlock()
+	if base == nil {
+		base = &oldPrefs
+	}
 	changed := environmentSettingsChanged(old, oldPrefs, v)
 	var pendingStaticDraftErr error
 	if changed && validate && old.RequireManagedProxy(s.profile) == nil {
@@ -1052,13 +1062,19 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	if err != nil {
 		return err
 	}
-	if err = writePrivate(filepath.Join(s.profile, "workbench.json"), v.Preferences); err != nil {
+	// Only the fields this save changes are written: a switch saved on its
+	// own while the job ran (GPU 加速 in the status bar, the browser's home
+	// page) keeps its value.
+	if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		*p = mergePreferences(*p, *base, v.Preferences)
+		p.settleDisplay()
+		return true, nil
+	}); err != nil {
 		_ = writePrivate(s.configPath, old)
 		_ = cage.SaveDNSOptions(s.configPath, old.DNS)
 		return err
 	}
 	s.mu.Lock()
-	s.preferences = v.Preferences
 	token, ready := s.credentials.Token, s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()

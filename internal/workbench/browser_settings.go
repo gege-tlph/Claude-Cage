@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
@@ -50,30 +49,32 @@ func (s *Server) saveBrowserHome(w http.ResponseWriter, r *http.Request, value s
 	}
 	defer s.op.Unlock()
 	s.mu.Lock()
-	previous, ready, token, closing := s.preferences, s.ready, s.credentials.Token, s.closing
+	ready, token, closing := s.ready, s.credentials.Token, s.closing
 	s.mu.Unlock()
 	if closing {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
 		return
 	}
+	// The guest is set first, up to its timeout, with no lock on the
+	// preferences; only the saved field is written under it.
 	if ready {
 		if err = s.setBrowserHome(r.Context(), token, home); err != nil {
 			requestError(w, err)
 			return
 		}
 	}
-	next := previous
-	next.BrowserHomeURL = home
-	if err = writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	var previous string
+	if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		previous = browserHomeURL(*p)
+		p.BrowserHomeURL = home
+		return true, nil
+	}); err != nil {
 		if ready {
-			_ = s.setBrowserHome(r.Context(), token, browserHomeURL(previous))
+			_ = s.setBrowserHome(r.Context(), token, previous)
 		}
 		requestError(w, errors.New("保存浏览器设置失败，请重试"))
 		return
 	}
-	s.mu.Lock()
-	s.preferences = next
-	s.mu.Unlock()
 	jsonReply(w, map[string]string{"browser_home_url": home})
 }
 

@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"net/http"
-	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -64,19 +63,15 @@ func (s *Server) gpuDisplaySwitch(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	next.GPUDisplay = input.On
-	next.settleDisplay()
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	next, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		p.GPUDisplay = input.On
+		p.settleDisplay()
+		return true, nil
+	})
+	if err != nil {
 		requestError(w, err)
 		return
 	}
-	s.mu.Lock()
-	s.preferences.GPUDisplay = next.GPUDisplay
-	s.preferences.BalancedDisplay = next.BalancedDisplay
-	s.mu.Unlock()
 	running := s.vmRunning()
 	saved := s.savedRestartSettings()
 	s.mu.Lock()

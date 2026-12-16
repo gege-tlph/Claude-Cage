@@ -385,45 +385,40 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 }
 
 func (s *Server) recordHostPluginOn(name string, on bool) error {
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	var off []string
-	if next.HostPluginsOff != "" {
-		off = strings.Split(next.HostPluginsOff, ",")
-	}
-	// Host mode is kept apart from the list; an older "commands" entry there
-	// goes once anything is recorded.
-	off = slices.DeleteFunc(off, func(other string) bool { return other == hostCommandsPlugin })
-	if name == hostCommandsPlugin {
-		if next.HostModeOn == on {
-			return nil
+	_, err := s.updatePreferences(func(next *Preferences) (bool, error) {
+		var off []string
+		if next.HostPluginsOff != "" {
+			off = strings.Split(next.HostPluginsOff, ",")
 		}
-		next.HostModeOn = on
-		// Host mode starts from asking each time it is turned on: an "always
-		// allow" given while it was on does not outlast turning it off. Taken
-		// back on both turns, it must be gone before host mode is on.
-		if err := s.hostGrantStore().revokeHostMode(); err != nil && on {
-			return err
+		// Host mode is kept apart from the list; an older "commands" entry
+		// there goes once anything is recorded.
+		off = slices.DeleteFunc(off, func(other string) bool { return other == hostCommandsPlugin })
+		if name == hostCommandsPlugin {
+			if next.HostModeOn == on {
+				return false, nil
+			}
+			next.HostModeOn = on
+			// Host mode starts from asking each time it is turned on: an
+			// "always allow" given while it was on does not outlast turning
+			// it off. Taken back on both turns, it must be gone before host
+			// mode is on.
+			if err := s.hostGrantStore().revokeHostMode(); err != nil && on {
+				return false, err
+			}
+		} else {
+			if on != slices.Contains(off, name) {
+				return false, nil
+			}
+			off = slices.DeleteFunc(off, func(other string) bool { return other == name })
+			if !on {
+				off = append(off, name)
+				sort.Strings(off)
+			}
 		}
-	} else {
-		if on != slices.Contains(off, name) {
-			return nil
-		}
-		off = slices.DeleteFunc(off, func(other string) bool { return other == name })
-		if !on {
-			off = append(off, name)
-			sort.Strings(off)
-		}
-	}
-	next.HostPluginsOff = strings.Join(off, ",")
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.preferences.HostPluginsOff, s.preferences.HostModeOn = next.HostPluginsOff, next.HostModeOn
-	s.mu.Unlock()
-	return nil
+		next.HostPluginsOff = strings.Join(off, ",")
+		return true, nil
+	})
+	return err
 }
 
 func (s *Server) getHostTools(w http.ResponseWriter, r *http.Request) {
@@ -533,15 +528,13 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
-		next := previous
-		next.HostTools = *body.Enabled
-		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+		if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+			p.HostTools = *body.Enabled
+			return true, nil
+		}); err != nil {
 			requestError(w, err)
 			return
 		}
-		s.mu.Lock()
-		s.preferences.HostTools = next.HostTools
-		s.mu.Unlock()
 	}
 	if body.RevokeGrant != "" {
 		if err := s.revokeHostGrant(body.RevokeGrant); err != nil {

@@ -125,9 +125,6 @@ func (s *Server) prepareEnvironment() error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	p := s.preferences
-	s.mu.Unlock()
 	path := environmentWorkspace(s.profile)
 	// Promote an existing installation's VM once, preserving its disk and login state.
 	if _, err := os.Stat(filepath.Join(s.profile, "environment.json")); os.IsNotExist(err) {
@@ -162,29 +159,26 @@ func (s *Server) prepareEnvironment() error {
 	if err = writePrivate(filepath.Join(s.profile, "environment.json"), record); err != nil {
 		return err
 	}
-	if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
-		// A private legacy directory cannot remain an authorized project.
-		if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
-			p.Workspace = ""
+	_, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
+			// A private legacy directory cannot remain an authorized project.
+			if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
+				p.Workspace = ""
+			}
 		}
-	}
-	if p.Workspace == "" {
-		if saved, err := s.readSharedProjects(); err == nil {
-			for _, candidate := range saved.Paths {
-				if valid, err := validateWorkspace(candidate, s.profile); err == nil {
-					p.Workspace = valid
-					break
+		if p.Workspace == "" {
+			if saved, err := s.readSharedProjects(); err == nil {
+				for _, candidate := range saved.Paths {
+					if valid, err := validateWorkspace(candidate, s.profile); err == nil {
+						p.Workspace = valid
+						break
+					}
 				}
 			}
 		}
-	}
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), p); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.preferences = p
-	s.mu.Unlock()
-	return nil
+		return true, nil
+	})
+	return err
 }
 
 // settleDisplay keeps 优先流畅 and GPU 加速 from being on together. The first

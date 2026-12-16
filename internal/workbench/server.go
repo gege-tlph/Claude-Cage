@@ -129,6 +129,7 @@ type Server struct {
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
 	preferences                                      Preferences
+	preferencesSave                                  sync.Mutex       // one change of workbench.json at a time (updatePreferences)
 	applied                                          *appliedSettings // restart-time settings in use (restart_pending.go)
 	jobs                                             jobManager
 	desktopOnboardingUntil                           time.Time
@@ -1235,7 +1236,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		v.Preferences.BrowserHomeURL = s.preferences.BrowserHomeURL
 		s.mu.Unlock()
-		return s.applyWithOptions(v, true, saveStaticDraft)
+		return s.applyFrom(v, &previous, true, saveStaticDraft)
 	})
 }
 func (s *Server) restore(w http.ResponseWriter, r *http.Request) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
@@ -178,19 +177,15 @@ func (s *Server) terminalAutoDismiss(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	next.AutoDismissHostTerminals = input.On
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		p.AutoDismissHostTerminals = input.On
+		return true, nil
+	}); err != nil {
 		failure := usererror.Fail("切换「本机 Claude 退出后关闭标签」", "原因是设置文件无法写入，开关保持原样", "检查数据目录所在磁盘的空间后重试", err)
 		failure.Raw = err.Error()
 		requestError(w, failure)
 		return
 	}
-	s.mu.Lock()
-	s.preferences.AutoDismissHostTerminals = input.On
-	s.mu.Unlock()
 	jsonReply(w, map[string]bool{"auto_dismiss_host_terminals": input.On})
 }
 

@@ -81,20 +81,17 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		preferences.Workspace = ""
+		replacement := ""
 		for _, project := range projects {
 			if !slices.Contains(folders, project) && !isClientMountPath(project) {
-				preferences.Workspace = project
+				replacement = project
 				break
 			}
 		}
-		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), preferences); err != nil {
+		if err = s.replaceRemovedWorkspace(folders, replacement); err != nil {
 			requestError(w, err)
 			return
 		}
-		s.mu.Lock()
-		s.preferences.Workspace = preferences.Workspace
-		s.mu.Unlock()
 	}
 	deleteProject := func(value string) bool { return slices.Contains(folders, value) }
 	saved.Paths = slices.DeleteFunc(saved.Paths, deleteProject)
@@ -193,18 +190,12 @@ func (s *Server) detachProjectFolders(folders []string) {
 }
 
 func (s *Server) replaceRemovedWorkspace(removed []string, replacement string) error {
-	s.mu.Lock()
-	preferences := s.preferences
-	s.mu.Unlock()
-	if !slices.Contains(removed, preferences.Workspace) {
-		return nil
-	}
-	preferences.Workspace = replacement
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), preferences); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.preferences.Workspace = replacement
-	s.mu.Unlock()
-	return nil
+	_, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		if !slices.Contains(removed, p.Workspace) {
+			return false, nil
+		}
+		p.Workspace = replacement
+		return true, nil
+	})
+	return err
 }

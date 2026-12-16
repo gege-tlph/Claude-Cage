@@ -337,43 +337,42 @@ func (b *workspaceControlBridge) handlePreferences(w http.ResponseWriter, r *htt
 	}
 
 	s := b.owner
-	s.mu.Lock()
-	next := s.preferences
-	if patch.BalancedDisplay != nil {
-		if *patch.BalancedDisplay && next.GPUDisplay && gpuDisplayReady() {
-			s.mu.Unlock()
-			http.Error(w, "balanced_display cannot be turned on while GPU acceleration is on", http.StatusConflict)
-			return
+	errBalancedWithGPU := errors.New("balanced_display cannot be turned on while GPU acceleration is on")
+	next, err := s.updatePreferences(func(next *Preferences) (bool, error) {
+		if patch.BalancedDisplay != nil {
+			if *patch.BalancedDisplay && next.GPUDisplay && gpuDisplayReady() {
+				return false, errBalancedWithGPU
+			}
+			next.BalancedDisplay = *patch.BalancedDisplay
 		}
-		next.BalancedDisplay = *patch.BalancedDisplay
+		if patch.Clock12Hour != nil {
+			next.Clock12Hour = *patch.Clock12Hour
+		}
+		if patch.AutoTimezone != nil {
+			next.AutoTimezone = *patch.AutoTimezone
+		}
+		if patch.AutoLanguage != nil {
+			next.AutoLanguage = *patch.AutoLanguage
+		}
+		if patch.ProjectFileCache != nil {
+			next.ProjectFileCache = *patch.ProjectFileCache
+		}
+		if patch.BrowserHomeURL != nil {
+			next.BrowserHomeURL = *patch.BrowserHomeURL
+		}
+		if patch.ClaudeTerminalCommand != nil {
+			next.ClaudeTerminalCommand = *patch.ClaudeTerminalCommand
+		}
+		return true, nil
+	})
+	if errors.Is(err, errBalancedWithGPU) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
 	}
-	if patch.Clock12Hour != nil {
-		next.Clock12Hour = *patch.Clock12Hour
-	}
-	if patch.AutoTimezone != nil {
-		next.AutoTimezone = *patch.AutoTimezone
-	}
-	if patch.AutoLanguage != nil {
-		next.AutoLanguage = *patch.AutoLanguage
-	}
-	if patch.ProjectFileCache != nil {
-		next.ProjectFileCache = *patch.ProjectFileCache
-	}
-	if patch.BrowserHomeURL != nil {
-		next.BrowserHomeURL = *patch.BrowserHomeURL
-	}
-	if patch.ClaudeTerminalCommand != nil {
-		next.ClaudeTerminalCommand = *patch.ClaudeTerminalCommand
-	}
-	s.mu.Unlock()
-
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err != nil {
 		http.Error(w, "failed to save preferences", http.StatusInternalServerError)
 		return
 	}
-	s.mu.Lock()
-	s.preferences = next
-	s.mu.Unlock()
 
 	jsonReply(w, map[string]any{
 		"updated": true,
