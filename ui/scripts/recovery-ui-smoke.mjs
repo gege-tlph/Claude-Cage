@@ -21,14 +21,14 @@ try {
   // A newer version downloads by itself (as in Codex).
   await page.getByRole("progressbar", { name: "更新下载进度" }).waitFor();
   assert.equal(calls.filter((call) => call.operation === "install").length, 1);
-  assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), "50");
+  assert.equal(await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"), "50");
   const button = page.locator(".app-update-button");
   const bounds = await button.boundingBox();
   assert.ok(bounds.x < 248 && bounds.y > 700, "update action is not in the bottom-left sidebar");
   await page.screenshot({ path: join(output, "update-available.png") });
   assert.equal(await page.getByRole("dialog", { name: "Cage 更新" }).count(), 0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("cage-app-update", { detail: { phase: "failed", latestVersion: "0.2.0-alpha.2", message: "更新源暂不可访问，仓库尚未公开", retryable: true } })));
-  const retry = page.getByRole("button", { name: "重试更新", exact: true });
+  const retry = page.getByRole("button", { name: "重试更新", exact: true }).and(page.locator(".app-update-button"));
   await retry.waitFor();
   // A download nobody asked for fails into the button's hint, not a popup.
   for (let attempt = 0; attempt < 50 && !/仓库尚未公开/.test(await retry.getAttribute("title") || ""); attempt++) await page.waitForTimeout(100);

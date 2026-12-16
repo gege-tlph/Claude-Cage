@@ -64,7 +64,7 @@ try {
   await publish({ ...update, receivedBytes: 110 });
   await page.getByRole("button", { name: "正在下载更新 100%", exact: true }).waitFor();
   await publish({ ...update, totalBytes: 0 });
-  assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), null, "unknown totals must stay indeterminate");
+  assert.equal(await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"), null, "unknown totals must stay indeterminate");
   await publish({ ...update, phase: "verifying" });
   await page.getByRole("button", { name: "正在验证更新", exact: true }).waitFor();
   assert.equal(fixture.state.requests.filter(request => request.path === "/stop").length, 0, "downloading and verification must leave the environment running");
@@ -125,7 +125,7 @@ try {
   assert.equal(count("complete"), 1, "install only after this window's successful stop");
   await publish({ ...update, phase: "failed", message: "下载中断，请检查代理后重试", retryable: true });
   await page.getByRole("alert").filter({ hasText: "下载中断" }).waitFor();
-  const retry = page.getByRole("button", { name: "重试更新", exact: true });
+  const retry = page.getByRole("button", { name: "重试更新", exact: true }).and(page.locator(".app-update-button"));
   await retry.waitFor();
   await retry.click();
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
@@ -164,7 +164,7 @@ try {
   assert.equal(count("install"), installs + 1, "a newer version downloads without a click");
   // After a failed download the same version waits for the user.
   await publish({ phase: "failed", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true, message: "下载中断，请检查代理后重试", retryable: true });
-  await page.getByRole("button", { name: "重试更新", exact: true }).waitFor();
+  await page.getByRole("button", { name: "重试更新", exact: true }).and(page.locator(".app-update-button")).waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("alert").filter({ hasText: "下载中断" }).count(), 0, "a download nobody asked for fails without a popup");
   await publish({ phase: "available", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
