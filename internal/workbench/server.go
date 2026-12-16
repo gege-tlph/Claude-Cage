@@ -662,6 +662,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-desktop", s.claudeDesktopStatus)
 	mux.HandleFunc("GET /api/claude-desktop/vnc-credentials", s.claudeDesktopCredentials)
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.claudeDesktopVNC)
+	mux.HandleFunc("GET /api/claude-desktop/input", s.claudeDesktopInput)
 	mux.HandleFunc("POST /api/claude-desktop/resize", s.claudeDesktopResize)
 	mux.HandleFunc("POST /api/display/refresh", s.displayRefresh)
 	mux.HandleFunc("POST /api/display/gpu", s.gpuDisplaySwitch)

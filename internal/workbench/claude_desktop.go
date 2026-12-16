@@ -716,3 +716,18 @@ func (s *Server) streamDesktopCommand(w http.ResponseWriter, r *http.Request, co
 	defer func() { cancel(); writer.Close(); reader.Close(); _ = cmd.Wait() }()
 	s.streamVNC(w, r, reader, writer, func() { cancel(); _ = writer.Close(); _ = reader.Close() })
 }
+
+// claudeDesktopInput owns one private stdin/stdout relay for the default
+// desktop, as account Desktop instances already do. The command and HOME
+// belong to the selected environment; neither is supplied by the WebSocket.
+func (s *Server) claudeDesktopInput(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != s.origin {
+		http.Error(w, "请求来源无效", http.StatusForbidden)
+		return
+	}
+	if !s.vmRunning() {
+		http.Error(w, "环境尚未启动", http.StatusConflict)
+		return
+	}
+	s.streamDesktopCommand(w, r, "exec /usr/local/libexec/native-input --relay")
+}

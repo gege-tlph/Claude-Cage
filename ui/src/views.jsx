@@ -28,6 +28,7 @@ import {
 } from "./terminal-reconnect.mjs";
 import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
+import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
@@ -112,6 +113,13 @@ export const RemoteView = forwardRef(function RemoteView(
     // A hidden or unmounted screen drops its unanswered credentials request:
     // only the next connection's answer opens a session.
     const credentials = new AbortController();
+    // The default Desktop sends its text on a private input connection of
+    // its own, in order, as the numbered Desktops do; an environment without
+    // it is answered over /input.
+    const desktopChannel = desktop ? desktopInputChannel(
+      () => new WebSocket(runtimeSocketURL("/claude-desktop/input")),
+      { legacyRequest: value => api("/input", { target: "desktop", id: "desktop", ...value }, "POST", {}, { signal: credentials.signal }) },
+    ) : null;
     api(`${desktopPrefix}/vnc-credentials`, undefined, "GET", {}, { signal: credentials.signal })
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
         if (disposed) return;
@@ -156,7 +164,7 @@ export const RemoteView = forwardRef(function RemoteView(
           });
           displayResize.current = sizing;
           const desktopText = desktop && desktopTextInput(
-            client, value => api("/input", { target: "desktop", id: "desktop", ...value }),
+            client, desktopChannel?.request,
             committed => !disposed && (committed || current.current.visible),
             () => window.cageSharedClipboardActive,
           );
@@ -222,7 +230,8 @@ export const RemoteView = forwardRef(function RemoteView(
               if (value.mode !== "cancel" && (disposed || !current.current.visible ||
                   (desktop ? "desktop" : current.current.tabId) !== id))
                 throw new Error("输入位置已切换，请重新输入");
-              const result = await api("/input", { target: desktop ? "desktop" : "browser", id, ...value });
+              const result = desktop ? await desktopChannel.request(value)
+                : await api("/input", { target: "browser", id, ...value });
               if (value.mode !== "cancel" && !result.available)
                 throw new Error("输入位置已失去焦点，请重新输入");
               return result;
@@ -243,6 +252,7 @@ export const RemoteView = forwardRef(function RemoteView(
           if (current.current.visible && link.focusNow()) client.focus();
         });
         client.addEventListener("disconnect", () => {
+          desktopChannel?.dispose();
           keys?.stop();
           if (disposed) return;
           link.drop({
@@ -261,6 +271,7 @@ export const RemoteView = forwardRef(function RemoteView(
     return () => {
       disposed = true;
       credentials.abort();
+      desktopChannel?.dispose();
       link.close();
       sizing?.dispose();
       displayResize.current = null;
