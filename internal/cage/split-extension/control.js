@@ -85,13 +85,23 @@ chrome.tabs.onRemoved.addListener(tabId => faviconVersions.delete(tabId));
 
 // Chromium's own loading state (tab.status), which its tab strip draws as a
 // spinner: each change names the tab, and readPaneLoading gives every
-// loading tab's target.
-chrome.tabs.onUpdated.addListener((tabId, changes) => {
-  if (!("status" in changes)) return;
+// loading tab's target. A tab is loading from the start of its navigation,
+// but its status event comes only when the page commits, so a navigation's
+// start and its end without a page name the tab as well.
+function loadingChanged(tabId) {
   void chrome.debugger.getTargets().then(targets => {
     const target = targets.find(item => item.tabId === tabId);
     if (target) globalThis.paneLoadingChanged?.(target.id);
   }).catch(() => {});
+}
+chrome.tabs.onUpdated.addListener((tabId, changes) => {
+  if ("status" in changes) loadingChanged(tabId);
+});
+chrome.webNavigation.onBeforeNavigate.addListener(({ tabId, frameId }) => {
+  if (frameId === 0) loadingChanged(tabId);
+});
+chrome.webNavigation.onErrorOccurred.addListener(({ tabId, frameId }) => {
+  if (frameId === 0) loadingChanged(tabId);
 });
 globalThis.readPaneLoading = async function () {
   const [targets, tabs] = await Promise.all([chrome.debugger.getTargets(), chrome.tabs.query({})]);

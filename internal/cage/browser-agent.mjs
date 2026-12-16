@@ -69,6 +69,10 @@ let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
 const favicons = new Map(), faviconRequests = new Map(), documents = new Map();
 // The tabs Chromium shows as loading (split-extension readPaneLoading).
 let loadingTabs = new Set(), loadingRequest = null;
+// Tabs newTab made, loading until Chromium's own state covers them: their
+// about:blank is complete before the page is asked for. Settled ones leave at
+// the next read of Chromium's state.
+const openingTabs = new Set(), settledOpenings = new Set();
 
 function isBrowserTab(target) {
   return target.type === "page" && target.url !== splitURL &&
@@ -380,6 +384,8 @@ chrome.stdio[4].on("data", (chunk) => {
       documents.delete(p.targetId);
       faviconRequests.delete(p.targetId);
       loadingTabs.delete(p.targetId);
+      openingTabs.delete(p.targetId);
+      settledOpenings.delete(p.targetId);
       if (splitView && [splitView.left, splitView.right].includes(p.targetId)) splitView = null;
       uploads.cancelTab(p.targetId);
       for (const [sid, tab] of uploadSessions) if (tab === p.targetId) uploadSessions.delete(sid);
@@ -560,20 +566,36 @@ function refreshFavicon(id) {
 
 // Reads every loading tab again; an answer to an older read is dropped.
 function refreshLoading() {
-  if (!splitSession) return;
+  if (!splitSession) return void releaseOpenings();
   const request = {};
   loadingRequest = request;
   void cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession)
     .then(({ result }) => {
-      if (loadingRequest !== request || !Array.isArray(result.value)) return;
+      if (loadingRequest !== request) return;
+      if (!Array.isArray(result.value)) return void releaseOpenings();
       const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
-      if (next.size === loadingTabs.size && [...next].every(id => loadingTabs.has(id))) return;
+      const same = next.size === loadingTabs.size && [...next].every(id => loadingTabs.has(id));
       loadingTabs = next;
-      broadcastState();
-    }).catch(() => {}).finally(() => {
+      if (!releaseOpenings() && !same) broadcastState();
+    }).catch(() => {
+      if (loadingRequest === request) releaseOpenings();
+    }).finally(() => {
       if (loadingRequest === request) loadingRequest = null;
     });
 }
+// Drops the settled openings; true when that was published.
+function releaseOpenings() {
+  if (!settledOpenings.size) return false;
+  for (const id of settledOpenings) openingTabs.delete(id);
+  settledOpenings.clear();
+  broadcastState();
+  return true;
+}
+// A page that stops loading without committing (a download, an empty or
+// cancelled answer) changes no tab status: read again while a tab loads.
+setInterval(() => {
+  if (loadingTabs.size || openingTabs.size) refreshLoading();
+}, 1000);
 
 async function setSplit({ left, right, id }) {
   if (left && (!targets.has(left) || !targets.has(right) || left === right ||
@@ -656,8 +678,14 @@ async function newTab(url = homeURL, incognito = false) {
     // The response and discovery event may arrive in either order.
     if (!targets.has(targetId))
       targets.set(targetId, { targetId, type: "page", url: "about:blank", title: "" });
-    await activate(targetId, true);
-    await startNavigation(cdp, address, await session(targetId));
+    openingTabs.add(targetId);
+    try {
+      await activate(targetId, true);
+      await startNavigation(cdp, address, await session(targetId));
+    } finally {
+      settledOpenings.add(targetId);
+      refreshLoading();
+    }
     return { id: targetId };
   } finally {
     openingTargets--;
@@ -825,7 +853,7 @@ function publicState() {
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
       favicon: favicons.get(t.targetId) || "",
-      loading: loadingTabs.has(t.targetId),
+      loading: loadingTabs.has(t.targetId) || openingTabs.has(t.targetId),
       kind: isSettingsTab(t) ? "browser-settings" : t.url.startsWith("http://127.0.0.1:18080/") ? "editor" : "web",
       workspace: t.url.startsWith("http://127.0.0.1:18080/") ? new URL(t.url).searchParams.get("folder") || config.workspace : undefined,
     })),
