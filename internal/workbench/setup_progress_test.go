@@ -160,6 +160,11 @@ func TestBaseCloudInitAPTProgress(t *testing.T) {
 		{relay("Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages.diff/Index [63.3 kB]"), index},
 		{relay("Ign:7 https://mirrors.ustc.edu.cn/debian trixie InRelease"), index},
 		{"[cloud-init] Get:3 http://deb.debian.org/debian trixie/main Sources [10.5 MB]", index},
+		// The first boot's dependencies download through apt_get_progress (lima 0072).
+		{relay("+ apt_get_progress update -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false -o Acquire::Languages=none"), index},
+		{relay("apt-get update: 42.5% downloaded"), index},
+		{relay("+ apt_get_progress install -y --no-upgrade --no-install-recommends -q --download-only rsync"), deps},
+		{relay("apt-get install: 7.0% downloaded"), deps},
 		{relay("+ apt-get install -y --no-upgrade --no-install-recommends -q rsync"), deps},
 		{relay("Need to get 445 kB of archives."), deps},
 		{relay("Get:1 http://deb.debian.org/debian trixie/main amd64 rsync amd64 3.4.1+ds1-5 [445 kB]"), deps},
@@ -180,6 +185,8 @@ func TestBaseCloudInitAPTProgress(t *testing.T) {
 		relay("Fetched 10.6 MB in 3min 2s (58.1 kB/s)"),
 		relay("Cloud-init v. 25.1.4 running 'modules:final' at Wed, 26 Nov 2026 02:00:00 +0000."),
 		relay("Err:3 http://deb.debian.org/debian trixie/main Sources"),
+		relay("apt-get upgrade: 10.0% downloaded"),
+		relay("++ apt-get -o APT::Status-Fd=3 update"),
 		// Cage's own setup script installs later, under its own labels.
 		"Get:3 http://deb.debian.org/debian trixie/main Sources [10.5 MB]",
 		"Setting up rsync (3.4.1+ds1-5) ...",

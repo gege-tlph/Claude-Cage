@@ -162,10 +162,14 @@ func cloudInitAPTLabel(line string) string {
 	if len(fields) == 0 {
 		return ""
 	}
+	// apt_get_progress (lima 0072) runs apt-get and prints its download
+	// percentage as `apt-get <command>: N% downloaded`.
+	aptCommand := fields[0] == "+" && len(fields) > 2 && (fields[1] == "apt-get" || fields[1] == "apt_get_progress")
+	downloaded := len(fields) == 4 && fields[0] == "apt-get" && fields[3] == "downloaded" && strings.HasSuffix(fields[2], "%")
 	switch {
-	case fields[0] == "+" && len(fields) > 2 && fields[1] == "apt-get" && fields[2] == "update":
+	case aptCommand && fields[2] == "update", downloaded && fields[1] == "update:":
 		return index
-	case fields[0] == "+" && len(fields) > 2 && fields[1] == "apt-get" && fields[2] == "install":
+	case aptCommand && fields[2] == "install", downloaded && fields[1] == "install:":
 		return install
 	case strings.HasPrefix(fields[0], "Hit:") || strings.HasPrefix(fields[0], "Ign:"):
 		return index
