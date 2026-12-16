@@ -8,7 +8,7 @@ import http from "node:http";
 import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, startNavigation } from "./browser-login.mjs";
+import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
@@ -47,7 +47,8 @@ try {
 } catch {}
 function rememberSelection() {
   const tab = targets.get(activeId);
-  if (tab && !tab.login && !tab.incognito && !tab.routeScoped)
+  // An email sign-in link is not reopened at the next start (eeda42c2).
+  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !magicLinkPage(tab.url))
     try {
       writeFileSync(selectionFile, JSON.stringify({ url: tab.url }), {
         mode: 0o600,
@@ -64,7 +65,8 @@ const splitURL = `chrome-extension://${extensionId}/control.html`;
 const settingsURL = `chrome-extension://${extensionId}/settings.html`;
 const extensionRepairURL = "chrome://extensions/?cage-browser-controller";
 const isSettingsTab = tab => tab.url === settingsURL || tab.url.startsWith(settingsURL + "#");
-const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : tab.url;
+// An email sign-in link's token never leaves the environment (eeda42c2).
+const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : magicLinkPage(tab.url) || tab.url;
 let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
 const favicons = new Map(), faviconRequests = new Map(), documents = new Map();
 // The tabs Chromium shows as loading (split-extension readPaneLoading).
@@ -860,7 +862,7 @@ async function refreshNavigation() {
 }
 function displayTitle(tab) {
   if (isSettingsTab(tab)) return "设置";
-  if (tab.login) return "账号授权";
+  if (tab.login || magicLinkPage(tab.url)) return "账号授权";
   if (tab.url === "about:blank") return "新标签页";
   const title = tab.title;
   if (
@@ -888,6 +890,7 @@ function publicState() {
       id: t.targetId,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
+      emailVerification: t.emailVerification || Boolean(magicLinkPage(t.url)) || undefined,
       resumeAuthorization: t.resumeAuthorization || undefined,
       title: displayTitle(t),
       url: publicURL(t),
@@ -1107,6 +1110,19 @@ const server = http.createServer(async (req, res) => {
       res.end('{"ok":true}');
       return;
     }
+    // An account's browser asked to open (desktop-auth-browser.py): only
+    // the display's ID crosses the event stream; sign-in links stay in the
+    // account's display (b1b9c671).
+    if (req.url === "/account-browser") {
+      if (!/^[a-f0-9]{24}$/.test(input.account) || !events.size) {
+        res.writeHead(409);
+        res.end("{}");
+        return;
+      }
+      for (const stream of events) stream.write("event: account-browser\ndata: " + JSON.stringify({ id: input.account }) + "\n\n");
+      res.end('{"ok":true}');
+      return;
+    }
     if (req.url === "/desktop-update") {
       if (events.size === 0) {
         res.writeHead(409);
@@ -1178,14 +1194,13 @@ const server = http.createServer(async (req, res) => {
       const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
       if (req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
         const external = req.url === "/new" && !isClaudeSignIn(input.url);
-        const privateLogin = !external && !existsSync("/etc/workbench/login-browser-mode");
         openingTargets++;
         try {
           return await loginBrowser.open(input.login || randomUUID(), input.url, async tab => {
             targets.set(tab.targetId, loginBrowser.tab(tab));
             await activate(tab.targetId, true);
             return session(tab.targetId);
-          }, { private: privateLogin, route: input.route, account: input.account, external });
+          }, { private: false, route: input.route, account: input.account, external });
         } finally {
           openingTargets--;
         }
@@ -1213,6 +1228,13 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/reload-unreachable")
         return reloadUnreachableTabs({ tabs: [...targets.values()], cdp, session, skip: isEditorTab });
       if (req.url === "/settings") return browserSettings(input.mode || "general");
+      // Read when 返回登录窗口 opens on an email verification page: the HTTP
+      // status of its failed check only (eeda42c2).
+      if (req.url === "/login-status") {
+        const tab = targets.get(input.id);
+        if (!tab || !(tab.emailVerification || magicLinkPage(tab.url))) return {};
+        return verificationStatus(cdp, await session(input.id));
+      }
       if (req.url === "/info") {
         const { product, protocolVersion } = await cdp("Browser.getVersion");
         return { product, protocolVersion };
