@@ -387,6 +387,23 @@ func TestScanFlClashSkipsAppStateAndMarksSelectedProfile(t *testing.T) {
 	}
 }
 
+func TestScanFlClashForOixCloudSkipsFlutterAppState(t *testing.T) {
+	root := t.TempDir()
+	writeConfig(t, root, "shared_preferences.json", `{"flutter.config":"{\"currentProfileId\":1001}"}`)
+	writeConfig(t, root, "libCachedImageData.json", `[{"key":"x"}]`)
+	locs := []Location{{"FlClash for oixCloud", root, OixCloud, ""}}
+	if got := Scan(locs, []byte("key")); len(got) != 0 {
+		t.Fatalf("Flutter app state listed as configs: %s", mustJSON(t, got))
+	}
+
+	// Beside a readable profile only that profile is listed.
+	writeConfig(t, root, "profiles/1001.yaml", testNode)
+	got := Scan(locs, []byte("key"))
+	if len(got) != 1 || got[0].Error != "" || got[0].Nodes != 1 || got[0].Name != "1001.yaml" {
+		t.Fatalf("expected only the readable profile, got %s", mustJSON(t, got))
+	}
+}
+
 func TestScanFlClashForOixCloudEncryptedProfiles(t *testing.T) {
 	const ageBinary = "age-encryption.org/v1\n-> X25519 private-recipient-marker\nciphertext-body\n--- mac\nbinary-payload"
 	const ageArmored = "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3Yx\n-----END AGE ENCRYPTED FILE-----\n"

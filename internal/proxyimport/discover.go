@@ -290,7 +290,7 @@ func Scan(locations []Location, key []byte) []Config {
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(file.Name()))
-					if ext != ".yaml" && ext != ".yml" && ext != ".json" && ext != ".age" {
+					if (ext != ".yaml" && ext != ".yml" && ext != ".json" && ext != ".age") || flutterAppState[strings.ToLower(file.Name())] {
 						continue
 					}
 					if count >= 32 {
@@ -608,6 +608,14 @@ func isCurrentPlainConfig(name string) bool {
 		name = strings.ToLower(name)
 	}
 	return name == "config.yaml" || name == "config.json" || name == "gui-config.json"
+}
+
+// flutterAppState names files that Flutter plugins (shared_preferences,
+// flutter_cache_manager) write beside a FlClash-family client's configs.
+// They hold app state, never nodes, so they are not listed as configs.
+var flutterAppState = map[string]bool{
+	"shared_preferences.json": true,
+	"libcachedimagedata.json": true,
 }
 
 // flClashCurrentProfile reads the selected profile ID that FlClash keeps in
