@@ -6,6 +6,7 @@ import {
   completeDotCom,
   findInlineCompletion,
 } from "./browser-omnibox.mjs";
+import { addressRestore } from "./browser-address-restore.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
 // trailing: a control at the end of the bar, before 打开地址 (the passwords key).
@@ -20,6 +21,10 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
   const [favorites, setFavorites] = useState([]);
   const [history, setHistory] = useState([]);
   const [composing, setComposing] = useState(false);
+  // An edit made since the field last showed an opened or the tab's address.
+  const [edited, setEdited] = useState(false);
+  const [seenLoading, setSeenLoading] = useState(Boolean(tab.loading));
+  const [restoreWaiting, setRestoreWaiting] = useState(false);
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
   const pendingSelection = useRef(null);
@@ -31,19 +36,20 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
     setTyped("");
     setOpen(false);
     setActiveIndex(-1);
+    setEdited(false);
+    setRestoreWaiting(false);
   }, [tab.id, url]);
 
   // A navigation that stops without a new page (a 204 answer, a download)
   // leaves the tab's address as it was: show it again, unless an edit not
-  // yet opened is in the field.
-  const wasLoading = useRef(false);
-  useEffect(() => {
-    const ended = wasLoading.current && !tab.loading;
-    wasLoading.current = Boolean(tab.loading);
-    if (!ended || focused || typed) return;
+  // yet opened is in the field (browser-address-restore.mjs).
+  const restore = addressRestore({ seen: seenLoading, loading: tab.loading, edited, focused, waiting: restoreWaiting });
+  if (restore.seen !== undefined) setSeenLoading(restore.seen);
+  if (restore.waiting !== undefined) setRestoreWaiting(restore.waiting);
+  if (restore.show) {
     setAddress(url);
     setTyped("");
-  }, [tab.loading]);
+  }
 
   const loadFavorites = useCallback(async () => {
     const now = Date.now();
@@ -120,10 +126,17 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
 
-  const commitItem = (item) => {
+  // Every way of opening an address ends the edit in the field.
+  const opened = () => {
     setOpen(false);
     setActiveIndex(-1);
     setTyped("");
+    setEdited(false);
+    setRestoreWaiting(false);
+  };
+
+  const commitItem = (item) => {
+    opened();
     if (item.kind === "tab" && onSelect) {
       onSelect(item.tabId);
       inputRef.current?.blur();
@@ -139,6 +152,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
     const inputType = event.nativeEvent?.inputType || "";
     const isDelete = inputType.startsWith("delete");
     const caretAtEnd = event.target.selectionStart === next.length;
+    setEdited(true);
     setTyped(next);
     setActiveIndex(-1);
     setOpen(Boolean(next.trim()));
@@ -169,8 +183,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
       const completed = completeDotCom(typed || address);
       if (completed) {
         event.preventDefault();
-        setOpen(false);
-        setActiveIndex(-1);
+        opened();
         setAddress(completed);
         onNavigate(completed);
         inputRef.current?.blur();
@@ -209,6 +222,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
         setOpen(false);
         setActiveIndex(-1);
         setTyped("");
+        setEdited(false);
         setAddress(url);
       } else {
         inputRef.current?.blur();
@@ -223,9 +237,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
       commitItem(suggestions[activeIndex]);
       return;
     }
-    setOpen(false);
-    setActiveIndex(-1);
-    setTyped("");
+    opened();
     onNavigate(address);
     inputRef.current?.blur();
   };
