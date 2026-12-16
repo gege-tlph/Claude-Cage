@@ -678,6 +678,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/clipboard/files/{id}", s.clipboardArchive)
 	mux.HandleFunc("DELETE /api/clipboard/files/{id}", s.clipboardArchive)
 	mux.HandleFunc("POST /api/terminals", s.newTerminal)
+	mux.HandleFunc("POST /api/terminals/dismiss-ended", s.dismissEndedTerminals)
+	mux.HandleFunc("POST /api/terminals/stop-running", s.stopRunningTerminals)
+	mux.HandleFunc("POST /api/terminals/auto-dismiss", s.terminalAutoDismiss)
 	mux.HandleFunc("DELETE /api/terminals/{id}", s.closeTerminal)
 	mux.HandleFunc("POST /api/terminals/{id}/login-link", s.terminalLoginLink)
 	mux.HandleFunc("POST /api/terminals/{id}/metadata", s.terminalSessionMetadata)
@@ -955,6 +958,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		open := s.networkOpenLocked(time.Now())
 		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, Job: s.jobs.snapshot()}
 		s.mu.Unlock()
+		counts := s.terminals.counts()
+		state.Terminals = &counts
 		state.Job.Log = ""
 		jsonReply(w, state)
 		return
@@ -1056,6 +1061,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn
+	autoDismissHostTerminals := s.preferences.AutoDismissHostTerminals
 	densityChecked := s.preferences.DisplayDensityChecked
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
@@ -1079,6 +1085,8 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	// The tools that act on this computer have their own route, open only to
 	// this computer's window; saving settings never changes them.
 	input.HostTools, input.HostPluginsOff, input.HostModeOn = hostTools, hostPluginsOff, hostModeOn
+	// 本机 Claude 退出后关闭标签 has its own switch and route as well.
+	input.AutoDismissHostTerminals = autoDismissHostTerminals
 	input.DisplayDensityChecked = densityChecked
 	input.settleDisplay()
 	old, err := loadConfig(s.configPath)

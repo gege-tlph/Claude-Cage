@@ -88,6 +88,11 @@ type Preferences struct {
 	// OutboundInterface is the network card the proxy core binds to, chosen
 	// by hand; empty chooses it automatically, as before (D31, #1595).
 	OutboundInterface string `json:"outbound_interface,omitempty"`
+	// AutoDismissHostTerminals closes the workbench tab of a Claude terminal
+	// started from a host terminal once its process exits normally. Off by
+	// default; a stop, disconnect or lock keeps the ended tab listed. Saved
+	// only by its switch in the terminals menu (terminalAutoDismiss).
+	AutoDismissHostTerminals bool `json:"auto_dismiss_host_terminals,omitempty"`
 }
 
 func (p Preferences) locationOptions() exitpolicy.LookupOptions {

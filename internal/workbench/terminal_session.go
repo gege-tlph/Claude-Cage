@@ -19,6 +19,10 @@ type terminalPTY interface {
 	Kill() error
 }
 
+// normalExit is set only when the process ended by itself with status 0; a
+// stop, host disconnect, lock or input failure closes the PTY first.
+// hostStarted records launch provenance. hostInput is cleared when the host
+// terminal detaches, so it cannot identify the launcher afterwards.
 type terminalSession struct {
 	backgroundLogin       bool
 	mu                    sync.Mutex
@@ -43,10 +47,13 @@ type terminalSession struct {
 	history               []byte
 	written               uint64 // output bytes read so far; history holds the last of them
 	loginNotice           string
+	loginPending          bool // a Code login may still launch its replacement
 	dismissed             bool
 	exitOK                bool
 	exitCode              int
+	normalExit            bool
 	hostInput             bool
+	hostStarted           bool
 	closed                bool
 	clients               map[*terminalViewer]bool
 	done                  chan struct{}
@@ -65,23 +72,32 @@ func (t *terminalSession) accountID() string {
 func (t *terminalSession) ended() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.closed {
+	return t.endedLocked()
+}
+
+// The PTY can be closing while its process and final output are still pending.
+func (t *terminalSession) endedLocked() bool {
+	if !t.closed || t.done == nil {
+		return t.closed
+	}
+	select {
+	case <-t.done:
+		return true
+	default:
 		return false
 	}
-	if t.done != nil {
-		select {
-		case <-t.done:
-		default:
-			return false
-		}
-	}
-	return true
+}
+
+// A managed Claude terminal may have returned to its shell after /exit.
+func (t *terminalSession) activityLocked() (ended, claudeRunning bool) {
+	ended = t.endedLocked()
+	return ended, !ended && t.kind == "claude" && !t.conversationEnded
 }
 
 func (t *terminalSession) replaceable() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.closed && !t.dismissed && t.kind == "claude-login"
+	return t.closed && !t.dismissed && t.loginPending
 }
 
 func (t *terminalSession) ownsConversation() bool {
@@ -97,19 +113,15 @@ func newTerminalSession(file terminalPTY) *terminalSession {
 func (t *terminalSession) summary() map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	closed := t.closed
-	if t.done != nil {
-		select {
-		case <-t.done:
-			closed = true
-		default:
-			closed = false
-		}
-	}
+	closed, claudeRunning := t.activityLocked()
 	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "workspace": t.workspace, "kind": t.kind,
 		"claude_account_id": t.claudeAccountID, "claude_account_source": t.claudeAccountSource, "cli_session_id": t.sharedID, "paused": t.paused,
 		"background_login": t.backgroundLogin, "login_notice": t.loginNotice, "cli_starting": t.cliStartupPendingLocked(), "host_input": t.hostInput,
-		"worktree": t.worktree}
+		"worktree": t.worktree,
+		// generation tells a login tab from the terminal that later replaces
+		// it under the same ID; bulk actions name both values.
+		"host_started": t.hostStarted, "generation": t.creationOrder,
+		"claude_running": claudeRunning, "login_pending": t.loginPending}
 }
 
 func (t *terminalSession) cliStartupPendingLocked() bool {
@@ -132,11 +144,34 @@ func (t *terminalSession) finishCLIStartup() {
 	}
 }
 
-func (t *terminalSession) stopPTY() {
+// requestStop marks the stop before the manager lock is released: an
+// authorization worker must not replace a stopped login, and a repeated
+// request must not queue more closes while the console drains. run joins the
+// close before Wait. False when a stop or the exit came first.
+func (t *terminalSession) requestStop() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.loginPending = false
+	t.closed = true
+	go t.closePTY()
+	return true
+}
+
+// stopPTY waits for the teardown and reports whether a stop came first.
+func (t *terminalSession) stopPTY() bool {
+	t.mu.Lock()
+	stopped := t.closed
+	t.closed = true
+	t.mu.Unlock()
+	t.closePTY()
+	return stopped
+}
+
+func (t *terminalSession) closePTY() {
 	t.closeOnce.Do(func() {
-		t.mu.Lock()
-		t.closed = true
-		t.mu.Unlock()
 		if t.stopping != nil {
 			close(t.stopping)
 		}
@@ -407,8 +442,9 @@ func (t *terminalSession) run() {
 	go func() { defer close(writerDone); t.writeInput() }()
 	t.read()
 	// An SSH process can remain alive after its output side closes. Once no
-	// output can be read, terminate and reap it before completing the session.
-	t.stopPTY()
+	// output can be read, terminate and reap it before completing the session,
+	// telling an exit of its own from a stop requested elsewhere.
+	stopped := t.stopPTY()
 	waitErr := t.file.Wait()
 	<-writerDone
 	// Admission is sealed under mu before stopping the writer. Release queued
@@ -418,6 +454,7 @@ func (t *terminalSession) run() {
 	}
 	t.mu.Lock()
 	t.exitOK = waitErr == nil
+	t.normalExit = t.exitOK && !stopped
 	t.exitCode = hostCLIExitCode(waitErr)
 	for viewer := range t.clients {
 		viewer.closed = true

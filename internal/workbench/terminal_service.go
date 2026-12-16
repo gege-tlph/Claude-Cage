@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/cliconversation"
@@ -27,6 +28,8 @@ var (
 	errTerminalStart    = errors.New("无法创建终端连接")
 )
 
+// dismissOnExit is read after the process exits normally; when it reports
+// true the ended session is removed instead of staying listed.
 type terminalRequest struct {
 	BackgroundLogin bool    `json:"background_login,omitempty"`
 	LoginProxyNode  *string `json:"login_proxy_node,omitempty"`
@@ -43,6 +46,7 @@ type terminalRequest struct {
 	sharedID       string
 	requestContext context.Context
 	hostInput      bool
+	dismissOnExit  func() bool
 	// sharedOp: admitted with the operation lock shared, beside the Claude
 	// Desktop install (op_shared.go); set only by newTerminal.
 	sharedOp bool
@@ -94,8 +98,10 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 	}
 	session := newTerminalSession(file)
 	session.hostInput = input.hostInput
+	session.hostStarted = input.hostInput
 	session.creationOrder = m.sequence
 	session.backgroundLogin = background
+	session.loginPending = kind == "claude-login" && input.loginDraft != nil
 	session.id, session.title, session.workspace, session.cmd = randomToken()[:16], title, workspace, cmd
 	if previous != nil {
 		session.id = previous.id
@@ -130,9 +136,173 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 				delete(m.sessions, session.id)
 			}
 			m.mu.Unlock()
+		} else if input.dismissOnExit != nil {
+			m.dismissAfterNormalExit(session, input.dismissOnExit)
 		}
 	}()
 	return session, nil
+}
+
+// dismissAfterNormalExit removes an ended session that exited by itself with
+// status 0 when enabled() still allows it. Only this session is removed, never
+// a replacement under the same ID. A stopped or disconnected session stays.
+func (m *terminalManager) dismissAfterNormalExit(session *terminalSession, enabled func() bool) {
+	session.mu.Lock()
+	normal := session.normalExit
+	session.mu.Unlock()
+	if !normal || !enabled() {
+		return
+	}
+	m.mu.Lock()
+	current := m.sessions[session.id] == session
+	if current {
+		session.mu.Lock()
+		session.dismissed = true
+		session.mu.Unlock()
+		delete(m.sessions, session.id)
+	}
+	m.mu.Unlock()
+	if current {
+		// The process has ended; this only releases its replay history.
+		session.close()
+	}
+}
+
+// terminalCounts summarizes the listed terminals. Background account logins
+// are not tabs and are left out, as the workbench list leaves them out.
+type terminalCounts struct {
+	Running        int `json:"running"`
+	Claude         int `json:"claude"`
+	HostControlled int `json:"host_controlled"`
+	Ended          int `json:"ended"`
+}
+
+func (m *terminalManager) counts() terminalCounts {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var c terminalCounts
+	for _, session := range m.sessions {
+		session.mu.Lock()
+		ended, claudeRunning := session.activityLocked()
+		switch {
+		case session.backgroundLogin:
+		case ended:
+			c.Ended++
+		default:
+			c.Running++
+			if claudeRunning {
+				c.Claude++
+			}
+			if session.hostInput {
+				c.HostControlled++
+			}
+		}
+		session.mu.Unlock()
+	}
+	return c
+}
+
+// terminalTarget names one listed session. A login tab is replaced by its
+// Claude terminal under the same ID, so the generation must match as well.
+// Title is the name the page shows, used only in the report.
+type terminalTarget struct {
+	ID         string `json:"id"`
+	Generation int    `json:"generation"`
+	Title      string `json:"title,omitempty"`
+}
+
+const terminalBulkLimit = 256
+
+func (m *terminalManager) targetLocked(target terminalTarget) *terminalSession {
+	session := m.sessions[target.ID]
+	if session == nil || target.Generation <= 0 || session.creationOrder != target.Generation {
+		return nil
+	}
+	session.mu.Lock()
+	background := session.backgroundLogin
+	session.mu.Unlock()
+	if background {
+		return nil
+	}
+	return session
+}
+
+// dismissEnded removes the named sessions whose process has already ended,
+// with the same effect as closing each ended tab. A running session, a
+// replacement under the same ID, and an ended login whose Claude terminal may
+// still replace it are kept. Conversation records are not touched.
+func (m *terminalManager) dismissEnded(targets []terminalTarget) (dismissed, kept []string) {
+	var removed []*terminalSession
+	m.mu.Lock()
+	for _, target := range targets {
+		if target.Generation <= 0 {
+			kept = append(kept, target.ID)
+			continue
+		}
+		if m.sessions[target.ID] == nil {
+			// Already gone, for example closed from another window.
+			dismissed = append(dismissed, target.ID)
+			continue
+		}
+		session := m.targetLocked(target)
+		if session == nil || !session.ended() || session.replaceable() {
+			kept = append(kept, target.ID)
+			continue
+		}
+		session.mu.Lock()
+		session.dismissed = true
+		session.mu.Unlock()
+		delete(m.sessions, session.id)
+		removed = append(removed, session)
+		dismissed = append(dismissed, target.ID)
+	}
+	m.mu.Unlock()
+	for _, session := range removed {
+		// Already ended: this only releases its replay history.
+		session.close()
+	}
+	return dismissed, kept
+}
+
+// stopRunning ends the processes of the named running sessions, as a host
+// terminal disconnect does. Each stays listed with its output until it is
+// dismissed; conversation records, archives and other sessions are unchanged.
+// All of them share one deadline: a session whose process has not ended by
+// then is reported as failed, and its stop goes on in the background.
+func (m *terminalManager) stopRunning(targets []terminalTarget, wait time.Duration) (stopped, skipped, failed []string) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	var sessions []*terminalSession
+	m.mu.Lock()
+	for _, target := range targets {
+		session := m.targetLocked(target)
+		if session == nil || !session.requestStop() {
+			skipped = append(skipped, target.ID)
+			continue
+		}
+		sessions = append(sessions, session)
+	}
+	m.mu.Unlock()
+	expired := false
+	for _, session := range sessions {
+		if !expired {
+			select {
+			case <-session.done:
+				stopped = append(stopped, session.id)
+				continue
+			case <-timer.C:
+				expired = true
+			}
+		}
+		// After the deadline, report each remaining session without waiting.
+		select {
+		case <-session.done:
+			stopped = append(stopped, session.id)
+		default:
+			failed = append(failed, session.id)
+		}
+	}
+	return stopped, skipped, failed
 }
 
 func (m *terminalManager) admissionErrorLocked(previous *terminalSession) error {

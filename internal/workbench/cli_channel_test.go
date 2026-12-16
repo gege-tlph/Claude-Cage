@@ -579,6 +579,25 @@ else:
 	if s.terminals.get(terminalID) != terminal || terminal.closed || !terminal.ownsConversation() {
 		t.Fatal("an old history action closed or detached the current PTY")
 	}
+	// /exit returns this PTY to the user's shell. Check both the CLI status
+	// and the workbench tab after discovery, before any conversation is opened.
+	newItem.Running = false
+	if err := writePrivate(observation, []terminalConversation{newItem}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.discoverTerminalConversations(t.Context(), []string{project}); err != nil {
+		t.Fatal(err)
+	}
+	w = request(s, "GET", "/api/status?view=runtime", "", "", true)
+	var status hostCLIStatus
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Terminals == nil || *status.Terminals != (terminalCounts{Running: 1}) {
+		t.Errorf("CLI status after /exit should count only a shell: %+v", status.Terminals)
+	}
+	w = request(s, "GET", "/api/terminals", "", "", true)
+	var tabs []map[string]any
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &tabs) != nil || len(tabs) != 1 || tabs[0]["closed"] != false || tabs[0]["claude_running"] != false {
+		t.Fatalf("workbench after /exit should count only a shell: %s", w.Body)
+	}
 }
 
 // Session lists reuse a discovery for a few seconds; a write request, a

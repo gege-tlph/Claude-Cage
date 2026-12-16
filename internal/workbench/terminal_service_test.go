@@ -354,7 +354,7 @@ func TestTerminalManagerReplacementIgnoresLiveLimit(t *testing.T) {
 		live = append(live, startControlledTerminal(t, &manager, nil, false, "shell"))
 	}
 	previous := newTerminalSession(nil)
-	previous.id, previous.kind, previous.closed = "previous-login", "claude-login", true
+	previous.id, previous.kind, previous.closed, previous.loginPending = "previous-login", "claude-login", true, true
 	close(previous.done)
 	manager.mu.Lock()
 	manager.sessions[previous.id] = previous
@@ -393,15 +393,11 @@ func newControlledSession() (*terminalSession, *controlledTerminal) {
 
 func startControlledTerminal(t *testing.T, manager *terminalManager, previous *terminalSession, background bool, kind string) *terminalSession {
 	t.Helper()
-	file := newControlledTerminal()
-	close(file.waitRelease)
-	session, err := manager.startReplacing(terminalRequest{afterLogin: previous, BackgroundLogin: background}, nil, "/project", kind, claudeSelection{}, nil, func() (terminalPTY, error) {
-		return file, nil
-	})
-	if err != nil {
-		_ = file.Close()
-		t.Fatal(err)
+	input := terminalRequest{afterLogin: previous, BackgroundLogin: background}
+	if kind == "claude-login" && !background {
+		input.loginDraft = &claudeSelection{}
 	}
+	session, _ := startControlledRequest(t, manager, input, kind)
 	return session
 }
 

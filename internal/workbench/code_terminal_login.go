@@ -49,6 +49,13 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	}
 	go func() {
 		defer done()
+		defer func() {
+			// A failed or cancelled login leaves an ended tab with no
+			// replacement to wait for; 清除已结束的终端 may then remove it.
+			login.mu.Lock()
+			login.loginPending = false
+			login.mu.Unlock()
+		}()
 		select {
 		case <-ctx.Done():
 			return
