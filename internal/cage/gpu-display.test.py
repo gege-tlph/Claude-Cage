@@ -97,6 +97,7 @@ class AcceptTest(unittest.TestCase):
         listener.listen(4)
         broker = gd.Broker.__new__(gd.Broker)
         broker.stopping = False
+        broker.needed = {}
         served = []
         broker.handle = lambda conn: (served.append(conn.gettimeout()), conn.close())
         loop = threading.Thread(target=broker.accept, args=(listener,))
@@ -116,6 +117,40 @@ class AcceptTest(unittest.TestCase):
             loop.join(5)
             self.assertFalse(loop.is_alive())
             self.assertLess(time.monotonic() - asked, 3)
+        finally:
+            broker.stopping = True
+            listener.close()
+
+    def test_sway_or_seatd_exiting_ends_the_service_with_a_failure(self):
+        import socket
+        import threading
+        import time
+
+        class Child:
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(4)
+        broker = gd.Broker.__new__(gd.Broker)
+        broker.stopping = False
+        broker.runtime = '/run/gpu-display/display'
+        sway, seatd = Child(), Child()
+        broker.needed = {'seatd': seatd, 'sway': sway}
+        result = []
+        loop = threading.Thread(target=lambda: result.append(broker.accept(listener)))
+        loop.start()
+        try:
+            time.sleep(1.2)
+            self.assertTrue(loop.is_alive())
+            ended = time.monotonic()
+            sway.returncode = 1
+            loop.join(5)
+            self.assertFalse(loop.is_alive())
+            self.assertLess(time.monotonic() - ended, 3)
+            self.assertEqual(result, [1])
         finally:
             broker.stopping = True
             listener.close()

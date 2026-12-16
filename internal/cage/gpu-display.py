@@ -214,6 +214,9 @@ class Broker:
         self.heads = {}  # index -> request dict
         self.lock = threading.Lock()
         self.children = []
+        # The programs every output needs, by name: once one exits, the
+        # service ends (accept).
+        self.needed = {}
         self.stopping = False
 
     def as_display(self, args, env=None, **kw):
@@ -235,9 +238,10 @@ class Broker:
         clear_sockets(self.runtime)
         seat = '/run/seatd.sock'
         if not os.path.exists(seat):
-            self.children.append(subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],
-                                                  env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'SEATD_VTBOUND': '0'},
-                                                  stdout=self.log('seatd.log'), stderr=subprocess.STDOUT))
+            self.needed['seatd'] = subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],
+                                                    env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'SEATD_VTBOUND': '0'},
+                                                    stdout=self.log('seatd.log'), stderr=subprocess.STDOUT)
+            self.children.append(self.needed['seatd'])
             for _ in range(100):
                 if os.path.exists(seat):
                     break
@@ -251,6 +255,7 @@ class Broker:
                                          'WLR_LIBINPUT_NO_DEVICES': '1'},
                                     stdout=self.log('sway.log'), stderr=subprocess.STDOUT)
         self.children.append(self.sway)
+        self.needed['sway'] = self.sway
         for _ in range(200):
             names = os.listdir(self.runtime)
             wayland = [n for n in names if re.match(r'^wayland-[0-9]+$', n)]
@@ -302,29 +307,38 @@ class Broker:
         listener.listen(16)
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, 'stopping', True))
         sd_notify('READY=1')
-        self.accept(listener)
-        self.stop()
+        self.stop(self.accept(listener))
 
     def accept(self, listener):
-        """Serves requests until a stop is asked for, and notices that within
-        a second. Python runs a signal's handler in this thread only, between
-        its own steps: a signal the kernel hands to another thread would
-        leave an accept() without a time limit asleep, and the service
-        running until systemd gives up on the stop (90 s of a shutdown)."""
+        """Serves requests until a stop is asked for (0) or sway or seatd
+        has exited (1), and notices either within a second. Without them no
+        output shows anything and no display can start, while this process
+        alone keeps the unit active: ending it with a failure has systemd
+        start the outputs again (Restart=on-failure), and ends every
+        request's connection, so each desktop's gpu-display x ends too.
+        Python runs a signal's handler in this thread only, between its own
+        steps: a signal the kernel hands to another thread would leave an
+        accept() without a time limit asleep, and the service running until
+        systemd gives up on the stop (90 s of a shutdown)."""
         listener.settimeout(1)
         while not self.stopping:
+            ended = [f'{name} exited with {child.returncode}' for name, child in self.needed.items() if child.poll() is not None]
+            if ended:
+                print(f'{", ".join(ended)}; see {self.runtime}; the service ends to be started again', file=sys.stderr, flush=True)
+                return 1
             try:
                 conn, _ = listener.accept()
             except (socket.timeout, InterruptedError):
                 continue
             conn.settimeout(None)
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+        return 0
 
-    def stop(self):
+    def stop(self, status=0):
         for child in self.children:
             child.terminate()
         # At once: the requests' threads are not waited for.
-        os._exit(0)
+        os._exit(status)
 
     def handle(self, conn):
         head = None
