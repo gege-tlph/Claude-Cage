@@ -2938,6 +2938,8 @@
   "订阅的节点 DNS 需要填写 HTTPS DoH 地址列表": "A subscription's node DNS needs a list of HTTPS DoH addresses",
   "订阅网址无效": "Invalid subscription URL",
   "订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点": "Subscription nodes are overwritten when the subscription updates; change them at your provider. Only locally imported nodes can be edited",
+  "仅支持为 VLESS REALITY 节点设置密钥交换方式": "The key exchange can be set on VLESS REALITY nodes only",
+  "reality_mlkem 只能选择 source、on 或 off": "reality_mlkem must be source, on or off",
   "订阅重定向被拒绝": "Subscription redirect refused",
   "订阅需要完整的 HTTPS 网址": "Subscriptions need a full HTTPS URL",
   "订阅需要完整的 HTTPS 网址，不支持地址内用户名和密码": "Subscriptions need a full HTTPS URL without a user name or password in it",

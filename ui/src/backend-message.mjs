@@ -230,6 +230,8 @@ export const backendMessageKeys = [
   "已更新订阅，并从自动前置移除 {0} 个已下线节点",
   "node_ids 与 hops 只能填写一个",
   "订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点",
+  "仅支持为 VLESS REALITY 节点设置密钥交换方式",
+  "reality_mlkem 只能选择 source、on 或 off",
   "服务器地址无效，请填写 IP 地址或域名",
   "节点端口应为 1–65535",
   "节点不存在",

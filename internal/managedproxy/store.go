@@ -35,7 +35,34 @@ type Node struct {
 	Name   string         `json:"name"`
 	Type   string         `json:"type"`
 	Config map[string]any `json:"config"`
+	// RealityMLKEM: nil follows the current source; a set value overrides
+	// support-x25519mlkem768 at runtime. The imported option is never
+	// overwritten.
+	RealityMLKEM *bool `json:"reality_mlkem,omitempty"`
 }
+
+func (n Node) SupportsRealityMLKEM() bool {
+	options, _ := n.Config["reality-opts"].(map[string]any)
+	key, _ := options["public-key"].(string)
+	return n.Type == "vless" && key != ""
+}
+
+// A refresh keeps the choice only while the same source still has the same
+// named REALITY node. A removed node leaves no preference behind.
+func retainRealityOverrides(previous, next []Node) {
+	overrides := make(map[string]*bool)
+	for _, n := range previous {
+		if n.RealityMLKEM != nil && n.SupportsRealityMLKEM() {
+			overrides[n.ID] = n.RealityMLKEM
+		}
+	}
+	for i := range next {
+		if choice := overrides[next[i].ID]; choice != nil && next[i].SupportsRealityMLKEM() {
+			next[i].RealityMLKEM = choice
+		}
+	}
+}
+
 type Source struct {
 	ID        string      `json:"id"`
 	Name      string      `json:"name"`
@@ -316,6 +343,7 @@ func (s *Store) importSource(name, rawURL string, data []byte, id string, interv
 	src := Source{ID: id, Name: name, URL: rawURL, Interval: interval, Updated: time.Now(), Attempted: time.Now(), Nodes: nodes, Usage: usage, Skipped: skipped, NodeDNS: nodeDNS}
 	for i := range s.Sources {
 		if s.Sources[i].ID == id {
+			retainRealityOverrides(s.Sources[i].Nodes, src.Nodes)
 			if len(s.RouteHops) > 0 {
 				nextHops, pruned, err := s.refreshRouteHopsForSource(i, src)
 				var removed *RouteRemovedError
@@ -498,8 +526,11 @@ func (s Store) runtimeWithSocket(socketPath string) ([]byte, error) {
 				continue
 			}
 			config := make(map[string]any, len(n.Config))
-			for key, value := range n.Config {
-				config[key] = value
+			maps.Copy(config, n.Config)
+			if n.RealityMLKEM != nil && n.SupportsRealityMLKEM() {
+				options := maps.Clone(config["reality-opts"].(map[string]any))
+				options[RealityMLKEMOption] = *n.RealityMLKEM
+				config["reality-opts"] = options
 			}
 			// Older stores may contain legacy headers accepted before normalization.
 			if err := normalizeWebSocket(config); err != nil {
