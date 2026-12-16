@@ -1551,10 +1551,16 @@ func (s *Server) refreshProxySubscriptions() {
 	s.dropStaleRefreshes(p)
 	// A source whose update is put off is not downloaded again meanwhile;
 	// the other sources are.
-	for _, src := range p.Sources {
+	for i, src := range p.Sources {
 		if s.deferredProxyRefreshes[src.ID] == nil && src.URL != "" && src.Interval > 0 && time.Since(src.Updated) >= time.Duration(src.Interval)*time.Hour && time.Since(src.Attempted) > 15*time.Minute {
 			if _, err := p.Route(); errors.Is(err, managedproxy.ErrLocalProxyNode) {
 				return
+			}
+			// Nothing is attempted while its route is not up (startup
+			// included): the source stays due for the next round instead of
+			// failing and waiting 15 minutes.
+			if !s.subscriptionRouteReady(p, i) {
+				continue
 			}
 			// Downloads the way a manual update does (subscriptionsViaNode).
 			_, _ = s.submitJob("proxy-update", func() error {
@@ -1577,6 +1583,26 @@ func (s *Server) refreshProxySubscriptions() {
 			return proxyActionFailure("refresh", s.changeProxy("refresh", proxyInput{ID: next.sourceID, deferred: next}, nil))
 		})
 	}
+}
+
+// subscriptionRouteReady: a scheduled download of source index can go now.
+// One over this computer's network always can. One through the applied node
+// (subscriptionsViaNode) or the Ferry source's through its 前置 needs that
+// route applied and its core answering.
+func (s *Server) subscriptionRouteReady(p managedproxy.Store, index int) bool {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return false
+	}
+	if ferrySourceIndex(p, loadFerryState(s.profile)) != index && !s.subscriptionsViaNode(cfg) {
+		return true
+	}
+	if s.proxyStore.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*time.Second)
+	defer cancel()
+	return proxyCoreRunning(ctx, s.profile, p)
 }
 
 // Before serving requests, retire an older core that could still expose local

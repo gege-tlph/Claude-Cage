@@ -98,6 +98,83 @@ func assertProxyStayedPaused(t *testing.T, s *Server, gate *cage.EgressGate) {
 	}
 }
 
+// A scheduled update through the node, or of the Ferry source through its
+// 前置, waits for the applied core without recording a failure; one over this
+// computer's network goes as before.
+func TestAutomaticSubscriptionWaitsForAppliedCore(t *testing.T) {
+	for _, via := range []string{"node", "ferry", "host"} {
+		t.Run(via, func(t *testing.T) {
+			s, _, started, finish := pendingProxyApply(t)
+			pauseProxyNetwork(t, s)
+			before, err := managedproxy.Load(s.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch via {
+			case "node":
+				s.mu.Lock()
+				s.preferences.SubscriptionsViaNode = true
+				s.mu.Unlock()
+			case "ferry":
+				if err := saveFerryState(s.profile, ferryState{Source: before.Sources[0].ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			running := false
+			proxyCoreRunning = func(context.Context, string, managedproxy.Store) bool { return running }
+			assertDeferred := func() {
+				t.Helper()
+				s.op.Lock()
+				s.refreshProxySubscriptions()
+				s.op.Unlock()
+				if job := s.jobs.snapshot(); job.ID != "" {
+					t.Fatalf("started a subscription job before the route was ready: %+v", job)
+				}
+				after, err := managedproxy.Load(s.profile)
+				if err != nil || !after.Sources[0].Attempted.Equal(before.Sources[0].Attempted) || after.Sources[0].Error != "" {
+					t.Fatalf("deferral changed the source or delayed the next refresh: %v", err)
+				}
+			}
+			if via != "host" {
+				assertDeferred() // The core is not answering during startup.
+				running = true
+				if via == "ferry" {
+					cfg, err := loadConfig(s.configPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					saved := cfg.ProxyRevision
+					cfg.ProxyRevision = "stale"
+					if err := writePrivate(s.configPath, cfg); err != nil {
+						t.Fatal(err)
+					}
+					assertDeferred() // A core answering for an unapplied route is not enough.
+					cfg.ProxyRevision = saved
+					if err := writePrivate(s.configPath, cfg); err != nil {
+						t.Fatal(err)
+					}
+					// The Ferry download itself goes through ferrySourceClient;
+					// the follow and import paths have their own tests.
+					return
+				}
+			}
+			s.op.Lock()
+			s.refreshProxySubscriptions()
+			s.op.Unlock()
+			if job := s.jobs.snapshot(); job.ID == "" {
+				t.Fatal("the scheduled update did not start")
+			}
+			if via == "node" {
+				awaitProxyStart(t, started)
+			}
+			finish()
+			if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+				t.Fatalf("scheduled update did not complete: %s", job.Error)
+			}
+		})
+	}
+}
+
 func TestAutomaticSubscriptionUpdatePreservesManualPause(t *testing.T) {
 	for _, pauseBefore := range []bool{true, false} {
 		name := "paused before automatic refresh"
