@@ -6,14 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
-func TestFirstStartReportsUnreachableProxyBeforeImageSetup(t *testing.T) {
+func firstStartWithIsolatedProxy(t *testing.T) *Server {
+	t.Helper()
 	// The startup path validates Lima's socket length before it reaches the
 	// proxy. Keep the isolated profile short, including on Windows CI where
 	// TMP normally points inside a per-run directory under RUNNER_TEMP.
@@ -42,6 +45,14 @@ func TestFirstStartReportsUnreachableProxyBeforeImageSetup(t *testing.T) {
 	physicalProxyInterface = func(context.Context) (string, error) { return "test-uplink", nil }
 	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
 	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	// A setup that is reached fails on this missing program, after the
+	// image stage began.
+	s.exe = filepath.Join(s.profile, "missing-test-executable")
+	return s
+}
+
+func TestFirstStartReportsUnreachableProxyBeforeImageSetup(t *testing.T) {
+	s := firstStartWithIsolatedProxy(t)
 	if _, err := s.submitJob("start", func() error { return s.startEnvironment(false) }); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +60,43 @@ func TestFirstStartReportsUnreachableProxyBeforeImageSetup(t *testing.T) {
 	job := s.jobs.snapshot()
 	if job.SetupProgress != nil || job.Error != "启动环境失败，原因是连不上本机代理核心。解决建议：重试启动。" || job.Failure == nil || job.Failure.Tools[0] != "start" {
 		t.Fatalf("expected a proxy preflight failure before image preparation, got %+v", job)
+	}
+}
+
+// #1662: an exit that answers does not show that encrypted DNS works through
+// the node; the first creation checks it before the image stage. A base
+// already started is resumed without the check.
+func TestFirstStartChecksEncryptedDNSBeforeImageSetup(t *testing.T) {
+	s := firstStartWithIsolatedProxy(t)
+	old := probeEnvironmentLocation
+	t.Cleanup(func() { probeEnvironmentLocation = old })
+	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+		return Location{IP: "8.8.8.8", CountryCode: "US"}, nil
+	}
+	if _, err := s.submitJob("start", func() error { return s.startEnvironment(false) }); err != nil {
+		t.Fatal(err)
+	}
+	s.jobs.workers.Wait()
+	job := s.jobs.snapshot()
+	if job.SetupProgress != nil || !strings.HasPrefix(job.Error, "启动环境失败，原因是经") || !strings.Contains(job.Error, "用不了加密 DNS（") ||
+		!strings.Contains(job.Error, "Quad9") || job.Failure == nil || !slices.Contains(job.Failure.Tools, usererror.ToolSettingsDNS) {
+		t.Fatalf("unusable DNS should be reported before creating the image: %+v", job)
+	}
+	dir := filepath.Join(s.profile, "state", "lima", "base-building")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lima.yaml", "disk"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.submitJob("start", func() error { return s.startEnvironment(false) }); err != nil {
+		t.Fatal(err)
+	}
+	s.jobs.workers.Wait()
+	if job := s.jobs.snapshot(); job.SetupProgress == nil || strings.Contains(job.Error, "加密 DNS") {
+		t.Fatalf("a started base was held back by the DNS check: %+v", job)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +21,9 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/offlinepack"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
@@ -452,6 +455,28 @@ func setupProxyPreflightFailure(cause error) error {
 	return usererror.New("启动环境", reason, detail.Error(), cause)
 }
 
+// setupDNSFailure: the first creation stopped before its downloads because
+// encrypted DNS does not work through the selected node.
+func setupDNSFailure(cfg cage.Config, cause error) error {
+	var hosts []string
+	for _, endpoint := range cfg.DNSEndpoints() {
+		hosts = append(hosts, cage.DNSHost(endpoint))
+	}
+	return usererror.Fail("启动环境", "原因是经所选节点用不了加密 DNS（"+strings.Join(hosts, "、")+"）",
+		"节点测速或出口检查正常时，改用 Quad9 等其他加密 DNS 后重试", cause, usererror.ToolSettingsDNS)
+}
+
+// offlinePackagePresent: the full package's installation data for this
+// version is beside the program, so the installation downloads from it.
+func offlinePackagePresent() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	_, m, err := offlinepack.Find(exe, version.Version, runtime.GOARCH)
+	return err == nil && m != nil
+}
+
 func (s *Server) startEnvironment(syncTimezone bool) error {
 	return s.startEnvironmentDisk(syncTimezone, false)
 }
@@ -631,6 +656,20 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		s.setMessage("代理出口无法通过检查，正在启动离线环境…")
 	}
 	if !containerenv.Configured(s.profile) && !s.limaPrepared() {
+		// The exit check can pass on the node's own name resolution while
+		// encrypted DNS through it does not work, and the installation would
+		// fail far into its downloads. A base already started (a resumed
+		// installation) or the full package's installation data needs no
+		// lookup first, as agent-vm.setup.sh skips its guest DNS check then.
+		if !limaInstanceReady(filepath.Join(s.profile, "state", "lima", "base-building")) && !offlinePackagePresent() {
+			s.setMessage("正在测试加密 DNS…")
+			if err := cage.CheckSetupDNSTransport(ctx, cfg); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return setupDNSFailure(cfg, err)
+			}
+		}
 		s.setMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
 		job := s.jobs.execution()
 		job.setSetupProgress(&SetupProgress{Phase: "image", System: linuxSystem, Label: "正在准备 " + guestProgressName(linuxSystem) + " 镜像"})

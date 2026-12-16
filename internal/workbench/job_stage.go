@@ -11,6 +11,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在验证代理出口"), "验证出口"},
 	{messagePrefix("正在应用出口所在地的时区与语言建议"), "应用时区"},
 	{messagePrefix("代理出口无法通过检查，正在启动离线环境"), "启动环境"},
+	{messagePrefix("正在测试加密 DNS"), "测试 DNS"},
 	{messagePrefix("首次准备 Linux 环境与开发工具"), "准备环境"},
 	{messagePrefix("正在启动浏览器与共享文件"), "启动浏览器"},
 	{messagePrefix("正在重启环境以加载 VM 外网络门槛"), "重启环境"},
