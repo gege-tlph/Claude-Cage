@@ -32,6 +32,11 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "测速失败：代理核心返回 HTTP 504",
     "测速失败：节点未载入核心；请先应用节点以载入当前列表",
     "节点字段 server 存在重复写法，请仅保留一种",
+    // WireGuard peers (upstream #1745)
+    `没有可导入的节点，已跳过 1 个；第 1 个节点 "wg"：WireGuard 节点 peers 第 2 项的 server 缺失或过长`,
+    `没有可导入的节点，已跳过 1 个；第 1 个节点 "wg"：WireGuard 节点的 peers 必须为列表`,
+    `节点 "wg" 有 2 个 WireGuard 对端，请用 YAML 更新此来源来修改地址；节点未改动`,
+    `节点 "wg" 的 WireGuard peers 格式无效，请用 YAML 更新此来源；节点未改动`,
     "Hysteria2 字段 up 与 up_mbps 冲突",
     "订阅的第 2 个节点 DNS 端口无效",
     "有 3 份节点列表未能从本机缓存读取，这些节点不会导入。可先在原软件中更新配置，再重新检测。",

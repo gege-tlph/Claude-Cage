@@ -21,7 +21,8 @@ import (
 //   - every node the core dials over the physical uplink dials through the
 //     relay instead (dialer-proxy); nodes routed to another interface
 //     (Tailscale, a private subnet), later hops of a chain and the local
-//     relay keep what they have;
+//     relay keep what they have. A WireGuard node with peers dials them,
+//     not its top-level server, so the relay allows each peer;
 //   - every node DNS server in default-nameserver, proxy-server-nameserver
 //     and proxy-server-nameserver-policy goes through the relay too (review
 //     B2, B3: an entry without #proxy is dialed directly).
@@ -46,8 +47,7 @@ func bindRelayRuntime(data []byte, physical string, port int, user, pass string)
 		if name, _ := node["name"].(string); name == BindRelayName {
 			return nil, BindRelayConfig{}, ErrLocalProxyNode
 		}
-		server, _ := node["server"].(string)
-		if dialer, _ := node["dialer-proxy"].(string); strings.TrimSpace(dialer) != "" || server == "" {
+		if dialer, _ := node["dialer-proxy"].(string); strings.TrimSpace(dialer) != "" || len(nodeServers(node)) == 0 {
 			continue
 		}
 		bound, hasBinding := node["interface-name"].(string)
@@ -56,8 +56,8 @@ func bindRelayRuntime(data []byte, physical string, port int, user, pass string)
 		}
 		delete(node, "interface-name")
 		node["dialer-proxy"] = BindRelayName
-		for _, p := range nodePorts(node) {
-			allow[net.JoinHostPort(strings.ToLower(server), strconv.Itoa(p))] = true
+		for _, target := range relayTargets(node) {
+			allow[target] = true
 		}
 	}
 	relay := map[string]any{"name": BindRelayName, "type": "socks5", "server": localRelayHost,
@@ -122,14 +122,32 @@ func bindRelayRuntime(data []byte, physical string, port int, user, pass string)
 	return out, cfg, err
 }
 
-// nodePorts are the ports a node is dialed on: port, and any port-hopping
-// ranges ("ports": "443,8000-8010"), bounded.
+// relayTargets are the host:port targets a node dials (dialEndpoints): its
+// server on each of its ports, or every WireGuard peer on its own.
+func relayTargets(node map[string]any) []string {
+	var targets []string
+	for _, endpoint := range dialEndpoints(node) {
+		host, _ := endpointOption(endpoint, "server").(string)
+		host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+		if host == "" {
+			continue
+		}
+		for _, p := range nodePorts(endpoint) {
+			targets = append(targets, net.JoinHostPort(host, strconv.Itoa(p)))
+		}
+	}
+	return targets
+}
+
+// nodePorts are the ports an endpoint is dialed on: port, and any
+// port-hopping ranges ("ports": "443,8000-8010"), bounded. Older imports
+// may spell them in another case.
 func nodePorts(node map[string]any) []int {
 	var ports []int
-	if p, err := strconv.Atoi(portString(node["port"])); err == nil && p > 0 && p < 65536 {
+	if p, err := strconv.Atoi(portString(endpointOption(node, "port"))); err == nil && p > 0 && p < 65536 {
 		ports = append(ports, p)
 	}
-	if spec, ok := node["ports"].(string); ok {
+	if spec, ok := endpointOption(node, "ports").(string); ok {
 		for _, part := range strings.Split(spec, ",") {
 			lo, hi, found := strings.Cut(strings.TrimSpace(part), "-")
 			a, errA := strconv.Atoi(strings.TrimSpace(lo))

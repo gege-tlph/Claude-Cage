@@ -375,7 +375,12 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 			if src.URL == "" {
 				// Local nodes can be edited in place, so the form shows their
 				// address. Credentials and other options are never returned.
-				node["server"], node["port"] = n.Config["server"], n.Config["port"]
+				// A WireGuard node with several peers is changed through YAML.
+				if server, port, ok := n.SingleAddress(); ok {
+					node["server"], node["port"] = server, port
+				} else {
+					node["multiple_endpoints"] = true
+				}
 			}
 			if reason := blocked[n.ID]; reason != "" {
 				node["blocked_reason"] = reason
@@ -802,11 +807,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			return errors.New("节点端口应为 1–65535")
 		}
 		found := false
-		for i, n := range p.Sources[index].Nodes {
+		for _, n := range p.Sources[index].Nodes {
 			if n.ID == in.NodeID {
-				config := maps.Clone(n.Config)
-				config["server"], config["port"] = server, in.ServerPort
-				p.Sources[index].Nodes[i].Config = config
+				// The server and port the node dials: a WireGuard node's one peer.
+				if err := p.SetNodeAddress(n, server, in.ServerPort); err != nil {
+					return err
+				}
 				found = true
 			}
 		}

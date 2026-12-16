@@ -73,6 +73,11 @@ const VALUE_TEMPLATES = [
   [/^无法连接 Ferry：经前置 (.+) 连接 Ferry 超时$/, "无法连接 Ferry：经前置 {0} 连接 Ferry 超时", []],
   [/^无法连接 Ferry：经前置 (.+) 解析不了 Ferry 的域名$/, "无法连接 Ferry：经前置 {0} 解析不了 Ferry 的域名", []],
   [/^无法连接 Ferry：经前置 (.+) 连不上 Ferry 服务器$/, "无法连接 Ferry：经前置 {0} 连不上 Ferry 服务器", []],
+  // A WireGuard node's peers (internal/managedproxy import.go
+  // normalizeWireGuardPeers, node_servers.go SetNodeAddress).
+  [/^WireGuard 节点 peers 第 (\d+) 项的 server 缺失或过长$/, "WireGuard 节点 peers 第 {0} 项的 server 缺失或过长", []],
+  [/^节点 (.+) 有 (\d+) 个 WireGuard 对端，请用 YAML 更新此来源来修改地址；节点未改动$/, "节点 {0} 有 {1} 个 WireGuard 对端，请用 YAML 更新此来源来修改地址；节点未改动", []],
+  [/^节点 (.+) 的 WireGuard peers 格式无效，请用 YAML 更新此来源；节点未改动$/, "节点 {0} 的 WireGuard peers 格式无效，请用 YAML 更新此来源；节点未改动", []],
 ];
 
 export const backendMessageKeys = [
@@ -120,6 +125,8 @@ export const backendMessageKeys = [
   "MASQUE 协议，无法导入，请改用其他协议的节点",
   "节点服务器缺失或过长",
   "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件",
+  "WireGuard 节点的 peers 必须为列表",
+  "WireGuard 节点的 peers 项必须为对象",
   "节点不能引用本机文件、网络接口或额外路由",
   "代理链必须引用同一来源中成功导入的具体节点，不能引用 DIRECT 或选择分组",
   "代理链存在循环",

@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -220,5 +221,96 @@ func TestConfirmedRefreshAppliesTheReviewedSubscription(t *testing.T) {
 	}
 	if job := refreshProxyJob(t, s, proxyInput{ID: "remote", ConfirmRefresh: conflict.ID}); job.Error == "" {
 		t.Fatal("an applied confirmation was reused")
+	}
+}
+
+// Upstream 863c6219 (#1745, #1746): a WireGuard node dials its peer, so the
+// editor changes the one peer's address; a node with several peers has none
+// to show and is changed through YAML.
+func TestEditWireGuardPeerPersistsTheDialedAddress(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const data = `proxies:
+ - {name: single, type: wireguard, ip: 10.0.0.3, private-key: "ERERERERERERERERERERERERERERERERERERERERERE=", peers: [{server: 203.0.113.5, port: 51820, public-key: "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=", allowed-ips: ["0.0.0.0/0"]}]}
+ - {name: multi, type: wireguard, ip: 10.0.0.4, private-key: "ERERERERERERERERERERERERERERERERERERERERERE=", peers: [{server: 203.0.113.7, port: 51820}, {server: 203.0.113.8, port: 51820}]}`
+	if err := p.Import("wg", "", []byte(data), "wg", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	nodes := p.Sources[len(p.Sources)-1].Nodes
+	edit := func(index int, server string) error {
+		return s.changeProxy("edit-node", proxyInput{ID: "wg", NodeID: nodes[index].ID, Server: server, ServerPort: 51828}, nil)
+	}
+	if err := edit(0, "198.51.100.8"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := nodeConfig(t, s, "wg", "single")
+	peer := cfg["peers"].([]any)[0].(map[string]any)
+	if peer["server"] != "198.51.100.8" || fmt.Sprint(peer["port"]) != "51828" || cfg["server"] != nil || peer["public-key"] == nil || peer["allowed-ips"] == nil {
+		t.Fatal("edit did not update just the active peer address")
+	}
+	if err := edit(0, "127.0.0.1"); err == nil {
+		t.Error("local peer accepted")
+	}
+	if err := edit(1, "198.51.100.9"); err == nil || !strings.Contains(err.Error(), "2 个 WireGuard 对端") {
+		t.Errorf("multi-peer edit: %v", err)
+	}
+	w := request(s, "GET", "/api/proxy", s.origin, "", true)
+	var view struct {
+		Sources []struct {
+			ID    string           `json:"id"`
+			Nodes []map[string]any `json:"nodes"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range view.Sources {
+		if src.ID != "wg" {
+			continue
+		}
+		if src.Nodes[0]["server"] != "198.51.100.8" || src.Nodes[0]["multiple_endpoints"] != nil ||
+			src.Nodes[1]["multiple_endpoints"] != true || src.Nodes[1]["server"] != nil {
+			t.Fatalf("status addresses: %v", src.Nodes)
+		}
+	}
+}
+
+// An allowed local relay (#595) keeps its address on this computer: its
+// port can move to another allowed port, never to one that is not allowed.
+func TestEditLocalRelayKeepsTheRelayExemption(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{7890, 7891} {
+		if err := p.AllowLocalRelay(port); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Import("relay", "", []byte(`proxies: [{name: relay, type: socks5, server: 127.0.0.1, port: 7890}]`), "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	id := p.Sources[len(p.Sources)-1].Nodes[0].ID
+	edit := func(port int) error {
+		return s.changeProxy("edit-node", proxyInput{ID: "relay", NodeID: id, Server: "127.0.0.1", ServerPort: port}, nil)
+	}
+	if err := edit(7891); err != nil {
+		t.Fatal(err)
+	}
+	if got := nodeConfig(t, s, "relay", "relay"); fmt.Sprint(got["port"]) != "7891" {
+		t.Fatalf("relay port not moved: %v", got)
+	}
+	if err := edit(7892); !errors.Is(err, managedproxy.ErrLocalProxyNode) {
+		t.Fatalf("relay moved to a port that is not allowed: %v", err)
 	}
 }

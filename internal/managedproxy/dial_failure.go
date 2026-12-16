@@ -296,7 +296,7 @@ func endpointsHop(endpoints []string, runtimePath string, groupNow func(group st
 			}
 		}
 	}
-	if found == 1 && hops[failed].group != "" && len(hops[failed].endpoints) > 1 {
+	if found == 1 && hops[failed].group != "" && hops[failed].candidates() > 1 {
 		wrapped := len(endpoints) > 1 && failed+1 < len(hops) && hops[failed+1].has(endpoints[len(endpoints)-2])
 		if !wrapped && (groupNow == nil || groupNow(hops[failed].group) != member) {
 			return ""
@@ -348,10 +348,23 @@ const (
 
 // routeHop is one hop of the applied route: the server endpoints it may
 // dial and, for an auto relay group, the group and the member behind each.
+// A WireGuard node dials all of its peers (upstream #1745): each is an
+// endpoint, and a member has one entry in members per endpoint.
 type routeHop struct {
 	endpoints []string
 	members   []string
 	group     string
+}
+
+// candidates counts the members of an auto relay group hop.
+func (h routeHop) candidates() int {
+	n := 0
+	for i, member := range h.members {
+		if i == 0 || member != h.members[i-1] {
+			n++
+		}
+	}
+	return n
 }
 
 func (h routeHop) has(endpoint string) bool {
@@ -383,16 +396,9 @@ func appliedRouteHops(path string) []routeHop {
 	if !ok {
 		return nil
 	}
-	type proxyInfo struct {
-		endpoint string
-		dialer   string
-	}
-	proxies := make(map[string]proxyInfo, len(config.Proxies))
+	proxies := make(map[string]routeProxy, len(config.Proxies))
 	for _, p := range config.Proxies {
-		proxies[p.Name] = proxyInfo{
-			endpoint: net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port)),
-			dialer:   p.Dialer,
-		}
+		proxies[p.Name] = p
 	}
 	groups := make(map[string][]string, len(config.Groups))
 	selected := ""
@@ -410,8 +416,8 @@ func appliedRouteHops(path string) []routeHop {
 	for name := selected; name != "" && name != BindRelayName && !seen[name]; {
 		seen[name] = true
 		if p, ok := proxies[name]; ok {
-			reversed = append(reversed, routeHop{endpoints: []string{p.endpoint}})
-			name = p.dialer
+			reversed = append(reversed, routeHop{endpoints: p.Endpoints})
+			name = p.Dialer
 			continue
 		}
 		members, ok := groups[name]
@@ -426,11 +432,13 @@ func appliedRouteHops(path string) []routeHop {
 			if !ok {
 				continue
 			}
-			hop.endpoints = append(hop.endpoints, p.endpoint)
-			hop.members = append(hop.members, member)
+			for _, endpoint := range p.Endpoints {
+				hop.endpoints = append(hop.endpoints, endpoint)
+				hop.members = append(hop.members, member)
+			}
 			if !haveNext {
-				next, haveNext = p.dialer, true
-			} else if p.dialer != next {
+				next, haveNext = p.Dialer, true
+			} else if p.Dialer != next {
 				sameNext = false
 			}
 		}
@@ -453,17 +461,36 @@ func appliedRouteHops(path string) []routeHop {
 
 // routeConfig is the part of the runtime config that names the route.
 type routeConfig struct {
-	Proxies []struct {
-		Name   string `yaml:"name"`
-		Type   string `yaml:"type"`
-		Server string `yaml:"server"`
-		Port   any    `yaml:"port"`
-		Dialer string `yaml:"dialer-proxy"`
-	} `yaml:"proxies"`
-	Groups []struct {
+	Proxies []routeProxy `yaml:"proxies"`
+	Groups  []struct {
 		Name    string   `yaml:"name"`
 		Proxies []string `yaml:"proxies"`
 	} `yaml:"proxy-groups"`
+}
+
+// routeProxy is a proxy of the runtime config as the route reads it. Its
+// Endpoints are the host:port it dials (dialEndpoints): its server, or each
+// peer of a WireGuard node, whose top-level server is then not dialed.
+type routeProxy struct {
+	Name, Type, Dialer string
+	Endpoints          []string
+}
+
+func (p *routeProxy) UnmarshalYAML(node *yaml.Node) error {
+	var config map[string]any
+	if err := node.Decode(&config); err != nil {
+		return err
+	}
+	p.Name, _ = config["name"].(string)
+	p.Type, _ = config["type"].(string)
+	p.Dialer, _ = config["dialer-proxy"].(string)
+	for _, endpoint := range dialEndpoints(config) {
+		host, _ := endpointOption(endpoint, "server").(string)
+		if host = strings.TrimSpace(host); host != "" {
+			p.Endpoints = append(p.Endpoints, net.JoinHostPort(strings.Trim(host, "[]"), fmt.Sprint(endpointOption(endpoint, "port"))))
+		}
+	}
+	return nil
 }
 
 func readRouteConfig(path string) (routeConfig, bool) {
@@ -494,8 +521,8 @@ func directNodePeer(path, protocol, proxy string) string {
 		}
 	}
 	for _, p := range config.Proxies {
-		if p.Name == proxy && p.Type == protocol && (p.Dialer == "" || p.Dialer == BindRelayName) {
-			return net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port))
+		if p.Name == proxy && p.Type == protocol && (p.Dialer == "" || p.Dialer == BindRelayName) && len(p.Endpoints) > 0 {
+			return p.Endpoints[0]
 		}
 	}
 	return ""

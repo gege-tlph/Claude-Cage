@@ -114,6 +114,11 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		typ, _ := p["type"].(string)
 		server, _ := p["server"].(string)
 		notice := subscriptionNoticeLabel(name, server, p)
+		var peerErr error
+		if notice == "" && presetReasons[i] == "" && keyErrors[i] == nil {
+			peerErr = normalizeWireGuardPeers(typ, p)
+		}
+		servers := nodeServers(p)
 		issue := NodeIssue{Index: i + 1}
 		if notice != "" {
 			issue.Name = notice // Do not copy a subscription URL or token from the notice.
@@ -142,9 +147,13 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 			} else if unsupportedCoreTypes[known] != "" {
 				issue.Type, issue.Reason = known, unsupportedCoreTypes[known]
 			}
-		case server == "" || len(server) > 253:
+		case peerErr != nil:
+			issue.Reason = peerErr.Error()
+		case len(server) > 253 || len(servers) == 0 || (typ != "wireguard" && server == ""):
 			issue.Reason = "节点服务器缺失或过长"
-		case local.contains(server) && !relays.relay(p):
+		// A WireGuard node with peers dials only them; its inactive top-level
+		// server is checked as well.
+		case local.containsNode(server, servers) && !relays.relay(p):
 			localCount++
 			issue.Reason = ErrLocalProxyNode.Error()
 		default:
@@ -507,6 +516,35 @@ func normalizeWireGuardPrivateKey(typ string, p map[string]any) error {
 	}
 	if !inlineWireGuardPrivateKey(p["private-key"]) {
 		return errors.New("WireGuard 节点的 private-key 必须直接填写 32 字节的 Base64 私钥，不能引用本机文件")
+	}
+	return nil
+}
+
+// normalizeWireGuardPeers collapses the case and underscore spellings of
+// peers and of each peer's server and port, which the core reads either way,
+// and trims each peer's server. Every peer needs one: the core dials them
+// all (upstream #1745).
+func normalizeWireGuardPeers(typ string, p map[string]any) error {
+	if typ != "wireguard" {
+		return nil
+	}
+	if err := normalizeImportKeys(p, "peers"); err != nil {
+		return err
+	}
+	peers, err := wireGuardPeers(p)
+	if err != nil {
+		return err
+	}
+	for i, peer := range peers {
+		if err := normalizeImportKeys(peer, "server", "port"); err != nil {
+			return err
+		}
+		server, ok := peer["server"].(string)
+		server = strings.TrimSpace(server)
+		if !ok || server == "" || len(server) > 253 {
+			return fmt.Errorf("WireGuard 节点 peers 第 %d 项的 server 缺失或过长", i+1)
+		}
+		peer["server"] = server
 	}
 	return nil
 }
