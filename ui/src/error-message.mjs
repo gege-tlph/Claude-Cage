@@ -51,6 +51,9 @@ export function operationName(path = "", method = "GET") {
   if (path.startsWith("/claude-desktop")) return "操作 Claude Desktop";
   if (path.startsWith("/desktop-instances")) return reading ? "读取 Desktop 实例" : "操作 Desktop 实例";
   if (path === "/token-usage") return reading ? "读取本地用量统计" : "更新本地用量统计";
+  if (path === "/terminals/dismiss-ended") return "清除已结束的终端";
+  if (path === "/terminals/stop-running") return "停止全部终端";
+  if (path === "/terminals/auto-dismiss") return "切换「本机 Claude 退出后关闭标签」";
   if (path.startsWith("/terminals")) return "连接终端";
   if (path === "/start") return "启动环境";
   if (path === "/stop") return "停止环境";

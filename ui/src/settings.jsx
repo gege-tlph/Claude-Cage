@@ -373,6 +373,7 @@ export function SettingsPanel({
     try {
       const payload = { ...edits };
       delete payload.browser_home_url;
+      delete payload.auto_dismiss_host_terminals;
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
       savingJob = { id: result.id, draft: edits };

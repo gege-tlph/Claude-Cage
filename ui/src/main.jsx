@@ -70,7 +70,7 @@ import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-se
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
 import { TitleBar } from "./window-controls";
-import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
+import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTerminalTargets, terminalResultMatches } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
@@ -1435,16 +1435,17 @@ function App() {
   // With none left the home page, set as such: an empty selection was filled
   // by the next browser state with the browser's own page, which then came
   // up over the home page a moment later.
-  const leaveClosedTab = async (tab) => {
+  // gone: other tabs leaving with it, never chosen in its place.
+  const leaveClosedTab = async (tab, gone = new Set()) => {
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
       await select(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
-      const group = displayTabs.filter((item) =>
+      const group = displayTabs.filter((item) => (item.id === tab.id || !gone.has(item.id)) && (
         tab.kind === "terminal"
           ? item.kind === "terminal" && item.workspace === tab.workspace
-          : item.kind !== "terminal",
+          : item.kind !== "terminal"),
       );
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
@@ -1453,6 +1454,67 @@ function App() {
         if (tab.kind === "terminal") setHome(true);
         setActive("");
       }
+    }
+  };
+  // 清除已结束的终端 (the sidebar's terminals menu): only tabs whose process
+  // has ended. The host checks each again and keeps one that runs again,
+  // waits for the terminal that replaces its login, or was replaced.
+  const dismissEndedTerminals = async () => {
+    const terminals = endedTerminalTargets(tabs);
+    if (!terminals.length) return;
+    try {
+      const result = await api("/terminals/dismiss-ended", { terminals });
+      terminalListRevision.current++;
+      const dismissed = result.dismissed || [];
+      const wasDismissed = terminalResultMatches(terminals, dismissed);
+      const gone = tabs.filter(tab => tab.closed && wasDismissed(tab));
+      const shown = gone.find(tab => tab.id === active || split && tab.id === other?.id);
+      if (shown) await leaveClosedTab(shown, new Set(gone.map(tab => tab.id)));
+      setTabs(list => list.filter(tab => !(tab.closed && wasDismissed(tab))));
+      if (result.kept?.length) notify(tr("已清除 {0} 个已结束的终端；{1} 个状态已变化，留在列表里", dismissed.length, result.kept.length));
+    } catch (error) {
+      notify(error.message, "error");
+    }
+    refreshStatus.current?.();
+  };
+  // 停止全部终端: the running terminals listed now, after one confirmation.
+  // Tabs, output, conversation history and archives stay; the host gives all
+  // of them one deadline and names those still closing when it passes.
+  const stopRunningTerminals = async () => {
+    const terminals = runningTerminalTargets(tabs);
+    if (!terminals.length) return;
+    let result = null;
+    const confirmed = await confirm({
+      title: tr("停止全部终端？"),
+      body: tr("{0} 个终端里正在运行的命令和 Claude Code 会话将结束运行，请确认你的工作已保存。", terminals.length),
+      confirm: "停止全部终端", pendingLabel: "正在停止…",
+      submit: async () => { result = await api("/terminals/stop-running", { terminals }); },
+    });
+    if (!confirmed || !result) return;
+    terminalListRevision.current++;
+    const stopped = result.stopped || [];
+    const wasStopped = terminalResultMatches(terminals, stopped);
+    setTabs(list => list.map(tab => wasStopped(tab) ? { ...tab, closed: true, host_input: false, login_pending: false, claude_running: false } : tab));
+    const failed = result.failed || [], skipped = result.skipped || [];
+    if (failed.length) {
+      const stillClosing = terminalResultMatches(terminals, failed);
+      const names = tabs.filter(stillClosing).map(tab => `「${tabName({ ...tab, incognito: false }, metadata, project, tr)}」`).join("");
+      notify(stopped.length
+        ? tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，其余 {2} 个已停止，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds, stopped.length)
+        : tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds), "error");
+    } else if (skipped.length) {
+      notify(tr("已停止 {0} 个终端；{1} 个状态已变化，没有处理", stopped.length, skipped.length));
+    }
+    sessionsChanged();
+    refreshStatus.current?.();
+  };
+  // 本机 Claude 退出后关闭标签, saved on its own (POST /terminals/auto-dismiss).
+  const setAutoDismissHostTerminals = async (on) => {
+    try {
+      const result = await api("/terminals/auto-dismiss", { on });
+      setSettings(previous => previous && { ...previous, ...result });
+    } catch (error) {
+      notify(error.message, "error");
     }
   };
   const navigate = async (id, address) => {
@@ -2804,6 +2866,10 @@ function App() {
             onClose={closeTab}
             onRename={renameTab}
             onPin={pinTab}
+            onDismissEndedTerminals={dismissEndedTerminals}
+            onStopRunningTerminals={stopRunningTerminals}
+            autoDismissHostTerminals={Boolean(settings?.auto_dismiss_host_terminals)}
+            onAutoDismissHostTerminals={setAutoDismissHostTerminals}
             splitDrag={splitDrag}
             onProjectReorder={order => persist("cage-sidebar-project-order",
               { ...savedProjectOrder, [tabLayoutKey]: order }, setSavedProjectOrder)}

@@ -9,6 +9,7 @@ import {
   ListX,
   FileCode2,
   Archive,
+  Laptop,
   LoaderCircle,
   Monitor,
   Search,
@@ -495,6 +496,11 @@ export function WorkspaceTabs({
             {!horizontal && !vertical && runningElsewhere &&
               <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
                 <OwnerIcon size={15} aria-hidden="true" />
+              </span>}
+            {/* Typed into from a terminal on this computer (host_input), until that terminal detaches. */}
+            {!horizontal && !vertical && tab.kind === "terminal" && !tab.historySession && !tab.closed && tab.host_input &&
+              <span className="session-owner terminal-host-mark" role="img" aria-label={tr("本机控制")} tabIndex={0}>
+                <Laptop size={15} aria-hidden="true" />
               </span>}
             {horizontal || vertical ? (
               <button

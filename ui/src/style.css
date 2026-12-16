@@ -2043,6 +2043,10 @@ svg {
   align-items: center;
   gap: 2px;
 }
+.sidebar-section-heading .icon-button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--strong);
+}
 .project-heading {
   display: flex;
   align-items: center;

@@ -4,6 +4,31 @@ export const sessionKey = tab => tab.cli_session_id ? `session:${tab.cli_session
 export const TERMINAL_LIMIT = 12;
 export const liveTerminalCount = tabs => tabs.filter(tab => tab.kind === "terminal" && !tab.closed).length;
 
+// Listed terminal tabs only; history rows and background logins are not terminals.
+const terminalTabs = tabs => tabs.filter(tab => tab.kind === "terminal" && tab.sessionId && !tab.historySession && !tab.background_login);
+
+// The host names a session by ID and generation: a login tab is replaced by
+// its Claude terminal under the same ID (GET /api/terminals generation).
+const terminalTarget = tab => ({ id: tab.sessionId, generation: Number(tab.generation) || 0 });
+
+// 清除已结束的终端: the ended tabs, except a login still waiting for the
+// terminal that replaces it. A failed or stopped login is an ordinary ended tab.
+export const endedTerminalTargets = tabs =>
+  terminalTabs(tabs).filter(tab => tab.closed && !tab.login_pending && Number(tab.generation) > 0).map(terminalTarget);
+
+// 停止全部终端: the running tabs. A tab without a generation, from a host
+// that predates it, is left alone.
+export const runningTerminalTargets = tabs =>
+  terminalTabs(tabs).filter(tab => !tab.closed && Number(tab.generation) > 0).map(terminalTarget);
+
+// The tabs a bulk reply names: the generation sent, never a newer one that
+// replaced it meanwhile.
+export function terminalResultMatches(targets, ids) {
+  const named = new Set(ids);
+  const generations = new Map(targets.filter(({ id }) => named.has(id)).map(({ id, generation }) => [id, generation]));
+  return tab => tab.kind === "terminal" && generations.get(tab.sessionId) === Number(tab.generation);
+}
+
 export function unassignedTerminalTabs(tabs, projects, projectGroups = []) {
   const folders = new Set(projects.flatMap(path => projectGroups.find(group => group.workspace === path)?.folders || [path]));
   return tabs.filter(tab => tab.kind === "terminal" && !folders.has(tab.workspace));
