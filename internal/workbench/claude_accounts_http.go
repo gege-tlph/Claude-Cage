@@ -427,8 +427,24 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 	if !validClaudeID(id) {
 		return claudeAccountList{}, errors.New("未找到待删除的账号")
 	}
-	if !s.op.TryLock() {
-		return claudeAccountList{}, errors.New("环境正在处理其他操作，请稍后重试")
+	// A usage lookup of the account is waited for without the operation
+	// lock, so a switch or an install is not held behind this delete. Another
+	// operation that has the lock is still refused at once.
+	for {
+		if done := s.claudeUsageRunning(id); done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return claudeAccountList{}, errors.New("账号状态检查尚未结束，请稍后重试")
+			}
+		}
+		if !s.op.TryLock() {
+			return claudeAccountList{}, errors.New("环境正在处理其他操作，请稍后重试")
+		}
+		if s.claudeUsageRunning(id) == nil {
+			break
+		}
+		s.op.Unlock()
 	}
 	defer s.op.Unlock()
 	m := &s.claudeAccounts
@@ -438,31 +454,14 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 	if err != nil {
 		return list, err
 	}
-	for {
-		a := list.find(id)
-		if a == nil {
-			return list, nil
-		}
-		active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]
-		if active == nil {
-			break
-		}
-		m.mu.Unlock()
-		select {
-		case <-active.done:
-		case <-ctx.Done():
-			m.mu.Lock()
-			return list, errors.New("账号状态检查尚未结束，请稍后重试")
-		}
-		m.mu.Lock()
-		list, err = s.loadClaudeAccounts()
-		if err != nil {
-			return list, err
-		}
-	}
 	a := list.find(id)
 	if a == nil {
 		return list, nil
+	}
+	// A lookup can register only under m.mu; one that did in between is
+	// still running.
+	if m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil {
+		return list, errors.New("账号状态检查尚未结束，请稍后重试")
 	}
 	if m.refreshing[id] != nil {
 		return list, errors.New("账号状态检查尚未结束，请稍后重试")
