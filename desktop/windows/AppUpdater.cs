@@ -383,7 +383,7 @@ internal sealed class AppUpdater : IDisposable
         var (reason, next) = response switch
         {
             UpdateInstaller.InvalidInstallation => ("无法验证当前安装", "用完整安装包更新"),
-            UpdateInstaller.InvalidPackage => ("更新安装包没有通过校验，已删除", "重试更新，会重新下载"),
+            UpdateInstaller.InvalidPackage => ("更新安装包没有通过校验", "重试更新，会重新下载安装包"),
             UpdateInstaller.ClientChanged => ("无法确认发起更新的进程", "重新启动 Cage lite 后重试更新"),
             UpdateInstaller.BackupFailed => ("无法备份当前应用", "检查磁盘空间和目录权限后重试更新，或用完整安装包更新"),
             _ => ("安装程序准备失败", "重试更新"),
