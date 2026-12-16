@@ -973,27 +973,34 @@ class ClaudeMissing(Exception):
         super().__init__(CLAUDE_MISSING_MESSAGE)
 
 
-def unusable_cli(not_found=False):
+# What the native CLI prints when an interrupted update left it partly written.
+TRUNCATED_CLI = "is truncated. Part of its embedded program is missing."
+
+
+def unusable_cli(not_found=False, stderr=""):
     """Raises ClaudeInstallPending or ClaudeMissing when the CLI itself is why
     a check could not run, and returns when the failure has another cause.
     not_found: the check could not start the CLI (exit 127, or no such file)."""
-    if os.name == "nt" or shutil.which("claude"):
+    if os.name == "nt":
+        return
+    truncated = TRUNCATED_CLI in stderr
+    if shutil.which("claude") and not truncated:
         return
     if client_runtime()["claude_installing"]():
         raise ClaudeInstallPending() from None
-    if not_found and sys.platform.startswith("linux"):
+    if (not_found or truncated) and sys.platform.startswith("linux"):
         raise ClaudeMissing() from None
 
 
-def running_sessions(config="", limit=8):
+def running_sessions(config="", limit=8, failure="无法检查原会话是否仍在运行"):
     try:
         listing = claude_agents(config, limit)
     except ValueError as error:
         unusable_cli(isinstance(error.__cause__, FileNotFoundError))
         raise
     if listing.returncode != 0:
-        unusable_cli(listing.returncode == 127)
-        raise ValueError("无法检查原会话是否仍在运行")
+        unusable_cli(listing.returncode == 127, listing.stderr or "")
+        raise ValueError(failure)
     return [row for row in json.loads(listing.stdout) if live(row.get("pid"))]
 
 
@@ -1116,13 +1123,10 @@ def prepare_account_switch(request):
             save(ROOT / connection / "state.json", state)
     # Any other live worker in this account can represent a background
     # child of the source. The registry does not expose a complete ancestry.
-    listing = claude_agents(config)
-    if listing.returncode != 0:
-        raise ValueError("无法确认后台任务，未切换账号")
-    agents = json.loads(listing.stdout)
-    if not connection and any(row.get("sessionId") == sid and live(row.get("pid")) for row in agents):
+    agents = running_sessions(str(config), failure="无法确认后台任务，未切换账号")
+    if not connection and any(row.get("sessionId") == sid for row in agents):
         raise ValueError("原会话正在运行或已在其他终端打开，请先结束后再用其他账号继续")
-    if any(row.get("sessionId") != sid and live(row.get("pid")) for row in agents):
+    if any(row.get("sessionId") != sid for row in agents):
         raise ValueError("原账号仍有其他执行任务，请结束后台任务后再交接")
     for row in rows:
         if not workspace_within(row.get("cwd") or "", workspace) or row.get("status") != "idle" or row.get("kind") != "interactive":

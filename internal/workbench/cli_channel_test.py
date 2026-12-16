@@ -709,6 +709,36 @@ class ChannelTests(unittest.TestCase):
             with self.assertRaises(channel.ClaudeInstallPending):
                 channel.running_sessions(str(config))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a truncated CLI is reported in a Linux environment")
+    def test_truncated_cli_names_the_update_and_history_stays_readable(self):
+        tool = self.home / "claude"
+        tool.write_text('#!/bin/sh\necho "error: claude is truncated. Part of its embedded program is missing." >&2\nexit 1\n')
+        tool.chmod(0o700)
+        config = self.home / ".claude"
+        self.history(self.session, self.project, [{"type": "user", "message": {"content": "still readable"}}])
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        channel.save(config / "sessions" / (str(child.pid) + ".json"), {"sessionId": str(uuid.uuid4()), "pid": child.pid})
+        with patch.dict(os.environ, {"PATH": str(self.home), "ACCOUNT_EXITS": "none"}):
+            with self.assertRaises(channel.ClaudeMissing):
+                channel.running_sessions(str(config))
+            found = {item["cli_id"]: item for item in channel.discover({"accounts": ["default"], "workspaces": {self.project: self.project}})}
+            self.assertTrue(found[self.session]["unverified"])
+            item = channel.view(config, self.session)
+            self.assertEqual([turn["prompt"] for turn in item["turns"]], ["still readable"])
+            tool.write_text("#!/bin/sh\necho 'other CLI error' >&2\nexit 1\n")
+            with self.assertRaisesRegex(ValueError, "无法检查原会话"):
+                channel.running_sessions(str(config))
+
+    def test_account_switch_names_its_own_failed_check(self):
+        self.history(self.session, self.project, [{"type": "user", "message": {"content": "hello"}}])
+        request = {"cli_id": self.session, "config": str(self.home / ".claude"), "connection": "", "workspace": self.project,
+                   "target_cli_id": str(uuid.uuid4()), "switch_id": str(uuid.uuid4())}
+        failed = subprocess.CompletedProcess([], 1, "", "other CLI error")
+        with patch.object(channel, "active_sessions", return_value=[]), patch.object(channel.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(ValueError, "无法确认后台任务"):
+                channel.prepare_account_switch(request)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "a missing CLI is reported in a Linux environment")
     def test_missing_cli_exit_status_reaches_the_controller(self):
         empty = self.home / "no-tools"
