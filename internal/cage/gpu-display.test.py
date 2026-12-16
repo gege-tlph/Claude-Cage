@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 loader = importlib.machinery.SourceFileLoader('gpu_display', str(Path(__file__).with_name('gpu-display.py')))
 spec = importlib.util.spec_from_loader('gpu_display', loader)
@@ -137,6 +138,36 @@ class AcceleratedTest(unittest.TestCase):
     def test_request_number(self):
         # _IOWR('d', DRM_COMMAND_BASE + DRM_VIRTGPU_GETPARAM, struct drm_virtgpu_getparam)
         self.assertEqual(gd.VIRTGPU_GETPARAM, (3 << 30) | (16 << 16) | (ord('d') << 8) | (0x40 + 0x03))
+
+
+class ReachesDisplaysTest(unittest.TestCase):
+    def check(self, links, tmps):
+        """links: path -> namespace link (missing: OSError); tmps: path ->
+        (device, inode) (missing: OSError)."""
+        def readlink(path):
+            if path not in links:
+                raise OSError(path)
+            return links[path]
+
+        def stat(path):
+            if path not in tmps:
+                raise OSError(path)
+            return os.stat_result((0, tmps[path][1], tmps[path][0], 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(gd.os, 'readlink', readlink), mock.patch.object(gd.os, 'stat', stat):
+            return gd.reaches_displays(42, proc='/proc')
+
+    def test_same_network_namespace_reaches_the_abstract_socket(self):
+        self.assertTrue(self.check({'/proc/42/ns/net': 'net:[1]', '/proc/self/ns/net': 'net:[1]'}, {}))
+
+    def test_another_network_namespace_needs_the_same_tmp(self):
+        links = {'/proc/42/ns/net': 'net:[2]', '/proc/self/ns/net': 'net:[1]'}
+        self.assertTrue(self.check(links, {'/tmp': (8, 100), '/proc/42/root/tmp': (8, 100)}))
+        # PrivateTmp=yes: another directory on /tmp.
+        self.assertFalse(self.check(links, {'/tmp': (8, 100), '/proc/42/root/tmp': (8, 555)}))
+        self.assertFalse(self.check(links, {'/tmp': (8, 100)}))
+
+    def test_unknown_namespace_lets_the_requester_try(self):
+        self.assertTrue(self.check({}, {}))
 
 
 class ClearSocketsTest(unittest.TestCase):

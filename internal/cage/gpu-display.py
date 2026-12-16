@@ -134,6 +134,25 @@ def clear_sockets(directory):
                 pass
 
 
+def reaches_displays(pid, proc='/proc'):
+    """Whether the process pid can connect to a display this service
+    starts: Xwayland listens on an abstract socket, which only its network
+    namespace reaches, and on a file in /tmp/.X11-unix, which only a
+    process that sees this /tmp reaches. A systemd unit with
+    NetworkNamespacePath= and PrivateTmp=yes reaches neither. True when
+    that cannot be told: the requester then finds out itself (run_x)."""
+    try:
+        if os.readlink(f'{proc}/{pid}/ns/net') == os.readlink(f'{proc}/self/ns/net'):
+            return True
+    except OSError:
+        return True
+    try:
+        mine, theirs = os.stat('/tmp'), os.stat(f'{proc}/{pid}/root/tmp')
+    except OSError:
+        return False
+    return (mine.st_dev, mine.st_ino) == (theirs.st_dev, theirs.st_ino)
+
+
 def sd_notify(message):
     address = os.environ.get('NOTIFY_SOCKET')
     if not address:
@@ -310,8 +329,11 @@ class Broker:
     def handle(self, conn):
         head = None
         try:
-            _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+            pid, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
             user = pwd.getpwuid(uid).pw_name
+            if not reaches_displays(pid):
+                raise RuntimeError(f'process {pid} has another network namespace and another /tmp: '
+                                   'it could not connect to a display started here')
             lines = Lines(conn)
             deadline = time.monotonic() + 10
             request = json.loads(lines.next(lambda: time.monotonic() < deadline) or b'{}')
@@ -619,7 +641,18 @@ def run_x(argv):
             except OSError:
                 pass
 
-    server = module.Server(args['listen'], password, name=f'gpu-head-{head}', on_size=report)
+    try:
+        server = module.Server(args['listen'], password, name=f'gpu-head-{head}', on_size=report)
+    except Exception as error:
+        # Input is served from this process, as is everything the session
+        # starts on this display: one it cannot reach (another network
+        # namespace and another /tmp than the service's) gets Xtigervnc
+        # here instead. Closing the request ends the display on the output.
+        print(f'gpu-display: cannot use display :{display}: {error!r}', file=sys.stderr, flush=True)
+        answers.close()
+        broker.close()
+        os.environ.pop('DISPLAY', None)
+        return NO_GPU
     # The caller learns the display once input is served, as from Xtigervnc.
     if args['displayfd'] is not None:
         os.write(args['displayfd'], f'{display}\n'.encode())
