@@ -953,13 +953,16 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			s.proxySourceFailure(in.ID, err)
 			return err
 		}
+		added := p.Sources[len(p.Sources)-1]
+		if index >= 0 && in.ID != "" {
+			added = p.Sources[index]
+		}
+		if resumeVersion != nil {
+			s.jobs.execution().importedProxySource(added)
+		}
 		candidate := p
 		if _, ok := candidate.Find(candidate.Selected); !ok || migrating {
 			// Validate new nodes without switching the saved environment chain.
-			added := p.Sources[len(p.Sources)-1]
-			if index >= 0 && in.ID != "" {
-				added = p.Sources[index]
-			}
 			// The first node that is a valid exit on its own. A local relay
 			// listed first is only a hop, and must not roll back the whole
 			// source (#595); validation then does not depend on YAML order.
@@ -1265,6 +1268,9 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return s.startEnvironment(false)
 	}
 	s.setMessage("节点已应用；启动环境后完成联网检查")
+	if resumeVersion != nil {
+		s.jobs.execution().proxyCheckWaits()
+	}
 	return nil
 }
 

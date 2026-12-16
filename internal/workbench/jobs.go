@@ -22,7 +22,19 @@ const (
 	jobInitiatorSetup   = "setup"
 )
 
+// ProxyImportResult counts what an import or update took. The skipped nodes
+// themselves stay in proxy.status, out of every status poll.
+type ProxyImportResult struct {
+	SourceID string `json:"source_id"`
+	Imported int    `json:"imported"`
+	Skipped  int    `json:"skipped"`
+}
+
 type Job struct {
+	ProxyImport *ProxyImportResult `json:"proxy_import,omitempty"`
+	// ProxyCheckPending: the route was applied with the environment stopped;
+	// its network check runs when the environment starts.
+	ProxyCheckPending  bool           `json:"proxy_check_pending,omitempty"`
 	Canceled           bool           `json:"canceled,omitempty"`
 	NetworkCheckFailed bool           `json:"network_check_failed,omitempty"`
 	SettingsSaved      bool           `json:"settings_saved,omitempty"`
@@ -325,6 +337,15 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		if m.state.SettingsSaved {
 			m.state.Message = "设置已应用"
 		}
+		if m.state.Kind == "proxy" {
+			m.state.ProxyImport = execution.proxyImport
+			m.state.ProxyCheckPending = execution.proxyCheckPending
+			if r := m.state.ProxyImport; r != nil && r.Skipped > 0 {
+				m.state.Message = fmt.Sprintf("已导入 %d 个节点，跳过 %d 个", r.Imported, r.Skipped)
+			} else if m.state.ProxyCheckPending {
+				m.state.Message = "节点已应用；启动环境后完成联网检查"
+			}
+		}
 		diagnostics.Log("info", "task", m.state.Kind+" completed")
 	}
 	m.state.Stage = finishedStage(m.state)
@@ -493,6 +514,10 @@ type jobExecution struct {
 	// gpuRestart: the output carried gpuRestartMarker (takeGPURestart).
 	// Guarded by owner.mu.
 	gpuRestart bool
+	// What a proxy job imported and whether its network check waits for the
+	// environment; published on success only. Guarded by owner.mu.
+	proxyImport       *ProxyImportResult
+	proxyCheckPending bool
 }
 
 func (e *jobExecution) message(message string) {
@@ -510,6 +535,18 @@ func (e *jobExecution) message(message string) {
 		e.owner.state.Stage = jobStage(e.owner.state.Kind, message)
 		e.owner.log.progress(e.owner.state)
 	}
+}
+
+func (e *jobExecution) importedProxySource(src managedproxy.Source) {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	e.proxyImport = &ProxyImportResult{SourceID: src.ID, Imported: len(src.Nodes), Skipped: len(src.Skipped)}
+}
+
+func (e *jobExecution) proxyCheckWaits() {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	e.proxyCheckPending = true
 }
 
 func (e *jobExecution) settingsSaved() {

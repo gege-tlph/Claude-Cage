@@ -45,6 +45,8 @@ const PROGRESS_TEMPLATES = [
   [/^正在迁移环境数据 · ([\d.]+) \/ ([\d.]+) GiB$/, "正在迁移环境数据 · {0} / {1} GiB"],
   [/^正在把旧 Ubuntu 环境原样移到 (.+) …$/, "正在把旧 Ubuntu 环境原样移到 {0} …"],
   [/^独立配置 (\S+)$/, "独立配置 {0}"],
+  // A proxy job that skipped nodes ends with its counts (jobs.go).
+  [/^已导入 (\d+) 个节点，跳过 (\d+) 个$/, "已导入 {0} 个节点，跳过 {1} 个"],
 ];
 
 // Errors that carry a value: [pattern, catalog key, indexes of values that

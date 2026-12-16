@@ -140,6 +140,8 @@ cage agent call proxy.status
 
 若操作提示“代理节点已保存，外网尚未恢复”，先用 `proxy.status` 确认当前节点，再运行 `network.check`。检查会同步已保存且允许热切换的代理配置，不需要重开 App 或手动结束后台进程。若明确提示环境设置变化需要重启，先保存终端中的工作，执行 `environment.stop`，完成后再执行 `environment.start --wait 8m`；只退出重开 App 或重启工作台服务不能代替停止并启动环境。
 
+导入或刷新完成后，查看作业的 `data.proxy_import`。其中 `imported` 和 `skipped` 分别是导入和跳过的节点数。跳过部分节点时，按 `source_id` 在 `proxy.status` 的 `sources` 中找到对应来源，读取 `skipped` 数组里的节点序号和原因。代理已应用但环境尚未启动时，`proxy_check_pending: true` 表示联网检查仍待完成。无需为此再次重启代理。
+
 `proxy.import` 成功表示节点格式和核心配置通过校验。应用节点后，用 `settings.get` 读取完整设置，再将设置对象作为 `settings.probe` 的输入，通过所选代理发起真实 HTTPS 请求，核对返回的出口 IP 和位置。报告时分别说明导入校验、实际连通性与出口验证结果；主机上其他代理客户端可用或核心进程正在运行，都不能代替实际出口验证。环境启动后，仍需按下文核对 `network.check` 和当前网络授权，确认终端与浏览器等路径通过检查。
 
 如果 `settings.probe` 已测得公网 IPv4，但位置服务全部失败，命令仍以错误退出。`error.measured_ip` 只证明本次连接测得的出口地址，不能证明位置符合要求或网络已放行。所有服务均限流时，`error.code` 为 `location_rate_limited`，请稍后重试。所有服务均在 TLS 握手时失败则为 `location_tls_failed`，请检查节点连通性。多种原因并存或其他查询错误使用 `location_unavailable`，可查看 `error.message` 中的各项结果。

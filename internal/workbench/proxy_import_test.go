@@ -53,11 +53,23 @@ func TestProxyImportAPIReportsPartialSuccessAndProtectsRefresh(t *testing.T) {
 		t.Fatal("proxy import job did not finish")
 		return Job{}
 	}
-	if job := mutate("import", proxyInput{Name: "feedback", Content: content, Interval: 24}); job.Error != "" {
+	job := mutate("import", proxyInput{Name: "feedback", Content: content, Interval: 24})
+	if job.Error != "" {
 		t.Fatal(job.Error)
 	}
 	p, _ := managedproxy.Load(s.profile)
 	src := p.Sources[1]
+	wJob := request(s, "GET", "/api/agent/jobs/"+job.ID, s.origin, "", true)
+	var result struct {
+		Import struct {
+			ID       string `json:"source_id"`
+			Imported int    `json:"imported"`
+			Skipped  int    `json:"skipped"`
+		} `json:"proxy_import"`
+	}
+	if json.Unmarshal(wJob.Body.Bytes(), &result) != nil || result.Import.ID != src.ID || result.Import.Imported != 1 || result.Import.Skipped != 2 || job.Message != "已导入 1 个节点，跳过 2 个" || strings.Contains(wJob.Body.String(), "private-") {
+		t.Fatalf("missing or unsafe import result: %s", wJob.Body.String())
+	}
 	if len(src.Nodes) != 1 || len(src.Skipped) != 2 || src.Nodes[0].Config["fingerprint"] != pin {
 		t.Fatal("API import lost the valid node, certificate pin or skipped-node report")
 	}

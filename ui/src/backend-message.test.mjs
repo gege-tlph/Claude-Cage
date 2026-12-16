@@ -26,6 +26,7 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     `没有可导入的节点，已跳过 1 个；第 1 个节点 ""：MASQUE 分享链接缺少 ECDSA 密钥，无法导入，请改用其他协议的节点`,
     `没有可导入的节点，已跳过 1 个；第 1 个节点 "warp"：MASQUE 协议，无法导入，请改用其他协议的节点`,
     `订阅更新移除或跳过了当前出口或中转节点 "HK-01"：节点未包含在更新中；原配置已保留，请先应用其他节点再更新`,
+    "已导入 18 个节点，跳过 34 个",
     "订阅服务器返回 HTTP 403",
     "环境存储目录已不存在：E:\CageData",
     "环境存储不可用，请重新连接原磁盘：E:\CageData",
