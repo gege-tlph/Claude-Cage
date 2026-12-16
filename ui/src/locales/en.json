@@ -1181,6 +1181,8 @@
   "检查或安装应用更新": "Check for or install app updates",
   "检查时间：": "Checked: ",
   "检查状态": "Check status",
+  "仅手动查询额度": "Check usage manually only",
+  "只在点「检查状态」时查询额度": "Usage is checked only when you click “Check status”",
   "检查联网条件": "Check network requirements",
   "检查范围与来源": "Check scope and sources",
   "检查进行中": "Check in progress",

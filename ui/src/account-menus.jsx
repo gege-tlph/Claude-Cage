@@ -6,10 +6,11 @@ import { SWITCH_POLICIES } from "./session-account";
 import { ferryNode, viaChoices, viaUsable } from "./account-exit.mjs";
 
 // 账号列表 toolbar menus: 均衡分配 and 添加账号. One is open at a time.
+// Each scheduling control sends only the field it changes.
 export function SchedulingMenu({ anchor, onClose, scheduling, accounts, busy, onChange }) {
   const tr = useTranslation();
   const choice = (key, value, label) => <RadioItem key={value} checked={scheduling[key] === value} waiting={busy}
-    onSelect={() => onChange({ ...scheduling, [key]: value })}>{tr(label)}</RadioItem>;
+    onSelect={() => onChange({ [key]: value })}>{tr(label)}</RadioItem>;
   return <PopupMenu anchor={anchor} onClose={onClose} label={tr("新会话分配")} className="claude-scheduling-menu">
     <MenuGroup label={tr("新会话分配")}>
       {choice("mode", "balanced", "均衡分配")}
@@ -31,11 +32,15 @@ export function SchedulingMenu({ anchor, onClose, scheduling, accounts, busy, on
               if (busy || index === 0) return;
               const order = accounts.map((a) => a.id);
               [order[index - 1], order[index]] = [order[index], order[index - 1]];
-              onChange(scheduling, order);
+              onChange({}, order);
             }}><ArrowUp size={13} aria-hidden="true" /></button>
         </div>)}
       </MenuGroup></div>
     </>}
+    <div className="popup-menu-separator" role="separator" />
+    <SwitchItem label={tr("仅手动查询额度")} title={tr("只在点「检查状态」时查询额度")}
+      checked={Boolean(scheduling.manual_usage_only)} disabled={busy}
+      onChange={(on) => onChange({ manual_usage_only: on })} />
   </PopupMenu>;
 }
 

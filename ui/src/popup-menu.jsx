@@ -130,8 +130,8 @@ export function RadioItem({ checked, disabled, waiting, title, value, hint, role
 }
 
 // A switch row inside a popup (添加账号 → 需要前置).
-export function SwitchItem({ checked, disabled, label, onChange }) {
-  return <label className="popup-menu-switch">
+export function SwitchItem({ checked, disabled, label, title, onChange }) {
+  return <label className="popup-menu-switch" title={title}>
     <span>{label}</span>
     <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
   </label>;
