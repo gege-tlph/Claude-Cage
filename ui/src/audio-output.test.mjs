@@ -92,7 +92,7 @@ test("gestures cannot bypass output backoff, and audio stops retrying after the 
   }
   assert.equal(h.timers.size, 0, "after the last attempt nothing retries by itself");
   assert.equal(h.state, "disconnected");
-  assert.equal(h.error, "声音连接未能建立");
+  assert.equal(h.error, "unavailable", "giving up keeps the last attempt's own reason");
   const requests = h.requests;
   for (let i = 0; i < 30; i++) { h.player.activate(); h.player.setVisible(true); await flush(); }
   assert.equal(h.requests, requests, "a key or a shown window does not revive audio that gave up");
@@ -194,4 +194,20 @@ test("background silence sleeps the device but preserves a one-sample notificati
   // The worklet queue must play both impulses exactly 40 ms apart.
   h.queue.render(left, new Float32Array(2880), 48000);
   assert.deepEqual([...left.keys()].filter(i => left[i] !== 0).map(i => [i, left[i]]), [[0, 1 / 32768], [1920, 1 / 32768]]);
+});
+
+test("a stream that closes by itself gives up with the general sentence, a cleared reason stays cleared", async t => {
+  const h = harness(t);
+  h.offline = true;
+  h.player.setActive(true);
+  await flush();
+  assert.equal(h.error, "unavailable");
+  h.offline = false;
+  for (let failures = 1; failures < maxAudioFailures; failures++) {
+    await h.retry(audioRetryDelay(failures - 1));
+    assert.equal(h.error, "", "a reachable server clears the earlier reason");
+    h.sockets.at(-1).close();
+  }
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.error, "声音连接未能建立");
 });

@@ -134,7 +134,8 @@ export class AudioOutput {
       const delay = audioRetryDelay(this.failures++);
       this.onState("disconnected");
       if (this.failures >= maxAudioFailures) {
-        this.onError("声音连接未能建立");
+        // The last attempt's own reason stays; a socket that just closed has none.
+        this.onError(this.lastReason || "声音连接未能建立");
         return;
       }
       this.retry = this.deps.setTimeout(() => {
@@ -148,6 +149,7 @@ export class AudioOutput {
       const format = await this.deps.api("/audio");
       if (!live()) return;
       if (format.format !== "s16le" || format.sample_rate !== 48000 || format.channels !== 2) throw new Error("声音格式不兼容");
+      this.lastReason = "";
       this.onError("");
       const socket = new this.deps.WebSocket(this.deps.socketURL("/audio?silence=compact"));
       socket.binaryType = "arraybuffer";
@@ -198,6 +200,7 @@ export class AudioOutput {
       socket.onerror = () => socket.close();
       this.opening = false;
     } catch (error) {
+      this.lastReason = error.message || "";
       if (live()) this.onError(error.message || "声音连接未能建立，请重试");
       reconnect();
     }
