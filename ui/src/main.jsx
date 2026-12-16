@@ -2603,8 +2603,8 @@ function App() {
                       : tr("停止完成后 Cage lite 会自动退出。取消自动退出只保留窗口，环境仍会停止。"))}
                 </p>
                 {!quitting.error && (
-                  <p>
-                    <LoaderCircle size={16} className="spin" />{" "}
+                  <p className="spinner-line">
+                    <LoaderCircle size={16} className="spin" />
                     {status?.job?.running
                       ? tr(status.job.message)
                       : tr("正在确认环境已停止…")}

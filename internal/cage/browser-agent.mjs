@@ -67,6 +67,8 @@ const isSettingsTab = tab => tab.url === settingsURL || tab.url.startsWith(setti
 const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : tab.url;
 let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
 const favicons = new Map(), faviconRequests = new Map(), documents = new Map();
+// The tabs Chromium shows as loading (split-extension readPaneLoading).
+let loadingTabs = new Set(), loadingRequest = null;
 
 function isBrowserTab(target) {
   return target.type === "page" && target.url !== splitURL &&
@@ -332,6 +334,8 @@ chrome.stdio[4].on("data", (chunk) => {
     if (event.sessionId === splitSession && event.method === "Runtime.bindingCalled" &&
         p.name === "paneFaviconChanged") refreshFavicon(p.payload);
     if (event.sessionId === splitSession && event.method === "Runtime.bindingCalled" &&
+        p.name === "paneLoadingChanged") refreshLoading();
+    if (event.sessionId === splitSession && event.method === "Runtime.bindingCalled" &&
         p.name === "paneActivated" && splitView &&
         [splitView.left, splitView.right].includes(p.payload) && p.payload !== activeId) {
       activeId = p.payload;
@@ -375,6 +379,7 @@ chrome.stdio[4].on("data", (chunk) => {
       favicons.delete(p.targetId);
       documents.delete(p.targetId);
       faviconRequests.delete(p.targetId);
+      loadingTabs.delete(p.targetId);
       if (splitView && [splitView.left, splitView.right].includes(p.targetId)) splitView = null;
       uploads.cancelTab(p.targetId);
       for (const [sid, tab] of uploadSessions) if (tab === p.targetId) uploadSessions.delete(sid);
@@ -516,6 +521,7 @@ async function openSplitController() {
     await cdp("Runtime.addBinding", { name: "paneActivated" }, sessionId);
     await cdp("Runtime.addBinding", { name: "paneSeparated" }, sessionId);
     await cdp("Runtime.addBinding", { name: "paneFaviconChanged" }, sessionId);
+    await cdp("Runtime.addBinding", { name: "paneLoadingChanged" }, sessionId);
     const loaded = await cdp("Runtime.evaluate", { awaitPromise: true, returnByValue: true,
       expression: `new Promise(resolve => {
         const ready = () => resolve(typeof setSplitPanes === "function");
@@ -524,6 +530,7 @@ async function openSplitController() {
     if (!loaded.result.value) throw new Error("Split controller unavailable");
     splitSession = sessionId;
     for (const id of targets.keys()) refreshFavicon(id);
+    refreshLoading();
     return sessionId;
   } catch (error) {
     if (splitTarget === targetId) splitTarget = null;
@@ -549,6 +556,23 @@ function refreshFavicon(id) {
   }).catch(() => {}).finally(() => {
     if (faviconRequests.get(id) === request) faviconRequests.delete(id);
   });
+}
+
+// Reads every loading tab again; an answer to an older read is dropped.
+function refreshLoading() {
+  if (!splitSession) return;
+  const request = {};
+  loadingRequest = request;
+  void cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession)
+    .then(({ result }) => {
+      if (loadingRequest !== request || !Array.isArray(result.value)) return;
+      const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
+      if (next.size === loadingTabs.size && [...next].every(id => loadingTabs.has(id))) return;
+      loadingTabs = next;
+      broadcastState();
+    }).catch(() => {}).finally(() => {
+      if (loadingRequest === request) loadingRequest = null;
+    });
 }
 
 async function setSplit({ left, right, id }) {
@@ -801,6 +825,7 @@ function publicState() {
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
       favicon: favicons.get(t.targetId) || "",
+      loading: loadingTabs.has(t.targetId),
       kind: isSettingsTab(t) ? "browser-settings" : t.url.startsWith("http://127.0.0.1:18080/") ? "editor" : "web",
       workspace: t.url.startsWith("http://127.0.0.1:18080/") ? new URL(t.url).searchParams.get("folder") || config.workspace : undefined,
     })),

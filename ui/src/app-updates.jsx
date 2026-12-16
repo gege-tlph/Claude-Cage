@@ -171,7 +171,7 @@ export function AppUpdateDialog({ updates, onStatus }) {
       {/* One sentence naming what ends. */}
       <p>{tr("终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。")}</p>
       {state.officialUpgrade && <p>{tr("将切换为官方签名版，本地源码改动不保留。")}</p>}
-      {stopping && <p role="status"><LoaderCircle size={16} className="spin" />{" " + tr("正在停止环境…")}</p>}
+      {stopping && <p role="status" className="spinner-line"><LoaderCircle size={16} className="spin" />{tr("正在停止环境…")}</p>}
       {error && (updateFailure(error, "failed")
         ? <FailureCard compact failure={{ ...updateFailure(error, "failed"), tools: ["diagnostics"] }} />
         : <p className="error-message" role="alert">{localizeBackendMessage(error, tr)}</p>)}

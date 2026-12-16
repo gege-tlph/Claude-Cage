@@ -1607,6 +1607,9 @@ button.large {
 .spin {
   animation: spin 1s linear infinite;
 }
+/* A spinner and its text on one line, centred on each other. */
+.spinner-line { display: flex; align-items: center; gap: 6px; }
+.spinner-line > svg { flex: none; }
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -2464,6 +2467,9 @@ svg {
   flex: 0 0 auto;
   object-fit: contain;
 }
+.tab-loading { flex: 0 0 auto; color: var(--status-blue); animation: spin 0.9s linear infinite; }
+:root[data-reduced-motion="true"] .tab-loading { animation: none; }
+@media (prefers-reduced-motion: reduce) { .tab-loading { animation: none; } }
 .sidebar-tab.ended > button[role="tab"] {
   color: var(--muted);
 }

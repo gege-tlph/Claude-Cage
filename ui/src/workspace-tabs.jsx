@@ -39,14 +39,18 @@ const batchIcons = {
 
 // Terminals are drawn at 20 in the tab strip; in the sidebar they take the
 // project folder's 16 (a row under a project no bigger than the
-// project's own icon), passed as terminalSize.
-export function TabIcon({ kind, favicon, agent, accountNumber, size = 16, terminalSize }) {
+// project's own icon), passed as terminalSize. A web page that is loading
+// shows a turning arc in place of its icon, as Chrome's tab strip does.
+export function TabIcon({ kind, favicon, loading = false, agent, accountNumber, size = 16, terminalSize }) {
   const [failed, setFailed] = useState("");
   const terminal = terminalSize ?? Math.max(20, size);
   if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={terminal} />;
   if (kind === "terminal") return <TerminalSquare size={terminal} />;
   if (kind === "editor") return <FileCode2 size={size} />;
   if (kind === "browser-settings") return <Settings size={size} />;
+  if (loading) return <svg className="tab-loading" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="26 12" />
+  </svg>;
   if (typeof favicon === "string" && favicon.length <= 8192 &&
       /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(favicon) && failed !== favicon)
     return <img src={favicon} className="tab-favicon" alt="" width={size} height={size}
@@ -341,7 +345,7 @@ export function WorkspaceTabs({
     <div className="split-ghost" aria-hidden="true" style={{
       transform: `translate(${Math.min(drag.ghost.x + 14, window.innerWidth - 236)}px, ${Math.min(drag.ghost.y + 12, window.innerHeight - 36)}px)`,
     }}>
-      <TabIcon kind={ghostTab.kind} favicon={ghostTab.favicon} size={15}
+      <TabIcon kind={ghostTab.kind} favicon={ghostTab.favicon} loading={ghostTab.loading} size={15}
         agent={ghostTab.terminalKind === "claude" || ghostTab.terminalKind === "claude-login" || Boolean(ghostTab.cli_session_id) || Boolean(ghostTab.claude_account_id)}
         accountNumber={ghostTab.claudeAccountNumber} />
       <span>{tabName(ghostTab, saved, undefined, tr)}</span>
@@ -476,7 +480,7 @@ export function WorkspaceTabs({
                 if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
               }}
             >
-              <TabIcon kind={tab.kind} favicon={tab.favicon} size={15} terminalSize={horizontal || vertical ? undefined : 16}
+              <TabIcon kind={tab.kind} favicon={tab.favicon} loading={tab.loading} size={15} terminalSize={horizontal || vertical ? undefined : 16}
                 agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
                 accountNumber={tab.claudeAccountNumber} />
               <span>{title}</span>
@@ -577,7 +581,7 @@ export function WorkspaceTabs({
                       onSelect(tab.id);
                     }}
                   >
-                    <TabIcon kind={tab.kind} favicon={tab.favicon}
+                    <TabIcon kind={tab.kind} favicon={tab.favicon} loading={tab.loading}
                       agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
                       accountNumber={tab.claudeAccountNumber} />
                     <span>{tabName(tab, saved, undefined, tr)}</span>

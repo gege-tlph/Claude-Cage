@@ -83,6 +83,22 @@ chrome.tabs.onUpdated.addListener((tabId, changes) => {
 });
 chrome.tabs.onRemoved.addListener(tabId => faviconVersions.delete(tabId));
 
+// Chromium's own loading state (tab.status), which its tab strip draws as a
+// spinner: each change names the tab, and readPaneLoading gives every
+// loading tab's target.
+chrome.tabs.onUpdated.addListener((tabId, changes) => {
+  if (!("status" in changes)) return;
+  void chrome.debugger.getTargets().then(targets => {
+    const target = targets.find(item => item.tabId === tabId);
+    if (target) globalThis.paneLoadingChanged?.(target.id);
+  }).catch(() => {});
+});
+globalThis.readPaneLoading = async function () {
+  const [targets, tabs] = await Promise.all([chrome.debugger.getTargets(), chrome.tabs.query({})]);
+  const loading = new Set(tabs.filter(tab => tab.status === "loading").map(tab => tab.id));
+  return targets.filter(target => loading.has(target.tabId)).map(target => target.id);
+};
+
 // Read Chromium's decoded favicon cache. The extension never requests a site's
 // icon URL, so its permissions cannot bypass the webpage's image policy.
 globalThis.readPaneFavicon = async function (targetId) {
