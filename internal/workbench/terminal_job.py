@@ -235,6 +235,29 @@ def fallback_shell(channel, request, status):
         os.execve("/bin/bash", ["bash", "--rcfile", "/dev/fd/" + str(stream.fileno()), "-i"], clean)
 
 
+def worktree_shell_directory(channel, request):
+    """Where the shell after a requested worktree launch may start, or None.
+
+    A fresh worktree launch starts in the base working tree and the CLI moves
+    into <project>/.claude/worktrees/<name>. If it never got there, or the
+    official CLI removed that worktree on exit, no shell is opened in the base
+    working tree in its place."""
+    state = channel["read_json"](channel["ROOT"] / channel["identifier"](request["id"]) / "state.json", {})
+    location = state.get("workspace")
+    if not isinstance(location, str) or not location:
+        return None
+    expected = request.get("worktree_root") or Path.cwd() / ".claude" / "worktrees" / request["worktree"]
+    try:
+        return str(channel["checked_worktree_directory"](expected, location))
+    except ValueError:
+        return None
+
+
+# Notices in the workbench's three parts (lead, reason, next step).
+WORKTREE_SHELL_MISSING = "没有打开命令行，原因是独立工作树还没建好或已被 Claude Code 删除，命令行不会改在项目文件夹打开。下一步：新建一个终端继续。"
+WORKTREE_SHELL_MOVED = "没有打开命令行，原因是独立工作树的位置在 Claude Code 退出后变了。下一步：新建一个终端继续。"
+
+
 def main():
     with os.fdopen(int(sys.argv[1]), encoding="utf-8") as stream:
         helper, request, shell_umask = json.load(stream)
@@ -243,6 +266,18 @@ def main():
     code = job.run()
     status = code if code >= 0 else 128 - code
     if not job.closing:
+        if request.get("worktree") or request.get("worktree_root"):
+            directory = worktree_shell_directory(channel, request)
+            if directory is None:
+                print(WORKTREE_SHELL_MISSING, file=sys.stderr, flush=True)
+                return status
+            try:
+                os.chdir(directory)
+                if os.getcwd() != directory:
+                    raise OSError
+            except OSError:
+                print(WORKTREE_SHELL_MOVED, file=sys.stderr, flush=True)
+                return status
         os.umask(shell_umask)
         fallback_shell(channel, request, status)
     return status
