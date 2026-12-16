@@ -52,8 +52,30 @@ func TestMissingCLIFailureIsSharedByGuestHelpers(t *testing.T) {
 	}
 }
 
-// An environment whose executable an interrupted update removed reports that
-// before binding any identity, so the session resumes after the update.
+// Keeps the launcher of a managed install but removes the program it starts.
+// Unlike a dangling link, which("claude") still finds a command.
+func brokenManagedCLI(t *testing.T, home string) {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+cage.ToolInstallPrelude()+`
+root="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
+mkdir -p "$root/bin" "$HOME/.local/bin" "$HOME/.cache/tool-install/claude"
+printf '{"name":"@anthropic-ai/claude-code","bin":{"claude":"bin/claude.exe"}}' > "$root/package.json"
+printf '#!/bin/sh\nexit 0\n' > "$root/bin/claude.exe"
+chmod +x "$root/bin/claude.exe"
+ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe "$HOME/.local/bin/claude"
+cage_claude_manual_updates
+test "$(readlink "$HOME/.local/bin/claude")" = ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.sh
+rm "$root/bin/claude.exe"
+test -x "$HOME/.local/bin/claude"
+`)
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("incomplete managed install: %v %s", err, out)
+	}
+}
+
+// An environment whose CLI an interrupted update removed reports that before
+// binding any identity, so the session resumes once the CLI is installed.
 func TestMobileTurnReportsMissingCLIWithoutBinding(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the identity launcher checks the CLI in its Linux environment")
@@ -68,27 +90,41 @@ func TestMobileTurnReportsMissingCLIWithoutBinding(t *testing.T) {
 		t.Skip("a system-wide claude shares the interpreter's directory")
 	}
 	session := "00000000-0000-4000-8000-000000000000"
-	for _, prefix := range [][]string{{"claude"}, {"env", "ACCOUNT_SUBJECT=" + strings.Repeat("a", 64), "/usr/local/libexec/claude-account", "run", "default"}} {
-		for _, args := range [][]string{{"--setting-sources", "user", "--session-id", session}, {"--setting-sources", "user", "--resume", session}} {
-			home := t.TempDir()
-			// A dangling link is what an interrupted update leaves behind.
-			if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(filepath.Join(home, "removed-version"), filepath.Join(home, ".local/bin/claude")); err != nil {
-				t.Fatal(err)
-			}
-			argv := mobileIdentityCommand(prefix, args)
-			cmd := exec.Command(argv[0], argv[1:]...)
-			cmd.Dir = home
-			cmd.Env = []string{"HOME=" + home, "PATH=" + search}
-			out, err := cmd.Output()
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 2 || strings.TrimSpace(string(out)) != `{"type": "system", "subtype": "cage_cli_missing"}` {
-				t.Fatalf("%v %v: %q %v", prefix[0], args, out, err)
-			}
-			if _, err := os.Stat(filepath.Join(home, ".local/share/workbench/mobile-cli-identities")); !os.IsNotExist(err) {
-				t.Fatalf("a missing CLI bound the session identity: %v", err)
+	for _, managed := range []bool{false, true} {
+		for _, prefix := range [][]string{{"claude"}, {"env", "ACCOUNT_SUBJECT=" + strings.Repeat("a", 64), "/usr/local/libexec/claude-account", "run", "default"}} {
+			for _, args := range [][]string{{"--setting-sources", "user", "--session-id", session}, {"--setting-sources", "user", "--resume", session}} {
+				home := t.TempDir()
+				if managed {
+					brokenManagedCLI(t, home)
+				} else {
+					// A dangling link is what an interrupted update leaves behind.
+					if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Join(home, "removed-version"), filepath.Join(home, ".local/bin/claude")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The check comes from the environment's runtime component.
+				runtimePath := filepath.Join(home, "client_runtime.py")
+				if err := os.WriteFile(runtimePath, []byte(cage.ClientRuntimeHelper), 0600); err != nil {
+					t.Fatal(err)
+				}
+				argv := mobileIdentityCommand(prefix, args)
+				for i := range argv {
+					argv[i] = strings.ReplaceAll(argv[i], "/usr/local/bin/client_runtime.py", runtimePath)
+				}
+				cmd := exec.Command(argv[0], argv[1:]...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Join(home, ".local/bin") + ":" + search}
+				out, err := cmd.Output()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 2 || strings.TrimSpace(string(out)) != `{"type": "system", "subtype": "cage_cli_missing"}` {
+					t.Fatalf("managed=%v %v %v: %q %v", managed, prefix[0], args, out, err)
+				}
+				if _, err := os.Stat(filepath.Join(home, ".local/share/workbench/mobile-cli-identities")); !os.IsNotExist(err) {
+					t.Fatalf("a missing CLI bound the session identity: %v", err)
+				}
 			}
 		}
 	}

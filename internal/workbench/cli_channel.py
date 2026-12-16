@@ -984,12 +984,20 @@ def unusable_cli(not_found=False, stderr=""):
     if os.name == "nt":
         return
     truncated = TRUNCATED_CLI in stderr
-    if shutil.which("claude") and not truncated:
+    # The launcher of a managed install outlives the program it starts.
+    broken = incomplete_launcher()
+    if shutil.which("claude") and not truncated and not broken:
         return
     if client_runtime()["claude_installing"]():
         raise ClaudeInstallPending() from None
-    if (not_found or truncated) and sys.platform.startswith("linux"):
+    if (not_found or truncated or broken) and sys.platform.startswith("linux"):
         raise ClaudeMissing() from None
+
+
+def incomplete_launcher():
+    # A runtime found in the environment can predate the check.
+    check = client_runtime().get("incomplete_claude_launcher")
+    return bool(check and check(shutil.which("claude")))
 
 
 def running_sessions(config="", limit=8, failure="无法检查原会话是否仍在运行"):
@@ -1428,6 +1436,8 @@ def launch(request):
     # Managed account wrappers need their private launch state until they reach
     # the official executable; the ordinary direct launch crosses that boundary here.
     managed = len(request["prefix"]) == 5 and request["prefix"][3] == "run"
+    if args[0] == "claude" and os.name != "nt" and incomplete_launcher():
+        unusable_cli()
     try:
         os.execvpe(args[0], args, os.environ if managed else _runtime["environment"](os.environ))
     except FileNotFoundError:

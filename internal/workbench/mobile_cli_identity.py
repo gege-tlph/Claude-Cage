@@ -73,6 +73,14 @@ def cli_missing(prefix):
         return False
     search = [str(Path.home() / ".local/bin"), *(p for p in os.environ.get("PATH", os.defpath).split(os.pathsep) if p and p != SHIM)]
     binary = shutil.which("claude", path=os.pathsep.join(search))
+    # The launcher of a managed install outlives the program it starts. The
+    # check arrives with the environment components; one not yet updated
+    # has no such launcher to check.
+    runtime = Path("/usr/local/bin/client_runtime.py")
+    if binary and runtime.is_file():
+        incomplete = runpy.run_path(str(runtime)).get("incomplete_claude_launcher")
+        if incomplete and incomplete(binary):
+            binary = None
     return not binary and not claude_installing()
 
 

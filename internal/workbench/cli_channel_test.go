@@ -319,10 +319,11 @@ func TestMissingCLIKeepsHistoryAndNamesUpdate(t *testing.T) {
 			t.Skip("a system-wide claude is on the helper's PATH")
 		}
 	}
-	t.Run("dangling link", func(t *testing.T) { testMissingCLIHistory(t) })
+	t.Run("dangling link", func(t *testing.T) { testMissingCLIHistory(t, false) })
+	t.Run("broken launcher", func(t *testing.T) { testMissingCLIHistory(t, true) })
 }
 
-func testMissingCLIHistory(t *testing.T) {
+func testMissingCLIHistory(t *testing.T, managed bool) {
 	s, id, project := metadataFixture(t)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	config := filepath.Join(home, ".claude")
@@ -330,8 +331,10 @@ func testMissingCLIHistory(t *testing.T) {
 	if err := os.MkdirAll(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// A dangling link is what an interrupted update leaves behind.
-	if err := os.Symlink(filepath.Join(home, ".local", "share", "claude", "versions", "removed"), filepath.Join(bin, "claude")); err != nil {
+	if managed {
+		brokenManagedCLI(t, home)
+	} else if err := os.Symlink(filepath.Join(home, ".local", "share", "claude", "versions", "removed"), filepath.Join(bin, "claude")); err != nil {
+		// A dangling link is what an interrupted update leaves behind.
 		t.Fatal(err)
 	}
 	path := shellescape.Quote(bin) + ":/usr/bin:/bin"
