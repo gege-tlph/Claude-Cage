@@ -831,6 +831,12 @@ function App() {
   // computer's window only. Turning it off applies at the next start;
   // 待重启 then takes its place.
   const gpuAcceleration = isRemoteClient() ? null : status?.gpu_acceleration ?? null;
+  // 重启环境 from GPU 加速 while its display does not answer.
+  const restartEnvironment = async () => {
+    if (!(await confirm({ title: "重启环境？", body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。", confirm: "重启环境" }))) return;
+    try { await api("/environment/restart", {}); }
+    catch (error) { notify(error.message, "error"); }
+  };
   const turnOffGpuAcceleration = async () => {
     try {
       await api("/display/gpu", { on: false });
@@ -3239,7 +3245,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3564,7 +3570,7 @@ function StatusBar(p) {
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
-      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} />}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} canRestart={canRestartNow(p.availability)} onRestart={p.restartEnvironment} />}
     </span>
     {menuAt !== null && <StatusBarMenu at={menuAt} folded={folded} items={items} setItem={setItem}
       rows={{ latency, speed: <SpeedRates enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}

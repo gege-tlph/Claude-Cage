@@ -4,9 +4,10 @@
 // the message's room and push no fixed button. What does not fit folds away;
 // a right click on the bar lists it and chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
-import React, { useLayoutEffect, useState } from "react";
-import { ChevronUp, Eye, EyeOff, RefreshCw, Settings2, TerminalSquare, Undo2, Zap, ZapOff } from "lucide-react";
+import React, { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { ChevronUp, Eye, EyeOff, RefreshCw, Settings2, TerminalSquare, Undo2, ZapOff } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
+import { gpuStalled, subscribeGpuStall } from "./gpu-stall.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
@@ -104,15 +105,21 @@ export function HostModeButton({ unasked, current, onOpen }) {
 // Mesa's drivers by the API they render with (status gpu_acceleration).
 const GPU_RENDERERS = { zink: "Vulkan", d3d12: "Direct3D 12" };
 
-// GpuAccelerationButton: a bolt alone, pulsing while the running environment
-// draws on this computer's GPU (info: status gpu_acceleration). Its popup
-// holds the GPU, the API, the outputs' refresh rate and 关闭 GPU 加速, which
-// applies at the next start (onTurnOff).
-export function GpuAccelerationButton({ info, onTurnOff }) {
+// Lucide's zap: drawn twice, its fill under its outline (status-parts.css).
+const BOLT = "M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z";
+
+// GpuAccelerationButton: a bolt alone while the running environment draws on
+// this computer's GPU (info: status gpu_acceleration); 显示无响应 while the
+// shell reports the GPU display stalled (gpu-stall.mjs). Its popup holds the
+// GPU, the API, the outputs' refresh rate, 重启环境 during a stall
+// (onRestart, usable when canRestart) and 关闭 GPU 加速, which applies at the
+// next start (onTurnOff).
+export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
-  const name = tr("GPU 加速已启用");
+  const stalled = useSyncExternalStore(subscribeGpuStall, gpuStalled);
+  const name = tr(stalled ? "显示无响应" : "GPU 加速已启用");
   const turnOff = async () => {
     setBusy(true);
     try {
@@ -121,9 +128,12 @@ export function GpuAccelerationButton({ info, onTurnOff }) {
     } finally { setBusy(false); }
   };
   return <>
-    <button className="status-gpu" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+    <button className={`status-gpu${stalled ? " is-stalled" : ""}`} aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <Zap size={13} className="status-gpu-bolt" aria-hidden="true" />
+      <svg className="status-gpu-bolt" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+        <path className="status-gpu-fill" d={BOLT} />
+        <path className="status-gpu-outline" d={BOLT} />
+      </svg>
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={name} className="status-gpu-menu" align="center" onClose={() => setAnchor(null)}>
       <MenuGroup label={name}>
@@ -141,6 +151,9 @@ export function GpuAccelerationButton({ info, onTurnOff }) {
         </div>
       </MenuGroup>
       <div className="status-menu-sep" />
+      {stalled && <button type="button" className="popup-menu-item" disabled={!canRestart} onClick={() => { setAnchor(null); onRestart(); }}>
+        <RefreshCw size={14} /><span>{tr("重启环境")}</span>
+      </button>}
       <button type="button" className="popup-menu-item" disabled={busy} onClick={turnOff}>
         <ZapOff size={14} /><span>{tr("关闭 GPU 加速")}</span>
       </button>

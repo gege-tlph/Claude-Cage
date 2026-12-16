@@ -49,20 +49,32 @@
 .status-bar button.status-privacy-mask { justify-content: center; width: 24px; padding: 0; color: var(--muted); }
 .status-host-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-orange); }
 
-/* GPU 加速已启用: the bolt alone, in the bar's own colour; it fills and
-   empties, as if charging, while the GPU display runs, and is still where
-   motion is reduced. Its popup lays out like the network one. */
-.status-bar button.status-gpu { justify-content: center; width: 24px; padding: 0; }
+/* GPU 加速已启用: the bolt alone, in the bar's own colour, its fill rising
+   once when it appears and then still. 显示无响应: orange, its depth slowly
+   changing; it fades back when the display answers again. Where motion is
+   reduced it only changes colour. Its popup lays out like the network one. */
+.status-bar button.status-gpu { justify-content: center; width: 24px; padding: 0; transition: color 0.8s ease; }
+.status-bar button.status-gpu.is-stalled,
+.status-bar button.status-gpu.is-stalled:hover:not(:disabled) { color: var(--status-orange); }
 .status-gpu-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
 .status-gpu-menu .popup-menu-group > * { grid-column: 1 / -1; }
 .status-gpu-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 16px; align-items: center; }
 .status-gpu-menu .status-menu-key { width: auto; }
-.status-gpu-bolt { flex: none; fill: currentColor; fill-opacity: 0.2; animation: status-gpu-charge 2.4s ease-in-out infinite; }
-@keyframes status-gpu-charge {
-  0%, 100% { fill-opacity: 0.15; filter: none; }
-  50% { fill-opacity: 0.9; filter: drop-shadow(0 0 2px currentColor); }
+.status-gpu-bolt { flex: none; overflow: visible; }
+.status-gpu-outline { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.status-gpu-fill { fill: currentColor; fill-opacity: 0.55; transition: fill-opacity 0.8s ease; animation: status-gpu-rise 0.9s cubic-bezier(0.3, 0.7, 0.2, 1) both; }
+.status-gpu.is-stalled .status-gpu-fill { fill-opacity: 0.85; }
+.status-gpu.is-stalled .status-gpu-bolt { animation: status-gpu-stall 2.8s ease-in-out infinite; }
+@keyframes status-gpu-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes status-gpu-stall { 50% { opacity: 0.45; } }
+:root[data-reduced-motion="true"] .status-gpu-fill,
+:root[data-reduced-motion="true"] .status-gpu.is-stalled .status-gpu-bolt { animation: none; }
+:root[data-reduced-motion="true"] .status-bar button.status-gpu,
+:root[data-reduced-motion="true"] .status-gpu-fill { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .status-gpu-fill, .status-gpu.is-stalled .status-gpu-bolt { animation: none; }
+  .status-bar button.status-gpu, .status-gpu-fill { transition: none; }
 }
-@media (prefers-reduced-motion: reduce) { .status-gpu-bolt { animation: none; fill-opacity: 0.6; } }
 
 .popup-menu-item > span.status-menu-glyph { flex: none; display: inline-flex; }
 

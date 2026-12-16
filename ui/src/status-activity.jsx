@@ -67,7 +67,7 @@ export function StatusBarHost({ overlay = false, children }) {
 }
 
 function LogIcon() {
-  return <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+  return <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
     <rect x="2" y="1.25" width="12" height="13.5" rx="2" /><path d="M5 5h6M5 8h6M5 11h3.5" />
   </svg>;
 }
@@ -75,7 +75,8 @@ function LogIcon() {
 // StatusActivity is the status bar's message and its 操作日志 icon. The
 // message is plain text: the running job's short stage under a light sweep,
 // a failure in red, a notification, or the resting text. Clicking it or the
-// icon opens the log; the icon shows a red dot after a failure until then.
+// icon opens or closes the log; the icon shows a red dot after a failure
+// until then.
 // hideMessage keeps only the icon (first run, while the install card shows
 // the progress).
 export function StatusActivity({ job, toast, toastCount = 0, running, ready, remote, hideMessage = false, exportAlways = false }) {
@@ -138,8 +139,9 @@ export function StatusActivity({ job, toast, toastCount = 0, running, ready, rem
       title={cut ? text : undefined}
       aria-label={`${text} · ${tr("操作日志")}`}
       aria-haspopup="dialog"
+      aria-expanded={open}
       onPointerEnter={measure}
-      onClick={() => setOpen(true)}
+      onClick={() => setOpen(!open)}
     >
       <span ref={textRef} key={text} className="status-message-text">{text}</span>
     </button>}

@@ -67,6 +67,7 @@ internal sealed class MainWindow : Form
     private bool? lastPublishedVisible, lastPublishedFocused;
     // The refresh rate last given to the page, and the screen it was read on.
     private int? lastPublishedRefresh;
+    private bool gpuStalled;
     private Size lastPublishedViewport;
     private string? refreshScreen;
     private bool completingSmoke;
@@ -193,9 +194,7 @@ internal sealed class MainWindow : Form
         Move += (_, _) => PublishRefresh();
         VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
         EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { gpuHeads.Reapply(web.ZoomFactor); PublishRefresh(reread: true); }); };
-        // Shown when a stall begins; its end only clears the state.
-        gpuHeads.StallChanged += hung => { if (hung) tray.ShowBalloonTip(5000, "Cage lite",
-            "Zink 显示窗口无响应，画面可能已冻结。请保存工作后重启环境。", ToolTipIcon.Warning); };
+        gpuHeads.StallChanged += hung => { gpuStalled = hung; PublishGpuStall(); };
         DpiChanged += (_, _) => screensChanged(this, EventArgs.Empty);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += screensChanged;
         // A screen's mode can change while the computer sleeps.
@@ -433,6 +432,11 @@ internal sealed class MainWindow : Form
         Script(HostRefresh.Script(hz));
     }
 
+    // Whether a GPU display source has stopped answering (GpuHeads), for the
+    // page's GPU icon (gpu-stall.mjs).
+    private void PublishGpuStall() =>
+        Script($"window.cageGpuStalled = {(gpuStalled ? "true" : "false")}; window.dispatchEvent(new Event('cage-gpu-stall'));");
+
     // The page's control in device pixels (host-viewport.mjs), when it
     // changed. At a fractional scale WebView2 lays the page out on whole
     // DIPs, up to a pixel wider and taller than the control; the page fits
@@ -633,7 +637,7 @@ internal sealed class MainWindow : Form
                     }); return;
                 }
                 EndStartup();
-                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true); PublishViewport(force: true);
+                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true); PublishViewport(force: true); PublishGpuStall();
                 trayState.ShowPage();
                 UpdateTrayIcon();
                 AskTrayState();
