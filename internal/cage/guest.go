@@ -129,17 +129,37 @@ func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
 	script := "sudo install -d -m 0755 /usr/local/libexec\n" +
 		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
-	// The service that hands out the GPU outputs started with the guest, on
-	// the program as it was then. A program that differs now takes its place
-	// here, before the desktops' displays ask it for their outputs.
-	script += "display_outputs_program=$(sha256sum /usr/local/libexec/gpu-display 2>/dev/null || true)\n"
+	// The display programs are written by every guest start and by each
+	// opening of Claude Desktop or a plugin application, which can run at
+	// once: they take turns on libexec itself, and each program takes its
+	// place by a rename, so a display starting meanwhile reads either the
+	// earlier or the new program whole.
+	script += "{\nflock -w 30 9 || echo 'The display programs are written without waiting for another writer (30 s).' >&2\ndisplay_outputs_program=\n"
 	for _, file := range []struct{ name, body string }{{"display-server", displayServer}, {"gpu-display", gpuDisplay}, {"display-input", displayInput}} {
-		script += "sudo tee /usr/local/libexec/" + file.name + " >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 /usr/local/libexec/" + file.name + "\n"
+		path := "/usr/local/libexec/" + file.name
+		script += "sudo tee " + path + ".new.$$ >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 " + path + ".new.$$\n" +
+			"if sudo cmp -s " + path + ".new.$$ " + path + "; then sudo rm -f " + path + ".new.$$; else sudo mv -f " + path + ".new.$$ " + path
+		if file.name == "gpu-display" {
+			script += "; display_outputs_program=changed"
+		}
+		script += "; fi\n"
 	}
-	script += `if [ "$display_outputs_program" != "$(sha256sum /usr/local/libexec/gpu-display)" ] && systemctl is-active --quiet gpu-display.service; then
-  sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+	// The service that hands out the GPU outputs runs the program it started
+	// with. Starting it again ends the displays on every output, and only
+	// the browser's display starts again by itself: while a desktop has an
+	// output, a new program waits (program-changed, gone at the next boot)
+	// for a run of this when none has, or for the next start of the guest.
+	script += `if systemctl is-active --quiet gpu-display.service; then
+  if [ -n "$display_outputs_program" ]; then sudo touch /run/gpu-display/program-changed; fi
+  if [ -e /run/gpu-display/program-changed ] && ! python3 -I -c 'import json, sys; heads = json.load(open("/run/gpu-display/heads.json")).get("heads", []); sys.exit(0 if any(h.get("user") != "cage-browser" for h in heads) else 1)' 2>/dev/null; then
+    sudo rm -f /run/gpu-display/program-changed
+    sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+  fi
+else
+  sudo rm -f /run/gpu-display/program-changed
 fi
 unset display_outputs_program
+} 9</usr/local/libexec
 `
 	return script
 }
