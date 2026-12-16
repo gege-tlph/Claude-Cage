@@ -132,7 +132,7 @@ import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
-import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { accountName, accountRedactor, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
 import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
@@ -2547,7 +2547,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
-          title={dialog.title}
+          title={privacyMask && dialog.privateTitle ? dialog.privateTitle : dialog.title}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
           footer={
@@ -2587,7 +2587,9 @@ function App() {
                   if (dialogRef.current === dialog) displayDialog({ ...dialog, checked: event.target.checked });
                 }} />
             </label>}
-            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.error} /></div>}
+            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.privateTitle
+              ? accountRedactor({ accounts: claudeProfiles.accounts, detected: claudeProfiles.detected }, privacyMask)(dialog.error)
+              : dialog.error} /></div>}
           </div>
         </Modal>
       )}

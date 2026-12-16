@@ -68,3 +68,31 @@ export function accountNameOrNumber(account, masked) {
   if (!named && account?.number) return "#" + String(account.number).padStart(2, "0");
   return accountName(account, masked);
 }
+
+const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Text from the controller, the environment or the network can name an
+// account. While masked, any email address in it, and the email and
+// organization of every known account, read as MASKED_NAME; names the user
+// gave stay. Unmasked, the text is returned as it is.
+export function accountRedactor({ accounts, detected } = {}, masked) {
+  if (!masked) return (text) => text;
+  const known = new Set();
+  for (const account of [...(accounts || []), detected]) {
+    for (const value of [account?.email, account?.organization]) {
+      const text = typeof value === "string" ? value.trim() : "";
+      if (text) known.add(text);
+    }
+  }
+  // Whole addresses first, longest names next, in one pass over the text: a
+  // short name never breaks up an address or a longer name.
+  const names = [...known].sort((a, b) => b.length - a.length)
+    .map((name) => /^\w+$/.test(name) ? `\\b${name}\\b` : escapePattern(name));
+  const pattern = new RegExp([EMAIL.source, ...names].join("|"), "gu");
+  return (text) => text === undefined || text === null || text === "" ? text : String(text).replace(pattern, MASKED_NAME);
+}
+
+// An account named only by a label from the controller (a session's account,
+// a hand-over target): masked when the label is an address.
+export const labelName = (label, masked) => masked && String(label || "").includes("@") ? MASKED_NAME : label;

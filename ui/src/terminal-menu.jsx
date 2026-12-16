@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
 import { useTranslation } from "./interface-language.mjs";
+import { accountName, usePrivacyMask } from "./privacy-mask.mjs";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
 import { focusChecked, MenuGroup, moveFocus, RadioItem, SwitchItem } from "./popup-menu";
 import { TERMINAL_LIMIT } from "./session-order.mjs";
@@ -23,6 +24,7 @@ import { composingKey } from "./ime-key.mjs";
 // (browserSignIn).
 export function TerminalMenu({ choice, busy, installRunning = false, atLimit = false, profiles, usesOfficialCLI, projects, onProject, onClose, onSelect }) {
   const tr = useTranslation();
+  const masked = usePrivacyMask();
   // An account browser not yet signed in has no Code login to start with
   // (upstream 3fef1ebc).
   const codeAccounts = useMemo(() => profiles.accounts?.filter((profile) => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
@@ -137,7 +139,7 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     const handoffNote = account === "login" ? "登录后按该账号的接续分组查找备用账号。"
       : hasBackup ? "使用同一接续分组内的可用账号。"
       : "目前没有同组备用账号。在账号管理中设置接续分组并启用备用账号后生效。";
-    const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${a.label}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
+    const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${accountName(a, masked)}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
     const signInWaits = (a) => installRunning && browserSignIn(a);
     const chosenWaits = signInWaits(accounts.find(a => a.id === account));
     return float(<div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"

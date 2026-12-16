@@ -5,6 +5,7 @@ import { InlineSelect } from "./inline-select";
 import { onCloseMenus } from "./menu-placement.mjs";
 import "./session-account.css";
 import { useTranslation } from "./interface-language.mjs";
+import { labelName, usePrivacyMask } from "./privacy-mask.mjs";
 
 const failures = {rate_limit:"请求受到限流，请核对额度后选择等待或接续",authentication_failed:"账号登录失效，请重新登录",account_on_hold:"账号受限，自动接续已停止",overloaded:"服务暂时过载，保留原账号",server_error:"服务暂时异常，保留原账号"};
 
@@ -32,6 +33,13 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   // page itself, under the button.
   const [place,setPlace]=useState(null);
   const path="/sessions/"+id+"/account";
+  const masked=usePrivacyMask();
+  // A poll can change the session's source, its account or the chosen
+  // target: a consent or request made for the old pair is not reused.
+  useLayoutEffect(() => {
+    setConfirmed(false);
+    pending.current=null;
+  },[id,view?.source_id,view?.session?.account_id,target]);
   useEffect(() => {
     let live=true,timer;
     const load=async()=>{
@@ -95,7 +103,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   const sessionPaused = paused || session.paused;
   const occupied = sessionPaused || session.active;
   const switching=sw && sw.phase!=="completed";
-  const targetLabel=view.candidates.find(a=>a.id===target)?.label || "";
+  const targetLabel=labelName(view.candidates.find(a=>a.id===target)?.label || "",masked);
   const state=session.account_failure?tr("需要处理"):switching?tr("正在交接"):view.unopened?tr("用其他账号继续"):"";
   const handOver=async()=>{
     if(onConfirm && !(await onConfirm({title:tr("把这段对话交给 {0} 继续？",targetLabel),body:tr("当前终端会结束，这段对话改用 {0} 继续。",targetLabel),confirm:tr("换账号继续")})))return;
@@ -104,19 +112,19 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   };
   const options = <>
     <dl className="session-account-current">
-      <dt>{view.unopened?tr("原账号"):tr("账号")}</dt><dd>{session.account_label || session.account_id}</dd>
+      <dt>{view.unopened?tr("原账号"):tr("账号")}</dt><dd>{labelName(session.account_label,masked) || session.account_id}</dd>
     </dl>
     {session.account_failure && <p role="status">{failures[session.account_failure] || tr("本轮发生错误，原会话已保留")}</p>}
     {sessionPaused && <p role="status">{tr("Claude 已暂停")}</p>}
-    {sw && <p role="status">{sw.phase==="completed"?tr("已接续至"):tr("接续目标：")}{sw.target_label}{sw.error && ` · ${sw.error}`}</p>}
+    {sw && <p role="status">{sw.phase==="completed"?tr("已接续至"):tr("接续目标：")}{labelName(sw.target_label,masked)}{sw.error && ` · ${sw.error}`}</p>}
     <label className="session-account-field">{tr("额度用完时")}<InlineSelect inline={header} aria-label={tr("额度用完时")} disabled={busy || held || switching} value={view.switch_policy} onValueChange={policy=>change({action:"policy",policy})}>
       {SWITCH_POLICIES.map(([value,name])=><option key={value} value={value}>{tr(name)}</option>)}
     </InlineSelect></label>
     {!switching && view.candidates.length>0 && <div className="session-account-switch">
       <label className="session-account-field">{tr("换成")}<InlineSelect inline={header} aria-label={tr("换成")} value={target} disabled={busy} onValueChange={value=>{setTarget(value);setConfirmed(false);pending.current=null;}}>
-        {view.candidates.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}
+        {view.candidates.map(a=><option key={a.id} value={a.id}>{labelName(a.label,masked)}</option>)}
       </InlineSelect></label>
-      {!onConfirm && <label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} />{tr("允许将此会话历史交给所选账号")}</label>}
+      {!onConfirm && <label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked); if(!e.target.checked)pending.current=null;}} />{tr("允许将此会话历史交给所选账号")}</label>}
       <label className="check-line">{tr("换好后继续未完成的任务")}<input type="checkbox" role="switch" checked={continueTask} onChange={e=>{setContinueTask(e.target.checked);pending.current=null;}} /></label>
       <button type="button" className="primary" disabled={busy || held || occupied || !target || !onConfirm && !confirmed} onClick={()=>void handOver()}>{busy?tr("正在交接…"):tr("换账号继续")}</button>
     </div>}

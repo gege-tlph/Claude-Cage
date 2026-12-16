@@ -9,7 +9,7 @@ import { waitForJob } from "./failure-flows.mjs";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { accountName, accountNameOrNumber, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { accountName, accountNameOrNumber, accountRedactor, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 // Ordinary reads never start an upstream usage query.
@@ -256,18 +256,20 @@ const noticeTexts = (tr) => ({
   mcp_kept: [tr("已保留此账号的 MCP 服务器"), tr("共享的 MCP 服务器在没有删除记录的情况下消失，已保留此账号中的副本。")],
 });
 
-function ProfileNotices({ notices }) {
+// The item, paths and unrecognized messages come from the environment;
+// redact hides account addresses in them while the privacy mask is on.
+function ProfileNotices({ notices, redact = (text) => text }) {
   const tr = useTranslation();
   if (!notices?.length) return null;
   const texts = noticeTexts(tr);
   return notices.map((notice) => {
-    const [title, advice] = texts[notice.kind] || [tr("账号配置提示"), notice.message];
+    const [title, advice] = texts[notice.kind] || [tr("账号配置提示"), redact(notice.message)];
     return <p className="field-help claude-profile-notice" role="status" key={notice.id}
       title={notice.since ? timeLabel(notice.since) : undefined}>
-      <strong>{title}</strong>{notice.item && <>{" · "}<code>{notice.item}</code></>}
-      {notice.local && <><br />{tr("此账号：")}<code>{notice.local}</code></>}
-      {notice.shared && <><br />{tr("共享位置：")}<code>{notice.shared}</code></>}
-      {(advice || notice.message) && <><br />{advice || notice.message}</>}
+      <strong>{title}</strong>{notice.item && <>{" · "}<code>{redact(notice.item)}</code></>}
+      {notice.local && <><br />{tr("此账号：")}<code>{redact(notice.local)}</code></>}
+      {notice.shared && <><br />{tr("共享位置：")}<code>{redact(notice.shared)}</code></>}
+      {(advice || notice.message) && <><br />{advice || redact(notice.message)}</>}
     </p>;
   });
 }
@@ -356,6 +358,8 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const [renaming, setRenaming] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [label, setLabel] = useState("");
+  // The mask closes an open note editor and drops its draft.
+  useEffect(() => { if (masked) { setRenaming(false); setLabel(""); } }, [masked]);
   const [group, setGroup] = useState(profile.handoff_group || "");
   useEffect(() => { setGroup(profile.handoff_group || ""); }, [profile.handoff_group]);
   const displayName = accountNameOrNumber(profile, masked);
@@ -558,7 +562,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     {!fromTerminal && !profile.code_unlinked && profile.status === "changed" && <p className="field-help">{tr("请用原账号重新登录。")}</p>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
     {conflict && <p className="account-error" role="alert">{desktopConflictText(tr, profile, accounts, masked)}</p>}
-    <ProfileNotices notices={profile.notices} />
+    <ProfileNotices notices={profile.notices} redact={accountRedactor({ accounts }, masked)} />
     <div className="claude-profile-actions">
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
         <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(async () => {
@@ -601,6 +605,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
+  const redact = useMemo(() => accountRedactor({ accounts, detected }, masked), [accounts, detected, masked]);
   const [busy, setBusy] = useState(false);
   // One toolbar menu at a time: { kind: "scheduling" | "add", anchor }.
   const [menu, setMenu] = useState(null);
@@ -709,6 +714,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     const closes = !unit ? "" : unit.browser_only ? "browser" : "desktop";
     await undoAccountDraft({
       ask: (closing) => onConfirm({ title: translate("撤销添加「{0}」？", accountNameOrNumber(profile, privacyMasked())),
+        privateTitle: translate("撤销添加「{0}」？", accountNameOrNumber(profile, true)),
         body: closing === "browser" ? "账号浏览器将关闭，请确认你的工作已保存。"
           : closing === "desktop" ? "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"
           : last
@@ -724,6 +730,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     const hasIsolatedDesktop = Boolean(profile.desktop_instance_id && profile.desktop_instance_id !== "default");
     await onConfirm({
       title: translate("删除账号「{0}」？", displayName),
+      privateTitle: translate("删除账号「{0}」？", accountNameOrNumber(profile, true)),
       body: last
         ? translate("这是列表中的最后一个账号。删除后会从账号管理与调度中移除，新建 Claude 终端将沿用环境原有的登录。虚拟机内的会话历史和资料会保留。")
         : hasIsolatedDesktop
@@ -781,10 +788,10 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           visible={terminalVisible} onStatus={onStatus} onLoginTab={onLoginTab} />
       </div>
     </Modal>}
-    {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
-    {!enrollmentID && loginNotice && <p className="claude-profile-note" role="status">{localizeBackendMessage(loginNotice, tr)}</p>}
-    {detectionError && <p className="account-error" role="alert">{localizeBackendMessage(detectionError, tr)}</p>}
-    {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
+    {(actionError || error) && <p className="account-error" role="alert">{redact(actionError || error)}</p>}
+    {!enrollmentID && loginNotice && <p className="claude-profile-note" role="status">{redact(localizeBackendMessage(loginNotice, tr))}</p>}
+    {detectionError && <p className="account-error" role="alert">{redact(localizeBackendMessage(detectionError, tr))}</p>}
+    {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{redact(usageUnavailable)}</p>}
     {!running ? <p className="claude-profile-note">{tr("环境未运行")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("环境尚未就绪")}</p> :
       detectionStatus === "signed_out" && !accounts?.length && <p className="claude-profile-note">{tr("普通终端尚未登录")}</p>}
