@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -389,5 +390,45 @@ func TestTerminalBulkRoutesAndRuntimeStatusCounts(t *testing.T) {
 	if w := request(s, "POST", "/api/terminals/stop-running", s.origin, body(tooMany...), true); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), "停止全部终端失败，原因是一次最多处理 256 个终端，这次有 257 个") {
 		t.Fatalf("unbounded request: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestTerminalOverviewInBrowser(t *testing.T) {
+	engine := os.Getenv("CAGE_TEST_TERMINAL_BROWSER")
+	if engine == "" {
+		t.Skip("set CAGE_TEST_TERMINAL_BROWSER after building the UI to exercise the terminals menu")
+	}
+	s := testServer(t)
+	t.Cleanup(s.terminals.close)
+	host, _ := startControlledRequest(t, &s.terminals, terminalRequest{hostInput: true}, "claude")
+	startControlledRequest(t, &s.terminals, terminalRequest{}, "shell")
+	draft := terminalRequest{loginDraft: &claudeSelection{}}
+	startControlledRequest(t, &s.terminals, draft, "claude-login")
+	pending, waiting := startControlledRequest(t, &s.terminals, draft, "claude-login")
+	exitNormally(t, pending, waiting)
+	ended, file := startControlledRequest(t, &s.terminals, terminalRequest{}, "shell")
+	exitNormally(t, ended, file)
+
+	server := httptest.NewServer(s.handler())
+	defer server.Close()
+	s.origin = server.URL
+	input, _ := json.Marshal(map[string]string{
+		"origin": s.origin, "cookie": s.cookieName() + "=" + s.session, "workspace": host.workspace,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	driver := exec.CommandContext(ctx, "node", "../../ui/scripts/terminal-overview-smoke.mjs")
+	driver.Env = append(os.Environ(), "CAGE_TEST_BROWSER="+engine)
+	driver.Stdin = bytes.NewReader(input)
+	if output, err := driver.CombinedOutput(); err != nil {
+		t.Fatalf("browser: %v\n%s", err, output)
+	} else {
+		t.Log(string(output))
+	}
+	if s.terminals.get(pending.id) != pending || s.terminals.counts() != (terminalCounts{Ended: 1}) {
+		t.Fatal("cleanup should leave only the login still awaiting replacement")
+	}
+	if !s.autoDismissHostTerminals() {
+		t.Fatal("the terminals menu switch was not saved")
 	}
 }
