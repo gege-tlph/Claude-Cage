@@ -105,14 +105,28 @@ func TestMobileTurnReportsMissingCLIWithoutBinding(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				// The check comes from the environment's runtime component.
+				// The check comes from the environment's runtime component. The
+				// program travels packed (inlinePython), so its path is replaced
+				// in the source before packing.
 				runtimePath := filepath.Join(home, "client_runtime.py")
 				if err := os.WriteFile(runtimePath, []byte(cage.ClientRuntimeHelper), 0600); err != nil {
 					t.Fatal(err)
 				}
+				const guestRuntime = "/usr/local/bin/client_runtime.py"
+				if !strings.Contains(mobileCLIIdentity, guestRuntime) {
+					t.Fatal("mobile_cli_identity.py no longer reads " + guestRuntime)
+				}
+				program := inlinePython("mobile_cli_identity.py", strings.ReplaceAll(mobileCLIIdentity, guestRuntime, runtimePath))
 				argv := mobileIdentityCommand(prefix, args)
+				replaced := 0
 				for i := range argv {
-					argv[i] = strings.ReplaceAll(argv[i], "/usr/local/bin/client_runtime.py", runtimePath)
+					if argv[i] == mobileCLIIdentityProgram() {
+						argv[i] = program
+						replaced++
+					}
+				}
+				if replaced != 1 {
+					t.Fatalf("identity program appears %d times in the command", replaced)
 				}
 				cmd := exec.Command(argv[0], argv[1:]...)
 				cmd.Dir = home
