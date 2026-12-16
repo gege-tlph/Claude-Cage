@@ -123,7 +123,7 @@ proxy-groups: [{name: CAGE, type: select, proxies: [direct]}]
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	hysteriaPeer := func(proxy string) string { return directHysteriaPeer(configPath, proxy) }
+	directPeer := func(protocol, proxy string) string { return directNodePeer(configPath, protocol, proxy) }
 	for _, tc := range []struct {
 		dial string
 		peer bool
@@ -135,7 +135,7 @@ proxy-groups: [{name: CAGE, type: select, proxies: [direct]}]
 		{"[TCP] dial address", false},
 		{"[TCP] dial tunnel", false},
 	} {
-		failure, endpoints, ok := classifyDial(tc.dial+" --> site.example.com:443 error: dns resolve failed: context deadline exceeded", hysteriaPeer)
+		failure, endpoints, ok := classifyDial(tc.dial+" --> site.example.com:443 error: dns resolve failed: context deadline exceeded", directPeer)
 		failure.Hop = endpointsHop(endpoints, configPath, nil)
 		if ok != tc.peer || ok && failure != (DialFailure{DialStageResolve, "unavailable", RouteHopSingle, true}) {
 			t.Errorf("%s: %v %+v", tc.dial, ok, failure)
@@ -186,6 +186,15 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			DialFailure{DialStageHandshake, "reality", "", false}},
 		{"single domain timed out", single("node.example.com"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: node.example.com:443 connect error: dial tcp 203.0.113.5:443: i/o timeout",
 			DialFailure{DialStageConnect, "timeout", RouteHopSingle, true}},
+		{"direct AnyTLS peer reset", strings.Replace(single("node.example.com"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: failed to create session: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", RouteHopSingle, true}},
+		{"direct AnyTLS IP reset", strings.Replace(single("192.0.2.1"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: failed to create session: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", RouteHopSingle, false}},
+		{"AnyTLS other connection", strings.Replace(single("node.example.com"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", "", false}},
 		{"no endpoint", single("198.51.100.1"), "REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", "", false}},
 	} {

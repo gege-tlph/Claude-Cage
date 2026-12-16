@@ -199,6 +199,12 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			reason, next = fmt.Sprintf("原因是本机网络没有到%s的路由", node), "确认本机网络已连接，或换一个节点"
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
+			// Only a single node's reset is known to follow the lookup: on a
+			// chain the core may not say which hop it read from.
+			if failure.DomainServer && failure.Hop == managedproxy.RouteHopSingle {
+				reason = fmt.Sprintf("原因是%s的域名已解析，随后连接被重置", node)
+				next = "稍后重试；其他客户端能用同一节点时，核对两边节点 DNS 解析到的地址是否一致，或向服务商确认节点地址"
+			}
 		case "timeout":
 			// Another app's TUN mode or a full-tunnel VPN takes the default
 			// route, and TCP nodes time out through the physical adapter the

@@ -155,10 +155,12 @@ func ClassifyDialFailure(line string) (DialFailure, bool) {
 }
 
 // classifyDial also returns the endpoints that wrap the cause, outermost
-// first. hysteriaPeer, when given, names the server of the direct Hysteria2
-// node a TCP dial of the named proxy goes to.
-func classifyDial(line string, hysteriaPeer func(proxy string) string) (DialFailure, []string, bool) {
+// first. Some protocols log a failed peer operation without its endpoint:
+// directPeer, when given, names the server of the proxy when it is a node of
+// that protocol that dials no other node (directHysteriaPeer).
+func classifyDial(line string, directPeer func(protocol, proxy string) string) (DialFailure, []string, bool) {
 	cause, tcpProxy := line, ""
+	readingSession := false
 	var endpoints []string
 	if match := dialFailureLine.FindStringSubmatch(line); match != nil {
 		cause = match[3]
@@ -167,6 +169,10 @@ func classifyDial(line string, hysteriaPeer func(proxy string) string) (DialFail
 		// name to the server. A UDP lookup can also be for the target.
 		if match[1] == "TCP" {
 			tcpProxy = match[2]
+			// A TCP read while creating an AnyTLS session is from the
+			// peer, before the target request. With a relay we cannot
+			// attribute it to a particular hop.
+			readingSession = len(endpoints) == 0 && match[2] == Group && strings.HasPrefix(cause, "failed to create session: read tcp ")
 		}
 	} else if !realityFailureLine.MatchString(line) {
 		// A REALITY failure is also recognized on its own, as older cores and
@@ -178,8 +184,13 @@ func classifyDial(line string, hysteriaPeer func(proxy string) string) (DialFail
 			continue
 		}
 		failure := DialFailure{Stage: rule.stage, Cause: rule.cause}
-		if rule.stage == DialStageResolve && len(endpoints) == 0 && tcpProxy != "" && hysteriaPeer != nil {
-			if peer := hysteriaPeer(tcpProxy); peer != "" {
+		if rule.stage == DialStageResolve && len(endpoints) == 0 && tcpProxy != "" && directPeer != nil {
+			if peer := directPeer("hysteria2", tcpProxy); peer != "" {
+				endpoints = []string{peer}
+			}
+		}
+		if readingSession && rule.stage == DialStageConnect && rule.cause == "reset" && directPeer != nil {
+			if peer := directPeer("anytls", Group); peer != "" {
 				endpoints = []string{peer}
 			}
 		}
@@ -223,9 +234,9 @@ func dialWrappers(cause string) ([]string, string) {
 func CoreLogStream(store *diagnostics.Store, profile, level string) *diagnostics.Stream {
 	runtimePath := filepath.Join(Dir(profile), "config.yaml")
 	groupNow := recentGroupNow(profile)
-	hysteriaPeer := func(proxy string) string { return directHysteriaPeer(runtimePath, proxy) }
+	directPeer := func(protocol, proxy string) string { return directNodePeer(runtimePath, protocol, proxy) }
 	return diagnostics.NewStreamWithConsumer(store, "proxy", level, nil, func(line string) bool {
-		if failure, endpoints, ok := classifyDial(line, hysteriaPeer); ok {
+		if failure, endpoints, ok := classifyDial(line, directPeer); ok {
 			failure.Hop = endpointsHop(endpoints, runtimePath, groupNow)
 			_ = store.Record("warn", "proxy", failure.marker())
 		}
@@ -462,11 +473,12 @@ func readRouteConfig(path string) (routeConfig, bool) {
 	return config, true
 }
 
-// directHysteriaPeer returns the server endpoint of proxy when it is a
-// Hysteria2 node that dials no other node; the group stands for its selected
-// node. Such a node resolves its server itself, and the core's line names
-// only the target. The bind relay (#777) is no hop of the route.
-func directHysteriaPeer(path, proxy string) string {
+// directNodePeer returns the server endpoint of proxy when it is a node of
+// the protocol that dials no other node; the group stands for its selected
+// node. A Hysteria2 node resolves its server itself, and an AnyTLS node reads
+// its session from the server, and the core's line for either names only the
+// target. The bind relay (#777) is no hop of the route.
+func directNodePeer(path, protocol, proxy string) string {
 	config, ok := readRouteConfig(path)
 	if !ok {
 		return ""
@@ -480,7 +492,7 @@ func directHysteriaPeer(path, proxy string) string {
 		}
 	}
 	for _, p := range config.Proxies {
-		if p.Name == proxy && p.Type == "hysteria2" && (p.Dialer == "" || p.Dialer == BindRelayName) {
+		if p.Name == proxy && p.Type == protocol && (p.Dialer == "" || p.Dialer == BindRelayName) {
 			return net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port))
 		}
 	}

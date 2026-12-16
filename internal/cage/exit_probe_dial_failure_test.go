@@ -322,3 +322,25 @@ func TestSSHHostKeyMismatchSurvivesFallbackAndRedaction(t *testing.T) {
 		t.Fatalf("server key survived redaction: %q", got)
 	}
 }
+
+// Only a single node's reset after its name resolved says so (#1573); a
+// chain or an address does not.
+func TestResetAfterResolvingSingleNodeDoesNotBlameDNS(t *testing.T) {
+	withHostTUN(t, "")
+	for _, tc := range []struct {
+		domain   bool
+		hop      string
+		resolved bool
+	}{
+		{true, managedproxy.RouteHopSingle, true},
+		{false, managedproxy.RouteHopSingle, false},
+		{true, "", false},
+		{true, managedproxy.RouteHopExit, false},
+	} {
+		f := probeDialFailure(managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "reset", DomainServer: tc.domain, Hop: tc.hop})
+		if !errors.Is(f, ErrProxyConnectFailed) || strings.Contains(f.Reason, "域名已解析") != tc.resolved ||
+			!strings.Contains(f.Reason, "连接被重置") || strings.Contains(f.Reason, "路由") {
+			t.Errorf("%+v: %q / %q", tc, f.Reason, f.Next)
+		}
+	}
+}
