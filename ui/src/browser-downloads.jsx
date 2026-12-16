@@ -34,6 +34,7 @@ import {
 } from "./download-prompt.mjs";
 // The switch row's look (.popup-menu-switch).
 import "./popup-menu.css";
+import { runNativeDesktopChooser } from "./desktop-file-routing.mjs";
 
 export function useDownloadNotifications(
   downloads = [],
@@ -120,7 +121,9 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
     let disposed = false,
       timer,
       failures = 0;
-    const handled = new Set();
+    // handled: "done", or "cancel" for a chooser whose cancellation did not
+    // reach the application yet.
+    const handled = new Map();
     let polling = false, again = false;
     let running = true;
     const poll = async () => {
@@ -137,29 +140,17 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
           });
         for (const request of value.uploads || []) {
           if (disposed || !viewVisible.current || !nativeAvailable()) break;
-          if (request.directory || (request.kind && request.kind !== "chooser") || handled.has(request.id)) continue;
-          const body = { target: "desktop", id: request.id };
-          try {
-            assertConnection(connection);
-            const selection = await native("chooseUploadFiles", { multiple: request.multiple });
-            assertConnection(connection);
-            if (selection.canceled) {
-              await api("/input/files/cancel", body);
-            } else {
-              await native("uploadHostFiles", { ...body, selection: selection.fileSelection });
-              await api("/input/files/finish", body);
-              status.current?.(handedTo.current ? translate("所选文件已交给 {0}", handedTo.current) : "所选文件已交给 Claude Desktop");
-            }
-          } catch (error) {
-            assertConnection(connection);
-            await api("/input/files/cancel", body);
-            status.current?.(error.message);
-          }
-          handled.add(request.id);
+          if (request.directory || (request.kind && request.kind !== "chooser") || handled.get(request.id) === "done") continue;
+          const state = await runNativeDesktopChooser({
+            request, state: handled.get(request.id), connection, assertConnection, native, api,
+            onStatus: message => { if (!disposed) status.current?.(message); },
+            handed: () => handedTo.current ? translate("所选文件已交给 {0}", handedTo.current) : "所选文件已交给 Claude Desktop",
+          });
+          handled.set(request.id, state);
         }
         for (const request of value.opens || []) {
           if (disposed || handled.has(request.id)) continue;
-          handled.add(request.id);
+          handled.set(request.id, "done");
           try {
             assertConnection(connection);
             if (!nativeAvailable()) {
