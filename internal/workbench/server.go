@@ -973,6 +973,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	orphaned := !running && s.vmOrphaned()
 	saved := s.savedRestartSettings()
 	gpuUse, gpuInUse := s.runningGPUDisplay(running)
+	untrackedBuild := untrackedBaseBuild(s.profile)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -1008,6 +1009,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	view["browser_reloading"] = s.browserReloads > 0
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
+	}
+	if untrackedBuild != nil {
+		view["untracked_base_build"] = untrackedBuild
 	}
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
@@ -1372,7 +1376,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	initiator := requestInitiator(r)
-	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), "base-building"} {
+	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), baseBuildInstance} {
 		if owner := cage.InstanceJobID(filepath.Join(s.profile, "state"), name); owner != "" {
 			_ = cage.RequestJobStop(s.profile, owner)
 		}

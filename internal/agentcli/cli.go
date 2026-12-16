@@ -381,13 +381,16 @@ func agentWaitTarget(parent context.Context, path string, target workbench.Agent
 // refuses guest connections, so it is not reported as ready (#761).
 func environmentCheck(state json.RawMessage) (code, status, next string) {
 	var view struct {
-		Ready         bool          `json:"ready"`
-		Running       bool          `json:"vm_running"`
-		Update        bool          `json:"environment_update_required"`
-		Job           workbench.Job `json:"job"`
-		NetworkError  string        `json:"network_error"`
-		NetworkPaused bool          `json:"network_paused"`
-		NetworkOpen   *bool         `json:"network_open"`
+		Ready     bool          `json:"ready"`
+		Running   bool          `json:"vm_running"`
+		Update    bool          `json:"environment_update_required"`
+		Job       workbench.Job `json:"job"`
+		BaseBuild *struct {
+			Instance string `json:"instance"`
+		} `json:"untracked_base_build"`
+		NetworkError  string `json:"network_error"`
+		NetworkPaused bool   `json:"network_paused"`
+		NetworkOpen   *bool  `json:"network_open"`
 		Safety        struct {
 			Gate *struct {
 				Mode string `json:"mode"`
@@ -398,6 +401,8 @@ func environmentCheck(state json.RawMessage) (code, status, next string) {
 	switch {
 	case view.Job.Running:
 		return "job_running", "waiting", "job " + view.Job.ID
+	case view.BaseBuild != nil && view.BaseBuild.Instance == "base-building":
+		return "untracked_base_build", "blocked", "environment.stop"
 	case view.Job.Error != "":
 		return "job_failed", "blocked", "diagnostics"
 	case view.Update:

@@ -736,8 +736,8 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 		}
 	}()
 	s.setMessage("正在停止环境…")
-	if (explicitStop || s.jobs.snapshot().Kind == "storage") && cage.InstanceJobID(filepath.Join(s.profile, "state"), "base-building") != "" {
-		if err := s.runCageContext(ctx, "stop", "--keep-proxy", "base-building"); err != nil {
+	if (explicitStop || s.jobs.snapshot().Kind == "storage") && !containerenv.Configured(s.profile) {
+		if err := s.stopBaseBuild(ctx); err != nil {
 			return err
 		}
 	}
@@ -773,6 +773,57 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 		return err
 	}
 	return nil
+}
+
+// baseBuildInstance is the Lima instance a first setup builds in. Only its
+// directory under this profile's state is read.
+const baseBuildInstance = vmname.Template + "-building"
+
+// stopBaseBuild stops a running base-building instance by name, also one no
+// Workbench job started (#1702); its disk stays for the next setup. It checks
+// again after the stop, so the proxy stops only once the instance has.
+func (s *Server) stopBaseBuild(ctx context.Context) error {
+	state := filepath.Join(s.profile, "state")
+	running, _, err := cage.InstanceOwnerRunning(state, baseBuildInstance)
+	if err != nil {
+		return baseBuildUnknown(err)
+	}
+	if !running {
+		return nil
+	}
+	// A failed stop names its own cause (runCageContext).
+	if err := s.runCageContext(ctx, "stop", "--keep-proxy", baseBuildInstance); err != nil {
+		return err
+	}
+	if running, _, err = cage.InstanceOwnerRunning(state, baseBuildInstance); err != nil {
+		return baseBuildUnknown(err)
+	} else if running {
+		return usererror.Because("原因是虚拟机 "+baseBuildInstance+" 仍在运行，没能停止", "重试停止，不要手动删除环境目录", nil, usererror.ToolStop, usererror.ToolDiagnostics)
+	}
+	return nil
+}
+
+// baseBuildUnknown: the base-building records could not be read or name no
+// process; the environment was not stopped.
+func baseBuildUnknown(cause error) error {
+	return usererror.Because("原因是无法确认虚拟机 "+baseBuildInstance+" 是否仍在运行，环境未停止", "重试停止，不要手动删除环境目录", cause, usererror.ToolStop, usererror.ToolDiagnostics)
+}
+
+// untrackedBaseBuild names a running base-building instance no Workbench job
+// owns, such as one a setup outside the workbench left. Unknown or job-owned
+// states report nothing.
+func untrackedBaseBuild(profile string) map[string]string {
+	if containerenv.Configured(profile) {
+		return nil
+	}
+	running, jobID, err := cage.InstanceOwnerRunning(filepath.Join(profile, "state"), baseBuildInstance)
+	if err != nil || !running || jobID != "" {
+		return nil
+	}
+	return map[string]string{
+		"instance": baseBuildInstance,
+		"message":  "虚拟机 " + baseBuildInstance + " 仍在运行",
+	}
 }
 
 // proxyDNSOutdated reports whether the core was configured with other DNS

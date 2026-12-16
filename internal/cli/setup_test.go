@@ -9,8 +9,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	agentvm "github.com/Lee-xeo/Claude-Cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/state"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
@@ -318,7 +320,8 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	if code != 0 {
 		t.Fatal(te.out())
 	}
-	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(profile, "config.json"))
 	if err := os.WriteFile(te.state.Path("setup.sh"), []byte("set -euo pipefail\nlocal_marker=ready\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +329,12 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	te.fake.ShellFunc = func(_ string, options vm.ShellOpts) int {
 		_, _ = io.Copy(io.Discard, options.Stdin)
 		commands = append(commands, strings.Join(options.Args, " "))
+		if len(commands) == 2 {
+			events, err := diagnostics.New(profile).EventsSince(time.Time{}, "setup")
+			if err != nil || len(events) == 0 || events[len(events)-1].Message != "Starting second-stage guest setup" {
+				t.Fatalf("second stage was not recorded before execution: %v %v", events, err)
+			}
+		}
 		return 0
 	}
 	if result := te.setupBase([]string{"setup", "--preinstall=none"}); result != 0 {
