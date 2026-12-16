@@ -29,6 +29,14 @@ func (e *accountProbeError) Unwrap() error { return e.cause }
 
 var errClaudeAccessLost = errors.New("Cage lite 已锁定，请先解锁")
 
+// Each control sends only the field it changed, so a client that does not
+// know manual_usage_only leaves it as saved.
+type claudeSchedulingUpdate struct {
+	Mode            *string `json:"mode,omitempty"`
+	SwitchPolicy    *string `json:"switch_policy,omitempty"`
+	ManualUsageOnly *bool   `json:"manual_usage_only,omitempty"`
+}
+
 type claudeAccountInput struct {
 	ProxyNodeID *string `json:"proxy_node_id,omitempty"`
 	// ProxyViaID goes with ProxyNodeID: the 前置 for that exit, "" for none.
@@ -40,18 +48,18 @@ type claudeAccountInput struct {
 	// ConfirmClose: the user agreed that the account's browser and Desktop
 	// close for the new route (accountRouteConfirmError), or before its
 	// adding is undone (draftWindowsOpenError).
-	ConfirmClose            bool              `json:"confirm_close,omitempty"`
-	DesktopDedicatedNetwork *bool             `json:"desktop_dedicated_network,omitempty"`
-	Action                  string            `json:"action"`
-	Identity                string            `json:"identity"`
-	ID                      string            `json:"id"`
-	Name                    *string           `json:"name,omitempty"`
-	Label                   string            `json:"label"`
-	Enabled                 *bool             `json:"enabled"`
-	HandoffGroup            *string           `json:"handoff_group"`
-	Scheduling              *claudeScheduling `json:"scheduling"`
-	Order                   []string          `json:"order"`
-	HistoryIsolated         *bool             `json:"history_isolated,omitempty"`
+	ConfirmClose            bool                   `json:"confirm_close,omitempty"`
+	DesktopDedicatedNetwork *bool                  `json:"desktop_dedicated_network,omitempty"`
+	Action                  string                 `json:"action"`
+	Identity                string                 `json:"identity"`
+	ID                      string                 `json:"id"`
+	Name                    *string                `json:"name,omitempty"`
+	Label                   string                 `json:"label"`
+	Enabled                 *bool                  `json:"enabled"`
+	HandoffGroup            *string                `json:"handoff_group"`
+	Scheduling              claudeSchedulingUpdate `json:"scheduling"`
+	Order                   []string               `json:"order"`
+	HistoryIsolated         *bool                  `json:"history_isolated,omitempty"`
 }
 
 func (s *Server) listClaudeAccounts(w http.ResponseWriter, r *http.Request) {
@@ -243,10 +251,18 @@ func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountIn
 	}
 	defer m.mu.Unlock()
 	if err == nil && input.Action == "scheduling" {
-		if input.Scheduling == nil || !input.Scheduling.valid() {
+		update := input.Scheduling
+		if update.Mode != nil {
+			list.Scheduling.Mode = *update.Mode
+		}
+		if update.SwitchPolicy != nil {
+			list.Scheduling.SwitchPolicy = *update.SwitchPolicy
+		}
+		if update.ManualUsageOnly != nil {
+			list.Scheduling.ManualUsageOnly = *update.ManualUsageOnly
+		}
+		if !list.Scheduling.valid() || (update == (claudeSchedulingUpdate{}) && input.Order == nil) {
 			err = errors.New("请选择有效的调度模式和切换授权")
-		} else {
-			list.Scheduling = *input.Scheduling
 		}
 		if err == nil && input.Order != nil {
 			if len(input.Order) != len(list.Accounts) {
@@ -594,7 +610,7 @@ func (s *Server) pollClaudeAccountsFrom(list claudeAccountList, background bool)
 	ready := s.ready && !s.closing
 	s.mu.Unlock()
 	epoch, unlocked := s.account.access()
-	if !unlocked || !ready || (len(list.Accounts) == 0 && list.PendingLogin == "") {
+	if !unlocked || !ready || (list.PendingLogin == "" && (len(list.Accounts) == 0 || list.Scheduling.ManualUsageOnly)) {
 		return
 	}
 	now := time.Now()
@@ -604,9 +620,20 @@ func (s *Server) pollClaudeAccountsFrom(list claudeAccountList, background bool)
 		m.mu.Unlock()
 		return
 	}
+	// The preference may have changed since the caller read the list: the
+	// next check is chosen and claimed from the saved list, under this lock.
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		m.mu.Unlock()
+		return
+	}
 	id := ""
 	var oldest time.Time
 	for _, a := range list.Accounts {
+		// With manual quota checks only a pending login is still checked.
+		if list.Scheduling.ManualUsageOnly {
+			break
+		}
 		attempt := m.attempted[a.ID]
 		interval, polled := claudePollInterval(a, background)
 		if polled && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] == nil && now.Sub(attempt) >= interval && (id == "" || attempt.Before(oldest)) {

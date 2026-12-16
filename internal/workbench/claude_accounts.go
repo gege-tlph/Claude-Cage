@@ -113,8 +113,9 @@ type claudeAccountList struct {
 }
 
 type claudeScheduling struct {
-	Mode         string `json:"mode"`
-	SwitchPolicy string `json:"switch_policy"`
+	Mode            string `json:"mode"`
+	SwitchPolicy    string `json:"switch_policy"`
+	ManualUsageOnly bool   `json:"manual_usage_only,omitempty"`
 }
 
 func (p claudeScheduling) defaults() claudeScheduling {
