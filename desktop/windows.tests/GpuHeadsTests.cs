@@ -18,6 +18,17 @@ internal static class GpuHeadsTests
         Check(GpuHeads.FitSource(new Size(2000, 1800), available) == new Size(1000, 900), "fit height");
         Check(GpuHeads.FitSource(new Size(1, 1800), available) == new Size(1, 900), "one pixel");
 
+        // The work area while it fits the source as well as the monitor does;
+        // the monitor when it leaves the source larger.
+        var work = new Rectangle(0, 0, 2560, 1528);
+        var monitor = new Rectangle(0, 0, 2560, 1600);
+        Check(GpuHeads.SourceArea(work, monitor, new Size(1562, 1096)) == work, "fits the work area");
+        Check(GpuHeads.SourceArea(work, monitor, new Size(1562, 1570)) == monitor, "taller than the work area");
+        Check(GpuHeads.SourceArea(work, monitor, new Size(3000, 1300)) == work, "too wide for either");
+        Check(GpuHeads.SourceArea(work, monitor, new Size(2400, 1800)) == monitor, "too tall for either");
+        var topBar = new Rectangle(0, 48, 2560, 1552);
+        Check(GpuHeads.SourceArea(topBar, monitor, new Size(1562, 1096)) == topBar, "taskbar at the top, source fits");
+
         // A stall is reported after StallNotice of hung checks in a row, and
         // a check that answers starts the count again.
         long since = 0;

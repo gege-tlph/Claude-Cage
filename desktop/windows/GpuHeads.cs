@@ -36,6 +36,8 @@ internal sealed class GpuHeads
         public long HideAt;
         public bool Hiding;
         public Point Parked;
+        // A cloaked source's size as shown, before FitSource.
+        public Size Requested;
         // The size shown while it changes: the window follows once it has
         // stayed the same for Steady.
         public Size Wanted;
@@ -109,12 +111,13 @@ internal sealed class GpuHeads
         var hung = false;
         if (owner.Visible && owner.WindowState != FormWindowState.Minimized)
         {
-            var area = Screen.FromHandle(owner.Handle).Bounds;
+            var screen = Screen.FromHandle(owner.Handle);
             foreach (var head in heads.Values)
             {
                 if (!head.Shown || head.Last == null ||
                     GetPropW(head.Window, "Cage.ZinkCloaked") == IntPtr.Zero) continue;
                 if (IsHungAppWindow(head.Window)) { hung = true; continue; }
+                var area = SourceArea(screen, head.Requested);
                 if (area.Width <= 0 || area.Height <= 0) continue;
                 if (GetWindowRect(head.Window, out var r) &&
                     (!area.Contains(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)) ||
@@ -389,11 +392,10 @@ internal sealed class GpuHeads
                 Hide(head);
                 return;
             }
-            // On Vulkan only the part intersecting a monitor stays live: the
-            // source fits the whole monitor, taskbar included, so a canvas
-            // as large as the monitor (full screen) is not scaled down and up.
+            // On Vulkan only the part intersecting a monitor stays live.
             // A fixed origin keeps pane drags on the normal resize timer.
-            var area = Screen.FromHandle(owner.Handle).Bounds;
+            head.Requested = size;
+            var area = SourceArea(Screen.FromHandle(owner.Handle), size);
             if (area.Width <= 0 || area.Height <= 0) return;
             if (!area.Contains(new Rectangle(head.Parked, head.Size))) head.Size = Size.Empty;
             parking = area.Location;
@@ -482,6 +484,16 @@ internal sealed class GpuHeads
             DwmUpdateThumbnailProperties(head.Thumbnails[i], ref properties);
         }
     }
+
+    private static Rectangle SourceArea(Screen screen, Size requested) =>
+        SourceArea(screen.WorkingArea, screen.Bounds, requested);
+
+    // Where a cloaked source is parked and what it is fitted to: the
+    // monitor's work area, or the whole monitor (taskbar included) when that
+    // leaves the source larger, so a canvas taller or wider than the work
+    // area is scaled down less.
+    internal static Rectangle SourceArea(Rectangle work, Rectangle bounds, Size requested) =>
+        FitSource(requested, bounds.Size) == FitSource(requested, work.Size) ? work : bounds;
 
     internal static Size FitSource(Size requested, Size available)
     {
