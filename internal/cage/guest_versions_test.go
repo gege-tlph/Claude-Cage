@@ -494,7 +494,8 @@ func TestAccountHelperSeesClaudeInstallOnlyWhileTheStepRuns(t *testing.T) {
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	const installing, missing = "Claude Code 正在安装或更新", "未找到官方 Claude Code CLI"
+	// claude-account.py prints CLAUDE_MISSING_MESSAGE when no CLI is found.
+	const installing, missing = "Claude Code 正在安装或更新", "原因是环境里找不到完整的 Claude Code"
 	if out := probe(); !strings.Contains(out, missing) {
 		t.Fatalf("before any install: %s", out)
 	}
