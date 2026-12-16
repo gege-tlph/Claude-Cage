@@ -143,6 +143,13 @@ func TestTabOpenKeepsEgressWhenBrowserControlBlips(t *testing.T) {
 			opening:    true,
 			wantReason: "HTTP 400",
 		},
+		{
+			name:       "audit command failure while a tab is opening",
+			status:     500,
+			body:       `{"error":"浏览器检测未能完成","stage":"attach_target","code":"internal"}`,
+			opening:    true,
+			wantReason: "HTTP 500",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, gate := tabOpenMonitorServer(t)

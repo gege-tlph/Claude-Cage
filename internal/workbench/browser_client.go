@@ -281,7 +281,7 @@ func knownBrowserFailureFields(stage, code string) (string, string) {
 		stage = ""
 	}
 	switch code {
-	case "cdp_timeout", "browser_busy", "not_ready", "browser_unavailable", "unreachable", "incomplete", "internal", "invalid_timezone":
+	case "cdp_timeout", "browser_busy", "not_ready", "browser_unavailable", "unreachable", "incomplete", "internal", "invalid_timezone", "invalid_request":
 	default:
 		code = ""
 	}

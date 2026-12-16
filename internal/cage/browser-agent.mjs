@@ -1146,7 +1146,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(failure.status);
         res.end(JSON.stringify({ error: failure.error, stage: failure.stage, code: failure.code }));
       };
-      if (typeof input.timezone !== "string" || input.timezone.length > 128) {
+      if (typeof input?.timezone !== "string" || !input.timezone || input.timezone.length > 128) {
         reply(classifyAuditFailure(new Error("诊断时区无效")));
         return;
       }
@@ -1364,9 +1364,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     // A browser command that timed out is the browser busy, not a request
-    // the browser refused.
+    // the browser refused. /audit answers its fixed fields for every
+    // failure, a body that did not parse included.
     const timeout = classifyAuditFailure(error);
-    if (timeout.code === "cdp_timeout") {
+    if (req.url === "/audit" || timeout.code === "cdp_timeout") {
       res.writeHead(timeout.status);
       res.end(JSON.stringify({ error: timeout.error, stage: timeout.stage, code: timeout.code }));
       return;
