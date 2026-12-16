@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { installDiagnostics } from "./diagnostics.mjs";
+import { fitHostViewport } from "./host-viewport.mjs";
 import { DiagnosticBoundary } from "./diagnostics.jsx";
 import { ClientRoot } from "./remote-hosts";
 import { native } from "./api";
@@ -19,6 +20,7 @@ function WorkbenchLoading() {
 }
 
 installDiagnostics();
+fitHostViewport();
 // Keep the native menu usable while the workbench is loading or disconnected.
 window.cageNativeAction = (command) => {
   if (command === "quit" && quitPromptOpen()) return;

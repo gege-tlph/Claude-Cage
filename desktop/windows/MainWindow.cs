@@ -67,6 +67,7 @@ internal sealed class MainWindow : Form
     private bool? lastPublishedVisible, lastPublishedFocused;
     // The refresh rate last given to the page, and the screen it was read on.
     private int? lastPublishedRefresh;
+    private Size lastPublishedViewport;
     private string? refreshScreen;
     private bool completingSmoke;
     // Set once the workbench page confirmed it runs on this controller.
@@ -106,6 +107,7 @@ internal sealed class MainWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
         status.Controls.AddRange([message, retry, existing, complete]);
         Controls.Add(web); Controls.Add(status);
+        web.SizeChanged += (_, _) => PublishViewport();
         Controls.Add(nativeInput);
         retry.Click += async (_, _) => {
             if (webFailed || web.CoreWebView2 == null) await Initialize(true); else await Bootstrap();
@@ -182,6 +184,7 @@ internal sealed class MainWindow : Form
             await Initialize();
         };
         Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
+        Resize += (_, _) => PublishViewport(); VisibleChanged += (_, _) => PublishViewport();
         // The GPU outputs shown over the page follow this window; hidden to
         // the tray, they hide too, and the page reports them again.
         Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
@@ -430,6 +433,21 @@ internal sealed class MainWindow : Form
         Script(HostRefresh.Script(hz));
     }
 
+    // The page's control in device pixels (host-viewport.mjs), when it
+    // changed. At a fractional scale WebView2 lays the page out on whole
+    // DIPs, up to a pixel wider and taller than the control; the page fits
+    // the workbench to this size. Skipped while minimized or hidden; the
+    // size after the window comes back is published then.
+    private void PublishViewport(bool force = false)
+    {
+        if (!IsHandleCreated || IsDisposed || WindowState == FormWindowState.Minimized || !web.Visible) return;
+        var size = web.ClientSize;
+        if (size.Width <= 0 || size.Height <= 0 || (!force && size == lastPublishedViewport)) return;
+        lastPublishedViewport = size;
+        Script(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"window.cageHostViewport = {{ width: {size.Width}, height: {size.Height} }}; window.dispatchEvent(new Event('cage-host-viewport'));"));
+    }
+
     private void PublishVisibility(bool force = false)
     {
         var visible = Visible && WindowState != FormWindowState.Minimized;
@@ -550,6 +568,7 @@ internal sealed class MainWindow : Form
                 Controls.Remove(web); web.Dispose();
                 web = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
                 Controls.Add(web); status.BringToFront();
+                web.SizeChanged += (_, _) => PublishViewport();
             }
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"));
             await web.EnsureCoreWebView2Async(environment);
@@ -614,7 +633,7 @@ internal sealed class MainWindow : Form
                     }); return;
                 }
                 EndStartup();
-                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true);
+                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true); PublishViewport(force: true);
                 trayState.ShowPage();
                 UpdateTrayIcon();
                 AskTrayState();

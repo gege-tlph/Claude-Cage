@@ -1,4 +1,4 @@
-.client-shell { height:100vh; display:flex; flex-direction:column; min-width:0; }
+.client-shell { width:var(--host-visible-width, auto); height:var(--host-visible-height, 100vh); display:flex; flex-direction:column; min-width:0; }
 .client-toolbar, .local-background { flex:none; display:flex; align-items:center; gap:9px; padding:6px 16px; background:var(--chrome); border-bottom:1px solid var(--line); font-size:.86rem; }
 .client-toolbar { min-height:34px; }
 .client-toolbar strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }

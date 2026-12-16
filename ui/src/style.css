@@ -445,7 +445,9 @@ button.large {
   text-underline-offset: 3px;
 }
 .app {
-  height: 100dvh;
+  /* Inside the part of the page the Windows shell shows (host-viewport.mjs). */
+  width: var(--host-visible-width, auto);
+  height: var(--host-visible-height, 100dvh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
