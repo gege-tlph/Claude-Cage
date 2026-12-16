@@ -151,8 +151,15 @@ export function installRemoteInput(
     }).catch(() => { if (owner === nativeOwner) { deactivateNative(); nativeFailed = true; } });
   };
   const position = (x, y) => {
-    target.style.left = `${Math.max(0, Math.min(x, window.innerWidth - 1))}px`;
+    const left = Math.max(0, Math.min(x, window.innerWidth - 1));
+    target.style.left = `${left}px`;
     target.style.top = `${Math.max(0, Math.min(y, window.innerHeight - 24))}px`;
+    if (webviewComposition()) {
+      // In a 1px control the IME scrolls its Pinyin under the candidate
+      // window: the hidden control gets room for the preedit, on one line.
+      target.style.width = `${Math.min(480, window.innerWidth - left)}px`;
+      target.style.whiteSpace = "pre";
+    }
   };
   const showPreedit = () => {
     const allowed = (localPreedit && !caretState?.password) ||
