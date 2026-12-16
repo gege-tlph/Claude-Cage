@@ -532,6 +532,12 @@ internal sealed class MainWindow : Form
     private void Error(string text)
     {
         _ = Backend.Report(text);
+        DisplayError(text);
+    }
+
+    // A failure the backend already logged shows without a second report.
+    private void DisplayError(string text)
+    {
         trayState.ShowError();
         UpdateTrayIcon();
         EndStartup();
@@ -792,7 +798,13 @@ internal sealed class MainWindow : Form
             var (exit, data) = await Backend.Json(["desktop", "--json", ..options], lifetime.Token,
                 options.Contains("--complete-update") ? Backend.StopDeadline : null);
             smokePhase = "backend_returned";
-            if (exit != 0) throw new IOException(data.Text("message") is { Length: > 0 } detail ? detail : InterfaceLanguage.Text("工作台未能启动"));
+            // Backend.JsonAt returns a failed start only with the backend's
+            // own message (status "error"), which its log already holds.
+            if (exit != 0 || data.Text("status") == "error")
+            {
+                DisplayError(data.Text("message"));
+                return;
+            }
             controllerNeedsUpdate = data.Text("status") != "ready";
             if (data.Text("status") == "upgrade_pending")
             {
@@ -808,8 +820,11 @@ internal sealed class MainWindow : Form
         }
         catch (OperationCanceledException) { if (!lifetime.IsCancellationRequested) Error(InterfaceLanguage.Text("启动工作台失败：等待本机后台响应超时。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。")); }
         catch (Exception error) {
-            _ = Backend.Report("Workbench startup failed: " + error);
-            Error(error.Message.Any(c => c is >= '\u4E00' and <= '\u9FFF') ? error.Message : InterfaceLanguage.Format("启动工作台失败：本机后台未返回可识别的原因（错误代码 {0}）。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。", error.GetType().Name));
+            // Only the kind of failure and its code reach the log: the
+            // exception and the backend's unparsed output can hold paths.
+            var code = error is Backend.DesktopFailure ? error.Message : error.GetType().Name;
+            Error(error is not Backend.DesktopFailure && error.Message.Any(c => c is >= '\u4E00' and <= '\u9FFF') ? error.Message
+                : InterfaceLanguage.Format("启动工作台失败：本机后台未返回可识别的原因（错误代码 {0}）。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。", code));
         }
         finally { bootstrapping = false; completingUpdate = false; }
     }
