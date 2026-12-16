@@ -7559,6 +7559,7 @@
   "原因是卸载超时（5 分钟）": "the uninstall timed out (5 minutes)",
   "原因是厂商签名密钥与插件声明的指纹不一致": "the vendor's signing key doesn't match the fingerprint the plugin declares",
   "原因是安装代理没有放行 {0}": "the install proxy didn't allow {0}",
+  "检查软件源或插件的下载地址是否变更后重试": "Check whether the software source or the plugin's download address changed, then retry",
   "原因是应用不支持这台电脑的处理器": "the app doesn't support this computer's processor",
   "原因是应用正在运行": "the app is running",
   "原因是应用的会话仍在运行": "the app's session is still running",
