@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -99,9 +100,14 @@ func TestHostCPURetry(t *testing.T) {
 // QEMU's driver replaces the serial log at each start: the new log is read
 // from its beginning even once it is longer than the old one, so its kernel
 // banner is seen. The HCS driver appends: only what this start wrote counts.
+// The replacement is told by NTFS file IDs; a Linux file system can give the
+// new log the old one's inode number, and the host-processor watch is WHPX's.
 func TestReadConsoleFollowsAReplacedLog(t *testing.T) {
 	filler := strings.Repeat("firmware line\n", 200)
 	for _, replaced := range []bool{true, false} {
+		if replaced && runtime.GOOS != "windows" {
+			continue
+		}
 		dir := t.TempDir()
 		serial := filepath.Join(dir, "serial.log")
 		if err := os.WriteFile(serial, []byte("Linux version old boot\n"+filler), 0o600); err != nil {

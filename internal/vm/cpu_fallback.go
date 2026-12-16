@@ -63,7 +63,11 @@ type serialStart struct {
 
 // serialOffset takes the log as it is before a start. The file's identity
 // comes from its open handle: on Windows a FileInfo from a path reads it
-// later, by then from the log that replaced it.
+// later, by then from the log that replaced it. An NTFS file ID carries a
+// sequence number, so the new log never has the old one's; elsewhere a freed
+// inode number can go to the next file at once, but the watch only runs for
+// a start that gave the guest the host's processor, which is WHPX's
+// (cpuchoice).
 func serialOffset(instanceDir string) serialStart {
 	f, err := os.Open(filepath.Join(instanceDir, filenames.SerialLog))
 	if err != nil {
