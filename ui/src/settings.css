@@ -525,7 +525,9 @@
 }
 
 /* ── Buttons ─────────────────────────────────────────────── */
-.settings-page .settings-content button:not(.text-button):not(.icon-button) {
+/* Segmented switches and the vault's add button keep their own compact size;
+   the :where() leaves this rule's weight as it was for every other button. */
+.settings-page .settings-content button:not(.text-button):not(.icon-button):where(:not(.settings-segmented button, .token-segments button, .appearance-mode button, .vault-add)) {
   min-height: 36px;
   padding: 6px 14px;
   border-radius: 8px;
@@ -759,8 +761,11 @@
 .settings-page .resource-fields {
   gap: 24px;
 }
-.settings-page .settings-content .resource-input input {
+/* As specific as the settings input rule (its :not()s) and later, so the
+   larger size and the room for the unit apply. */
+.settings-page .settings-content .resource-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.theme-swatch-hex):not(.archive-search-input):not(.proxy-search-input) {
   height: 46px;
+  padding-right: 86px;
   font-size: var(--s-lg);
 }
 .settings-page .resource-input > span,
