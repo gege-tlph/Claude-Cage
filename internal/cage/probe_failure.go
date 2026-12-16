@@ -240,6 +240,10 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		reason, next = fmt.Sprintf("原因是%s拒绝了认证（密码、UUID 或用户名不对）", node), "更新订阅，或核对节点的密码后重新导入"
 	case "timeout":
 		reason, next = fmt.Sprintf("原因是已向%s发出握手，但没有等到应答", node), "UDP 节点确认端口放行 UDP，或换一个节点"
+	case "session-closed":
+		// The core names no hop here: a rejected password and a relay that
+		// cannot reach the next hop read the same.
+		reason, next = "原因是创建代理会话时连接已关闭", "检查节点是否可用；代理链分别测试中转节点和最终出口，并确认中转节点能连到下一跳的地址和端口"
 	case "closed":
 		reason, next = fmt.Sprintf("原因是%s在握手完成前关闭了连接", node), "核对节点的协议、传输方式和密码后重新导入"
 	}

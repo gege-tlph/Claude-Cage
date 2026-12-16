@@ -39,6 +39,7 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"handshake/not-tls", ErrProxyHandshakeFailed, []string{"没有按 TLS 应答"}, true},
 		{"handshake/rejected", ErrProxyHandshakeFailed, []string{"拒绝了认证"}, true},
 		{"handshake/timeout", ErrProxyHandshakeFailed, []string{"没有等到应答", "UDP"}, true},
+		{"handshake/session-closed", ErrProxyHandshakeFailed, []string{"创建代理会话时连接已关闭", "中转节点", "最终出口"}, true},
 		{"handshake/closed hop=relay", ErrProxyHandshakeFailed, []string{"代理链前置节点在握手完成前关闭了连接"}, true},
 		{"handshake/tls", ErrProxyHandshakeFailed, []string{"TLS 握手失败", "client-fingerprint"}, true},
 		{"handshake/reality hop=exit", ErrRealityAuthFailed, []string{"代理链出口节点的 REALITY 认证没有通过"}, true},

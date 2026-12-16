@@ -141,6 +141,9 @@ var dialFailureRules = []struct {
 	// The port answered, or the protocol has no connection to open first, and
 	// the handshake then got no reply in time.
 	{regexp.MustCompile(`(?i)context deadline exceeded`), DialStageHandshake, "timeout"},
+	// The core may report a session failure without naming a hop. This
+	// alone cannot distinguish authentication from a broken relay path.
+	{regexp.MustCompile(`(?i)failed to create session: (?:use of closed network connection|EOF|write tcp .*: broken pipe)\b`), DialStageHandshake, "session-closed"},
 	{regexp.MustCompile(`\bEOF\b`), DialStageHandshake, "closed"},
 }
 

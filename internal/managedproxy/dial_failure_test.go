@@ -19,6 +19,9 @@ func TestClassifyDialFailure(t *testing.T) {
 		// Written by the bundled core v1.19.33 on Linux.
 		{"interface gone", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: no such device"`, DialStageBind, "interface-missing"},
 		{"name not found", dial + `node.example.com:443 connect error: dns resolve failed: couldn't find ip"`, DialStageResolve, "not-found"},
+		{"AnyTLS closed session", dial + "failed to create session: use of closed network connection", DialStageHandshake, "session-closed"},
+		{"session EOF", dial + "failed to create session: EOF", DialStageHandshake, "session-closed"},
+		{"session broken pipe", dial + "failed to create session: write tcp 192.0.2.7:8888->192.0.2.1:443: write: broken pipe", DialStageHandshake, "session-closed"},
 		{"SSH host key algorithms", dial + "ssh: handshake failed: ssh: no common algorithm for host key", DialStageHandshake, "host-key"},
 		{"SSH verification", dial + "ssh: handshake failed: host key verification failed", DialStageHandshake, "host-key"},
 		{"peer domain timed out", dial + "resolve endpoint domain: context deadline exceeded", DialStageResolve, "unavailable"},
@@ -70,6 +73,7 @@ func TestClassifyDialFailure(t *testing.T) {
 		`level=info msg="[TCP] 127.0.0.1:50000 --> ipv4.icanhazip.com:443 match Match using CAGE"`,
 		`level=warning msg="Mihomo shutting down"`,
 		"connect error: context deadline exceeded",
+		dial + "use of closed network connection",
 		"REALITY Authentication: true",
 		"unreality authentication failed",
 		dial + "dns resolve failed: context deadline exceeded",
