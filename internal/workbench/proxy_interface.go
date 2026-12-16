@@ -513,5 +513,5 @@ func (s *Server) rebindProxyInterface() (returned error) {
 	if err != nil {
 		return err
 	}
-	return s.applyProxy(p, cfg, nil, false)
+	return s.applyProxy(p, cfg, proxyApplyOptions{})
 }

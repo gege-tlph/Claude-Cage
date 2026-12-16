@@ -567,7 +567,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		// further outage and its resolvers match guest DNS and the check.
 		if !s.bindingMatches(s.operationContext(), configPath, name, nil) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
 			// Every core start changes the report generation, including recovery.
-			if e = s.activateProxy(p, cfg); e != nil {
+			if e = s.applyProxy(p, cfg, proxyApplyOptions{}); e != nil {
 				return e
 			}
 			cfg, e = loadConfig(s.configPath)
@@ -1043,7 +1043,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	} else if changed && pendingStaticDraftErr == nil && v.Config.RequireManagedProxy(s.profile) == nil {
 		if p, loadErr := managedproxy.Load(s.profile); loadErr == nil && p.Selected != "" && p.Endpoint() == v.Config.ProxyURL && p.Revision == v.Config.ProxyRevision && proxyDNSOutdated(p, v.Config) && proxyCoreRunning(s.operationContext(), s.profile, p) {
 			s.setMessage("正在应用内置代理节点…")
-			if err = s.activateProxy(p, v.Config); err != nil {
+			if err = s.applyProxy(p, v.Config, proxyApplyOptions{}); err != nil {
 				return fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", err)
 			}
 		}

@@ -70,6 +70,40 @@ func interfaceMonitorServer(t *testing.T) (*Server, *cage.EgressGate) {
 	return s, gate
 }
 
+func TestRecoverProxyBeforeContainerServicesStart(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	validate, start, check := validateProxyCore, startProxyCore, safetyCheckAfterApply
+	t.Cleanup(func() { validateProxyCore, startProxyCore, safetyCheckAfterApply = validate, start, check })
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	checked := 0
+	safetyCheckAfterApply = func(*Server) error { checked++; return nil }
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The guest's services are not up yet: the restarted core syncs its new
+	// revision into the gate, and the gate stays closed without a check.
+	if err := s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); err != nil {
+		t.Fatalf("proxy restart before guest services: %v", err)
+	}
+	after, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := gate.Status()
+	if checked != 0 || s.networkPaused || status.Mode != cage.GateClosed || after.ProxyRevision == cfg.ProxyRevision || status.Configuration != after.Fingerprint() {
+		t.Fatalf("proxy was not synced behind a closed gate: checks=%d paused=%v mode=%s", checked, s.networkPaused, status.Mode)
+	}
+	if err := s.checkNetworkIfWanted(); err == nil || gate.Status().Mode != cage.GateClosed {
+		t.Fatal("the start's own check passed with the guest's services missing")
+	}
+}
+
 func TestInterfaceRecoveryRevokesGateAndPreservesManualPause(t *testing.T) {
 	previous := physicalProxyInterface
 	t.Cleanup(func() { physicalProxyInterface = previous })

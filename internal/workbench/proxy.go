@@ -788,7 +788,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if automatic && action == "restart" {
 			return s.applyAutomatically(p, cfg)
 		}
-		return s.applyProxy(p, cfg, resumeVersion, action != "restart")
+		return s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion, selectExit: action != "restart"})
 	}
 	_, oldRouteErr := p.Route()
 	migrating := errors.Is(oldRouteErr, managedproxy.ErrLocalProxyNode)
@@ -1085,7 +1085,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				switch {
 				case !running && userStarted:
 					// Nothing to cut off: start the core that stopped.
-					return s.applyProxy(p, cfg, nil, false)
+					return s.applyProxy(p, cfg, proxyApplyOptions{})
 				case !running && s.proxyCoreWanted():
 					// So do Cage's own updates, but not one that was stopped
 					// on purpose.
@@ -1141,7 +1141,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if automatic {
 			err = s.applyAutomatically(p, cfg)
 		} else {
-			err = s.applyProxy(p, cfg, resumeVersion, false)
+			err = s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion})
 		}
 		if err != nil {
 			return err
@@ -1194,10 +1194,16 @@ func (s *Server) closeProxyGate(reason string) error {
 	return s.revokeNetworkNow(reason, false)
 }
 
-func (s *Server) activateProxy(p managedproxy.Store, old cage.Config) (returned error) {
-	// The explicit start operation already requested networking. A pause made
-	// after that request must survive any core recovery within the start.
-	return s.applyProxy(p, old, nil, false)
+type proxyApplyOptions struct {
+	// resumeVersion is set only by an explicit request to resume networking.
+	// Without it a pause stays, including one made during environment
+	// startup while the core restarts.
+	resumeVersion *uint64
+	// selectExit takes the exit policy the newly selected node carries.
+	selectExit bool
+	// checkAfterAttach keeps the gate closed after the core restarts. The
+	// environment's start checks the network once its services answer.
+	checkAfterAttach bool
 }
 
 // applyAutomatically is applyProxy for a change Cage makes by itself. Nobody
@@ -1209,7 +1215,7 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	s.mu.Lock()
 	recheck := s.recovery.RunID != "" || s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateOpen
 	s.mu.Unlock()
-	err := s.applyProxy(p, cfg, nil, false)
+	err := s.applyProxy(p, cfg, proxyApplyOptions{})
 	if err == nil || !recheck || errors.Is(err, context.Canceled) || !s.vmRunning() {
 		return err
 	}
@@ -1232,7 +1238,7 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	return err
 }
 
-func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion *uint64, selectExit bool) (returned error) {
+func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyApplyOptions) (returned error) {
 	ctx := s.operationContext()
 	previous, err := managedproxy.Load(s.profile)
 	if err != nil {
@@ -1276,7 +1282,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	}()
 	p.Revision = managedproxy.Token()
 	cfg := old
-	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, selectExit)
+	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, opt.selectExit)
 	if err := p.Save(s.profile); err != nil {
 		return err
 	}
@@ -1294,8 +1300,8 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	s.coreRestart.stopped, s.coreRestart.armed = false, false
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
-	if resumeVersion != nil {
-		if err := s.resumeNetworkIntentAt(*resumeVersion); err != nil {
+	if opt.resumeVersion != nil {
+		if err := s.resumeNetworkIntentAt(*opt.resumeVersion); err != nil {
 			return err
 		}
 	}
@@ -1321,7 +1327,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 			return err
 		}
 		s.publishGate(state)
-		if paused {
+		if paused || opt.checkAfterAttach {
 			return nil
 		}
 		s.setMessage("节点已应用，正在重新检查环境出口…")
@@ -1331,7 +1337,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return s.startEnvironment(false)
 	}
 	s.setMessage("节点已应用；启动环境后完成联网检查")
-	if resumeVersion != nil {
+	if opt.resumeVersion != nil {
 		s.jobs.execution().proxyCheckWaits()
 	}
 	return nil
