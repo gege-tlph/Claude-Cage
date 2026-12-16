@@ -133,9 +133,9 @@ func winsock(err error, codes ...syscall.Errno) bool {
 }
 
 // ConnReset: the peer or something on the way (a firewall, a proxy) closed
-// the connection. 10053 is the local stack aborting it.
+// the connection. ECONNABORTED (10053 on Windows) is the local stack aborting it.
 func ConnReset(err error) bool {
-	return errors.Is(err, syscall.ECONNRESET) || winsock(err, 10053, 10054)
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) || winsock(err, 10053, 10054)
 }
 
 // ConnRefused: nothing listens at the address (WSAECONNREFUSED 10061).

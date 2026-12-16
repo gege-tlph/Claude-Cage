@@ -77,7 +77,7 @@ func TestWindowsSocketCodesAreNamed(t *testing.T) {
 	wrap := func(op string, code syscall.Errno) error {
 		return &net.OpError{Op: op, Net: "tcp", Err: os.NewSyscallError(op, code)}
 	}
-	if !ConnReset(wrap("read", syscall.ECONNRESET)) || !ConnRefused(wrap("dial", syscall.ECONNREFUSED)) || !TimedOut(wrap("dial", syscall.ETIMEDOUT)) {
+	if !ConnReset(wrap("read", syscall.ECONNRESET)) || !ConnReset(wrap("write", syscall.ECONNABORTED)) || !ConnRefused(wrap("dial", syscall.ECONNREFUSED)) || !TimedOut(wrap("dial", syscall.ETIMEDOUT)) {
 		t.Fatal("portable codes")
 	}
 	if runtime.GOOS != "windows" {
