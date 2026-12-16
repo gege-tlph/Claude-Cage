@@ -3256,6 +3256,8 @@
   "请等待当前安装结束后再继续；不要手动删除安装锁文件。": "Wait for the current install to finish, then continue. Don't delete the install lock files by hand.",
   "下载服务器的域名解析失败": "The download server's name couldn't be resolved",
   "请在网络与代理设置中检查所选节点和 DNS，再继续安装。": "Check the selected node and DNS in Network and proxy settings, then continue the installation.",
+  "downloads.claude.ai 拒绝了 Claude Desktop 签名密钥的下载（HTTP {0}）": "downloads.claude.ai refused the Claude Desktop signing key download (HTTP {0})",
+  "请在网络与代理设置中换一个节点后重试。": "Switch to another node in Network and proxy settings, then retry.",
   "下载或环境连接等待超时": "The download or environment connection timed out",
   "请检查所选代理是否可用，再继续；已保存的下载会尝试续传。": "Check that the selected proxy works, then continue. Saved downloads will try to resume.",
   "下载服务器的证书验证未通过": "The download server's certificate failed verification",

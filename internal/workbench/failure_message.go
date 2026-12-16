@@ -11,6 +11,11 @@ import (
 
 const failureHelp = "在设置中导出诊断包，并附上出错时正在执行的操作。"
 
+const (
+	signingKeyDeniedReason = "downloads.claude.ai 拒绝了 Claude Desktop 签名密钥的下载（HTTP 403）"
+	signingKeyDeniedNext   = "请在网络与代理设置中换一个节点后重试。"
+)
+
 // firmwareUnreadable is Lima's refusal of the UEFI firmware packaged beside
 // QEMU on Windows, lower-cased.
 const firmwareUnreadable = "must be a readable, non-empty regular file"
@@ -83,6 +88,11 @@ func executionFailureOn(goos, action string, err error, output string) error {
 		return usererror.New(action, reason, next, err)
 	}
 	lower := strings.ToLower(output)
+	// Two facts together: claude-desktop-install.sh was fetching the signing
+	// key, and curl was refused with 403. A 403 elsewhere is no such case.
+	if strings.Contains(output, "正在验证 Anthropic 安装源") && strings.Contains(lower, "the requested url returned error: 403") {
+		return usererror.New(action, signingKeyDeniedReason, signingKeyDeniedNext, err)
+	}
 	for _, rules := range [][]failureRule{earlyFailureRules, hostFailureRules[goos], failureRules} {
 		for _, rule := range rules {
 			for _, pattern := range rule.patterns {

@@ -53,6 +53,7 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 		}
 	}
 	check(executionFailure("启动环境", errors.New("exit status 1"), "unknown").Error())
+	check(executionFailure("启动环境", errors.New("exit status 22"), "正在验证 Anthropic 安装源…\ncurl: (22) The requested URL returned error: 403").Error())
 	// Failures in three parts (desktop_failure.go): each part needs English.
 	checkFailure := func(err error) {
 		t.Helper()
