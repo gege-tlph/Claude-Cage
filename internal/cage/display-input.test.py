@@ -411,9 +411,11 @@ class ServerRefitTest(unittest.TestCase):
         import socket
         import threading
         backend = FakeBackend()
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # The display's connection stays quiet: one end of a pair nobody
+        # writes to. An unconnected socket reads as hung up on Linux.
+        display, peer = socket.socketpair()
         fits = []
-        backend.fileno = lambda: listener.fileno()
+        backend.fileno = lambda: display.fileno()
         backend.tick = lambda: None
         backend.refit = lambda size: fits.append((threading.current_thread(), size))
         try:
@@ -430,8 +432,11 @@ class ServerRefitTest(unittest.TestCase):
             server.turn(timeout=0)
             self.assertEqual(len(fits), 1)
             server.listener.close()
+            server.woken.close()
+            server.wake.close()
         finally:
-            listener.close()
+            display.close()
+            peer.close()
 
 
 class HeldTest(unittest.TestCase):
