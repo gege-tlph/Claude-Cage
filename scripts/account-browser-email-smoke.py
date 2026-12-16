@@ -123,8 +123,9 @@ def browser(home, mode, first):
 
 def handoff(root, mode):
     home = root / mode
-    if mode != "native":
-        # Upgrade an existing single-language profile in place.
+    if mode == "start":
+        # Cover a Desktop upgrading an old single-language profile, as
+        # well as a standalone account browser starting with no preferences.
         prefs = home / ".config/chromium/Default/Preferences"
         prefs.parent.mkdir(parents=True)
         prefs.write_text('{"intl":{"accept_languages":"en-US","selected_languages":"en-US"}}')
@@ -143,6 +144,7 @@ def handoff(root, mode):
         with browser(home, mode, origin + "/check"):
             saved = receive("/check")
             assert saved["flow"] and saved["storage"], saved
+            assert saved["language"] == verify["language"], saved
     print(mode, ready["languages"], verify["language"], flush=True)
     return ready, link, verify, done
 
