@@ -1209,8 +1209,11 @@
 details[open] > .fold-summary > .fold-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .fold-chevron { transition: none; } }
 
-/* 环境与恢复's weights: headings 600, everything else regular. */
-.settings-page .env-panel *:not(h4, h5, .fold-summary, .fold-summary *, .resource-tile > strong, .device-reset-summary-head > strong, button.primary) { font-weight: 400; }
+/* 环境与恢复's weights: headings 600, everything else regular. Bold by
+   default or elsewhere in settings: strong text and summary rows (their
+   contents inherit). Written per kind, so new content keeps its own weight. */
+.settings-page .settings-content .env-panel strong,
+.settings-page .settings-content .env-panel .setting-summary-row { font-weight: 400; }
 .settings-page .env-panel .device-reset-summary-head > strong,
 .settings-page .env-panel .cache-result > strong:first-of-type { font-weight: 600; }
 .settings-page .env-panel .resource-tile > strong { font-weight: 600; font-size: 1.1429rem; }
