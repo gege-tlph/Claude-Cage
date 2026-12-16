@@ -835,7 +835,12 @@ export function DesktopPane({
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
   const { attempt } = screen;
-  useScreenWanted(screen, screenVisible && running, `${account.generation}:${!account.browser_only}`);
+  // A GPU output's connection carries no picture (the shell shows it): it
+  // stays while the window is minimized or in the tray, as on the Desktop
+  // and browser pages (views.jsx).
+  const keptOnHead = visible && !windowVisible && screen.onHead && screen.shown.connected;
+  const streamWanted = (screenVisible || keptOnHead) && running;
+  useScreenWanted(screen, streamWanted, `${account.generation}:${!account.browser_only}`);
   const sizingRef = useRef(null);
   const toolbar = useDesktopToolbar(toolbarKey(account.id));
   useEffect(() => {
@@ -871,7 +876,7 @@ export function DesktopPane({
     return () => onControl(account.id, null);
   }, [account.id, onControl]);
   useEffect(() => {
-    if (!screenVisible || !running || !screen.wants(attempt)) return;
+    if (!streamWanted || !screen.wants(attempt)) return;
     const container = box.current;
     if (!container) return;
     const link = screen.link(attempt, container);
@@ -1034,7 +1039,7 @@ export function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, base, screenVisible, running, attempt]);
+  }, [account.id, base, streamWanted, attempt]);
   return (
     <section
       className="account-desktop-pane"
