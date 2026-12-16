@@ -325,6 +325,7 @@ chrome.stdio[4].on("data", (chunk) => {
     } catch {
       continue;
     }
+    if (!event || typeof event !== "object") continue;
     if (event.id) {
       const call = pending.get(event.id);
       if (!call) continue;
@@ -1079,13 +1080,20 @@ const server = http.createServer(async (req, res) => {
       // Load only for a phone operation, keeping desktop startup independent.
       const { PhoneBrowser } = await import("./browser-phone.mjs");
       phoneBrowser ??= new PhoneBrowser({ binary: browserBinary });
+      const op = req.url.slice("/phone-browser/".length);
+      // An open whose caller went away stops launching and closes what it started.
+      const controller = op === "open" ? new AbortController() : null;
+      const cancel = () => controller.abort();
+      if (controller) {
+        if (res.destroyed) return;
+        res.once("close", cancel);
+      }
       try {
-        const op = req.url.slice("/phone-browser/".length);
-        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input)));
+        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input, controller?.signal)));
       } catch (error) {
         res.writeHead([403, 409, 410, 503].includes(error.status) ? error.status : 400);
         res.end(JSON.stringify({ error: error.message }));
-      }
+      } finally { res.off("close", cancel); }
       return;
     }
     if (req.url === "/desktop-focus") {

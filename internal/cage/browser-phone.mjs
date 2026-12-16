@@ -150,6 +150,7 @@ class BrowserPipe {
         try { event = JSON.parse(Buffer.concat(buffered)); } catch { disconnected(); return; }
         data = data.subarray(end + 1);
         buffered = [];
+        if (!event || typeof event !== "object") { disconnected(); return; }
         if (!event.id) { this.onEvent?.(event); continue; }
         const call = this.calls.get(event.id);
         if (!call) continue;
@@ -315,6 +316,7 @@ export class PhoneBrowser {
     return { id: input.id };
   }
   async open(id, profile, size, url, signal) {
+    signal?.throwIfAborted();
     const data = join(this.directory, profile);
     await saveLanguage(data, this.language);
     const proxy = await startPhoneProxy(this.connect);
@@ -362,6 +364,7 @@ export class PhoneBrowser {
       if (!target) throw phoneError(503, "环境里的浏览器尚未就绪，请稍后重新打开");
       s.targetId = target.targetId;
       const { sessionId } = await pipe.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+      signal?.throwIfAborted();
       s.send = (method, params) => pipe.send(method, params, sessionId);
       pipe.onEvent = ({ method, params, sessionId: src }) => {
         if (method === "Target.targetCreated" && params.targetInfo.type === "page" && params.targetInfo.targetId !== target.targetId)
