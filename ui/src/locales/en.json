@@ -7268,6 +7268,7 @@
   "原因是 Claude Code 已登录，但还没确认是哪个账号，这次登录已保留": "Claude Code is signed in, but which account it is hasn't been confirmed yet; this sign-in was kept",
   "不用重新登录，几分钟内会自动再确认": "No need to sign in again; it will be confirmed automatically within a few minutes",
   "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。": "Reading the account status failed: preparing the terminal failed. Suggestion: Click \"Update environment tools\" under \"Versions and components\".",
+  "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。": "Starting Claude Code failed: no complete Claude Code was found in the environment. Suggestion: Click \"Update environment tools\" in Settings › About.",
   "停止 Claude Desktop": "Stop Claude Desktop",
   "停止 Claude Desktop失败": "Stopping Claude Desktop failed",
   "停止 Claude Desktop 失败": "Stopping Claude Desktop failed",

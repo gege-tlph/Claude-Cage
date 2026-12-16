@@ -317,8 +317,15 @@ func TestClassifyAccountProbeError(t *testing.T) {
 		{
 			name:   "claude CLI missing",
 			err:    exit1,
+			stderr: claudeMissingMessage + "\n",
+			want:   claudeMissingMessage,
+		},
+		{
+			// An account helper from before the current components.
+			name:   "claude CLI missing, former helper",
+			err:    exit1,
 			stderr: "未找到官方 Claude Code CLI，请先在环境中安装后重试。\n",
-			want:   "未找到官方 Claude Code CLI",
+			want:   claudeMissingMessage,
 		},
 		{
 			name:   "subscription status invalid",

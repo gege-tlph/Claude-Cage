@@ -657,9 +657,11 @@ class ChannelTests(unittest.TestCase):
         held = os.open(lock, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, held)
         missing = subprocess.CompletedProcess([], 127, "", "timeout: failed to run command 'claude'")
+        # No installer runs: in a Linux environment the CLI is missing (#1490).
+        absent = channel.ClaudeMissing if sys.platform.startswith("linux") else ValueError
         with patch.dict(channel.os.environ, {"PATH": str(self.home / "no-tools")}), \
                 patch.object(channel.subprocess, "run", return_value=missing):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(absent):
                 channel.running_sessions(str(config))
             fcntl.flock(held, fcntl.LOCK_EX)
             with self.assertRaises(channel.ClaudeInstallPending):
@@ -670,8 +672,53 @@ class ChannelTests(unittest.TestCase):
             self.assertFalse(known)
             self.assertEqual([row["sessionId"] for row in rows], [self.session])
             fcntl.flock(held, fcntl.LOCK_UN)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(absent):
                 channel.running_sessions(str(config))
+            # Any other failure of the check stays one that says nothing.
+            failed = subprocess.CompletedProcess([], 1, "", "unshare failed: Operation not permitted")
+            with patch.object(channel.subprocess, "run", return_value=failed), self.assertRaises(ValueError) as raised:
+                channel.running_sessions(str(config))
+            self.assertNotIsInstance(raised.exception, channel.ClaudeMissing)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a missing CLI is reported in a Linux environment")
+    def test_missing_cli_names_the_update_and_history_stays_readable(self):
+        empty = self.home / "no-tools"
+        empty.mkdir()
+        config = self.home / ".claude"
+        self.history(self.session, self.project, [{"type": "user", "message": {"content": "kept across the update"}}])
+        # A process started before the CLI went missing may still run.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        channel.save(config / "sessions" / (str(child.pid) + ".json"), {"sessionId": str(uuid.uuid4()), "pid": child.pid})
+        environment = {"PATH": str(empty), "ACCOUNT_EXITS": "none"}
+        with patch.dict(os.environ, environment), patch.dict(channel.client_runtime(), {"claude_installing": lambda: False}):
+            with self.assertRaises(channel.ClaudeMissing) as raised:
+                channel.running_sessions(str(config))
+            self.assertEqual(str(raised.exception), channel.CLAUDE_MISSING_MESSAGE)
+            # The list keeps the history; which session runs is unknown, so
+            # it is unverified, never ended.
+            found = {item["cli_id"]: item for item in channel.discover({"accounts": ["default"], "workspaces": {self.project: self.project}})}
+            self.assertTrue(found[self.session]["unverified"])
+            item = channel.view(config, self.session)
+            self.assertEqual([turn["prompt"] for turn in item["turns"]], ["kept across the update"])
+            # A new terminal names the update instead of a bare "No such file".
+            with patch.object(channel, "migrate_cage_policy"), self.assertRaises(channel.ClaudeMissing):
+                channel.launch({"id": str(uuid.uuid4()), "prefix": ["claude"]})
+        # While the installer holds its lock the install notice still applies.
+        with patch.dict(os.environ, environment), patch.dict(channel.client_runtime(), {"claude_installing": lambda: True}):
+            with self.assertRaises(channel.ClaudeInstallPending):
+                channel.running_sessions(str(config))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a missing CLI is reported in a Linux environment")
+    def test_missing_cli_exit_status_reaches_the_controller(self):
+        empty = self.home / "no-tools"
+        empty.mkdir()
+        request = {"cli_id": self.session, "config": str(self.home / ".claude")}
+        result = subprocess.run([sys.executable, "-I", str(source), "active", json.dumps(request)],
+                                env={**self.env, "PATH": str(empty), "ACCOUNT_EXITS": "none"}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, channel.CLAUDE_MISSING_EXIT, result.stderr)
+        self.assertIn(channel.CLAUDE_MISSING_MESSAGE, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_polls_start_the_cli_only_for_a_registration_that_may_run(self):
         config = self.home / ".claude"

@@ -49,6 +49,12 @@ var (
 	toolNamePattern  = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,128}$")
 )
 
+// CLIMissingMessage is the failure when the environment has no runnable
+// Claude Code (missing, or its program incomplete) and no installer runs.
+// The environment's helpers print the same text; the workbench localizes it
+// as one message.
+const CLIMissingMessage = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。"
+
 const (
 	maxPromptBytes = 64 << 10
 	maxEventBytes  = 8 << 20
@@ -251,6 +257,10 @@ func readResult(reader io.Reader, sessionID string, onText func(string), approva
 		}
 		if e.Type == "system" && e.Subtype == "cage_identity_unverified" {
 			return result, errors.New("无法验证本会话原先使用的上游，请检查主机配置或新建会话")
+		}
+		if e.Type == "system" && e.Subtype == "cage_cli_missing" {
+			// Reported before any identity is bound: the session stays resumable.
+			return result, errors.New(CLIMissingMessage)
 		}
 		if e.Type == "system" && e.Subtype == "cage_identity_unverified_start" {
 			return result, errors.New("无法验证当前 Claude 账号或上游配置，请在电脑 Cage lite 检查账号和环境配置")

@@ -71,6 +71,11 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
+# Printed in the terminal; the workbench shows the same text
+# (cliconversation.CLIMissingMessage).
+CLAUDE_MISSING_MESSAGE = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。"
+
+
 class ClaudeCLIInstalling(ValueError):
     pass
 
@@ -3121,7 +3126,7 @@ def entrypoint(args):
     except ClaudeCLIInstalling:
         print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
-        print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
+        print(CLAUDE_MISSING_MESSAGE, file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
     except _runtime["LauncherNotExecutable"]:

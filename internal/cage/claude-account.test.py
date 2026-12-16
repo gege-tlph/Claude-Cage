@@ -485,7 +485,7 @@ printf '%s\\n' "$@"
         cases = [
             (helper.SubscriptionStatusTimeout(private), "读取 Claude 订阅状态超时"),
             (helper.SubscriptionStatusError(private), "无法读取 Claude 订阅状态"),
-            (helper.ClaudeCLINotInstalled(private), "未找到官方 Claude Code CLI"),
+            (helper.ClaudeCLINotInstalled(private), helper.CLAUDE_MISSING_MESSAGE),
             (helper.ClaudeCLIInstalling(private), "Claude Code 正在安装或更新"),
             (helper._runtime["RuntimePathConflict"](Path(private), Path(private)), "运行路径"),
             (PermissionError(13, private, private), "PermissionError EACCES"),
@@ -508,7 +508,7 @@ printf '%s\\n' "$@"
         binary.unlink()
         lock_path = self.home / helper._runtime["CLAUDE_INSTALL_LOCK"]
         env = {**self.env, "PATH": str(self.home / "no-tools")}  # ignore a host-wide claude
-        missing = "未找到官方 Claude Code CLI"
+        missing = helper.CLAUDE_MISSING_MESSAGE
         installing = "Claude Code 正在安装或更新"
         probe = lambda check=False: self.run_helper("snapshot", FIRST, env=env, check=check)
         # No installer has run.

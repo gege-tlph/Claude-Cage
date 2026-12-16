@@ -178,7 +178,7 @@ def terminal_status(state):
             return "exited"
         try:
             rows = active_sessions(state["cli_id"], state["config"])
-        except (OSError, ValueError, subprocess.SubprocessError, ClaudeInstallPending):
+        except (OSError, ValueError, subprocess.SubprocessError, ClaudeInstallPending, ClaudeMissing):
             return status
         if not any(row.get("pid") == pid for row in rows):
             return "exited"
@@ -617,7 +617,7 @@ def observe_sessions(config, fresh=False, limit=POLL_LIMIT):
         known = True
         try:
             rows = running_sessions(config, limit)
-        except (ValueError, ClaudeInstallPending):
+        except (ValueError, ClaudeInstallPending, ClaudeMissing):
             rows, known = registered_sessions(config), False
         if sig is not None:
             try:
@@ -952,17 +952,48 @@ class ClaudeInstallPending(Exception):
     on one session ends the helper with 76, and the controller tells this
     apart from transport and CLI failures. The list and the pause check
     catch it and treat the account as one they could not check."""
+    def __init__(self):
+        # A terminal prints it when its launch cannot check the session.
+        super().__init__("Claude Code 正在安装或更新，请等待完成后重试")
+
+
+CLAUDE_MISSING_EXIT = 77
+CLAUDE_MISSING_MESSAGE = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。"
+
+
+class ClaudeMissing(Exception):
+    """The environment has no runnable Claude Code and no installer runs, as
+    an interrupted update of the CLI leaves it (#1490).
+
+    Handled like ClaudeInstallPending: a check on one session ends the
+    helper with 77, a terminal prints the message, and the list and the
+    pause check treat the account as one they could not check. A session
+    started before the CLI went missing may still run."""
+    def __init__(self):
+        super().__init__(CLAUDE_MISSING_MESSAGE)
+
+
+def unusable_cli(not_found=False):
+    """Raises ClaudeInstallPending or ClaudeMissing when the CLI itself is why
+    a check could not run, and returns when the failure has another cause.
+    not_found: the check could not start the CLI (exit 127, or no such file)."""
+    if os.name == "nt" or shutil.which("claude"):
+        return
+    if client_runtime()["claude_installing"]():
+        raise ClaudeInstallPending() from None
+    if not_found and sys.platform.startswith("linux"):
+        raise ClaudeMissing() from None
 
 
 def running_sessions(config="", limit=8):
     try:
         listing = claude_agents(config, limit)
-        if listing.returncode != 0:
-            raise ValueError("无法检查原会话是否仍在运行")
-    except ValueError:
-        if os.name != "nt" and not shutil.which("claude") and client_runtime()["claude_installing"]():
-            raise ClaudeInstallPending() from None
+    except ValueError as error:
+        unusable_cli(isinstance(error.__cause__, FileNotFoundError))
         raise
+    if listing.returncode != 0:
+        unusable_cli(listing.returncode == 127)
+        raise ValueError("无法检查原会话是否仍在运行")
     return [row for row in json.loads(listing.stdout) if live(row.get("pid"))]
 
 
@@ -1393,7 +1424,13 @@ def launch(request):
     # Managed account wrappers need their private launch state until they reach
     # the official executable; the ordinary direct launch crosses that boundary here.
     managed = len(request["prefix"]) == 5 and request["prefix"][3] == "run"
-    os.execvpe(args[0], args, os.environ if managed else _runtime["environment"](os.environ))
+    try:
+        os.execvpe(args[0], args, os.environ if managed else _runtime["environment"](os.environ))
+    except FileNotFoundError:
+        if args[0] == "claude":
+            # The terminal names the missing CLI and the update action.
+            unusable_cli(True)
+        raise
 
 
 def rpc(request):
@@ -1638,3 +1675,6 @@ if __name__ == "__main__":
         sys.exit(main() or 0)
     except ClaudeInstallPending:
         sys.exit(76)
+    except ClaudeMissing as error:
+        print(str(error), file=sys.stderr, flush=True)
+        sys.exit(CLAUDE_MISSING_EXIT)
