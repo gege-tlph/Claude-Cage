@@ -2,7 +2,9 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,6 +101,40 @@ func TestDesktopAppCheckFailure(t *testing.T) {
 	}
 	if err := desktopAppCheckFailure("Codex", cause, "", true); !strings.Contains(err.Error(), "超时（3 分钟）") {
 		t.Errorf("timeout: %v", err)
+	}
+}
+
+// The versions come from the check's standard output alone; its
+// diagnostics, written from several goroutines, are kept whole beside them
+// for the failure.
+func TestUpdateCheckKeepsTheTwoStreamsApart(t *testing.T) {
+	installed, latest, text := readUpdateCheck("CAGE_INSTALLED 1.0\nCAGE_LATEST 1.1", "CAGE_LATEST 9.9\nE: Failed to fetch\n")
+	if installed != "1.0" || latest != "1.1" {
+		t.Fatalf("versions %q %q", installed, latest)
+	}
+	if text != "CAGE_INSTALLED 1.0\nCAGE_LATEST 1.1\nCAGE_LATEST 9.9\nE: Failed to fetch\n" || lastErrorLine(text) != "E: Failed to fetch" {
+		t.Fatalf("failure text %q", text)
+	}
+	var diagnostics checkDiagnostics
+	var wg sync.WaitGroup
+	for writer := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for line := range 200 {
+				_, _ = fmt.Fprintf(&diagnostics, "writer %d line %d\n", writer, line)
+			}
+		}()
+	}
+	wg.Wait()
+	lines := strings.Split(strings.TrimSuffix(diagnostics.String(), "\n"), "\n")
+	if len(lines) != 8*200 {
+		t.Fatalf("%d lines of %d", len(lines), 8*200)
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "writer ") || strings.Count(line, "line") != 1 {
+			t.Fatalf("mixed line %q", line)
+		}
 	}
 }
 
