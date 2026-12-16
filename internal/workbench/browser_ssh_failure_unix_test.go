@@ -287,14 +287,14 @@ func TestBrowserSSHDialsAreSerialized(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		if usererror.Code(err) != "browser.ssh.handshake" {
+		if sshFailureCode(err) != "browser.ssh.handshake" {
 			t.Fatalf("concurrent dial: %v", err)
 		}
 	}
 	if n := starts(t, count); n != 2 {
 		t.Fatalf("the waiting dial did not open its own SSH connection: %d starts", n)
 	}
-	if _, err := s.browserAction(context.Background(), "wheel", wheel()); usererror.Code(err) != "browser.ssh.handshake" {
+	if _, err := s.browserAction(context.Background(), "wheel", wheel()); sshFailureCode(err) != "browser.ssh.handshake" {
 		t.Fatalf("next dial: %v", err)
 	}
 	if n := starts(t, count); n != 3 {
@@ -343,7 +343,7 @@ func TestBrowserSSHAuthFailureDoesNotSkipTheNextDial(t *testing.T) {
 	s := browserSSHTestServer(t)
 	for range 2 {
 		_, err := s.browserAction(t.Context(), "wheel", wheel())
-		if usererror.Code(err) != "browser.ssh.auth" {
+		if sshFailureCode(err) != "browser.ssh.auth" {
 			t.Fatalf("auth failure: %v", err)
 		}
 	}
@@ -421,6 +421,15 @@ exit 255`)
 
 // browserSSHCode is the recognized SSH failure's code in err's chain, or "".
 func browserSSHCode(err error) string {
+	var failure *browserSSHFailure
+	if errors.As(err, &failure) {
+		return failure.code
+	}
+	return ""
+}
+
+// sshFailureCode is the code of the recognized SSH failure behind err, if any.
+func sshFailureCode(err error) string {
 	var failure *browserSSHFailure
 	if errors.As(err, &failure) {
 		return failure.code
