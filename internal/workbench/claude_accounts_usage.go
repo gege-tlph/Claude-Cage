@@ -17,6 +17,7 @@ const (
 var errClaudeUsageBusy = errors.New("正在检查其他账号的额度，请稍后重试")
 
 var errClaudeHistorySwitching = errors.New("该账号正在切换历史保存方式，请稍后重试")
+var errClaudeRouteSwitching = errors.New("该账号正在切换线路，请稍后重试")
 
 var errClaudeDataMoving = errors.New("正在换机或恢复 Claude 资料，请稍后重试")
 
@@ -209,6 +210,13 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 		// The check would hold the folders being remounted.
 		m.mu.Unlock()
 		return errClaudeHistorySwitching
+	}
+	if m.routeSwitch != "" && m.routeSwitch == target.subject {
+		// The change of route holds the operation lock while it closes the
+		// account's windows; a check now would read the route being
+		// replaced and hold the change behind it.
+		m.mu.Unlock()
+		return errClaudeRouteSwitching
 	}
 	list, err := s.loadClaudeAccounts()
 	if err != nil {

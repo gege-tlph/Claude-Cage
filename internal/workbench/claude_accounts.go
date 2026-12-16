@@ -141,6 +141,7 @@ type claudeAccountManager struct {
 	historyCommand  func(context.Context, string, []string) (map[string]string, error)
 	historyMu       sync.Mutex // the history sync and a switch, each reading the list inside
 	historySwitch   string     // the identity whose history is being switched: no quota check starts
+	routeSwitch     string     // the identity whose route is being changed (beginAccountRouteSwitch): no quota check starts
 	dataHold        bool       // a device reset or restore moves ~/.claude and the account folders
 	usageActive     map[string]*claudeUsageCall
 	panelRunning    bool

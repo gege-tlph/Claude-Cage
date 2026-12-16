@@ -134,11 +134,14 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		if input.ProxyNodeID != nil {
 			// A usage lookup on the previous route is waited for before the
 			// operation lock, which would otherwise hold off every other
-			// operation for as long as the lookup runs (up to 20 s).
-			if s.waitOpLockUsageIdle(r.Context(), input.ID) != nil {
+			// operation for as long as the lookup runs (up to 20 s); none
+			// starts after that until the windows are closed and the route
+			// saved.
+			end, err := s.beginAccountRouteSwitch(r.Context(), input.ID)
+			if err != nil {
 				return
 			}
-			defer s.op.Unlock()
+			defer end()
 		}
 		var restart bool
 		var closing *accountWindows
@@ -198,25 +201,49 @@ func (s *Server) claudeUsageRunning(id string) <-chan struct{} {
 	return nil
 }
 
-// waitOpLockUsageIdle takes the operation lock once no usage lookup runs
-// for the account id. Polling, not a blocking Lock() (op_shared.go): it
-// still waits, without holding off what runs beside the install. A lookup
-// that started meanwhile lets the lock go again until it ends.
-func (s *Server) waitOpLockUsageIdle(ctx context.Context, id string) error {
+// beginAccountRouteSwitch takes the operation lock for a change of the
+// account id's route once no usage lookup runs for it, and from then on
+// keeps new lookups of its identity from starting (errClaudeRouteSwitching)
+// until end: the change closes the account's windows and saves its route
+// meanwhile, and does not wait for a lookup while it holds the lock. The
+// check that none runs and the mark are made in one hold of m.mu. Polling,
+// not a blocking Lock() (op_shared.go): it still waits, without holding off
+// what runs beside the install. A lookup that started meanwhile lets the
+// lock go again until it ends.
+func (s *Server) beginAccountRouteSwitch(ctx context.Context, id string) (end func(), err error) {
+	m := &s.claudeAccounts
 	for {
 		if done := s.claudeUsageRunning(id); done != nil {
 			select {
 			case <-done:
 			case <-ctx.Done():
-				return context.Cause(ctx)
+				return nil, context.Cause(ctx)
 			}
 		}
 		if err := s.waitOpLock(ctx, false); err != nil {
-			return err
+			return nil, err
 		}
-		if s.claudeUsageRunning(id) == nil {
-			return nil
+		m.mu.Lock()
+		subject, running := "", false
+		if list, err := s.loadClaudeAccounts(); err == nil {
+			if a := list.find(id); a != nil {
+				subject = claudeIdentityHash(a.Email, a.Organization)
+				running = m.usageActive[subject] != nil
+			}
 		}
+		if !running {
+			m.routeSwitch = subject
+			m.mu.Unlock()
+			return func() {
+				m.mu.Lock()
+				if m.routeSwitch == subject {
+					m.routeSwitch = ""
+				}
+				m.mu.Unlock()
+				s.op.Unlock()
+			}, nil
+		}
+		m.mu.Unlock()
 		s.op.Unlock()
 	}
 }
