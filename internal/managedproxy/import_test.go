@@ -11,6 +11,98 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// Upstream 79bd410d: each imported node's address and port are checked on
+// their own; usable nodes of the same batch still import.
+func TestImportSeparatesUnusableAddressesFromValidNodes(t *testing.T) {
+	// #1553: a syntactically valid YAML entry may still contain an opaque
+	// client-specific value instead of a dialable host.
+	data := `proxies:
+ - {name: valid, type: socks5, server: "Edge-1.Example.org.", port: "443"}
+ - {name: encoded, type: vmess, server: "dGVzdC1ob3N0Cg==", port: 443}
+ - {name: url, type: http, server: "https://user:private@host.test/", port: 443}
+ - {name: space, type: http, server: "not a host", port: 80}
+ - {name: ip, type: socks5, server: 999.999.1.1, port: 1080}
+ - {name: zero, type: socks5, server: example.com, port: 0}
+ - {name: overflow, type: http, server: example.com, port: 65536}
+ - {name: text, type: http, server: example.com, port: abc}
+ - {name: hop, type: hysteria2, server: example.com, mport: "443/500-510", password: example}
+ - {name: v6, type: socks5, server: "2001:db8::1", PORT: 65535}
+ - {name: range, type: mieru, server: example.com, port-range: "1000-1010"}
+ - {name: dependent, type: socks5, server: other.test, port: 1, dialer-proxy: zero}
+`
+	nodes, issues, err := parseNodes([]byte(data), "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, node := range nodes {
+		kept = append(kept, node.Name)
+	}
+	if strings.Join(kept, ",") != "valid,hop,v6,range" || len(issues) != 8 {
+		t.Fatalf("kept %v, skipped %v", kept, issues)
+	}
+	for i, issue := range issues {
+		if issue.Reason == "" || strings.Contains(issue.Reason, "private") || strings.Contains(issue.Reason, "dGVzdC") {
+			t.Fatalf("unsafe or missing reason: %v", issue)
+		}
+		if i < 7 && issue.Index != i+2 {
+			t.Fatalf("lost source position: %v", issue)
+		}
+	}
+}
+
+func TestImportChecksNormalizedHostsAndEveryPeer(t *testing.T) {
+	nodes, skipped, err := parseNodes([]byte(`proxies:
+ - {name: intl, type: socks5, server: "例子.测试", port: 1080}
+ - {name: local, type: socks5, server: "ｌｏｃａｌｈｏｓｔ", port: 8080}
+ - {name: wg, type: wireguard, private-key: "`+wireGuardKey(1)+`", peers: [{server: one.example, port: 51820}, {server: two.example, port: 70000}]}
+`), "sample")
+	if err != nil || len(nodes) != 1 || nodes[0].Config["server"] != "xn--fsqu00a.xn--0zwm56d" ||
+		len(skipped) != 2 || skipped[0].Reason != ErrLocalProxyNode.Error() || skipped[1].Reason != errNodePort.Error() {
+		t.Fatalf("imported %d nodes, skipped %v: %v", len(nodes), skipped, err)
+	}
+}
+
+// An allowed local relay (#595) passes the address check and keeps its
+// exemption, with a port written as text read as the number; another local
+// port is still refused.
+func TestImportAddressCheckKeepsAllowedRelays(t *testing.T) {
+	nodes, skipped, err := parseNodesWith([]byte(`proxies:
+ - {name: relay, type: socks5, server: 127.0.0.1, port: "7890"}
+ - {name: other, type: socks5, server: 127.0.0.1, port: 7891}
+ - {name: exit, type: socks5, server: 203.0.113.9, port: 1080}
+`), "sample", localRelays{ports: []int{7890}, own: 17896})
+	if err != nil || len(nodes) != 2 || nodes[0].Name != "relay" || nodes[0].Config["port"] != 7890 ||
+		len(skipped) != 1 || skipped[0].Name != "other" || skipped[0].Reason != ErrLocalProxyNode.Error() {
+		t.Fatalf("imported %v, skipped %v: %v", nodes, skipped, err)
+	}
+}
+
+// A subscription refresh (a Ferry exit list too) skips a node whose address
+// went bad and keeps the others; normalizing an address never changes a
+// node's ID, which comes from its name.
+func TestRefreshSkipsABadAddressAndKeepsNodeIDs(t *testing.T) {
+	s, _ := Load(t.TempDir())
+	if err := s.Import("ferry", "https://ferry.example/sub", []byte(`proxies:
+ - {name: JP, type: socks5, server: jp.example, port: 1080}
+ - {name: US, type: socks5, server: us.example, port: 1080}
+`), "ferry", 12, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Sources[0].Nodes
+	if err := s.Import("ferry", "https://ferry.example/sub", []byte(`proxies:
+ - {name: JP, type: socks5, server: "例子.测试", port: "1080"}
+ - {name: US, type: socks5, server: "us.example:1080", port: 1080}
+`), "ferry", 12, ""); err != nil {
+		t.Fatal(err)
+	}
+	after := s.Sources[0]
+	if len(after.Nodes) != 1 || after.Nodes[0].ID != before[0].ID || after.Nodes[0].Config["server"] != "xn--fsqu00a.xn--0zwm56d" ||
+		len(after.Skipped) != 1 || after.Skipped[0].Name != "US" || after.Skipped[0].Reason != errNodeHost.Error() {
+		t.Fatalf("nodes %v, skipped %v", after.Nodes, after.Skipped)
+	}
+}
+
 func TestHysteria2SubscriptionAliasesPreserveTransportAndPin(t *testing.T) {
 	profile := t.TempDir()
 	s, _ := Load(profile)

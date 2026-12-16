@@ -98,7 +98,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 	for i, p := range proxies {
 		// Canonicalize only fields Cage reads or rewrites. Protocol parameters
 		// and opaque maps such as HTTP headers belong to the bundled core.
-		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "dialer-proxy")
+		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "port", "udp", "dialer-proxy")
 		adoptUserIDAlias(p)
 		name, _ := p["name"].(string)
 		counts[name]++
@@ -151,11 +151,6 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 			issue.Reason = peerErr.Error()
 		case len(server) > 253 || len(servers) == 0 || (typ != "wireguard" && server == ""):
 			issue.Reason = "节点服务器缺失或过长"
-		// A WireGuard node with peers dials only them; its inactive top-level
-		// server is checked as well.
-		case local.containsNode(server, servers) && !relays.relay(p):
-			localCount++
-			issue.Reason = ErrLocalProxyNode.Error()
 		default:
 			if err := normalizeWebSocket(p); err != nil {
 				issue.Reason = err.Error()
@@ -173,6 +168,18 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 				}
 			}
 			defaultRealityFingerprint(p)
+		}
+		if issue.Reason == "" {
+			// Addresses and ports are checked node by node (upstream 79bd410d):
+			// a bad one skips only its node. Local addresses are checked after
+			// the IDNA conversion, on every peer of a WireGuard node and on its
+			// inactive top-level server too; an allowed relay stays.
+			if err := normalizeImportedEndpoints(p); err != nil {
+				issue.Reason = err.Error()
+			} else if local.containsNode(server, nodeServers(p)) && !relays.relay(p) {
+				localCount++
+				issue.Reason = ErrLocalProxyNode.Error()
+			}
 		}
 		issues[i] = issue
 		if issue.Reason != "" {

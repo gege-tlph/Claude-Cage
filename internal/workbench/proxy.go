@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -566,12 +564,10 @@ func checkProxyInput(action string, in proxyInput) error {
 			if in.NodeID == "" {
 				return errors.New("缺少 node_id：请填写 proxy.status 返回的节点 ID")
 			}
-			server := strings.Trim(strings.TrimSpace(in.Server), "[]")
-			if len(server) > 253 || net.ParseIP(server) == nil && !nodeHostname.MatchString(server) {
-				return errors.New("服务器地址无效，请填写 IP 地址或域名")
-			}
-			if in.ServerPort < 1 || in.ServerPort > 65535 {
-				return errors.New("节点端口应为 1–65535")
+			// The same check as import: brackets only around an IPv6
+			// address, an international name in its ASCII form.
+			if _, err := managedproxy.NormalizeNodeAddress(in.Server, in.ServerPort); err != nil {
+				return err
 			}
 		}
 	case "select":
@@ -799,18 +795,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if p.Sources[index].URL != "" {
 			return errors.New("订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点")
 		}
-		server := strings.Trim(strings.TrimSpace(in.Server), "[]")
-		if len(server) > 253 || net.ParseIP(server) == nil && !nodeHostname.MatchString(server) {
-			return errors.New("服务器地址无效，请填写 IP 地址或域名")
-		}
-		if in.ServerPort < 1 || in.ServerPort > 65535 {
-			return errors.New("节点端口应为 1–65535")
-		}
 		found := false
 		for _, n := range p.Sources[index].Nodes {
 			if n.ID == in.NodeID {
-				// The server and port the node dials: a WireGuard node's one peer.
-				if err := p.SetNodeAddress(n, server, in.ServerPort); err != nil {
+				// The server and port the node dials: a WireGuard node's one
+				// peer. SetNodeAddress checks them as import does.
+				if err := p.SetNodeAddress(n, in.Server, in.ServerPort); err != nil {
 					return err
 				}
 				found = true
@@ -1277,8 +1267,6 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	s.setMessage("节点已应用；启动环境后完成联网检查")
 	return nil
 }
-
-var nodeHostname = regexp.MustCompile(`^(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$`)
 
 // Delay targets. A single target can time out through a working node (for
 // example when the exit's route to one CDN is degraded), so a timeout on the

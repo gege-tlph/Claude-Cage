@@ -159,6 +159,8 @@ func TestEditNodeAddressKeepsCredentialsAndIdentity(t *testing.T) {
 	for _, bad := range []proxyInput{
 		{ID: "remote", NodeID: remote, Server: "198.51.100.1", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "bad host", ServerPort: 1},
+		{ID: "local", NodeID: a, Server: "[2001:db8::2", ServerPort: 443},
+		{ID: "local", NodeID: a, Server: "[node.example.com]", ServerPort: 443},
 		{ID: "local", NodeID: a, Server: "user@host", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "198.51.100.1", ServerPort: 0},
