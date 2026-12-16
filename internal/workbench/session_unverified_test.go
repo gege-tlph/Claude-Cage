@@ -73,7 +73,7 @@ func (g *discoveringGuest) Write(p []byte) (int, error) {
 func discoverWith(t *testing.T, s *Server) *discoveringGuest {
 	t.Helper()
 	guest := &discoveringGuest{}
-	guest.conn = &guestSessionConn{cancel: func() {}, stdin: guest, waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
+	guest.conn = &guestSessionConn{cancel: func() {}, stdin: guest, stdout: io.NopCloser(strings.NewReader("")), writing: make(chan struct{}, 1), waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
 	s.link().session.conn = guest.conn
 	t.Cleanup(func() { close(guest.conn.ended) })
 	s.terminals.sessions = nil
