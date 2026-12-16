@@ -17,7 +17,15 @@ internal sealed class GpuHeads
     private readonly Form owner;
     // The page's control, replaced when the page is made again.
     private readonly Func<Control> web;
+    // Whether the page shows: the window is not hidden and no status page
+    // of this window's covers it. Thumbnails, which the Desktop Window
+    // Manager draws over every control, wait for it.
+    private readonly Func<bool> pageShown;
     private readonly Dictionary<int, Head> heads = [];
+    // The page is to report its heads again: this side dropped what it had
+    // (HideAll), or a window that was missing or not answering is now taken.
+    // The page sends only reports that differ from its last.
+    internal event Action? ReportAgain;
 
     private sealed class Head
     {
@@ -52,6 +60,9 @@ internal sealed class GpuHeads
         // shown, Fit being when its client area first had that size.
         public bool Held;
         public long Fit;
+        // When placing the thumbnails again after the Desktop Window Manager
+        // refused one (0 for none).
+        public long Retry;
         public readonly List<IntPtr> Thumbnails = [];
     }
 
@@ -77,6 +88,10 @@ internal sealed class GpuHeads
     // connects again (the window restored from the taskbar): the window keeps
     // showing meanwhile, off the screens, with no thumbnail.
     private static readonly TimeSpan Linger = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(1);
+    // How long a window is given to answer before this thread changes its
+    // style and owner, which waits for its thread (Adopt).
+    private const uint AnswerWithin = 150;
     private readonly System.Windows.Forms.Timer settle = new() { Interval = 30 };
     // The page's zoom at the last placement.
     private double zoom = 1;
@@ -112,11 +127,33 @@ internal sealed class GpuHeads
         if (owner.Visible && owner.WindowState != FormWindowState.Minimized)
         {
             var screen = Screen.FromHandle(owner.Handle);
-            foreach (var head in heads.Values)
+            var taken = false;
+            foreach (var (index, head) in heads)
             {
-                if (!head.Shown || head.Last == null ||
-                    GetPropW(head.Window, "Cage.ZinkCloaked") == IntPtr.Zero) continue;
+                if (head.Last == null) continue;
+                if (!IsWindow(head.Window))
+                {
+                    // Missing when the page reported, or not answering then.
+                    var window = Find(index);
+                    if (window == IntPtr.Zero || !Answers(window)) continue;
+                    head.Window = window;
+                    head.Size = Size.Empty;
+                    head.HideAt = 0;
+                    head.Hiding = false;
+                    Adopt(window);
+                    taken = true;
+                    continue;
+                }
+                if (!head.Shown) continue;
                 if (IsHungAppWindow(head.Window)) { hung = true; continue; }
+                // A restart of the Desktop Window Manager ends the
+                // thumbnails it had registered.
+                if (head.Thumbnails.Count > 0 && DwmQueryThumbnailSourceSize(head.Thumbnails[0], out _) != 0)
+                {
+                    Drop(head);
+                    Place(head, zoom);
+                }
+                if (GetPropW(head.Window, "Cage.ZinkCloaked") == IntPtr.Zero) continue;
                 var area = SourceArea(screen, head.Requested);
                 if (area.Width <= 0 || area.Height <= 0) continue;
                 if (GetWindowRect(head.Window, out var r) &&
@@ -127,6 +164,7 @@ internal sealed class GpuHeads
                     Place(head, zoom);
                 }
             }
+            if (taken) ReportAgain?.Invoke();
         }
         var report = Stalled(hung, Environment.TickCount64, ref hungSince);
         if (report == stalled) return;
@@ -134,10 +172,11 @@ internal sealed class GpuHeads
         StallChanged?.Invoke(report);
     }
 
-    internal GpuHeads(Form owner, Func<Control> web)
+    internal GpuHeads(Form owner, Func<Control> web, Func<bool> pageShown)
     {
         this.owner = owner;
         this.web = web;
+        this.pageShown = pageShown;
         monitor.Tick += (_, _) => CheckSources();
         monitor.Start();
         settle.Tick += (_, _) => Settle();
@@ -167,6 +206,9 @@ internal sealed class GpuHeads
             head.HideAt = 0;
             head.Hiding = false;
             if (head.Window == IntPtr.Zero) return false;
+            // A window whose thread does not answer would hold this one
+            // until it does: it is taken once it answers (CheckSources).
+            if (!Answers(head.Window)) { head.Window = IntPtr.Zero; return false; }
             Adopt(head.Window);
         }
         Place(head, zoom);
@@ -181,7 +223,9 @@ internal sealed class GpuHeads
             if (head.Last != null && IsWindow(head.Window)) Place(head, zoom);
     }
 
-    // The page went away or the window is hidden: the page reports again.
+    // The page went away, the window is hidden or a status page covers the
+    // page: the page reports again (ReportAgain), and what it reports while
+    // it does not show waits for it (Place).
     internal void HideAll()
     {
         foreach (var head in heads.Values)
@@ -189,6 +233,7 @@ internal sealed class GpuHeads
             head.Last = null;
             Hide(head);
         }
+        ReportAgain?.Invoke();
     }
 
     // Before this window is destroyed: the windows belong to QEMU.
@@ -200,7 +245,7 @@ internal sealed class GpuHeads
             Drop(head);
             if (!IsWindow(head.Window)) continue;
             ShowWindowAsync(head.Window, SW_HIDE);
-            SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
+            if (Answers(head.Window)) SetWindowLongPtr(head.Window, GWLP_HWNDPARENT, IntPtr.Zero);
         }
         heads.Clear();
         monitor.Dispose();
@@ -213,6 +258,7 @@ internal sealed class GpuHeads
         Drop(head);
         head.Wanted = Size.Empty;
         head.Held = false;
+        head.Retry = 0;
         head.Shown = false;
         if (!IsWindow(head.Window) || head.HideAt != 0) return;
         head.HideAt = Environment.TickCount64 + (long)Linger.TotalMilliseconds;
@@ -301,6 +347,14 @@ internal sealed class GpuHeads
                 if (head.Last != null) { Place(head, zoom); waiting = true; continue; }
             }
             if (head.Last == null) { head.Wanted = Size.Empty; continue; }
+            if (head.Retry != 0)
+            {
+                waiting = true;
+                if (now < head.Retry) continue;
+                head.Retry = 0;
+                Place(head, zoom);
+                continue;
+            }
             if (!head.Wanted.IsEmpty)
             {
                 if (now - head.WantedSince < (long)Steady.TotalMilliseconds) waiting = true;
@@ -370,6 +424,12 @@ internal sealed class GpuHeads
     private void Place(Head head, double zoom)
     {
         this.zoom = zoom;
+        if (!pageShown())
+        {
+            // Placed again when the page shows (MainWindow).
+            Drop(head);
+            return;
+        }
         var report = head.Last!;
         var page = web();
         var scale = page.DeviceDpi / 96.0 * zoom;
@@ -452,7 +512,13 @@ internal sealed class GpuHeads
         }
         while (head.Thumbnails.Count < parts.Count)
         {
-            if (DwmRegisterThumbnail(owner.Handle, head.Window, out var thumbnail) != 0) break;
+            if (DwmRegisterThumbnail(owner.Handle, head.Window, out var thumbnail) != 0)
+            {
+                Drop(head);
+                head.Retry = Environment.TickCount64 + (long)RetryAfter.TotalMilliseconds;
+                settle.Start();
+                return;
+            }
             head.Thumbnails.Add(thumbnail);
         }
         // Thumbnails are placed in the owner's client area. Their source is
@@ -481,7 +547,13 @@ internal sealed class GpuHeads
                 Visible = true,
                 SourceClientAreaOnly = true,
             };
-            DwmUpdateThumbnailProperties(head.Thumbnails[i], ref properties);
+            if (DwmUpdateThumbnailProperties(head.Thumbnails[i], ref properties) != 0)
+            {
+                Drop(head);
+                head.Retry = Environment.TickCount64 + (long)RetryAfter.TotalMilliseconds;
+                settle.Start();
+                return;
+            }
         }
     }
 
@@ -553,6 +625,11 @@ internal sealed class GpuHeads
         if (right < a.X + a.W) yield return new(right, top, a.X + a.W - right, bottom - top);
     }
 
+    // Whether the window's thread reads its messages: a style or owner
+    // change waits for it to take the messages the change sends.
+    private static bool Answers(IntPtr window) =>
+        SendMessageTimeoutW(window, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, AnswerWithin, out _) != IntPtr.Zero;
+
     // Out of the taskbar and task switching, never activated, owned by this
     // window.
     private void Adopt(IntPtr window)
@@ -622,6 +699,7 @@ internal sealed class GpuHeads
     }
 
     private const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
+    private const uint WM_NULL = 0, SMTO_ABORTIFHUNG = 0x2;
     private const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
     private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
     private const uint PW_CLIENTONLY = 0x1, PW_RENDERFULLCONTENT = 0x2;
@@ -633,6 +711,7 @@ internal sealed class GpuHeads
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out RECT rect);

@@ -91,7 +91,8 @@ internal sealed class MainWindow : Form
     public MainWindow()
     {
         nativeInput = new NativeInput(value => Script("window.dispatchEvent(new CustomEvent('cage-native-input',{detail:" + JsonSerializer.Serialize(value) + "}));"));
-        gpuHeads = new GpuHeads(this, () => web);
+        gpuHeads = new GpuHeads(this, () => web, () => Visible && web.Visible && !status.Visible);
+        gpuHeads.ReportAgain += () => Script("window.dispatchEvent(new Event('cage-gpu-heads-report'));");
         Activated += (_, _) => {
             PublishFocus(true);
             // The page can release the native field while the window is inactive.
@@ -187,12 +188,14 @@ internal sealed class MainWindow : Form
         Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
         Resize += (_, _) => PublishViewport(); VisibleChanged += (_, _) => PublishViewport();
         // The GPU outputs shown over the page follow this window; hidden to
-        // the tray, they hide too, and the page reports them again.
+        // the tray or under a status page, they hide too, and the page
+        // reports them again; shown again, they are placed again.
         Move += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
         Resize += (_, _) => gpuHeads.Reapply(web.ZoomFactor);
         // The screen's refresh rate follows the window to another screen.
         Move += (_, _) => PublishRefresh();
-        VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); };
+        VisibleChanged += (_, _) => { if (!Visible) gpuHeads.HideAll(); else gpuHeads.Reapply(web.ZoomFactor); };
+        status.VisibleChanged += (_, _) => { if (status.Visible) gpuHeads.HideAll(); else gpuHeads.Reapply(web.ZoomFactor); };
         EventHandler screensChanged = (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { gpuHeads.Reapply(web.ZoomFactor); PublishRefresh(reread: true); }); };
         gpuHeads.StallChanged += hung => { gpuStalled = hung; PublishGpuStall(); };
         DpiChanged += (_, _) => screensChanged(this, EventArgs.Empty);
@@ -626,7 +629,7 @@ internal sealed class MainWindow : Form
                     // A workbench load that already replaced it shows itself.
                     if (!e.IsSuccess || !starting || status.Visible) return;
                     var shown = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    web.Show(); PublishVisibility();
+                    web.Show(); PublishVisibility(); gpuHeads.Reapply(web.ZoomFactor);
                     // The workbench's first page continues this splash.
                     try { splashHandoff = await core.AddScriptToExecuteOnDocumentCreatedAsync(StartupSplash.HandoffScript(BackColor, shown)); }
                     catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
@@ -643,7 +646,7 @@ internal sealed class MainWindow : Form
                     }); return;
                 }
                 EndStartup();
-                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true); PublishViewport(force: true); PublishGpuStall();
+                status.Hide(); web.Show(); web.Focus(); PublishVisibility(force: true); PublishRefresh(force: true); PublishViewport(force: true); PublishGpuStall(); gpuHeads.Reapply(web.ZoomFactor);
                 trayState.ShowPage();
                 UpdateTrayIcon();
                 AskTrayState();

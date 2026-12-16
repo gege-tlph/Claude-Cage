@@ -232,6 +232,39 @@ function setup({ takeStill = null, post } = {}) {
   return { ...fake, state, canvas, screen, container, doc, posts, painted, client, stop };
 }
 
+test("a hidden page reports the hide by the poll, and the shell can ask for the report again", () => {
+  const t = setup();
+  let now = 1000;
+  while (t.frames.length) t.run(now += 16);
+  const shown = t.posts.at(-1);
+  assert.equal(shown.head, 0);
+  assert.ok(shown.rect);
+  // Hidden: the frame asked for never runs, the poll measures.
+  t.doc.visibilityState = "hidden";
+  t.fire("visibilitychange", t.doc);
+  assert.equal(t.frames.length, 1);
+  t.win.now = now += 250; t.intervals[0]();
+  assert.deepEqual(t.posts.at(-1), { head: 0, hide: true });
+  const count = t.posts.length;
+  // Asked again while hidden: the hide again.
+  t.fire("cage-gpu-heads-report", t.win);
+  t.win.now = now += 250; t.intervals[0]();
+  assert.equal(t.posts.length, count + 1);
+  assert.deepEqual(t.posts.at(-1), { head: 0, hide: true });
+  // Shown: the pending frame reports the head.
+  t.doc.visibilityState = "visible";
+  t.run(now += 16);
+  assert.deepEqual(t.posts.at(-1), shown);
+  while (t.frames.length) t.run(now += 16);
+  // Asked again while nothing changed: the same report goes once more.
+  const before = t.posts.length;
+  t.fire("cage-gpu-heads-report", t.win);
+  while (t.frames.length) t.run(now += 16);
+  assert.equal(t.posts.length, before + 1);
+  assert.deepEqual(t.posts.at(-1), shown);
+  t.stop();
+});
+
 const menu = (box) => ({ tagName: "DIV", childNodes: [{ nodeType: 1 }], parentElement: null, contains: () => false,
   style: { opacity: "1", position: "fixed", backgroundColor: "rgb(40, 40, 40)", backgroundImage: "none", boxShadow: "none" },
   getBoundingClientRect: () => box.current });

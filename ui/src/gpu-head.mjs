@@ -312,6 +312,9 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (e?.target && screen.contains?.(e.target)) return;
     if (doc.visibilityState !== "hidden" && isShown()) ask();
   };
+  // The shell dropped what it had shown, or can show a head it could not
+  // before: the next report goes to it even when it is the last one sent.
+  const again = () => { last = undefined; stale = true; wake(); };
   // Changes inside the screen (noVNC's cursor) put nothing over it.
   const observer = new win.MutationObserver((records) => {
     const screen = container.querySelector("canvas")?.parentElement;
@@ -322,10 +325,12 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   const sizes = win.ResizeObserver ? new win.ResizeObserver(resized) : null;
   sizes?.observe(container);
   const listen = [[win, "resize", settling], [doc, "scroll", settling], [doc, "visibilitychange", settling],
-    [doc, "pointerdown", pressed],
+    [doc, "pointerdown", pressed], [win, "cage-gpu-heads-report", again],
     ...MOVES.map((type) => [doc, type, moves]), ...SETTLES.map((type) => [doc, type, settling])];
   for (const [target, type, f] of listen) target.addEventListener(type, f, { capture: true, passive: true });
-  const poll = win.setInterval(() => { if (!frame) measure(clock()); }, POLL);
+  // A hidden page runs no animation frames: one asked for stays pending
+  // until the page shows, and the hide is measured here meanwhile.
+  const poll = win.setInterval(() => { if (!frame || doc.visibilityState === "hidden") measure(clock()); }, POLL);
   wake();
   return () => {
     stopped = true;
