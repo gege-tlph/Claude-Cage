@@ -1021,6 +1021,25 @@ test("text input without a composition supports emoji and clears the host buffer
   }
 });
 
+test("AltGr types ASCII characters as text, while Ctrl+Alt shortcuts stay keys", () => {
+  const f = fixture();
+  try {
+    f.rfb.focus();
+    // German and French layouts: AltGr is reported as Ctrl+Alt with AltGraph.
+    const altGraph = { ctrlKey: true, altKey: true, getModifierState: (name) => name === "AltGraph" };
+    for (const [character, code] of [["@", "KeyQ"], ["{", "Digit7"], ["\\", "Minus"], ["€", "KeyE"]]) {
+      assert.equal(f.key("keydown", character, code, altGraph).defaultPrevented, true);
+      f.key("keyup", character, code, altGraph);
+    }
+    assert.deepEqual(f.texts, ["@", "{", "\\", "€"]);
+    assert.deepEqual(f.keys.filter(([, code]) => ["KeyQ", "Digit7", "Minus", "KeyE"].includes(code)), []);
+    const shortcut = { ctrlKey: true, altKey: true, getModifierState: () => false };
+    assert.equal(f.key("keydown", "t", "KeyT", shortcut).defaultPrevented, false);
+    assert.equal(f.key("keydown", "@", "Digit2", shortcut).defaultPrevented, false);
+    assert.deepEqual(f.texts, ["@", "{", "\\", "€"]);
+  } finally { f.controller.dispose(); }
+});
+
 test("fullwidth punctuation without composition uses text, while host punctuation keeps its default action", () => {
   const f = fixture();
   try {

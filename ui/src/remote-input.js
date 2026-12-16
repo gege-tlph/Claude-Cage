@@ -816,9 +816,12 @@ export function installRemoteInput(
       }
       if (mapping && event.key === "Meta") event.stopImmediatePropagation();
       const altGr = event.ctrlKey && event.altKey;
+      // AltGr reported as such types its character, ASCII ones too (AltGr+Q
+      // is @ on a German layout); a plain Ctrl+Alt+key stays a shortcut.
+      const altGraph = altGr && event.getModifierState?.("AltGraph") === true;
       const nonTextSurface = Boolean(caretRect && caretKnown && !caretState?.available);
       if (!event.metaKey && (!event.ctrlKey || altGr) && [...event.key].length === 1 &&
-          event.key.codePointAt(0) > 127) {
+          (event.key.codePointAt(0) > 127 || altGraph && event.key.codePointAt(0) >= 32 && event.key !== "\x7f")) {
         // Fullwidth punctuation and Windows AltGr symbols may arrive without a
         // composition session. Sending them as X11 keysyms can drop them in Xvnc.
         event.preventDefault();
