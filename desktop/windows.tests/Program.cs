@@ -1,5 +1,11 @@
 using Cage.Windows;
 
+if (args is ["--install-update"])
+{
+    Environment.ExitCode = await UpdateInstaller.Run();
+    return;
+}
+
 // Exercise the process and JSON boundary, including output that must never be displayed.
 if (args is ["desktop", "--json", var fixture])
 {
@@ -259,6 +265,65 @@ try
         if (broken) File.WriteAllText(Path.Combine(resources, "broken-backend"), "cannot start");
     }
     InstallFixture(backup, false); InstallFixture(candidate, true);
+    // A damaged installation must fail before READY without stopping the running app.
+    Directory.CreateDirectory(AppUpdater.Root);
+    var lastResult = Path.Combine(AppUpdater.Root, "last-result.json");
+    var missingMarker = new InstallPlan("unused", "unused", "99.0.0", "unused", candidate, 1, 2, Guid.NewGuid().ToString());
+    using var preparation = new AppUpdater(_ => {}, () => {}, () => {});
+    void CheckPreparationError(string? response, string expected)
+    {
+        try { preparation.RequireReady(response); }
+        catch (IOException error) when (error.Message.Contains(expected) && !error.Message.Contains(candidate)) { return; }
+        throw new Exception("update continued without READY");
+    }
+    preparation.RequireReady("READY");
+    CheckPreparationError(candidate, "准备失败");
+    foreach (var report in new[] { false, true })
+    {
+        var plan = System.Text.Json.JsonSerializer.SerializeToNode(missingMarker)!;
+        if (report) plan["ReportPreparationFailure"] = true;
+        else plan.AsObject().Remove("ReportPreparationFailure");
+        var start = Backend.StartInfo(Environment.ProcessPath!, "--install-update");
+        start.RedirectStandardInput = true;
+        using var helper = System.Diagnostics.Process.Start(start)!;
+        await helper.StandardInput.WriteLineAsync(plan.ToJsonString());
+        helper.StandardInput.Close();
+        await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var response = await helper.StandardOutput.ReadLineAsync();
+        Check(helper.ExitCode == 1, "broken installation reached commit");
+        CheckPreparationError(response, report ? "完整安装包" : "准备失败");
+        Check(File.Exists(lastResult) == !report, "preparation failure was lost or reported twice");
+        File.Delete(lastResult);
+    }
+    if (OperatingSystem.IsWindows())
+    {
+        // The test apphost needs its DLLs beside the copied helper; the
+        // released single-file build does not. The helper copy is made
+        // read-only once its preparation failed, so it cannot be deleted.
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+            File.Copy(file, Path.Combine(AppUpdater.Root, Path.GetFileName(file)), true);
+        string? held = null;
+        using var retry = new AppUpdater(_ => {}, () => throw new Exception("unexpected quit"), () => {
+            held = Directory.EnumerateFiles(AppUpdater.Root, "helper-*.exe").Single();
+            File.SetAttributes(held, FileAttributes.ReadOnly);
+        });
+        var plan = missingMarker with { Publisher = Authenticode.OfficialPublisherKey, UnsignedSource = true };
+        var preparedField = typeof(AppUpdater).GetField("prepared", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var runningField = typeof(AppUpdater).GetField("cancellation", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        preparedField.SetValue(retry, plan);
+        try
+        {
+            retry.Handle("complete");
+            using var installDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (runningField.GetValue(retry) != null) await Task.Delay(50, installDeadline.Token);
+            Check(held != null, "expected helper preparation failure");
+            Check(retry.Handle("install")["phase"] as string == "ready", "helper cleanup blocked retry");
+        }
+        finally
+        {
+            if (held != null && File.Exists(held)) { File.SetAttributes(held, FileAttributes.Normal); File.Delete(held); }
+        }
+    }
     var snapshotSource = Path.Combine(integration, "snapshot source");
     var snapshotTarget = Path.Combine(integration, "snapshot target");
     Directory.CreateDirectory(Path.Combine(snapshotSource, "my-project"));

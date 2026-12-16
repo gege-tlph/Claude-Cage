@@ -306,6 +306,10 @@ internal sealed class AppUpdater : IDisposable
                 throw new IOException("安装计划发布者不匹配");
             Directory.CreateDirectory(Root); UpdatePolicy.PlainPath(Root);
             File.Copy(Environment.ProcessPath!, helperPath);
+            // File.Copy keeps the App's read-only attribute; the temporary
+            // copy must stay deletable when the preparation fails.
+            var copy = new FileInfo(helperPath);
+            if (copy.IsReadOnly) copy.IsReadOnly = false;
             if (!prepared.UnsignedSource)
                 await Task.Run(() => Authenticode.SamePublisher(helperPath, prepared.Publisher), token);
             var start = Backend.StartInfo(helperPath, "--install-update");
@@ -315,10 +319,17 @@ internal sealed class AppUpdater : IDisposable
             start.RedirectStandardInput = true;
             helper = new Process { StartInfo = start };
             if (!helper.Start()) throw new IOException("无法启动安全安装程序");
-            await helper.StandardInput.WriteLineAsync(JsonSerializer.Serialize(prepared));
+            await helper.StandardInput.WriteLineAsync(JsonSerializer.Serialize(prepared with { ReportPreparationFailure = true }));
             await helper.StandardInput.FlushAsync(token);
             var ready = await helper.StandardOutput.ReadLineAsync(token);
-            if (ready != "READY") throw new IOException(UpdateInstaller.UpdateFailure("安装程序准备失败", $"仍在用 {Version}"));
+            // A helper that stopped short of READY releases the package as it
+            // exits; a rejected one is deleted after that.
+            if (ready != "READY")
+            {
+                try { await helper.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token); }
+                catch (TimeoutException) { }
+            }
+            RequireReady(ready);
             var (exit, data) = await Backend.Json(["prepare-update", "--json"], token);
             if (data.Text("status") == "stop_required")
             {
@@ -337,16 +348,62 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) { Change("failed", error is OperationCanceledException ? UpdateInstaller.UpdateFailure("安装准备超时", $"仍在用 {Version}") : error.Message, true); reconnect(); }
         finally
         {
-            if (!committed && helper != null)
+            // Whatever the helper's cleanup meets, the next attempt is let in
+            // (cancellation is cleared) and a helper that stays is left behind.
+            try
             {
-                helper.StandardInput.Close();
-                try { await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
-                catch (TimeoutException) { if (!helper.HasExited) helper.Kill(); }
+                if (!committed && helper != null)
+                {
+                    try { helper.StandardInput.Close(); } catch (IOException) { }
+                    // The process handle signals before its image can be deleted.
+                    if (!await Task.Run(() => helper.WaitForExit(5000)) && !helper.HasExited)
+                        helper.Kill();
+                }
             }
-            helper?.Dispose();
-            if (!committed) { try { File.Delete(helperPath); } catch (IOException) { } }
-            cancellation?.Dispose(); cancellation = null;
+            finally
+            {
+                helper?.Dispose();
+                cancellation?.Dispose(); cancellation = null;
+                if (!committed)
+                {
+                    try { File.Delete(helperPath); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                }
+            }
         }
+    }
+
+    // The helper's answer to the install plan: READY, or the code of the
+    // step its preparation stopped at (UpdateInstaller). A package that did
+    // not check out is deleted, so a retry downloads it again.
+    internal void RequireReady(string? response)
+    {
+        if (response == "READY") return;
+        if (response == UpdateInstaller.InvalidPackage) DiscardPrepared();
+        var (reason, next) = response switch
+        {
+            UpdateInstaller.InvalidInstallation => ("无法验证当前安装", "用完整安装包更新"),
+            UpdateInstaller.InvalidPackage => ("更新安装包没有通过校验，已删除", "重试更新，会重新下载"),
+            UpdateInstaller.ClientChanged => ("无法确认发起更新的进程", "重新启动 Cage lite 后重试更新"),
+            UpdateInstaller.BackupFailed => ("无法备份当前应用", "检查磁盘空间和目录权限后重试更新，或用完整安装包更新"),
+            _ => ("安装程序准备失败", "重试更新"),
+        };
+        throw new IOException(UpdateInstaller.UpdateFailure(reason, $"仍在用 {Version}", next));
+    }
+
+    private void DiscardPrepared()
+    {
+        if (prepared == null) return;
+        var archive = prepared.Archive;
+        prepared = null;
+        try
+        {
+            var path = UpdatePolicy.DownloadPath(archive, Root);
+            UpdatePolicy.PlainPath(path);
+            File.Delete(path);
+            Directory.Delete(Path.GetDirectoryName(path)!);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
     public void Dispose() { if (!committed) cancellation?.Cancel(); }
@@ -355,4 +412,5 @@ internal sealed class AppUpdater : IDisposable
 // Stage is the patched program folder the update installer installs; null
 // when Archive is the full installer.
 internal sealed record InstallPlan(string Archive, string Digest, string Version, string Publisher,
-    string Target, int ParentPid, long ParentStartTicks, string Confirmation, bool UnsignedSource = false, string? Stage = null);
+    string Target, int ParentPid, long ParentStartTicks, string Confirmation, bool UnsignedSource = false, string? Stage = null,
+    bool ReportPreparationFailure = false);
