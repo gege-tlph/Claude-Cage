@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -148,6 +150,20 @@ func TestHelperPreflightCore(t *testing.T) {
 	if validate {
 		if mode == "fail-validate" {
 			os.Exit(5)
+		}
+		if mode == "early-exit" {
+			fmt.Fprintln(os.Stderr, "starting configuration test")
+			os.Exit(1)
+		}
+		if mode == "unreadable-file" {
+			fmt.Fprintf(os.Stderr, "time=now level=error msg=\"read %s: is a directory\"\n", configPath)
+		}
+		if mode == "invalid-config" {
+			fmt.Fprintln(os.Stderr, `time=now level=error msg="proxy 0: unsupport proxy type: invalid"`)
+		}
+		if mode == "invalid-config" || mode == "unreadable-file" || mode == "summary-only" {
+			fmt.Fprintf(os.Stderr, "configuration file %s test failed\n", configPath)
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}
@@ -342,12 +358,45 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		t.Fatalf("control-only proxy: %v", err)
 	}
 
-	// Validation failure cleans up and returns the standard validation error.
-	if err := os.WriteFile(modeFile, []byte("fail-validate"), 0600); err != nil {
-		t.Fatal(err)
+	// An exit code, even 1 with a startup log, isn't a verdict on the
+	// candidate. Only a rejection of this file should suggest editing it.
+	for _, tc := range []struct {
+		mode    string
+		code    int
+		message string
+	}{
+		{"fail-validate", 5, "没有完成配置校验（退出码 5）"},
+		{"early-exit", 1, "没有完成配置校验（退出码 1）"},
+		{"summary-only", 1, "没有完成配置校验"},
+		{"unreadable-file", 1, "没有完成配置校验"},
+		{"invalid-config", 1, "核对节点协议和参数"},
+	} {
+		if err := os.WriteFile(modeFile, []byte(tc.mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := StartPreflight(t.Context(), profile, candidate)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != tc.code || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), profile) {
+			t.Errorf("%s: want status %d and %q without private paths, got %v", tc.mode, tc.code, tc.message, err)
+		}
+		if tc.mode != "invalid-config" && err != nil && strings.Contains(err.Error(), "原配置已保留") {
+			t.Errorf("%s: the validator cannot know which settings have been saved: %v", tc.mode, err)
+		}
 	}
-	if _, err := StartPreflight(t.Context(), profile, candidate); err == nil || !strings.Contains(err.Error(), "未通过配置校验") {
-		t.Fatalf("expected validation error, got %v", err)
+	events, readErr := diagnostics.New(profile).EventsSince(time.Time{}, "proxy-validation")
+	if readErr != nil || !slices.ContainsFunc(events, func(e diagnostics.Event) bool {
+		return strings.Contains(e.Message, "exit_code=5")
+	}) {
+		t.Errorf("silent validator left no exit code in diagnostics: %v %v", events, readErr)
+	}
+
+	// #1408: failing to launch the executable says nothing about the candidate.
+	missing := filepath.Join(profile, "private-core-path")
+	preflightCorePath = func() (string, error) { return missing, nil }
+	_, err = StartPreflight(t.Context(), profile, candidate)
+	preflightCorePath = func() (string, error) { return wrapper, nil }
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "无法启动") || strings.Contains(err.Error(), missing) {
+		t.Errorf("launch failure misreported: %v", err)
 	}
 
 	// Early process exit fails promptly (does not wait 15s) and cleans up.

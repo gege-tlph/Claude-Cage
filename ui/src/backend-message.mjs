@@ -234,6 +234,7 @@ export const backendMessageKeys = [
   "节点已应用；启动环境后完成联网检查",
   "代理节点已保存，外网尚未恢复；请重新检查联网条件：{0}",
   "随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留",
+  "代理核心没有完成配置校验（退出码 {0}），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包",
   "代理端口已被占用，请更换独立端口",
   "无法启动自带代理核心",
   "代理核心启动失败，请查看私有代理日志",
@@ -561,6 +562,9 @@ function localizeComposed(trimmed, localize) {
   }
   if ((m = trimmed.match(/^订阅服务器返回 HTTP (\d+)$/))) {
     return translateTemplate(localize, "订阅服务器返回 HTTP {0}", m[1]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^代理核心没有完成配置校验（退出码 (-?\d+)），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包$/))) {
+    return translateTemplate(localize, "代理核心没有完成配置校验（退出码 {0}），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包", m[1]) ?? trimmed;
   }
   if ((m = trimmed.match(/^测速失败：代理核心返回 HTTP (\d+)$/))) {
     return translateTemplate(localize, "测速失败：代理核心返回 HTTP {0}", m[1]) ?? trimmed;

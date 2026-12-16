@@ -2798,6 +2798,7 @@
   "代理来源配置总大小超过 32 MiB，请减少来源或节点；原配置已保留": "Proxy source configs exceed 32 MiB in total. Remove some sources or nodes; the original config is kept",
   "代理核心启动失败，请查看私有代理日志": "The proxy core failed to start. See the private proxy log",
   "代理核心启动超时，请查看私有代理日志": "The proxy core timed out starting. See the private proxy log",
+  "代理核心没有完成配置校验（退出码 {0}），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包": "The proxy core didn't finish checking the config (exit code {0}). Try again; if it still fails, export a diagnostics bundle from \"Settings › About › Diagnostics package\"",
   "代理核心未运行或无法连接；请先应用节点。{0}": "The proxy core isn't running or can't be reached; apply a node first. {0}",
   "代理端口应为 1024–65535": "The proxy port must be 1024–65535",
   "代理节点尚未应用或配置不一致，请重新应用节点；外网保持关闭": "The proxy node isn't applied or the config doesn't match. Apply the node again; internet access stays closed",

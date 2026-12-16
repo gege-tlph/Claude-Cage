@@ -125,18 +125,69 @@ func Validate(ctx context.Context, profile string, s Store) error {
 		f.Close()
 		return err
 	}
-	f.Close()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, core, "-t", "-d", dir, "-f", f.Name())
-	cmd.Env = coreEnvironment(dir)
-	output := diagnostics.New(profile).Stream("proxy-validation", "error")
-	defer output.Close()
-	cmd.Stdout, cmd.Stderr = output, output
-	if e := cmd.Run(); e != nil {
-		return errors.New("随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留")
+	if err := f.Close(); err != nil {
+		return err
 	}
-	return nil
+	return validateCoreConfig(ctx, profile, core, dir, f.Name())
+}
+
+// validationFailure keeps the core's exit status under the text shown.
+type validationFailure struct {
+	message string
+	cause   error
+}
+
+func (e *validationFailure) Error() string { return e.message }
+func (e *validationFailure) Unwrap() error { return e.cause }
+
+// validateCoreConfig runs the core's own check of config. A validator may
+// fail before writing any output: its exit status is kept even then, without
+// copying command arguments or configuration into the event. Only a check
+// that finished and named a node asks for the node to be edited; an exit,
+// a signal or a file error says nothing about the candidate (#1408).
+func validateCoreConfig(parent context.Context, profile, core, dir, config string) error {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, core, "-t", "-d", dir, "-f", config)
+	host.HideCommandWindow(cmd)
+	cmd.Env = coreEnvironment(dir)
+	log := diagnostics.New(profile)
+	// Mihomo also prints "test failed" on file I/O errors. Require a proxy
+	// parser diagnostic for this candidate before suggesting a node edit.
+	var proxyError, rejected bool
+	output := diagnostics.NewStreamWithConsumer(log, "proxy-validation", "error", nil, func(line string) bool {
+		if strings.Contains(line, ` level=error msg="proxy `) {
+			proxyError = true
+		}
+		if line == "configuration file "+config+" test failed" {
+			rejected = true
+		}
+		return false
+	})
+	cmd.Stdout, cmd.Stderr = output, output
+	err := cmd.Run()
+	_ = output.Close()
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		_ = log.Record("error", "proxy-validation", ctx.Err().Error())
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		return &validationFailure{"代理核心启动超时，请查看私有代理日志", ctx.Err()}
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		_ = log.Record("error", "proxy-validation", fmt.Sprintf("exit_code=%d %s", exit.ExitCode(), exit.ProcessState))
+		if exit.Exited() && rejected && proxyError {
+			return &validationFailure{"随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留", exit}
+		}
+		return &validationFailure{fmt.Sprintf("代理核心没有完成配置校验（退出码 %d），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包", exit.ExitCode()), exit}
+	}
+	cause := &coreError{stage: "启动配置校验", err: err}
+	_ = log.Record("error", "proxy-validation", cause.Error())
+	return &validationFailure{"无法启动自带代理核心", cause}
 }
 func API(ctx context.Context, profile, method, path string, body any, reply any) error {
 	return apiOnSocket(ctx, Socket(profile), method, path, body, reply)

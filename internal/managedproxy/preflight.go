@@ -182,21 +182,9 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 		return nil, err
 	}
 
-	valCtx, valCancel := context.WithTimeout(ctx, 15*time.Second)
-	valCmd := exec.CommandContext(valCtx, core, "-t", "-d", workDir, "-f", configPath)
-	host.HideCommandWindow(valCmd)
-	valCmd.Env = coreEnvironment(workDir)
-	valOut := diagnostics.New(profile).Stream("proxy-validation", "error")
-	valCmd.Stdout, valCmd.Stderr = valOut, valOut
-	valErr := valCmd.Run()
-	valCancel()
-	_ = valOut.Close()
-	if valErr != nil {
+	if err := validateCoreConfig(ctx, profile, core, workDir, configPath); err != nil {
 		cleanupFiles()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留")
+		return nil, err
 	}
 
 	_ = os.Remove(sockPath)
