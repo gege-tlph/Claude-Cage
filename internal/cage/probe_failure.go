@@ -236,6 +236,8 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		return probeReality(failure.Hop, errors.Join(ErrProxyHandshakeFailed, ErrRealityAuthFailed))
 	case "ech":
 		reason, next = fmt.Sprintf("原因是%s的 ECH 配置不可用或被服务端拒绝", node), "向服务商要有效的 ECH 配置后重新导入，或关闭节点的 ech-opts"
+	case "http-302":
+		reason, next = fmt.Sprintf("原因是与%s握手时收到 HTTP 302 重定向", node), "核对节点的协议和端口；代理链向服务商确认出口节点是否允许从前置节点连入"
 	case "host-key":
 		reason, next = fmt.Sprintf("原因是%s的 SSH 主机密钥校验没有通过，或主机密钥算法不匹配", node), "经可信渠道向服务商核对公钥，再检查节点的 host-key 和 host-key-algorithms"
 	case "certificate":
@@ -249,7 +251,7 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 	case "session-closed":
 		// The core names no hop here: a rejected password and a relay that
 		// cannot reach the next hop read the same.
-		reason, next = "原因是创建代理会话时连接已关闭", "检查节点是否可用；代理链分别测试中转节点和最终出口，并确认中转节点能连到下一跳的地址和端口"
+		reason, next = "原因是创建代理会话时连接已关闭", "检查节点是否可用；代理链分别测试前置节点和出口节点，并确认前置节点能连到出口节点的地址和端口"
 	case "closed":
 		reason, next = fmt.Sprintf("原因是%s在握手完成前关闭了连接", node), "核对节点的协议、传输方式和密码后重新导入"
 	}

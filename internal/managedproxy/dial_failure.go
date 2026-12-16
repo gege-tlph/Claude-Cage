@@ -112,6 +112,8 @@ var dialFailureRules = []struct {
 	pattern      *regexp.Regexp
 	stage, cause string
 }{
+	// HTTP CONNECT and wrapped outbounds report redirects differently.
+	{regexp.MustCompile(`(?i)^(?:can not connect remote err code|unexpected status): 302\b`), DialStageHandshake, "http-302"},
 	// A returned host key can contain ECH or EOF as part of its Base64.
 	{regexp.MustCompile(`(?i)\b(?:host key mismatch|host key verification failed|no common algorithm for host key)\b`), DialStageHandshake, "host-key"},
 	{realityFailureLine, DialStageHandshake, "reality"},

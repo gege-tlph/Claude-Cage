@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -39,7 +40,7 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"handshake/not-tls", ErrProxyHandshakeFailed, []string{"没有按 TLS 应答"}, true},
 		{"handshake/rejected", ErrProxyHandshakeFailed, []string{"拒绝了认证"}, true},
 		{"handshake/timeout", ErrProxyHandshakeFailed, []string{"没有等到应答", "UDP"}, true},
-		{"handshake/session-closed", ErrProxyHandshakeFailed, []string{"创建代理会话时连接已关闭", "中转节点", "最终出口"}, true},
+		{"handshake/session-closed", ErrProxyHandshakeFailed, []string{"创建代理会话时连接已关闭", "前置节点", "出口节点"}, true},
 		{"handshake/closed hop=relay", ErrProxyHandshakeFailed, []string{"代理链前置节点在握手完成前关闭了连接"}, true},
 		{"handshake/tls", ErrProxyHandshakeFailed, []string{"TLS 握手失败", "client-fingerprint"}, true},
 		{"handshake/reality hop=exit", ErrRealityAuthFailed, []string{"代理链出口节点的 REALITY 认证没有通过"}, true},
@@ -342,5 +343,38 @@ func TestResetAfterResolvingSingleNodeDoesNotBlameDNS(t *testing.T) {
 			!strings.Contains(f.Reason, "连接被重置") || strings.Contains(f.Reason, "路由") {
 			t.Errorf("%+v: %q / %q", tc, f.Reason, f.Next)
 		}
+	}
+}
+
+// #1576: a second attempt reached the exit and received a redirect.
+func TestExitRedirectExplainsSameHopTimeout(t *testing.T) {
+	store := useDiagnosticStore(t)
+	profile := t.TempDir()
+	const chain = `proxies:
+  - {name: relay, server: relay.example, port: 1080}
+  - {name: exit, server: exit.example, port: 443, dialer-proxy: relay}
+proxy-groups: [{name: CAGE, proxies: [exit]}]`
+	if err := managedproxy.Write(filepath.Join(managedproxy.Dir(profile), "config.yaml"), []byte(chain)); err != nil {
+		t.Fatal(err)
+	}
+	stream := managedproxy.CoreLogStream(store, profile, "warn")
+	const dial = "[TCP] dial CAGE --> site.example:443 error: exit.example:443 connect error: "
+	for _, cause := range []string{"context deadline exceeded", "unexpected status: 302 Moved temporarily"} {
+		if _, err := stream.Write([]byte(dial + cause + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), true)
+	if failure.Cause != "http-302" || failure.Hop != managedproxy.RouteHopExit || onlyTimeouts {
+		t.Fatalf("redirect mistaken for a timeout: %+v", failure)
+	}
+	f := probeDialFailure(failure)
+	message := diagnostics.Redact(f.Error())
+	if !strings.Contains(message, "代理链出口节点") || !strings.Contains(message, "HTTP 302") ||
+		strings.Contains(message, "exit.example") || ExitProbeTransient(f) {
+		t.Fatal(message)
 	}
 }

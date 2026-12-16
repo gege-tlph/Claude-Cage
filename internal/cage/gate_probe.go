@@ -416,12 +416,19 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 	if counts[most] == 0 {
 		return failure, logged, false
 	}
-	failure = managedproxy.DialFailure{Stage: most.stage, Cause: most.cause, DomainServer: !ips[most]}
+	hop := ""
 	if len(hops[most]) == 1 {
-		for hop := range hops[most] {
-			failure.Hop = hop
+		for value := range hops[most] {
+			hop = value
 		}
 	}
+	// A redirect is more specific than a timeout only when both failures
+	// belong to the same confirmed hop in the current route.
+	redirect := kind{managedproxy.DialStageHandshake, "http-302"}
+	if most.cause == "timeout" && hop != "" && len(hops[redirect]) == 1 && hops[redirect][hop] {
+		most = redirect
+	}
+	failure = managedproxy.DialFailure{Stage: most.stage, Cause: most.cause, DomainServer: !ips[most], Hop: hop}
 	return failure, logged, onlyTimeouts
 }
 

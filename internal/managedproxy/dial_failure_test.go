@@ -22,6 +22,8 @@ func TestClassifyDialFailure(t *testing.T) {
 		{"AnyTLS closed session", dial + "failed to create session: use of closed network connection", DialStageHandshake, "session-closed"},
 		{"session EOF", dial + "failed to create session: EOF", DialStageHandshake, "session-closed"},
 		{"session broken pipe", dial + "failed to create session: write tcp 192.0.2.7:8888->192.0.2.1:443: write: broken pipe", DialStageHandshake, "session-closed"},
+		{"HTTP redirect", dial + "203.0.113.5:443 connect error: unexpected status: 302 Moved temporarily", DialStageHandshake, "http-302"},
+		{"HTTP CONNECT redirect", dial + "can not connect remote err code: 302", DialStageHandshake, "http-302"},
 		{"SSH host key algorithms", dial + "ssh: handshake failed: ssh: no common algorithm for host key", DialStageHandshake, "host-key"},
 		{"SSH verification", dial + "ssh: handshake failed: host key verification failed", DialStageHandshake, "host-key"},
 		{"peer domain timed out", dial + "resolve endpoint domain: context deadline exceeded", DialStageResolve, "unavailable"},
