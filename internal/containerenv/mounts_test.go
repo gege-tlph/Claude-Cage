@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestMountPropagationDistinguishesPrivateAndIsolatedSharedRoot(t *testing.T) {
@@ -30,6 +31,30 @@ func TestMountPropagationDistinguishesPrivateAndIsolatedSharedRoot(t *testing.T)
 		if _, err := rootMountPropagation(unsafe, host); err == nil {
 			t.Fatalf("accepted unsafe propagation: %s", unsafe)
 		}
+	}
+}
+
+func TestDirectShareRequiresAnEnabledHostFusePolicy(t *testing.T) {
+	const kernel = "sys/module/apparmor/parameters/enabled"
+	host := fstest.MapFS{kernel: {Data: []byte("Y\n")}}
+	if hasFusePolicy(host) {
+		t.Fatal("no fusermount3 policy installed")
+	}
+	host["etc/apparmor.d/fusermount3"] = &fstest.MapFile{}
+	if !hasFusePolicy(host) {
+		t.Fatal("Ubuntu FUSE policy missed")
+	}
+	for _, mode := range []string{"disable", "force-complain"} {
+		marker := "etc/apparmor.d/" + mode + "/fusermount3"
+		host[marker] = &fstest.MapFile{}
+		if hasFusePolicy(host) {
+			t.Fatalf("policy is in %s mode", mode)
+		}
+		delete(host, marker)
+	}
+	host[kernel].Data = []byte("N\n")
+	if hasFusePolicy(host) {
+		t.Fatal("AppArmor disabled")
 	}
 }
 

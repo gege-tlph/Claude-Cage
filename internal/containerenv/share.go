@@ -1,6 +1,7 @@
 package containerenv
 
 import (
+	"io/fs"
 	"os"
 	"runtime"
 	"strings"
@@ -22,18 +23,26 @@ func NewShareMount(profile, target string) ShareMount {
 	if runtime.GOOS != "linux" || !Configured(profile) {
 		return m
 	}
+	m.direct = hasFusePolicy(os.DirFS("/"))
+	return m
+}
+
+// hasFusePolicy reads the host from its root: AppArmor is on and its
+// fusermount3 policy is installed and enforced, not disabled or in
+// force-complain mode.
+func hasFusePolicy(host fs.FS) bool {
 	// On Ubuntu the host's fusermount3 policy can also apply to a setuid
 	// helper inside a rootless container. Never edit the host's policy.
-	const policy = "/etc/apparmor.d/fusermount3"
-	if _, err := os.Stat(policy); err != nil {
-		return m
+	if _, err := fs.Stat(host, "etc/apparmor.d/fusermount3"); err != nil {
+		return false
 	}
-	if _, err := os.Lstat("/etc/apparmor.d/disable/fusermount3"); err == nil {
-		return m
+	for _, mode := range []string{"disable", "force-complain"} {
+		if _, err := fs.Lstat(host, "etc/apparmor.d/"+mode+"/fusermount3"); err == nil {
+			return false
+		}
 	}
-	enabled, err := os.ReadFile("/sys/module/apparmor/parameters/enabled")
-	m.direct = err == nil && strings.TrimSpace(string(enabled)) == "Y"
-	return m
+	enabled, err := fs.ReadFile(host, "sys/module/apparmor/parameters/enabled")
+	return err == nil && strings.TrimSpace(string(enabled)) == "Y"
 }
 
 // A disconnected FUSE mount can make stat fail with ENOTCONN. Read
