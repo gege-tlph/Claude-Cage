@@ -104,6 +104,49 @@ func TestRecoverProxyBeforeContainerServicesStart(t *testing.T) {
 	}
 }
 
+// A start that restarts the core while the environment runs leaves the check
+// to its own end, after attach: here attach fails (no SSH connection) and the
+// boot that follows fails too, and the gate never opens on the way.
+func TestStartChecksRestartedProxyOnlyAfterAttach(t *testing.T) {
+	s := transferMountServer(t, true, "current")
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := cage.NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := cage.StartGateControl(s.configPath, s.instanceDir(), gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	physical, validate, start, check, probe := physicalProxyInterface, validateProxyCore, startProxyCore, safetyCheckAfterApply, probeEnvironmentLocation
+	t.Cleanup(func() {
+		physicalProxyInterface, validateProxyCore, startProxyCore, safetyCheckAfterApply, probeEnvironmentLocation = physical, validate, start, check, probe
+	})
+	// No core config is written: the binding does not match and the start
+	// restarts the core.
+	physicalProxyInterface = func(context.Context) (string, error) { return "test-uplink", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	checked := 0
+	safetyCheckAfterApply = func(*Server) error { checked++; return errors.New("checked before attach") }
+	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+		return Location{}, errors.New("exit not reachable")
+	}
+	s.exe = filepath.Join(t.TempDir(), "missing-controller")
+	err = s.startEnvironment(false)
+	after, loadErr := loadConfig(s.configPath)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if err == nil || checked != 0 || after.ProxyRevision == cfg.ProxyRevision || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("core restart checked before attach or failed open: checks=%d restarted=%t gate=%s err=%v", checked, after.ProxyRevision != cfg.ProxyRevision, gate.Status().Mode, err)
+	}
+}
+
 func TestInterfaceRecoveryRevokesGateAndPreservesManualPause(t *testing.T) {
 	previous := physicalProxyInterface
 	t.Cleanup(func() { physicalProxyInterface = previous })

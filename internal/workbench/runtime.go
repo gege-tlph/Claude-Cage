@@ -582,7 +582,12 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		// further outage and its resolvers match guest DNS and the check.
 		if !s.bindingMatches(s.operationContext(), configPath, name, nil) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
 			// Every core start changes the report generation, including recovery.
-			if e = s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: reconnectContainer}); e != nil {
+			// The environment may still need its services installed or its
+			// components repaired (an interrupted update, a second try), so the
+			// gate stays closed here: every way the start below succeeds
+			// (attach, synchronizeEnvironment, a full boot) checks the network
+			// once the environment's services answer.
+			if e = s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); e != nil {
 				return e
 			}
 			cfg, e = loadConfig(s.configPath)
