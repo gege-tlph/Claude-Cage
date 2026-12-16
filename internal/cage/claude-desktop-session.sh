@@ -43,7 +43,9 @@ tigervncpasswd -f < "$password" > "$XDG_RUNTIME_DIR/vnc-password"
 /usr/local/libexec/display-server "$DISPLAY" -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -nolisten tcp -auth "$XAUTHORITY" -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" -AlwaysShared &
 display_pid=$!
 trap 'kill "$display_pid" 2>/dev/null || true' EXIT
-for _ in $(seq 1 100); do
+# On a GPU output the display answers once the outputs' service has started
+# it, which gpu-display x waits up to 30 s for before it becomes Xtigervnc.
+for _ in $(seq 1 450); do
   if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then break; fi
   kill -0 "$display_pid"
   sleep .1
