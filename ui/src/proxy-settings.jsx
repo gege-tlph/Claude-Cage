@@ -986,7 +986,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </ActionButton>
                 </div>
               </div>}
-              {proxy.route_error && !needsMigration && (
+              {proxy.route_error && proxy.route_error !== error && !needsMigration && (
                 <p role="alert" className="proxy-source-error">
                   <SafetyMessage message={proxy.route_error} />
                 </p>

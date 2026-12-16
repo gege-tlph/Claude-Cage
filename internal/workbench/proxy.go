@@ -471,6 +471,13 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(routeErr, managedproxy.ErrLocalProxyNode) {
 			state, label = "migration_required", "需要迁移代理节点"
 		}
+	} else if state == "stopped" {
+		// The core of the rolled-back route did not start: that job's error
+		// is the reason it is stopped.
+		last := s.jobs.snapshot()
+		if last.Kind == "proxy" && last.stoppedProxyRevision == p.Revision && p.Revision != "" {
+			routeError = last.Error
+		}
 	}
 	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": true, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
@@ -1224,6 +1231,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return err
 	}
 	if err := startProxyCore(ctx, s.profile, p); err != nil {
+		s.jobs.execution().proxyCoreStopped(previous.Revision)
 		return err
 	}
 	committed = true

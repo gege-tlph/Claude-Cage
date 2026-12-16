@@ -66,9 +66,12 @@ type Job struct {
 	Steps     []JobStep `json:"steps,omitempty"`
 	ElapsedMs int64     `json:"elapsed_ms,omitempty"`
 	QuietMs   int64     `json:"quiet_ms,omitempty"`
-	started   time.Time
-	ended     time.Time
-	outputAt  time.Time
+	// A failed core start rolls back to this revision. Only its stopped
+	// proxy may use this job's error as the reason it is offline.
+	stoppedProxyRevision string
+	started              time.Time
+	ended                time.Time
+	outputAt             time.Time
 }
 
 var (
@@ -286,6 +289,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 			diagnostics.Log("info", "task", m.state.Kind+" canceled")
 		}
 	case err != nil:
+		m.state.stoppedProxyRevision = execution.stoppedProxyRevision
 		// The failure's own copy goes to the job; the original keeps the
 		// wrappers (network check, project share) the checks below look for.
 		original := err
@@ -518,6 +522,9 @@ type jobExecution struct {
 	// environment; published on success only. Guarded by owner.mu.
 	proxyImport       *ProxyImportResult
 	proxyCheckPending bool
+	// The revision a failed core start rolled back to; published on failure
+	// only. Guarded by owner.mu.
+	stoppedProxyRevision string
 }
 
 func (e *jobExecution) message(message string) {
@@ -541,6 +548,12 @@ func (e *jobExecution) importedProxySource(src managedproxy.Source) {
 	e.owner.mu.Lock()
 	defer e.owner.mu.Unlock()
 	e.proxyImport = &ProxyImportResult{SourceID: src.ID, Imported: len(src.Nodes), Skipped: len(src.Skipped)}
+}
+
+func (e *jobExecution) proxyCoreStopped(revision string) {
+	e.owner.mu.Lock()
+	defer e.owner.mu.Unlock()
+	e.stoppedProxyRevision = revision
 }
 
 func (e *jobExecution) proxyCheckWaits() {
