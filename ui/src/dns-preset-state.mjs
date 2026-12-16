@@ -32,8 +32,9 @@ export const presetLabel = ([name, url]) => `${name} · ${hostOf(url)}`;
 
 // The draft fields a check depends on: a result shows only while they are
 // still what was checked.
+// The adapter is part of it: the check runs on the draft's 出口网卡.
 export const dnsCheckKey = (draft) =>
-  JSON.stringify([(draft?.dns_url || "").trim(), fallbackList(draft), Boolean(draft?.dns_public_fallback)]);
+  JSON.stringify([(draft?.dns_url || "").trim(), fallbackList(draft), Boolean(draft?.dns_public_fallback), draft?.outbound_interface || ""]);
 
 // One endpoint's result, as its row names it.
 export function dnsOutcome(check, tr) {

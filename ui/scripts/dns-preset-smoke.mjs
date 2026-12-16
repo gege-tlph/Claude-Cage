@@ -161,6 +161,11 @@ for (const theme of ["light", "dark"]) {
       await page.route("**/api/environment/storage", (route) => route.fulfill({ json: { directory: "/preview/cage-state", has_environment: false } }));
       await page.route("**/api/environment/guest-systems", (route) => route.fulfill({ json: { fresh: true, available: false } }));
       await routeCheck(page, checks);
+      await page.route("**/api/network/interfaces", (route) => route.fulfill({ json: { current: "以太网", interfaces: [
+        { name: "以太网", up: true, ipv4: "192.168.1.20", default_route: true },
+        { name: "WLAN", up: true, ipv4: "192.168.1.31" },
+        { name: "蓝牙网络连接", up: false },
+      ] } }));
     },
   });
   try {
@@ -174,6 +179,26 @@ for (const theme of ["light", "dark"]) {
     await block.locator("summary").click();
     const shot = shots && (async (name) => shoot(page, block, `${shots}/4-first-run-${name}-${theme}.png`));
     await exercise(page, block, { saved: () => state.settings, checks, shot });
+    // 出口网卡 heads the block: the same floating menu as in 设置 › 高级;
+    // the check runs on the chosen adapter and 保存 stores it.
+    const nic = block.locator(".outbound-interface-row");
+    assert.equal(await nic.locator(".dns-field-name").innerText(), "出口网卡当前 以太网");
+    assert.ok((await nic.boundingBox()).y < (await block.getByRole("textbox", { name: "加密 DNS", exact: true }).boundingBox()).y);
+    await nic.getByRole("button", { name: "自动" }).click();
+    const nicMenu = page.getByRole("menu", { name: "出口网卡" });
+    await nicMenu.waitFor();
+    assert.equal(await nicMenu.getByRole("menuitemradio", { name: /蓝牙网络连接/ }).isDisabled(), true);
+    await nicMenu.getByRole("menuitemradio", { name: /^WLAN/ }).click();
+    await nicMenu.waitFor({ state: "detached" });
+    const checked = checks.length;
+    await block.getByRole("button", { name: "检查加密 DNS", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector("details.initialization-dns .spin"));
+    assert.equal(checks.length, checked + 1);
+    assert.equal(checks.at(-1).outbound_interface, "WLAN");
+    assert.equal(state.settings.outbound_interface ?? "", "", "the adapter is not saved before 保存");
+    const savedSettings = page.waitForRequest((request) => request.url().endsWith("/api/settings") && request.method() === "POST");
+    await block.getByRole("button", { name: "保存", exact: true }).click();
+    assert.equal((await savedSettings).postDataJSON().outbound_interface, "WLAN");
     assert.deepEqual(f.errors, []);
     pass.push(`first run (${theme})`);
   } finally { await f.browser.close(); }
