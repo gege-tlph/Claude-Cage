@@ -254,6 +254,8 @@ reality-opts:
 
 这是节点内的配置片段，需放回完整的 Clash/Mihomo YAML 后重新导入、应用。保留原配置，每次只调整这一项，再重复相同的 HTTPS 与出口检查。部分节点在启用此项后可以恢复连接；请按原节点与服务端要求使用，不要对所有 REALITY 节点无条件添加或重写参数。若仍失败，保留日志继续排查，不能仅凭该错误判断服务端版本或设置，也不要通过关闭证书校验、放宽出口规则或启用直连回退处理。
 
+导入 VLESS 分享链接时，Cage 会读取链接中明确提供的 `support-x25519mlkem768` 参数。Surge 本地配置也可使用 `reality-support-x25519mlkem768` 或 `support-x25519mlkem768`，请只写其中一个。取值为 `true`、`false`、`1` 或 `0`。刷新时以来源本次提供的值为准，省略时沿用核心默认行为。
+
 ### TLS 节点无 client-fingerprint 时握手超时
 
 部分 VMess、VLESS、Trojan 等开启 `tls: true`（常见于 `network: grpc` 等 TCP 类传输）且**未设置 `client-fingerprint`** 的节点，在较旧版本 Mihomo（如 Go 1.22 构建的 v1.18.x）上可正常连通，但在 Cage 内置的 Go 1.26 构建的 Mihomo（v1.19.33 及以上）上会出现核心日志持续报 `connect error: context deadline exceeded`、出口探测全部超时且外网保持关闭的情况。
