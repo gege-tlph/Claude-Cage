@@ -93,8 +93,7 @@ func (w *gateWindow) valid(epoch uint64) bool {
 	if w == nil || w.epoch != epoch || !w.open {
 		return false
 	}
-	now := time.Now()
-	return now.Before(w.deadline) && now.Before(w.until)
+	return leaseActive(time.Now(), w.deadline, w.until)
 }
 
 // Caller holds mu.
@@ -200,8 +199,11 @@ func (g *EgressGate) Status() GateStatus {
 // On macOS and Linux the monotonic clock can pause during suspend. Honor
 // both the elapsed-time limit and the wall deadline advertised to the controller.
 func (g *EgressGate) leaseActiveLocked() bool {
-	now := time.Now()
-	return now.Before(g.leaseDeadline) && now.Before(g.state.Until)
+	return leaseActive(time.Now(), g.leaseDeadline, g.state.Until)
+}
+
+func leaseActive(now, elapsedDeadline, wallDeadline time.Time) bool {
+	return now.Before(elapsedDeadline) && now.Before(wallDeadline)
 }
 
 func (g *EgressGate) validLocked(epoch uint64) bool {
@@ -219,6 +221,7 @@ func (g *EgressGate) armUntilLocked(until time.Time) {
 	g.leaseDeadline = until
 	g.state.Until = until.Round(0)
 	g.publishLocked()
+	g.refreshAccountDeadlinesLocked(nil, time.Time{})
 	epoch := g.epoch
 	g.timer = time.AfterFunc(time.Until(until), func() {
 		g.mu.Lock()
@@ -408,6 +411,10 @@ func (g *EgressGate) operation(ctx context.Context, diagnostic bool) (context.Co
 }
 
 func (g *EgressGate) track(c net.Conn, epoch uint64) (net.Conn, error) {
+	return g.trackWithAccount(c, epoch, nil)
+}
+
+func (g *EgressGate) trackWithAccount(c net.Conn, epoch uint64, account *accountLease) (net.Conn, error) {
 	g.mu.Lock()
 	if !g.validLocked(epoch) || len(g.connections) >= 1024 {
 		g.mu.Unlock()
@@ -415,7 +422,15 @@ func (g *EgressGate) track(c net.Conn, epoch uint64) (net.Conn, error) {
 		_ = c.Close()
 		return nil, ErrGateClosed
 	}
-	wrapped := &gateConn{Conn: c, gate: g, epoch: epoch}
+	wrapped := &gateConn{Conn: c, gate: g, epoch: epoch, account: account}
+	if account != nil {
+		if err := wrapped.limitWriteLocked(); err != nil {
+			g.mu.Unlock()
+			_ = c.Close()
+			return nil, err
+		}
+		account.stop = context.AfterFunc(account.permit, func() { _ = wrapped.Close() })
+	}
 	g.connections[wrapped] = struct{}{}
 	g.mu.Unlock()
 	return wrapped, nil
@@ -488,29 +503,109 @@ func (g *EgressGate) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg,
 
 type gateConn struct {
 	net.Conn
-	gate  *EgressGate
-	epoch uint64
-	once  sync.Once
+	gate    *EgressGate
+	epoch   uint64
+	once    sync.Once
+	account *accountLease // optional, protected by gate.mu
+}
+
+type accountLease struct {
+	node          *nodeHandler
+	permit        context.Context
+	until         time.Time // socket limit, updated on successful node verification
+	writeDeadline time.Time // caller's deadline, independent of renewals
+	stop          func() bool
+}
+
+// Pending writes cannot be recalled after they return. Bound them at the
+// socket by both leases and preserve any shorter deadline from the caller.
+func (c *gateConn) limitWriteLocked() error {
+	deadline := c.gate.leaseDeadline
+	if c.account.until.Before(deadline) {
+		deadline = c.account.until
+	}
+	if d := c.account.writeDeadline; !d.IsZero() && d.Before(deadline) {
+		deadline = d
+	}
+	return c.Conn.SetWriteDeadline(deadline)
+}
+
+// A main gate renewal (nil permit) can change the limit for all accounts.
+// An account renewal only updates connections from that exact authorization.
+func (g *EgressGate) refreshAccountDeadlinesLocked(permit context.Context, until time.Time) {
+	for c := range g.connections {
+		if c.account == nil || (permit != nil && c.account.permit != permit) {
+			continue
+		}
+		if permit != nil {
+			c.account.until = until
+		}
+		if err := c.limitWriteLocked(); err != nil {
+			c.account.until = time.Time{}
+			go c.Close()
+		}
+	}
+}
+
+func (c *gateConn) SetWriteDeadline(t time.Time) error {
+	if c.account == nil {
+		return c.Conn.SetWriteDeadline(t)
+	}
+	c.gate.mu.Lock()
+	defer c.gate.mu.Unlock()
+	if !c.gate.validLocked(c.epoch) || c.account.permit.Err() != nil {
+		return ErrGateClosed
+	}
+	c.account.writeDeadline = t
+	return c.limitWriteLocked()
+}
+
+func (c *gateConn) SetDeadline(t time.Time) error {
+	if c.account == nil {
+		return c.Conn.SetDeadline(t)
+	}
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
 }
 
 // valid runs on every Read and Write of every guest connection: it reads the
 // published window instead of waiting on mu.
 func (c *gateConn) valid() bool {
+	// An account connection also needs its node permit. Its expiry is
+	// checked here too: a delayed expiry callback must not keep sibling
+	// connections alive.
+	if a := c.account; a != nil && !a.node.valid(a.permit) {
+		return false
+	}
 	return c.gate.window.Load().valid(c.epoch)
 }
+
 func (c *gateConn) Read(b []byte) (int, error) {
 	if !c.valid() {
 		_ = c.Close()
 		return 0, ErrGateClosed
 	}
-	return c.Conn.Read(b)
+	n, err := c.Conn.Read(b)
+	if n > 0 && !c.valid() {
+		_ = c.Close()
+		return 0, ErrGateClosed
+	}
+	return n, err
 }
+
 func (c *gateConn) Write(b []byte) (int, error) {
 	if !c.valid() {
 		_ = c.Close()
 		return 0, ErrGateClosed
 	}
-	return c.Conn.Write(b)
+	n, err := c.Conn.Write(b)
+	if err != nil && !c.valid() {
+		_ = c.Close()
+		return n, ErrGateClosed
+	}
+	return n, err
 }
 
 func (c *gateConn) CloseWrite() error {
@@ -523,6 +618,9 @@ func (c *gateConn) Close() error {
 		_ = c.Conn.SetDeadline(time.Now())
 		err = c.Conn.Close()
 		c.gate.mu.Lock()
+		if c.account != nil {
+			c.account.stop()
+		}
 		delete(c.gate.connections, c)
 		c.gate.mu.Unlock()
 	})
