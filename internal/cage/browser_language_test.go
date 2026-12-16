@@ -19,7 +19,9 @@ func TestBrowserLanguagePackageMigration(t *testing.T) {
 	if end < 0 {
 		t.Fatal("unterminated migration")
 	}
-	script := "set -euo pipefail\n" + guestStart[start:start+end+4] + "\nprintf continued\n"
+	// The step installs through cage_apt_get (guest-apt.sh). Its lists path
+	// is rewritten with the step's, so the index cleanup stays in the fixture.
+	script := "set -euo pipefail\n" + APTFunctions + guestStart[start:start+end+4] + "\nprintf continued\n"
 	script = strings.ReplaceAll(script, "/var/lib/apt/lists", `"$FIXTURE/lists"`)
 	for _, mode := range []string{"installed", "missing", "update-failure", "install-failure"} {
 		t.Run(mode, func(t *testing.T) {
@@ -45,6 +47,9 @@ set -eu
 [ "$DEBIAN_FRONTEND" = noninteractive ]
 [ "$APT_CONFIG" = "$FIXTURE/apt.conf" ]
 printf '%s\n' "$*" >> "$FIXTURE/requests"
+[ "$1" = -o ]
+case "$2" in DPkg::Lock::Timeout=*) ;; *) exit 92;; esac
+shift 2
 case "$1" in
  -o)
   [ "$#" = 5 ]
@@ -55,9 +60,9 @@ case "$1" in
   [ ! -e "$FIXTURE/lists/security_Packages.lz4" ]
   [ -s "$FIXTURE/lists/archive_Packages" ]
   [ -f "$FIXTURE/lists/lock" ]
-  [ "$3" = -o ]
-  [ "$4" = 'APT::Update::Error-Mode=any' ]
-  [ "$5" = update ]
+  [ "$3" = update ]
+  [ "$4" = -o ]
+  [ "$5" = 'APT::Update::Error-Mode=any' ]
   [ "$MODE" != update-failure ];;
  install)
   [ "$MODE" != install-failure ] || exit 100

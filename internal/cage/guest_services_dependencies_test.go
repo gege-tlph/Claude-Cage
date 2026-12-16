@@ -182,6 +182,8 @@ func TestGuestAPTInstallStepsRefreshIndexesAndPreserveStdin(t *testing.T) {
 cat >/dev/null
 [ "${DEBIAN_FRONTEND:-}" = noninteractive ]
 [ "${APT_CONFIG:-}" = "$WANT_APT_CONFIG" ]
+[ "$1" = -o ]
+case "$2" in DPkg::Lock::Timeout=*) ;; *) exit 92;; esac
 action=""
 for arg in "$@"; do
   case "$arg" in
@@ -260,7 +262,9 @@ esac`,
 					}
 				}
 
-				step := sc.raw
+				// cage_apt_get (guest-apt.sh) clears empty indexes itself, so its
+				// lists path is rewritten with the step's.
+				step := APTFunctions + sc.raw
 				step = strings.ReplaceAll(step, "/var/lib/apt/lists", `"$FIXTURE/lists"`)
 				step = strings.ReplaceAll(step, "/usr/sbin/iptables", `"$FIXTURE/bin/iptables"`)
 				step = strings.ReplaceAll(step, "/usr/bin/python3", `"$FIXTURE/bin/python3"`)
@@ -277,11 +281,14 @@ esac`,
 
 				cmd := exec.Command(bash, "-s")
 				cmd.Env = envVars
-				cmd.Stdin = strings.NewReader("set -euo pipefail\n" + APTFunctions + step + "\nprintf 'AFTER_STEP\\n'\n")
+				cmd.Stdin = strings.NewReader("set -euo pipefail\n" + step + "\nprintf 'AFTER_STEP\\n'\n")
 				out, err := cmd.CombinedOutput()
 				requestsBytes, _ := os.ReadFile(filepath.Join(dir, "requests"))
 				requests := strings.TrimSpace(string(requestsBytes))
 
+				if action, failed := strings.CutSuffix(mode, "-failure"); failed && !strings.Contains(string(out), "APT_FAILED exit=100 command=apt-get "+action) {
+					t.Fatalf("missing APT failure marker: %s", out)
+				}
 				switch mode {
 				case "already-installed":
 					if err != nil {
