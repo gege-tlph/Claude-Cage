@@ -259,6 +259,16 @@ cage_install_claude_npm() (
     mv "$dest" "$backup/package"
     "${install[@]}" </dev/null
   }
+  # npm can install the package without running its own install step (when
+  # it does not allow package scripts): bin/claude.exe is then the package's
+  # placeholder, which only prints how to finish and exits 126. That step puts
+  # the native program in its place; it runs here when the program does not
+  # answer. A step that fails leaves the check below to report it.
+  package="$scope/claude-code"
+  if [ -f "$package/install.cjs" ] && [ -e "$package/bin/claude.exe" ] &&
+     ! DISABLE_AUTOUPDATER=1 "$package/bin/claude.exe" --version >/dev/null 2>&1; then
+    (cd "$package" && node install.cjs) </dev/null || true
+  fi
   cage_configure_claude_npm_prefix
   cage_claude_manual_updates
   current="$(DISABLE_AUTOUPDATER=1 "$HOME/.local/bin/claude" --version | cage_tool_version)" || current=''

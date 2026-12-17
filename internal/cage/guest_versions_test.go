@@ -1145,6 +1145,73 @@ for _path in _os.environ.get("FSYNC_DIRS", "").split(_os.pathsep):
 
 // #1490: npm retires an existing package to a deterministic sibling before
 // unpacking. A killed update can leave both directories and no executable.
+// npm can leave the package's install step unrun: bin/claude.exe is then its
+// placeholder (exit 126) and the step is run after npm; a program that
+// answers is left alone, and a step that fails or is missing ends in the
+// install check's failure.
+func TestClaudeNPMInstallStepRunsWhenNPMSkippedIt(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	for _, scenario := range []string{"skipped", "ran", "step-fails", "no-step"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := exec.Command("bash", "-c", ToolInstallPrelude()+`
+set -eu
+export PATH="$HOME/.local/bin:$PATH"
+package="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
+claude() { return 1; }
+dpkg() { echo arm64; }
+flock() { :; }
+cage_cache_claude() { :; }
+node() {
+  echo "$PWD $*" >> "$HOME/steps"
+  [ "$1" = install.cjs ] && [ -f install.cjs ] || return 2
+  if [ "$SCENARIO" = step-fails ]; then return 1; fi
+  printf '#!/bin/sh\necho 9.8.7\n' > bin/claude.exe
+}
+npm() {
+  case "$1" in
+    view) echo '"9.8.7"';;
+    prefix) echo "$HOME/.local";;
+    install)
+      mkdir -p "$package/bin" "$HOME/.local/bin"
+      if [ "$SCENARIO" != no-step ]; then echo '// install step' > "$package/install.cjs"; fi
+      if [ "$SCENARIO" = ran ]; then
+        printf '#!/bin/sh\necho 9.8.7\n' > "$package/bin/claude.exe"
+      else
+        printf '#!/bin/sh\necho "finish the install" >&2\nexit 126\n' > "$package/bin/claude.exe"
+      fi
+      chmod +x "$package/bin/claude.exe"
+      printf '#!/bin/sh\nexec "%s/bin/claude.exe" "$@"\n' "$package" > "$HOME/.local/bin/claude"
+      chmod +x "$HOME/.local/bin/claude";;
+    *) return 42;;
+  esac
+}
+cage_install_tool claude`)
+			cmd.Env = append(os.Environ(), "HOME="+dir, "SCENARIO="+scenario)
+			out, _ := cmd.CombinedOutput()
+			steps, _ := os.ReadFile(filepath.Join(dir, "steps"))
+			wantStatus, wantSteps := 0, 1
+			switch scenario {
+			case "ran":
+				wantSteps = 0
+			case "step-fails":
+				wantStatus = 1
+			case "no-step":
+				wantStatus, wantSteps = 1, 0
+			}
+			if cmd.ProcessState.ExitCode() != wantStatus || strings.Count(string(steps), "install.cjs") != wantSteps {
+				t.Fatalf("exit %d, steps %q\n%s", cmd.ProcessState.ExitCode(), steps, out)
+			}
+			if wantSteps == 1 && !strings.HasPrefix(string(steps), filepath.Join(dir, ".local/lib/node_modules/@anthropic-ai/claude-code")+" ") {
+				t.Fatalf("install step ran in %q", steps)
+			}
+			if wantStatus != 0 && !strings.Contains(string(out), "Claude Code 安装验证失败（预期 9.8.7，实际 未能读取版本）") {
+				t.Fatalf("no install check failure:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestClaudeReinstallAfterInterruptedNPMUpdate(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	if _, err := exec.LookPath("jq"); err != nil {
