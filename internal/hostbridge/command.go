@@ -358,6 +358,28 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 	return result, nil
 }
 
+// A finished shell's group counts as still running only when it is not
+// empty on every check, groupRecheck apart, for groupSettle.
+const (
+	groupSettle  = 250 * time.Millisecond
+	groupRecheck = 25 * time.Millisecond
+)
+
+// stillActive reports whether active holds now and on each check, every
+// step, until wait has passed; the first empty check ends it.
+func stillActive(active func() bool, wait, step time.Duration, sleep func(time.Duration)) bool {
+	if !active() {
+		return false
+	}
+	for waited := time.Duration(0); waited < wait; waited += step {
+		sleep(step)
+		if !active() {
+			return false
+		}
+	}
+	return true
+}
+
 // resolveDir returns the directory to run in and the allowed project directory
 // that contains it (if any). When AllowAnyDir is false, directories outside
 // Dirs are refused; when AllowAnyDir is true, any existing directory outside

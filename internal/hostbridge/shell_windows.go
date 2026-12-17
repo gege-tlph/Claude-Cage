@@ -384,13 +384,10 @@ func observeCommandGroup(shell *os.Process) func() bool {
 				uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
 			return err == nil && accounting.ActiveProcesses > 0
 		}
-		if !active() {
-			return false
-		}
-		// The console host can briefly outlive a finished shell. Recheck the
-		// same job once without inspecting or terminating any of its members.
-		time.Sleep(25 * time.Millisecond)
-		return active()
+		// The console host and the shell's last children can take a moment
+		// to leave, longer on a busy computer. Recheck the same job without
+		// inspecting or terminating any of its members.
+		return stillActive(active, groupSettle, groupRecheck, time.Sleep)
 	}
 }
 
