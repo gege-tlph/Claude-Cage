@@ -19,11 +19,11 @@ export function marketAnswer(value, tries) {
   return { market: { ...value, refreshing: again, loading: false, loaded: true }, again };
 }
 
-// marketRequestFailed: the request itself failed; the list shown stays and
-// nothing turns.
+// marketRequestFailed: the request itself failed; the list shown stays,
+// nothing turns, and the page tells of this failure, not of an earlier read.
 export function marketRequestFailed(previous, error) {
   const missing = error?.status === 404;
-  return { ...previous, loading: false, loaded: true, refreshing: false, missing, error: missing ? "" : error?.message };
+  return { ...previous, loading: false, loaded: true, refreshing: false, missing, failure: undefined, error: missing ? "" : error?.message };
 }
 
 // marketKept says which list the page still shows after a failed read: the

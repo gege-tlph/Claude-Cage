@@ -51,6 +51,9 @@ test("a request that fails keeps the list shown and stops turning", () => {
   assert.equal(failed.refreshing, false);
   assert.deepEqual(failed.entries, kept.entries);
   assert.equal(failed.error, "连接已断开");
+  const afterRead = marketRequestFailed({ ...previous, failure: { lead: "读取插件市场失败" }, error: "读取插件市场失败" }, new Error("连接已断开"));
+  assert.equal(afterRead.failure, undefined);
+  assert.equal(afterRead.error, "连接已断开");
   const missing = marketRequestFailed(previous, Object.assign(new Error("not found"), { status: 404 }));
   assert.equal(missing.missing, true);
   assert.equal(missing.error, "");
