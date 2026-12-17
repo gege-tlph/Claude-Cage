@@ -425,6 +425,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	if s.desktopEntry {
 		go s.watchDesktopOwners(serveDone)
 	}
+	go s.preReadHostMarket(serveDone)
 	go func() {
 		select {
 		case <-signals.Done():

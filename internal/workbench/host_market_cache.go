@@ -19,7 +19,9 @@ import (
 // The plugin market list and its pictures are kept on this computer, so the
 // market opens with the last list at once, also after a restart, and a list
 // past hostMarketMaxAge is read again in the background (the market page
-// shows it once it is in). 刷新 still waits for the list.
+// shows it once it is in). 刷新 still waits for the list. While the
+// environment is ready, the list and new pictures are also read ahead
+// (preReadHostMarket), so the market opens with the latest at once.
 
 // hostMarketWait: how long a request with a stale list waits for the
 // background read before it answers with the kept list.
@@ -275,4 +277,84 @@ func (s *Server) hostMarketIcon(ctx context.Context, entry hostbridge.MarketEntr
 		}
 	}
 	return data, kind, nil
+}
+
+// hostMarketPreReadTick: how often preReadHostMarket looks; it reads the list
+// once it is this close to hostMarketMaxAge, so an open finds it fresh.
+// hostMarketIconRetry: a picture that failed to read is read ahead again
+// only this much later (the page still reads it when shown).
+var (
+	hostMarketPreReadTick = time.Minute
+	hostMarketIconRetry   = time.Hour
+)
+
+// preReadHostMarket reads the market ahead until done closes
+// (preReadHostMarketOnce each tick).
+func (s *Server) preReadHostMarket(done <-chan struct{}) {
+	ticker := time.NewTicker(hostMarketPreReadTick)
+	defer ticker.Stop()
+	failed := map[string]time.Time{}
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			s.preReadHostMarketOnce(failed)
+		}
+	}
+}
+
+// preReadHostMarketOnce, only while the environment is ready: the list when
+// it is within a tick of its max age and no failed read asks to wait
+// (hostMarketBackoff), the way the page reads it, then one by one the
+// pictures of listed plugins not kept yet. failed holds when a picture that
+// failed may be read again.
+func (s *Server) preReadHostMarketOnce(failed map[string]time.Time) {
+	if ready, _ := s.isReady(); !ready || s.profile == "" {
+		return
+	}
+	// Taken before cache.mu: lifetimeContext takes s.mu.
+	life := s.lifetimeContext()
+	cache := &s.hostMarket
+	cache.mu.Lock()
+	s.loadHostMarketLocked()
+	read := cache.reading
+	if read == nil && (cache.fetched.IsZero() || time.Since(cache.fetched) >= hostMarketMaxAge-hostMarketPreReadTick) && !time.Now().Before(cache.retryAt) {
+		read = s.startHostMarketReadLocked()
+	}
+	cache.mu.Unlock()
+	if read != nil {
+		select {
+		case <-read.done:
+		case <-life.Done():
+			return
+		}
+	}
+	cache.mu.Lock()
+	entries := cache.entries
+	cache.mu.Unlock()
+	listed := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Icon == "" {
+			continue
+		}
+		key := hostMarketIconKey(entry)
+		listed[key] = true
+		if info, err := os.Stat(filepath.Join(s.hostMarketIconDir(), key)); err == nil && info.Size() > 0 || time.Now().Before(failed[key]) {
+			continue
+		}
+		if ready, _ := s.isReady(); !ready || life.Err() != nil {
+			return
+		}
+		if _, _, err := s.hostMarketIcon(life, entry); err != nil {
+			failed[key] = time.Now().Add(hostMarketIconRetry)
+		} else {
+			delete(failed, key)
+		}
+	}
+	for key := range failed {
+		if !listed[key] {
+			delete(failed, key)
+		}
+	}
 }

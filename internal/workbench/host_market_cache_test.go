@@ -580,3 +580,75 @@ func linkState(t *testing.T, link, target string) {
 		t.Fatal(err)
 	}
 }
+
+// Read ahead: nothing while the environment is not ready; once it is, the
+// list and its picture, so the page then opens without a read; the list again
+// a tick before it would be stale, a new version's picture, the old one gone;
+// a failed read waits like the page's; a picture that failed is not read again
+// on the next tick.
+func TestHostMarketPreReadsWhileTheEnvironmentIsReady(t *testing.T) {
+	market := newMarketServer(t)
+	s := &Server{profile: t.TempDir()}
+	failed := map[string]time.Time{}
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 0 {
+		t.Fatalf("read ahead while the environment is not ready: %d reads", market.reads.Load())
+	}
+	s.mu.Lock()
+	s.ready = true
+	s.mu.Unlock()
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 1 || market.iconReads.Load() != 1 {
+		t.Fatalf("first read ahead: %d list reads, %d picture reads", market.reads.Load(), market.iconReads.Load())
+	}
+	if _, err := os.Stat(s.hostMarketFilePath()); err != nil {
+		t.Fatalf("list not kept: %v", err)
+	}
+	if v := listMarket(t, s, ""); v.Refreshing || len(v.Entries) != 1 || market.reads.Load() != 1 {
+		t.Fatalf("open after the read ahead: %+v, %d reads", v, market.reads.Load())
+	}
+	if marketIcon(t, s); market.iconReads.Load() != 1 {
+		t.Fatalf("the page read a picture read ahead again: %d", market.iconReads.Load())
+	}
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 1 || market.iconReads.Load() != 1 {
+		t.Fatalf("a fresh list was read ahead again: %d, %d", market.reads.Load(), market.iconReads.Load())
+	}
+
+	nearStale := func() {
+		s.hostMarket.mu.Lock()
+		s.hostMarket.fetched = time.Now().Add(-hostMarketMaxAge + hostMarketPreReadTick)
+		s.hostMarket.mu.Unlock()
+	}
+	market.set("1.1.0")
+	nearStale()
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 2 || market.iconReads.Load() != 2 {
+		t.Fatalf("a tick before max age: %d list reads, %d picture reads", market.reads.Load(), market.iconReads.Load())
+	}
+	if v := listMarket(t, s, ""); v.Refreshing || v.Entries[0].Version != "1.1.0" {
+		t.Fatalf("open after the new version was read ahead: %+v", v)
+	}
+	if names, _ := os.ReadDir(s.hostMarketIconDir()); len(names) != 1 {
+		t.Fatalf("kept pictures after the new version: %d", len(names))
+	}
+
+	market.failNext(http.StatusServiceUnavailable)
+	nearStale()
+	s.preReadHostMarketOnce(failed)
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 3 {
+		t.Fatalf("a failed read was not waited for: %d list reads", market.reads.Load())
+	}
+	retryDue(s)
+	market.answerNext(`{"version":1,"plugins":[{"name":"gone","version":"1.0.0","description":"No picture.","permissions":[],"archive":"` + market.URL + `/dist/gone.tar.gz","sha256":"` + strings.Repeat("b", 64) + `","bytes":64,"icon":"` + market.URL + `/plugins/gone/icon.png"}]}`)
+	s.preReadHostMarketOnce(failed)
+	if market.reads.Load() != 4 || len(failed) != 1 {
+		t.Fatalf("after the wait: %d list reads, %d failed pictures", market.reads.Load(), len(failed))
+	}
+	for key, at := range failed {
+		if time.Until(at) < hostMarketIconRetry-time.Minute {
+			t.Fatalf("picture %s may be read again in %v", key, time.Until(at))
+		}
+	}
+}
