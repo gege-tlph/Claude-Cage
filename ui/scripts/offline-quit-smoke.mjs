@@ -115,11 +115,19 @@ for (const mode of ["local", "remote"]) {
     const { page, state, errors } = fixture;
     page.setDefaultTimeout(5000);
     await accountMenuTrigger(page).waitFor();
-    await page.evaluate(() => window.cageNativeAction("quit"));
+    // Not awaited: a local quit waits for the answer to the quit prompt.
+    await page.evaluate(() => { setTimeout(() => window.cageNativeAction("quit"), 0); });
     const dialog = page.getByRole("dialog", { name: "未能完成退出" });
-    await dialog.getByRole("alert").waitFor();
+    await dialog.waitFor();
     assert.equal(await dialog.getByRole("button", { name: "重试停止并退出" }).count(), 0);
-    await Promise.all([exitSignal.wait(), dialog.getByRole("button", { name: "仅退出桌面应用" }).click()]);
+    if (mode === "local") {
+      // Locking failed: only 重试 or 留在 Cage lite, never a quit without the lock (quit-lock.mjs).
+      assert.equal(await dialog.getByRole("button", { name: "仅退出桌面应用" }).count(), 0);
+      await Promise.all([exitSignal.wait(), dialog.getByRole("button", { name: "重试", exact: true }).click()]);
+    } else {
+      await dialog.getByRole("alert").waitFor();
+      await Promise.all([exitSignal.wait(), dialog.getByRole("button", { name: "仅退出桌面应用" }).click()]);
+    }
     assert.equal(suspends, mode === "local" ? 2 : 0);
     assert.equal(closes, mode === "local" ? 1 : 2);
     assert.ok(!state.requests.some(request => request.path === "/stop"));
