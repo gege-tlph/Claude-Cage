@@ -33,7 +33,7 @@ func TestTerminalWorktreeNameAcceptsOnlyPlainLocalNames(t *testing.T) {
 // valid name is, since the interface shows only that the name is invalid.
 func TestTerminalWorktreeFailuresAreThreePart(t *testing.T) {
 	for _, err := range []error{errTerminalWorktreeName, errTerminalWorktreeKind, errTerminalWorktreeLauncher,
-		errTerminalWorktreeGit, errTerminalWorktreeLost, errTerminalWorktreeBusy} {
+		errTerminalWorktreeGit, errTerminalWorktreeLost, errTerminalWorktreeBusy, errTerminalWorktreeReserved} {
 		f, ok := usererror.AsFailure(err)
 		if !ok || f.Lead == "" || !strings.HasPrefix(f.Reason, "原因是") || f.Next == "" {
 			t.Errorf("not a three-part failure: %v", err)
@@ -124,6 +124,41 @@ func TestTerminalWorktreeProjectMustBeGitRoot(t *testing.T) {
 	}
 	if err := checkTerminalWorktreeProject(repository); err != nil {
 		t.Fatalf("Git root rejected: %v", err)
+	}
+}
+
+// A Windows device name passes the name rule but cannot be a folder in a
+// project on a Windows computer; elsewhere, and in a shared client folder,
+// it stays an ordinary name.
+func TestTerminalWorktreeRefusesWindowsDeviceNamesOnWindows(t *testing.T) {
+	previous := hostProjectsOnWindows
+	t.Cleanup(func() { hostProjectsOnWindows = previous })
+	reserved := []string{"CON", "con", "Prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9"}
+	ordinary := []string{"console", "CONx", "nulls", "COM10", "COM0", "LPT", "com", "aux-1", "task-0123abcd"}
+	for _, name := range append(append([]string(nil), reserved...), ordinary...) {
+		if !validTerminalWorktree(name) {
+			t.Fatalf("fixture: %q fails the name rule", name)
+		}
+	}
+	hostProjectsOnWindows = true
+	for _, name := range reserved {
+		if err := checkTerminalWorktreeName(`C:\Users\me\project`, name); !errors.Is(err, errTerminalWorktreeReserved) {
+			t.Errorf("%q in a Windows project: %v", name, err)
+		}
+		if err := checkTerminalWorktreeName(clientMountRoot+"/0123456789abcdef0123456789abcdef", name); err != nil {
+			t.Errorf("%q in a shared client folder: %v", name, err)
+		}
+	}
+	for _, name := range ordinary {
+		if err := checkTerminalWorktreeName(`C:\Users\me\project`, name); err != nil {
+			t.Errorf("%q in a Windows project: %v", name, err)
+		}
+	}
+	hostProjectsOnWindows = false
+	for _, name := range reserved {
+		if err := checkTerminalWorktreeName("/home/me/project", name); err != nil {
+			t.Errorf("%q in a project elsewhere: %v", name, err)
+		}
 	}
 }
 

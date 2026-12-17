@@ -25,6 +25,21 @@ export function terminalWorktreeNameValid(name) {
   return value === "" || WORKTREE_NAME.test(value) && !/^[0-9]+$/.test(value);
 }
 
+// Names Windows keeps for devices: a project folder on a Windows computer
+// cannot hold a worktree of such a name (terminal_worktree.go).
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+// A project folder of a Windows computer: C:\… or \\server\share.
+export const windowsProjectPath = (path) => /^[A-Za-z]:[\\/]|^\\\\/.test(String(path ?? ""));
+
+// What keeps a worktree name from being used in the project at path: "" for
+// none, "invalid" against the rule above, "reserved" for a Windows device
+// name in a Windows project folder.
+export function terminalWorktreeNameProblem(name, path) {
+  if (!terminalWorktreeNameValid(name)) return "invalid";
+  return windowsProjectPath(path) && WINDOWS_DEVICE.test(String(name ?? "").trim()) ? "reserved" : "";
+}
+
 // The request's worktree field: absent when the option is off, "" for a
 // generated name.
 export function terminalWorktreeRequest(enabled, name) {

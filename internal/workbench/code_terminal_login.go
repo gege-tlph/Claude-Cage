@@ -26,6 +26,9 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 		if err := checkTerminalWorktreeProject(input.Workspace); err != nil {
 			return nil, err
 		}
+		if err := checkTerminalWorktreeName(input.Workspace, *input.Worktree); err != nil {
+			return nil, err
+		}
 	}
 	ctx, done, err := s.beginActivity(epoch)
 	if err != nil {

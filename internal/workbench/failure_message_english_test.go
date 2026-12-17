@@ -78,7 +78,7 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 	}
 	// The worktree option of a new Claude Code terminal (terminal_worktree.go).
 	for _, err := range []error{errTerminalWorktreeName, errTerminalWorktreeKind, errTerminalWorktreeLauncher,
-		errTerminalWorktreeGit, errTerminalWorktreeLost, errTerminalWorktreeBusy} {
+		errTerminalWorktreeGit, errTerminalWorktreeLost, errTerminalWorktreeBusy, errTerminalWorktreeReserved} {
 		checkFailure(err)
 	}
 	for _, sent := range []string{"上传窗口已关闭，请重新选择文件", "原文件窗口已关闭", "请先完成已打开的文件窗口", "每个文件不能超过 2 GB", "项目文件夹尚未连接，请重新打开项目", "目标没有接收文件，请点击支持附件的输入框后重试", "上传已取消", "当前窗口没有请求文件夹", "文件夹正在交给应用", "文件位置无法读取", "下载服务不可用", "文件请求过大", "请选择项目文件夹"} {

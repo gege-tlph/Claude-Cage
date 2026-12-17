@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -44,7 +45,20 @@ var (
 	errTerminalWorktreeBusy = usererror.Fail("新建终端",
 		"原因是这个项目已有打开的终端在用同名的独立工作树（名称不分大小写）",
 		"换一个名称，或留空自动生成", nil)
+	errTerminalWorktreeReserved = usererror.Fail("新建终端",
+		"原因是项目文件夹在 Windows 上，独立工作树名称不能用 Windows 保留的设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9）",
+		"换一个名称，或留空自动生成", nil)
 )
+
+// windowsDeviceName matches, in any case, the names Windows keeps for
+// devices. The share of a project folder on a Windows computer refuses to
+// create a file or folder of such a name (reversesshfs writableName), so
+// neither .claude/worktrees/<name> nor .git/worktrees/<name> can be made.
+var windowsDeviceName = regexp.MustCompile(`(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
+
+// hostProjectsOnWindows: this computer's project folders are Windows
+// folders.
+var hostProjectsOnWindows = runtime.GOOS == "windows"
 
 func validTerminalWorktree(name string) bool {
 	return terminalWorktreeName.MatchString(name) && strings.Trim(name, "0123456789") != ""
@@ -88,6 +102,17 @@ func checkTerminalWorktreeProject(workspace string) error {
 	info, err := os.Lstat(filepath.Join(workspace, ".git"))
 	if err != nil || !info.IsDir() {
 		return errTerminalWorktreeGit
+	}
+	return nil
+}
+
+// checkTerminalWorktreeName refuses a Windows device name for a project
+// folder on this Windows computer; elsewhere such a name is an ordinary
+// folder. A shared client folder is checked by its own share, which on a
+// Windows client refuses the folder the same way.
+func checkTerminalWorktreeName(workspace, name string) error {
+	if hostProjectsOnWindows && !isClientMountPath(workspace) && windowsDeviceName.MatchString(name) {
+		return errTerminalWorktreeReserved
 	}
 	return nil
 }

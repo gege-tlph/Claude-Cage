@@ -623,6 +623,9 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		if err := checkTerminalWorktreeProject(workspace); err != nil {
 			return nil, err
 		}
+		if err := checkTerminalWorktreeName(workspace, *input.Worktree); err != nil {
+			return nil, err
+		}
 		worktree = *input.Worktree
 		if s.terminals.worktreeInUse(workspace, worktree) {
 			return nil, errTerminalWorktreeBusy

@@ -7363,6 +7363,8 @@
   "工作树名称": "Worktree name",
   "英文字母、数字、- 和 _，字母或数字开头，最多 64 个字符，不能全是数字": "English letters, digits, - and _; starts with a letter or digit; up to 64 characters; not all digits",
   "名称无效": "Invalid name",
+  "Windows 保留名称": "Reserved by Windows",
+  "原因是项目文件夹在 Windows 上，独立工作树名称不能用 Windows 保留的设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9）": "the project folder is on Windows, and a separate worktree name can't be a device name Windows reserves (CON, PRN, AUX, NUL, COM1–9, LPT1–9)",
   "工作树 {0}": "Worktree {0}",
   "原因是独立工作树只能用不带参数的 claude 启动，当前的 Claude 终端启动命令不是 claude": "a separate worktree needs plain claude with no arguments, and the current Claude terminal command isn't claude",
   "在「设置 › 通用」把 Claude 终端启动命令改回 claude，或关掉「独立工作树」": "Set the Claude terminal command back to claude in Settings › General, or turn off \"Separate worktree\"",

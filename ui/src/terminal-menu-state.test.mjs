@@ -5,8 +5,10 @@ import {
   browserSignIn,
   defaultTerminalAccount,
   reconcileTerminalAccount,
+  terminalWorktreeNameProblem,
   terminalWorktreeNameValid,
   terminalWorktreeRequest,
+  windowsProjectPath,
 } from "./terminal-menu-state.mjs";
 
 test("worktree option sends one typed field and accepts only plain local names", () => {
@@ -20,6 +22,24 @@ test("worktree option sends one typed field and accepts only plain local names",
     "a b", "a;b", "$(id)", "`id`", "a'b", "ünicode", "x".repeat(65)]) {
     assert.equal(terminalWorktreeNameValid(name), false, name);
   }
+});
+
+test("a Windows device name cannot name a worktree in a Windows project folder", () => {
+  assert.equal(windowsProjectPath("C:\\Users\\me\\project"), true);
+  assert.equal(windowsProjectPath("d:/work/project"), true);
+  assert.equal(windowsProjectPath("\\\\server\\share\\project"), true);
+  assert.equal(windowsProjectPath("/Users/me/project"), false);
+  assert.equal(windowsProjectPath("/run/client-projects/0123456789abcdef0123456789abcdef"), false);
+  assert.equal(windowsProjectPath(undefined), false);
+  for (const name of ["CON", "con", "Prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9", " NUL "]) {
+    assert.equal(terminalWorktreeNameProblem(name, "C:\\Users\\me\\project"), "reserved", name);
+    assert.equal(terminalWorktreeNameProblem(name, "/Users/me/project"), "", name);
+  }
+  for (const name of ["", "console", "COM10", "COM0", "nulls", "aux-1"]) {
+    assert.equal(terminalWorktreeNameProblem(name, "C:\\Users\\me\\project"), "", name);
+  }
+  assert.equal(terminalWorktreeNameProblem("a.b", "C:\\Users\\me\\project"), "invalid");
+  assert.equal(terminalWorktreeNameProblem("12", "/Users/me/project"), "invalid");
 });
 
 test("defaultTerminalAccount switches away from auto when refreshed accounts have no assignable candidates", () => {

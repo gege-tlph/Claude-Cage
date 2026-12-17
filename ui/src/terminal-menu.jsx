@@ -13,7 +13,7 @@ import {
   defaultTerminalAccount,
   eligibleAutoAccounts,
   reconcileTerminalAccount,
-  terminalWorktreeNameValid,
+  terminalWorktreeNameProblem,
   terminalWorktreeRequest,
 } from "./terminal-menu-state.mjs";
 import { composingKey } from "./ime-key.mjs";
@@ -149,7 +149,8 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${accountName(a, masked)}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
     const signInWaits = (a) => installRunning && browserSignIn(a);
     const chosenWaits = signInWaits(accounts.find(a => a.id === account));
-    const worktreeInvalid = worktree && !terminalWorktreeNameValid(worktreeName);
+    const worktreeProblem = worktree ? terminalWorktreeNameProblem(worktreeName, choice.path) : "";
+    const worktreeInvalid = Boolean(worktreeProblem);
     const createDisabled = busy || chosenWaits || (autoDisabled && account === "auto") || worktreeInvalid;
     const create = () => onSelect("claude", account, handoff, terminalWorktreeRequest(worktree, worktreeName));
     return float(<div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
@@ -178,7 +179,7 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
           aria-invalid={worktreeInvalid || undefined} aria-describedby={worktreeInvalid ? "terminal-worktree-state" : undefined}
           onChange={event => setWorktreeName(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !composingKey(event) && !createDisabled) { event.preventDefault(); create(); } }} />
-        {worktreeInvalid && <small id="terminal-worktree-state" role="status">{tr("名称无效")}</small>}
+        {worktreeInvalid && <small id="terminal-worktree-state" role="status">{worktreeProblem === "reserved" ? tr("Windows 保留名称") : tr("名称无效")}</small>}
       </div>}
       <div className="popup-menu-footer">
         <button type="button" className="primary" disabled={createDisabled}
