@@ -441,6 +441,17 @@ sync
 `, plan.Nonce, plan.ParentDisk, plan.TargetDiskBytes)
 }
 
+// DiskTableCheckError is ShrinkColdDiskImage's refusal by the read-only
+// partition table check of a raw disk: the disk file was neither copied nor
+// written.
+type DiskTableCheckError struct{ Err error }
+
+func (e *DiskTableCheckError) Error() string {
+	return fmt.Sprintf("校验磁盘分区表失败，已保留原磁盘未作改动：%v", e.Err)
+}
+
+func (e *DiskTableCheckError) Unwrap() error { return e.Err }
+
 // ShrinkColdDiskImage shrinks and compacts the stopped VM disk image in
 // instanceDir to targetDiskGiB while preserving reversible backups until
 // CommitDiskShrink is called after the VM restarts cleanly.
@@ -478,7 +489,7 @@ func ShrinkColdDiskImage(ctx context.Context, instanceDir string, targetDiskGiB 
 		layout, validateErr := validateGPTShrink(readOnly, targetBytes)
 		closeErr := readOnly.Close()
 		if validateErr != nil {
-			return fmt.Errorf("校验磁盘分区表失败，已保留原磁盘未作改动：%w", validateErr)
+			return &DiskTableCheckError{validateErr}
 		}
 		if closeErr != nil {
 			return closeErr

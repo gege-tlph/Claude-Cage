@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -249,6 +250,39 @@ func TestShrinkColdDiskImageRawCommitAndRollback(t *testing.T) {
 	for _, p := range []string{diskPath + diskBackupSuffix, yamlPath + limaYAMLBackupSuffix} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("backup left behind after commit: %s", p)
+		}
+	}
+}
+
+// A partition table the host check rejects leaves the disk file, its size
+// and lima.yaml as they were, without a backup, and names the refusal.
+func TestShrinkColdDiskImageTableRefusalKeepsTheDisk(t *testing.T) {
+	dir := t.TempDir()
+	diskPath := filepath.Join(dir, "disk")
+	yamlPath := filepath.Join(dir, "lima.yaml")
+	const origBytes = 20 << 30
+	const targetGiB = 16
+	beyond := uint64((int64(targetGiB)<<30)/512) + 4096
+	buildTestGPTImage(t, diskPath, origBytes, [][2]uint64{{2048, 262143}, {262144, beyond}})
+	yaml := "cpus: 2\nmemory: \"4GiB\"\ndisk: \"20GiB\"\n"
+	if err := os.WriteFile(yamlPath, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := ShrinkColdDiskImage(context.Background(), dir, targetGiB)
+	var refusal *DiskTableCheckError
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "exceeds target disk usable end") {
+		t.Fatalf("err = %v, want the partition table refusal", err)
+	}
+	info, statErr := DiskImageUsage(dir)
+	if statErr != nil || info.VirtualBytes != origBytes {
+		t.Fatalf("virtual bytes = %d, want %d (err=%v)", info.VirtualBytes, origBytes, statErr)
+	}
+	if y, _ := os.ReadFile(yamlPath); string(y) != yaml {
+		t.Fatalf("lima.yaml changed: %q", y)
+	}
+	for _, p := range []string{diskPath + diskBackupSuffix, yamlPath + limaYAMLBackupSuffix} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("backup made for a refused shrink: %s", p)
 		}
 	}
 }
