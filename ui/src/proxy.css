@@ -633,6 +633,14 @@ button.proxy-region-group-header:hover:not(:disabled) {
 .proxy-notice {
   color: var(--success);
 }
+/* An import's line (proxy-settings.jsx noticeLine): the count, then 跳过 N 个
+   · 查看原因 when some were skipped, whose reasons open on a row of their own. */
+.proxy-notice:has(.proxy-notice-body) { align-items: flex-start; }
+.proxy-notice:has(.proxy-notice-body) > svg { flex: none; margin-top: 2px; }
+.proxy-notice-body { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
+.proxy-notice-body .proxy-source-skipped { margin-top: 0; color: var(--ink); }
+.proxy-notice-body .proxy-source-skipped[open] { flex-basis: 100%; }
+.proxy-notice + .proxy-toolbar { margin-top: 10px; }
 .proxy-loading {
   padding: 20px 0;
 }

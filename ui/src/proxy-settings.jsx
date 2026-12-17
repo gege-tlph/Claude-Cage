@@ -138,6 +138,11 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   // tag flashes: the row's box took in 添加订阅 and was lower than it.
   const [pickCue, setPickCue] = useState(0);
   const nodeHeading = useRef(null);
+  const noticeRef = useRef(null);
+  // An import's line shows where the list starts, in view.
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [notice]);
   const editRoute = ({ route: next, active }) => { setRouteDraft(next); setActiveHop(active); if (active >= 0) setPickCue((n) => n + 1); };
   const tabChosen = useRef(false);
   useEffect(() => {
@@ -301,7 +306,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         const dropped = input.confirm_refresh && !updated.selected && !updated.network_open;
         setNotice(
           importedSource && !input.confirm_refresh
-            ? tr("已导入 {0} 个节点，跳过 {1} 个", importedSource.nodes.length, importedSource.skipped?.length || 0)
+            ? { source: importedSource, refreshed: action === "refresh" }
             : dropped
               ? action === "refresh" ? tr("订阅已更新，网络已断开") : tr("配置已导入，网络已断开")
               : "",
@@ -725,6 +730,30 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (onTool) return onTool(name);
     throw new Error(name);
   };
+  // The line over the node list after an import or an update (notice): the
+  // source's name and node count, and only when some were skipped, how many,
+  // with the reasons folded under it as on the 订阅 tab. Other notices are
+  // their one sentence.
+  const noticeLine = notice && (
+    <div role="status" className="proxy-notice" ref={noticeRef}>
+      <Check size={14} />
+      {typeof notice === "string" ? localizeBackendMessage(notice, tr) : <span className="proxy-notice-body">
+        {tr(notice.refreshed ? "已更新 {0} · {1} 个节点" : "已导入 {0} · {1} 个节点", notice.source.name, notice.source.nodes.length)}
+        {notice.source.skipped?.length > 0 && <details className="proxy-source-skipped">
+          <summary>{tr("跳过 {0} 个 · 查看原因", notice.source.skipped.length)}</summary>
+          <ul>
+            {notice.source.skipped.map((issue) => (
+              <li key={issue.index}>
+                {tr("第 {0} 个节点", issue.index)}
+                {issue.name && `「${issue.name}」`}
+                {issue.type && `（${issue.type}）`}：{localizeBackendMessage(issue.reason, tr)}
+              </li>
+            ))}
+          </ul>
+        </details>}
+      </span>}
+    </div>
+  );
   const failureBlock = (className) => error && (failure
     ? <FailureCard compact failure={failure} hide={["settings:network"]} onTool={proxyTool} />
     : <div role="alert" className={className}><SafetyMessage message={error} /></div>);
@@ -1014,6 +1043,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               </button>
             </div>
           )}
+          {notice && noticeLine}
           <div className="proxy-toolbar">
             <div className="proxy-search">
               <Search size={15} aria-hidden="true" />
@@ -1166,6 +1196,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               {tr("添加订阅")}
             </button>
           </div>
+          {notice && noticeLine}
           {proxy.sources.map((s) => (
             <div className="proxy-source" key={s.id}>
               <div>
@@ -1698,12 +1729,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         </p>
       )}
       {!form && !(tab === "nodes" && allNodes.length > 0) && failureBlock("error-message")}
-      {notice && (
-        <p role="status" className="proxy-notice">
-          <Check size={14} />
-          {localizeBackendMessage(notice, tr)}
-        </p>
-      )}
+      {notice && tab !== "nodes" && tab !== "sources" && noticeLine}
     </div>
   );
 }

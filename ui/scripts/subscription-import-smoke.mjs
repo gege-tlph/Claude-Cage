@@ -73,7 +73,7 @@ try {
  - {name: 依赖不兼容节点, type: http, server: example.com, port: 8080, dialer-proxy: 不兼容节点}
 `;
   await importYAML("兼容性验证", mixed);
-  await page.locator(".proxy-notice").filter({ hasText: "已导入 3 个节点，跳过 2 个" }).waitFor();
+  await page.locator(".proxy-notice").filter({ hasText: "已导入 兼容性验证 · 3 个节点" }).locator("summary").filter({ hasText: "跳过 2 个 · 查看原因" }).waitFor();
   const state = () => page.evaluate(() => fetch("/api/proxy").then((response) => response.json()));
   const imported = await state();
   assert.equal(imported.sources[0].nodes.length, 3);
@@ -91,7 +91,7 @@ try {
     assert.ok(!JSON.stringify(imported).includes(secret), "Public import status leaked a field value");
   }
   await importYAML("第二来源", "proxies: [{name: 备用节点, type: http, server: 127.0.0.1, port: 8080}]");
-  await page.locator(".proxy-notice").filter({ hasText: "已导入 1 个节点，跳过 0 个" }).waitFor();
+  await page.locator(".proxy-notice").filter({ hasText: "已导入 第二来源 · 1 个节点" }).waitFor();
   const details = page.locator(".proxy-source-skipped").first();
   const summary = details.locator("summary");
   const secondSource = page.locator(".proxy-source").nth(1);

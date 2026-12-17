@@ -164,7 +164,7 @@ try {
   await page.locator(".proxy-import").evaluate((element) => element.scrollIntoView({ block: "start" }));
   await page.screenshot({ path: path.join(output, "dark.png"), fullPage: true });
   await submit.click();
-  await expectText(page.locator(".proxy-notice"), "已导入 1 个节点");
+  await expectText(page.locator(".proxy-notice"), "已导入 我的来源 · 1 个节点");
   assert.equal(imports.length, 1);
   assert.equal(imports[0].content, yaml + "# 已编辑\n");
   assert.equal(imports[0].name, "我的来源");
