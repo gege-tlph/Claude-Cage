@@ -126,34 +126,41 @@ func TestAccountBrowserRouteIsConfirmedBeforeItIsAdded(t *testing.T) {
 func TestAccountRouteClosesTheAccountWindowsFirst(t *testing.T) {
 	own := "desktop-" + routeAccountA + ".service"
 	for _, tc := range []struct {
-		name     string
-		core     bool
-		browser  bool
-		instance string   // DesktopInstanceID
-		restored bool     // signed in to the restored default Desktop
-		units    []string // running
-		stops    string
-		recovery string
-		failure  error // its own Desktop did not close
-		all      error // none of the running ones closed
+		name      string
+		core      bool
+		browser   bool
+		instance  string   // DesktopInstanceID
+		browserAt string   // BrowserInstanceID, when not the Desktop's
+		restored  bool     // signed in to the restored default Desktop
+		units     []string // running
+		stops     string
+		recovery  string
+		failure   error // its own Desktop did not close
+		all       error // none of the running ones closed
 	}{
-		{"browser restart", true, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartClose, errAccountBrowserClose, errAccountBrowserClose},
-		{"browser no core", false, true, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmClose, errAccountBrowserClose, errAccountBrowserClose},
-		{"desktop restart", true, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
-		{"desktop no core", false, false, routeAccountA, false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
-		{"earlier desktop", false, false, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
-		{"default desktop", true, false, "default", false, []string{"desktop-session.service"}, "stop:default", accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"browser restart", true, true, routeAccountA, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartClose, errAccountBrowserClose, errAccountBrowserClose},
+		{"browser no core", false, true, routeAccountA, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmClose, errAccountBrowserClose, errAccountBrowserClose},
+		{"desktop restart", true, false, routeAccountA, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmRestartCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"desktop no core", false, false, routeAccountA, "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		{"earlier desktop", false, false, "", "", false, []string{own}, "stop:" + routeAccountA, accountRouteConfirmCloseDesktop, errAccountDesktopClose, errAccountDesktopClose},
+		// An account on the default Desktop: the question and the failures
+		// name the default Desktop, and its browser in a display of its own
+		// when that runs.
+		{"default desktop", true, false, "default", "", false, []string{"desktop-session.service"}, "stop:default", accountRouteConfirmRestartClose + accountRouteConfirmDefaultOnly, errRestoredDefaultClose, errRestoredDefaultClose},
+		{"default desktop and browser", true, true, "default", routeAccountA, false, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose + accountRouteConfirmBrowserDefault, errAccountBrowserClose, errAccountBrowserDefaultClose},
+		{"default desktop, browser closed", false, true, "default", routeAccountA, false, []string{"desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmClose + accountRouteConfirmDefaultOnly, errRestoredDefaultClose, errRestoredDefaultClose},
+		{"default desktop closed, browser open", false, true, "default", routeAccountA, false, []string{own}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmClose, errAccountBrowserClose, errAccountBrowserClose},
 		// The restored default Desktop runs as the account too: the question
 		// and the failures name it (review S4).
-		{"restored default", false, false, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop + accountRouteConfirmDefault, errAccountDesktopClose, errAccountDesktopsClose},
-		{"restored default browser", true, true, routeAccountA, true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose + accountRouteConfirmDefault, errAccountBrowserClose, errAccountBrowserDesktopsClose},
-		{"restored default only", false, false, routeAccountA, true, []string{"desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop + accountRouteConfirmDefault, errRestoredDefaultClose, errRestoredDefaultClose},
+		{"restored default", false, false, routeAccountA, "", true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmCloseDesktop + accountRouteConfirmDefault, errAccountDesktopClose, errAccountDesktopsClose},
+		{"restored default browser", true, true, routeAccountA, "", true, []string{own, "desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmRestartClose + accountRouteConfirmDefault, errAccountBrowserClose, errAccountBrowserDesktopsClose},
+		{"restored default only", false, false, routeAccountA, "", true, []string{"desktop-session.service"}, "stop:" + routeAccountA + ",stop:default", accountRouteConfirmClose + accountRouteConfirmDefaultOnly, errRestoredDefaultClose, errRestoredDefaultClose},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			running := tc.core
 			s, ids := routeApplyServer(t, &running)
 			list := claudeAccountList{Accounts: []claudeAccount{
-				{ID: routeAccountA, Source: "managed", Email: "a@example.test", Status: "ready", Enabled: true, BrowserProfile: tc.browser, DesktopInstanceID: tc.instance},
+				{ID: routeAccountA, Source: "managed", Email: "a@example.test", Status: "ready", Enabled: true, BrowserProfile: tc.browser, DesktopInstanceID: tc.instance, BrowserInstanceID: tc.browserAt},
 			}}
 			if tc.restored {
 				list.RestoredDefault = &restoredDefaultDesktop{AccountID: routeAccountA}

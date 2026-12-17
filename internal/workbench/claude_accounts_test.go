@@ -519,7 +519,7 @@ func TestClaudeDraftCancelClosesItsBrowserOnceAgreed(t *testing.T) {
 		calls = append(calls, action+":"+id)
 		return stop()
 	}
-	refusal := draftWindowsOpenError{browser: true}.Error()
+	refusal := "撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。"
 	kept := func(w *httptest.ResponseRecorder) {
 		t.Helper()
 		if w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != draftCloseRecovery || !strings.Contains(w.Body.String(), refusal) {
@@ -554,6 +554,64 @@ func TestClaudeDraftCancelClosesItsBrowserOnceAgreed(t *testing.T) {
 	}
 	if list, _ := s.loadClaudeAccounts(); list.find(draft) != nil || strings.Join(calls, ",") != "stop:"+instance {
 		t.Fatalf("draft kept or not closed: %v %v", list.Accounts, calls)
+	}
+}
+
+// An account whose Desktop is the default Desktop, with its browser in a
+// display of its own: deleting it or undoing its adding names what runs, the
+// default Desktop when that is what runs.
+func TestAccountOnTheDefaultDesktopNamesWhatRuns(t *testing.T) {
+	id := strings.Repeat("a", 24)
+	browserUnit, defaultUnit := "desktop-"+id+".service", "desktop-session.service"
+	for _, tc := range []struct {
+		browser, desktop bool
+		remove, cancel   string
+	}{
+		{false, true, "删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。",
+			"撤销添加失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。"},
+		{true, true, "删除账号失败，原因是该账号的浏览器和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。",
+			"撤销添加失败，原因是该账号的浏览器和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。"},
+		{true, false, "删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。",
+			"撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。"},
+	} {
+		for _, draft := range []bool{false, true} {
+			s := testServer(t)
+			a := claudeAccount{ID: id, Number: 1, Source: "managed", Status: "ready", Email: "work@example.org", Organization: "work", Enabled: true,
+				BrowserProfile: true, BrowserInstanceID: id, DesktopInstanceID: "default"}
+			action, want := "delete", tc.remove
+			if draft {
+				a.Status, a.Email, a.Organization, a.Enabled = "signed_out", "", "", false
+				action, want = "cancel", tc.cancel
+			}
+			if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{a}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+				t.Fatal(err)
+			}
+			s.claudeAccounts.discardProfile = func(context.Context, string) error { return nil }
+			state := func(running bool) string {
+				if running {
+					return "active"
+				}
+				return "inactive"
+			}
+			states := map[string]string{browserUnit: state(tc.browser), defaultUnit: state(tc.desktop)}
+			s.desktopUnitState = func(unit string) (string, error) {
+				state, ok := states[unit]
+				if !ok {
+					t.Errorf("unit %s", unit)
+				}
+				return state, nil
+			}
+			w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"`+action+`","id":"`+id+`"}`, true)
+			if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%+v %s: %d %s", tc, action, w.Code, w.Body.String())
+			}
+			if list, _ := s.loadClaudeAccounts(); list.find(id) == nil {
+				t.Errorf("%+v %s: removed while its windows run", tc, action)
+			}
+		}
 	}
 }
 

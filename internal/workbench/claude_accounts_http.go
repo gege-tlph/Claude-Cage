@@ -329,20 +329,21 @@ func (s *Server) updateClaudeAccounts(ctx context.Context, input claudeAccountIn
 }
 
 // draftWindowsOpenError: the draft to undo has its browser or Desktop
-// running. A window asks first (draftCloseRecovery) and, once the user
-// agreed, they close and the draft goes (live test 12-13: the refusal came
-// only after the question); other callers get the refusal.
-type draftWindowsOpenError struct{ browser bool }
+// running (open, units of accountDesktopUnits). A window asks first
+// (draftCloseRecovery) and, once the user agreed, they close and the draft
+// goes (live test 12-13: the refusal came only after the question); other
+// callers get the refusal.
+type draftWindowsOpenError struct {
+	account claudeAccount
+	open    []accountDesktop
+}
 
 // draftCloseRecovery is the X-Cage-Recovery of draftWindowsOpenError; the
 // reply carries confirm_close.
 const draftCloseRecovery = "account-cancel-confirm-close"
 
 func (e draftWindowsOpenError) Error() string {
-	if e.browser {
-		return "撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。"
-	}
-	return "撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。"
+	return accountWindowsRunningError(e.account, e.open, false).Error()
 }
 
 // Terminal admission holds op through publication. Cancellation must not
@@ -370,7 +371,7 @@ func (s *Server) cancelClaudeDraft(id string, confirmClose bool) (claudeAccountL
 		// Closed without the account lock, which the page's reads take; the
 		// draft is checked again afterwards.
 		if s.closeAccountWindows(s.operationContext(), *closing) != nil {
-			return list, draftWindowsOpenError{browser: closing.account.BrowserProfile}
+			return list, draftWindowsOpenError{account: closing.account, open: closing.open}
 		}
 		list, _, err = s.removeClaudeDraft(id, false, &discard)
 	}
@@ -418,7 +419,7 @@ func (s *Server) removeClaudeDraft(id string, confirmClose bool, discard *string
 			if confirmClose {
 				return list, &accountWindows{account: *a, desktops: accountDesktopUnits(&list, *a), open: open}, nil
 			}
-			return list, nil, draftWindowsOpenError{browser: a.BrowserProfile}
+			return list, nil, draftWindowsOpenError{account: *a, open: open}
 		}
 	}
 	if a.DesktopInstanceID != "" {
@@ -526,22 +527,10 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再删除账号")
 		}
 		if len(open) > 0 {
-			// The restored default Desktop signed in as the account is named
-			// (review S4).
-			if runsRestoredDefault(open) {
-				switch {
-				case len(open) == 1:
-					return list, errors.New("删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。")
-				case a.BrowserProfile:
-					return list, errors.New("删除账号失败，原因是该账号的浏览器、Desktop 和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。")
-				default:
-					return list, errors.New("删除账号失败，原因是该账号的 Desktop 和默认 Desktop 仍在运行。解决建议：关闭这两个 Desktop 后重试。")
-				}
-			}
-			if a.BrowserProfile {
-				return list, errors.New("删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
-			}
-			return list, errors.New("删除账号失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
+			// Named are the windows that run: the account's browser, its
+			// Desktop, and the default Desktop running as it, its own or the
+			// restored one.
+			return list, accountWindowsRunningError(*a, open, true)
 		}
 		if a.ProxyNodeID != "" {
 			if err := s.checkAccountNetworkIdle(checkCtx, a.ID, "无法确认账号进程状态，暂未删除账号", "该账号仍有后台进程，请结束后再删除账号"); err != nil {

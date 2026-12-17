@@ -73,6 +73,11 @@ test("a route that closes the account's windows is agreed to as asked", async ()
     ["account-route-confirm-restart-close-default", { confirm_apply: true, confirm_close: true }],
     ["account-route-confirm-close-desktop-default", { confirm_close: true }],
     ["account-route-confirm-restart-close-desktop-default", { confirm_apply: true, confirm_close: true }],
+    // An account on the default Desktop: that Desktop, with its browser or alone.
+    ["account-route-confirm-close-browser-default", { confirm_close: true }],
+    ["account-route-confirm-restart-close-browser-default", { confirm_apply: true, confirm_close: true }],
+    ["account-route-confirm-close-default-only", { confirm_close: true }],
+    ["account-route-confirm-restart-close-default-only", { confirm_apply: true, confirm_close: true }],
   ]) {
     const sent = [];
     const asked = [];
