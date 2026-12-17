@@ -123,6 +123,48 @@ func TestOutboundInterfaceSettingAppliesTheNodeAgain(t *testing.T) {
 	}
 }
 
+// The network closes before a new card is saved. When the settings cannot
+// be written, it stays closed with that reason, and the failure says the
+// card is still the previous one; the full check can open it there again.
+func TestOutboundInterfaceNotSavedKeepsTheNetworkClosedWithItsReason(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	grantTestGate(t, gate)
+	s.publishGate(gate.Status())
+	oldReapply, oldName := reapplyAfterSettings, managedproxy.OutboundInterface()
+	t.Cleanup(func() {
+		reapplyAfterSettings = oldReapply
+		managedproxy.SetOutboundInterface(oldName)
+	})
+	reapplyAfterSettings = func(*Server) error {
+		t.Fatal("a card that was not saved was applied")
+		return nil
+	}
+	// workbench.json cannot be replaced.
+	blocked := filepath.Join(s.profile, "workbench.json")
+	_ = os.Remove(blocked)
+	if err := os.MkdirAll(filepath.Join(blocked, "in-the-way"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := cage.Load(s.configPath)
+	input := settingsView(cfg, s.preferences)
+	input.OutboundInterface = "Ethernet"
+	_, p, err := proposedSettings(input, cfg, s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.apply(savedProfile{cfg, p}, true)
+	f, ok := usererror.AsFailure(err)
+	if !ok || f.Lead != "应用设置失败" || f.Reason != "原因是设置文件无法写入，出口网卡仍是原来的" || f.Next != "重新检测" || len(f.Tools) != 1 || f.Tools[0] != usererror.ToolRecheck {
+		t.Fatalf("failure %v", err)
+	}
+	if status := gate.Status(); status.Mode != cage.GateClosed || status.Reason != "出口网卡没有保存" {
+		t.Fatalf("gate %s: %q", status.Mode, status.Reason)
+	}
+	if s.preferences.OutboundInterface != "" || managedproxy.OutboundInterface() != oldName {
+		t.Fatalf("the card changed: %q", s.preferences.OutboundInterface)
+	}
+}
+
 // Clients predating D31 omit the field; the saved card stays.
 func TestOlderSettingsClientKeepsOutboundInterface(t *testing.T) {
 	s := testServer(t)

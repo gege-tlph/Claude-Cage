@@ -1059,6 +1059,7 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 			return err
 		}
 	}
+	cardClosed := false
 	if oldPrefs.OutboundInterface != v.Preferences.OutboundInterface && s.proxyCoreWanted() {
 		// The running core is still bound to the previous card. Close before
 		// the new card is saved: when binding it fails below, the network
@@ -1066,6 +1067,18 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 		if err := s.closeProxyGate("出口网卡已更改"); err != nil {
 			return err
 		}
+		cardClosed = s.vmRunning()
+	}
+	// notSaved: the settings could not be written after the network closed
+	// for the new card. The network stays closed, now for that reason; the
+	// core still runs on the previous card, and the full check opens it
+	// again there.
+	notSaved := func(err error) error {
+		if !cardClosed {
+			return err
+		}
+		_ = s.closeProxyGate("出口网卡没有保存")
+		return usererror.Fail("应用设置", "原因是设置文件无法写入，出口网卡仍是原来的", "重新检测", err, usererror.ToolRecheck)
 	}
 	if v.Config.RequireManagedProxy(s.profile) == nil {
 		err = s.saveExitPolicyConfig(v.Config)
@@ -1080,7 +1093,7 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 		}
 	}
 	if err != nil {
-		return err
+		return notSaved(err)
 	}
 	// Only the fields this save changes are written: a switch saved on its
 	// own while the job ran (GPU 加速 in the status bar, the browser's home
@@ -1092,7 +1105,7 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	}); err != nil {
 		_ = writePrivate(s.configPath, old)
 		_ = cage.SaveDNSOptions(s.configPath, old.DNS)
-		return err
+		return notSaved(err)
 	}
 	s.mu.Lock()
 	token, ready := s.credentials.Token, s.ready

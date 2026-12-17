@@ -5162,6 +5162,8 @@
   "代理配置无法读取，外网保持关闭": "The proxy configuration can't be read; internet access stays closed",
   "物理网卡已变化，正在重新绑定代理并检查出口": "The physical network adapter changed; rebinding the proxy and checking the exit",
   "出口网卡已更改": "The outbound network adapter changed",
+  "出口网卡没有保存": "The outbound network adapter wasn't saved",
+  "原因是设置文件无法写入，出口网卡仍是原来的": "the settings file couldn't be written; the outbound network adapter is still the previous one",
   "代理节点路由接口已变化，正在重新绑定代理并检查出口": "The proxy node's route interface changed; rebinding the proxy and checking the exit",
   "无法取得云端一次性入口": "Can't get a one-time cloud entry",
   "云端入口无效": "Invalid cloud entry",
