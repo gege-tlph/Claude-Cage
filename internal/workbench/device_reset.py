@@ -293,6 +293,15 @@ def read_text_safe(path: Path) -> str:
         return ""
 
 
+def cpu_model_name(cpuinfo: Path) -> str:
+    """The processor name the environment sees (first "model name" line)."""
+    for line in read_text_safe(cpuinfo).splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "model name":
+            return value.strip()
+    return ""
+
+
 class DeviceResetter:
     def __init__(
         self,
@@ -302,7 +311,9 @@ class DeviceResetter:
         dbus_dir: Path = Path("/var/lib/dbus"),
         ext_root: Path = Path("/usr/local/lib"),
         live_system: bool = True,
+        cpuinfo: Path = Path("/proc/cpuinfo"),
     ):
+        self.cpuinfo = cpuinfo
         self.work_home = work_home
         self.browser_home = browser_home
         self.etc_dir = etc_dir
@@ -374,6 +385,7 @@ class DeviceResetter:
             "version": 1,
             "hostname": hostname,
             "machine_id_prefix": mid_prefix,
+            "cpu_name": cpu_model_name(self.cpuinfo),
             "items": items,
             "batches": self.list_batches(),
         }

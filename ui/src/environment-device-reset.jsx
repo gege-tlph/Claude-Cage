@@ -283,7 +283,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
   const [runtimeLabel, runtimeDetail] = info?.runtime_kind === "vz"
     ? [tr("Apple Virtualization"), tr("Apple Virtualization（可轮换 Machine Identifier、MAC、主机名、machine-id 与设备配置；框架不开放自定义 SMBIOS）")]
     : info?.runtime_kind === "qemu"
-      ? [tr("QEMU 虚拟机"), tr("QEMU 虚拟机（可轮换 UUID、SMBIOS Type 1/2/3 序列号、MAC、主机名、machine-id 与设备配置）")]
+      ? [tr("QEMU 虚拟机"), tr("QEMU 虚拟机（可轮换 UUID、SMBIOS Type 1/2/3 序列号、CPU 型号、MAC、主机名、machine-id 与设备配置）")]
       : info?.runtime_kind === "container"
         ? [tr("Linux 容器"), tr("Linux 容器（可轮换主机名、machine-id、MAC 与资料；彻底换新机可重建容器身份，宿主内核不变）")]
         : ["", ""];
@@ -314,6 +314,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             <div><span>{tr("网卡 MAC")}</span><strong>{info.current?.mac_suffix || "—"}</strong></div>
             <div><span>{tr("机器 UUID")}</span><strong>{info.current?.uuid_prefix ? `${info.current.uuid_prefix}…` : "—"}</strong></div>
             <div><span>{tr("系统 machine-id")}</span><strong>{info.current?.machine_id_prefix ? `${info.current.machine_id_prefix}…` : "—"}</strong></div>
+            {info.runtime_kind === "qemu" && <div><span>{tr("CPU 型号")}</span><strong>{info.current?.cpu_name || "—"}</strong></div>}
             <div><span>{tr("Linux 账户")}</span><strong>{info.current?.username || "—"} / {info.current?.browser_username || "—"}</strong></div>
             <div><span>{tr("音频与显示")}</span><strong>{[info.current?.audio_description, info.current?.display_size].filter(Boolean).join(" · ") || "—"}</strong></div>
           </div>

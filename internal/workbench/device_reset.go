@@ -45,6 +45,7 @@ type deviceResetSummary struct {
 	MACSuffix             string `json:"mac_suffix,omitempty"`
 	UUIDPrefix            string `json:"uuid_prefix,omitempty"`
 	MachineIDPrefix       string `json:"machine_id_prefix,omitempty"`
+	CPUName               string `json:"cpu_name,omitempty"`
 	SystemSerialSuffix    string `json:"system_serial_suffix,omitempty"`
 	Username              string `json:"username,omitempty"`
 	BrowserUsername       string `json:"browser_username,omitempty"`
@@ -185,6 +186,7 @@ type guestResetInspectResponse struct {
 	Version         int                 `json:"version"`
 	Hostname        string              `json:"hostname"`
 	MachineIDPrefix string              `json:"machine_id_prefix"`
+	CPUName         string              `json:"cpu_name"`
 	Items           []deviceResetTarget `json:"items"`
 	Batches         []deviceResetBatch  `json:"batches"`
 }
@@ -895,13 +897,14 @@ func (s *Server) deviceResetStatusHandler(w http.ResponseWriter, r *http.Request
 	runtimeKind, id, _ := s.detectRuntimeAndIdentity(ctx)
 	status.RuntimeKind = runtimeKind
 
-	var guestHostname, guestMidPrefix string
+	var guestHostname, guestMidPrefix, guestCPUName string
 	if ready {
 		if data, inspectErr := s.runGuestDeviceReset(ctx, map[string]any{"action": "inspect"}); inspectErr == nil {
 			var inspected guestResetInspectResponse
 			if json.Unmarshal(data, &inspected) == nil && inspected.Version == 1 {
 				guestHostname = inspected.Hostname
 				guestMidPrefix = inspected.MachineIDPrefix
+				guestCPUName = inspected.CPUName
 				if len(inspected.Items) > 0 {
 					status.Targets = inspected.Items
 				}
@@ -912,6 +915,7 @@ func (s *Server) deviceResetStatusHandler(w http.ResponseWriter, r *http.Request
 		}
 	}
 	status.Current = buildDeviceSummary(profile, id, runtimeKind, guestHostname, guestMidPrefix)
+	status.Current.CPUName = guestCPUName
 	jsonReply(w, status)
 }
 

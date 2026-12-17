@@ -467,6 +467,25 @@ func explicitCPUType(y *limatype.LimaYAML) bool {
 	return qemuOpts.CPUType[*y.Arch] != ""
 }
 
+// guestCPUName is the model-id option that shows the guest another name of
+// the host's processor design (cpuchoice.GuestName), or "" to keep the
+// host's name.
+func guestCPUName(instanceDir string, y *limatype.LimaYAML) string {
+	identity := ""
+	if y.GuestIdentity != nil {
+		identity = y.GuestIdentity.UUID
+	}
+	cpus := 1
+	if y.CPUs != nil {
+		cpus = *y.CPUs
+	}
+	name := cpuchoice.GuestName(instanceDir, identity, cpus)
+	if name == "" {
+		return ""
+	}
+	return ",model-id=" + strings.ReplaceAll(name, ",", ",,")
+}
+
 func resolveCPUType(y *limatype.LimaYAML, qemuVersion *semver.Version) string {
 	cpuType := defaultCPUType(qemuVersion)
 	var overrideCPUType bool
@@ -575,6 +594,9 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	// start here (cpuchoice); an explicit CPU type is kept.
 	if accel == "whpx" && !explicitCPUType(y) {
 		cpu = cpuchoice.Choose(cfg.InstanceDir, whpxFingerprint(version), "host", whpxQEMU64())
+		if cpu == "host" {
+			cpu += guestCPUName(cfg.InstanceDir, y)
+		}
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		switch {

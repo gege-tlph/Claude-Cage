@@ -68,6 +68,13 @@ class DeviceResetTest(unittest.TestCase):
         (self.ext_root / "browser-panes-0123456789abcdef").mkdir()
         (self.ext_root / "browser-panes-0123456789abcdef" / "manifest.json").write_text("{}", encoding="utf-8")
 
+        self.cpuinfo = Path(self.tmp.name) / "cpuinfo"
+        self.cpuinfo.write_text(
+            "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel\t\t: 97\n"
+            "model name\t: AMD Ryzen 9 7900X 12-Core Processor\n\nprocessor\t: 1\n"
+            "model name\t: AMD Ryzen 9 7900X 12-Core Processor\n",
+            encoding="utf-8",
+        )
         self.resetter = MOD.DeviceResetter(
             self.work_home,
             self.browser_home,
@@ -75,6 +82,7 @@ class DeviceResetTest(unittest.TestCase):
             dbus_dir=self.dbus_dir,
             ext_root=self.ext_root,
             live_system=False,
+            cpuinfo=self.cpuinfo,
         )
 
     def tearDown(self):
@@ -84,6 +92,7 @@ class DeviceResetTest(unittest.TestCase):
         inv = self.resetter.inspect()
         self.assertEqual(inv["hostname"], "OLD-HOST")
         self.assertEqual(inv["machine_id_prefix"], "01234567")
+        self.assertEqual(inv["cpu_name"], "AMD Ryzen 9 7900X 12-Core Processor")
         by_id = {item["id"]: item for item in inv["items"]}
         self.assertTrue(by_id["browser_profile"]["present"])
         self.assertTrue(by_id["claude_code"]["present"])
