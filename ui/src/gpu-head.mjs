@@ -136,7 +136,11 @@ const samePlace = (a, b) => Boolean(a && b) && a.left === b.left && a.top === b.
 // head, which the shell can only draw over the page, a frame or more later.
 export function paintStill(client, bitmap) {
   const display = client?._display, size = client?.cageFramebufferSize;
-  if (!display?._drawCtx || !(size?.width > 0 && size?.height > 0)) return "";
+  // A disconnect disposes the display (its buffer 0×0) before the page
+  // stops the tracker: a picture arriving then is not drawn, as flip() could
+  // not copy from that buffer.
+  const buffer = display?._backbuffer;
+  if (!display?._drawCtx || !(size?.width > 0 && size?.height > 0) || !(buffer?.width > 0 && buffer?.height > 0)) return "";
   display._drawCtx.drawImage(bitmap, 0, 0, size.width, size.height);
   display._damage(0, 0, size.width, size.height);
   display.flip();
@@ -220,8 +224,11 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     };
     answer.then(done, done);
   };
+  // A picture not drawn is closed. Drawing can also throw when the display
+  // is torn down meanwhile; the picture then counts as not drawn.
   const draw = (bitmap) => {
-    const size = paint(client, bitmap);
+    let size = "";
+    try { size = paint(client, bitmap); } catch { size = ""; }
     if (size) still = { ...still, bitmap, size };
     else if (still?.bitmap !== bitmap) bitmap.close?.();
   };
