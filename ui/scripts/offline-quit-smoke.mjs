@@ -114,7 +114,7 @@ for (const mode of ["local", "remote"]) {
   try {
     const { page, state, errors } = fixture;
     page.setDefaultTimeout(5000);
-    await page.getByRole("button", { name: "设置", exact: true }).first().waitFor();
+    await accountMenuTrigger(page).waitFor();
     await page.evaluate(() => window.cageNativeAction("quit"));
     const dialog = page.getByRole("dialog", { name: "未能完成退出" });
     await dialog.getByRole("alert").waitFor();
