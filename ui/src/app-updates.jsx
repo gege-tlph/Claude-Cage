@@ -25,8 +25,10 @@ export function useAppUpdates() {
   const requestPending = useRef(false);
   const lastCheck = useRef(0);
   // A newer version downloads by itself and then waits for a click
-  // (as in Codex): a download nobody asked for neither opens
-  // the install prompt when it is ready nor announces its failure.
+  // (as in Codex), or installs at the App's next start when the environment
+  // is not running then (AppUpdater.InstallAtStart): a download nobody asked
+  // for neither opens the install prompt when it is ready nor announces its
+  // failure.
   const [quiet, setQuiet] = useState(false);
   const autoDownloaded = useRef("");
   const available = nativeAvailable();
@@ -75,8 +77,8 @@ export function useAppUpdates() {
     const receive = event => {
       if (event.detail?.phase) setState(event.detail);
     };
+    // Also while the window is hidden to the tray, on the same schedule.
     const check = () => {
-      if (document.visibilityState === "hidden" || window.cageWindowVisible === false) return;
       const phase = current.current.phase;
       const interval = ["failed", "waiting"].includes(phase) ? retryInterval : checkInterval;
       const deadline = phase === "failed" && Number.isFinite(Date.parse(current.current.retryAt || ""))

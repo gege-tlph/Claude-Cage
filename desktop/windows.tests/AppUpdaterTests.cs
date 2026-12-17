@@ -143,6 +143,50 @@ internal static class AppUpdaterTests
                 Check(!Directory.Exists(Path.Combine(AppUpdater.Root, job)), "a refused download was kept");
                 Check(File.Exists(skipped) == skip && (!skip || File.ReadAllText(skipped) == "99.0.0"), "patch-skip.txt after a refused " + job);
             }
+            // Install at start: only a download this App verified is kept for
+            // the next start, which checks its archive again before anything
+            // else; a plan that does not hold goes, and the state stays idle.
+            var startPlan = AppUpdater.StartPlanPath;
+            Check(!File.Exists(startPlan), "a refused download was kept for the next start");
+            async Task<bool> AtStart(string? plan, Func<string>? publisher = null)
+            {
+                phases.Clear();
+                if (plan != null) File.WriteAllText(startPlan, plan);
+                using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""),
+                    () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), publisher ?? (() => "fixture-publisher"), null, () => false);
+                var installed = await updater.InstallAtStart();
+                Check(!phases.Contains("failed") && updater.Handle("status")["phase"] as string != "failed", "an update at start showed a failure");
+                return installed;
+            }
+            string Plan(string version, string publisher = "fixture-publisher")
+            {
+                var archive = Path.Combine(AppUpdater.Root, "download-resume", "Cage-setup.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+                File.WriteAllText(archive, "installer fixture");
+                var digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive)));
+                return JsonSerializer.Serialize(new { Archive = archive, Digest = digest, Version = version, Publisher = publisher, UnsignedSource = false, Stage = (string?)null });
+            }
+            var startJob = Path.Combine(AppUpdater.Root, "download-resume");
+            Check(!await AtStart(null) && phases.IsEmpty, "a start without a kept download did something");
+            Check(!await AtStart(Plan("0.0.1")) && !File.Exists(startPlan) && phases.IsEmpty, "a kept download of an older version was not dropped");
+            Check(!await AtStart("{not json") && !File.Exists(startPlan), "a damaged plan was kept");
+            Directory.Delete(startJob, true);
+            Check(!await AtStart(JsonSerializer.Serialize(new { Archive = Path.Combine(startJob, "Cage-setup.exe"), Digest = "00", Version = "99.0.0", Publisher = "fixture-publisher", UnsignedSource = false, Stage = (string?)null })) &&
+                !File.Exists(startPlan) && phases.IsEmpty, "a plan whose download is gone was kept");
+            Check(!await AtStart(Plan("99.0.0", "another-publisher")) && !File.Exists(startPlan) && !Directory.Exists(startJob), "a download for another publisher was kept");
+            Check(!await AtStart(Plan("99.0.0")) && phases.Contains("verifying") && !File.Exists(startPlan) && !Directory.Exists(startJob), "a kept installer that is not signed was not refused at start");
+            Check(!await AtStart(JsonSerializer.Serialize(new { Archive = Path.Combine(AppUpdater.Root, "elsewhere", "Cage-setup.exe"), Digest = "00", Version = "99.0.0", Publisher = "fixture-publisher", UnsignedSource = false, Stage = (string?)null })) &&
+                !File.Exists(startPlan), "a plan outside the download folders was kept");
+            // A start made by the update helper leaves it; after a failed
+            // update it is not tried again by itself.
+            Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", Guid.NewGuid().ToString());
+            try { Check(!await AtStart(Plan("99.0.0")) && File.Exists(startPlan) && phases.IsEmpty, "the update helper's start touched the kept download"); }
+            finally { Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null); }
+            File.WriteAllText(Path.Combine(AppUpdater.Root, "last-result.json"), JsonSerializer.Serialize(new { success = false, message = "fixture failure" }));
+            phases.Clear();
+            using (var afterFailure = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher"))
+                Check(!await afterFailure.InstallAtStart() && !File.Exists(startPlan) && !phases.Contains("verifying") && Directory.Exists(startJob), "a download was installed again by itself after a failed update");
+            Directory.Delete(startJob, true);
             var failed = await Exercise("check", "failed", unsigned, "check");
             Check(failed["phase"] as string == "failed", "network failure was hidden as manual update");
             Check(phases.Count(phase => phase == "failed") == 1, "a failed update was shown " + phases.Count(phase => phase == "failed") + " times");

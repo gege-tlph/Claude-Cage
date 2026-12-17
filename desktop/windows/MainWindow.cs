@@ -658,6 +658,9 @@ internal sealed class MainWindow : Form
             {
                 splashPending = true;
                 core.NavigateToString(StartupSplash.Html(BackColor));
+                // An update downloaded before this start installs before the
+                // workbench opens; this window closes as its installer takes over.
+                if (bootstrapOptions.Length == 0 && Program.SmokeOutput == null && await updater.InstallAtStart()) return;
             }
             await Bootstrap(bootstrapOptions);
         }
