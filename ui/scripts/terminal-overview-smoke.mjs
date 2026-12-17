@@ -40,8 +40,8 @@ function fakeAPI(path, body) {
     const stopped = [], skipped = [], failed = [];
     for (const target of body.terminals) {
       const item = find(target);
-      if (!item || item.closed) skipped.push(target.id);
-      else if (failNext.includes(item.id)) failed.push(item.id);
+      if (!item || item.closed || item.stopping) skipped.push(target.id);
+      else if (failNext.includes(item.id)) { item.stopping = true; failed.push(item.id); }
       else { Object.assign(item, { closed: true, host_input: false, login_pending: false, claude_running: false }); stopped.push(item.id); }
     }
     failNext = [];
@@ -208,7 +208,13 @@ try {
     await confirm.click();
     await dialog.waitFor({ state: "hidden" });
     await page.locator(".notice").filter({ hasText: "停止全部终端失败，原因是「长时间构建」在 10 秒内没有结束，其余 1 个已停止，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。" }).waitFor();
-    assert.equal(await page.locator('[data-tab-id="terminal:slow"]').evaluate(node => node.classList.contains("ended")), false, "a terminal still closing is not shown as ended");
+    const slow = page.locator('[data-tab-id="terminal:slow"]');
+    assert.equal(await slow.evaluate(node => node.classList.contains("ended")), false, "a terminal still closing is not shown as ended");
+    await slow.locator(".session-paused-label", { hasText: "正在结束" }).waitFor();
+    // It is not offered to 停止全部终端 again.
+    await open();
+    assert.equal(await stop.isDisabled(), true);
+    assert.equal(await count(stop), "");
   }
   assert.deepEqual(errors, []);
   console.log("Terminals menu: counts, clear, confirmed stop, pending guard, exit switch and 本机控制 passed.");

@@ -160,6 +160,13 @@ func TestBulkStopDeadlineIncludesBlockedPTYClose(t *testing.T) {
 		if first.ended() || !next.ended() {
 			t.Fatal("a timed out terminal must remain running until its process is reaped")
 		}
+		// The page shows it as ending and does not offer to stop it again.
+		if summary := first.summary(); summary["stopping"] != true || summary["closed"] != false {
+			t.Fatalf("terminal still closing: %v", summary)
+		}
+		if summary := next.summary(); summary["stopping"] != false || summary["closed"] != true {
+			t.Fatalf("stopped terminal: %v", summary)
+		}
 		// A repeat request during teardown must not wait a second time.
 		_, skipped, failed = manager.stopRunning([]terminalTarget{targetOf(first)}, 10*time.Second)
 		if !slices.Equal(skipped, []string{first.id}) || len(failed) != 0 || time.Since(start) != 10*time.Second {
@@ -171,6 +178,9 @@ func TestBulkStopDeadlineIncludesBlockedPTYClose(t *testing.T) {
 		awaitTerminalSignal(t, first.done)
 		if got := manager.counts(); got.Ended != 2 || got.Running != 0 {
 			t.Fatalf("late close left terminal running: %+v", got)
+		}
+		if summary := first.summary(); summary["stopping"] != false || summary["closed"] != true {
+			t.Fatalf("terminal closed late: %v", summary)
 		}
 	})
 }

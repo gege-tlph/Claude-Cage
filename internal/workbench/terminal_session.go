@@ -119,7 +119,8 @@ func (t *terminalSession) summary() map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	closed, claudeRunning := t.activityLocked()
-	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "workspace": t.workspace, "kind": t.kind,
+	// stopping: its stop was asked for and its process has not ended yet.
+	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "stopping": t.closed && !closed, "workspace": t.workspace, "kind": t.kind,
 		"claude_account_id": t.claudeAccountID, "claude_account_source": t.claudeAccountSource, "cli_session_id": t.sharedID, "paused": t.paused,
 		"background_login": t.backgroundLogin, "login_notice": t.loginNotice, "cli_starting": t.cliStartupPendingLocked(), "host_input": t.hostInput,
 		"worktree": t.worktree, "browser_instance_id": t.browserInstanceID,

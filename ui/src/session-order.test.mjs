@@ -136,6 +136,15 @@ test("a finished login can be cleared and a shell left after /exit is still runn
   assert.deepEqual(endedTerminalTargets([ended, shell]), [{ id: "login", generation: 9 }]);
   assert.deepEqual(runningTerminalTargets([ended, shell]), [{ id: "cli", generation: 10 }]);
 });
+test("a terminal already ending is not stopped again nor cleared yet", () => {
+  const ending = { kind: "terminal", sessionId: "slow", generation: 7, terminalKind: "shell", stopping: true };
+  const shell = { kind: "terminal", sessionId: "shell", generation: 8, terminalKind: "shell" };
+  assert.deepEqual(runningTerminalTargets([ending, shell]), [{ id: "shell", generation: 8 }]);
+  assert.deepEqual(runningTerminalTargets([ending]), []);
+  assert.deepEqual(endedTerminalTargets([ending, shell]), []);
+  // Once its process has ended it is an ordinary ended tab.
+  assert.deepEqual(endedTerminalTargets([{ ...ending, closed: true, stopping: false }]), [{ id: "slow", generation: 7 }]);
+});
 test("a bulk reply only updates the generation it named", () => {
   const matches = terminalResultMatches([{ id: "session", generation: 2 }, { id: "failed", generation: 1 }], ["session"]);
   assert.equal(matches({ kind: "terminal", sessionId: "session", generation: 2 }), true);

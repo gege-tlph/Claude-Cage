@@ -1523,10 +1523,13 @@ function App() {
     terminalListRevision.current++;
     const stopped = result.stopped || [];
     const wasStopped = terminalResultMatches(terminals, stopped);
-    setTabs(list => list.map(tab => wasStopped(tab) ? { ...tab, closed: true, host_input: false, login_pending: false, claude_running: false } : tab));
     const failed = result.failed || [], skipped = result.skipped || [];
+    // Those still closing at the deadline show 正在结束 and are not offered
+    // to 停止全部终端 again.
+    const stillClosing = terminalResultMatches(terminals, failed);
+    setTabs(list => list.map(tab => wasStopped(tab) ? { ...tab, closed: true, host_input: false, login_pending: false, claude_running: false }
+      : stillClosing(tab) ? { ...tab, stopping: true } : tab));
     if (failed.length) {
-      const stillClosing = terminalResultMatches(terminals, failed);
       const names = tabs.filter(stillClosing).map(tab => `「${tabName({ ...tab, incognito: false }, metadata, project, tr)}」`).join("");
       notify(stopped.length
         ? tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，其余 {2} 个已停止，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds, stopped.length)

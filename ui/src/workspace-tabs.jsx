@@ -491,6 +491,7 @@ export function WorkspaceTabs({
               {tab.sessionWorktree && <small className="session-worktree-label">{tr("工作树 {0}", tab.sessionWorktree)}</small>}
               {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
               {tab.sessionPaused && <small className="session-paused-label">{tr("已暂停")}</small>}
+              {tab.kind === "terminal" && !tab.historySession && !tab.closed && tab.stopping && <small className="session-paused-label">{tr("正在结束")}</small>}
               {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
               {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
                 <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}

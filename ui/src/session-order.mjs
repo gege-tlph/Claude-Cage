@@ -16,10 +16,11 @@ const terminalTarget = tab => ({ id: tab.sessionId, generation: Number(tab.gener
 export const endedTerminalTargets = tabs =>
   terminalTabs(tabs).filter(tab => tab.closed && !tab.login_pending && Number(tab.generation) > 0).map(terminalTarget);
 
-// 停止全部终端: the running tabs. A tab without a generation, from a host
-// that predates it, is left alone.
+// 停止全部终端: the running tabs, except those already ending (stopping:
+// their stop was asked for and their process has not ended yet). A tab
+// without a generation, from a host that predates it, is left alone.
 export const runningTerminalTargets = tabs =>
-  terminalTabs(tabs).filter(tab => !tab.closed && Number(tab.generation) > 0).map(terminalTarget);
+  terminalTabs(tabs).filter(tab => !tab.closed && !tab.stopping && Number(tab.generation) > 0).map(terminalTarget);
 
 // The tabs a bulk reply names: the generation sent, never a newer one that
 // replaced it meanwhile.
