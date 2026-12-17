@@ -122,7 +122,7 @@ func (s *Server) connectTerminal(w http.ResponseWriter, r *http.Request, automat
 			record.bindTerminalWorktree(query)
 		}
 		if err := s.runCLIChannel(r.Context(), mode, query, &state); err != nil {
-			http.Error(w, err.Error(), 503)
+			httpFailure(w, err, 503)
 			return
 		}
 		if state.Error != "" {

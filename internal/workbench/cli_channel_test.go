@@ -4,6 +4,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,6 +26,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
 	"github.com/Lee-xeo/Claude-Cage/internal/relay"
 	"github.com/Lee-xeo/Claude-Cage/internal/remotelink"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/google/uuid"
 )
 
@@ -396,6 +399,12 @@ func testMissingCLIHistory(t *testing.T, managed bool) {
 		w := request(s, "POST", "/api/cli/sessions/"+id+"/open", s.origin, body, true)
 		if w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != claudeMissingMessage {
 			t.Fatalf("open %s: %d %s", body, w.Code, w.Body.String())
+		}
+		// The interface offers 更新环境工具 beside the text.
+		var failure usererror.Failure
+		data, err := base64.RawURLEncoding.DecodeString(w.Header().Get("X-Cage-Failure"))
+		if err != nil || json.Unmarshal(data, &failure) != nil || !slices.Equal(failure.Tools, []string{usererror.ToolUpdateTools}) {
+			t.Fatalf("open %s: failure header %q", body, w.Header().Get("X-Cage-Failure"))
 		}
 	}
 	if _, err := os.Stat(history); err != nil {

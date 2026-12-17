@@ -27,6 +27,9 @@
 .failure-card-tools { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .failure-card button.failure-tool { min-height: 32px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: 0.9286rem; font-weight: 600; gap: 0; }
 .failure-tool-icon { display: inline-flex; margin-right: 7px; }
+/* The tools under a one-line failure (FailureTools): the card's buttons, smaller. */
+.failure-tools-inline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.failure-tools-inline button.failure-tool { min-height: 28px; height: 28px; padding: 0 10px; border-radius: 7px; font-size: 0.8571rem; font-weight: 600; gap: 0; }
 
 @media (prefers-reduced-motion: reduce) { .failure-card { animation: none; } }
 :root[data-reduced-motion="true"] .failure-card { animation: none; }

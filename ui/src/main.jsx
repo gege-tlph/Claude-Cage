@@ -132,7 +132,7 @@ import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activi
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
-import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
+import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
@@ -1247,7 +1247,10 @@ function App() {
     } catch (error) {
       if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
         const message = (controller.signal.aborted ? controller.signal.reason : error).message;
-        setSessionOpenError({ id: session.id, message });
+        // The failure's tools (更新环境工具 when Claude Code is missing) go
+        // under the text; after one of them the session opens again.
+        const tools = controller.signal.aborted ? [] : error.failure?.tools || [];
+        setSessionOpenError({ id: session.id, message, tools, session });
       }
     } finally {
       clearTimeout(timer);
@@ -1634,6 +1637,7 @@ function App() {
     if (name === "settings:dns") { openSettings("network"); return openSettingsSection("dns"); }
     if (name === "settings:project" || name === "settings:resources") return openSettings("project");
     if (name === "settings:about") return openSettings("about");
+    if (name === "update-tools") return updateEnvironmentTools(api, confirm);
     if (name === "reapply") return reapplyNode(api);
     if (name === "recheck") return recheckNetwork(api);
     if (name === "refresh" || name === "refresh-host" || name === "refresh-node") {
@@ -1662,6 +1666,12 @@ function App() {
     }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
     if (name === "repair-desktop") return desktopFlow(api, "repair", "start");
+  };
+  // A tool under a session that did not open carries on to opening it.
+  const sessionOpenTool = async (name, session) => {
+    const result = await failureTool(name);
+    if (result !== TOOL_CANCELED) void openSessionTerminal(session);
+    return result;
   };
   const cancelAutomaticExit = () => {
     quitAfterStop.current = null;
@@ -2910,6 +2920,7 @@ function App() {
             onSessionOpen={openSessionTerminal}
             openingSession={openingSession}
             sessionOpenError={sessionOpenError}
+            onSessionOpenTool={sessionOpenTool}
             onSessionAccount={setSessionAccount}
             onSessionArchive={archiveSession}
             onSessionPin={pinSession}

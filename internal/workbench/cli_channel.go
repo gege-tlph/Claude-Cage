@@ -302,7 +302,7 @@ func (s *Server) runCLIChannel(parent context.Context, mode string, input any, o
 	}
 	if exit == cliChannelClaudeMissing {
 		_ = diagnostics.New(s.profile).Record("warn", "cli-channel", fmt.Sprintf("operation=%s failure=claude_missing", mode))
-		return errors.New(claudeMissingMessage)
+		return claudeMissingFailure()
 	}
 	if err != nil || json.Unmarshal(result.Bytes(), output) != nil {
 		failure := "guest_response"

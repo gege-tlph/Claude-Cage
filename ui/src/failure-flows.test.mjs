@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FERRY_LOCAL_ROUTE_REMOVED_CONFIRM, FERRY_ROUTE_REMOVED_CONFIRM, LOCAL_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, confirmRouteRemoved, reapplyNode, refreshSource, runFerryJob, settleJob, waitForJob } from "./failure-flows.mjs";
+import { ENVIRONMENT_TOOLS_CONFIRM, FERRY_LOCAL_ROUTE_REMOVED_CONFIRM, FERRY_ROUTE_REMOVED_CONFIRM, LOCAL_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, confirmRouteRemoved, reapplyNode, refreshSource, runFerryJob, settleJob, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 
 // A fake /status that runs job "r1" for a given number of reads.
 function backend(reads) {
@@ -26,6 +26,40 @@ test("settleJob returns at once when nothing runs", async () => {
   const { api, calls } = backend(0);
   assert.equal(await settleJob(api), null);
   assert.deepEqual(calls, ["/status"]);
+});
+
+// A fake backend for 更新环境工具: POST /environment/tools starts job "t1",
+// which ends as ended says.
+function toolsBackend(ended) {
+  const calls = [];
+  const api = async (path, body) => {
+    calls.push(path);
+    if (path === "/environment/tools") { assert.deepEqual(body, {}); return { id: "t1" }; }
+    if (path === "/status") return { job: { id: "t1", running: false, ...ended } };
+    throw new Error(path);
+  };
+  return { api, calls };
+}
+
+test("updateEnvironmentTools asks first, then waits for the update to end", async () => {
+  const asked = [];
+  const { api, calls } = toolsBackend({ error: "" });
+  const job = await updateEnvironmentTools(api, async (options) => { asked.push(options); return true; });
+  assert.equal(job.id, "t1");
+  assert.deepEqual(asked, [ENVIRONMENT_TOOLS_CONFIRM]);
+  assert.deepEqual(calls, ["/environment/tools", "/status"]);
+});
+
+test("updateEnvironmentTools does nothing when the user declines", async () => {
+  const { api, calls } = toolsBackend({ error: "" });
+  assert.equal(await updateEnvironmentTools(api, async () => false), TOOL_CANCELED);
+  assert.deepEqual(calls, []);
+});
+
+test("updateEnvironmentTools throws the update's own failure", async () => {
+  const failure = { lead: "更新环境工具失败", reason: "原因未识别" };
+  const { api } = toolsBackend({ error: "更新环境工具失败，原因未识别。", failure });
+  await assert.rejects(updateEnvironmentTools(api, async () => true), (error) => error.failure === failure && error.jobEnded);
 });
 
 // A fake backend for reapplyNode: GET /proxy returns proxy, POST /proxy/route

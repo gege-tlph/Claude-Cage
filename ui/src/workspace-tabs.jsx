@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
+import { FailureTools } from "./failure-card";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
@@ -90,6 +91,7 @@ export function WorkspaceTabs({
   splitDrag,
   openingSession,
   sessionOpenError,
+  onSessionOpenTool,
   onSessionAccount,
   afterTabs,
 }) {
@@ -528,7 +530,9 @@ export function WorkspaceTabs({
               </div>
             )}
           </div>
-          {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
+          {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}
+            {onSessionOpenTool && <FailureTools tools={sessionOpenError.tools} busy={Boolean(availability?.job?.running)}
+              onTool={name => onSessionOpenTool(name, sessionOpenError.session || tab.historySession)} />}</p>}
           </React.Fragment>
         );
       })}

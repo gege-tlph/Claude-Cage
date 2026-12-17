@@ -321,6 +321,13 @@ func TestClassifyAccountProbeError(t *testing.T) {
 			want:   claudeMissingMessage,
 		},
 		{
+			// The helper text before 聊天记录已保留 was added.
+			name:   "claude CLI missing, earlier wording",
+			err:    exit1,
+			stderr: "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。\n",
+			want:   claudeMissingMessage,
+		},
+		{
 			// An account helper from before the current components.
 			name:   "claude CLI missing, former helper",
 			err:    exit1,

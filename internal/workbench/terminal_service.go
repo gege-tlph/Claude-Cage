@@ -869,6 +869,9 @@ const claudeInstallPendingMessage = "Claude Code 正在安装或更新，请等�
 // installer holds its lock. Saved sessions stay listed and readable.
 const claudeMissingMessage = cliconversation.CLIMissingMessage
 
+// claudeMissingFailure is the same failure with 更新环境工具 as its tool.
+var claudeMissingFailure = cliconversation.CLIMissing
+
 func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	exitCode := -1
 	var exitErr *exec.ExitError
@@ -899,7 +902,9 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 			cause:    err,
 			exitCode: exitCode,
 		}
-	case strings.Contains(stderr, claudeMissingMessage) ||
+	// Matched by its reason: environments with older helpers print the
+	// same reason in an earlier wording.
+	case strings.Contains(stderr, "环境里找不到完整的 Claude Code") ||
 		strings.Contains(stderr, "未找到官方 Claude Code CLI") ||
 		strings.Contains(lower, "claude is not installed") ||
 		strings.Contains(lower, "claude: command not found"):

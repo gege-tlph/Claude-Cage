@@ -67,7 +67,7 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "Claude Code 正在安装或更新，请等待完成后重试",
     "未找到官方 Claude Code CLI，请先在环境中安装后重试",
     // #1490: no runnable Claude Code in the environment.
-    "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。",
+    "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。",
   ];
 
   for (const { id } of languages) {

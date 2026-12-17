@@ -10,6 +10,7 @@ import { keepReading, lastReading } from "./last-reading.mjs";
 import { canDesktopAction } from "./action-availability.mjs";
 import { DesktopJobProgress, JobStepList, useWatchedJob } from "./job-steps.jsx";
 import { ABOUT_JOBS } from "./job-steps.mjs";
+import { ENVIRONMENT_TOOLS_CONFIRM } from "./failure-flows.mjs";
 
 // 设置 › 关于 › 环境组件: the environment's components, its tools and
 // Claude Desktop, each with its own update. A tool shows 可更新 only where
@@ -63,10 +64,10 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
   const updating = (label, job) => job?.running ? <><LoaderCircle size={14} className="spin" aria-hidden="true" />{tr("正在更新…")}</> : tr(label);
   const running = Boolean(status.vm_running);
   const update = async (tools) => {
-    if (!(await onConfirm({
-      title: tools ? "更新环境工具？" : "更新环境组件？",
-      body: "即将重启浏览器和编辑器，编辑器里的终端将结束运行，请确认你的工作已保存。工作台终端继续运行。",
-      confirm: tools ? "更新工具" : "更新组件",
+    if (!(await onConfirm(tools ? ENVIRONMENT_TOOLS_CONFIRM : {
+      ...ENVIRONMENT_TOOLS_CONFIRM,
+      title: "更新环境组件？",
+      confirm: "更新组件",
     }))) return;
     setStarting(true); setError("");
     try { await api(tools ? "/environment/tools" : "/environment/update", {}); }

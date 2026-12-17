@@ -267,6 +267,7 @@ export function WorkspaceSidebar({
   onSessionOpen,
   openingSession,
   sessionOpenError,
+  onSessionOpenTool,
   onSessionAccount,
   onSessionArchive,
   onSessionPin,
@@ -714,6 +715,7 @@ export function WorkspaceSidebar({
                       saved={rowMetadata}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
+                      onSessionOpenTool={onSessionOpenTool}
                       onSessionAccount={onSessionAccount}
                       active={home || desktopOpen ? "" : active}
                       label={tr("{0} 的终端", (project))}

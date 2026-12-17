@@ -958,7 +958,7 @@ class ClaudeInstallPending(Exception):
 
 
 CLAUDE_MISSING_EXIT = 77
-CLAUDE_MISSING_MESSAGE = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code。解决建议：在「设置 › 关于」点「更新环境工具」。"
+CLAUDE_MISSING_MESSAGE = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。"
 
 
 class ClaudeMissing(Exception):

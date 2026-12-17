@@ -213,6 +213,22 @@ export async function restartEnvironment(api) {
   return api("/start", {});
 }
 
+// ENVIRONMENT_TOOLS_CONFIRM is the confirmation 更新环境工具 asks first
+// (environment-versions.jsx). Untranslated: the dialog translates it.
+export const ENVIRONMENT_TOOLS_CONFIRM = {
+  title: "更新环境工具？",
+  body: "即将重启浏览器和编辑器，编辑器里的终端将结束运行，请确认你的工作已保存。工作台终端继续运行。",
+  confirm: "更新工具",
+};
+
+// updateEnvironmentTools runs 更新环境工具 from a failure (a session that
+// could not start Claude Code): asked first, then waited for to its end.
+export async function updateEnvironmentTools(api, confirm) {
+  if (!(await confirm(ENVIRONMENT_TOOLS_CONFIRM))) return TOOL_CANCELED;
+  const job = await api("/environment/tools", {});
+  return ended(await waitForJob(api, job.id));
+}
+
 // openSettingsSection asks the settings page to show one section (加密 DNS).
 export function openSettingsSection(section) {
   setTimeout(() => window.dispatchEvent(new CustomEvent("cage-settings-section", { detail: section })), 0);
