@@ -15,7 +15,7 @@ import "./claude-desktop.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
-import { marketAnswer, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
+import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -803,8 +803,12 @@ function Market({ model, onConfirm, onPage }) {
         <button type="button" aria-pressed={!chosen} onClick={() => setCategory("")}>{tr("全部")}</button>
         {sections.map(name => <button key={name} type="button" aria-pressed={chosen === name} onClick={() => setCategory(name)}>{tr(categoryNames[name])}</button>)}
       </div>}
-      {market.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("暂时无法读取社区插件")}</strong><p>{localizeBackendMessage(market.error, tr)}</p></div>
-        <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>}
+      {market.failure ? <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
+        <strong>{localizeBackendMessage(market.failure.lead, tr)}{tr("，")}{localizeBackendMessage(market.failure.reason, tr)}{marketKept(market.fetched, tr, activeInterfaceLanguage())}</strong>
+        {market.failure.next && <p>{tr("解决建议")}{tr("：")}{localizeBackendMessage(market.failure.next, tr)}</p>}</div>
+        <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>
+        : market.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("暂时无法读取社区插件")}</strong><p>{localizeBackendMessage(market.error, tr)}</p></div>
+          <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>}
       {updates.length > 0 && <section className="plugin-market-section">
         <h3>{tr("可更新")}<em>{updates.length}</em></h3>
         <div className="plugin-card-grid">{updates.map(card)}</div>

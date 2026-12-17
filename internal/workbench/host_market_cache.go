@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // The plugin market list and its pictures are kept on this computer, so the
@@ -217,6 +218,26 @@ func (s *Server) hostMarketList(ctx context.Context, ask hostMarketAsk) (entries
 	}
 	entries, fetched, err = s.awaitHostMarketLocked(ctx, read, give)
 	return entries, fetched, err, cache.reading != nil
+}
+
+// hostMarketFailure is a failed read as the market page shows it: what the
+// market answered, that it did not answer in time or could not be reached,
+// or that the list it gave does not read as one. The page adds which list
+// it still shows; the error itself goes to the log.
+func hostMarketFailure(err error) *usererror.Failure {
+	var status *hostbridge.StatusError
+	var list *hostbridge.ListError
+	var timeout interface{ Timeout() bool }
+	switch {
+	case errors.As(err, &status):
+		return usererror.Fail("读取插件市场", fmt.Sprintf("原因是插件市场返回 HTTP %d", status.Code), "稍后重试", err)
+	case errors.As(err, &list):
+		return usererror.Fail("读取插件市场", "原因是插件列表无法识别", "稍后重试", err)
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
+		return usererror.Fail("读取插件市场", "原因是插件市场 30 秒内没有响应", "检查主机网络或代理后重试", err)
+	default:
+		return usererror.Fail("读取插件市场", "原因是连不上插件市场", "检查主机网络或代理后重试", err)
+	}
 }
 
 // hostMarketIconKey names a picture by its address and the plugin version,

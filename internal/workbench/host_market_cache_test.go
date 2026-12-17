@@ -1,7 +1,9 @@
 package workbench
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // The market page opens with the kept list at once, after a restart too; a
@@ -167,6 +170,7 @@ type marketServer struct {
 	version   string
 	hold      chan struct{}
 	status    int
+	body      string
 	arrived   chan struct{}
 	reads     atomic.Int32
 	iconReads atomic.Int32
@@ -180,8 +184,8 @@ func newMarketServer(t *testing.T) *marketServer {
 		case "/index.json":
 			m.reads.Add(1)
 			m.mu.Lock()
-			version, hold, status := m.version, m.hold, m.status
-			m.hold, m.status = nil, 0
+			version, hold, status, body := m.version, m.hold, m.status, m.body
+			m.hold, m.status, m.body = nil, 0, ""
 			m.mu.Unlock()
 			m.arrived <- struct{}{}
 			if hold != nil {
@@ -193,6 +197,10 @@ func newMarketServer(t *testing.T) *marketServer {
 			}
 			if status != 0 {
 				w.WriteHeader(status)
+				return
+			}
+			if body != "" {
+				_, _ = w.Write([]byte(body))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"version": 1, "plugins": []hostbridge.MarketEntry{{
@@ -241,9 +249,17 @@ func (m *marketServer) failNext(status int) {
 	m.mu.Unlock()
 }
 
+// answerNext makes the next list request answer body in place of the list.
+func (m *marketServer) answerNext(body string) {
+	m.mu.Lock()
+	m.body = body
+	m.mu.Unlock()
+}
+
 type marketView struct {
 	Fetched    string                `json:"fetched"`
 	Error      string                `json:"error"`
+	Failure    *usererror.Failure    `json:"failure"`
 	Refreshing bool                  `json:"refreshing"`
 	Entries    []hostMarketEntryView `json:"entries"`
 }
@@ -502,6 +518,51 @@ func TestHostMarketRecoversAfterAFailedRead(t *testing.T) {
 	<-read.done
 	if v := listMarket(t, s, "?poll=1"); v.Refreshing || v.Error != "" || v.Entries[0].Version != "3.0.0" {
 		t.Fatalf("recovered: %+v", v)
+	}
+}
+
+// A failed read says what failed: the market's answer with its status code,
+// a list that does not read as one, no connection, no answer in time; the
+// page keeps the list read at fetched, or has none yet.
+func TestHostMarketFailureSaysWhatFailed(t *testing.T) {
+	market := newMarketServer(t)
+	s := &Server{profile: t.TempDir()}
+
+	// No list yet.
+	market.failNext(http.StatusServiceUnavailable)
+	v := listMarket(t, s, "")
+	<-market.arrived
+	if v.Failure == nil || v.Failure.Lead != "读取插件市场失败" || v.Failure.Reason != "原因是插件市场返回 HTTP 503" || v.Failure.Next != "稍后重试" ||
+		v.Fetched != "" || len(v.Entries) != 0 || v.Error != v.Failure.Error() {
+		t.Fatalf("no list yet: %+v %+v", v, v.Failure)
+	}
+	v = listMarket(t, s, "?refresh=1")
+	<-market.arrived
+	if v.Failure != nil || v.Error != "" || len(v.Entries) != 1 {
+		t.Fatalf("first list: %+v", v)
+	}
+	fetched := v.Fetched
+
+	market.answerNext(`{"version":2,"plugins":[]}`)
+	v = listMarket(t, s, "?refresh=1")
+	<-market.arrived
+	if v.Failure == nil || v.Failure.Reason != "原因是插件列表无法识别" || v.Failure.Next != "稍后重试" || v.Fetched != fetched || len(v.Entries) != 1 {
+		t.Fatalf("a list that does not read: %+v %+v", v, v.Failure)
+	}
+	market.answerNext(`<html>`)
+	v = listMarket(t, s, "?refresh=1")
+	<-market.arrived
+	if v.Failure == nil || v.Failure.Reason != "原因是插件列表无法识别" {
+		t.Fatalf("not a list: %+v %+v", v, v.Failure)
+	}
+
+	market.Close()
+	v = listMarket(t, s, "?refresh=1")
+	if v.Failure == nil || v.Failure.Reason != "原因是连不上插件市场" || v.Failure.Next != "检查主机网络或代理后重试" || v.Fetched != fetched || len(v.Entries) != 1 {
+		t.Fatalf("no connection: %+v %+v", v, v.Failure)
+	}
+	if f := hostMarketFailure(fmt.Errorf("read index: %w", context.DeadlineExceeded)); f.Reason != "原因是插件市场 30 秒内没有响应" || f.Next != "检查主机网络或代理后重试" {
+		t.Fatalf("no answer in time: %+v", f)
 	}
 }
 

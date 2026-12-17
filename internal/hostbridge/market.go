@@ -318,18 +318,39 @@ func (m Market) Fetch(ctx context.Context, client *http.Client) ([]MarketEntry, 
 }
 
 // FetchIndex downloads the list and returns it as read, to be kept, with
-// the entries Parse gives.
+// the entries Parse gives. A list that was downloaded but cannot be read as
+// one fails with a *ListError.
 func (m Market) FetchIndex(ctx context.Context, client *http.Client) ([]byte, []MarketEntry, error) {
 	data, err := fetchLimited(ctx, client, m.IndexURL, marketIndexLimit)
+	if errors.Is(err, errTooLarge) {
+		return nil, nil, &ListError{Err: err}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	entries, err := m.Parse(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &ListError{Err: err}
 	}
 	return data, entries, nil
 }
+
+// ListError is a plugin list that was downloaded but does not read as one.
+type ListError struct{ Err error }
+
+func (e *ListError) Error() string { return e.Err.Error() }
+func (e *ListError) Unwrap() error { return e.Err }
+
+// StatusError is a download answered with something other than 200 OK.
+type StatusError struct {
+	Host   string
+	Code   int
+	Status string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("%s answered %s", e.Host, e.Status) }
+
+var errTooLarge = errors.New("the download is larger than expected")
 
 // Parse reads a list as FetchIndex returned it.
 func (m Market) Parse(data []byte) ([]MarketEntry, error) {
@@ -571,14 +592,14 @@ func fetchLimited(ctx context.Context, client *http.Client, address string, limi
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %s", request.URL.Host, response.Status)
+		return nil, &StatusError{Host: request.URL.Host, Code: response.StatusCode, Status: response.Status}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("the download is larger than expected")
+		return nil, errTooLarge
 	}
 	return data, nil
 }

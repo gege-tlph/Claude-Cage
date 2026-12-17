@@ -851,6 +851,9 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 		Source  string `json:"source"`
 		Fetched string `json:"fetched"`
 		Error   string `json:"error,omitempty"`
+		// Failure is the failed read Error tells of; the list, if any, is
+		// the one read at Fetched.
+		Failure *usererror.Failure `json:"failure,omitempty"`
 		// Refreshing: the list shown is the kept one and a newer one is
 		// being read.
 		Refreshing bool `json:"refreshing,omitempty"`
@@ -863,7 +866,8 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("market error=%v", err))
-		view.Error = "暂时无法读取插件市场，请检查主机网络或代理后重试"
+		view.Failure = hostMarketFailure(err)
+		view.Error = view.Failure.Error()
 	}
 	for _, entry := range entries {
 		unavailable := entry.Unavailable(version.PluginEngine)
