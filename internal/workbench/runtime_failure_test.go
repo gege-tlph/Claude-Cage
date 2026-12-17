@@ -78,8 +78,9 @@ func TestFirstStartChecksEncryptedDNSBeforeImageSetup(t *testing.T) {
 	}
 	s.jobs.workers.Wait()
 	job := s.jobs.snapshot()
-	if job.SetupProgress != nil || !strings.HasPrefix(job.Error, "启动环境失败，原因是经") || !strings.Contains(job.Error, "用不了加密 DNS（") ||
-		!strings.Contains(job.Error, "Quad9") || job.Failure == nil || !slices.Contains(job.Failure.Tools, usererror.ToolSettingsDNS) {
+	// The reason names the applied node, as the card shows it (Subject).
+	if job.SetupProgress != nil || !strings.HasPrefix(job.Error, "启动环境失败，原因是经「qa」用不了加密 DNS（") ||
+		!strings.Contains(job.Error, "Quad9") || job.Failure == nil || job.Failure.Subject != "qa" || !slices.Contains(job.Failure.Tools, usererror.ToolSettingsDNS) {
 		t.Fatalf("unusable DNS should be reported before creating the image: %+v", job)
 	}
 	dir := filepath.Join(s.profile, "state", "lima", "base-building")
