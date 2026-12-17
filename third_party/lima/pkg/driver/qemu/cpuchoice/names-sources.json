@@ -1,0 +1,39 @@
+{
+  "snapshot_date": "2026-12-17",
+  "names_sha256": "c7565f32b9e44bbb79b3b183a9e04650b98d67d893d40745172dd5e7ad742a6a",
+  "names": 2337,
+  "designs": 118,
+  "by_source": {
+    "cpuid": 300,
+    "dmi": 327,
+    "lscpu": 1619,
+    "public": 91
+  },
+  "sources": [
+    {
+      "source": "cpuid",
+      "repository": "https://github.com/InstLatx64/InstLatx64",
+      "commit": "17be9a9793c306cf96f8c286e34e705b780a0226"
+    },
+    {
+      "source": "lscpu",
+      "repository": "https://github.com/linuxhw/LsCPU",
+      "commit": "b0dfbec10bf5d0a92dbd6bb79860f374a50dc83d",
+      "license": "CC-BY-4.0",
+      "attribution": "Linux Hardware Project, https://linux-hardware.org"
+    },
+    {
+      "source": "dmi",
+      "repository": "https://github.com/linuxhw/DMI",
+      "commit": "57b21bc6fdd863380e99c228c22aafcd1509528c",
+      "license": "CC-BY-4.0",
+      "attribution": "Linux Hardware Project, https://linux-hardware.org"
+    },
+    {
+      "source": "public",
+      "file": "scripts/data/cpu-names-public.tsv",
+      "collected": "2026-12-17",
+      "sha256": "91905a81f85733aa77e8cf35159ad30e00c540ec5f69641f0c51365471d75b3d"
+    }
+  ]
+}

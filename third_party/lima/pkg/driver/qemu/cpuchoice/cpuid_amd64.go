@@ -21,7 +21,7 @@ func HostProcessor() (Processor, bool) {
 	signature, _, _, _ := cpuid(1, 0)
 	family, model := displayFamilyModel(signature)
 	if maxExtended, _, _, _ := cpuid(0x80000000, 0); maxExtended < 0x80000004 {
-		return Processor{Vendor: string(vendor), Family: family, Model: model}, true
+		return Processor{Vendor: string(vendor), Family: family, Model: model, Stepping: int(signature & 0xf)}, true
 	}
 	brand := make([]byte, 0, 48)
 	for leaf := uint32(0x80000002); leaf <= 0x80000004; leaf++ {
@@ -30,5 +30,5 @@ func HostProcessor() (Processor, bool) {
 			brand = binary.LittleEndian.AppendUint32(brand, r)
 		}
 	}
-	return Processor{Vendor: string(vendor), Family: family, Model: model, Name: trimNUL(brand)}, true
+	return Processor{Vendor: string(vendor), Family: family, Model: model, Stepping: int(signature & 0xf), Name: trimNUL(brand)}, true
 }

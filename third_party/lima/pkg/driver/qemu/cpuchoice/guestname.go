@@ -15,13 +15,18 @@ import (
 
 // A guest given the host's processor is shown another name of the same
 // processor design (names.csv): the instruction set, family, model and
-// stepping stay the host's, only the brand string differs. Each
+// stepping stay the host's, only the brand string differs. Names seen with
+// the host's stepping come first when there are at least
+// preferredSteppingNames of them. Each
 // environment keeps its name across starts; it gets a new one when its
 // guest identity changes (device reset, clone), when it moves to a host with
 // another processor design, or when its processor count outgrows the
 // name's. With no other name of the design that fits, the host's own name
 // stays.
-const cpuNameFile = "cage-cpu-name.json"
+const (
+	cpuNameFile            = "cage-cpu-name.json"
+	preferredSteppingNames = 3
+)
 
 type nameRecord struct {
 	Name string `json:"name"`
@@ -51,10 +56,13 @@ func guestName(instanceDir, identity string, cpus int, host Processor, table map
 		return ""
 	}
 	die := host.die()
-	var fitting []string
+	var fitting, sameStepping []string
 	for _, candidate := range table[die] {
 		if candidate.threads >= cpus && strings.TrimSpace(candidate.name) != strings.TrimSpace(host.Name) {
 			fitting = append(fitting, candidate.name)
+			if slices.Contains(candidate.steppings, host.Stepping) {
+				sameStepping = append(sameStepping, candidate.name)
+			}
 		}
 	}
 	if len(fitting) == 0 {
@@ -66,9 +74,12 @@ func guestName(instanceDir, identity string, cpus int, host Processor, table map
 		return previous.Name
 	}
 	candidates := fitting
-	if recorded && len(fitting) > 1 {
+	if len(sameStepping) >= preferredSteppingNames {
+		candidates = sameStepping
+	}
+	if recorded && len(candidates) > 1 {
 		// A new identity gets a name other than the one it replaces.
-		candidates = slices.DeleteFunc(slices.Clone(fitting), func(name string) bool { return name == previous.Name })
+		candidates = slices.DeleteFunc(slices.Clone(candidates), func(name string) bool { return name == previous.Name })
 	}
 	// Derived rather than drawn, so a record that cannot be written still
 	// gives the same name at every start.

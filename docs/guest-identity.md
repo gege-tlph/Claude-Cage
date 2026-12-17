@@ -20,8 +20,8 @@
 
 Windows 上的环境默认使用主机 CPU（AVX、AVX2、AVX-512 等指令全部可用），环境里看到的家族、型号编号、步进和指令集都是主机的，只有型号名称换成与主机同一款芯片的另一个型号：
 
-- 名称来自 `third_party/lima/pkg/driver/qemu/cpuchoice/names.csv`，由 `scripts/gen-cpu-names.py` 从真实处理器的 CPUID 记录（InstLatx64）生成，每个名称都是处理器自己报告的原文，不手写。
-- 只选线程数不少于环境 CPU 数的型号，不选主机自己的名称。表里没有可选的名称时，环境看到主机的名称。
+- 名称来自 `third_party/lima/pkg/driver/qemu/cpuchoice/names.csv`，由 `scripts/gen-cpu-names.py` 从真实机器的记录生成：InstLatx64 的 CPUID 记录，Linux Hardware Project 的 lscpu 和 dmidecode 报告（CC BY 4.0），以及 GitHub 公开文件中的 lscpu、/proc/cpuinfo 等记录（补 2025 年以后的芯片）。每个名称都是真实处理器报告过的原文，不手写；来源和更新方法见 [CPU 型号表](cpu-names.md)。
+- 只选线程数不少于环境 CPU 数的型号，不选主机自己的名称；与主机步进相同的型号有 3 个以上时只在其中选。表里没有可选的名称时，环境看到主机的名称。
 - 名称随环境保存在实例目录的 `cage-cpu-name.json`，与环境身份的 UUID 和主机芯片绑定：重启、重连保持不变；快速换机、彻底换新机和克隆后的下次启动换成另一个名称；换到芯片不同的电脑，或环境 CPU 数超过该型号的线程数时，重新选择。没有记录的旧环境在下次启动时分配。
 - 主机 CPU 在这台电脑上启动失败、改用兼容型号时，环境看到 QEMU 的型号名称，不再替换。
 - 在 lima.yaml 中显式设置 `vmOpts.qemu.cpuType` 的实例保持原设置。

@@ -4,6 +4,7 @@
 package cpuchoice
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,22 +70,54 @@ func TestValidName(t *testing.T) {
 	}
 }
 
-var testHost = Processor{Vendor: "AuthenticAMD", Family: 25, Model: 97, Name: "AMD Ryzen 9 7945HX with Radeon Graphics"}
+var testHost = Processor{Vendor: "AuthenticAMD", Family: 25, Model: 97, Stepping: 2, Name: "AMD Ryzen 9 7945HX with Radeon Graphics"}
+
+func named(threads int, name string, steppings ...int) processorName {
+	return processorName{threads: threads, steppings: steppings, name: name}
+}
 
 func testTable() map[string][]processorName {
 	return map[string][]processorName{
 		testHost.die(): {
-			{8, "AMD EPYC 4124P 4-Core Processor                "},
-			{16, "AMD Ryzen 7 7700X 8-Core Processor             "},
-			{24, "AMD Ryzen 9 7900X 12-Core Processor            "},
-			{32, "AMD Ryzen 9 7945HX with Radeon Graphics        "},
-			{32, "AMD Ryzen 9 7950X 16-Core Processor            "},
-			{32, "AMD Ryzen 9 7950X3D 16-Core Processor          "},
+			named(8, "AMD EPYC 4124P 4-Core Processor                ", 2),
+			named(16, "AMD Ryzen 7 7700X 8-Core Processor             ", 2),
+			named(24, "AMD Ryzen 9 7900X 12-Core Processor            ", 2),
+			named(32, "AMD Ryzen 9 7945HX with Radeon Graphics        ", 2),
+			named(32, "AMD Ryzen 9 7950X 16-Core Processor            ", 2),
+			named(32, "AMD Ryzen 9 7950X3D 16-Core Processor          ", 2),
 		},
 		Processor{Vendor: "GenuineIntel", Family: 6, Model: 0xB7}.die(): {
-			{20, "13th Gen Intel(R) Core(TM) i5-13600K"},
-			{32, "13th Gen Intel(R) Core(TM) i9-13900K"},
+			named(20, "13th Gen Intel(R) Core(TM) i5-13600K", 1),
+			named(32, "13th Gen Intel(R) Core(TM) i9-13900K", 1),
 		},
+	}
+}
+
+func TestGuestNamePrefersTheHostsStepping(t *testing.T) {
+	kabyLake := Processor{Vendor: "GenuineIntel", Family: 6, Model: 0x8E, Stepping: 9, Name: "Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz"}
+	table := map[string][]processorName{kabyLake.die(): {
+		named(4, "Intel(R) Core(TM) i3-7100U CPU @ 2.40GHz", 9),
+		named(4, "Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz", 9),
+		named(4, "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz", 9),
+		named(8, "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz", 10),
+		named(8, "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", 10),
+		named(8, "Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz", 12),
+	}}
+	for i := range 30 {
+		name := guestName(t.TempDir(), fmt.Sprint("id-", i), 4, kabyLake, table)
+		if !strings.Contains(name, "-7") {
+			t.Fatalf("a stepping 9 host with three stepping 9 names got %q", name)
+		}
+	}
+	// Fewer than three names of the host's stepping fit: the whole design is used.
+	coffee := kabyLake
+	coffee.Stepping, coffee.Name = 12, "Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz"
+	seen := map[string]bool{}
+	for i := range 40 {
+		seen[guestName(t.TempDir(), fmt.Sprint("id-", i), 8, coffee, table)] = true
+	}
+	if len(seen) < 3 {
+		t.Fatalf("a stepping 12 host with one stepping 12 name drew only %v", seen)
 	}
 }
 
@@ -148,7 +181,7 @@ func TestGuestNameChangesWithTheIdentity(t *testing.T) {
 func TestGuestNameFollowsTheHostsDesign(t *testing.T) {
 	dir := t.TempDir()
 	amd := guestName(dir, "id", 16, testHost, testTable())
-	intel := guestName(dir, "id", 16, Processor{Vendor: "GenuineIntel", Family: 6, Model: 0xB7, Name: "Intel(R) Core(TM) i7-14700K"}, testTable())
+	intel := guestName(dir, "id", 16, Processor{Vendor: "GenuineIntel", Family: 6, Model: 0xB7, Stepping: 1, Name: "Intel(R) Core(TM) i7-14700K"}, testTable())
 	if !strings.Contains(intel, "Intel") {
 		t.Fatalf("moved to an Intel host, got %q (was %q)", intel, amd)
 	}

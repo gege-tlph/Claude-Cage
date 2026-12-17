@@ -13,16 +13,18 @@ import (
 	"sync"
 )
 
-// names.csv lists real processors' own CPUID brand strings, padding kept,
-// by vendor, display family and display model (scripts/gen-cpu-names.py).
+// names.csv lists names real processors reported (CPUID brand strings,
+// lscpu and SMBIOS copies of them), by vendor, display family and display
+// model, with the steppings each name was seen with and its logical
+// processor count (scripts/gen-cpu-names.py).
 //
 //go:embed names.csv
 var namesCSV string
 
 // Processor is a processor as CPUID reports it.
 type Processor struct {
-	Vendor        string
-	Family, Model int
+	Vendor                  string
+	Family, Model, Stepping int
 	// Name is the brand string, padding kept.
 	Name string
 }
@@ -32,8 +34,9 @@ type Processor struct {
 func (p Processor) die() string { return fmt.Sprintf("%s %d %d", p.Vendor, p.Family, p.Model) }
 
 type processorName struct {
-	threads int
-	name    string
+	threads   int
+	steppings []int
+	name      string
 }
 
 var (
@@ -54,23 +57,33 @@ func parseNames(text string) (map[string][]processorName, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(records) == 0 || strings.Join(records[0], ",") != "vendor,family,model,threads,name" {
+	if len(records) == 0 || strings.Join(records[0], ",") != "vendor,family,model,steppings,threads,name,source" {
 		return nil, errors.New("processor name table: unexpected header")
 	}
 	table := map[string][]processorName{}
 	for _, record := range records[1:] {
 		family, err1 := strconv.Atoi(record[1])
 		model, err2 := strconv.Atoi(record[2])
-		threads, err3 := strconv.Atoi(record[3])
-		name := record[4]
-		if err := errors.Join(err1, err2, err3); err != nil {
+		threads, err3 := strconv.Atoi(record[4])
+		name := record[5]
+		var steppings []int
+		var err4 error
+		for _, text := range strings.Split(record[3], ";") {
+			if text == "" {
+				continue
+			}
+			stepping, err := strconv.Atoi(text)
+			steppings = append(steppings, stepping)
+			err4 = errors.Join(err4, err)
+		}
+		if err := errors.Join(err1, err2, err3, err4); err != nil {
 			return nil, fmt.Errorf("processor name table: %w", err)
 		}
 		if threads < 1 || !validName(name) {
 			return nil, fmt.Errorf("processor name table: invalid row %q", record)
 		}
 		die := Processor{Vendor: record[0], Family: family, Model: model}.die()
-		table[die] = append(table[die], processorName{threads: threads, name: name})
+		table[die] = append(table[die], processorName{threads: threads, steppings: steppings, name: name})
 	}
 	return table, nil
 }
@@ -81,7 +94,7 @@ func validName(name string) bool {
 	if strings.TrimSpace(name) == "" || len(name) > 48 || strings.ContainsAny(name, ",=") {
 		return false
 	}
-	for i := 0; i < len(name); i++ {
+	for i := range len(name) {
 		if name[i] < 0x20 || name[i] > 0x7e {
 			return false
 		}
@@ -89,7 +102,8 @@ func validName(name string) bool {
 	return true
 }
 
-// displayFamilyModel decodes the family and model of a CPUID leaf 1 signature.
+// displayFamilyModel decodes the family and model of a CPUID leaf 1
+// signature; the stepping is its low four bits.
 func displayFamilyModel(signature uint32) (family, model int) {
 	base := int(signature >> 8 & 0xf)
 	family = base

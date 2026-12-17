@@ -16,6 +16,11 @@ https://github.com/microsoft/terminal, package Microsoft.Windows.Console.ConPTY
 1.25.261109001). The license text is packaging/windows/conpty-license.txt and
 is installed under resources/licenses/conpty. macOS and Linux builds do not
 include these binaries: those hosts open a POSIX PTY and do not load ConPTY.
+The processor name table compiled into Cage
+(third_party/lima/pkg/driver/qemu/cpuchoice/names.csv) contains data from the
+Linux Hardware Project (linuxhw/LsCPU and linuxhw/DMI, https://linux-hardware.org),
+licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). The
+names were selected, filtered and padded as docs/cpu-names.md describes.
 
 agent-vm
 Copyright (c) 2026 Sylvain Zimmer (MIT, see LICENSE)
