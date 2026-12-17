@@ -147,26 +147,17 @@ type startEnd struct {
 	kernel, qemuEnded bool
 }
 
-// hostAgentDriverEnd is what the hostagent logs when QEMU ends under it
-// (hostagent.go startRoutinesAndWait).
-const hostAgentDriverEnd = "Driver stopped due to error"
-
 func endOfStart(instanceDir string, start serialStart, since time.Time) startEnd {
 	kernel, _ := hostCPUBootFailure(readConsole(instanceDir, start))
 	agent := recentBootLog(filepath.Join(instanceDir, filenames.HostAgentStderrLog), since)
-	return startEnd{kernel: kernel, qemuEnded: bytes.Contains(agent, []byte(hostAgentDriverEnd)) && !qemuNamedCause(agent)}
+	return startEnd{kernel: kernel, qemuEnded: bytes.Contains(agent, []byte(cage.HostAgentDriverEnd)) && !qemuNamedCause(agent)}
 }
 
 // qemuNamedCause: QEMU's error output in the hostagent log names a cause of
-// its own for ending: the hypervisor platform (an error, not a warning,
-// from WHPX) or the guest's memory.
+// its own for ending (cage.QEMUNamesCause).
 func qemuNamedCause(agent []byte) bool {
 	for _, line := range strings.Split(string(agent), "\n") {
-		if !strings.Contains(line, "qemu[stderr]") && !strings.Contains(line, "qemu[loader]") {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.Contains(line, cage.QEMUGuestMemoryFailure) || strings.Contains(lower, "whpx") && !strings.Contains(lower, "warning:") {
+		if cage.QEMUNamesCause(line) {
 			return true
 		}
 	}

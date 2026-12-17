@@ -182,12 +182,17 @@ func Run(args []string) bool {
 	return true
 }
 
-// Managed hostagents log to the profile store. Forward the allocation failure
-// to this instance's ha.stderr.log as well, where its startup caller reads it.
+// Managed hostagents log to the profile store. The lines a start judges by
+// go to this instance's ha.stderr.log as well, where its startup caller reads
+// them: the allocation failure, QEMU's end under the hostagent, and QEMU's
+// own cause for it.
 func hostagentDiagnostics(store *diagnostics.Store, stderr io.Writer) *diagnostics.Stream {
 	return diagnostics.NewStream(store, "vm-hostagent", "warn", func(line string) {
-		if strings.Contains(line, cage.QEMUGuestMemoryFailure) && strings.Contains(line, "qemu[stderr]") {
+		switch {
+		case strings.Contains(line, cage.QEMUGuestMemoryFailure) && strings.Contains(line, "qemu[stderr]"):
 			_, _ = io.WriteString(stderr, `{"level":"error","msg":"qemu[stderr]: `+cage.QEMUGuestMemoryFailure+`"}`+"\n")
+		case strings.Contains(line, cage.HostAgentDriverEnd) || cage.QEMUNamesCause(line):
+			_, _ = io.WriteString(stderr, strings.TrimRight(line, "\n")+"\n")
 		}
 	})
 }
