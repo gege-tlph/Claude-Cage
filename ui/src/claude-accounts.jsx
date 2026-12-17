@@ -602,6 +602,19 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   const [busy, setBusy] = useState(false);
   // One toolbar menu at a time: { kind: "scheduling" | "add", anchor }.
   const [menu, setMenu] = useState(null);
+  // The list keeps room for its scrollbar on the right: the toolbar above
+  // keeps the same, so both end where the cards do (--claude-list-gutter).
+  const listRef = useRef(null);
+  const [listGutter, setListGutter] = useState(0);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const measure = () => setListGutter(Math.max(0, list.offsetWidth - list.clientWidth));
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const [openLoginTerminal, setOpenLoginTerminal] = useState("");
   const [node, setNode] = useState("");
   // null: 「需要前置」 off; "": on, nothing chosen yet.
@@ -745,7 +758,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
       throw e;
     }
   };
-  return <section className="claude-profiles" aria-label={tr("Claude 账号管理")}>
+  return <section className="claude-profiles" aria-label={tr("Claude 账号管理")} style={{ "--claude-list-gutter": `${listGutter}px` }}>
     <div className="claude-toolbar">
       <div className="claude-toolbar-title">
         <h4>{tr("账号列表")}<span>{visibleProfiles?.length ?? "—"}</span></h4>
@@ -789,7 +802,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     {!running ? <p className="claude-profile-note">{tr("环境未运行")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("环境尚未就绪")}</p> :
       detectionStatus === "signed_out" && !accounts?.length && <p className="claude-profile-note">{tr("普通终端尚未登录")}</p>}
-    <div className="claude-profile-list" role="region" aria-label={tr("账号列表")} tabIndex={0}>
+    <div className="claude-profile-list" ref={listRef} role="region" aria-label={tr("账号列表")} tabIndex={0}>
       {accounts === null && !error && <p role="status">{tr("正在读取账号…")}</p>}
       {accounts?.length === 0 && !detected && <div className="claude-profile-empty">
         <img src={crabIcon} alt="" /><p>{tr("尚未添加账号")}</p>

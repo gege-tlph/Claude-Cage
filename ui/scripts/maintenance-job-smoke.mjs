@@ -36,7 +36,7 @@ for (const { cleanup, quick } of [{cleanup: false}, {cleanup: true}, {cleanup: t
     await openSettings(page);
     await environment.click();
     await page.getByRole("tab", { name: "换机", exact: true }).click();
-    if (quick) await panel.getByRole("radio", { name: /快速换机（原地重置）/ }).check();
+    if (quick) await panel.getByRole("radio", { name: /^快速换机/ }).check();
     const start = panel.getByRole("button", { name: quick ? "执行快速换机" : "一键换新机", exact: true });
     if (cleanup) await panel.getByRole("switch", { name: /彻底清理旧数据/ }).check();
     await start.click();

@@ -78,6 +78,9 @@
   justify-content: space-between;
   gap: 10px 16px;
   margin-bottom: 14px;
+  /* The list's insets (.claude-profile-list padding and its scrollbar's
+     room), so the toolbar ends where the cards do on both sides. */
+  padding: 0 calc(var(--claude-list-gutter, 0px) + 4px) 0 1px;
 }
 .claude-toolbar-title {
   display: flex;
@@ -227,6 +230,8 @@
 }
 .claude-profile-rename input { min-width: 0; flex: 1; height: 34px !important; }
 .claude-login-terminal { position: relative; height: min(48vh, 360px); }
+/* 正在等待 Claude 授权… and its buttons: a row of its own above the list. */
+.claude-add-profile { flex-wrap: wrap; margin: 0 0 12px; padding: 0 calc(var(--claude-list-gutter, 0px) + 4px) 0 1px; }
 .claude-add-profile button { min-height: 34px; flex: none; }
 .claude-profiles .account-error, .claude-profile-note { margin: 0 0 10px; font-size: 0.85rem; }
 .claude-profile-note { color: var(--muted); }

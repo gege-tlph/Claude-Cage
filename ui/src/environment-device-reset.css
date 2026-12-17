@@ -28,3 +28,6 @@
 @media (max-width: 600px) {
   .device-reset-modes, .device-reset-current { grid-template-columns: 1fr; }
 }
+/* A running swap: its step, then the breathing bar (JobBar) under it. */
+.device-reset-job > strong { display: block; }
+.device-reset-job .job-desktop-bar { margin-top: 10px; }

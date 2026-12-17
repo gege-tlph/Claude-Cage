@@ -7,11 +7,12 @@ import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { reducedMotion } from "./status-phase.mjs";
-import { useJobClock } from "./job-steps.jsx";
+import { JobBar, useJobClock } from "./job-steps.jsx";
 import { clock } from "./job-steps.mjs";
 import { displayRow, updateRow, updateRunning } from "./home-progress.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { updateFailureLine } from "./update-failure.mjs";
+import { StatusIcon } from "./status-icon.jsx";
 import "./home-greeting.css";
 
 // Microcopy: the one place exempt from "names and states only".
@@ -193,28 +194,26 @@ function UpdateProgress({ row, onAction }) {
   return <ProgressRow state={row.state} label={tr(...row.label)} detail={row.percent != null ? `${row.percent}%` : ""} bar={row.bar}
     reason={row.reason && localizeBackendMessage(updateFailureLine(row.reason), tr)}
     reasonTitle={row.reason && localizeBackendMessage(row.reason, tr)}
-    action={row.action && <button type="button" className="text-button" disabled={row.waiting} onClick={onAction}>{tr(row.action)}</button>} />;
+    action={row.action && <button type="button" className="home-progress-action" disabled={row.waiting} onClick={onAction}>{tr(row.action)}</button>} />;
 }
 
-// One row in the look of DesktopJobProgress (job-steps.css .job-desktop).
+const ROW_ICON = { running: "busy", ready: "selected", failed: "fail" };
+
+// One row as 设置 › 关于 shows an update (about-settings.jsx about-update-row):
+// the state's icon under the card's badge, the name under 隔离环境 with its
+// bar or a failure's line below it, the action as a button on the right.
 function ProgressRow({ state, label, detail, bar, reason, reasonTitle, action }) {
-  return <div className={`job-desktop home-progress-row ${state}`} role="group" aria-label={label}>
-    <div className="job-desktop-line" role="status">
-      <span className="job-steps-label">{label}</span>
-      <span className="job-steps-detail">{detail}{action}</span>
+  return <div className={`home-progress-row ${state}`} role="group" aria-label={label}>
+    <StatusIcon state={ROW_ICON[state] || "idle"} size={16} />
+    <div className="home-progress-copy">
+      <span className="home-progress-line" role="status">
+        <span className="home-progress-label">{label}</span>
+        {detail && <span className="home-progress-detail">{detail}</span>}
+      </span>
+      {reason && <p className="home-progress-reason" title={reasonTitle}>{reason}</p>}
+      {bar && <JobBar bar={bar} label={label} />}
     </div>
-    {reason && <p className="home-progress-reason" title={reasonTitle}>{reason}</p>}
-    {bar && <ProgressBar bar={bar} label={label} />}
-  </div>;
-}
-
-// What is done, and the running part breathing after it, as on the card's
-// edge (job-steps.jsx StepEdge); without a measure the whole length breathes.
-function ProgressBar({ bar, label }) {
-  return <div className="job-desktop-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-    aria-valuenow={bar.pending ? undefined : Math.round(bar.done * 100)}>
-    {bar.done > 0 && <span style={{ width: `${bar.done * 100}%` }} />}
-    {bar.current > 0 && <i style={{ left: `${bar.done * 100}%`, width: `${bar.current * 100}%` }} />}
+    {action}
   </div>;
 }
 

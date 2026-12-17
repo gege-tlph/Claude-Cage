@@ -1005,7 +1005,7 @@ func (s *Server) deviceResetExecuteHandler(w http.ResponseWriter, r *http.Reques
 		ready := s.ready && !s.closing
 		s.mu.Unlock()
 		if !ready {
-			http.Error(w, "原地快速换机需要当前环境处于运行就绪状态；请先启动环境，或改用「彻底换新机」", http.StatusConflict)
+			http.Error(w, "快速换机需要当前环境处于运行就绪状态；请先启动环境，或改用「彻底换新机」", http.StatusConflict)
 			return
 		}
 	}

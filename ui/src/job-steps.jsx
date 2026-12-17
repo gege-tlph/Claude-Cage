@@ -101,6 +101,18 @@ export function DesktopJobProgress({ job }) {
   </div>;
 }
 
+// JobBar: what is done, and the running part breathing after it, as on the
+// home card's edge (StepEdge); without a measure (PENDING_BAR) the whole
+// length breathes.
+export const PENDING_BAR = { done: 0, current: 1, pending: true };
+export function JobBar({ bar, label }) {
+  return <div className="job-desktop-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+    aria-valuenow={bar.pending ? undefined : Math.round(bar.done * 100)}>
+    {bar.done > 0 && <span style={{ width: `${bar.done * 100}%` }} />}
+    {bar.current > 0 && <i style={{ left: `${bar.done * 100}%`, width: `${bar.current * 100}%` }} />}
+  </div>;
+}
+
 // StepCount is the card's status line tail: · 2/8 · 3:12.
 export function StepCount({ job }) {
   const time = useJobClock(job);

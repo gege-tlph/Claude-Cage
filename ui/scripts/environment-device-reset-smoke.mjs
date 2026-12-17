@@ -227,7 +227,7 @@ for (const runtimeKind of ["vz", "qemu", "container"]) {
     }
 
     // 2. Switch to L2 Quick Reset mode, verify all 5 checkboxes default checked, test uncheck warning
-    await panel.getByRole("radio", { name: /快速换机（原地重置）/ }).check();
+    await panel.getByRole("radio", { name: /^快速换机/ }).check();
     const browserBox = panel.getByRole("checkbox", { name: "浏览器完整资料与登录态", exact: true });
     await browserBox.waitFor();
     assert.equal(await browserBox.isChecked(), true);

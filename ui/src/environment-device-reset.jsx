@@ -9,6 +9,7 @@ import { activeInterfaceLanguage, translate, useTranslation } from "./interface-
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { archiveContents, batchRestoreNotice } from "./device-reset-restore.mjs";
 import { useMaintenanceJob } from "./use-maintenance-job";
+import { JobBar, PENDING_BAR } from "./job-steps.jsx";
 import "./environment-device-reset.css";
 
 // The last reset's summary stays until it is closed, and comes back with the
@@ -181,7 +182,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
         : "重建全新环境并归档旧环境？"
       : irreversible
         ? "快速换机并彻底删除所选数据？"
-        : "执行原地快速换机？";
+        : "执行快速换机？";
     const lines = [];
     if (isRebuild) {
       lines.push(translate("将停止当前环境，从本地缓存的基础镜像重建全新环境（全新系统盘、Linux 账户、主机名、硬件标识与全新浏览器资料）。"));
@@ -331,7 +332,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   disabled={busy}
                   onChange={() => setMode("quick")}
                 />
-                <strong>{tr("快速换机（原地重置）")}</strong>
+                <strong>{tr("快速换机")}</strong>
               </span>
             </label>
             <label className={`device-reset-mode${mode === "rebuild" ? " selected" : ""}`}>
@@ -388,7 +389,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 </p>
               )}
               {!ready && (
-                <p className="field-help">{tr("原地快速换机需要当前环境处于运行就绪状态；你可以先启动环境，或直接选择「彻底换新机」。")}</p>
+                <p className="field-help">{tr("快速换机需要当前环境处于运行就绪状态；你可以先启动环境，或直接选择「彻底换新机」。")}</p>
               )}
             </>
           )}
@@ -536,9 +537,9 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </p>
           )}
           {maintenance.job && (
-            <div className="cache-result" role={maintenance.job.error ? "alert" : "status"}>
-              {maintenance.job.running && <progress aria-label={tr("正在处理…")} />}
+            <div className="cache-result device-reset-job" role={maintenance.job.error ? "alert" : "status"}>
               <strong><SafetyMessage message={maintenance.job.message || (maintenance.job.running ? "正在处理…" : maintenance.job.canceled ? "操作已取消" : "已完成")} /></strong>
+              {maintenance.job.running && <JobBar bar={PENDING_BAR} label={tr("正在处理…")} />}
               {maintenance.job.error && <p><SafetyMessage message={maintenance.job.error} /></p>}
             </div>
           )}
@@ -576,7 +577,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <strong>
                   {info.last_result.mode === "rebuild"
                     ? tr("已完成彻底换新机")
-                    : tr("已完成原地快速换机")}
+                    : tr("快速换机完成")}
                   {" · "}
                   {new Date(info.last_result.completed_at * 1000).toLocaleString(activeInterfaceLanguage())}
                 </strong>
