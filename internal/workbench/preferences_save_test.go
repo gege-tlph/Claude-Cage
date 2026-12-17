@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -153,4 +154,126 @@ func TestPreferenceWritersInterleave(t *testing.T) {
 	if stored := storedPreferences(t, s); stored != kept {
 		t.Fatalf("saved %+v, kept %+v", stored, kept)
 	}
+}
+
+// heldBody holds a request at its first read of the body: the handler has
+// taken what it takes before reading the request.
+type heldBody struct {
+	io.Reader
+	reading, release chan struct{}
+	once             sync.Once
+}
+
+func holdBody(body string) *heldBody {
+	return &heldBody{Reader: strings.NewReader(body), reading: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (b *heldBody) Read(p []byte) (int, error) {
+	b.once.Do(func() {
+		close(b.reading)
+		<-b.release
+	})
+	return b.Reader.Read(p)
+}
+
+func heldRequest(s *Server, method, path string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, s.origin+path, body)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", s.origin)
+	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	return r
+}
+
+// 本机 Claude 退出后关闭标签 switched in the terminal menu while a settings
+// save runs, in either order of the two writes: both changes are in force,
+// in the file and after a restart.
+func TestSettingsSaveKeepsTerminalSwitchedMeanwhile(t *testing.T) {
+	s := testServer(t)
+	cfg, err := cage.Load(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsBody := func() string {
+		s.mu.Lock()
+		p := s.preferences
+		s.mu.Unlock()
+		p.Clock12Hour = true
+		body, _ := json.Marshal(settingsView(cfg, p))
+		var form map[string]any
+		_ = json.Unmarshal(body, &form)
+		// The settings page leaves the switch out.
+		delete(form, "auto_dismiss_host_terminals")
+		body, _ = json.Marshal(form)
+		return string(body)
+	}
+	save := func(body io.Reader) {
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, heldRequest(s, "POST", "/api/settings", body))
+		if w.Code != 200 {
+			t.Errorf("settings save: %d %s", w.Code, w.Body.String())
+		}
+	}
+	toggle := func(body io.Reader) {
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, heldRequest(s, "POST", "/api/terminals/auto-dismiss", body))
+		if w.Code != 200 {
+			t.Errorf("terminal switch: %d %s", w.Code, w.Body.String())
+		}
+	}
+	reset := func() {
+		t.Helper()
+		if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+			p.Clock12Hour, p.AutoDismissHostTerminals = false, false
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(order string) {
+		t.Helper()
+		if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+			t.Fatalf("%s: settings job: %+v", order, job)
+		}
+		s.mu.Lock()
+		kept := s.preferences
+		s.mu.Unlock()
+		if !kept.AutoDismissHostTerminals || !kept.Clock12Hour {
+			t.Fatalf("%s: kept %+v", order, kept)
+		}
+		stored := storedPreferences(t, s)
+		if stored != kept {
+			t.Fatalf("%s: saved %+v, kept %+v", order, stored, kept)
+		}
+		stored.settleDisplay()
+		if !stored.AutoDismissHostTerminals || !stored.Clock12Hour {
+			t.Fatalf("%s: after a restart %+v", order, stored)
+		}
+	}
+
+	// The settings save has taken the preferences in force, the switch
+	// turns on, then the save goes on.
+	reset()
+	held := holdBody(settingsBody())
+	saved := make(chan struct{})
+	go func() { defer close(saved); save(held) }()
+	<-held.reading
+	toggle(strings.NewReader(`{"on":true}`))
+	close(held.release)
+	<-saved
+	check("switch inside the save")
+
+	// The switch's request has begun, the settings save runs to its end,
+	// then the switch goes on.
+	reset()
+	held = holdBody(`{"on":true}`)
+	toggled := make(chan struct{})
+	go func() { defer close(toggled); toggle(held) }()
+	<-held.reading
+	save(strings.NewReader(settingsBody()))
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+		t.Fatalf("settings job: %+v", job)
+	}
+	close(held.release)
+	<-toggled
+	check("save inside the switch")
 }

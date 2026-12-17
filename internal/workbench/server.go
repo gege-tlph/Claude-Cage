@@ -1046,11 +1046,15 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {
-	v, _, ok := s.proposedWithOptions(w, r)
+	v, _, _, ok := s.proposedWithOptions(w, r)
 	return v, ok
 }
 
-func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (savedProfile, bool, bool) {
+// proposedWithOptions reads a settings request over the preferences in
+// force when it came in, and returns those as well: the fields the request
+// leaves alone are theirs, so a save writes back only what differs from
+// them.
+func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (savedProfile, Preferences, bool, bool) {
 	var input struct {
 		Settings
 		// An older window still sends the removed login setting; each
@@ -1060,6 +1064,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	}
 	// Older clients omit preferences introduced after their release.
 	s.mu.Lock()
+	base := s.preferences
 	input.MobileRelay = s.preferences.MobileRelay
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.ProjectFileCache = s.preferences.ProjectFileCache
@@ -1085,7 +1090,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 		input.DNSBootstrapURLs = current.DNS.BootstrapURLs()
 	}
 	if !readJSON(w, r, &input) {
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
 	// The tools that act on this computer have their own route, open only to
 	// this computer's window; saving settings never changes them.
@@ -1097,14 +1102,14 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		requestError(w, err)
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
 	c, p, err := proposedSettings(input.Settings, old, s.profile)
 	if err != nil {
 		requestError(w, err)
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
-	return savedProfile{c, p}, input.SaveStaticDraft, true
+	return savedProfile{c, p}, base, input.SaveStaticDraft, true
 }
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.proposed(w, r)
@@ -1220,15 +1225,15 @@ func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, reply)
 }
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
-	v, saveStaticDraft, ok := s.proposedWithOptions(w, r)
+	// previous is what the request was read over: a switch saved on its own
+	// while the request came in (本机 Claude 退出后关闭标签) is not in it,
+	// so the save leaves that switch alone.
+	v, previous, saveStaticDraft, ok := s.proposedWithOptions(w, r)
 	if !ok {
 		return
 	}
 	kind := "settings"
 	old, err := loadConfig(s.configPath)
-	s.mu.Lock()
-	previous := s.preferences
-	s.mu.Unlock()
 	if err == nil && !environmentSettingsChanged(old, previous, v) && previous.Workspace != v.Preferences.Workspace {
 		kind = "project"
 	}
