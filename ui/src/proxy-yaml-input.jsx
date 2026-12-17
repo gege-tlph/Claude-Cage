@@ -58,8 +58,8 @@ export function ProxyYAMLInput({
       return;
     }
     const value = files[0];
-    if (!/\.(ya?ml|json)$/i.test(value.name)) {
-      setError("请选择 .yaml、.yml 或 .json 配置文件。");
+    if (!/\.(ya?ml|json|conf)$/i.test(value.name)) {
+      setError("请选择 .yaml、.yml、.json 或 .conf 配置文件。");
       return;
     }
     if (value.size > 8 * 1024 * 1024) {
@@ -129,7 +129,7 @@ export function ProxyYAMLInput({
         type="file"
         ref={input}
         disabled={disabled}
-        accept=".yaml,.yml,.json,text/yaml,application/yaml,application/json"
+        accept=".yaml,.yml,.json,.conf,text/yaml,application/yaml,application/json"
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
           event.target.value = "";
@@ -140,7 +140,7 @@ export function ProxyYAMLInput({
         type="button"
         className="proxy-yaml-dropzone"
         disabled={disabled}
-        aria-label={selected ? tr("重新选择 YAML 文件") : tr("选择 YAML 文件")}
+        aria-label={selected ? tr("重新选择配置文件") : tr("选择配置文件")}
         aria-describedby={`${helpID}${error ? ` ${errorID}` : ""}`}
         aria-busy={reading}
         onClick={() => input.current?.click()}

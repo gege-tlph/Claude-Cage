@@ -88,9 +88,17 @@ try {
   assert.equal(await name.inputValue(), "我的来源", "replacement preserves the explicit source name");
   assert.doesNotMatch(await region.getAttribute("class"), /is-dragging/);
 
+  // A WireGuard/AmneziaWG configuration file is read like a YAML file.
+  const conf = "[Interface]\nAddress = 10.8.1.2/32\nJc = 4\n\n[Peer]\nEndpoint = 203.0.113.10:51820\n";
+  await drop([{ name: "awg-日本.conf", content: conf }]);
+  await expectText(dropzone, "awg-日本.conf");
+  assert.equal(await editor.inputValue(), conf);
+  await drop([{ name: "替换.YML", content: yaml + "# 拖入\n" }]);
+  await expectText(dropzone, "替换.YML");
+
   const preserved = await editor.inputValue();
   for (const [files, message] of [
-    [[{ name: "image.png", content: "image" }], ".yaml、.yml 或 .json"],
+    [[{ name: "image.png", content: "image" }], ".yaml、.yml、.json 或 .conf"],
     [[{ name: "a.yaml", content: yaml }, { name: "b.yml", content: yaml }], "一次只能导入一个"],
     [[{ name: "empty.yaml", content: "  " }], "文件内容为空"],
   ]) {

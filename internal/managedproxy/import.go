@@ -77,11 +77,14 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		presetReasons = append(presetReasons, inlineReasons...)
 	}
 	if len(proxies) == 0 {
-		// Share-link lists, plain or Base64, are a YAML scalar or an error.
-		if links, reasons, ok := shareLinkNodes(data); ok {
+		// WireGuard/AmneziaWG configuration files and share-link lists, plain
+		// or Base64, are a YAML scalar or an error.
+		if conf, reasons, ok := wireGuardConfNodes(data); ok {
+			proxies, presetReasons, input.Groups = conf, reasons, nil
+		} else if links, reasons, ok := shareLinkNodes(data); ok {
 			proxies, presetReasons, input.Groups = links, reasons, nil
 		} else if yamlErr != nil {
-			return nil, nil, errors.New("无法读取订阅内容：需要 Clash/Mihomo YAML、分享链接列表或其 Base64 编码")
+			return nil, nil, errors.New("无法读取订阅内容：需要 Clash/Mihomo YAML、WireGuard/AmneziaWG 配置、分享链接列表或其 Base64 编码")
 		}
 	}
 	if len(proxies) == 0 || len(proxies) > 3000 {
