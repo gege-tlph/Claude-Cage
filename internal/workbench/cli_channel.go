@@ -961,6 +961,12 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 		// A fresh launch only: the environment adds the literal pair
 		// ["--worktree", name]. Resume and handoff run in the recorded worktree.
 		payload["worktree"] = launchWorktree
+		if existing != "" {
+			// A session reopened before it reported its worktree: the CLI
+			// may have made the worktree already, and the environment then
+			// starts in it without the pair.
+			payload["worktree_reopen"] = true
+		}
 	}
 	data, _ := json.Marshal(payload)
 	record.CanSend = new(bool)

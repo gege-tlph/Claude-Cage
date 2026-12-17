@@ -60,13 +60,24 @@ func TestTerminalConversationWorktreeLaunchAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(script, `"worktree":"feature-a"`) || !strings.Contains(script, `"language":"en"`) || strings.Contains(script, `"resume":`) || !startsIn(script, base) {
+	if !strings.Contains(script, `"worktree":"feature-a"`) || !strings.Contains(script, `"language":"en"`) || strings.Contains(script, `"resume":`) || strings.Contains(script, `"worktree_reopen"`) || !startsIn(script, base) {
 		t.Fatalf("fresh worktree launch: %s", script)
 	}
 	stored := load(record.ID)
 	if stored.Worktree != "feature-a" || stored.GuestWorkspace != base || stored.summary().Worktree != "feature-a" {
 		t.Fatalf("worktree metadata not persisted: %+v", stored)
 	}
+
+	// Reopened before SessionStart reported the worktree: the environment
+	// is told, so it can start in a worktree the CLI already made.
+	script, _, err = s.prepareTerminalConversation(project, claudeSelection{}, stored.ID, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, `"worktree":"feature-a"`) || !strings.Contains(script, `"worktree_reopen":true`) || !startsIn(script, base) {
+		t.Fatalf("reopen before the worktree was reported: %s", script)
+	}
+	stored = load(record.ID)
 
 	// The SessionStart hook reported the worktree and history exists.
 	stored.GuestWorkspace, stored.Resume = tree, true

@@ -1371,6 +1371,7 @@ WORKTREE_OTHER_NAME = "换一个名称，或留空自动生成"
 WORKTREE_OPTION_OFF = "关掉「独立工作树」后重试"
 WORKTREE_UNCONFIRMED = "原因是这段会话的独立工作树已不在原位置，或 Git 已不再登记它"
 WORKTREE_CHECK_ADVICE = "在项目文件夹运行 git worktree list 核对后重试"
+WORKTREE_NEW_TERMINAL = "新建一个终端继续"
 LAUNCH_ACTION = "启动 Claude Code"
 
 
@@ -1434,8 +1435,22 @@ def worktree_arguments(request):
         refuse("原因是项目文件夹在环境里的实际路径与记录的不一致", WORKTREE_OPTION_OFF)
     if parent.resolve() != parent:
         refuse("原因是项目里的 .claude 或 .claude/worktrees 是指向别处的链接", "把它换成普通文件夹，或关掉「独立工作树」")
+    # A reopened session that never reported entering its worktree keeps its
+    # name: a folder or branch of that name may be its own, and a new name is
+    # no choice there.
+    reopen = request.get("worktree_reopen") is True
+    other_name = WORKTREE_NEW_TERMINAL if reopen else WORKTREE_OTHER_NAME
     if os.path.lexists(parent / name):
-        refuse("原因是项目的 .claude/worktrees 里已有同名文件夹", WORKTREE_OTHER_NAME)
+        if not reopen:
+            refuse("原因是项目的 .claude/worktrees 里已有同名文件夹", WORKTREE_OTHER_NAME)
+        # The CLI made the worktree but exited before reporting it, such as
+        # at its trust prompt: start in it, without making it again.
+        try:
+            directory = checked_worktree_directory(parent / name, parent / name)
+        except ValueError:
+            refuse(WORKTREE_UNCONFIRMED, WORKTREE_NEW_TERMINAL)
+        os.chdir(directory)
+        return []
     # Claude Code can repoint a prior worktree branch even after its directory
     # has been removed. Keep that branch and ask for a different name.
     branch = "refs/heads/worktree-" + name
@@ -1447,7 +1462,7 @@ def worktree_arguments(request):
     except (OSError, subprocess.TimeoutExpired):
         refuse(unchecked, "稍后重试")
     if result.returncode == 0:
-        refuse("原因是仓库里已有分支 worktree-" + name + "，为保留它没有新建工作树", WORKTREE_OTHER_NAME)
+        refuse("原因是仓库里已有分支 worktree-" + name + "，为保留它没有新建工作树", other_name)
     if result.returncode != 1:
         refuse(unchecked, "稍后重试")
     return ["--worktree", name]

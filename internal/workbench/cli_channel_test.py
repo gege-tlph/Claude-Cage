@@ -334,6 +334,31 @@ class ChannelTests(unittest.TestCase):
         (tree / "src").mkdir()
         return repository, tree
 
+    def test_reopen_starts_in_its_unreported_worktree(self):
+        repository, tree = self.enter_linked_worktree()
+        request = {"prefix": ["claude"], "worktree": tree.name, "worktree_root": str(tree)}
+        # A new terminal asking for the same name is still refused.
+        with self.assertRaisesRegex(ValueError, "已有同名文件夹。解决建议：换一个名称"):
+            channel.worktree_arguments(dict(request))
+        # Reopened before it reported the worktree: no new worktree, and the
+        # CLI starts in the one it made.
+        self.assertEqual(channel.worktree_arguments({**request, "worktree_reopen": True}), [])
+        self.assertEqual(Path.cwd(), tree.resolve())
+        os.chdir(repository)
+        # A folder Git does not register: a new terminal, not a new name.
+        stray = repository / ".claude/worktrees/stray"
+        stray.mkdir()
+        with self.assertRaises(ValueError) as refused:
+            channel.worktree_arguments({"prefix": ["claude"], "worktree": "stray", "worktree_root": str(stray), "worktree_reopen": True})
+        self.assertEqual(str(refused.exception), channel.failure_text(channel.LAUNCH_ACTION, channel.WORKTREE_UNCONFIRMED, channel.WORKTREE_NEW_TERMINAL))
+        self.assertEqual(Path.cwd(), repository.resolve())
+        # Only its branch is left: kept, and the same suggestion.
+        subprocess.run(["git", "branch", "worktree-gone"], check=True)
+        with self.assertRaisesRegex(ValueError, "已有分支 worktree-gone，为保留它没有新建工作树。解决建议：新建一个终端继续。"):
+            channel.worktree_arguments({"prefix": ["claude"], "worktree": "gone", "worktree_reopen": True})
+        # Nothing of that name: a fresh worktree after all.
+        self.assertEqual(channel.worktree_arguments({"prefix": ["claude"], "worktree": "fresh", "worktree_reopen": True}), ["--worktree", "fresh"])
+
     @unittest.skipIf(os.name == "nt", "the managed terminal runs in the POSIX environment")
     def test_real_worktree_resume_and_switch_reject_replacements_before_launch(self):
         repository, tree = self.enter_linked_worktree()
