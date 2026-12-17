@@ -9,7 +9,10 @@ export function updateFailure(message, phase) {
   const failure = failureFromText(message);
   if (!failure) return null;
   if (failure.level === "error") failure.level = "warn";
-  failure.tools = phase === "manual" ? ["releases"] : ["retry-update", "diagnostics"];
+  // A newer or the same version already installed (UpdateInstaller
+  // ALREADY_INSTALLED) takes effect on restart: retrying finds it again.
+  const installed = failure.reason.endsWith("不需要这次更新");
+  failure.tools = phase === "manual" ? ["releases"] : installed ? [] : ["retry-update", "diagnostics"];
   return failure;
 }
 
