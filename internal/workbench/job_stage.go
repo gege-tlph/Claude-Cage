@@ -32,6 +32,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在应用内置代理节点"), "应用节点"},
 	{messagePrefix("节点已应用，正在重新检查环境出口"), "检查出口"},
 	{messagePrefix("节点已应用；启动环境后完成联网检查"), "应用节点"},
+	{messagePrefix("节点已保存，代理核心下次启动时应用"), "保存节点设置"},
 	{messagePrefix("正在识别物理网卡并重新绑定代理"), "绑定网卡"},
 	// Network checks.
 	{messagePrefix("浏览器出口检测暂时未成功"), "检查出口"},
