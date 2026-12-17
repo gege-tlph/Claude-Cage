@@ -234,6 +234,13 @@ func (m *marketServer) holdNext(status int) chan struct{} {
 	return gate
 }
 
+// failNext makes the next list request answer status at once.
+func (m *marketServer) failNext(status int) {
+	m.mu.Lock()
+	m.status = status
+	m.mu.Unlock()
+}
+
 type marketView struct {
 	Fetched    string                `json:"fetched"`
 	Error      string                `json:"error"`
@@ -341,6 +348,160 @@ func TestHostMarketOlderReadEndingAfterRefreshChangesNothing(t *testing.T) {
 	<-readC.done
 	if v := listMarket(t, s, ""); v.Refreshing || v.Error != "" || v.Entries[0].Version != "3.0.0" {
 		t.Fatalf("after the older read failed: %+v", v)
+	}
+}
+
+// marketRead is the read that runs now, if any.
+func marketRead(s *Server) *hostMarketRead {
+	s.hostMarket.mu.Lock()
+	defer s.hostMarket.mu.Unlock()
+	return s.hostMarket.reading
+}
+
+// marketRetryAt is when a stale list is next read for the page.
+func marketRetryAt(s *Server) time.Time {
+	s.hostMarket.mu.Lock()
+	defer s.hostMarket.mu.Unlock()
+	return s.hostMarket.retryAt
+}
+
+// retryDue lets the wait after a failed read end now.
+func retryDue(s *Server) {
+	s.hostMarket.mu.Lock()
+	s.hostMarket.retryAt = time.Now().Add(-time.Second)
+	s.hostMarket.mu.Unlock()
+}
+
+// failMarketRead opens the page on a stale list while the next list request
+// fails, and returns the page's answers: the first while the read runs, the
+// page asking again after it failed.
+func failMarketRead(t *testing.T, market *marketServer, s *Server) (marketView, marketView) {
+	t.Helper()
+	staleMarket(s)
+	release := market.holdNext(http.StatusServiceUnavailable)
+	first := listMarket(t, s, "")
+	<-market.arrived
+	read := marketRead(s)
+	if read == nil {
+		t.Fatalf("no read runs: %+v", first)
+	}
+	close(release)
+	<-read.done
+	return first, listMarket(t, s, "?poll=1")
+}
+
+// Reads that fail one after another: the page keeps the last list with the
+// failure and stops asking; asking again does not read the list again, the
+// page and its pictures wait longer after every failure, 刷新 reads at once.
+func TestHostMarketFailedReadsKeepTheListAndWait(t *testing.T) {
+	market := newMarketServer(t)
+	s := &Server{profile: t.TempDir()}
+	if v := listMarket(t, s, ""); len(v.Entries) != 1 {
+		t.Fatalf("first open: %+v", v)
+	}
+	<-market.arrived
+
+	first, again := failMarketRead(t, market, s)
+	fetched := first.Fetched
+	if !first.Refreshing || first.Error != "" || first.Entries[0].Version != "1.0.0" {
+		t.Fatalf("while the read runs: %+v", first)
+	}
+	reads := market.reads.Load()
+	if again.Refreshing || again.Error == "" || len(again.Entries) != 1 || again.Fetched != fetched || market.reads.Load() != reads {
+		t.Fatalf("asked again after the read failed: %+v, %d new reads", again, market.reads.Load()-reads)
+	}
+	if v := listMarket(t, s, "?poll=1"); v.Refreshing || v.Error == "" || market.reads.Load() != reads {
+		t.Fatalf("asked again once more: %+v, %d new reads", v, market.reads.Load()-reads)
+	}
+	if v := listMarket(t, s, ""); v.Refreshing || v.Error == "" || v.Fetched != fetched || market.reads.Load() != reads {
+		t.Fatalf("opened again at once: %+v, %d new reads", v, market.reads.Load()-reads)
+	}
+	if marketIcon(t, s); market.reads.Load() != reads {
+		t.Fatalf("a picture read the list again: %d new reads", market.reads.Load()-reads)
+	}
+	firstWait := time.Until(marketRetryAt(s))
+	if firstWait <= 0 || firstWait > hostMarketRetry {
+		t.Fatalf("wait after one failure: %v", firstWait)
+	}
+
+	// Once the wait is over the page reads again; it fails again and the
+	// next wait is longer.
+	retryDue(s)
+	release := market.holdNext(http.StatusServiceUnavailable)
+	if v := listMarket(t, s, ""); !v.Refreshing {
+		t.Fatalf("after the wait: %+v", v)
+	}
+	<-market.arrived
+	read := marketRead(s)
+	close(release)
+	<-read.done
+	if v := listMarket(t, s, "?poll=1"); v.Refreshing || v.Error == "" || v.Fetched != fetched {
+		t.Fatalf("second failure: %+v", v)
+	}
+	if wait := time.Until(marketRetryAt(s)); wait <= hostMarketRetry || wait > 2*hostMarketRetry {
+		t.Fatalf("wait after two failures: %v", wait)
+	}
+
+	// 刷新 reads at once, and fails with the list kept.
+	reads = market.reads.Load()
+	market.failNext(http.StatusServiceUnavailable)
+	if v := listMarket(t, s, "?refresh=1"); v.Refreshing || v.Error == "" || len(v.Entries) != 1 || v.Fetched != fetched || market.reads.Load() != reads+1 {
+		t.Fatalf("refresh after failures: %+v, %d new reads", v, market.reads.Load()-reads)
+	}
+	<-market.arrived
+	if wait := time.Until(marketRetryAt(s)); wait <= 2*hostMarketRetry {
+		t.Fatalf("wait after three failures: %v", wait)
+	}
+}
+
+// A failed read, then a good one: the failure goes, the new list shows, and
+// the next stale list is read without waiting.
+func TestHostMarketRecoversAfterAFailedRead(t *testing.T) {
+	market := newMarketServer(t)
+	s := &Server{profile: t.TempDir()}
+	listMarket(t, s, "")
+	<-market.arrived
+
+	// 刷新 after the failure.
+	if _, again := failMarketRead(t, market, s); again.Error == "" || again.Refreshing {
+		t.Fatalf("after the failure: %+v", again)
+	}
+	market.set("2.0.0")
+	v := listMarket(t, s, "?refresh=1")
+	<-market.arrived
+	if v.Refreshing || v.Error != "" || v.Entries[0].Version != "2.0.0" {
+		t.Fatalf("refresh after the failure: %+v", v)
+	}
+	if !marketRetryAt(s).IsZero() {
+		t.Fatalf("still waiting after a good read: %v", marketRetryAt(s))
+	}
+	reads := market.reads.Load()
+	staleMarket(s)
+	release := market.holdNext(0)
+	if v := listMarket(t, s, ""); !v.Refreshing || market.reads.Load() != reads+1 {
+		t.Fatalf("stale list after a good read: %+v, %d new reads", v, market.reads.Load()-reads)
+	}
+	<-market.arrived
+	read := marketRead(s)
+	close(release)
+	<-read.done
+
+	// The page itself, once the wait after the failure is over.
+	if _, again := failMarketRead(t, market, s); again.Error == "" {
+		t.Fatalf("after the failure: %+v", again)
+	}
+	retryDue(s)
+	market.set("3.0.0")
+	release = market.holdNext(0)
+	if v := listMarket(t, s, ""); !v.Refreshing || v.Error == "" {
+		t.Fatalf("read again after the wait: %+v", v)
+	}
+	<-market.arrived
+	read = marketRead(s)
+	close(release)
+	<-read.done
+	if v := listMarket(t, s, "?poll=1"); v.Refreshing || v.Error != "" || v.Entries[0].Version != "3.0.0" {
+		t.Fatalf("recovered: %+v", v)
 	}
 }
 

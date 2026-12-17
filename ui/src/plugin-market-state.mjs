@@ -1,0 +1,27 @@
+// The plugin market page's list state, from the host's answers
+// (internal/workbench host_market_cache.go).
+
+// MARKET_POLLS: how many times the page asks again while the host says a
+// newer list is being read.
+export const MARKET_POLLS = 20;
+
+// marketQuery: 刷新 reads the list now; asking again only waits for the read
+// the host said runs and never starts another.
+export function marketQuery(fresh, polling) {
+  return fresh ? "?refresh=1" : polling ? "?poll=1" : "";
+}
+
+// marketAnswer is the page's state after an answer and whether to ask again:
+// while the host still reads, up to MARKET_POLLS times. After the last time
+// 刷新 stops turning even if the host still reads.
+export function marketAnswer(value, tries) {
+  const again = Boolean(value?.refreshing) && tries < MARKET_POLLS;
+  return { market: { ...value, refreshing: again, loading: false, loaded: true }, again };
+}
+
+// marketRequestFailed: the request itself failed; the list shown stays and
+// nothing turns.
+export function marketRequestFailed(previous, error) {
+  const missing = error?.status === 404;
+  return { ...previous, loading: false, loaded: true, refreshing: false, missing, error: missing ? "" : error?.message };
+}

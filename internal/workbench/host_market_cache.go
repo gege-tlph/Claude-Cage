@@ -24,6 +24,25 @@ import (
 // background read before it answers with the kept list.
 var hostMarketWait = 1200 * time.Millisecond
 
+// hostMarketRetry: after a failed read, the page and its pictures read a
+// stale list again only this much later, twice as long after each further
+// failure, up to hostMarketMaxAge. 刷新 and installs read at once.
+var hostMarketRetry = 30 * time.Second
+
+// hostMarketAsk is what a market page request asks for.
+type hostMarketAsk int
+
+const (
+	// hostMarketOpen: the kept list, read again in the background when it
+	// is stale.
+	hostMarketOpen hostMarketAsk = iota
+	// hostMarketPoll: the page asking again after an answer that said a read
+	// runs; it waits for that read and never starts one.
+	hostMarketPoll
+	// hostMarketRefresh: 刷新, a read of its own, waited for.
+	hostMarketRefresh
+)
+
 type hostMarketFile struct {
 	Fetched time.Time       `json:"fetched"`
 	Index   json.RawMessage `json:"index"`
@@ -81,8 +100,11 @@ func (s *Server) storeHostMarketLocked(n uint64, raw []byte, entries []hostbridg
 	cache.shown = n
 	cache.err = err
 	if err != nil {
+		cache.failures++
+		cache.retryAt = time.Now().Add(hostMarketBackoff(cache.failures))
 		return
 	}
+	cache.failures, cache.retryAt = 0, time.Time{}
 	cache.entries, cache.fetched = entries, time.Now()
 	if s.profile == "" {
 		return
@@ -101,6 +123,16 @@ func (s *Server) storeHostMarketLocked(n uint64, raw []byte, entries []hostbridg
 			}
 		}
 	}
+}
+
+// hostMarketBackoff is how long a stale list waits for its next read for
+// the page after that many reads failed one after another.
+func hostMarketBackoff(failures int) time.Duration {
+	wait := hostMarketRetry
+	for ; failures > 1 && wait < hostMarketMaxAge; failures-- {
+		wait *= 2
+	}
+	return min(wait, hostMarketMaxAge)
 }
 
 // startHostMarketReadLocked starts a read of the list. It runs to its end
@@ -159,28 +191,28 @@ func (s *Server) awaitHostMarketLocked(ctx context.Context, read *hostMarketRead
 
 // hostMarketList is the list for the market page and its pictures: the kept
 // list at once when there is one, read again in the background when it is
-// older than hostMarketMaxAge; refreshing says that read still runs. With no
-// list it reads and waits; refresh starts a read of its own and waits.
-func (s *Server) hostMarketList(ctx context.Context, refresh bool) (entries []hostbridge.MarketEntry, fetched time.Time, err error, refreshing bool) {
+// older than hostMarketMaxAge and no failed read asks to wait
+// (hostMarketBackoff); refreshing says a read still runs. A failed read
+// leaves the kept list with the failure. With no list it reads and waits;
+// 刷新 starts a read of its own and waits.
+func (s *Server) hostMarketList(ctx context.Context, ask hostMarketAsk) (entries []hostbridge.MarketEntry, fetched time.Time, err error, refreshing bool) {
 	cache := &s.hostMarket
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	s.loadHostMarketLocked()
 	read := cache.reading
-	var give <-chan time.Time
+	kept := !cache.fetched.IsZero()
 	switch {
-	case refresh:
+	case ask == hostMarketRefresh:
 		read = s.startHostMarketReadLocked()
-	case cache.fetched.IsZero():
-		if read == nil {
-			read = s.startHostMarketReadLocked()
-		}
-	case time.Since(cache.fetched) < hostMarketMaxAge && read == nil:
+	case read != nil:
+	case ask == hostMarketPoll || kept && (time.Since(cache.fetched) < hostMarketMaxAge || time.Now().Before(cache.retryAt)):
 		return cache.entries, cache.fetched, cache.err, false
 	default:
-		if read == nil {
-			read = s.startHostMarketReadLocked()
-		}
+		read = s.startHostMarketReadLocked()
+	}
+	var give <-chan time.Time
+	if kept && ask != hostMarketRefresh {
 		give = time.After(hostMarketWait)
 	}
 	entries, fetched, err = s.awaitHostMarketLocked(ctx, read, give)

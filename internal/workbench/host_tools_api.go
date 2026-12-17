@@ -653,6 +653,10 @@ type hostMarketCache struct {
 	// started numbers the reads as they start; shown is the number of the
 	// read whose result entries and err hold.
 	started, shown uint64
+	// failures counts the reads that failed since the last good one; a
+	// stale list is read again for the page only from retryAt.
+	failures int
+	retryAt  time.Time
 }
 
 // hostMarketRead is one read of the list; done is closed once its result
@@ -812,7 +816,7 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 	var kind string
 	var err error
 	if r.URL.Query().Get("market") == "1" {
-		entries, _, _, _ := s.hostMarketList(r.Context(), false)
+		entries, _, _, _ := s.hostMarketList(r.Context(), hostMarketOpen)
 		index := slices.IndexFunc(entries, func(entry hostbridge.MarketEntry) bool { return entry.Name == name })
 		if index < 0 {
 			http.NotFound(w, r)
@@ -834,7 +838,14 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
-	entries, fetched, err, refreshing := s.hostMarketList(r.Context(), r.URL.Query().Get("refresh") == "1")
+	ask := hostMarketOpen
+	switch {
+	case r.URL.Query().Get("refresh") == "1":
+		ask = hostMarketRefresh
+	case r.URL.Query().Get("poll") == "1":
+		ask = hostMarketPoll
+	}
+	entries, fetched, err, refreshing := s.hostMarketList(r.Context(), ask)
 	downloads := s.hostMarketStats.snapshot()
 	view := struct {
 		Source  string `json:"source"`

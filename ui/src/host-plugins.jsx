@@ -15,6 +15,7 @@ import "./claude-desktop.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { marketAnswer, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -205,21 +206,21 @@ export function useHostPlugins(active) {
     } catch { /* Stats are optional and must never delay or break loading the market list. */ }
   }, []);
   // The host answers with its kept list at once; refreshing says a newer one
-  // is being read, which is asked for again until it is in.
+  // is being read, which is asked for again until that read ends.
   const loadMarket = useCallback(async (fresh = false, quiet = false, tries = 0) => {
     const current = ++marketRevision.current;
     if (!quiet) setMarket(previous => ({ ...previous, loading: true }));
     if (!quiet) void loadMarketStats(fresh);
     try {
-      const value = await api(`/host-tools/market${fresh ? "?refresh=1" : ""}`);
+      const value = await api(`/host-tools/market${marketQuery(fresh, quiet)}`);
       if (!mounted.current || current !== marketRevision.current) return;
-      setMarket({ ...value, loading: false, loaded: true });
-      if (value?.refreshing && tries < 20) setTimeout(() => {
+      const answer = marketAnswer(value, tries);
+      setMarket(answer.market);
+      if (answer.again) setTimeout(() => {
         if (mounted.current && current === marketRevision.current) void loadMarket(false, true, tries + 1);
       }, 1500);
     } catch (e) {
-      if (mounted.current && current === marketRevision.current)
-        setMarket(previous => ({ ...previous, loading: false, loaded: true, missing: e.status === 404, error: e.status === 404 ? "" : e.message }));
+      if (mounted.current && current === marketRevision.current) setMarket(previous => marketRequestFailed(previous, e));
     }
   }, [loadMarketStats]);
   const loadDrafts = useCallback(async () => {
