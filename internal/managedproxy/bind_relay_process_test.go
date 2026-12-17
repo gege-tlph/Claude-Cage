@@ -12,7 +12,8 @@ import (
 	"testing"
 )
 
-// TestMain lets the test binary stand in for cage.exe as the relay process.
+// TestMain lets the test binary stand in for cage.exe as the relay process,
+// and for the core's check of a configuration.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "proxy-bind-relay" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -21,6 +22,9 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	if len(os.Args) == 6 && os.Args[1] == "-t" && os.Args[2] == "-d" && os.Args[4] == "-f" {
+		os.Exit(fakeCoreValidation(os.Args[3]))
 	}
 	os.Exit(m.Run())
 }

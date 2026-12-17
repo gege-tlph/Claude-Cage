@@ -140,13 +140,36 @@ type validationFailure struct {
 func (e *validationFailure) Error() string { return e.message }
 func (e *validationFailure) Unwrap() error { return e.cause }
 
+// ValidationUnfinishedError is the core's check of a configuration that did
+// not finish: it ran out of time (TimedOut, coreValidationTimeout), or
+// exited with Code without a verdict on the configuration. The check alone
+// cannot tell what its caller has saved.
+type ValidationUnfinishedError struct {
+	TimedOut bool
+	Code     int
+	Cause    error
+}
+
+func (e *ValidationUnfinishedError) Error() string {
+	if e.TimedOut {
+		return "代理核心 15 秒内没有完成配置校验，请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包"
+	}
+	return fmt.Sprintf("代理核心没有完成配置校验（退出码 %d），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包", e.Code)
+}
+
+func (e *ValidationUnfinishedError) Unwrap() error { return e.Cause }
+
+// coreValidationTimeout bounds the core's check of a configuration. Tests
+// shorten it.
+var coreValidationTimeout = 15 * time.Second
+
 // validateCoreConfig runs the core's own check of config. A validator may
 // fail before writing any output: its exit status is kept even then, without
 // copying command arguments or configuration into the event. Only a check
 // that finished and named a node asks for the node to be edited; an exit,
 // a signal or a file error says nothing about the candidate (#1408).
 func validateCoreConfig(parent context.Context, profile, core, dir, config string) error {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, coreValidationTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, core, "-t", "-d", dir, "-f", config)
 	host.HideCommandWindow(cmd)
@@ -175,7 +198,7 @@ func validateCoreConfig(parent context.Context, profile, core, dir, config strin
 		if parent.Err() != nil {
 			return parent.Err()
 		}
-		return &validationFailure{"代理核心启动超时，请查看私有代理日志", ctx.Err()}
+		return &ValidationUnfinishedError{TimedOut: true, Cause: ctx.Err()}
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -183,7 +206,7 @@ func validateCoreConfig(parent context.Context, profile, core, dir, config strin
 		if exit.Exited() && rejected && proxyError {
 			return &validationFailure{"随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留", exit}
 		}
-		return &validationFailure{fmt.Sprintf("代理核心没有完成配置校验（退出码 %d），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包", exit.ExitCode()), exit}
+		return &ValidationUnfinishedError{Code: exit.ExitCode(), Cause: exit}
 	}
 	cause := &coreError{stage: "启动配置校验", err: err}
 	_ = log.Record("error", "proxy-validation", cause.Error())

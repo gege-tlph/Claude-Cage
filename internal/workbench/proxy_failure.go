@@ -59,6 +59,13 @@ func proxyActionFailure(action string, err error) error {
 	if err == nil {
 		return nil
 	}
+	retry := ""
+	if action == "route" || action == "select" {
+		retry = usererror.ToolReapply
+	}
+	if f := validationUnfinished(err, retry); f != nil {
+		err = f
+	}
 	err = usererror.Own(knownFailure("proxy", err))
 	f, ok := usererror.AsFailure(err)
 	if !ok {
@@ -151,6 +158,28 @@ var errSourceInUse = errors.New("该来源正用于当前代理链或自动切�
 // errProxyNotApplied is the start's own check that the saved node is the one
 // the core runs (runtime.go).
 var errProxyNotApplied = errors.New("内置代理配置未应用，请重新选择节点")
+
+// validationUnfinished: the core's check of a configuration did not finish
+// (managedproxy.ValidationUnfinishedError), returned as it is by the code
+// that ran it. Every such caller (changeProxy, applyProxy, the preflight
+// core) checks before it changes anything, so the configuration in use is
+// kept. retry, if any, carries the operation through before 导出诊断包.
+// Wrapped in text of its own, the error is left as its caller wrote it.
+func validationUnfinished(err error, retry string) *usererror.Failure {
+	unfinished, ok := err.(*managedproxy.ValidationUnfinishedError)
+	if !ok {
+		return nil
+	}
+	reason := "原因是代理核心 15 秒内没有完成配置校验，原配置已保留"
+	if !unfinished.TimedOut {
+		reason = fmt.Sprintf("原因是代理核心没有完成配置校验（退出码 %d），原配置已保留", unfinished.Code)
+	}
+	tools := []string{usererror.ToolDiagnostics}
+	if retry != "" {
+		tools = []string{retry, usererror.ToolDiagnostics}
+	}
+	return usererror.Because(reason, "重试", err, tools...)
+}
 
 // coreFailure: the bundled core did not come up (P6).
 func coreFailure(err error) *usererror.Failure {

@@ -411,6 +411,68 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 	}
 }
 
+// fakeCoreValidation stands in for the core's check of a configuration
+// (validateCoreConfig, run as TestMain's -t -d dir -f config), as the mode
+// file in dir says.
+func fakeCoreValidation(dir string) int {
+	mode, _ := os.ReadFile(filepath.Join(dir, "fake-validation-mode"))
+	switch strings.TrimSpace(string(mode)) {
+	case "hang":
+		time.Sleep(time.Minute)
+	case "exit-2":
+		fmt.Fprintln(os.Stderr, "starting configuration test")
+		return 2
+	}
+	return 0
+}
+
+// A check that did not finish says so, with its limit or exit code, as an
+// error the caller can name: not a start of the core, and nothing about
+// what the caller kept.
+func TestUnfinishedValidationNamesTheCheck(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, dir := t.TempDir(), t.TempDir()
+	config := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(config, []byte("mixed-port: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	limit := coreValidationTimeout
+	t.Cleanup(func() { coreValidationTimeout = limit })
+	for _, tc := range []struct {
+		mode     string
+		limit    time.Duration
+		timedOut bool
+		code     int
+		text     string
+	}{
+		{"hang", time.Second, true, 0, "代理核心 15 秒内没有完成配置校验"},
+		{"exit-2", time.Minute, false, 2, "代理核心没有完成配置校验（退出码 2）"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "fake-validation-mode"), []byte(tc.mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+		coreValidationTimeout = tc.limit
+		err := validateCoreConfig(t.Context(), profile, exe, dir, config)
+		var unfinished *ValidationUnfinishedError
+		if !errors.As(err, &unfinished) || unfinished.TimedOut != tc.timedOut || unfinished.Code != tc.code {
+			t.Fatalf("%s: %#v", tc.mode, err)
+		}
+		if text := err.Error(); !strings.HasPrefix(text, tc.text) || strings.Contains(text, "启动") || strings.Contains(text, "原配置已保留") {
+			t.Fatalf("%s: %q", tc.mode, text)
+		}
+	}
+	// A finished check without errors passes.
+	if err := os.WriteFile(filepath.Join(dir, "fake-validation-mode"), []byte("pass"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCoreConfig(t.Context(), profile, exe, dir, config); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStartPreflightWithRealBundledMihomo(t *testing.T) {
 	corePath := os.Getenv("CAGE_TEST_REAL_MIHOMO")
 	if corePath == "" {
