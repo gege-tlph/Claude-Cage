@@ -938,6 +938,10 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	}
 	payload := map[string]any{"id": record.Connection, "session_id": record.CLIID, "prefix": prefix, "config": record.GuestConfig}
 	record.bindTerminalWorktree(payload)
+	if record.Worktree != "" {
+		// The environment prints its worktree notices in this language.
+		payload["language"] = s.activeInterfaceLanguage()
+	}
 	if s.codexWindow() != "" && !isClientMountPath(workspace) {
 		payload["codex_enabled"] = true
 	}

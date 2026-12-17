@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/uilocale"
 	"github.com/google/uuid"
 )
 
@@ -46,8 +47,12 @@ func TestTerminalConversationWorktreeLaunchAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(script, `"worktree"`) || plain.Worktree != "" || !startsIn(script, base) {
+	if strings.Contains(script, `"worktree"`) || strings.Contains(script, `"language"`) || plain.Worktree != "" || !startsIn(script, base) {
 		t.Fatalf("ordinary launch changed: %s", script)
+	}
+	// The worktree notices the environment prints follow the interface language.
+	if err := writePrivate(filepath.Join(s.profile, uilocale.PreferenceFile), uilocale.Preference{Language: "en"}); err != nil {
+		t.Fatal(err)
 	}
 
 	// Fresh: one literal name in the payload, started from the base tree.
@@ -55,7 +60,7 @@ func TestTerminalConversationWorktreeLaunchAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(script, `"worktree":"feature-a"`) || strings.Contains(script, `"resume":`) || !startsIn(script, base) {
+	if !strings.Contains(script, `"worktree":"feature-a"`) || !strings.Contains(script, `"language":"en"`) || strings.Contains(script, `"resume":`) || !startsIn(script, base) {
 		t.Fatalf("fresh worktree launch: %s", script)
 	}
 	stored := load(record.ID)

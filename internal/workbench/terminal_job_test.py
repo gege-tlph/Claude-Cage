@@ -165,7 +165,13 @@ class WorktreeShellTest(unittest.TestCase):
     def test_worktree_shell_notices_are_three_part(self):
         module = runpy.run_path(str(SOURCE / "terminal_job.py"))
         for notice in (module["WORKTREE_SHELL_MISSING"], module["WORKTREE_SHELL_MOVED"]):
-            self.assertRegex(notice, r"^没有打开命令行，原因是[^。]+。下一步：[^。]+。$")
+            self.assertEqual(set(notice), {"zh-CN", "en"})
+            self.assertRegex(notice["zh-CN"], r"^没有打开命令行，原因是[^。]+。解决建议：[^。]+。$")
+            self.assertRegex(notice["en"], r"^Didn't open the shell: [^.]+\. Suggestion: [^.]+\.$")
+            self.assertEqual(module["in_language"](notice, {"language": "en"}), notice["en"])
+            # No language, or one without its own text: the Chinese source.
+            for request in ({}, {"language": "zh-CN"}, {"language": "fr"}):
+                self.assertEqual(module["in_language"](notice, request), notice["zh-CN"])
 
 
 class TerminalJobTest(unittest.TestCase):

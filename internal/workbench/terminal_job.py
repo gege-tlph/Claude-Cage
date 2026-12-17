@@ -253,9 +253,22 @@ def worktree_shell_directory(channel, request):
         return None
 
 
-# Notices in the workbench's three parts (lead, reason, next step).
-WORKTREE_SHELL_MISSING = "没有打开命令行，原因是独立工作树还没建好或已被 Claude Code 删除，命令行不会改在项目文件夹打开。下一步：新建一个终端继续。"
-WORKTREE_SHELL_MOVED = "没有打开命令行，原因是独立工作树的位置在 Claude Code 退出后变了。下一步：新建一个终端继续。"
+# Notices in the workbench's three parts (lead, reason, suggestion), in each
+# interface language. ui/src/locales/en.json has the same English parts.
+WORKTREE_SHELL_MISSING = {
+    "zh-CN": "没有打开命令行，原因是独立工作树还没建好或已被 Claude Code 删除，命令行不会改在项目文件夹打开。解决建议：新建一个终端继续。",
+    "en": "Didn't open the shell: the separate worktree wasn't created yet or Claude Code removed it; the shell doesn't open in the project folder instead. Suggestion: Open a new terminal to continue.",
+}
+WORKTREE_SHELL_MOVED = {
+    "zh-CN": "没有打开命令行，原因是独立工作树的位置在 Claude Code 退出后变了。解决建议：新建一个终端继续。",
+    "en": "Didn't open the shell: the separate worktree moved after Claude Code exited. Suggestion: Open a new terminal to continue.",
+}
+
+
+def in_language(notice, request):
+    """The notice in the request's interface language; Chinese for a request
+    that names none or one without its own text."""
+    return notice.get(request.get("language"), notice["zh-CN"])
 
 
 def main():
@@ -269,14 +282,14 @@ def main():
         if request.get("worktree") or request.get("worktree_root"):
             directory = worktree_shell_directory(channel, request)
             if directory is None:
-                print(WORKTREE_SHELL_MISSING, file=sys.stderr, flush=True)
+                print(in_language(WORKTREE_SHELL_MISSING, request), file=sys.stderr, flush=True)
                 return status
             try:
                 os.chdir(directory)
                 if os.getcwd() != directory:
                     raise OSError
             except OSError:
-                print(WORKTREE_SHELL_MOVED, file=sys.stderr, flush=True)
+                print(in_language(WORKTREE_SHELL_MOVED, request), file=sys.stderr, flush=True)
                 return status
         os.umask(shell_umask)
         fallback_shell(channel, request, status)
