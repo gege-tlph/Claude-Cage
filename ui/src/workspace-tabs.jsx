@@ -1,5 +1,5 @@
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDownToLine,
@@ -30,6 +30,7 @@ import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { tabActions } from "./action-availability.mjs";
+import { reducedMotion } from "./status-phase.mjs";
 
 const batchIcons = {
   others: ListX,
@@ -134,6 +135,35 @@ export function WorkspaceTabs({
   );
   const tabWidth = (id) =>
     id === active ? activeWidth : Math.min(220, otherWidth);
+  // A tab that closes narrows and fades where it was (browser-tab-leaving)
+  // while the others widen into its room; one closing with many others
+  // just goes. It takes no input and is not one of the tabs.
+  const [leaving, setLeaving] = useState([]);
+  const before = useRef({ tabs: [], widths: {} });
+  const leaveTimers = useRef(new Set());
+  useLayoutEffect(() => {
+    const last = before.current;
+    before.current = { tabs, widths: Object.fromEntries(tabs.map((tab) => [tab.id, tabWidth(tab.id)])) };
+    if (!(horizontal || vertical) || drag || reducedMotion()) return;
+    const ids = new Set(tabs.map((tab) => tab.id));
+    const gone = last.tabs.map((tab, index) => ({ tab, index, width: last.widths[tab.id] })).filter(({ tab }) => !ids.has(tab.id));
+    if (!gone.length || gone.length > 3) return;
+    setLeaving((previous) => [...previous.filter((item) => !gone.some((left) => left.tab.id === item.tab.id)), ...gone]);
+    const timer = setTimeout(() => {
+      leaveTimers.current.delete(timer);
+      setLeaving((previous) => previous.filter((item) => !gone.includes(item)));
+    }, 180);
+    leaveTimers.current.add(timer);
+  });
+  useEffect(() => () => leaveTimers.current.forEach(clearTimeout), []);
+  const leavingRow = ({ tab, width }) => <div key={"leaving:" + tab.id} className="browser-tab-leaving" aria-hidden="true"
+    style={{ "--tab-gap": `${gap}px`, ...(horizontal && width ? { width } : {}) }}>
+    <span className="browser-tab-leaving-face">
+      <TabIcon kind={tab.kind} favicon={tab.favicon} size={15} />
+      <span>{tabName(tab, saved, undefined, tr)}</span>
+    </span>
+  </div>;
+  const leavingAt = (index) => leaving.filter((item) => Math.min(item.index, tabs.length) === index).map(leavingRow);
   const matchingTabs = tabs.filter((tab) =>
     `${tabName(tab, saved, undefined, tr)} ${tab.url || ""}`
       .toLowerCase()
@@ -389,6 +419,7 @@ export function WorkspaceTabs({
         const actions = allowed(tab);
         return (
           <React.Fragment key={tab.id}>
+          {leavingAt(index)}
           <div
             data-tab-id={tab.id}
             data-drop-position={drag?.drop?.to === tab.id ? drag.drop.after ? "after" : "before" : undefined}
@@ -537,6 +568,7 @@ export function WorkspaceTabs({
           </React.Fragment>
         );
       })}
+      {leavingAt(tabs.length)}
     </div>
   );
   return (

@@ -6,9 +6,14 @@ export function readLocal(key, fallback) {
   }
 }
 
+// orderedTabs: pinned first, then the saved order; a tab without a place
+// goes last, unless a page opened it (opener, from a link or window.open):
+// then it goes right after that page and the tabs it opened before, as
+// Chrome places them. main.jsx saves that place the first time it shows, so
+// the tab stays there once its opener closes.
 export function orderedTabs(tabs, saved) {
   const order = saved.order || [];
-  return [...tabs].sort((a, b) => {
+  const sorted = [...tabs].sort((a, b) => {
     const pinned =
       Number(Boolean(saved[b.id]?.pinned)) -
       Number(Boolean(saved[a.id]?.pinned));
@@ -17,6 +22,26 @@ export function orderedTabs(tabs, saved) {
       order.includes(id) ? order.indexOf(id) : order.length;
     return index(a.id) - index(b.id);
   });
+  const ids = new Set(tabs.map((tab) => tab.id));
+  const opened = (tab) => tab.opener && tab.opener !== tab.id && ids.has(tab.opener) &&
+    !order.includes(tab.id) && !saved[tab.id]?.pinned;
+  const placed = sorted.filter((tab) => !opened(tab));
+  for (const tab of sorted.filter(opened)) {
+    let at = placed.findIndex((item) => item.id === tab.opener);
+    if (at < 0) {
+      placed.push(tab);
+      continue;
+    }
+    while (at + 1 < placed.length && placed[at + 1].opener === tab.opener) at++;
+    placed.splice(at + 1, 0, tab);
+  }
+  return placed;
+}
+
+// unplacedOpened: whether a tab a page opened shows without a saved place.
+export function unplacedOpened(tabs, saved) {
+  const order = saved.order || [];
+  return tabs.some((tab) => tab.opener && !order.includes(tab.id));
 }
 
 export function moveItem(items, from, to, after) {

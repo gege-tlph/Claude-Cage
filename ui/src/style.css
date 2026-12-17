@@ -3652,6 +3652,33 @@ svg {
 .popup-menu-item > .current-tab-marker { flex: none; }
 @media (prefers-reduced-motion: reduce) { .browser-tab, .browser-tabs.is-dragging .browser-tab { transition: none; } }
 [data-reduced-motion="true"] .browser-tab { transition: none; }
+/* A tab that closed (WorkspaceTabs leaving): its face narrows and fades
+   where it was, gap included, while the others widen into its room; the
+   list's width follows, and the + after it. */
+.browser-tab-strip > .browser-tabs { transition: width 160ms var(--ease-out); }
+.browser-tab-leaving {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  pointer-events: none;
+  animation: browser-tab-leave 160ms var(--ease-out) forwards;
+}
+.browser-tab-leaving-face { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 6px 11px; font-size: 0.9286rem; white-space: nowrap; }
+.browser-tab-leaving-face > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@keyframes browser-tab-leave { to { width: 0; opacity: 0; border-width: 0; margin-inline-end: calc(-1 * var(--tab-gap, 4px)); } }
+.browser-tabs-vertical .browser-tab-leaving { animation-name: browser-tab-leave-row; }
+@keyframes browser-tab-leave-row {
+  from { min-height: 34px; max-height: 34px; }
+  to { min-height: 0; max-height: 0; opacity: 0; border-width: 0; margin-block-end: calc(-1 * var(--tab-gap, 4px)); }
+}
+@media (prefers-reduced-motion: reduce) { .browser-tab-strip > .browser-tabs { transition: none; } .browser-tab-leaving { display: none; } }
+[data-reduced-motion="true"] .browser-tab-strip > .browser-tabs { transition: none; }
+[data-reduced-motion="true"] .browser-tab-leaving { display: none; }
 .favorites-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .favorite-star.saved { color: var(--accent); }
 .favorites-dismiss { position: fixed; inset: 0; z-index: 35; }

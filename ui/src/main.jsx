@@ -100,6 +100,7 @@ import { ProjectDialog } from "./project-dialog";
 import {
   readLocal,
   orderedTabs,
+  unplacedOpened,
   splitTab,
   paneDropSide,
   halfDropSide,
@@ -1418,7 +1419,8 @@ function App() {
       closingTabs.current.set(tab.id, closing);
       // Only this close's entry: a later close of the same id has its own.
       const settle = () => { if (closingTabs.current.get(tab.id) === closing) closingTabs.current.delete(tab.id); };
-      void action("/browser/close", { id: tab.id }).then(async (result) => {
+      const next = closedTabSuccessor(tab);
+      void action("/browser/close", { id: tab.id, ...(next ? { next } : {}) }).then(async (result) => {
         if (result) {
           // The last page leaves now that its close took effect, and is held
           // back from late states like any other.
@@ -1459,26 +1461,32 @@ function App() {
     if (batch) return;
     await leaveClosedTab(tab);
   };
-  // The page after the shown tab closed: the other half of a split, else the
-  // next tab of its group (the project's terminals, or the browser's pages).
+  // The page after the shown tab closed (closedTabSuccessor): the other half
+  // of a split, else the next tab of its group (the project's terminals, or
+  // the browser's pages); the close asks the browser to show it as well.
   // With none left the home page, set as such: an empty selection was filled
   // by the next browser state with the browser's own page, which then came
   // up over the home page a moment later.
   // gone: other tabs leaving with it, never chosen in its place.
+  const closedTabSuccessor = (tab, gone = new Set()) => {
+    if (split && (tab.id === active || tab.id === other.id)) return tab.id === active ? other.id : active;
+    if (active !== tab.id || terminalGroups.some(tree => containsPane(tree, tab.id))) return "";
+    const group = displayTabs.filter((item) => (item.id === tab.id || !gone.has(item.id)) && (
+      tab.kind === "terminal"
+        ? item.kind === "terminal" && item.workspace === tab.workspace
+        : item.kind !== "terminal"),
+    );
+    const at = group.findIndex((item) => item.id === tab.id);
+    return (group[at + 1] || group[at - 1])?.id || "";
+  };
   const leaveClosedTab = async (tab, gone = new Set()) => {
     if (split && (tab.id === active || tab.id === other.id)) {
-      const remaining = tab.id === active ? other.id : active;
+      const remaining = closedTabSuccessor(tab, gone);
       setLayout({ active: remaining });
       await select(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
-      const group = displayTabs.filter((item) => (item.id === tab.id || !gone.has(item.id)) && (
-        tab.kind === "terminal"
-          ? item.kind === "terminal" && item.workspace === tab.workspace
-          : item.kind !== "terminal"),
-      );
-      const at = group.findIndex((item) => item.id === tab.id);
-      const next = group[at + 1] || group[at - 1];
-      if (next) await select(next.id);
+      const next = closedTabSuccessor(tab, gone);
+      if (next) await select(next);
       else {
         if (tab.kind === "terminal") setHome(true);
         setActive("");
@@ -2565,6 +2573,11 @@ function App() {
   useEffect(() => {
     if (status?.workspace) setSelectedProject(status.workspace);
   }, [status?.workspace]);
+  // A tab a page opened keeps the place it first showed in (orderedTabs).
+  const unplaced = unplacedOpened(tabs, metadata);
+  useEffect(() => {
+    if (unplaced) changeTabMetadata({ ...metadata, order: displayTabs.map((tab) => tab.id) });
+  }, [unplaced, displayTabs.map((tab) => tab.id).join("\n")]);
   const finishDialog = async (value) => {
     const activeDialog = dialog;
     if (!activeDialog || activeDialog.pending || dialogRef.current !== activeDialog) return;

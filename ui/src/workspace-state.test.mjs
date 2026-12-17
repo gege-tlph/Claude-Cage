@@ -10,6 +10,8 @@ import {
   halfDropSide,
   mergeTabs,
   orderedProjects,
+  orderedTabs,
+  unplacedOpened,
   persistProjectAppearance,
   projectAppearance,
   projectSaveOpens,
@@ -205,4 +207,22 @@ test("a delayed focus for a closed download popup keeps the selected page and do
   assert.equal(liveBrowserSnapshot({ ...stale, tabs: [] }, "report").active, "");
   const next = { ...stale, active: "oldest" };
   assert.equal(liveBrowserSnapshot(next, "report"), next);
+});
+
+test("orderedTabs puts a tab a page opened right after that page and its earlier ones", () => {
+  const tab = (id, opener) => ({ id, kind: "web", ...(opener ? { opener } : {}) });
+  const ids = (tabs, saved = {}) => orderedTabs(tabs, saved).map((item) => item.id);
+  // Without a saved order: after the opener, in the order they opened.
+  assert.deepEqual(ids([tab("a"), tab("b"), tab("c"), tab("x", "a"), tab("y", "a")]), ["a", "x", "y", "b", "c"]);
+  // With a saved order, the first one already placed there.
+  assert.deepEqual(ids([tab("a"), tab("b"), tab("x", "a"), tab("y", "a")], { order: ["b", "a", "x"] }), ["b", "a", "x", "y"]);
+  // A tab the opened one opened goes after it.
+  assert.deepEqual(ids([tab("a"), tab("b"), tab("x", "a"), tab("z", "x")]), ["a", "x", "z", "b"]);
+  // Pinned tabs stay first; one opened from a pinned tab goes after it.
+  assert.deepEqual(ids([tab("a"), tab("p"), tab("x", "p")], { p: { pinned: true } }), ["p", "x", "a"]);
+  // An opener no longer open, or none: last, as before.
+  assert.deepEqual(ids([tab("a"), tab("b"), tab("x", "gone"), tab("n")]), ["a", "b", "x", "n"]);
+  assert.equal(unplacedOpened([tab("a"), tab("x", "a")], { order: ["a"] }), true);
+  assert.equal(unplacedOpened([tab("a"), tab("x", "a")], { order: ["a", "x"] }), false);
+  assert.equal(unplacedOpened([tab("a"), tab("b")], {}), false);
 });

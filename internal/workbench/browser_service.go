@@ -61,6 +61,7 @@ type browserInput struct {
 	EndTime        float64             `json:"endTime,omitempty"`
 	Left           string              `json:"left,omitempty"`
 	Right          string              `json:"right,omitempty"`
+	Next           string              `json:"next,omitempty"` // close: the tab shown after it
 	ID             string              `json:"id"`
 	URL            string              `json:"url"`
 	X              int                 `json:"x,omitempty"`

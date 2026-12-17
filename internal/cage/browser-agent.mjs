@@ -150,6 +150,9 @@ const pending = new Map(),
   targets = new Map(),
   sessions = new Map();
 const closingTargets = new Map();
+// The tab the workbench shows once a closing tab is gone (/close next): the
+// browser shows it too, not the first tab for a moment.
+const closeSuccessors = new Map();
 const homepageRedirects = new Map();
 const isNativeNewTab = url => /^chrome:\/\/(newtab|new-tab-page|new-tab-page-third-party)\/?(?:[?#].*)?$/.test(url);
 // Developer tools share the window with the page they inspect, or cover it.
@@ -401,8 +404,10 @@ chrome.stdio[4].on("data", (chunk) => {
       sessions.get(p.targetId)?.then(sid => browserWheel.forget(sid), () => {});
       sessions.delete(p.targetId);
       if (wasPrivate) void mutate(() => privateBrowser.prune()).catch(() => {});
+      const successor = closeSuccessors.get(p.targetId);
+      closeSuccessors.delete(p.targetId);
       if (activeId === p.targetId) {
-        activeId = targetAfterClose(targets, closed);
+        activeId = successor && targets.has(successor) ? successor : targetAfterClose(targets, closed);
         if (activeId) void activate(activeId).catch(() => {});
       }
       broadcastState();
@@ -888,6 +893,9 @@ function publicState() {
     uploads: uploads.snapshot(),
     tabs: [...targets.values()].map((t) => ({
       id: t.targetId,
+      // The page that opened it, while that tab is open: the tab bar puts the
+      // new tab right after it.
+      opener: t.openerId && t.openerId !== t.targetId && targets.has(t.openerId) ? t.openerId : undefined,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
       emailVerification: t.emailVerification || Boolean(magicLinkPage(t.url)) || undefined,
@@ -1333,6 +1341,7 @@ const server = http.createServer(async (req, res) => {
           let timer;
           const closed = new Promise((resolve, reject) => {
             closingTargets.set(id, resolve);
+            if (typeof input.next === "string" && input.next !== id && targets.has(input.next)) closeSuccessors.set(id, input.next);
             timer = setTimeout(() => reject(new Error("标签尚未关闭，请重试")), 4500);
           });
           // Keep consecutive close/new commands ordered after target destruction.
@@ -1347,7 +1356,7 @@ const server = http.createServer(async (req, res) => {
             }, 750);
             await closed;
             if (wasPrivate) await privateBrowser.prune();
-          } finally { clearTimeout(timer); clearInterval(retry); closingTargets.delete(id); }
+          } finally { clearTimeout(timer); clearInterval(retry); closingTargets.delete(id); closeSuccessors.delete(id); }
           break;
         }
         case "/navigate":
