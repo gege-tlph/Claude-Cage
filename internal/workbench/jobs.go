@@ -188,7 +188,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 				return desktopInstallStatusLine(line)
 			}
 			if m.state.SetupProgress != nil {
-				if p := parseSetupProgress(line); p != nil {
+				if p := nextSetupProgress(line, m.state.SetupProgress); p != nil {
 					previous := m.state.SetupProgress
 					if p.System == "" {
 						p.System = previous.System

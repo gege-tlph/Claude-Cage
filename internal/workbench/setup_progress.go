@@ -14,6 +14,42 @@ type SetupProgress struct {
 	System         string  `json:"system,omitempty"`
 	Operation      string  `json:"operation,omitempty"`
 	BytesPerSecond float64 `json:"bytes_per_second,omitempty"`
+	// beforeLockWait is the step a package lock wait interrupted.
+	beforeLockWait *SetupProgress
+}
+
+const packageLockWaitLabel = "正在等待软件包锁"
+
+// packageLockWaitLine: the guest waits for a package lock another package
+// manager holds (cage_apt_get, apt-bootstrap.sh, APT's own wait). Nothing
+// else is printed until the lock is free.
+func packageLockWaitLine(line string) bool {
+	line = strings.TrimSpace(line)
+	for _, prefix := range []string{"Waiting for another package manager to release the ", "Another package manager is running; waiting", "Waiting for cache lock: "} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// nextSetupProgress is the progress after line, nil for no change: a lock
+// wait shows over the step it interrupted, and the next other output line
+// returns to that step unless it names one itself.
+func nextSetupProgress(line string, previous *SetupProgress) *SetupProgress {
+	if packageLockWaitLine(line) {
+		if previous.beforeLockWait != nil {
+			return nil
+		}
+		return &SetupProgress{Phase: previous.Phase, Label: packageLockWaitLabel, System: previous.System, beforeLockWait: previous}
+	}
+	p := parseSetupProgress(line)
+	if p == nil && previous.beforeLockWait != nil && strings.TrimSpace(line) != "" {
+		step := *previous.beforeLockWait
+		step.BytesPerSecond = 0
+		return &step
+	}
+	return p
 }
 
 // Only fixed component names from the installer are displayed. Other output
@@ -92,6 +128,8 @@ func parseSetupProgress(line string) *SetupProgress {
 		return p
 	}
 	switch line {
+	case "Resuming installation in the existing base VM...":
+		return &SetupProgress{Phase: "packages", Label: "正在继续安装"}
 	case "CAGE_IMAGE_READY":
 		return &SetupProgress{Phase: "image", Label: "正在启动 Linux 基础环境"}
 	case "CAGE_IMAGE_VERIFY":

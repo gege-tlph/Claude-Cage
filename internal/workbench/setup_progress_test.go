@@ -288,3 +288,54 @@ func TestSetupProgressNamesTheDisplayParts(t *testing.T) {
 		t.Fatalf("a start's step read as install progress: %+v", p)
 	}
 }
+
+// A resumed installation says so, and a package lock wait shows over the
+// step it interrupted until other output follows (UB18).
+func TestSetupProgressFollowsResumeAndLockWaits(t *testing.T) {
+	var m jobManager
+	var op sync.Mutex
+	var labels []string
+	var phases []string
+	_, err := m.submit(&op, "start", 0, nil, nil, func() error {
+		e := m.execution()
+		e.setSetupProgress(&SetupProgress{Phase: "image", System: "debian-13", Label: "正在准备 Debian 13 镜像"})
+		for _, line := range []string{
+			"Resuming installation in the existing base VM...",
+			"Finishing an interrupted package installation...",
+			"dpkg: error: dpkg frontend lock was locked by /usr/bin/unattended-upgrade process with pid 812",
+			"Another package manager is running; waiting for it to finish (0s of 300s)...",
+			"Another package manager is running; waiting for it to finish (5s of 300s)...",
+			"Setting up openbox (3.6.1-12) ...",
+			"Installing base packages...",
+			"Waiting for another package manager to release the APT lock (0s of 300s)...",
+			"",
+			"Hit:1 https://deb.debian.org/debian trixie InRelease",
+			"CAGE_TOOL_BYTES chromium.deb 5 10",
+			"Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 812 (unattended-upgr)...",
+			"Reading package lists...",
+		} {
+			_, _ = e.Write([]byte(line + "\n"))
+			p := m.snapshot().SetupProgress
+			labels = append(labels, p.Label)
+			phases = append(phases, p.Phase)
+		}
+		data, _ := json.Marshal(m.snapshot().SetupProgress)
+		if strings.Contains(string(data), "efore") {
+			t.Errorf("the interrupted step reached the interface: %s", data)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &m)
+	want := []string{"正在继续安装", "正在继续安装", "正在继续安装", "正在等待软件包锁", "正在等待软件包锁", "正在继续安装",
+		"正在安装 Linux 基础软件包", "正在等待软件包锁", "正在等待软件包锁", "正在安装 Linux 基础软件包",
+		"正在下载 Chromium 浏览器", "正在等待软件包锁", "正在下载 Chromium 浏览器"}
+	if strings.Join(labels, "|") != strings.Join(want, "|") {
+		t.Fatalf("labels:\n%q\nwant:\n%q", labels, want)
+	}
+	if phases[0] != "packages" || phases[3] != "packages" || phases[11] != "packages" {
+		t.Fatalf("phases: %q", phases)
+	}
+}

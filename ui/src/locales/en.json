@@ -3097,6 +3097,8 @@
   "正在下载 Debian 13 镜像": "Downloading Debian 13 image",
   "正在启动 Linux 基础环境": "Starting the Linux base environment",
   "正在校验 Debian 镜像": "Verifying Debian image",
+  "正在继续安装": "Resuming installation",
+  "正在等待软件包锁": "Waiting for the package lock",
   "正在安装 Linux 基础软件包": "Installing Linux base packages",
   "正在安装 Python": "Installing Python",
   "正在安装 Chromium 浏览器": "Installing Chromium",
