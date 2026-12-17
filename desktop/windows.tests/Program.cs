@@ -278,6 +278,11 @@ try
     }
     preparation.RequireReady("READY");
     CheckPreparationError(candidate, "准备失败");
+    // An installed version as new as the update's is its own answer, not a
+    // damaged installation; a code with no valid version stays generic.
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled + " 0.4.0", "原因是已安装 0.4.0，不需要这次更新。解决建议：重新启动 Cage lite。");
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled + " ..\\x", "准备失败");
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled, "准备失败");
     foreach (var report in new[] { false, true })
     {
         var plan = System.Text.Json.JsonSerializer.SerializeToNode(missingMarker)!;
@@ -294,6 +299,29 @@ try
         CheckPreparationError(response, report ? "完整安装包" : "准备失败");
         Check(File.Exists(lastResult) == !report, "preparation failure was lost or reported twice");
         File.Delete(lastResult);
+    }
+    if (OperatingSystem.IsWindows())
+    {
+        // The installed Cage.exe (this test program, version 1.0.0) is
+        // already as new as the update: the helper names that version.
+        var installed = Path.Combine(integration, "installed application");
+        Directory.CreateDirectory(installed);
+        File.WriteAllText(Path.Combine(installed, "Cage.install-id"), "io.github.lee-xeo.claude-cage");
+        File.Copy(Environment.ProcessPath!, Path.Combine(installed, "Cage.exe"));
+        var installedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(installed, "Cage.exe")).ProductVersion ?? "";
+        foreach (var offered in new[] { installedVersion, "0.9.0" })
+        {
+            var plan = new InstallPlan("unused", "unused", offered, Authenticode.OfficialPublisherKey, installed, 1, 2, Guid.NewGuid().ToString(), UnsignedSource: true, ReportPreparationFailure: true);
+            var start = Backend.StartInfo(Environment.ProcessPath!, "--install-update");
+            start.RedirectStandardInput = true;
+            using var helper = System.Diagnostics.Process.Start(start)!;
+            await helper.StandardInput.WriteLineAsync(System.Text.Json.JsonSerializer.Serialize(plan));
+            helper.StandardInput.Close();
+            await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var response = await helper.StandardOutput.ReadLineAsync();
+            Check(helper.ExitCode == 1 && response == UpdateInstaller.AlreadyInstalled + " " + installedVersion, $"installed {installedVersion}, offered {offered}: {response}");
+            CheckPreparationError(response, $"原因是已安装 {installedVersion}，不需要这次更新");
+        }
     }
     if (OperatingSystem.IsWindows())
     {

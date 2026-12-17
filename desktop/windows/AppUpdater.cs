@@ -380,6 +380,9 @@ internal sealed class AppUpdater : IDisposable
     {
         if (response == "READY") return;
         if (response == UpdateInstaller.InvalidPackage) DiscardPrepared();
+        if (response?.StartsWith(UpdateInstaller.AlreadyInstalled + " ", StringComparison.Ordinal) == true &&
+            response[(UpdateInstaller.AlreadyInstalled.Length + 1)..] is var installed && UpdatePolicy.IsVersion(installed))
+            throw new IOException(UpdateInstaller.UpdateFailure($"已安装 {installed}，不需要这次更新", "", "重新启动 Cage lite"));
         var (reason, next) = response switch
         {
             UpdateInstaller.InvalidInstallation => ("无法验证当前安装", "用完整安装包更新"),

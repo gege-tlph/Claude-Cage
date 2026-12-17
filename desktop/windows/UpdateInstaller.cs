@@ -63,8 +63,10 @@ internal static class UpdateInstaller
     // give no window: the update then runs without one, as before 0.2.3.
     // The step a preparation stopped at, as the App asks for it
     // (ReportPreparationFailure). Only these fixed codes cross the pipe: a
-    // file system error can name private paths.
+    // file system error can name private paths. AlreadyInstalled carries the
+    // installed version after a space, checked as a version first.
     internal const string InvalidInstallation = "INVALID_INSTALLATION";
+    internal const string AlreadyInstalled = "ALREADY_INSTALLED";
     internal const string InvalidPackage = "INVALID_PACKAGE";
     internal const string ClientChanged = "CLIENT_CHANGED";
     internal const string BackupFailed = "BACKUP_FAILED";
@@ -116,7 +118,13 @@ internal static class UpdateInstaller
             }
             previousVersion = FileVersionInfo.GetVersionInfo(original).ProductVersion ?? "";
             if (!UpdatePolicy.IsNewer(plan.Version, previousVersion))
+            {
+                // The installed version is this one or a later one: not a
+                // damaged installation.
+                if (UpdatePolicy.IsVersion(plan.Version) && UpdatePolicy.IsVersion(previousVersion))
+                    preparationFailure = AlreadyInstalled + " " + previousVersion;
                 throw new IOException("更新版本必须高于当前安装版本");
+            }
             preparationFailure = InvalidPackage;
             VerifyArchive(plan.Archive, plan.Digest, plan.Version, targetPublisher);
             // Hold the verified file open without write/delete sharing until the

@@ -6419,6 +6419,8 @@
   "原因是安装程序准备失败，仍在用 {0}": "preparing the installer failed, still using {0}",
   "原因是无法验证当前安装，仍在用 {0}": "the current installation can't be verified, still using {0}",
   "用完整安装包更新": "Update with the full installer",
+  "原因是已安装 {0}，不需要这次更新": "{0} is already installed, so this update isn't needed",
+  "重新启动 Cage lite": "Restart Cage lite",
   "原因是更新安装包没有通过校验，仍在用 {0}": "the update package failed verification, still using {0}",
   "重试更新，会重新下载安装包": "Retry the update; the package is downloaded again",
   "原因是无法确认发起更新的进程，仍在用 {0}": "the process that started the update can't be confirmed, still using {0}",
