@@ -1582,7 +1582,9 @@ func TestPurgeRestoresOnlyAnUntouchedArchive(t *testing.T) {
 		retry, previousAccount bool
 	}{
 		{name: "first preflight rejection"},
-		{name: "retry after uncertain outcome", retry: true},
+		// The first attempt never answered (Deleting kept); this one finds
+		// nothing removed.
+		{name: "retry after an undelivered attempt", retry: true},
 		{name: "previous account already removed", previousAccount: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1626,7 +1628,7 @@ func TestPurgeRestoresOnlyAnUntouchedArchive(t *testing.T) {
 			}
 			s.mobileCLI = mobileCLIStore{}
 			archived, err := s.mobileCLI.summaries(s.profile, map[string]bool{project: true}, true)
-			wantDeleting := tc.retry || tc.previousAccount
+			wantDeleting := tc.previousAccount
 			if err != nil || len(archived) != 1 || archived[0].Deleting != wantDeleting {
 				t.Fatal("unexpected archive state after restart", archived, err)
 			}

@@ -299,7 +299,12 @@ func (s *Server) purgeSession(ctx context.Context, id string) error {
 			return err
 		}
 		if !result.OK {
-			if i == 0 && !retry && result.Untouched && result.Error != "" {
+			// The guest writes an execution's receipt before deleting any of
+			// it, and goes on to the next one only after it. No receipt for
+			// the first one (untouched) therefore proves that no attempt,
+			// this one or an earlier one that never answered, removed
+			// anything: the archive is whole and can be restored again.
+			if i == 0 && result.Untouched && result.Error != "" {
 				if err := setDeleting(false); err != nil {
 					return err
 				}
