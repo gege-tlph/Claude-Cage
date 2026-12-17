@@ -601,9 +601,12 @@ try
         Environment.SetEnvironmentVariable("CAGE_UPDATE_RETRY_AT", retryAt);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var failures = 0;
-        using var updater = new AppUpdater(state => { if (state.GetValueOrDefault("phase") as string == "failed" && Interlocked.Increment(ref failures) == 2) completion.TrySetResult(); }, () => throw new Exception("unexpected installation"), () => {}, () => "fixture-publisher");
+        using var updater = new AppUpdater(state => { if (state.GetValueOrDefault("phase") as string == "failed" && Interlocked.Increment(ref failures) == 1) completion.TrySetResult(); }, () => throw new Exception("unexpected installation"), () => {}, () => "fixture-publisher");
         updater.Handle("check");
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // Shown once, after the downloader has exited.
+        await Task.Delay(300);
+        Check(Volatile.Read(ref failures) == 1, "a failed check was shown " + Volatile.Read(ref failures) + " times");
         Check(updater.Handle("status").GetValueOrDefault("retryAt") as string == retryAt, "process-exit path lost retry deadline");
         updater.Handle("check"); updater.Handle("install");
         await Task.Delay(100);

@@ -221,6 +221,9 @@ internal sealed class AppUpdater : IDisposable
                 cancellation.CancelAfter(silence);
                 last = JsonDocument.Parse(line).RootElement.Clone();
                 retryAt = last.Text("retryAt");
+                // The downloader's failure is shown once, when it has exited
+                // (finally below): until then a retry would still be refused.
+                if (last.Text("phase") == "failed") continue;
                 foreach (var property in last.EnumerateObject())
                     if (property.Name is not ("archivePath" or "sha256" or "stagePath")) state[property.Name] = property.Value.ValueKind switch {
                         JsonValueKind.String => property.Value.GetString(),

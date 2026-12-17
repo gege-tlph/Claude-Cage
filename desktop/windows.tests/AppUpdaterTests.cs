@@ -145,6 +145,7 @@ internal static class AppUpdaterTests
             }
             var failed = await Exercise("check", "failed", unsigned, "check");
             Check(failed["phase"] as string == "failed", "network failure was hidden as manual update");
+            Check(phases.Count(phase => phase == "failed") == 1, "a failed update was shown " + phases.Count(phase => phase == "failed") + " times");
             Console.WriteLine("Windows updater eligibility: unsigned/untrusted manual fallback, eligible official upgrade, trusted download and cooldown passed.");
         }
         finally
