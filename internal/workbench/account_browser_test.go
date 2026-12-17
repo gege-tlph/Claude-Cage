@@ -646,7 +646,9 @@ func TestAccountBrowserResumeNeedsAnActiveLogin(t *testing.T) {
 
 // An account from before account browsers gets its browser on the display of
 // its numbered Desktop when that Desktop next starts; the Desktop then serves
-// it (persistent). A manual network keeps none.
+// it (persistent). A manual network keeps none. With two registered accounts
+// neither is the CLI's only account (soleCodeAccount; the single-account case
+// is in TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin).
 func TestDesktopStartGivesItsAccountTheBrowser(t *testing.T) {
 	s := testServer(t)
 	plain, manual := strings.Repeat("a", 24), strings.Repeat("b", 24)

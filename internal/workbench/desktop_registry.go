@@ -653,8 +653,10 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		}
 		changed, dest, restart := list.bindDesktop(id, *v.Identity)
 		// A numbered Desktop's account signs in to Code in that display's
-		// browser too (upstream b1b9c671). A manual network keeps none.
-		if owner := list.desktopOwner(dest); owner != nil && validClaudeID(dest) && !owner.BrowserProfile && owner.Source == "managed" && !owner.DesktopDedicatedNetwork {
+		// browser too (upstream b1b9c671). A manual network keeps none, and
+		// neither does the only account while it can keep the default
+		// directory (soleCodeAccount).
+		if owner := list.desktopOwner(dest); owner != nil && validClaudeID(dest) && !owner.BrowserProfile && owner.accountBrowserEligible() && !list.soleCodeAccount(owner.ID) {
 			owner.BrowserProfile, owner.BrowserInstanceID = true, dest
 			changed = true
 		}

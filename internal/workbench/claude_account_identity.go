@@ -225,6 +225,26 @@ func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
 	return a.Source == "managed" && !a.BrowserProfile && a.signedInByDefault(defaultSubject)
 }
 
+// soleCodeAccount reports whether id names the only registered account and
+// that account's Code launches can stay in the default directory (see
+// cliDefaultAccount and keepsDefaultConfig) whenever the default login is its
+// subscription. Such an account gets its own browser only from its own
+// sign-in: a browser registered when its numbered Desktop starts or is
+// reconciled would move `cage claude` out of the default directory for good.
+// Neither participation nor status is checked: both change without a sign-in.
+func (list *claudeAccountList) soleCodeAccount(id string) bool {
+	a := list.find(id)
+	if a == nil || a.Source != "managed" || a.BrowserProfile || a.CodeUnlinked {
+		return false
+	}
+	for _, other := range list.Accounts {
+		if other.ID != id && !other.browserDraft() {
+			return false
+		}
+	}
+	return true
+}
+
 // Preserve a file-backed default login in its own directory when first seen.
 // Platform keychains still belong to the official client; those identities keep
 // using the default slot, with a fresh subject check at terminal admission.

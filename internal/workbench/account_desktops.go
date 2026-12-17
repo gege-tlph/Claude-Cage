@@ -145,15 +145,18 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 		// Desktop opens on the display it is started on, which then is the
 		// account's numbered Desktop. Its account's browser runs there too
-		// (upstream b1b9c671); a manual network keeps none.
+		// (upstream b1b9c671); a manual network keeps none, and neither does
+		// the only account while it can keep the default directory
+		// (soleCodeAccount).
 		if action == "start" && selected != nil {
 			if selected.DesktopInstanceID != "" && selected.DesktopInstanceID != id {
 				s.claudeAccounts.mu.Unlock()
 				return errAccountDesktopElsewhere
 			}
-			if selected.DesktopInstanceID == "" || !selected.BrowserProfile && selected.Source == "managed" && !selected.DesktopDedicatedNetwork {
+			addBrowser := !selected.BrowserProfile && selected.accountBrowserEligible() && !current.soleCodeAccount(selected.ID)
+			if selected.DesktopInstanceID == "" || addBrowser {
 				selected.DesktopInstanceID = id
-				if selected.Source == "managed" && !selected.DesktopDedicatedNetwork {
+				if addBrowser {
 					selected.BrowserInstanceID, selected.BrowserProfile = id, true
 				}
 				err = s.saveClaudeAccounts(current)
