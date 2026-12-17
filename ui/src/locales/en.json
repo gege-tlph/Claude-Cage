@@ -6761,6 +6761,7 @@
   "这台电脑已被注销": "This computer was signed out",
   "需要重新登录 Ferry": "Sign in to Ferry again",
   "已改用前置 · {0}": "Now on the relay · {0}",
+  "已跳过出口 · {0}": "Exit skipped · {0}",
   "这台电脑已被 Ferry 注销": "Ferry signed this computer out",
   "退出": "Sign out",
   "这个 Ferry 账号同时登录的电脑数有上限，现在已经登满，这台电脑不在其中。": "This Ferry account may be signed in on a limited number of computers at once. They are all signed in, and this computer is not one of them.",

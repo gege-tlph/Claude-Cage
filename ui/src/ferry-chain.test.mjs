@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute } from "./ferry-chain.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferrySkippedExits, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute } from "./ferry-chain.mjs";
 
 // The customer's case (2026-11-29): Ferry lists its VLESS exit first, which
 // no paid airport node carries; the Shadowsocks exit works.
@@ -22,6 +22,17 @@ const results = [
   { node_id: "jp", delay: 121 },
   { node_id: "dead", error: "测速超时" },
 ];
+
+test("the Ferry exits the last update skipped are named once each, with their reasons", () => {
+  const source = { skipped: [
+    { index: 1, name: "🇦🇺 AU", reason: "节点端口应为 1–65535" },
+    { index: 3, name: "", reason: "缺少节点名称" },
+    { index: 4, name: "🇦🇺 AU", reason: "节点端口应为 1–65535" },
+  ] };
+  assert.deepEqual(ferrySkippedExits(source).map((issue) => [issue.name, issue.reason]), [["🇦🇺 AU", "节点端口应为 1–65535"]]);
+  assert.deepEqual(ferrySkippedExits({ skipped: [] }), []);
+  assert.deepEqual(ferrySkippedExits(null), []);
+});
 
 test("exits keep Ferry's order, blocked ones are left out, and the one in use can go first", () => {
   assert.deepEqual(orderedExits(ferryNodes, ferryExits).map((e) => e.node.id), ["vless", "ss"]);

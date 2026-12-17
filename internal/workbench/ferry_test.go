@@ -299,6 +299,19 @@ func TestFerryUpdateMovesTheRouteToFerrysNewExit(t *testing.T) {
 	if flagRegion("🇦🇺 AU · SS") != "AU" || flagRegion("AU") != "" || flagRegion(" 🇯🇵 东京") != "JP" {
 		t.Fatal("flagRegion")
 	}
+	// Ferry delivers the exit in use with an endpoint import refuses: it is
+	// skipped, the route moves to the nearest exit, and the skip stays on
+	// the source with its reason.
+	s, p = setup(t, "ferry")
+	invalid := []byte("proxies:\n  - {name: \"🇦🇺 AU\", type: socks5, server: 192.0.2.10, port: \"abc\"}\n  - {name: \"🇦🇺 AU · SS\", type: socks5, server: 192.0.2.11, port: 1080}\n")
+	next, followed = s.ferryFollowExit(p, index(p), update, invalid, "")
+	if !followed || next.Selected != ferryNodeID(t, next, "ferry", "🇦🇺 AU · SS") || next.Chain[0] != p.Chain[0] {
+		t.Fatalf("followed=%v selected=%q chain=%q", followed, next.Selected, next.Chain)
+	}
+	skipped := next.Sources[index(next)].Skipped
+	if len(skipped) != 1 || skipped[0].Name != "🇦🇺 AU" || skipped[0].Reason == "" {
+		t.Fatalf("skipped %+v", skipped)
+	}
 }
 
 func ferryNodeID(t *testing.T, p managedproxy.Store, source, name string) string {

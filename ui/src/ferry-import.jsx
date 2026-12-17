@@ -6,7 +6,7 @@ import { api } from "./api";
 import { useAccount } from "./account";
 import { FerryMark, FerrySetup } from "./ferry-setup.jsx";
 import { exitRegion } from "./relay-pick.mjs";
-import { exclusiveFerryRun, ferryUsageExpired, relaySourceOf, restoreFerryChain } from "./ferry-chain.mjs";
+import { exclusiveFerryRun, ferrySkippedExits, ferryUsageExpired, relaySourceOf, restoreFerryChain } from "./ferry-chain.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -127,6 +127,8 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   const notImported = Boolean(known?.signed_in) && !revoked && (!ferrySource || !relaySource);
   const state = [known?.user, revoked ? tr("这台电脑已被注销") : subscriptionOff ? tr("需要重新登录 Ferry") : sessionEnded ? tr("Ferry 登录已失效") : expired ? tr("Ferry 账号已到期或停用") : notImported ? tr("未导入 Ferry 出口") : exitNode ? `${tr("Ferry 出口")} · ${exitNode.name}` : ferrySource ? tr("未使用 Ferry 出口") : ""].filter(Boolean).join(" · ");
   const fallback = revoked && !known?.cleanup && known?.fallback ? known.fallback : "";
+  // Ferry's exits the last update could not import; the reasons in the tooltip.
+  const skippedExits = revoked ? [] : ferrySkippedExits(ferrySource);
   // No relay to fall back to: the route is still at the stopped exits.
   const changeProxy = revoked && Boolean(known?.cleanup_wait);
   const logout = async () => {
@@ -166,6 +168,11 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
           {exitNode && !expired && !revoked && !sameRegion && <span className="ferry-tag">{tr("无同地区前置")}</span>}
           {fallback && <span className="ferry-muted"> · {tr("已改用前置 · {0}", fallback)}</span>}
           {changeProxy && <span className="ferry-tag">{tr("需要更换代理")}</span>}
+          {skippedExits.length > 0 && (
+            <span className="ferry-tag" title={skippedExits.map((issue) => `${issue.name}：${localizeBackendMessage(issue.reason, tr)}`).join("\n")}>
+              {tr("已跳过出口 · {0}", skippedExits.map((issue) => issue.name).join("、"))}
+            </span>
+          )}
         </p>
       )}
       {known?.server && known?.device && (
