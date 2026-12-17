@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -230,6 +231,62 @@ func TestRealityNodeOverrideSurvivesRefreshAndCanFollowSourceAgain(t *testing.T)
 	refresh(original + "#another")
 	refresh(original + "#R")
 	check("source", nil, nil)
+}
+
+// A failed save names the button it came from: 「保存节点设置」 for a REALITY
+// node, its key exchange or its address alike, 「保存地址」 for any other.
+func TestEditNodeFailureLeadNamesItsButton(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	store, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reality = "vless://0b1e2a3c-0000-4000-8000-000000000003@r.example.com:443?security=reality&pbk=private-test-key#X"
+	if err := store.Import("订阅 R", "https://sub.example.com/r", []byte(reality), "remote-reality", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Import("本地 R", "", []byte(reality), "local-reality", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	node := func(source string) string {
+		for _, src := range store.Sources {
+			if src.ID == source {
+				return src.Nodes[0].ID
+			}
+		}
+		t.Fatalf("no source %s", source)
+		return ""
+	}
+	core := proxyCorePath
+	validate := validateProxyCore
+	t.Cleanup(func() { proxyCorePath, validateProxyCore = core, validate })
+	proxyCorePath = func() (string, error) { return "mihomo", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error {
+		return usererror.Because("原因是代理核心没有通过配置校验", "重试", nil)
+	}
+	for _, tc := range []struct {
+		name, body, lead string
+	}{
+		{"subscription key exchange", fmt.Sprintf(`{"id":"remote-reality","node_id":%q,"reality_mlkem":"off"}`, node("remote-reality")), "保存节点设置失败"},
+		{"local key exchange and address", fmt.Sprintf(`{"id":"local-reality","node_id":%q,"reality_mlkem":"on","server":"192.0.2.7","server_port":443}`, node("local-reality")), "保存节点设置失败"},
+		{"local REALITY address", fmt.Sprintf(`{"id":"local-reality","node_id":%q,"server":"192.0.2.7","server_port":443}`, node("local-reality")), "保存节点设置失败"},
+		{"other node address", fmt.Sprintf(`{"id":"local","node_id":%q,"server":"192.0.2.7","server_port":1081}`, node("local")), "保存地址失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := request(s, "POST", "/api/proxy/edit-node", s.origin, tc.body, true); w.Code != http.StatusOK {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if job := awaitJobIdle(t, &s.jobs); !strings.HasPrefix(job.Error, tc.lead+"，") {
+				t.Fatalf("failure %q, want it to start with %s", job.Error, tc.lead)
+			}
+		})
+	}
+	if f, _ := usererror.AsFailure(proxyActionFailure("edit-node-settings", usererror.Because("原因是x", "y", nil))); f.Lead != "保存节点设置失败" {
+		t.Fatalf("lead %+v", f)
+	}
 }
 
 func TestEditNodeAddressKeepsCredentialsAndIdentity(t *testing.T) {

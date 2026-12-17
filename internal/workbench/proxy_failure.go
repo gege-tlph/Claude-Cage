@@ -31,6 +31,26 @@ var proxyActionLeads = map[string]string{
 	"delete":       "删除订阅",
 	"restart":      "重启代理核心",
 	"stop":         "停止代理核心",
+	// edit-node of a REALITY node: its button reads 「保存节点设置」.
+	"edit-node-settings": "保存节点设置",
+}
+
+// proxyLeadAction is the action whose lead names the button a request came
+// from. A REALITY node, the only kind that takes the key exchange, has
+// 「保存节点设置」 whether its address changes too or not.
+func (s *Server) proxyLeadAction(action string, in proxyInput) string {
+	if action != "edit-node" {
+		return action
+	}
+	if in.RealityMLKEM != "" {
+		return "edit-node-settings"
+	}
+	if p, err := managedproxy.Load(s.profile); err == nil {
+		if n, ok := p.Find(in.NodeID); ok && n.SupportsRealityMLKEM() {
+			return "edit-node-settings"
+		}
+	}
+	return action
 }
 
 // proxyActionFailure gives a failed proxy action its operation, and the

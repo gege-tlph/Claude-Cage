@@ -545,7 +545,8 @@ func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	pauseVersion := s.safety.pauseVersion
 	s.mu.Unlock()
-	s.launchRequest(w, r, "proxy", func() error { return proxyActionFailure(action, s.changeProxy(action, input, &pauseVersion)) })
+	lead := s.proxyLeadAction(action, input)
+	s.launchRequest(w, r, "proxy", func() error { return proxyActionFailure(lead, s.changeProxy(action, input, &pauseVersion)) })
 }
 
 // Every operation that validates or starts the bundled core fails before a job
