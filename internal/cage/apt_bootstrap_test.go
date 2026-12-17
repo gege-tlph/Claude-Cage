@@ -26,6 +26,7 @@ func TestAPTBootstrapUpgradeFailureAndRetry(t *testing.T) {
 		{"mixed", 1, true},
 		{"http-error", 1, true},
 		{"dpkg-failure", 1, true},
+		{"lock-held", 1, true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			mode := tc.mode
@@ -74,6 +75,10 @@ case "$*" in
    dpkg-failure)
     echo 'E: Sub-process /usr/bin/dpkg returned an error code (1)' >&2
     exit 100;;
+   lock-held)
+    echo 'E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 812 (unattended-upgr)' >&2
+    echo 'E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?' >&2
+    exit 100;;
   esac
   [ "$MODE" = stale-candidate ] || echo 3.0.4 > "$FIXTURE/version";;
 esac
@@ -104,6 +109,11 @@ esac
 				}
 				if mode != "stale-candidate" && strings.Count(string(out), "APT_FAILED exit=100 command=apt-get install ") != 1 {
 					t.Fatalf("failed bootstrap did not report its APT command: %s", out)
+				}
+				// APT waited for the lock as long as it was given; no other
+				// failure claims a wait.
+				if strings.Contains(string(out), "APT_LOCK_WAIT seconds=") != (mode == "lock-held") {
+					t.Fatalf("lock wait evidence: %s", out)
 				}
 				if _, err := os.Stat(filepath.Join(dir, "continued")); !os.IsNotExist(err) {
 					t.Fatal("continued after failed bootstrap")
@@ -311,6 +321,12 @@ exit 2
 			if !tc.ok && !strings.Contains(string(out), "APT_FAILED exit=") || !tc.ok && !strings.Contains(string(out), "command=dpkg --configure -a") {
 				t.Fatalf("failed replay did not report its command: %s", out)
 			}
+			// Only a wait that ran out says how long it waited, and the
+			// holder is shown once, not at every poll.
+			if strings.Contains(string(out), "APT_LOCK_WAIT seconds=10\nAPT_FAILED") != (tc.mode == "lock-persists") ||
+				tc.mode == "lock-persists" && strings.Count(string(out), "locked by /usr/bin/unattended-upgrade") != 2 {
+				t.Fatalf("lock wait evidence: %s", out)
+			}
 			if data, _ := os.ReadFile(filepath.Join(dir, "lock-frontend")); string(data) != "held" {
 				t.Fatal("lock file touched")
 			}
@@ -329,14 +345,15 @@ func TestDesktopServicesAPTWaitsForLockAndReports(t *testing.T) {
 		name, want string
 		fail       bool
 	}{
-		{"default", "DPkg::Lock::Timeout=300 install -y xdg-utils", false},
-		{"busy", "DPkg::Lock::Timeout=300 install -y xdg-utils", true},
+		{"default", "DPkg::Lock::Timeout=0 install -y xdg-utils", false},
+		{"busy", "DPkg::Lock::Timeout=0 install -y xdg-utils", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nexec \"$@\"\n"), 0755)
 			os.WriteFile(filepath.Join(dir, "apt-get"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$FIXTURE/args\"\n[ \"$FAIL\" != 1 ] || { echo 'E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 812 (apt-get)' >&2; exit 100; }\n"), 0755)
-			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+APTFunctions+"cage_apt_get install -y xdg-utils\necho continued")
+			// A short budget and a clock that sleeping advances.
+			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+APTFunctions+"cage_apt_lock_wait=2\nunset SECONDS\nSECONDS=0\nsleep() { SECONDS=$((SECONDS + $1)); }\ncage_apt_get install -y xdg-utils\necho continued")
 			fail := "0"
 			if tc.fail {
 				fail = "1"
@@ -347,58 +364,84 @@ func TestDesktopServicesAPTWaitsForLockAndReports(t *testing.T) {
 			if !strings.Contains(string(args), tc.want) || (err != nil) != tc.fail || strings.Contains(string(out), "continued") == tc.fail {
 				t.Fatalf("args %q err %v: %s", args, err, out)
 			}
-			if tc.fail && !strings.Contains(string(out), "APT_FAILED exit=100 command=apt-get install -y xdg-utils") {
+			if tc.fail && !strings.Contains(string(out), "APT_LOCK_WAIT seconds=2\nAPT_FAILED exit=100 command=apt-get install -y xdg-utils") {
 				t.Fatalf("missing marker: %s", out)
 			}
 		})
 	}
 }
 
-func TestGuestAPTListsLockSharesDeadlineWithInstall(t *testing.T) {
+// One budget per script, spent only by waiting: a call long after the script
+// started still waits, a call after the budget is spent does not, and only a
+// held dpkg or lists lock is retried. A call that gives up on a lock says how
+// long the script waited in all.
+func TestGuestAPTLockWaitSpendsOneBudget(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	for _, tc := range []struct {
-		mode, calls string
-		ok          bool
+		name, start, lists, dpkg, denied, calls, waited string
+		waits                                           int
+		ok                                              bool
 	}{
-		{"released", "2\n1\n1\n", true},
-		{"held", "2\n1\n0\n", false},
-		{"denied", "2\n", false},
+		{"lists-released", "0", "1", "", "", "update 0\nupdate 0\ninstall 0\n", "", 1, true},
+		{"lists-held", "0", "never", "", "", "update 0\nupdate 0\nupdate 0\n", "APT_LOCK_WAIT seconds=2\nAPT_FAILED exit=100 command=apt-get update", 1, false},
+		{"late-in-script", "400", "401", "", "", "update 0\nupdate 0\ninstall 0\n", "", 1, true},
+		{"dpkg-released", "0", "", "1", "", "update 0\ninstall 0\ninstall 0\n", "", 1, true},
+		{"budget-spent", "0", "2", "never", "", "update 0\nupdate 0\nupdate 0\ninstall 0\n", "APT_LOCK_WAIT seconds=2\nAPT_FAILED exit=100 command=apt-get install -y xdg-utils", 1, false},
+		{"denied", "0", "", "", "1", "update 0\n", "", 0, false},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			// Use a deterministic clock, without sleeping or invoking real sudo.
+			// A deterministic clock that only sleeping advances, and no real sudo.
 			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+APTFunctions+`
 unset SECONDS
-SECONDS=0
+SECONDS=$START
 cage_apt_lock_wait=2
 sleep() { SECONDS=$((SECONDS + $1)); }
+held() { [[ -n $1 ]] && { [[ $1 == never ]] || (( SECONDS < $1 )); }; }
 sudo() {
+  local arg command='' timeout=''
+  [[ $1 == env ]] || return 0
   for arg in "$@"; do
     case "$arg" in
-      DPkg::Lock::Timeout=*) printf '%s\n' "${arg#*=}" >> "$FIXTURE/calls";;
-      install) return 0;;
+      DPkg::Lock::Timeout=*) timeout=${arg#*=};;
+      update|install) command=$arg; break;;
     esac
   done
-  if [[ $MODE == released && $SECONDS -ge 1 ]]; then return 0; fi
-  if [[ $MODE == denied ]]; then
+  printf '%s %s\n' "$command" "$timeout" >> "$FIXTURE/calls"
+  if [[ $command == update && -n $DENIED ]]; then
     echo 'E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)' >&2
-  else
-    echo 'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)' >&2
+    echo 'E: Unable to lock directory /var/lib/apt/lists/' >&2
+    return 100
   fi
-  echo 'E: Unable to lock directory /var/lib/apt/lists/' >&2
-  return 100
+  if [[ $command == update ]] && held "$LISTS"; then
+    echo 'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)' >&2
+    echo 'E: Unable to lock directory /var/lib/apt/lists/' >&2
+    return 100
+  fi
+  if [[ $command == install ]] && held "$DPKG"; then
+    echo 'E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 812 (unattended-upgr)' >&2
+    echo 'E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?' >&2
+    return 100
+  fi
 }
 cage_apt_get update
 cage_apt_get install -y xdg-utils
 `)
-			cmd.Env = append(os.Environ(), "FIXTURE="+dir, "MODE="+tc.mode)
+			cmd.Env = append(os.Environ(), "FIXTURE="+dir, "START="+tc.start, "LISTS="+tc.lists, "DPKG="+tc.dpkg, "DENIED="+tc.denied)
 			out, err := cmd.CombinedOutput()
 			calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
 			if (err == nil) != tc.ok || string(calls) != tc.calls {
-				t.Fatalf("deadlines %q, err %v: %s", calls, err, out)
+				t.Fatalf("calls %q, err %v: %s", calls, err, out)
 			}
-			if strings.Contains(string(out), "APT_FAILED exit=100 command=apt-get update") == tc.ok {
-				t.Fatalf("unexpected failure evidence: %s", out)
+			if tc.waited != "" && !strings.Contains(string(out), tc.waited) || tc.waited == "" && strings.Contains(string(out), "APT_LOCK_WAIT") {
+				t.Fatalf("lock wait evidence: %s", out)
+			}
+			// Once when a wait starts, then every half minute.
+			if waits := strings.Count(string(out), "Waiting for another package manager to release the APT lock"); waits != tc.waits {
+				t.Fatalf("%d wait lines: %s", waits, out)
+			}
+			if tc.denied != "" && !strings.Contains(string(out), "APT_FAILED exit=100 command=apt-get update") {
+				t.Fatalf("permission failure not reported: %s", out)
 			}
 		})
 	}
@@ -430,7 +473,7 @@ func TestAPTBootstrapKeepsOfflineScheme(t *testing.T) {
 			t.Fatalf("apt-bootstrap.sh lacks %q", want)
 		}
 	}
-	if APTLockWaitSeconds != 300 {
-		t.Fatalf("lock wait %d s, apt-lock.sh says otherwise", APTLockWaitSeconds)
+	if !strings.Contains(aptLock, "\ncage_apt_lock_wait=300\n") {
+		t.Fatal("apt-lock.sh no longer gives a script 300 seconds of lock wait")
 	}
 }

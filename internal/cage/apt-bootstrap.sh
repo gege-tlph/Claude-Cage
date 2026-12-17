@@ -16,15 +16,16 @@ fi
 # is never removed and the other process is never stopped. Any other dpkg
 # failure stops at once with the marker the host reads. An explicit tools
 # update (configure-all) replays even with an empty journal, so packages left
-# unconfigured without one are finished too.
+# unconfigured without one are finished too. A wait that runs out says how
+# long it waited (APT_LOCK_WAIT) before that marker.
 lock_wait=${CAGE_APT_LOCK_WAIT:-${cage_apt_lock_wait:?}}
 lock_deadline=$(($(date +%s) + lock_wait))
 lock_poll=5
+waited=0
 if [ "${1:-}" = configure-all ] || [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
   printf 'Finishing an interrupted package installation...\n'
   lock_log=$(mktemp)
   trap 'rm -f "$lock_log"' EXIT
-  waited=0
   while :; do
     if env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null 2>"$lock_log"; then
       cat "$lock_log" >&2
@@ -32,12 +33,19 @@ if [ "${1:-}" = configure-all ] || [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/nu
     else
       status=$?
     fi
-    cat "$lock_log" >&2
-    if [ "$waited" -lt "$lock_wait" ] && grep -Eq '^dpkg: error: dpkg (frontend|database) lock was locked by ' "$lock_log"; then
-      printf 'Another package manager is running; waiting for it to finish (%ss of %ss)...\n' "$waited" "$lock_wait"
-      sleep "$lock_poll"
-      waited=$((waited + lock_poll))
-      continue
+    if grep -Eq '^dpkg: error: dpkg (frontend|database) lock was locked by ' "$lock_log"; then
+      if [ "$waited" -lt "$lock_wait" ]; then
+        # The holder once, then only the wait until the lock is free.
+        if [ "$waited" = 0 ]; then cat "$lock_log" >&2; fi
+        printf 'Another package manager is running; waiting for it to finish (%ss of %ss)...\n' "$waited" "$lock_wait"
+        sleep "$lock_poll"
+        waited=$((waited + lock_poll))
+        continue
+      fi
+      cat "$lock_log" >&2
+      printf 'APT_LOCK_WAIT seconds=%s\n' "$waited" >&2
+    else
+      cat "$lock_log" >&2
     fi
     printf 'APT_FAILED exit=%s command=dpkg --configure -a\n' "$status" >&2
     exit "$status"
@@ -109,7 +117,12 @@ apt_bootstrap_get() {
     # The host reports only the output after the last of these lines.
     printf 'APT_RETRY interrupted download\n' >&2
   done
-  # The same marker as agent-vm.setup.sh, so the host can name the failure.
+  # APT waited for dpkg's lock as long as it was given, after any wait for
+  # the interrupted installation.
+  case $errors in
+    *'E: Could not get lock /var/lib/dpkg/lock'*) printf 'APT_LOCK_WAIT seconds=%s\n' "$((waited + remaining))" >&2 ;;
+  esac
+  # The same marker as cage_apt_get, so the host can name the failure.
   printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   return "$status"
 } 3>&1

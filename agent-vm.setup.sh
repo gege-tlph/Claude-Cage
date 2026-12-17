@@ -24,6 +24,10 @@ export DEBIAN_FRONTEND=noninteractive
 # </dev/null: this script reaches bash on its stdin, so a command reading
 # stdin (dpkg asking about a changed config file, an npm install script)
 # would swallow the lines after it, which then never run.
+#
+# Cage defines cage_apt_get before this script: the same call, which also
+# waits for a dpkg or APT lists lock another package manager holds (a
+# first-boot unattended-upgrades run) and reports the failure itself.
 apt_get() {
   local status before='' retries=3 timeout=60
   if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
@@ -31,13 +35,19 @@ apt_get() {
     retries=1
     timeout=15
   fi
-  if sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries="$retries" -o Acquire::http::Timeout="$timeout" -o Acquire::https::Timeout="$timeout" "$@" </dev/null; then
+  if [[ "${CLAUDE_CAGE:-}" == 1 ]] && declare -F cage_apt_get >/dev/null; then
+    if cage_apt_get "$@" -o Acquire::Retries="$retries" -o Acquire::http::Timeout="$timeout" -o Acquire::https::Timeout="$timeout"; then
+      return 0
+    else
+      status=$?
+    fi
+  elif sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries="$retries" -o Acquire::http::Timeout="$timeout" -o Acquire::https::Timeout="$timeout" "$@" </dev/null; then
     return 0
   else
     status=$?
+    # Report the failing command and packages for the host to interpret.
+    printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   fi
-  # Report the failing command and packages for the host to interpret.
-  printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
     printf 'APT failed (exit %s); guest memory evidence follows. oom_kill before=%s\n' "$status" "$before" >&2
     apt-get --version | head -n 1 >&2 || true

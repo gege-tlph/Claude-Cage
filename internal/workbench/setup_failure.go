@@ -130,7 +130,7 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 	// Only the final error counts: a wait message can stay in the tail after
 	// APT got the lock and failed for another reason.
 	case finalPackageLockError(ev.tail):
-		f = usererror.Because(packageLockBusyReason(stage, ev.tail), packageLockBusyNext, cause, retry...).AlsoCause(errPackageManagerBusy)
+		f = usererror.Because(packageLockBusyReason(stage, ev.tail, ev.lockWaited), packageLockBusyNext, cause, retry...).AlsoCause(errPackageManagerBusy)
 	case packageLockPermission(lower):
 		f = usererror.Because(packageLockPermissionReason(stage), packageLockPermissionNext, cause, usererror.ToolDiagnostics, usererror.ToolLog)
 	case halfInstalled:

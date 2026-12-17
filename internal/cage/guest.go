@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -353,22 +352,6 @@ var APTFunctions = aptLock + "\n" + guestAPT + "\n"
 
 var guestTools = APTFunctions + guestToolBody
 
-// APTLockWaitSeconds is how long one guest script waits in all for a dpkg or
-// APT lists lock another package manager holds (apt-lock.sh). A lock still
-// held after it fails the APT command.
-var APTLockWaitSeconds = aptLockWaitSeconds(aptLock)
-
-func aptLockWaitSeconds(script string) int {
-	for _, line := range strings.Split(script, "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "cage_apt_lock_wait="); ok {
-			if n, err := strconv.Atoi(value); err == nil && n >= 0 {
-				return n
-			}
-		}
-	}
-	panic("apt-lock.sh does not set cage_apt_lock_wait")
-}
-
 //go:embed debian-mirrors.sh
 var DebianMirrorsScript string
 
@@ -376,9 +359,10 @@ var DebianMirrorsScript string
 var aptBootstrap string
 
 // APTBootstrapScript preserves the temporary maintenance proxy through sudo.
-// It starts the script's one APT lock deadline (cage_apt_get, guest-apt.sh)
-// where the script runs in bash; the POSIX Debian preparation has no
-// cage_apt_get.
+// It sets the script's one APT lock wait budget (cage_apt_get, guest-apt.sh)
+// before any subshell can copy it. The bootstrap's own wait for an
+// interrupted installation or its APT upgrade is a stage of its own, with a
+// budget of the same length.
 var APTBootstrapScript = aptBootstrapScript(false)
 
 // aptBootstrapScript with configureAll replays dpkg's pending configuration
@@ -388,9 +372,7 @@ func aptBootstrapScript(configureAll bool) string {
 	if configureAll {
 		arg = " -- configure-all"
 	}
-	return "set -e\n" + aptLock + `if [ -n "${BASH_VERSION:-}" ]; then
-  cage_apt_deadline=$((SECONDS + cage_apt_lock_wait))
-fi
+	return "set -e\n" + aptLock + `: "${cage_apt_lock_left:=$cage_apt_lock_wait}" "${cage_apt_lock_waited:=0}"
 ` + "sudo env CAGE_APT_LOCK_WAIT=\"$cage_apt_lock_wait\" APT_CONFIG=\"${CAGE_APT_CONFIG:-/dev/null}\" sh -se" + arg + " <<'CAGE_APT_BOOTSTRAP'\n" + aptBootstrap + "\nCAGE_APT_BOOTSTRAP\n"
 }
 

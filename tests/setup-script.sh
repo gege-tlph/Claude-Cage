@@ -49,6 +49,44 @@ if grep -q 'sudo env DEBIAN_FRONTEND=noninteractive apt-get' "$SETUP_SH"; then
 else
   fail "apt_get no longer passes DEBIAN_FRONTEND through sudo"
 fi
+# In Cage (CLAUDE_CAGE=1, cage_apt_get defined before the script) a call
+# waits for a lists or dpkg lock another package manager holds, keeps its
+# network options, and a failure is reported once, before the memory
+# evidence. A clock that only sleeping advances; the lock frees at 2 s.
+cage_apt="$(cat "$SELF_DIR/internal/cage/apt-lock.sh" "$SELF_DIR/internal/cage/guest-apt.sh")"
+cage_apt_run() {
+  rm -f "$SB/apt-calls"
+  printf '%s\n' 'set -euo pipefail' 'CLAUDE_CAGE=1' "$cage_apt" "$apt_fn" '
+unset SECONDS
+SECONDS=0
+sleep() { SECONDS=$((SECONDS + $1)); }
+awk() { case "$*" in */proc/*) return 0;; esac; command awk "$@"; }
+sudo() {
+  [[ $1 == env ]] || return 0
+  printf "%s\n" "$*" >> "$SB/apt-calls"
+  if [[ $MODE == denied ]]; then
+    echo "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)" >&2
+    return 100
+  fi
+  if [[ $MODE == held || $SECONDS -lt 2 ]]; then
+    echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (unattended-upgr)" >&2
+    echo "E: Unable to lock directory /var/lib/apt/lists/" >&2
+    return 100
+  fi
+}
+apt_get update
+echo after' | SB="$SB" MODE="$1" bash 2>&1
+}
+out="$(cage_apt_run released)"
+check "Cage: a briefly held lists lock is waited for" \
+  "$(grep -c . "$SB/apt-calls") $(grep -c 'DPkg::Lock::Timeout=0 .* update -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15$' "$SB/apt-calls") $(tail -n 1 <<< "$out")" "3 3 after"
+out="$(cage_apt_run held)"
+check "Cage: a lock still held after 300 s fails once, then the memory evidence" \
+  "$(grep -c '^APT_FAILED ' <<< "$out") $(grep -A1 '^APT_LOCK_WAIT seconds=300$' <<< "$out" | grep -c '^APT_FAILED exit=100 command=apt-get update ') $(sed -n '/^APT_FAILED /{n;p;}' <<< "$out" | grep -c '^APT failed (exit 100); guest memory evidence follows') $(grep -c '^after$' <<< "$out")" \
+  "1 1 1 0"
+out="$(cage_apt_run denied)"
+check "Cage: a permission failure is not retried and claims no wait" \
+  "$(grep -c . "$SB/apt-calls") $(grep -c 'Waiting\|APT_LOCK_WAIT' <<< "$out") $(grep -c '^APT_FAILED ' <<< "$out")" "1 0 1"
 # Recommends pull in Samba, avahi-daemon, printer config... via Chromium.
 if grep -qv -- '--no-install-recommends' <<< "$(grep -E '^[^#]*apt_get install' "$SETUP_SH")"; then
   fail "an install pulls in Recommends: $(grep -nE '^[^#]*apt_get install' "$SETUP_SH" | grep -v -- '--no-install-recommends' | head -1)"

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -15,6 +14,7 @@ import (
 const (
 	aptFailureMarker  = "APT_FAILED "
 	aptPartialMarker  = "APT_PARTIAL bytes="
+	aptLockWaitMarker = "APT_LOCK_WAIT seconds="
 	aptRetryMarker    = "APT_RETRY "
 	aptTailLines      = 6
 	aptTailLineBytes  = 200
@@ -92,6 +92,10 @@ type aptEvidence struct {
 	tail          []string
 	// partialBytes is the size of unfinished downloads APT keeps for resuming.
 	partialBytes int64
+	// lockWaited is how many seconds the guest script waited in all for a
+	// package lock another process held, when the command gave up on one
+	// (APT_LOCK_WAIT); 0 when it did not wait or did not say.
+	lockWaited int
 }
 
 // parseAPTFailure reads the last APT failure marker written by
@@ -142,15 +146,23 @@ func parseAPTFailure(log string) *aptEvidence {
 	for start >= 0 && strings.TrimSpace(lines[start]) == "" {
 		start--
 	}
-	// The installer reports kept downloads on the line just before the marker;
-	// an earlier report belongs to another APT call.
-	if start >= 0 {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(lines[start]), aptPartialMarker); ok {
+	// The installer reports kept downloads and the lock wait on the lines just
+	// before the marker; an earlier report belongs to another APT call.
+	for ; start >= 0; start-- {
+		line := strings.TrimSpace(lines[start])
+		if rest, ok := strings.CutPrefix(line, aptPartialMarker); ok {
 			if n, err := strconv.ParseInt(rest, 10, 64); err == nil && n > 0 {
 				ev.partialBytes = n
 			}
-			start--
+			continue
 		}
+		if rest, ok := strings.CutPrefix(line, aptLockWaitMarker); ok {
+			if n, err := strconv.Atoi(rest); err == nil && n > 0 {
+				ev.lockWaited = n
+			}
+			continue
+		}
+		break
 	}
 	for i := start; i >= 0 && len(ev.tail) < aptTailLines; i-- {
 		// apt-bootstrap.sh retried an interrupted download: only the last
@@ -244,19 +256,32 @@ func packageLockHolder(lines []string) (name, pid string) {
 	return "", ""
 }
 
-// packageLockBusyReason: stage, when not empty, is the step that waited.
-func packageLockBusyReason(stage string, lines []string) string {
-	wait := strconv.Itoa(cage.APTLockWaitSeconds)
+// packageLockBusyReason: stage, when not empty, is the step that met the
+// lock; waited is aptEvidence.lockWaited. A guest script that did not wait,
+// or did not say, is not said to have waited.
+func packageLockBusyReason(stage string, lines []string, waited int) string {
 	name, pid := packageLockHolder(lines)
+	if waited <= 0 {
+		switch {
+		case stage != "" && name != "":
+			return "原因是" + stage + "时进程 " + name + "（进程号 " + pid + "）占着软件包锁"
+		case stage != "":
+			return "原因是" + stage + "时另一个软件包管理进程占着软件包锁"
+		case name != "":
+			return "原因是进程 " + name + "（进程号 " + pid + "）占着软件包锁"
+		}
+		return "原因是另一个软件包管理进程占着软件包锁"
+	}
+	wait := strconv.Itoa(waited)
 	switch {
 	case stage != "" && name != "":
-		return "原因是" + stage + "时进程 " + name + "（进程号 " + pid + "）占着软件包锁，" + wait + " 秒的等待时限已到"
+		return "原因是" + stage + "时进程 " + name + "（进程号 " + pid + "）占着软件包锁，共等了 " + wait + " 秒"
 	case stage != "":
-		return "原因是" + stage + "时另一个软件包管理进程占着软件包锁，" + wait + " 秒的等待时限已到"
+		return "原因是" + stage + "时另一个软件包管理进程占着软件包锁，共等了 " + wait + " 秒"
 	case name != "":
-		return "原因是进程 " + name + "（进程号 " + pid + "）占着软件包锁，" + wait + " 秒的等待时限已到"
+		return "原因是进程 " + name + "（进程号 " + pid + "）占着软件包锁，共等了 " + wait + " 秒"
 	}
-	return "原因是另一个软件包管理进程占着软件包锁，" + wait + " 秒的等待时限已到"
+	return "原因是另一个软件包管理进程占着软件包锁，共等了 " + wait + " 秒"
 }
 
 const (
@@ -283,7 +308,7 @@ func packageInstallFailure(action string, cause error, log string) error {
 	tail := strings.Join(ev.tail, "\n")
 	detail := "command=" + clip(ev.command, aptCommandBytes) + " exit=" + ev.exit + " tail=" + strings.ReplaceAll(tail, "\n", " | ")
 	if finalPackageLockError(ev.tail) {
-		f := usererror.Fail(action, packageLockBusyReason("", ev.tail), strings.ReplaceAll(packageLockBusyNext, "继续安装", "重试"), cause, usererror.ToolLog)
+		f := usererror.Fail(action, packageLockBusyReason("", ev.tail, ev.lockWaited), strings.ReplaceAll(packageLockBusyNext, "继续安装", "重试"), cause, usererror.ToolLog)
 		diagnostics.Log("error", "package-install", diagnostics.Redact("reason="+f.Reason+" "+detail))
 		return f.AlsoCause(errPackageManagerBusy)
 	}
