@@ -121,8 +121,11 @@ try {
     Write-Host 'Building signed old and new fixture packages.'
     $old = Build-Package '0.1.7'
     $new = Build-Package '0.1.8'
-    foreach ($mode in @('success','installer-failure','startup-failure','signature-failure','digest-failure')) {
+    foreach ($mode in @('success','start-install','installer-failure','startup-failure','signature-failure','digest-failure')) {
         Write-Host "Running Windows update transaction: $mode"
+        # start-install: one start downloads the update and exits; the next
+        # start installs it before anything else. It ends as success does.
+        $succeeds = $mode -in @('success','start-install')
         $scenario = Join-Path $root $mode
         $target = Join-Path $scenario 'installed application'
         $profile = Join-Path $scenario 'selected profile'
@@ -173,7 +176,17 @@ try {
                 $holder = Start-Fixture (Join-Path $old.app 'Cage.exe') $profile @('--hold-directory', $target)
                 $null = Wait-File (Join-Path $profile 'held.json')
             }
-            $parent = Start-Fixture (Join-Path $target 'Cage.exe') $profile @('--start-update')
+            $plan = Join-Path $profile 'updates/install-at-start.json'
+            if ($mode -eq 'start-install') {
+                $download = Start-Fixture (Join-Path $target 'Cage.exe') $profile @('--download-update')
+                try { Check ($download.WaitForExit(180000) -and $download.ExitCode -eq 0) 'The first start did not download and verify the update.' }
+                finally { $download.Dispose() }
+                Check (Test-Path -LiteralPath $plan) 'The verified download was not kept for the next start.'
+                Check (!(Test-Path -LiteralPath (Join-Path $profile 'helper.json'))) 'The first start installed the update without a click.'
+                $parent = Start-Fixture (Join-Path $target 'Cage.exe') $profile @('--install-at-start')
+            } else {
+                $parent = Start-Fixture (Join-Path $target 'Cage.exe') $profile @('--start-update')
+            }
             $rejected = $mode -in @('signature-failure','digest-failure')
             if ($rejected) {
                 $failure = Wait-File (Join-Path $profile 'parent-failed.json')
@@ -195,22 +208,25 @@ try {
                 $finished = Wait-File (Join-Path $profile 'helper-finished.json')
                 if ($helper) { Check ($helper.WaitForExit(180000)) 'The updater helper did not exit.' }
                 $result = Wait-File (Join-Path $profile 'updates/last-result.json')
-                Check ([bool]$result.success -eq ($mode -eq 'success')) "Unexpected installation result: $($result.message)"
+                Check ([bool]$result.success -eq $succeeds) "Unexpected installation result: $($result.message)"
                 $expectedInstallerStatus = if ($mode -eq 'installer-failure') { 'failed' } else { 'success' }
                 Check ((Read-InstallerDiagnostic $updateDiagnostic).status -eq $expectedInstallerStatus) "The update installer did not record $expectedInstallerStatus."
-                Check ($finished.exit -eq $(if ($mode -eq 'success') { 0 } else { 1 })) 'The helper result and transaction return value disagreed.'
+                Check ($finished.exit -eq $(if ($succeeds) { 0 } else { 1 })) 'The helper result and transaction return value disagreed.'
                 if ($helper) { Check ($helper.ExitCode -eq $finished.exit) "The helper process exit ($($helper.ExitCode)) disagreed with the transaction result ($($finished.exit))." }
             }
             if ($mode -eq 'success') {
                 $archived = @(Get-ChildItem -LiteralPath $scenario -Filter 'installed application.cage-installation.json.*.bak')
                 Check ($archived.Count -eq 1 -and (Get-FileHash -LiteralPath $archived[0].FullName).Hash -eq $staleHash) 'Automatic update failed to archive the original stranded receipt.'
+            }
+            if ($mode -eq 'start-install') { Check (!(Test-Path -LiteralPath $plan)) 'The update installed at start was kept for another start.' }
+            if ($succeeds) {
                 $null = Wait-File (Join-Path $profile 'active.json')
                 Check ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $target 'Cage.exe')).ProductVersion -eq '0.1.8') 'The update did not install the requested version.'
             } elseif (!$rejected) {
                 $reopened = Wait-File (Join-Path $profile 'reopened.json')
                 Check ($reopened.version -eq '0.1.7' -and $reopened.profile -eq $profile) 'The original application did not reopen with its original profile.'
             }
-            if ($mode -ne 'success') {
+            if (!$succeeds) {
                 Check ((Get-FileHash -LiteralPath (Join-Path $target 'Cage.exe')).Hash -eq $originalHash) 'The failed update did not retain the original program bytes.'
             }
             $project = if ($mode -eq 'startup-failure') { 'saved by new version' } else { 'original project' }

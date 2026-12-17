@@ -73,6 +73,30 @@ if (args is ["--start-update"])
     await failed.Task.WaitAsync(TimeSpan.FromMinutes(3));
     return 1;
 }
+// One start downloads and verifies the update and exits with it waiting;
+// the next start installs it before anything else (AppUpdater.InstallAtStart).
+if (args is ["--download-update"])
+{
+    using var updater = new AppUpdater(state => {
+        if (state.GetValueOrDefault("phase") as string == "failed") Record("parent-failed", state);
+    }, () => throw new InvalidOperationException("installed without a click"), () => {});
+    updater.Handle("install");
+    while (updater.Handle("status").GetValueOrDefault("phase") as string is not ("ready" or "failed")) await Task.Delay(50);
+    return updater.Handle("status").GetValueOrDefault("phase") as string == "ready" ? 0 : 1;
+}
+if (args is ["--install-at-start"])
+{
+    using var updater = new AppUpdater(state => {
+        if (state.GetValueOrDefault("phase") as string == "failed") Record("parent-failed", state);
+    }, () => Environment.Exit(0), () => {});
+    if (!await updater.InstallAtStart())
+    {
+        Record("parent-failed", new { phase = "failed", message = "the update downloaded before this start was not installed: " + updater.Handle("status").GetValueOrDefault("message") });
+        return 1;
+    }
+    await Task.Delay(TimeSpan.FromMinutes(3));
+    return 1;
+}
 if (args.Length != 0) return 2;
 
 if (AppUpdater.Version == "0.1.8")
