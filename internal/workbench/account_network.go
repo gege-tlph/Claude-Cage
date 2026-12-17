@@ -1074,13 +1074,29 @@ func (s *Server) accountCoreRunning(p managedproxy.Store) bool {
 	return proxyCoreRunning(ctx, s.profile, p)
 }
 
-// accountRouteRestarts says an account's route needs a restart of the core.
+// accountRouteRestarts says an account's route needs a restart of the core:
+// the core lacks it, or a node of it is 待应用 (dialsPending).
 func (s *Server) accountRouteRestarts(exit, via string) bool {
 	if exit == "" {
 		return false
 	}
 	p, ok := s.appliedProxyStore()
-	return ok && missingAccountRoute(p, s.ferryRelaySources(p), managedproxy.AccountRouteID(exit, via), exit) && s.accountCoreRunning(p)
+	route := managedproxy.AccountRouteID(exit, via)
+	return ok && (missingAccountRoute(p, s.ferryRelaySources(p), route, exit) || dialsPending(s.pendingNodes(p), route)) && s.accountCoreRunning(p)
+}
+
+// pendingNodes are the nodes of p whose saved settings the running core does
+// not have (managedproxy.Pending): saved without a restart, since nothing
+// dialed them. Unreadable, or without a record of the core's start, none is.
+func (s *Server) pendingNodes(p managedproxy.Store) managedproxy.Pending {
+	pending, _ := p.Pending(s.profile)
+	return pending
+}
+
+// dialsPending says one of these account routes dials a pending node.
+// Switching an account onto it applies it, as a route the core lacks is.
+func dialsPending(pending managedproxy.Pending, routes ...string) bool {
+	return pending.Dialed(managedproxy.NodeScope{AccountRoutes: routes})
 }
 
 // pendingAccountRoutes are the routes of these accounts that the running core
@@ -1095,8 +1111,9 @@ func (s *Server) pendingAccountRoutes(accounts []claudeAccount) map[string]bool 
 		return pending
 	}
 	ferry := s.ferryRelaySources(p)
+	nodes := s.pendingNodes(p)
 	for _, a := range accounts {
-		if a.ProxyNodeID != "" && p.CheckAccountRoute(a.ProxyNodeID, a.ProxyViaID) == nil && missingAccountRoute(p, ferry, a.route(), a.ProxyNodeID) {
+		if a.ProxyNodeID != "" && p.CheckAccountRoute(a.ProxyNodeID, a.ProxyViaID) == nil && (missingAccountRoute(p, ferry, a.route(), a.ProxyNodeID) || dialsPending(nodes, a.route())) {
 			pending[a.route()] = true
 		}
 	}
@@ -1126,7 +1143,8 @@ func (s *Server) accountRouteApplied(route string) error {
 }
 
 // accountRoutesStale says the running core lacks an account route the
-// store would render now (accountRoutes).
+// store would render now (accountRoutes), or one in use dials a node that
+// is 待应用 (dialsPending).
 func (s *Server) accountRoutesStale() bool {
 	p, ok := s.appliedProxyStore()
 	if !ok {
@@ -1141,7 +1159,8 @@ func (s *Server) accountRoutesStale() bool {
 			return true
 		}
 	}
-	return false
+	routes, _ := s.accountRoutesInUse()
+	return len(routes) > 0 && dialsPending(s.pendingNodes(p), routes...)
 }
 
 // applyAccountRoutesNow applies the store again (the core restarts, as for a

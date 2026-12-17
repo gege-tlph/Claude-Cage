@@ -238,6 +238,8 @@ func startWindowsCore(ctx context.Context, profile string, s Store) (err error) 
 	if err := Write(path, b); err != nil {
 		return err
 	}
+	// A record that cannot be written is removed: no node is then pending.
+	_ = s.RecordStart(profile)
 	if err := removeWindowsCoreSocket(profile); err != nil {
 		return err
 	}

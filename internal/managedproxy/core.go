@@ -554,6 +554,8 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if err = Write(path, b); err != nil {
 		return err
 	}
+	// A record that cannot be written is removed: no node is then pending.
+	_ = s.RecordStart(profile)
 	_ = os.Remove(Socket(profile))
 	executable, err := host.Executable()
 	if err != nil {

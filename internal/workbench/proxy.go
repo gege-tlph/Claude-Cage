@@ -388,10 +388,12 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	blocked := p.BlockedNodes()
 	sources := []any{}
 	ferry := s.ferryRelaySources(p)
+	listed := map[string]map[string]any{}
 	for _, src := range p.Sources {
 		nodes := []any{}
 		for _, n := range src.Nodes {
 			node := map[string]any{"id": n.ID, "name": n.Name, "type": n.Type}
+			listed[n.ID] = node
 			if n.SupportsRealityMLKEM() {
 				mode := "source"
 				if n.RealityMLKEM != nil {
@@ -430,7 +432,17 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_, appliedErr := managedproxy.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision)
 	active := appliedErr == nil
-	running := managedproxy.Running(ctx, s.profile, p)
+	running := proxyCoreRunning(ctx, s.profile, p)
+	if active && running {
+		// A node saved without a restart of the core: 待应用 until it starts.
+		if pending, err := p.Pending(s.profile); err == nil {
+			for id, node := range listed {
+				if pending.Node(id) {
+					node["pending"] = true
+				}
+			}
+		}
+	}
 	state, label := "unconfigured", "尚未配置"
 	_, selected := p.Find(p.Selected)
 	if selected {

@@ -701,6 +701,109 @@ func (s Store) ChangesNodesInUse(next Store, scope NodeScope) (bool, error) {
 	return !reflect.DeepEqual(before, after), nil
 }
 
+// StartedProxiesFile, in Dir, records each proxy of the config the core was
+// last started with, by name, as a digest of its settings.
+const StartedProxiesFile = "started-proxies.json"
+
+// proxyDigests are the proxies of s's core config, by name, and the config.
+func (s Store) proxyDigests() (map[string]string, map[string]any, error) {
+	data, err := s.runtimeWithSocket("")
+	if err != nil {
+		return nil, nil, err
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, nil, err
+	}
+	digests := map[string]string{}
+	list, _ := config["proxies"].([]any)
+	for _, item := range list {
+		proxy, _ := item.(map[string]any)
+		name, _ := proxy["name"].(string)
+		if name == "" {
+			continue
+		}
+		b, err := json.Marshal(proxy)
+		if err != nil {
+			return nil, nil, err
+		}
+		sum := sha256.Sum256(b)
+		digests[name] = hex.EncodeToString(sum[:])
+	}
+	return digests, config, nil
+}
+
+// RecordStart records s as the config a start of the core writes. Start
+// does it with the config; without a record, no node is pending.
+func (s Store) RecordStart(profile string) error {
+	path := filepath.Join(Dir(profile), StartedProxiesFile)
+	digests, _, err := s.proxyDigests()
+	var b []byte
+	if err == nil {
+		b, err = json.Marshal(digests)
+	}
+	if err == nil {
+		err = Write(path, b)
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+// Pending is what of a store the running core does not have: the proxies,
+// by name, that render differently than at the core's last start, or were
+// not in it. A node saved without a restart of the core (an edit of one
+// nothing dialed) is pending until the core starts again.
+type Pending struct {
+	proxies map[string]bool
+	config  map[string]any
+}
+
+// Pending compares s with the record of the core's last start (RecordStart).
+// The caller asks only while the core runs.
+func (s Store) Pending(profile string) (Pending, error) {
+	b, err := os.ReadFile(filepath.Join(Dir(profile), StartedProxiesFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return Pending{}, nil
+	}
+	if err != nil {
+		return Pending{}, err
+	}
+	var started map[string]string
+	if err := json.Unmarshal(b, &started); err != nil {
+		return Pending{}, err
+	}
+	now, config, err := s.proxyDigests()
+	if err != nil {
+		return Pending{}, err
+	}
+	pending := Pending{proxies: map[string]bool{}, config: config}
+	for name, digest := range now {
+		if started[name] != digest {
+			pending.proxies[name] = true
+		}
+	}
+	return pending, nil
+}
+
+// Node says the node's own settings are pending.
+func (p Pending) Node(id string) bool { return p.proxies[id] }
+
+// Dialed says the account routes of scope, or the environment's route, dial
+// a pending proxy (nodesInUse).
+func (p Pending) Dialed(scope NodeScope) bool {
+	if len(p.proxies) == 0 {
+		return false
+	}
+	for name := range runtimeNodesInUse(p.config, scope) {
+		if p.proxies[name] {
+			return true
+		}
+	}
+	return false
+}
+
 func routeHasIPv6Server(route []string, nodes map[string]map[string]any) bool {
 	for _, id := range route {
 		// A WireGuard node dials its peers, not its top-level server.
