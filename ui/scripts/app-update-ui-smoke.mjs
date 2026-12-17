@@ -23,8 +23,11 @@ const publish = async value => {
 };
 const count = operation => calls.filter(value => value === operation).length;
 // The button re-renders after the event: wait for the new title (under load
-// the old one was sometimes read).
+// the old one was sometimes read). The app's hint holds the title while it
+// shows over the control under the pointer (icon-hints.jsx), and shows it
+// again when the title changes there: the pointer leaves first.
 const titleOf = async (locator, pattern) => {
+  await page.mouse.move(0, 0);
   for (let attempt = 0; attempt < 50; attempt++) {
     if (pattern.test(await locator.getAttribute("title") || "")) break;
     await new Promise(resolve => setTimeout(resolve, 100));
