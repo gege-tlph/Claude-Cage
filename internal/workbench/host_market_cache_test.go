@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -154,6 +155,192 @@ func TestHostMarketKeptListOpensAtOnceAndRefreshesInBackground(t *testing.T) {
 	reads = indexReads.Load()
 	if v := list(&Server{profile: profile}, ""); len(v.Entries) != 1 || indexReads.Load() != reads+1 {
 		t.Fatalf("unreadable kept list: %+v, %d reads", v, indexReads.Load())
+	}
+}
+
+// marketServer answers the plugin list with the version set at the moment a
+// request arrives; hold makes the next request wait before it answers, with
+// status in place of the list when status is set.
+type marketServer struct {
+	*httptest.Server
+	mu        sync.Mutex
+	version   string
+	hold      chan struct{}
+	status    int
+	arrived   chan struct{}
+	reads     atomic.Int32
+	iconReads atomic.Int32
+}
+
+func newMarketServer(t *testing.T) *marketServer {
+	t.Helper()
+	m := &marketServer{version: "1.0.0", arrived: make(chan struct{}, 16)}
+	m.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			m.reads.Add(1)
+			m.mu.Lock()
+			version, hold, status := m.version, m.hold, m.status
+			m.hold, m.status = nil, 0
+			m.mu.Unlock()
+			m.arrived <- struct{}{}
+			if hold != nil {
+				select {
+				case <-hold:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			if status != 0 {
+				w.WriteHeader(status)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": 1, "plugins": []hostbridge.MarketEntry{{
+				Name: "clock", Version: version, Description: "Tells time.", Permissions: []string{},
+				Archive: m.URL + "/dist/clock.tar.gz", SHA256: strings.Repeat("a", 64), Bytes: 128,
+				Icon: m.URL + "/plugins/clock/icon.png",
+			}}})
+		case "/plugins/clock/icon.png":
+			m.iconReads.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("\x89PNG picture"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(m.Close)
+	previous := hostbridge.CommunityMarket
+	hostbridge.CommunityMarket = hostbridge.Market{IndexURL: m.URL + "/index.json", ArchivePrefix: m.URL + "/dist/", IconPrefix: m.URL + "/plugins/"}
+	t.Cleanup(func() { hostbridge.CommunityMarket = previous })
+	wait := hostMarketWait
+	hostMarketWait = 50 * time.Millisecond
+	t.Cleanup(func() { hostMarketWait = wait })
+	return m
+}
+
+func (m *marketServer) set(version string) {
+	m.mu.Lock()
+	m.version = version
+	m.mu.Unlock()
+}
+
+// holdNext makes the next list request wait until the returned channel is
+// closed, then answer status (0: the list).
+func (m *marketServer) holdNext(status int) chan struct{} {
+	gate := make(chan struct{})
+	m.mu.Lock()
+	m.hold, m.status = gate, status
+	m.mu.Unlock()
+	return gate
+}
+
+type marketView struct {
+	Fetched    string                `json:"fetched"`
+	Error      string                `json:"error"`
+	Refreshing bool                  `json:"refreshing"`
+	Entries    []hostMarketEntryView `json:"entries"`
+}
+
+func listMarket(t *testing.T, s *Server, query string) marketView {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.getHostMarket(rec, httptest.NewRequest(http.MethodGet, "/api/host-tools/market"+query, nil))
+	var v marketView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("market reply %s: %v", rec.Body.String(), err)
+	}
+	return v
+}
+
+func marketIcon(t *testing.T, s *Server) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.hostPluginIcon(rec, httptest.NewRequest(http.MethodGet, "/api/host-tools/icon?name=clock&market=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("picture: %d %s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// staleMarket makes the list in memory older than its max age.
+func staleMarket(s *Server) {
+	s.hostMarket.mu.Lock()
+	s.hostMarket.fetched = time.Now().Add(-hostMarketMaxAge - time.Minute)
+	s.hostMarket.mu.Unlock()
+}
+
+// A background read that took the old list and ends after 刷新 read the new
+// one changes nothing: not the list in memory or on disk, not its error, not
+// the new version's picture.
+func TestHostMarketOlderReadEndingAfterRefreshChangesNothing(t *testing.T) {
+	market := newMarketServer(t)
+	profile := t.TempDir()
+	s := &Server{profile: profile}
+	if v := listMarket(t, s, ""); len(v.Entries) != 1 || v.Entries[0].Version != "1.0.0" {
+		t.Fatalf("first open: %+v", v)
+	}
+	<-market.arrived
+
+	// A: the background read of a stale list takes the old list and holds it.
+	staleMarket(s)
+	releaseA := market.holdNext(0)
+	if v := listMarket(t, s, ""); !v.Refreshing || v.Entries[0].Version != "1.0.0" {
+		t.Fatalf("stale list: %+v", v)
+	}
+	<-market.arrived
+	s.hostMarket.mu.Lock()
+	readA := s.hostMarket.reading
+	s.hostMarket.mu.Unlock()
+	if readA == nil {
+		t.Fatal("no background read runs")
+	}
+
+	// B: 刷新 reads the new list while A still holds the old one.
+	market.set("2.0.0")
+	v := listMarket(t, s, "?refresh=1")
+	<-market.arrived
+	if v.Refreshing || v.Error != "" || len(v.Entries) != 1 || v.Entries[0].Version != "2.0.0" {
+		t.Fatalf("refresh: %+v", v)
+	}
+	fetched := v.Fetched
+	if got := marketIcon(t, s); got != "\x89PNG picture" || market.iconReads.Load() != 1 {
+		t.Fatalf("new version's picture %q after %d reads", got, market.iconReads.Load())
+	}
+
+	// A ends now with the old list.
+	close(releaseA)
+	<-readA.done
+	reads := market.reads.Load()
+	if v := listMarket(t, s, ""); v.Refreshing || v.Error != "" || v.Entries[0].Version != "2.0.0" || v.Fetched != fetched || market.reads.Load() != reads {
+		t.Fatalf("after the older read ended: %+v, %d reads", v, market.reads.Load()-reads)
+	}
+	restarted := &Server{profile: profile}
+	if v := listMarket(t, restarted, ""); v.Entries[0].Version != "2.0.0" || v.Fetched != fetched || market.reads.Load() != reads {
+		t.Fatalf("kept list after the older read ended: %+v", v)
+	}
+	if marketIcon(t, restarted); market.iconReads.Load() != 1 {
+		t.Fatalf("the new version's picture was removed: %d reads", market.iconReads.Load())
+	}
+
+	// C fails after D, a later 刷新, read the list: the failure is not shown.
+	staleMarket(s)
+	releaseC := market.holdNext(http.StatusServiceUnavailable)
+	if v := listMarket(t, s, ""); !v.Refreshing {
+		t.Fatalf("stale list: %+v", v)
+	}
+	<-market.arrived
+	s.hostMarket.mu.Lock()
+	readC := s.hostMarket.reading
+	s.hostMarket.mu.Unlock()
+	market.set("3.0.0")
+	if v := listMarket(t, s, "?refresh=1"); v.Error != "" || v.Entries[0].Version != "3.0.0" {
+		t.Fatalf("refresh: %+v", v)
+	}
+	<-market.arrived
+	close(releaseC)
+	<-readC.done
+	if v := listMarket(t, s, ""); v.Refreshing || v.Error != "" || v.Entries[0].Version != "3.0.0" {
+		t.Fatalf("after the older read failed: %+v", v)
 	}
 }
 

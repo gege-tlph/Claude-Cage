@@ -648,8 +648,18 @@ type hostMarketCache struct {
 	err     error
 	// diskRead: the kept list (host_market_cache.go) was looked for.
 	diskRead bool
-	// refreshing is closed when the running background read ends.
-	refreshing chan struct{}
+	// reading is the read started last, while it runs.
+	reading *hostMarketRead
+	// started numbers the reads as they start; shown is the number of the
+	// read whose result entries and err hold.
+	started, shown uint64
+}
+
+// hostMarketRead is one read of the list; done is closed once its result
+// is in the cache, or was left out as older than the one there.
+type hostMarketRead struct {
+	n    uint64
+	done chan struct{}
 }
 
 type marketStatsCall struct {
@@ -744,10 +754,11 @@ func (s *Server) hostMarketEntries(ctx context.Context, refresh bool) ([]hostbri
 	if !refresh && !cache.fetched.IsZero() && time.Since(cache.fetched) < hostMarketMaxAge {
 		return cache.entries, cache.fetched, cache.err
 	}
-	if err := s.fetchHostMarketLocked(ctx); err != nil && cache.fetched.IsZero() {
-		return nil, time.Time{}, err
+	read := cache.reading
+	if refresh || read == nil {
+		read = s.startHostMarketReadLocked()
 	}
-	return cache.entries, cache.fetched, cache.err
+	return s.awaitHostMarketLocked(ctx, read, nil)
 }
 
 type hostMarketEntryView struct {

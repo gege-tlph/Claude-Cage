@@ -68,11 +68,17 @@ func (s *Server) loadHostMarketLocked() {
 	cache.entries, cache.fetched = entries, kept.Fetched
 }
 
-// storeHostMarketLocked takes the result of a read: a good list replaces
+// storeHostMarketLocked takes the result of read n: a good list replaces
 // the kept one and the pictures of plugins no longer listed are removed; a
-// failed read keeps the last good list. cache.mu is held.
-func (s *Server) storeHostMarketLocked(raw []byte, entries []hostbridge.MarketEntry, err error) {
+// failed read keeps the last good list. A read that ends after one started
+// later changes nothing, neither the list, its error nor the kept pictures.
+// cache.mu is held.
+func (s *Server) storeHostMarketLocked(n uint64, raw []byte, entries []hostbridge.MarketEntry, err error) {
 	cache := &s.hostMarket
+	if n < cache.shown {
+		return
+	}
+	cache.shown = n
 	cache.err = err
 	if err != nil {
 		return
@@ -97,26 +103,17 @@ func (s *Server) storeHostMarketLocked(raw []byte, entries []hostbridge.MarketEn
 	}
 }
 
-// fetchHostMarketLocked reads the list now. cache.mu is held.
-func (s *Server) fetchHostMarketLocked(ctx context.Context) error {
-	fetch, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	raw, entries, err := hostbridge.CommunityMarket.FetchIndex(fetch, s.hostMarketClient())
-	s.storeHostMarketLocked(raw, entries, err)
-	return err
-}
-
-// refreshHostMarketLocked starts a background read unless one runs, and
-// returns when it is done. cache.mu is held.
-func (s *Server) refreshHostMarketLocked() <-chan struct{} {
+// startHostMarketReadLocked starts a read of the list. It runs to its end
+// when the request that started it goes away, so others can wait for it;
+// the application closing cuts it off and then it changes nothing.
+// cache.mu is held.
+func (s *Server) startHostMarketReadLocked() *hostMarketRead {
 	cache := &s.hostMarket
-	if cache.refreshing != nil {
-		return cache.refreshing
-	}
-	done := make(chan struct{})
-	cache.refreshing = done
+	cache.started++
+	read := &hostMarketRead{n: cache.started, done: make(chan struct{})}
+	cache.reading = read
 	go func() {
-		defer close(done)
+		defer close(read.done)
 		// Taken before cache.mu: lifetimeContext takes s.mu.
 		life := s.lifetimeContext()
 		ctx, cancel := context.WithTimeout(life, 30*time.Second)
@@ -124,45 +121,70 @@ func (s *Server) refreshHostMarketLocked() <-chan struct{} {
 		raw, entries, err := hostbridge.CommunityMarket.FetchIndex(ctx, s.hostMarketClient())
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
-		cache.refreshing = nil
-		// A read cut off by the application closing changes nothing.
+		if cache.reading == read {
+			cache.reading = nil
+		}
 		if life.Err() != nil {
 			return
 		}
-		s.storeHostMarketLocked(raw, entries, err)
+		s.storeHostMarketLocked(read.n, raw, entries, err)
 	}()
-	return done
+	return read
+}
+
+// awaitHostMarketLocked lets cache.mu go until read ends, ctx ends or give
+// fires (never when nil), and returns the list as it then is. Without a list
+// it returns why there is none. cache.mu is held on entry and on return.
+func (s *Server) awaitHostMarketLocked(ctx context.Context, read *hostMarketRead, give <-chan time.Time) ([]hostbridge.MarketEntry, time.Time, error) {
+	cache := &s.hostMarket
+	cache.mu.Unlock()
+	select {
+	case <-read.done:
+	case <-give:
+	case <-ctx.Done():
+	}
+	cache.mu.Lock()
+	if cache.fetched.IsZero() {
+		err := cache.err
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			err = context.Canceled
+		}
+		return nil, time.Time{}, err
+	}
+	return cache.entries, cache.fetched, cache.err
 }
 
 // hostMarketList is the list for the market page and its pictures: the kept
 // list at once when there is one, read again in the background when it is
 // older than hostMarketMaxAge; refreshing says that read still runs. With no
-// list, or with refresh, it reads and waits.
+// list it reads and waits; refresh starts a read of its own and waits.
 func (s *Server) hostMarketList(ctx context.Context, refresh bool) (entries []hostbridge.MarketEntry, fetched time.Time, err error, refreshing bool) {
 	cache := &s.hostMarket
 	cache.mu.Lock()
-	s.loadHostMarketLocked()
-	if refresh || cache.fetched.IsZero() {
-		defer cache.mu.Unlock()
-		if e := s.fetchHostMarketLocked(ctx); e != nil && cache.fetched.IsZero() {
-			return nil, time.Time{}, e, false
-		}
-		return cache.entries, cache.fetched, cache.err, false
-	}
-	if time.Since(cache.fetched) < hostMarketMaxAge && cache.refreshing == nil {
-		defer cache.mu.Unlock()
-		return cache.entries, cache.fetched, cache.err, false
-	}
-	done := s.refreshHostMarketLocked()
-	cache.mu.Unlock()
-	select {
-	case <-done:
-	case <-time.After(hostMarketWait):
-	case <-ctx.Done():
-	}
-	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	return cache.entries, cache.fetched, cache.err, cache.refreshing != nil
+	s.loadHostMarketLocked()
+	read := cache.reading
+	var give <-chan time.Time
+	switch {
+	case refresh:
+		read = s.startHostMarketReadLocked()
+	case cache.fetched.IsZero():
+		if read == nil {
+			read = s.startHostMarketReadLocked()
+		}
+	case time.Since(cache.fetched) < hostMarketMaxAge && read == nil:
+		return cache.entries, cache.fetched, cache.err, false
+	default:
+		if read == nil {
+			read = s.startHostMarketReadLocked()
+		}
+		give = time.After(hostMarketWait)
+	}
+	entries, fetched, err = s.awaitHostMarketLocked(ctx, read, give)
+	return entries, fetched, err, cache.reading != nil
 }
 
 // hostMarketIconKey names a picture by its address and the plugin version,
