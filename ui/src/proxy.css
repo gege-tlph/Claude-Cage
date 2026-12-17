@@ -633,14 +633,46 @@ button.proxy-region-group-header:hover:not(:disabled) {
 .proxy-notice {
   color: var(--success);
 }
-/* An import's line (proxy-settings.jsx noticeLine): the count, then 跳过 N 个
-   · 查看原因 when some were skipped, whose reasons open on a row of their own. */
-.proxy-notice:has(.proxy-notice-body) { align-items: flex-start; }
-.proxy-notice:has(.proxy-notice-body) > svg { flex: none; margin-top: 2px; }
-.proxy-notice-body { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
-.proxy-notice-body .proxy-source-skipped { margin-top: 0; color: var(--ink); }
-.proxy-notice-body .proxy-source-skipped[open] { flex-basis: 100%; }
+/* The bar after an import or an update (proxy-settings.jsx noticeLine), as
+   wide as the search row under it: ✓, the result, 跳过 N 个 and × on one row;
+   the reasons float under 跳过 N 个 (PopupMenu). */
+.proxy-notice {
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--chrome);
+}
+.proxy-notice > svg { flex: none; }
+.proxy-notice-text { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+/* A text-button, so the settings button size does not apply; it keeps the
+   bar's size and shows its state by a tint, not an underline. */
+.settings-page .settings-content .proxy-notice .proxy-notice-skipped,
+.proxy-notice .proxy-notice-skipped {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--warning);
+  font-size: inherit;
+}
+.proxy-notice .text-button.proxy-notice-skipped:hover:not(:disabled),
+.proxy-notice .proxy-notice-skipped[aria-expanded="true"] { background: var(--hover); text-decoration: none; }
+.proxy-notice .proxy-notice-skipped:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.proxy-notice-skipped > svg { transition: transform 140ms var(--ease-out); }
+.proxy-notice-skipped[aria-expanded="true"] > svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .proxy-notice-skipped > svg { transition: none; } }
+.proxy-notice-close { flex: none; width: 28px; height: 28px; color: var(--muted); }
+.proxy-skipped-popover ul.info-popover-body { margin: 0; padding: 6px 8px; list-style: none; gap: 10px; }
+.proxy-skipped-popover li { display: grid; gap: 2px; }
+.proxy-skipped-popover li strong > span { color: var(--muted); font-weight: 400; }
+.proxy-skipped-popover li > p { margin: 0; color: var(--ink); }
 .proxy-notice + .proxy-toolbar { margin-top: 10px; }
+.proxy-toolbar + .proxy-notice { margin-bottom: 4px; }
 .proxy-loading {
   padding: 20px 0;
 }

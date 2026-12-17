@@ -73,7 +73,7 @@ try {
  - {name: 依赖不兼容节点, type: http, server: example.com, port: 8080, dialer-proxy: 不兼容节点}
 `;
   await importYAML("兼容性验证", mixed);
-  await page.locator(".proxy-notice").filter({ hasText: "已导入 兼容性验证 · 3 个节点" }).locator("summary").filter({ hasText: "跳过 2 个 · 查看原因" }).waitFor();
+  await page.locator(".proxy-notice").filter({ hasText: "已导入 兼容性验证 · 3 个节点" }).getByRole("button", { name: "跳过 2 个", exact: true }).waitFor();
   const state = () => page.evaluate(() => fetch("/api/proxy").then((response) => response.json()));
   const imported = await state();
   assert.equal(imported.sources[0].nodes.length, 3);

@@ -23,6 +23,7 @@ import { api } from "./api";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { SafetyMessage } from "./safety-message";
 import { Modal } from "./modal";
+import { PopupMenu } from "./popup-menu";
 import { isLocalListener } from "./proxy-server.mjs";
 import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
 import { measureNodes, noWorkingNode } from "./node-delays.mjs";
@@ -139,6 +140,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const [pickCue, setPickCue] = useState(0);
   const nodeHeading = useRef(null);
   const noticeRef = useRef(null);
+  const [skippedAnchor, setSkippedAnchor] = useState(null);
+  useEffect(() => setSkippedAnchor(null), [notice]);
   // An import's line shows where the list starts, in view.
   useEffect(() => {
     if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
@@ -730,28 +733,37 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (onTool) return onTool(name);
     throw new Error(name);
   };
-  // The line over the node list after an import or an update (notice): the
-  // source's name and node count, and only when some were skipped, how many,
-  // with the reasons folded under it as on the 订阅 tab. Other notices are
-  // their one sentence.
+  // The bar over the node list after an import or an update (notice): the
+  // source's name and node count; when some were skipped, a 跳过 N 个
+  // button whose reasons float under it, as the other popups do, and the
+  // page does not grow. Other notices are their one sentence. × clears it.
+  const skippedNodes = typeof notice === "object" ? notice.source.skipped || [] : [];
   const noticeLine = notice && (
     <div role="status" className="proxy-notice" ref={noticeRef}>
-      <Check size={14} />
-      {typeof notice === "string" ? localizeBackendMessage(notice, tr) : <span className="proxy-notice-body">
-        {tr(notice.refreshed ? "已更新 {0} · {1} 个节点" : "已导入 {0} · {1} 个节点", notice.source.name, notice.source.nodes.length)}
-        {notice.source.skipped?.length > 0 && <details className="proxy-source-skipped">
-          <summary>{tr("跳过 {0} 个 · 查看原因", notice.source.skipped.length)}</summary>
-          <ul>
-            {notice.source.skipped.map((issue) => (
-              <li key={issue.index}>
-                {tr("第 {0} 个节点", issue.index)}
-                {issue.name && `「${issue.name}」`}
-                {issue.type && `（${issue.type}）`}：{localizeBackendMessage(issue.reason, tr)}
-              </li>
-            ))}
-          </ul>
-        </details>}
-      </span>}
+      <Check size={14} aria-hidden="true" />
+      <span className="proxy-notice-text">
+        {typeof notice === "string" ? localizeBackendMessage(notice, tr)
+          : tr(notice.refreshed ? "已更新 {0} · {1} 个节点" : "已导入 {0} · {1} 个节点", notice.source.name, notice.source.nodes.length)}
+      </span>
+      {skippedNodes.length > 0 && <button type="button" className="text-button proxy-notice-skipped" title={tr("查看原因")}
+        aria-haspopup="dialog" aria-expanded={Boolean(skippedAnchor)}
+        onClick={(event) => setSkippedAnchor(skippedAnchor ? null : event.currentTarget)}>
+        {tr("跳过 {0} 个", skippedNodes.length)}
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>}
+      {skippedAnchor && <PopupMenu anchor={skippedAnchor} role="dialog" label={tr("跳过的节点")} className="info-popover proxy-skipped-popover" onClose={() => setSkippedAnchor(null)}>
+        <ul className="info-popover-body">
+          {skippedNodes.map((issue) => (
+            <li key={issue.index}>
+              <strong>{tr("第 {0} 个节点", issue.index)}{issue.name && `「${issue.name}」`}{issue.type && <span> · {issue.type}</span>}</strong>
+              <p>{localizeBackendMessage(issue.reason, tr)}</p>
+            </li>
+          ))}
+        </ul>
+      </PopupMenu>}
+      <button type="button" className="icon-button proxy-notice-close" aria-label={tr("关闭")} title={tr("关闭")} onClick={() => setNotice("")}>
+        <X size={14} aria-hidden="true" />
+      </button>
     </div>
   );
   const failureBlock = (className) => error && (failure
