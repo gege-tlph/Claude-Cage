@@ -915,6 +915,9 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		usage := ""
 		if action == "refresh" {
 			if index < 0 {
+				if localHandle != "" {
+					return localImportConfirmExpired()
+				}
 				return errors.New("订阅来源不存在")
 			}
 			src := p.Sources[index]
@@ -922,6 +925,9 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				pending := s.pendingProxyRefresh
 				if pending == nil || pending.localHandle != localHandle || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
 					pending.sourceURL != src.URL || !pending.updated.Equal(src.Updated) || pending.revision != p.Revision {
+					if localHandle != "" {
+						return localImportConfirmExpired()
+					}
 					return errors.New("这次更新的确认已过期，请重新更新来源")
 				}
 				data, usage = pending.data, pending.usage

@@ -330,6 +330,14 @@ func routeRemovedFailure(action string, err error, source string) *usererror.Fai
 	return f
 }
 
+// localImportConfirmExpired: 「断开并导入」 confirmed an import of this
+// computer's configuration that no longer holds: the source it replaces,
+// or the applied route, changed since, or another change came first.
+// Nothing was imported and the network was not closed.
+func localImportConfirmExpired() error {
+	return usererror.Fail("导入配置", "原因是这次导入的确认已过期，网络和原配置都没有改动", "重新点「导入此配置」", nil)
+}
+
 func importFailure(action string, err error) *usererror.Failure {
 	m := noImportableNodes.FindStringSubmatch(err.Error())
 	if m == nil {

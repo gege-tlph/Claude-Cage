@@ -260,11 +260,25 @@ func TestImportLocalRenamedExitIsVisibleAndConfirmable(t *testing.T) {
 	if job := refreshProxyJob(t, s, proxyInput{ID: source.ID, ConfirmRefresh: rejected.ID}); job.Error == "" {
 		t.Fatal("ordinary refresh confirmed a local import")
 	}
-	write("HK-Later", "203.0.113.21")
-	if job := importLocal(`{"id":"` + localID() + `","confirm_refresh":"` + rejected.ID + `"}`); job.Error == "" {
-		t.Fatal("a different local snapshot confirmed the pending import")
+	expired := func(job Job) {
+		t.Helper()
+		f := job.Failure
+		if f == nil || f.Lead != "导入配置失败" || f.Reason != "原因是这次导入的确认已过期，网络和原配置都没有改动" || f.Next != "重新点「导入此配置」" {
+			t.Fatalf("stale confirmation: %q %+v", job.Error, f)
+		}
+		if p, _ := managedproxy.Load(s.profile); p.Selected != old || p.Sources[len(p.Sources)-1].Nodes[0].ID != old {
+			t.Fatal("a stale confirmation changed the source or the route")
+		}
 	}
+	write("HK-Later", "203.0.113.21")
+	expired(importLocal(`{"id":"` + localID() + `","confirm_refresh":"` + rejected.ID + `"}`))
+	// The node applied again since (another revision): the confirmation is stale.
 	write("HK-New", "203.0.113.20")
+	if err := s.changeProxy("select", proxyInput{NodeID: old}, nil); err != nil {
+		t.Fatal(err)
+	}
+	expired(importLocal(`{"id":"` + id + `","confirm_refresh":"` + rejected.ID + `"}`))
+	rejected = importLocal(`{"id":"` + id + `"}`)
 	confirmed := importLocal(`{"id":"` + id + `","confirm_refresh":"` + rejected.ID + `"}`)
 	if confirmed.Error != "" {
 		t.Fatalf("confirmed local update was rejected: %s", confirmed.Error)

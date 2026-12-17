@@ -6814,6 +6814,8 @@
   "进行中": "In progress",
   "确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh": "A confirmed update takes only the source id and the first update's job (confirm_refresh)",
   "这次更新的确认已过期，请重新更新来源": "This update's confirmation has expired. Update the source again",
+  "原因是这次导入的确认已过期，网络和原配置都没有改动": "this import's confirmation has expired; the network and the original config weren't changed",
+  "重新点「导入此配置」": "Click “Import this config” again",
   "UDP 节点确认端口放行 UDP，或换一个节点": "For a UDP node, check that its port allows UDP, or switch nodes",
   "代理节点": "the proxy node",
   "代理链出口节点": "the chain's exit node",
