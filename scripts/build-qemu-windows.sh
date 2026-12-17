@@ -59,6 +59,12 @@ CAGE_COMPILER_CHECK
 fi
 
 if [[ "$phase" == configure ]]; then
+    # sdl2-compat loads SDL3.dll at run time; the runtime copies imported DLLs
+    # only, and the embedded SDL output was built and tested on SDL2 itself.
+    if pacman -Qq mingw-w64-ucrt-x86_64-sdl2-compat >/dev/null 2>&1; then
+        echo 'QEMU needs mingw-w64-ucrt-x86_64-SDL2, but mingw-w64-ucrt-x86_64-sdl2-compat is installed. Install the SDL2 package pinned as msys2SDL2 in packaging/windows/dependencies.json (pacman -U).' >&2
+        exit 1
+    fi
     archive=$(cygpath -u "$3")
     keymap_archive=$(cygpath -u "$4")
     patch_dir=$(cygpath -u "$5")

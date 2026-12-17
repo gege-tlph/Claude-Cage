@@ -86,6 +86,16 @@
     "algorithm": "SHA256",
     "hash": "d014b53382dbb17b8196ad12f50de7f20d0ef1b9f7d54b0be51a6cbb14209195"
   },
+  "msys2SDL2": {
+    "name": "mingw-w64-ucrt-x86_64-SDL2",
+    "version": "2.32.10-1",
+    "file": "mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst",
+    "algorithm": "SHA256",
+    "hash": "9e77124b14bedaafbfb44ac26e5fb43890184db23292cebf2251b2178fad6693",
+    "source": "https://repo.msys2.org/mingw/sources/mingw-w64-SDL2-2.32.10-1.src.tar.zst",
+    "license": "Zlib"
+  },
   "qemuPythonWheels": [
     {
       "name": "pip",

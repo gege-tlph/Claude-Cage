@@ -45,7 +45,6 @@ runs:
           mingw-w64-ucrt-x86_64-libslirp
           mingw-w64-ucrt-x86_64-libepoxy
           mingw-w64-ucrt-x86_64-virglrenderer
-          mingw-w64-ucrt-x86_64-SDL2
           mingw-w64-ucrt-x86_64-dtc
           mingw-w64-ucrt-x86_64-ninja
           mingw-w64-ucrt-x86_64-python
@@ -55,6 +54,24 @@ runs:
       env:
         MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
       run: '"CAGE_MSYS2_ROOT=$env:MSYS2_LOCATION" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
+    # MSYS2's SDL2 is now sdl2-compat, which loads SDL3.dll at run time (no
+    # import, so the QEMU runtime would ship without it) and has never run the
+    # embedded-output patches. Install the pinned, verified SDL2 package.
+    - name: Install the pinned SDL2 package
+      shell: pwsh
+      env:
+        MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+      run: |
+        $pin = (Get-Content -LiteralPath packaging/windows/dependencies.json -Raw | ConvertFrom-Json).msys2SDL2
+        $file = Join-Path $env:RUNNER_TEMP $pin.file
+        Invoke-WebRequest -Uri $pin.url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
+        $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        if ($hash -ne $pin.hash) { throw "$($pin.file): SHA256 $hash differs from the pinned $($pin.hash)." }
+        $env:MSYSTEM = 'UCRT64'
+        $env:CHERE_INVOKING = '1'
+        $bash = Join-Path $env:MSYS2_LOCATION 'usr/bin/bash.exe'
+        & $bash -lc "pacman -U --noconfirm --needed '$($file -replace '\\', '/')' && pacman -Q $($pin.name)"
+        if ($LASTEXITCODE -ne 0) { throw "pacman could not install $($pin.file) (exit $LASTEXITCODE)." }
     # The installer compiler comes from SourceForge, which is slow and
     # sometimes answers with an HTML page. Keep the checksum-pinned ZIP.
     - uses: actions/cache@v4
