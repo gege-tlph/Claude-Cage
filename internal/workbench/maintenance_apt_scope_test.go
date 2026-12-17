@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 // Component maintenance reads debian.sources alone; the sources the user
@@ -54,6 +56,59 @@ APT_CONFIG="$CAGE_APT_CONFIG" apt-get --print-uris -o Dir::State::lists="$cage_m
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 4 {
 		t.Fatalf("maintenance changed installed repositories: %v %v", entries, err)
+	}
+}
+
+// 更新环境工具 reads debian.sources alone, but a package an interrupted
+// installation left unfinished may come from NodeSource: the completion reads
+// every source's indexes on disk (no refresh), with the operation's proxy and
+// download settings, and the steps after it read debian.sources alone again.
+func TestToolsUpdateCompletesInterruptedPackagesFromEverySource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the maintenance script runs in Debian")
+	}
+	dir := t.TempDir()
+	sources := filepath.Join(dir, "sources.list.d")
+	if err := os.Mkdir(sources, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, entry := range map[string]string{
+		"debian.sources":  "Types: deb\nURIs: https://deb.debian.org/debian\nSuites: trixie\nComponents: main\n",
+		"nodesource.list": "deb https://deb.nodesource.com/node_24.x nodistro main\n",
+	} {
+		if err := os.WriteFile(filepath.Join(sources, name), []byte(entry), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commands := map[string]string{
+		"sudo": "#!/bin/sh\nexec \"$@\"\n",
+		"dpkg": "#!/bin/sh\n[ \"$1\" = --audit ] && echo 'nodejs  JavaScript runtime'\nexit 0\n",
+		// Each call's command and the sources its configuration selects.
+		"apt-get": `#!/bin/sh
+case " $* " in *" check "*) exit 100;; esac
+case " $* " in *" --simulate "*) step=simulate;; *" --fix-broken "*) step=complete;; *) step=other;; esac
+printf '%s %s\n' "$step" "$(grep '^Dir::Etc::source' "$APT_CONFIG" | tr '\n' ' ')" >> "$FIXTURE/calls"
+grep -q '^Acquire::http::Proxy ' "$APT_CONFIG" || echo "$step without the proxy" >> "$FIXTURE/calls"
+`,
+	}
+	for name, body := range commands {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := fmt.Sprintf("cage_apt_sources_dir=%q\ncage_refresh_apt_sources\n", sources) + cage.ToolInstallPrelude() +
+		"\ncage_complete_interrupted_packages\nsudo env APT_CONFIG=\"$CAGE_APT_CONFIG\" apt-get install -y xsettingsd\n"
+	cmd := exec.Command("bash", "-se")
+	cmd.Stdin = strings.NewReader(maintenanceScript(script, "fixture", false))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FIXTURE="+dir, "HOME="+dir)
+	out, err := cmd.CombinedOutput()
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	if err != nil || len(lines) != 3 || lines[0] != "simulate" || lines[1] != "complete" || !strings.HasPrefix(lines[2], "other Dir::Etc::sourceparts ") || !strings.Contains(lines[2], `Dir::Etc::sourcelist "-";`) {
+		t.Fatalf("calls:\n%s\nerr %v: %s", calls, err, out)
 	}
 }
 

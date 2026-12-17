@@ -398,19 +398,28 @@ cage_repair_tool_packages() {
 # check K4). Only when dpkg or APT reports such a state, let APT complete it
 # the supported way, from the indexes the sources step fetched. A completion
 # that would remove a package is refused before anything changes.
+#
+# The unfinished package may come from any source the system has, NodeSource
+# among them, also where this operation reads only debian.sources
+# (cage_refresh_apt_sources): the completion reads every source's indexes
+# already on disk, and refreshes none.
 cage_complete_interrupted_packages() {
-  local plan removed
+  local plan removed config="${CAGE_APT_CONFIG:-}"
   if [ -z "$(dpkg --audit 2>/dev/null)" ] &&
     sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get check -q >/dev/null 2>&1; then
     return 0
   fi
   echo 'Completing packages an interrupted installation left unfinished.'
-  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
+  if [ -n "$config" ] && grep -q '^Dir::Etc::source' "$config"; then
+    config="$CAGE_APT_CONFIG.every-source"
+    sed '/^Dir::Etc::sourceparts /d; /^Dir::Etc::sourcelist /d' "$CAGE_APT_CONFIG" > "$config"
+  fi
+  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${config:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
   removed="$(printf '%s\n' "$plan" | awk '$1 == "Remv" { print $2 }' | paste -sd' ' -)"
   if [ -n "$removed" ]; then
     printf 'APT_FIX_REMOVES %s\n' "$removed" >&2
     return 1
   fi
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
-  cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
+  CAGE_APT_CONFIG="$config" cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
 }
