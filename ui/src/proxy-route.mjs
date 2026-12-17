@@ -60,6 +60,28 @@ export function choose(route, active, id) {
   return { route: next, active: nextEmpty(next) };
 }
 
+// nodeRowState is a node row's circle and tag in the node list: 当前出口 /
+// 当前前置 when applied, 待应用 when chosen. A node whose saved settings the
+// running core does not have yet (pending, from GET /api/proxy) is 待应用
+// too, with an idle circle: it is not chosen.
+export function nodeRowState(node, { route, savedRoute, active, routeChanged }, tr) {
+  if (node.blocked_reason) return { icon: "idle" };
+  const at = route.indexOf(node.id), applied = active ? savedRoute.indexOf(node.id) : -1;
+  if (routeChanged && at >= 0) {
+    const role = route.length > 1 ? (at === route.length - 1 ? tr("出口") : tr("前置")) : "";
+    return { icon: "selected", tag: role ? tr("{0} · 待应用", role) : tr("待应用"), kind: "pending" };
+  }
+  if (applied >= 0) return { icon: "done", tag: applied === savedRoute.length - 1 ? tr("当前出口") : tr("当前前置"), kind: "current" };
+  if (node.pending) return { icon: "idle", tag: tr("待应用"), kind: "pending", title: tr("节点已保存，代理核心下次启动时应用") };
+  return { icon: "idle" };
+}
+
+// nodeLabel is a node's name in a list to choose from, with 待应用 while
+// its saved settings are not in the running core.
+export function nodeLabel(node, tr) {
+  return node.pending ? tr("{0} · 待应用", node.name) : node.name;
+}
+
 // --- Upstream #1063: hops with single nodes and auto-switch relay groups.
 // Pure state helpers for unified multi-hop proxy routes.
 //

@@ -46,7 +46,7 @@ import { StatusIcon } from "./status-icon";
 import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
-import { appliedRouteSourceErrors, choose, toChain, toSingle } from "./proxy-route.mjs";
+import { appliedRouteSourceErrors, choose, nodeLabel, nodeRowState, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { canTestLatency } from "./action-availability.mjs";
 import { withHttps } from "./web-address.mjs";
@@ -651,16 +651,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (route.length === 1 && id === savedRoute.at(-1) && savedRoute.length === 1) return editRoute({ route: savedRoute, active: -1 });
     editRoute(choose(route, activeHop, id));
   };
-  const nodeState = (n) => {
-    if (n.blocked_reason) return { icon: "idle" };
-    const at = route.indexOf(n.id), applied = active && savedRoute.indexOf(n.id);
-    if (routeChanged && at >= 0) {
-      const role = route.length > 1 ? (at === route.length - 1 ? tr("出口") : tr("前置")) : "";
-      return { icon: "selected", tag: role ? tr("{0} · 待应用", role) : tr("待应用"), kind: "pending" };
-    }
-    if (active && applied >= 0) return { icon: "done", tag: applied === savedRoute.length - 1 ? tr("当前出口") : tr("当前前置"), kind: "current" };
-    return { icon: "idle" };
-  };
+  const nodeState = (n) => nodeRowState(n, { route, savedRoute, active, routeChanged }, tr);
   const exitSlot = route.length === 1 || activeHop === route.length - 1 || (activeHop < 0 && !route.at(-1));
   const pickLabel = activeHop >= 0 && route.length ? (activeHop === route.length - 1 ? "选择出口" : "选择前置") : "";
   const renderNodeRow = (n) => {
@@ -693,7 +684,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </small>
           </span>
         </button>
-        {state.tag ? <span className={`proxy-node-role ${state.kind}`}>{state.tag}</span>
+        {state.tag ? <span className={`proxy-node-role ${state.kind}`} title={state.title}>{state.tag}</span>
           : n.relay && <span className="proxy-node-role">{tr("本机中转")}</span>}
         <span className="proxy-delay" title={n.blocked_reason ? undefined : (delayReasons.current[n.id] ? localizeBackendMessage(delayReasons.current[n.id], tr) : delayTargets.current[n.id] || undefined)}>
           {!n.blocked_reason && (delays[n.id] ? tr(delays[n.id]) : tr("未测速"))}
@@ -1408,7 +1399,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                         onValueChange={(value) => setNodeEdit(nodeEditOf(nodesOfSource.find((x) => x.id === value)))}
                       >
                         {nodesOfSource.map((n) => (
-                          <option key={n.id} value={n.id}>{n.name}</option>
+                          <option key={n.id} value={n.id}>{nodeLabel(n, tr)}</option>
                         ))}
                       </InlineSelect>
                     </label>

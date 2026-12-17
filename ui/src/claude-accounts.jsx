@@ -5,6 +5,7 @@ import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { AddAccountMenu, SchedulingMenu } from "./account-menus";
 import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, ferryNode, nodeName, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
+import { nodeLabel } from "./proxy-route.mjs";
 import { waitForJob } from "./failure-flows.mjs";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
@@ -507,7 +508,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
               {Boolean(profile.proxy_node_id) && !boundNode &&
                 <option value={profile.proxy_node_id} disabled>{tr(profile.ferry_exit_off ? "Ferry 出口已停用" : "已绑定节点不可用")}</option>}
               {proxySources.map(source => <optgroup label={source.name} key={source.id}>
-                {source.nodes.map(node => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : node.name}</option>)}
+                {source.nodes.map(node => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : nodeLabel(node, tr)}</option>)}
               </optgroup>)}
             </InlineSelect>
             {boundFerry && choosing === null && ferryVia && <small>{tr("经 {0}", ferryVia)}</small>}
@@ -523,7 +524,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
                 {(choosing !== null || !savedVia) && <option value="" disabled>{tr("未选择")}</option>}
                 {choosing === null && Boolean(savedVia) && !viaName && <option value={savedVia} disabled>{tr("前置节点不可用")}</option>}
                 {viaChoices(proxySources, exit).map(source => <optgroup label={source.name} key={source.id}>
-                  {source.nodes.map(node => <option value={node.id} key={node.id}>{node.name}</option>)}
+                  {source.nodes.map(node => <option value={node.id} key={node.id}>{nodeLabel(node, tr)}</option>)}
                 </optgroup>)}
               </InlineSelect>
               <input id={viaSwitch} type="checkbox" role="switch" checked={viaOn} disabled={busy} onChange={switchVia} />

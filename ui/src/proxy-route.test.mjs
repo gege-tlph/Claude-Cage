@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addRelay, choose, move, nextEmpty, remove, toChain, toSingle } from "./proxy-route.mjs";
+import { addRelay, choose, move, nextEmpty, nodeLabel, nodeRowState, remove, toChain, toSingle } from "./proxy-route.mjs";
 
 test("switching to a chain does not pin the old node as the exit", () => {
   const fresh = toChain(["hk"]);
@@ -207,4 +207,21 @@ test("a refused update of a source of the applied route is reported with the rou
   assert.deepEqual(appliedRouteSourceErrors({ sources: failing, route: ["hk1", "jp1"], selected: "jp1" }).map((s) => s.id), ["airport"]);
   assert.deepEqual(appliedRouteSourceErrors({ sources, selected: "exit1" }), []);
   assert.deepEqual(appliedRouteSourceErrors({ sources: failing, selected: "" }), []);
+});
+
+test("a node whose saved settings the running core lacks is 待应用 until the core has them", () => {
+  const tr = (text, ...args) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]);
+  const view = { route: ["hk", "us"], savedRoute: ["hk", "us"], active: true, routeChanged: false };
+  const saved = { id: "jp", name: "JP", pending: true };
+  assert.deepEqual(nodeRowState(saved, view, tr), { icon: "idle", tag: "待应用", kind: "pending", title: "节点已保存，代理核心下次启动时应用" });
+  assert.deepEqual(nodeRowState({ ...saved, pending: false }, view, tr), { icon: "idle" });
+  assert.equal(nodeLabel(saved, tr), "JP · 待应用");
+  assert.equal(nodeLabel({ ...saved, pending: false }, tr), "JP");
+  // A chosen node, or one of the applied route, keeps its own state.
+  assert.deepEqual(nodeRowState({ ...saved, id: "us" }, view, tr), { icon: "done", tag: "当前出口", kind: "current" });
+  const draft = { ...view, route: ["hk", "jp"], routeChanged: true };
+  assert.deepEqual(nodeRowState(saved, draft, tr), { icon: "selected", tag: "出口 · 待应用", kind: "pending" });
+  assert.deepEqual(nodeRowState({ ...saved, blocked_reason: "x" }, view, tr), { icon: "idle" });
+  // Nothing applied: no current node.
+  assert.deepEqual(nodeRowState({ id: "us", name: "US" }, { ...view, active: false }, tr), { icon: "idle" });
 });

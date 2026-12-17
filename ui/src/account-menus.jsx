@@ -4,6 +4,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { MenuGroup, PopupMenu, RadioItem, SwitchItem } from "./popup-menu";
 import { SWITCH_POLICIES } from "./session-account";
 import { ferryNode, viaChoices, viaUsable } from "./account-exit.mjs";
+import { nodeLabel } from "./proxy-route.mjs";
 
 // 账号列表 toolbar menus: 均衡分配 and 添加账号. One is open at a time.
 // Each scheduling control sends only the field it changes.
@@ -68,7 +69,7 @@ export function AddAccountMenu({ anchor, onClose, proxySources, ferryVia, node, 
       {proxySources.map((source) => <MenuGroup key={source.id} label={source.name} title={source.name}>
         {source.nodes.map((n) => <RadioItem key={n.id} checked={node === n.id} disabled={Boolean(n.blocked_reason)}
           title={n.name} hint={source.ferry && ferryVia ? tr("经 {0}", ferryVia) : ""} onSelect={() => onNode(n.id)}>
-          {n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}
+          {n.blocked_reason ? tr("{0}（需迁移）", n.name) : nodeLabel(n, tr)}
         </RadioItem>)}
       </MenuGroup>)}
     </div>
@@ -77,7 +78,7 @@ export function AddAccountMenu({ anchor, onClose, proxySources, ferryVia, node, 
       <SwitchItem label={tr("需要前置")} checked={via !== null} disabled={disabled} onChange={(on) => onVia(on ? "" : null)} />
       {via !== null && <div className="popup-menu-scroll claude-add-vias" role="group" aria-label={tr("前置")}>
         {choices.map((source) => <MenuGroup key={source.id} label={source.name} title={source.name}>
-          {source.nodes.map((n) => <RadioItem key={n.id} checked={via === n.id} title={n.name} onSelect={() => onVia(n.id)}>{n.name}</RadioItem>)}
+          {source.nodes.map((n) => <RadioItem key={n.id} checked={via === n.id} title={n.name} onSelect={() => onVia(n.id)}>{nodeLabel(n, tr)}</RadioItem>)}
         </MenuGroup>)}
       </div>}
     </>}
