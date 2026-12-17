@@ -630,21 +630,19 @@ button.proxy-region-group-header:hover:not(:disabled) {
   gap: 8px;
   font-size: 12px;
 }
-.proxy-notice {
-  color: var(--success);
-}
 /* The bar after an import or an update (proxy-settings.jsx noticeLine), as
-   wide as the search row under it: ✓, the result, 跳过 N 个 and × on one row;
-   the reasons float under 跳过 N 个 (PopupMenu). */
+   wide as the search row under it: the result, 跳过 N 个 and × on one row;
+   the reasons float under 跳过 N 个 (PopupMenu). 12px from the row above it,
+   as from the search row under it. */
 .proxy-notice {
   min-height: 38px;
   box-sizing: border-box;
-  padding: 4px 4px 4px 12px;
+  padding: 4px 4px 4px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--chrome);
 }
-.proxy-notice > svg { flex: none; }
+.proxy-node-heading + .proxy-notice { margin-top: 12px; }
 .proxy-notice-text { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 /* A text-button, so the settings button size does not apply; it keeps the
    bar's size and shows its state by a tint, not an underline. */

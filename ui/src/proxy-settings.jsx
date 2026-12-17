@@ -740,7 +740,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const skippedNodes = typeof notice === "object" ? notice.source.skipped || [] : [];
   const noticeLine = notice && (
     <div role="status" className="proxy-notice" ref={noticeRef}>
-      <Check size={14} aria-hidden="true" />
       <span className="proxy-notice-text">
         {typeof notice === "string" ? localizeBackendMessage(notice, tr)
           : tr(notice.refreshed ? "已更新 {0} · {1} 个节点" : "已导入 {0} · {1} 个节点", notice.source.name, notice.source.nodes.length)}
