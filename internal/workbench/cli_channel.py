@@ -1258,6 +1258,10 @@ class PurgeNotStarted(ValueError):
     """A validation failure before any deletion or earlier purge receipt."""
 
 
+PURGE_UNFINISHED_TAIL = "永久删除会话失败，原因是会话记录末尾的字符没写完，无法读取，聊天记录已保留。解决建议：稍后重试。"
+PURGE_BROKEN_LINE = "永久删除会话失败，原因是会话记录中间有一行字符不完整，无法读取，聊天记录已保留。解决建议：导出诊断包。"
+
+
 def purge_session(request):
     session_id = identifier(request["cli_id"])
     config = Path(request["config"]) if request.get("config") else config_directory(request.get("account") or "default")
@@ -1286,8 +1290,10 @@ def purge_session(request):
             raise rejection("会话历史路径已变化，请检查主机配置")
         try:
             directory, _ = history_summary(path)
-        except UnicodeDecodeError:
-            raise rejection("电脑未能读取会话状态，聊天记录已保留。") from None
+        except UnicodeDecodeError as error:
+            # The file ends inside a character (a write still in progress or
+            # cut off), or a byte before the end is not UTF-8 at all.
+            raise rejection(PURGE_UNFINISHED_TAIL if error.reason == "unexpected end of data" else PURGE_BROKEN_LINE) from None
         if not workspace_within(directory, workspace):
             raise rejection("会话历史与已授权项目不一致")
     # Claude Code writes no transcript before the first turn. This guest's own

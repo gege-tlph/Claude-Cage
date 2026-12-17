@@ -4456,6 +4456,8 @@
   "账号交接中，请等待完成后修改授权": "Account handover in progress. Wait for it to finish before changing the authorization",
   "电脑未能准备会话通道，聊天记录已保留。": "The computer couldn't prepare the session channel. The chat history is kept.",
   "电脑未能读取会话状态，聊天记录已保留。": "The computer couldn't read the session status. The chat history is kept.",
+  "永久删除会话失败，原因是会话记录末尾的字符没写完，无法读取，聊天记录已保留。解决建议：稍后重试。": "Permanently deleting the session failed: the last characters of the session record weren't fully written, so it can't be read. The chat history is kept. Suggestion: Try again later.",
+  "永久删除会话失败，原因是会话记录中间有一行字符不完整，无法读取，聊天记录已保留。解决建议：导出诊断包。": "Permanently deleting the session failed: a line in the middle of the session record has incomplete characters, so it can't be read. The chat history is kept. Suggestion: Export diagnostics.",
   "电脑读取运行环境超时，暂时无法获取会话状态。": "The computer timed out reading the environment, so the session status isn't available right now.",
   "电脑暂时无法连接运行环境，聊天记录已保留。": "The computer can't reach the environment right now. The chat history is kept.",
   "目标账号未建立会话，请重试交接": "The target account didn't open a session. Retry the handover",

@@ -1147,8 +1147,9 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(rows, {self.session: "Claude Code", other: "second"})
             self.assertEqual(channel.view(self.home / ".claude", self.session)["turns"], [])
             # A best-effort display read must not relax deletion checks.
-            with self.assertRaises(channel.PurgeNotStarted):
+            with self.assertRaises(channel.PurgeNotStarted) as refused:
                 channel.purge_session({"cli_id": self.session, "account": "default", "workspace": self.project})
+            self.assertEqual(str(refused.exception), channel.PURGE_UNFINISHED_TAIL)
             self.assertEqual(path.read_bytes(), before)
             with path.open("ab") as stream:
                 stream.write(last[split:])
@@ -1175,12 +1176,34 @@ class ChannelTests(unittest.TestCase):
         before = path.read_bytes()
         request = {"cli_id": self.session, "account": "default", "workspace": self.project}
         with patch.object(channel, "active_session", return_value=False):
-            with self.assertRaises(channel.PurgeNotStarted):
+            with self.assertRaises(channel.PurgeNotStarted) as refused:
                 channel.purge_session(request)
+            self.assertEqual(str(refused.exception), channel.PURGE_UNFINISHED_TAIL)
             self.assertEqual(path.read_bytes(), before)
             # The 64 KiB sample itself can begin in the middle of a valid character.
             path.write_bytes(before[:before.rindex(b"\n")+1])
             self.assertTrue(channel.purge_session(request)["ok"])
+
+    def test_purge_names_a_broken_line_before_the_end(self):
+        request = {"cli_id": self.session, "account": "default", "workspace": self.project}
+        first = [{"type": "system"}, {"type": "user", "message": {"content": "second"}}]
+        filler = ('{"type":"system","data":"' + "中" * 10000 + '"}\n').encode()
+        cases = {
+            # Read line by line from the start, before any title is found.
+            "first lines": lambda data: data.replace(b"second", b"\xe6", 1),
+            # Only the last 64 KiB are checked once the title is known.
+            "tail": lambda data: data + b'{"type":"user","message":{"content":"\xe6x"}}\n' + filler,
+        }
+        for name, damage in cases.items():
+            with self.subTest(name):
+                path = self.history(self.session, self.project, first)
+                path.write_bytes(damage(path.read_bytes()))
+                before = path.read_bytes()
+                with patch.object(channel, "active_session", return_value=False):
+                    with self.assertRaises(channel.PurgeNotStarted) as refused:
+                        channel.purge_session(request)
+                self.assertEqual(str(refused.exception), channel.PURGE_BROKEN_LINE)
+                self.assertEqual(path.read_bytes(), before)
 
     def test_discovery_summary_cache_follows_transcript_changes(self):
         path = self.history(self.session, self.project, [{"type":"user", "message":{"content":"first title"}}])
