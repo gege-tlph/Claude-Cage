@@ -422,6 +422,9 @@ func (s *Server) deleteAccountDesktop(w http.ResponseWriter, r *http.Request) {
 	if a := list.desktopOwner(id); a != nil && a.BrowserProfile && a.BrowserInstanceID == id {
 		owner = *a
 	}
+	// The browser stops with the Desktop: a sign-in running in it would lose
+	// its page.
+	signingIn := owner.ID != "" && s.claudeLoginActive(owner.ID)
 	remaining := 0
 	if err == nil {
 		remaining = list.desktopCount()
@@ -433,6 +436,10 @@ func (s *Server) deleteAccountDesktop(w http.ResponseWriter, r *http.Request) {
 	}
 	if !exists {
 		http.NotFound(w, r)
+		return
+	}
+	if signingIn {
+		http.Error(w, errAccountBrowserDeleteLogin.Error(), http.StatusConflict)
 		return
 	}
 	if remaining <= 1 {

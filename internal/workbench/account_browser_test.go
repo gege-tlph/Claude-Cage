@@ -489,7 +489,8 @@ func TestBrowserSurvivesDesktopRemovalAndRecreation(t *testing.T) {
 }
 
 // The delete of a numbered Desktop whose account's browser shares the display
-// asks the environment to keep the browser's data (persistent profile).
+// asks the environment to keep the browser's data (persistent profile). While
+// the account signs in in that browser, the Desktop is not deleted.
 func TestDesktopDeleteKeepsTheAccountBrowser(t *testing.T) {
 	s := testServer(t)
 	id, instance := strings.Repeat("a", 24), strings.Repeat("b", 24)
@@ -507,6 +508,17 @@ func TestDesktopDeleteKeepsTheAccountBrowser(t *testing.T) {
 		deleted = a
 		return nil
 	}
+	login := newTerminalSession(nil)
+	login.id, login.kind, login.claudeAccountID = "1234567890abcdef", "claude-login", id
+	s.terminals.sessions = map[string]*terminalSession{login.id: login}
+	if w := request(s, "DELETE", "/api/desktop-instances/"+instance, s.origin, "", true); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), errAccountBrowserDeleteLogin.Error()) || deleted.ID != "" {
+		t.Fatal("deleted during the sign-in", w.Code, w.Body.String())
+	}
+	if list, err := s.loadClaudeAccounts(); err != nil || list.find(id).DesktopInstanceID != instance {
+		t.Fatal("the Desktop left the registry during the sign-in", err)
+	}
+	s.terminals.sessions = map[string]*terminalSession{}
 	if w := request(s, "DELETE", "/api/desktop-instances/"+instance, s.origin, "", true); w.Code != http.StatusOK {
 		t.Fatal(w.Code, w.Body.String())
 	}

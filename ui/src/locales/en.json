@@ -7154,6 +7154,7 @@
   "打开账号浏览器失败，原因是此账号是环境的默认登录或使用手动网络。解决建议：添加一个账号，再打开它的账号浏览器。": "Couldn't open the account browser: this account is the environment's default sign-in or uses a manual network. Suggestion: add an account, then open its account browser.",
   "打开 Claude Desktop 失败，原因是此账号的 Desktop 是默认 Desktop。解决建议：从默认 Desktop 打开。": "Couldn't open Claude Desktop: this account's Desktop is the default Desktop. Suggestion: open it from the default Desktop.",
   "返回授权页失败，原因是这次授权已结束，或授权页已打开超过 15 分钟。解决建议：在账号卡片重新授权。": "Couldn't go back to the authorization page: this authorization has ended, or the page was opened over 15 minutes ago. Suggestion: authorize again from the account card.",
+  "删除 Desktop 失败，原因是此 Desktop 的账号正在账号浏览器里授权。解决建议：完成或取消授权后再删除。": "Couldn't delete the Desktop: its account is signing in in the account browser. Suggestion: finish or cancel the sign-in, then delete it.",
   "准备账号浏览器失败，原因是账号记录已变化。解决建议：重新选择账号后再授权。": "Couldn't prepare the account browser: the account records changed. Suggestion: choose the account again, then authorize.",
   "打开账号浏览器失败，原因是此账号的 Desktop 正在运行。解决建议：关闭此账号的 Desktop 后再打开。": "Couldn't open the account browser: this account's Desktop is running. Suggestion: close this account's Desktop, then open it.",
   "打开账号浏览器失败，原因是此账号的授权还在进行。解决建议：完成或取消授权后再打开。": "Couldn't open the account browser: this account's sign-in is still in progress. Suggestion: finish or cancel the sign-in, then open it.",

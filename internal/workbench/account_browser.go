@@ -44,6 +44,9 @@ var (
 	// (desktop-auth-browser.py keeps it that long).
 	errAccountBrowserResume = errors.New("返回授权页失败，原因是这次授权已结束，或授权页已打开超过 15 分钟。解决建议：在账号卡片重新授权。")
 	errAccountBrowserRecord = errors.New("准备账号浏览器失败，原因是账号记录已变化。解决建议：重新选择账号后再授权。")
+	// Deleting the Desktop would stop the browser the sign-in runs in, and
+	// its page with it (deleteAccountDesktop).
+	errAccountBrowserDeleteLogin = errors.New("删除 Desktop 失败，原因是此 Desktop 的账号正在账号浏览器里授权。解决建议：完成或取消授权后再删除。")
 )
 
 // accountBrowserInput: account_id gives an account its browser; without it, a
