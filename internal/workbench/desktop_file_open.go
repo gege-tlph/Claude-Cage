@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	pathpkg "path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -293,7 +294,7 @@ func DesktopFileForConnection(configPath, connectionID, id string) (map[string]a
 	} else if request.ID != id || !filepath.IsAbs(request.Path) || (request.Action != "open" && request.Action != "reveal") {
 		err = errors.New("文件打开响应无效")
 	} else {
-		err = openHostFile(request.Path, request.Action)
+		err = openGuestRequestedFile(request.Path, request.Action)
 	}
 	message := ""
 	if err != nil {
@@ -361,4 +362,49 @@ func openHostFile(path, action string) error {
 		return revealHostFile(ctx, path)
 	}
 	return launchHostFile(ctx, path, info.IsDir())
+}
+
+// hostOpenAction checks an open the environment asked for again where it
+// happens. The controller decided the action earlier (projectOpenTarget,
+// safeDownloadOpenTarget), but a shared project folder is writable from the
+// environment: the path can have become a symlink or a script since. Lstat
+// does not follow a symlink, so a substituted one is refused; an open stays
+// an open only for a real folder, or a file of a kind projectOpenTarget opens.
+func hostOpenAction(path, action, platform string) (string, bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
+		return "", false, errors.New("文件已移动、删除或无法访问")
+	}
+	if action != "open" {
+		return "reveal", info.IsDir(), nil
+	}
+	extension := strings.ToLower(filepath.Ext(path))
+	if info.IsDir() {
+		// On macOS a folder with an extension is a bundle (.app among them),
+		// which open would run; files copied in through the share carry no
+		// quarantine to stop it.
+		if platform == "darwin" && extension != "" {
+			return "reveal", true, nil
+		}
+		return "open", true, nil
+	}
+	if projectOpenExtensions[extension] {
+		return "open", false, nil
+	}
+	return "reveal", false, nil
+}
+
+// openGuestRequestedFile carries out an open the environment asked for.
+// openHostFile serves the user's own downloads on this computer.
+func openGuestRequestedFile(path, action string) error {
+	effective, directory, err := hostOpenAction(path, action, runtime.GOOS)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if effective == "reveal" {
+		return revealHostFile(ctx, path)
+	}
+	return launchHostFile(ctx, path, directory)
 }

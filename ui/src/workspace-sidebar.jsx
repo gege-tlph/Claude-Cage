@@ -4,9 +4,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CircleAlert,
+  CircleStop,
+  Eraser,
   FileCode2,
   Folder,
   Globe2,
+  ListChecks,
   Monitor,
   MoreHorizontal,
   Network,
@@ -29,16 +32,41 @@ import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
-import { SESSION_PREVIEW_LIMIT, previewSessionRows, projectSessionRows, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
+import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
+import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
 import {
-  canAddProject, canDesktopAction, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
+  canAddProject, canDesktopAction, canManageTerminals, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
   canRefreshProjectFiles, canRenameDesktop, canShowDesktop, canUseBrowser, projectMenuItems,
 } from "./action-availability.mjs";
+
+// 终端 in the 项目 heading: the two actions over every listed terminal, each
+// with how many it would touch, and 本机 Claude 退出后关闭标签. Choosing an
+// action closes the menu first; 停止全部终端 then asks for confirmation.
+function TerminalsMenu({ anchor, tabs, disabled, autoDismiss, onClose, onDismissEnded, onStopRunning, onAutoDismiss }) {
+  const tr = useTranslation();
+  const ended = endedTerminalTargets(tabs).length;
+  const running = runningTerminalTargets(tabs).length;
+  const run = (action) => () => { onClose(); action(); };
+  return <PopupMenu anchor={anchor} label={tr("终端")} align="start" className="sidebar-terminals-menu" onClose={onClose}>
+    <MenuGroup label={tr("终端")}>
+      <button type="button" role="menuitem" className="popup-menu-item" disabled={disabled || !ended} onClick={run(onDismissEnded)}>
+        <Eraser size={16} aria-hidden="true" /><span>{tr("清除已结束的终端")}</span>
+        {ended > 0 && <small className="popup-menu-hint">{ended}</small>}
+      </button>
+      <button type="button" role="menuitem" className="popup-menu-item" disabled={disabled || !running} onClick={run(onStopRunning)}>
+        <CircleStop size={16} aria-hidden="true" /><span>{tr("停止全部终端")}</span>
+        {running > 0 && <small className="popup-menu-hint">{running}</small>}
+      </button>
+    </MenuGroup>
+    <div className="popup-menu-separator" role="separator" />
+    <SwitchItem checked={autoDismiss} disabled={disabled} label={tr("本机 Claude 退出后关闭标签")} onChange={onAutoDismiss} />
+  </PopupMenu>;
+}
 
 // The menu opens always; each item asks its rule (action-availability.mjs
 // projectMenuItems): 置顶 and 外观 stay on this computer, the rest wait for
@@ -239,6 +267,7 @@ export function WorkspaceSidebar({
   onSessionOpen,
   openingSession,
   sessionOpenError,
+  onSessionOpenTool,
   onSessionAccount,
   onSessionArchive,
   onSessionPin,
@@ -267,6 +296,10 @@ export function WorkspaceSidebar({
   onClose,
   onRename,
   onPin,
+  onDismissEndedTerminals,
+  onStopRunningTerminals,
+  autoDismissHostTerminals = false,
+  onAutoDismissHostTerminals,
   onSessionReorder,
   splitDrag,
   onNewTerminal,
@@ -296,6 +329,7 @@ export function WorkspaceSidebar({
   const [collapsed, setCollapsed] = useState({});
   const [allSessionsShown, setAllSessionsShown] = useState({});
   const [projectMenu, setProjectMenu] = useState(null);
+  const [terminalsMenu, setTerminalsMenu] = useState(null);
   const [appearanceFor, setAppearanceFor] = useState("");
   const sessionBaseline = useRef(new Map());
   const scroll = useRef(null);
@@ -481,6 +515,18 @@ export function WorkspaceSidebar({
                 <RefreshCw size={14} className={projectRefreshing ? "spin" : undefined} />
               </button>
             )}
+            {onStopRunningTerminals && (
+              <button
+                className="icon-button"
+                onClick={(event) => setTerminalsMenu(terminalsMenu ? null : event.currentTarget)}
+                aria-label={tr("终端")}
+                title={tr("终端")}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(terminalsMenu)}
+              >
+                <ListChecks size={15} />
+              </button>
+            )}
             <button
               className="icon-button"
               onClick={() => onOpenProject()}
@@ -492,6 +538,9 @@ export function WorkspaceSidebar({
             </button>
           </span>
         </div>
+        {terminalsMenu && <TerminalsMenu anchor={terminalsMenu} tabs={tabs} disabled={!canManageTerminals(availability)}
+          autoDismiss={autoDismissHostTerminals} onClose={() => setTerminalsMenu(null)}
+          onDismissEnded={onDismissEndedTerminals} onStopRunning={onStopRunningTerminals} onAutoDismiss={onAutoDismissHostTerminals} />}
         {sessionError && (
           <div className="sidebar-session-error">
             <div role="alert">
@@ -666,6 +715,7 @@ export function WorkspaceSidebar({
                       saved={rowMetadata}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
+                      onSessionOpenTool={onSessionOpenTool}
                       onSessionAccount={onSessionAccount}
                       active={home || desktopOpen ? "" : active}
                       label={tr("{0} 的终端", (project))}

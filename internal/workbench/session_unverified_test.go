@@ -73,7 +73,7 @@ func (g *discoveringGuest) Write(p []byte) (int, error) {
 func discoverWith(t *testing.T, s *Server) *discoveringGuest {
 	t.Helper()
 	guest := &discoveringGuest{}
-	guest.conn = &guestSessionConn{cancel: func() {}, stdin: guest, waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
+	guest.conn = &guestSessionConn{cancel: func() {}, stdin: guest, stdout: io.NopCloser(strings.NewReader("")), writing: make(chan struct{}, 1), waiting: map[uint64]chan guestSessionReply{}, ended: make(chan struct{})}
 	s.link().session.conn = guest.conn
 	t.Cleanup(func() { close(guest.conn.ended) })
 	s.terminals.sessions = nil
@@ -228,10 +228,10 @@ func TestConversationOfADeletedAccountDoesNotStart(t *testing.T) {
 	if err != nil || records[gone] == nil || records[shared] == nil {
 		t.Fatal(records, err)
 	}
-	if script, _, err := s.prepareTerminalConversation(project, records[gone].Account, records[gone].ID, nil); !errors.Is(err, errConversationAccountDeleted) {
+	if script, _, err := s.prepareTerminalConversation(project, records[gone].Account, records[gone].ID, nil, ""); !errors.Is(err, errConversationAccountDeleted) {
 		t.Fatalf("%v: %.200s", err, script)
 	}
-	if _, _, err := s.prepareTerminalConversation(project, records[shared].Account, records[shared].ID, nil); err != nil {
+	if _, _, err := s.prepareTerminalConversation(project, records[shared].Account, records[shared].ID, nil, ""); err != nil {
 		t.Fatalf("the default folder's session: %v", err)
 	}
 }

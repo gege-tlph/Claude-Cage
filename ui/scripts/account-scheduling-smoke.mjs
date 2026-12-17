@@ -18,12 +18,14 @@ const account=(route,body)=>{
   }
   return route.fulfill({json:{session,source_id:"12345678-1234-4321-aaaa-123456789abd",switch_policy:session.switch_policy,supported:true,candidates:[{id:"b",label:"账号 B"}]}});
 };
+const sent=[];
 const fixture=await createWorkbench();
 const {browser,page,state,errors}=fixture;
 try{
   await page.route("**/api/claude-accounts*",async route=>{
     const body=route.request().postDataJSON();
     if(body?.action==="scheduling"){
+      sent.push(body.scheduling);
       Object.assign(scheduling,body.scheduling);
       if(body.order)profiles=body.order.map(id=>profiles.find(a=>a.id===id));
     }
@@ -55,6 +57,13 @@ try{
   await menu.getByRole("menuitemradio",{name:"自动换账号继续",exact:true}).click();
   await menu.getByRole("menuitemradio",{name:"自动换账号继续",exact:true,checked:true}).waitFor();
   assert.equal(scheduling.switch_policy,"allow");
+  // Each control sends only its own field; 仅手动查询额度 is a switch at the bottom.
+  const manual=menu.getByRole("switch",{name:"仅手动查询额度",exact:true});
+  assert.equal(await manual.isChecked(),false);
+  await manual.click();
+  await page.waitForFunction(()=>document.querySelector('[role="menu"] [role="switch"]')?.checked===true);
+  assert.equal(scheduling.manual_usage_only,true);
+  assert.deepEqual(sent,[{mode:"sequential"},{},{switch_policy:"allow"},{manual_usage_only:true}]);
   // Only one toolbar menu at a time: 添加账号 closes 均衡分配.
   await page.getByRole("button",{name:"添加账号",exact:true}).click();
   const add=page.getByRole("menu",{name:"添加账号",exact:true});

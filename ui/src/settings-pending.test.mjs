@@ -55,6 +55,9 @@ test("an emptied line in a list is not a change", () => {
   assert.equal(settingsChanged({ ...current, dns_bootstrap_urls: [] }, current), true);
   // 网页主页 is saved from the browser's settings, not this bar.
   assert.equal(settingsChanged({ ...current, browser_home_url: "https://example.com/" }, current), false);
+  // 本机 Claude 退出后关闭标签 is saved from the sidebar's terminals menu.
+  assert.equal(settingsChanged({ ...current, auto_dismiss_host_terminals: true }, current), false);
+  assert.equal(settingsChanged(current, { ...current, auto_dismiss_host_terminals: true }), false);
 });
 
 test("pendingSummary names changes held elsewhere on the page", () => {

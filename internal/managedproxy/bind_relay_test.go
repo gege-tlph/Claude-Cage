@@ -301,7 +301,7 @@ func TestBindRelayReportsWhyItCouldNotReachTheTarget(t *testing.T) {
 		if !ok || failure.Stage != tc.stage || failure.Cause != tc.cause {
 			t.Fatalf("%s: %q classified %+v %v", tc.host, line, failure, ok)
 		}
-		if got := dialFailureEndpoint.FindAllStringSubmatch(line, -1); got[len(got)-1][1] != net.JoinHostPort(tc.host, strconv.Itoa(int(tc.port))) {
+		if _, got, _ := classifyDial(line, nil); len(got) == 0 || got[len(got)-1] != net.JoinHostPort(tc.host, strconv.Itoa(int(tc.port))) {
 			t.Fatalf("%s: endpoint %v", tc.host, got)
 		}
 	}

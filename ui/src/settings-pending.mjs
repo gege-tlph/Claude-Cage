@@ -9,7 +9,7 @@ const NAMES = {
   outbound_interface: "出口网卡",
   exit_policy: "IP 变化规则", direct_lan: "局域网直连",
   timezone: "时区", auto_timezone: "时区", locale: "系统语言", auto_language: "系统语言", browser_language: "网页首选语言",
-  clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令", reuse_claude_login: "使用无痕标签页登录 Claude",
+  clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令",
   balanced_display: "优先流畅", project_file_cache: "项目文件缓存", gpu_display: "GPU 加速", transfer_allow_unclean: "允许未支持格式原样传递",
   keyboard: "键盘习惯", mobile_relay: "远程连接",
 };
@@ -41,10 +41,13 @@ export function settingChanged(key, draft, current) {
 }
 const differs = settingChanged;
 
+// Settings saved on their own: browser_home_url from the browser's
+// settings, auto_dismiss_host_terminals from the sidebar's terminals menu.
+const SAVED_ELSEWHERE = new Set(["browser_home_url", "auto_dismiss_host_terminals"]);
+
 // settingsChanged tells whether the draft has anything to apply.
-// browser_home_url is saved on its own, from the browser's settings.
 export function settingsChanged(draft, current) {
-  return Object.keys({ ...current, ...draft }).some((key) => key !== "browser_home_url" && differs(key, draft, current));
+  return Object.keys({ ...current, ...draft }).some((key) => !SAVED_ELSEWHERE.has(key) && differs(key, draft, current));
 }
 
 // followSaved carries what the backend changed on its own into the draft,
@@ -70,7 +73,7 @@ export function followSaved(draft, previous, current) {
 export function pendingSummary(draft, current, proxyPending, tr = (text, ...values) => values.reduce((out, value, i) => out.replace(`{${i}}`, value), text), extra = []) {
   const names = [];
   for (const key of Object.keys({ ...current, ...draft })) {
-    if (key === "browser_home_url" || !differs(key, draft, current)) continue;
+    if (SAVED_ELSEWHERE.has(key) || !differs(key, draft, current)) continue;
     const name = NAMES[key];
     if (!name) continue;
     const text = name === "时区" && draft.timezone && !draft.auto_timezone ? tr("时区 {0}", draft.timezone) : tr(name);

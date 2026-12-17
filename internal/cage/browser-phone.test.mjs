@@ -30,6 +30,49 @@ test("a failed Chromium launch reports an unavailable browser and releases the s
   await assert.rejects(phone.run("open", { id, profile: "b".repeat(64), width: 390, height: 640 }), { status: 503 });
 });
 
+test("an open whose caller went away launches nothing, or closes what it launched", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "cage-phone-cancel-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let launches = 0, closes = 0, release;
+  const targets = new Promise(resolve => { release = resolve; });
+  const phone = new PhoneBrowser({
+    binary: "/fake/chromium",
+    directory,
+    pipeFactory: () => {
+      launches++;
+      let ended;
+      const closed = new Promise(resolve => { ended = resolve; });
+      return {
+        closed,
+        async send(method) {
+          if (method === "Target.getTargets") {
+            await targets;
+            return { targetInfos: [{ targetId: "page-1", type: "page", url: "about:blank" }] };
+          }
+          return {};
+        },
+        async close() { closes++; ended(); },
+      };
+    },
+  });
+  const profile = "c".repeat(64);
+  const gone = new AbortController();
+  gone.abort();
+  await assert.rejects(phone.run("open", { id: randomUUID(), profile, width: 390, height: 640 }, gone.signal), { status: 503 });
+  assert.equal(launches, 0);
+
+  const leaving = new AbortController();
+  const id = randomUUID();
+  const opening = phone.run("open", { id, profile, width: 390, height: 640 }, leaving.signal);
+  while (!launches) await delay(5);
+  leaving.abort();
+  release();
+  await assert.rejects(opening, { status: 503 });
+  assert.equal(launches, 1);
+  assert.equal(closes, 1);
+  await assert.rejects(phone.run("frame", { id }), { status: 410 });
+});
+
 test("separate paired device profiles run independent concurrent phone browser sessions", async t => {
   const directory = await mkdtemp(join(tmpdir(), "cage-phone-multi-"));
   const launched = [];

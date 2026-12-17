@@ -6,8 +6,10 @@ import (
 	"time"
 )
 
-// A Code terminal can start with the official login flow. Each invocation
-// owns a fresh guest directory, even if another terminal is logging in.
+// A Code terminal can start with the official login flow. A new sign-in gets
+// a directory of its own, even if another terminal is signing in. Signing in
+// to a chosen account again reuses its directory, and its browser where the
+// environment has account browsers (upstream b1b9c671).
 func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*terminalSession, error) {
 	epoch, unlocked := s.account.access()
 	if !unlocked {
@@ -17,6 +19,16 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	input.Workspace, err = s.projectWorkspace(input.Workspace)
 	if err != nil {
 		return nil, err
+	}
+	// The requested worktree (already named) is replayed after the login;
+	// refuse a project that cannot hold one before asking for a login.
+	if input.Worktree != nil {
+		if err := checkTerminalWorktreeProject(input.Workspace); err != nil {
+			return nil, err
+		}
+		if err := checkTerminalWorktreeName(input.Workspace, *input.Worktree); err != nil {
+			return nil, err
+		}
 	}
 	ctx, done, err := s.beginActivity(epoch)
 	if err != nil {
@@ -30,7 +42,7 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			done()
 			return nil, err
 		}
-		if a.BrowserProfile || a.Source == "managed" && !a.CodeUnlinked && a.Email != "" {
+		if a.BrowserProfile || a.Source == "managed" && (s.accountDesktopsSupported() || !a.CodeUnlinked && a.Email != "") {
 			draft.GuestID = a.guestID()
 			existingProfile = true
 		}
@@ -42,6 +54,13 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	}
 	go func() {
 		defer done()
+		defer func() {
+			// A failed or cancelled login leaves an ended tab with no
+			// replacement to wait for; 清除已结束的终端 may then remove it.
+			login.mu.Lock()
+			login.loginPending = false
+			login.mu.Unlock()
+		}()
 		select {
 		case <-ctx.Done():
 			return
@@ -55,8 +74,9 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			return
 		}
 		login.mu.Lock()
-		if existingProfile && !login.exitOK {
-			login.loginNotice = "本次登录未完成。"
+		// The login terminal's own notice says why it ended (run). A sign-in
+		// in an account's browser keeps that account for another attempt.
+		if (existingProfile || login.browserInstanceID != "") && !login.exitOK {
 			login.mu.Unlock()
 			return
 		}

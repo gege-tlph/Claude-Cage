@@ -13,6 +13,8 @@ async function responseError(response, path, method = "GET") {
     httpErrorMessage(path, response.status, body, response.headers.get("Content-Type") || "", method, translate),
   );
   error.status = response.status;
+  // A delay test names why it failed: unloaded, timeout or upstream.
+  if (path === "/proxy/delay") error.delayFailure = response.headers.get("X-Cage-Proxy-Delay") || "";
   // Plugin page calls answer with a JSON-RPC error code and message.
   try {
     const value = JSON.parse(body);

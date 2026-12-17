@@ -212,7 +212,19 @@ func (s *Server) ferryFollowExit(p managedproxy.Store, index int, in proxyInput,
 	if _, err := next.Route(); err != nil {
 		return p, false
 	}
-	diagnostics.Log("info", "ferry", "Ferry 的出口已变更，代理链改用新出口")
+	// An exit Ferry still lists but import skipped (an invalid endpoint)
+	// stays on the source with its reason; the Ferry card names it.
+	skipped := ""
+	for _, issue := range next.Sources[index].Skipped {
+		if issue.Name == old.Name {
+			skipped = issue.Reason
+		}
+	}
+	if skipped != "" {
+		diagnostics.Log("info", "ferry", "Ferry 的当前出口导入时被跳过（"+skipped+"），代理链改用最近的出口")
+	} else {
+		diagnostics.Log("info", "ferry", "Ferry 的出口已变更，代理链改用新出口")
+	}
 	return next, true
 }
 

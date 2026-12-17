@@ -613,6 +613,48 @@ test("Windows Claude Desktop keeps WebView focus across successive Pinyin compos
   } finally { f.controller.dispose(); }
 });
 
+test("Windows Claude Desktop keeps the IME anchor stable while composing", async () => {
+  const clock = fakeClock();
+  let caret = [240, 120, 0, 24];
+  const f = fixture(false, true, {
+    ...clock,
+    claudeDesktop: true,
+    surface: {
+      width: 800, height: 600,
+      getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 600 }),
+    },
+    caretRect: async () => ({ available: true, context: "a".repeat(32), rect: caret }),
+  });
+  const anchor = () => [f.target.style.left, f.target.style.top, f.target.style.height];
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    await clock.advance(0);
+    assert.deepEqual(anchor(), ["250px", "140px", "24px"]);
+    assert.equal(f.target.style.width, "480px");
+    assert.equal(f.target.style.whiteSpace, "pre");
+
+    inputEvent(f, "compositionstart");
+    for (const [text, rect] of [["w", [249, 120, 0, 25]], ["wo", [259, 123, 0, 24]]]) {
+      caret = rect;
+      f.target.value = text;
+      inputEvent(f, "compositionupdate", { data: text });
+      inputEvent(f, "input", { data: text, inputType: "insertCompositionText", isComposing: true });
+      await clock.advance(caretPollFast);
+      assert.deepEqual(anchor(), ["250px", "140px", "24px"]);
+      assert.equal(f.target.style.width, "480px");
+    }
+
+    caret = [264, 120, 0, 24];
+    inputEvent(f, "compositionend", { data: "我" });
+    await clock.advance(caretPollFast);
+    assert.deepEqual(anchor(), ["274px", "140px", "24px"]);
+    assert.deepEqual(f.compositions.map(({ mode, text }) => [mode, text]), [
+      ["begin", undefined], ["update", "w"], ["update", "wo"], ["commit", "我"],
+    ]);
+  } finally { f.controller.dispose(); }
+});
+
 test("Windows Claude Desktop sends a phrase delivered per ideograph as one insertion", async () => {
   const clock = fakeClock();
   const f = fixture(false, false, { ...clock, claudeDesktop: true });
@@ -977,6 +1019,25 @@ test("text input without a composition supports emoji and clears the host buffer
   } finally {
     f.controller.dispose();
   }
+});
+
+test("AltGr types ASCII characters as text, while Ctrl+Alt shortcuts stay keys", () => {
+  const f = fixture();
+  try {
+    f.rfb.focus();
+    // German and French layouts: AltGr is reported as Ctrl+Alt with AltGraph.
+    const altGraph = { ctrlKey: true, altKey: true, getModifierState: (name) => name === "AltGraph" };
+    for (const [character, code] of [["@", "KeyQ"], ["{", "Digit7"], ["\\", "Minus"], ["€", "KeyE"]]) {
+      assert.equal(f.key("keydown", character, code, altGraph).defaultPrevented, true);
+      f.key("keyup", character, code, altGraph);
+    }
+    assert.deepEqual(f.texts, ["@", "{", "\\", "€"]);
+    assert.deepEqual(f.keys.filter(([, code]) => ["KeyQ", "Digit7", "Minus", "KeyE"].includes(code)), []);
+    const shortcut = { ctrlKey: true, altKey: true, getModifierState: () => false };
+    assert.equal(f.key("keydown", "t", "KeyT", shortcut).defaultPrevented, false);
+    assert.equal(f.key("keydown", "@", "Digit2", shortcut).defaultPrevented, false);
+    assert.deepEqual(f.texts, ["@", "{", "\\", "€"]);
+  } finally { f.controller.dispose(); }
 });
 
 test("fullwidth punctuation without composition uses text, while host punctuation keeps its default action", () => {

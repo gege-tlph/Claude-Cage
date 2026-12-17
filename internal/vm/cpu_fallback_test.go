@@ -3,13 +3,18 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/instance"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
 
 func TestHostCPUBootFailure(t *testing.T) {
@@ -68,6 +73,41 @@ func TestWatchHostCPUBoot(t *testing.T) {
 	}
 }
 
+// What a failed start shows, in any processor mode: the kernel on this
+// start's console, and QEMU ending under the hostagent for no cause its
+// error output names.
+func TestEndOfStart(t *testing.T) {
+	for _, c := range []struct {
+		name, console, agent string
+		want                 startEnd
+	}{
+		{"nothing yet", "", "", startEnd{}},
+		{"kernel, a wait ran out", "Linux version 6.12\n", `{"msg":"Waiting for the essential requirement"}` + "\n", startEnd{kernel: true}},
+		{"kernel, QEMU ended", "Linux version 6.12\n", `{"msg":"Driver stopped due to error: \"exit status 0xc0000005\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
+		{"QEMU ended before the kernel", "", `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{qemuEnded: true}},
+		{"WHPX named", "Linux version 6.12\n", `{"msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true}},
+		{"WHPX warning only", "Linux version 6.12\n", `{"msg":"qemu[stderr]: warning: WHPX: no XSAVE"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
+		{"guest memory", "", `{"msg":"qemu[stderr]: cannot set up guest memory 'pc.ram'"}` + "\n" + `{"msg":"Driver stopped due to error"}` + "\n", startEnd{}},
+	} {
+		dir := t.TempDir()
+		serial := filepath.Join(dir, filenames.SerialLog)
+		if err := os.WriteFile(serial, []byte("Linux version earlier start\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := serialOffset(dir)
+		since := time.Now().Add(-time.Second)
+		f, _ := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
+		_, _ = f.WriteString(c.console)
+		_ = f.Close()
+		if err := os.WriteFile(filepath.Join(dir, filenames.HostAgentStderrLog), []byte(c.agent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := endOfStart(dir, start, since); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
 // A start the watch did not end blames the processor only when it ended
 // before its kernel, and then for this start alone.
 func TestHostCPURetry(t *testing.T) {
@@ -82,10 +122,55 @@ func TestHostCPURetry(t *testing.T) {
 		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), true, true, true},
 		{"ended before the kernel", other, false, true, false},
 		{"failed after the kernel", other, true, false, false},
+		{"a cache divide error, then no boot progress", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, true, true},
+		{"a cache divide error, then another failure", other, true, false, false},
+		{"no boot progress without that error", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, false, false},
 	} {
-		retry, keep := hostCPURetry(c.err, c.kernel)
+		retry, keep := hostCPURetry(c.err, c.kernel, strings.HasPrefix(c.name, "a cache divide error"))
 		if retry != c.retry || keep != c.keep {
 			t.Errorf("%s: retry %v keep %v, want %v %v", c.name, retry, keep, c.retry, c.keep)
+		}
+	}
+}
+
+// QEMU's driver replaces the serial log at each start: the new log is read
+// from its beginning even once it is longer than the old one, so its kernel
+// banner is seen. The HCS driver appends: only what this start wrote counts.
+// The replacement is told by NTFS file IDs; a Linux file system can give the
+// new log the old one's inode number, and the host-processor watch is WHPX's.
+func TestReadConsoleFollowsAReplacedLog(t *testing.T) {
+	filler := strings.Repeat("firmware line\n", 200)
+	for _, replaced := range []bool{true, false} {
+		if replaced && runtime.GOOS != "windows" {
+			continue
+		}
+		dir := t.TempDir()
+		serial := filepath.Join(dir, "serial.log")
+		if err := os.WriteFile(serial, []byte("Linux version old boot\n"+filler), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := serialOffset(dir)
+		if replaced {
+			if err := os.Remove(serial); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(serial, []byte("Linux version new boot\n"+filler+filler), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			f, err := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.WriteString("Linux version new boot\n")
+			_ = f.Close()
+		}
+		console := readConsole(dir, start)
+		if !strings.HasPrefix(string(console), "Linux version new boot\n") {
+			t.Fatalf("replaced=%v: console starts %q", replaced, console[:min(len(console), 40)])
+		}
+		if kernel, failed := hostCPUBootFailure(console); !kernel || failed {
+			t.Fatalf("replaced=%v: kernel %v failed %v", replaced, kernel, failed)
 		}
 	}
 }

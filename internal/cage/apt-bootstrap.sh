@@ -9,9 +9,49 @@ fi
 # A package transaction cut off by a stopped environment or a power loss leaves
 # dpkg's journal behind, and every later apt-get refuses to run until it is
 # replayed. Replaying it only finishes the packages that were already chosen.
-if [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
+#
+# The same journal is also present while another package manager (a first-boot
+# cloud-init or unattended-upgrades run) is still working; dpkg then refuses
+# with a lock error. Wait a bounded time for that process to finish. The lock
+# is never removed and the other process is never stopped. Any other dpkg
+# failure stops at once with the marker the host reads. An explicit tools
+# update (configure-all) replays even with an empty journal, so packages left
+# unconfigured without one are finished too. A wait that runs out says how
+# long it waited (APT_LOCK_WAIT) before that marker.
+lock_wait=${CAGE_APT_LOCK_WAIT:-${cage_apt_lock_wait:?}}
+lock_deadline=$(($(date +%s) + lock_wait))
+lock_poll=5
+waited=0
+if [ "${1:-}" = configure-all ] || [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
   printf 'Finishing an interrupted package installation...\n'
-  env DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null
+  lock_log=$(mktemp)
+  trap 'rm -f "$lock_log"' EXIT
+  while :; do
+    if env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null 2>"$lock_log"; then
+      cat "$lock_log" >&2
+      break
+    else
+      status=$?
+    fi
+    if grep -Eq '^dpkg: error: dpkg (frontend|database) lock was locked by ' "$lock_log"; then
+      if [ "$waited" -lt "$lock_wait" ]; then
+        # The holder once, then only the wait until the lock is free.
+        if [ "$waited" = 0 ]; then cat "$lock_log" >&2; fi
+        printf 'Another package manager is running; waiting for it to finish (%ss of %ss)...\n' "$waited" "$lock_wait"
+        sleep "$lock_poll"
+        waited=$((waited + lock_poll))
+        continue
+      fi
+      cat "$lock_log" >&2
+      printf 'APT_LOCK_WAIT seconds=%s\n' "$waited" >&2
+    else
+      cat "$lock_log" >&2
+    fi
+    printf 'APT_FAILED exit=%s command=dpkg --configure -a\n' "$status" >&2
+    exit "$status"
+  done
+  rm -f "$lock_log"
+  trap - EXIT
 fi
 version=$(dpkg-query -W -f='${Version}' apt)
 if dpkg --compare-versions "$version" ge 3.0.4; then
@@ -35,22 +75,57 @@ if [ -s /var/cache/cage-offline/apt/security.list ]; then
   schemes=offline
 fi
 apt_bootstrap_run() {
-  env DEBIAN_FRONTEND=noninteractive apt-get \
+  remaining=$((lock_deadline - $(date +%s)))
+  if [ "$remaining" -lt 0 ]; then remaining=0; fi
+  # This temporary index only selects packages by name. Missing translated
+  # descriptions must not block the upgrade or the next installation step.
+  env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Languages=none \
     -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
-    -o DPkg::Lock::Timeout=60 -o APT::Update::Error-Mode=any \
+    -o DPkg::Lock::Timeout="$remaining" -o APT::Update::Error-Mode=any \
     -o Dir::Etc::sourcelist="$stage/security.list" -o Dir::Etc::sourceparts=- \
     -o Dir::State::lists="$stage/lists" "$@" </dev/null
 }
 apt_bootstrap_get() {
-  if apt_bootstrap_run "$@"; then
-    return 0
-  else
-    status=$?
-  fi
-  # The same marker as agent-vm.setup.sh, so the host can name the failure.
+  # Keep APT's delayed retries disabled until it has upgraded itself. A fresh
+  # process can resume the same archives if every failure was a dropped
+  # transfer; a hash or size mismatch, or any other error, stops at once. The
+  # full package's scheme reads a file: repository and APT's cache, which drop
+  # no transfer, so it never reaches a retry.
+  for attempt in 1 2 3; do
+    if errors=$(apt_bootstrap_run "$@" 2>&1 >&3); then
+      status=0
+    else
+      status=$?
+    fi
+    if [ -n "$errors" ]; then printf '%s\n' "$errors" >&2; fi
+    if [ "$status" = 0 ]; then return 0; fi
+    [ "$status" = 100 ] && [ "$attempt" -lt 3 ] || break
+    printf '%s\n' "$errors" | awk '
+      /^E: Failed to fetch / {
+        sub(/^E: Failed to fetch [^ ]+ +/, "")
+        if (/^(Connection timed out|unexpected eof while reading)( |$)/ ||
+            /^(OpenSSL error|SSL connection failed): .*unexpected eof while reading/) {
+          dropped=1
+          next
+        }
+        other=1
+      }
+      /^E: Unable to fetch some archives/ { incomplete=1; next }
+      /^E:/ { other=1 }
+      END { exit !(dropped && incomplete && !other) }
+    ' || break
+    # The host reports only the output after the last of these lines.
+    printf 'APT_RETRY interrupted download\n' >&2
+  done
+  # APT waited for dpkg's lock as long as it was given, after any wait for
+  # the interrupted installation.
+  case $errors in
+    *'E: Could not get lock /var/lib/dpkg/lock'*) printf 'APT_LOCK_WAIT seconds=%s\n' "$((waited + remaining))" >&2 ;;
+  esac
+  # The same marker as cage_apt_get, so the host can name the failure.
   printf 'APT_FAILED exit=%s command=apt-get %s\n' "$status" "$*" >&2
   return "$status"
-}
+} 3>&1
 status=1
 for scheme in $schemes; do
   if [ "$scheme" = offline ]; then

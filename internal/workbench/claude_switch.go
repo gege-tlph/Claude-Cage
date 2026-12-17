@@ -274,6 +274,13 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 			return fail(errors.New("原会话历史位置未就绪，请刷新会话列表后重试"))
 		}
 		query := map[string]any{"cli_id": sw.Source.CLIID, "config": sw.Source.Config, "connection": sw.Connection, "workspace": record.GuestWorkspace, "target_cli_id": sw.TargetID, "switch_id": sw.ID}
+		if record.Worktree != "" {
+			// The environment checks the worktree inside the project share.
+			if _, err := s.connectProject(record.Workspace, false); err != nil {
+				return fail(err)
+			}
+			record.bindTerminalWorktree(query)
+		}
 		err = s.runCLIChannel(ctx, "account-switch", query, &result)
 		if err != nil {
 			return fail(err)
@@ -480,9 +487,12 @@ func (s *Server) maybeSwitchClaudeAccount(ctx context.Context, id string, lastUs
 	}
 	// One bounded quota refresh on the failure path. The CLI owns this
 	// query and its tokens; no model prompt is generated for probing.
-	if time.Since(*lastUsageCheck) >= claudeUsageInterval {
+	if !list.Scheduling.ManualUsageOnly && time.Since(*lastUsageCheck) >= claudeUsageInterval {
 		*lastUsageCheck = time.Now()
-		_ = s.refreshClaudeUsage(ctx, claudeAccountInput{Action: "refresh", ID: record.Account.ID})
+		// After /login the terminal keeps its first directory; the same
+		// subscription's verified login is the account's saved profile.
+		account := list.find(record.Account.ID)
+		_ = s.checkClaudeUsage(ctx, claudeUsageTarget{account.ID, account.guestID(), record.Account.Subject}, usageHandoff)
 	}
 	// Apply the same scheduling mode to eligible handoff targets.
 	candidates := claudeAccountList{Scheduling: list.Scheduling}

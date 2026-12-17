@@ -45,7 +45,7 @@ func TestHostagentMemoryFailureReachesStartupLog(t *testing.T) {
 	log := hostagentDiagnostics(diagnostics.New(profile), &stderr)
 	for _, line := range []string{
 		`{"level":"info","msg":"starting QEMU"}`,
-		`{"level":"debug","msg":"qemu[stderr]: WHPX: initializing partition"}`,
+		`{"level":"debug","msg":"qemu[stderr]: ATTENTION: default value of option force_gl_renderer overridden by environment."}`,
 		`{"level":"debug","msg":"qemu[stderr]: qemu-system-x86_64: cannot set up guest memory 'pc.ram': token=private-token"}`,
 	} {
 		if _, err := log.Write([]byte(line + "\n")); err != nil {
@@ -59,8 +59,34 @@ func TestHostagentMemoryFailureReachesStartupLog(t *testing.T) {
 		t.Fatalf("incorrect startup log: %q", got)
 	}
 	events, err := os.ReadFile(filepath.Join(profile, "logs", "events.jsonl"))
-	if err != nil || !strings.Contains(string(events), "WHPX: initializing partition") || strings.Contains(string(events), "private-token") {
+	if err != nil || !strings.Contains(string(events), "force_gl_renderer overridden") || strings.Contains(string(events), "private-token") {
 		t.Fatalf("incorrect diagnostics: %s, %v", events, err)
+	}
+}
+
+// QEMU ending under a managed hostagent, and a cause of its own that QEMU
+// names, reach ha.stderr.log, where a failed start looks for them
+// (vm.endOfStart); a WHPX warning and other output stay in diagnostics only.
+func TestHostagentQEMUEndReachesStartupLog(t *testing.T) {
+	var stderr strings.Builder
+	log := hostagentDiagnostics(diagnostics.New(t.TempDir()), &stderr)
+	for _, line := range []string{
+		`{"level":"debug","msg":"qemu[stderr]: warning: WHPX: no XSAVE"}`,
+		`{"level":"debug","msg":"qemu[stderr]: ATTENTION: default value of option force_gl_renderer overridden by environment."}`,
+		`{"level":"debug","msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}`,
+		`{"level":"info","msg":"Driver stopped due to error: ` + "`exit status 0xffffffff`" + `"}`,
+	} {
+		if _, err := log.Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"level":"debug","msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" +
+		`{"level":"info","msg":"Driver stopped due to error: ` + "`exit status 0xffffffff`" + `"}` + "\n"
+	if got := stderr.String(); got != want {
+		t.Fatalf("startup log %q, want %q", got, want)
 	}
 }
 

@@ -46,8 +46,15 @@ export function hasDefaultDesktop(catalog) {
   return !catalog.default_removed && !catalog.redirects?.default;
 }
 
+// desktopInstances: the Desktop instances of the catalog, without the
+// displays that run an account's browser only (browser_standalone, upstream
+// b1b9c671): those are no Desktop until one is opened on them.
+export function desktopInstances(catalog) {
+  return (catalog?.instances ?? catalog?.accounts ?? []).filter((item) => !item.browser_standalone);
+}
+
 export function visibleDesktopCount(catalog) {
-  const instances = catalog?.instances ?? catalog?.accounts ?? [];
+  const instances = desktopInstances(catalog);
   const others = instances.filter((item) => item.id !== "default");
   return (hasDefaultDesktop(catalog) ? 1 : 0) + others.length;
 }
@@ -62,19 +69,26 @@ export function isMultiDesktopMode(catalog) {
 
 export function soleDesktopInstance(catalog) {
   if (isMultiDesktopMode(catalog)) return null;
-  const instances = catalog?.instances ?? catalog?.accounts ?? [];
+  const instances = desktopInstances(catalog);
   if (hasDefaultDesktop(catalog)) {
     return instances.find((item) => item.id === "default") || { id: "default", number: 0, label: "" };
   }
   return instances.find((item) => item.id !== "default") || null;
 }
 
-export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop") {
+export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop", masked = false) {
   if (!instance) return "Claude Desktop";
   const label = (instance.label || "").trim();
   const hasDetail = Boolean(instance.number > 0 || (label && label !== defaultLabel && label !== "默认 Desktop"));
-  return hasDetail ? `Claude Desktop · ${desktopTitle(instance)}` : "Claude Desktop";
+  return hasDetail ? `Claude Desktop · ${desktopTitle(instance, masked)}` : "Claude Desktop";
 }
+
+// The title of a confirm dialog naming a Desktop (template "关闭 {0}？"),
+// with privateTitle for the privacy mask (dialogTitle in privacy-mask.mjs).
+export const desktopDialogTitles = (template, a, masked = false) => ({
+  title: translate(template, desktopTitle(a, masked)),
+  privateTitle: translate(template, desktopTitle(a, true)),
+});
 
 export function mergedDefaultInstance(catalog) {
   const target = catalog?.redirects?.default;
@@ -86,7 +100,7 @@ export function fallbackDesktopInstance(catalog) {
   const merged = mergedDefaultInstance(catalog);
   if (merged) return merged;
   if (!catalog?.default_removed || !Array.isArray(catalog?.instances)) return null;
-  const others = catalog.instances.filter((item) => item.id !== "default");
+  const others = desktopInstances(catalog).filter((item) => item.id !== "default");
   return others.find((item) => item.running) || others[0] || null;
 }
 

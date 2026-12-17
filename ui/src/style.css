@@ -2043,6 +2043,10 @@ svg {
   align-items: center;
   gap: 2px;
 }
+.sidebar-section-heading .icon-button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--strong);
+}
 .project-heading {
   display: flex;
   align-items: center;
@@ -2580,6 +2584,20 @@ svg {
 .terminal-create-form { gap: 0; }
 .terminal-create-projects { max-height: min(14rem, 34vh); }
 .terminal-create-form .popup-menu-footer { margin-top: 2px; padding-top: 4px; border-top: 0; }
+/* 独立工作树: the name field under its switch; blank = a generated name. */
+.terminal-worktree-name { display: grid; gap: 3px; padding: 2px 10px 6px; }
+.terminal-worktree-name > input {
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--input, var(--paper));
+  color: var(--ink);
+}
+.terminal-worktree-name > small { color: var(--danger); font-size: 0.7857rem; }
+/* The title bar's 「工作树 X」 beside the account control. */
+.terminal-worktree { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminal-limit-note {
   margin: 0;
   padding: 6px 10px 8px;

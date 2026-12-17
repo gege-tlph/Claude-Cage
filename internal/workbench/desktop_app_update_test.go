@@ -2,7 +2,9 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,6 +85,63 @@ func TestDesktopAppUpdateCheck(t *testing.T) {
 	}
 }
 
+// The application changing twice during one check: the answer is not kept,
+// and whoever waited on that check gets it all the same, not an empty one.
+func TestDesktopAppUpdateCheckWaiterGetsTheCheckAnswer(t *testing.T) {
+	const key = "codex-app/codex"
+	u := &desktopAppUpdates{}
+	entered := make(chan int, 3)
+	release := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	var calls atomic.Int32
+	run := func() (string, string, error) {
+		call := int(calls.Add(1))
+		entered <- call
+		if call <= len(release) {
+			<-release[call-1]
+		}
+		return "1.0", "1.1", nil
+	}
+	type answer struct {
+		reply desktopAppUpdate
+		err   error
+	}
+	asked, waited := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		reply, err := u.check(key, run)
+		asked <- answer{reply, err}
+	}()
+	if call := <-entered; call != 1 {
+		t.Fatalf("call %d", call)
+	}
+	go func() {
+		reply, err := u.check(key, run)
+		waited <- answer{reply, err}
+	}()
+	// The second ask finds the first under way and waits on it.
+	time.Sleep(50 * time.Millisecond)
+	u.forget(key)
+	close(release[0])
+	if call := <-entered; call != 2 {
+		t.Fatalf("call %d: the check did not ask again", call)
+	}
+	u.forget(key)
+	close(release[1])
+	for name, got := range map[string]answer{"asker": <-asked, "waiter": <-waited} {
+		if got.err != nil || got.reply.Latest != "1.1" || got.reply.Version != "1.0" || !got.reply.Update {
+			t.Fatalf("%s got %+v %v", name, got.reply, got.err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("%d checks", calls.Load())
+	}
+	u.mu.Lock()
+	_, kept := u.items[key]
+	u.mu.Unlock()
+	if kept {
+		t.Fatal("an answer the application changed under twice was kept")
+	}
+}
+
 // Each stop the check script makes is named.
 func TestDesktopAppCheckFailure(t *testing.T) {
 	cause := errors.New("exit status 1")
@@ -102,9 +161,43 @@ func TestDesktopAppCheckFailure(t *testing.T) {
 	}
 }
 
+// The versions come from the check's standard output alone; its
+// diagnostics, written from several goroutines, are kept whole beside them
+// for the failure.
+func TestUpdateCheckKeepsTheTwoStreamsApart(t *testing.T) {
+	installed, latest, text := readUpdateCheck("CAGE_INSTALLED 1.0\nCAGE_LATEST 1.1", "CAGE_LATEST 9.9\nE: Failed to fetch\n")
+	if installed != "1.0" || latest != "1.1" {
+		t.Fatalf("versions %q %q", installed, latest)
+	}
+	if text != "CAGE_INSTALLED 1.0\nCAGE_LATEST 1.1\nCAGE_LATEST 9.9\nE: Failed to fetch\n" || lastErrorLine(text) != "E: Failed to fetch" {
+		t.Fatalf("failure text %q", text)
+	}
+	var diagnostics checkDiagnostics
+	var wg sync.WaitGroup
+	for writer := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for line := range 200 {
+				_, _ = fmt.Fprintf(&diagnostics, "writer %d line %d\n", writer, line)
+			}
+		}()
+	}
+	wg.Wait()
+	lines := strings.Split(strings.TrimSuffix(diagnostics.String(), "\n"), "\n")
+	if len(lines) != 8*200 {
+		t.Fatalf("%d lines of %d", len(lines), 8*200)
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "writer ") || strings.Count(line, "line") != 1 {
+			t.Fatalf("mixed line %q", line)
+		}
+	}
+}
+
 // The repair reinstalls: the variable reaches each source's install step.
 func TestDesktopAppRepairReinstalls(t *testing.T) {
-	if strings.Count(linuxAppInstall, "${app_reinstall:+--reinstall}") != 2 || !strings.Contains(linuxAppInstall, "-z ${app_reinstall:-} && $current") {
+	if strings.Count(linuxAppInstall, "${app_reinstall:+--reinstall}") != 2 || !strings.Contains(linuxAppInstall, "-z ${app_reinstall:-} && -n $release_in_use") {
 		t.Fatal("修复 does not put the files in place again")
 	}
 	if !strings.Contains(linuxAptLatest, "Dir::State::Lists=$temporary/lists") || !strings.Contains(linuxAppCheck, "apt_latest ") {

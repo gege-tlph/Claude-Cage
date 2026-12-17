@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +21,9 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/offlinepack"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
@@ -159,14 +162,11 @@ func (s *Server) attach() error {
 	} else if !s.vmRunning() {
 		return errors.New("环境尚未启动")
 	}
-	s.mu.Lock()
-	reuseLogin := s.preferences.ReuseClaudeLogin
-	s.mu.Unlock()
-	snapshot := linuxLoginPreferences(reuseLogin) + "\n" + guestConnectionSnapshot
+	snapshot := guestConnectionSnapshot
 	b, err := s.guest(ctx, snapshot)
 	if err != nil && ctx.Err() == nil && guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
-		// The login preference is idempotent. A new connection can read the
-		// snapshot after the first SSH process exited before returning it.
+		// A new connection can read the snapshot after the first SSH
+		// process exited before returning it.
 		select {
 		case <-ctx.Done():
 			err = ctx.Err()
@@ -399,7 +399,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return context.Canceled
 		}
-		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
+		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
 		if action == "" {
 			action = "执行环境操作"
 		}
@@ -414,7 +414,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 			return installFailure(stage, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts())
 		}
 		// Starting and stopping say where they got stuck (environment_failure.go).
-		if failure := environmentFailure(failureOperation(args[0]), action, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts()); failure != nil {
+		if failure := environmentFailure(failureOperation(args...), action, errors.Join(ctx.Err(), err), s.jobs.snapshot().Log, s.failureFacts()); failure != nil {
 			diagnostics.Log("error", "environment-operation", fmt.Sprintf("operation=%s error=%v context=%v", args[0], err, ctx.Err()))
 			return failure
 		}
@@ -450,6 +450,28 @@ func setupProxyPreflightFailure(cause error) error {
 	}
 	detail := usererror.Display("验证代理出口", cause, "请重新检测；仍失败时导出诊断包。")
 	return usererror.New("启动环境", reason, detail.Error(), cause)
+}
+
+// setupDNSFailure: the first creation stopped before its downloads because
+// encrypted DNS does not work through the selected node.
+func setupDNSFailure(cfg cage.Config, cause error) error {
+	var hosts []string
+	for _, endpoint := range cfg.DNSEndpoints() {
+		hosts = append(hosts, cage.DNSHost(endpoint))
+	}
+	return usererror.Fail("启动环境", "原因是经所选节点用不了加密 DNS（"+strings.Join(hosts, "、")+"）",
+		"节点测速或出口检查正常时，改用 Quad9 等其他加密 DNS 后重试", cause, usererror.ToolSettingsDNS)
+}
+
+// offlinePackagePresent: the full package's installation data for this
+// version is beside the program, so the installation downloads from it.
+func offlinePackagePresent() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	_, m, err := offlinepack.Find(exe, version.Version, runtime.GOARCH)
+	return err == nil && m != nil
 }
 
 func (s *Server) startEnvironment(syncTimezone bool) error {
@@ -492,6 +514,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if _, err := validateWorkspace(s.environmentDir(), s.profile); err != nil {
 		return err
 	}
+	reconnectContainer := false
 	if containerenv.Configured(s.profile) {
 		environment, err := containerenv.Load(s.profile)
 		if err != nil {
@@ -509,6 +532,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			_ = s.closeProxyGate(failure.Message)
 			return failure
 		}
+		reconnectContainer = !rebuild && environment.NeedsNetworkRecovery(s.operationContext(), state)
 	} else if err := mountableEnvironmentDir(s.environmentDir()); err != nil {
 		// A container's share is sshfs over a quoted path, a VM's is Lima's.
 		return err
@@ -536,13 +560,31 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			_ = s.closeProxyGate(e.Error())
 			return e
 		}
+		// The container runs, but its network worker exited before the file
+		// share came up: no gate answers. Proxy recovery and the checks both
+		// need one. Start only the worker again, with a new closed gate, then
+		// go on through the normal start below: attach, then the check.
+		if reconnectContainer {
+			if err := cfg.CheckRunning(filepath.Join(s.profile, "state")); err != nil {
+				return err
+			}
+			s.setMessage("正在恢复容器连接…")
+			if err := s.runCage("container-runtime", "start"); err != nil {
+				return err
+			}
+		}
 		configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
 		// DNS settings saved since the core started reach it here: the save
 		// already restarts the environment, so reloading the core now adds no
 		// further outage and its resolvers match guest DNS and the check.
 		if !s.bindingMatches(s.operationContext(), configPath, name, nil) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
 			// Every core start changes the report generation, including recovery.
-			if e = s.activateProxy(p, cfg); e != nil {
+			// The environment may still need its services installed or its
+			// components repaired (an interrupted update, a second try), so the
+			// gate stays closed here: every way the start below succeeds
+			// (attach, synchronizeEnvironment, a full boot) checks the network
+			// once the environment's services answer.
+			if e = s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); e != nil {
 				return e
 			}
 			cfg, e = loadConfig(s.configPath)
@@ -631,6 +673,20 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		s.setMessage("代理出口无法通过检查，正在启动离线环境…")
 	}
 	if !containerenv.Configured(s.profile) && !s.limaPrepared() {
+		// The exit check can pass on the node's own name resolution while
+		// encrypted DNS through it does not work, and the installation would
+		// fail far into its downloads. A base already started (a resumed
+		// installation) or the full package's installation data needs no
+		// lookup first, as agent-vm.setup.sh skips its guest DNS check then.
+		if !limaInstanceReady(filepath.Join(s.profile, "state", "lima", "base-building")) && !offlinePackagePresent() {
+			s.setMessage("正在测试加密 DNS…")
+			if err := cage.CheckSetupDNSTransport(ctx, cfg); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return setupDNSFailure(cfg, err)
+			}
+		}
 		s.setMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
 		job := s.jobs.execution()
 		job.setSetupProgress(&SetupProgress{Phase: "image", System: linuxSystem, Label: "正在准备 " + guestProgressName(linuxSystem) + " 镜像"})
@@ -643,6 +699,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	s.setMessage("正在启动浏览器与共享文件…")
 	s.markApplied()
 	s.displayRate.Store(0)
+	s.gpuDisplayOff.Store(false)
 	// Since #1090 the public "up" only opens the desktop; vm-start boots the guest.
 	boot := []string{"vm-start"}
 	if rebuild {
@@ -657,15 +714,20 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if s.jobs.execution().takeGPURestart() {
 		const restarting = "正在重启环境以启用显示组件…"
 		s.setMessage(restarting)
-		if err = s.stopEnvironment(); err == nil {
-			// The stop said what it was doing; the boot is the restart's.
-			s.setMessage(restarting)
-			err = s.runCage("vm-start")
+		if err = s.stopEnvironment(); err != nil {
+			return s.displayRestartStopFailure(err)
 		}
-		if err != nil {
-			return fmt.Errorf("显示组件已装好，重启环境以启用它们时失败，下次启动时生效：%w", err)
+		// The stop said what it was doing; the boot is the restart's.
+		s.setMessage(restarting)
+		// A failed boot names its own step and cause (runCageContext); the
+		// environment is stopped, and the next start boots it again.
+		if err = s.runCage("vm-start"); err != nil {
+			return err
 		}
 	}
+	// The guest's outputs' service did not start at this boot (its parts
+	// could not be installed, or it failed): every display is VNC's.
+	s.gpuDisplayOff.Store(s.jobs.execution().gpuDisplayState() == "off")
 	waited := time.Now()
 	for i := 0; i < 8; i++ {
 		if s.operationContext().Err() != nil {
@@ -685,6 +747,24 @@ func (s *Server) stopEnvironment() error {
 	return s.stopEnvironmentContext(s.operationContext())
 }
 
+// displayRestartStopFailure is the stop's own failure, from the restart that
+// shows the display parts. While the virtual machine still runs, a start
+// boots nothing (vm.Lima.Start returns at once), so the parts stay off until
+// a stop goes through: the lead says the environment still runs. Anything
+// else is returned as it is.
+func (s *Server) displayRestartStopFailure(err error) error {
+	f, ok := usererror.AsFailure(err)
+	if !ok || err.Error() != f.Error() || !s.vmRunning() && !s.vmOrphaned() {
+		return err
+	}
+	copied := *f
+	copied.Tools = append([]string(nil), f.Tools...)
+	copied.Lead = displayRestartStopLead
+	return &copied
+}
+
+const displayRestartStopLead = "停止环境以启用显示组件失败，环境仍在运行"
+
 // stopEnvironmentContext is stopEnvironment with the stop commands run under
 // ctx in place of the operation's context.
 func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
@@ -697,8 +777,8 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 		}
 	}()
 	s.setMessage("正在停止环境…")
-	if (explicitStop || s.jobs.snapshot().Kind == "storage") && cage.InstanceJobID(filepath.Join(s.profile, "state"), "base-building") != "" {
-		if err := s.runCageContext(ctx, "stop", "--keep-proxy", "base-building"); err != nil {
+	if (explicitStop || s.jobs.snapshot().Kind == "storage") && !containerenv.Configured(s.profile) {
+		if err := s.stopBaseBuild(ctx); err != nil {
 			return err
 		}
 	}
@@ -736,6 +816,57 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 	return nil
 }
 
+// baseBuildInstance is the Lima instance a first setup builds in. Only its
+// directory under this profile's state is read.
+const baseBuildInstance = vmname.Template + "-building"
+
+// stopBaseBuild stops a running base-building instance by name, also one no
+// Workbench job started (#1702); its disk stays for the next setup. It checks
+// again after the stop, so the proxy stops only once the instance has.
+func (s *Server) stopBaseBuild(ctx context.Context) error {
+	state := filepath.Join(s.profile, "state")
+	running, _, err := cage.InstanceOwnerRunning(state, baseBuildInstance)
+	if err != nil {
+		return baseBuildUnknown(err)
+	}
+	if !running {
+		return nil
+	}
+	// A failed stop names its own cause (runCageContext).
+	if err := s.runCageContext(ctx, "stop", "--keep-proxy", baseBuildInstance); err != nil {
+		return err
+	}
+	if running, _, err = cage.InstanceOwnerRunning(state, baseBuildInstance); err != nil {
+		return baseBuildUnknown(err)
+	} else if running {
+		return usererror.Because("原因是虚拟机 "+baseBuildInstance+" 仍在运行，没能停止", "重试停止，不要手动删除环境目录", nil, usererror.ToolStop, usererror.ToolDiagnostics)
+	}
+	return nil
+}
+
+// baseBuildUnknown: the base-building records could not be read or name no
+// process; the environment was not stopped.
+func baseBuildUnknown(cause error) error {
+	return usererror.Because("原因是无法确认虚拟机 "+baseBuildInstance+" 是否仍在运行，环境未停止", "重试停止，不要手动删除环境目录", cause, usererror.ToolStop, usererror.ToolDiagnostics)
+}
+
+// untrackedBaseBuild names a running base-building instance no Workbench job
+// owns, such as one a setup outside the workbench left. Unknown or job-owned
+// states report nothing.
+func untrackedBaseBuild(profile string) map[string]string {
+	if containerenv.Configured(profile) {
+		return nil
+	}
+	running, jobID, err := cage.InstanceOwnerRunning(filepath.Join(profile, "state"), baseBuildInstance)
+	if err != nil || !running || jobID != "" {
+		return nil
+	}
+	return map[string]string{
+		"instance": baseBuildInstance,
+		"message":  "虚拟机 " + baseBuildInstance + " 仍在运行",
+	}
+}
+
 // proxyDNSOutdated reports whether the core was configured with other DNS
 // endpoints than the saved settings (the environment's DoH list and the node
 // resolvers).
@@ -753,11 +884,36 @@ func needsBootstrapPreflight(old, candidate cage.Config, p managedproxy.Store) b
 		(p.Selected != "" && !slices.Equal(p.NodeResolvers(), candidate.BootstrapEndpoints()))
 }
 
+// outboundInterfaceChanged: a settings draft binds the core to another card
+// than the saved setting.
+func (s *Server) outboundInterfaceChanged(prefs Preferences) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return prefs.OutboundInterface != s.preferences.OutboundInterface
+}
+
+// needsCandidatePreflight: a settings draft is tested on a core of its own,
+// not on the running one, when its node bootstrap DNS differs or it binds
+// another card. The running core still uses the saved resolvers and card.
+func (s *Server) needsCandidatePreflight(old, candidate cage.Config, p managedproxy.Store, prefs Preferences) bool {
+	return s.outboundInterfaceChanged(prefs) || needsBootstrapPreflight(old, candidate, p)
+}
+
+// startCandidateProxy starts the core a settings draft is tested on: the
+// applied node and routes, with the draft's DNS, bound to the draft's card.
+// The running core and the gate stay as they are.
+func (s *Server) startCandidateProxy(ctx context.Context, p managedproxy.Store, candidate cage.Config, prefs Preferences) (*managedproxy.PreflightProxy, error) {
+	p.GuestDNS = candidate.DNSEndpoints()
+	p.BootstrapDNS = candidate.BootstrapEndpoints()
+	return startPreflightProxy(ctx, s.profile, p, prefs.OutboundInterface)
+}
+
 // probeCandidateLocation probes exit IP and location for candidate settings.
 // When the effective node bootstrap DNS differs from the saved config or the
-// active core's resolvers, it validates through an isolated temporary core so
-// replacing a failing bootstrap resolver can recover without touching the
-// active proxy or guest gate (#748).
+// active core's resolvers, or the draft binds another card, it validates
+// through an isolated temporary core so replacing a failing bootstrap
+// resolver or card can recover without touching the active proxy or guest
+// gate (#748).
 func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage.Config, prefs Preferences) (Location, *cage.GateStatus, error) {
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
@@ -765,10 +921,8 @@ func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage
 	}
 	probeCfg := candidate
 	var observed *cage.GateStatus
-	if needsBootstrapPreflight(old, candidate, p) {
-		p.GuestDNS = candidate.DNSEndpoints()
-		p.BootstrapDNS = candidate.BootstrapEndpoints()
-		preflight, err := startPreflightProxy(ctx, s.profile, p)
+	if s.needsCandidatePreflight(old, candidate, p, prefs) {
+		preflight, err := s.startCandidateProxy(ctx, p, candidate, prefs)
 		if err != nil {
 			return Location{}, nil, err
 		}
@@ -797,6 +951,13 @@ func (s *Server) apply(v savedProfile, validate bool) error {
 }
 
 func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool) error {
+	return s.applyFrom(v, nil, validate, saveStaticDraft)
+}
+
+// applyFrom is applyWithOptions for preferences built from base, the ones in
+// force when the save was asked for; nil stands for the ones in force when
+// it begins. Fields equal to base's are left to their latest value.
+func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStaticDraft bool) error {
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		return err
@@ -813,6 +974,9 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	}
 	wasReady := vmAlive(s.profile, s.environmentDir())
 	s.mu.Unlock()
+	if base == nil {
+		base = &oldPrefs
+	}
 	changed := environmentSettingsChanged(old, oldPrefs, v)
 	var pendingStaticDraftErr error
 	if changed && validate && old.RequireManagedProxy(s.profile) == nil {
@@ -895,16 +1059,26 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			return err
 		}
 	}
-	loginPrefsCommitted := false
-	if !changed && oldPrefs.ReuseClaudeLogin != v.Preferences.ReuseClaudeLogin && s.vmRunning() {
-		if err := s.syncLoginPreferences(s.operationContext(), v.Preferences.ReuseClaudeLogin); err != nil {
+	cardClosed := false
+	if oldPrefs.OutboundInterface != v.Preferences.OutboundInterface && s.proxyCoreWanted() {
+		// The running core is still bound to the previous card. Close before
+		// the new card is saved: when binding it fails below, the network
+		// stays closed instead of staying open on the previous card.
+		if err := s.closeProxyGate("出口网卡已更改"); err != nil {
 			return err
 		}
-		defer func() {
-			if !loginPrefsCommitted {
-				_ = s.syncLoginPreferences(s.operationContext(), oldPrefs.ReuseClaudeLogin)
-			}
-		}()
+		cardClosed = s.vmRunning()
+	}
+	// notSaved: the settings could not be written after the network closed
+	// for the new card. The network stays closed, now for that reason; the
+	// core still runs on the previous card, and the full check opens it
+	// again there.
+	notSaved := func(err error) error {
+		if !cardClosed {
+			return err
+		}
+		_ = s.closeProxyGate("出口网卡没有保存")
+		return usererror.Fail("应用设置", "原因是设置文件无法写入，出口网卡仍是原来的", "重新检测", err, usererror.ToolRecheck)
 	}
 	if v.Config.RequireManagedProxy(s.profile) == nil {
 		err = s.saveExitPolicyConfig(v.Config)
@@ -919,16 +1093,21 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		}
 	}
 	if err != nil {
-		return err
+		return notSaved(err)
 	}
-	if err = writePrivate(filepath.Join(s.profile, "workbench.json"), v.Preferences); err != nil {
+	// Only the fields this save changes are written: a switch saved on its
+	// own while the job ran (GPU 加速 in the status bar, the browser's home
+	// page) keeps its value.
+	if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		*p = mergePreferences(*p, *base, v.Preferences)
+		p.settleDisplay()
+		return true, nil
+	}); err != nil {
 		_ = writePrivate(s.configPath, old)
 		_ = cage.SaveDNSOptions(s.configPath, old.DNS)
-		return err
+		return notSaved(err)
 	}
-	loginPrefsCommitted = true
 	s.mu.Lock()
-	s.preferences = v.Preferences
 	token, ready := s.credentials.Token, s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
@@ -953,7 +1132,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	} else if changed && pendingStaticDraftErr == nil && v.Config.RequireManagedProxy(s.profile) == nil {
 		if p, loadErr := managedproxy.Load(s.profile); loadErr == nil && p.Selected != "" && p.Endpoint() == v.Config.ProxyURL && p.Revision == v.Config.ProxyRevision && proxyDNSOutdated(p, v.Config) && proxyCoreRunning(s.operationContext(), s.profile, p) {
 			s.setMessage("正在应用内置代理节点…")
-			if err = s.activateProxy(p, v.Config); err != nil {
+			if err = s.applyProxy(p, v.Config, proxyApplyOptions{}); err != nil {
 				return fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", err)
 			}
 		}
@@ -1154,10 +1333,15 @@ func EnvironmentRunning(configPath string) bool {
 
 // failureOperation is the name our failure rules (environment_failure.go)
 // know an environment subprocess by: the boot is "up", which #1090 renamed
-// to the subprocess vm-start.
-func failureOperation(subcommand string) string {
-	if subcommand == "vm-start" {
+// to the subprocess vm-start. Starting a container's network worker again
+// is part of a start too.
+func failureOperation(args ...string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	switch {
+	case args[0] == "vm-start", args[0] == "container-runtime" && len(args) > 1 && args[1] == "start":
 		return "up"
 	}
-	return subcommand
+	return args[0]
 }

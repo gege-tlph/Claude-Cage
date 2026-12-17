@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
@@ -469,12 +471,34 @@ func TestForcedShutdownLeavesOneLogLine(t *testing.T) {
 	}
 }
 
+// A container whose file share did not come up names that stage only, from
+// the boot and from the worker's own restart, and never a path from the
+// worker's log. A bare disconnect is not taken for it.
+func TestStartFailureNamesContainerShareWithoutGuessingFromEOF(t *testing.T) {
+	healthyHost(t)
+	cause := errors.New("exit status 1")
+	for _, args := range [][]string{{"vm-start"}, {"container-runtime", "start"}} {
+		f := environmentFailure(failureOperation(args...), "启动环境", cause, containerenv.ErrShareStartup.Error()+"\n/private/should-not-leak", failureFacts{})
+		if f == nil || f.Reason != "原因是容器文件共享没有连上" || f.Next != "重试启动；仍失败时导出诊断包" ||
+			!slices.Equal(f.Tools, []string{usererror.ToolStart, usererror.ToolDiagnostics}) || strings.Contains(f.Error(), "/private/") {
+			t.Fatalf("%v: %+v", args, f)
+		}
+		if got := environmentFailure(failureOperation(args...), "启动环境", cause, "EOF", failureFacts{}); got == nil || strings.Contains(got.Reason, "文件共享") {
+			t.Fatalf("%v: a disconnect was taken for the file share: %+v", args, got)
+		}
+	}
+}
+
 // The boot subprocess is vm-start since #1090; its failures still go through
 // the start rules (named "up"), while other subprocesses keep their names.
 func TestBootSubprocessUsesStartRules(t *testing.T) {
 	healthyHost(t)
 	if failureOperation("vm-start") != "up" || failureOperation("stop") != "stop" || failureOperation("up") != "up" {
 		t.Fatal("vm-start must map to up and nothing else change")
+	}
+	// Starting a container's network worker again is part of a start.
+	if failureOperation("container-runtime", "start") != "up" || failureOperation("container-runtime", "stop") != "container-runtime" {
+		t.Fatal("only the container worker's start uses the start rules")
 	}
 	output := "Warning: VM 'claude-cage-x' was left running without Lima's host agent, cut off: stopping it.\nError: could not stop VM 'claude-cage-x'. See 'agent-vm list'."
 	f := environmentFailure(failureOperation("vm-start"), "启动环境", errors.New("exit status 1"), output, failureFacts{})

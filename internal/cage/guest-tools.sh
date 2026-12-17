@@ -167,6 +167,109 @@ cage_configure_claude_npm_prefix() {
   fi
 }
 
+# Turns off Claude Code's own background updater for the npm install Cage
+# made: ~/.local/bin/claude then points to a launcher inside the package that
+# sets DISABLE_AUTOUPDATER=1, so terminals, account launches, the phone bridge
+# and plain shells all start it that way. npm replaces the package, launcher
+# included, on the next update. Only "更新环境工具" updates it (#1490).
+cage_claude_manual_updates() {
+  [ -L "$HOME/.local/bin/claude" ] || return 0
+  python3 -I - <<'PY_CLI'
+import hashlib, json, os, sys, tempfile
+from pathlib import Path
+
+home = Path.home().resolve()
+link = home / ".local/bin/claude"
+package = home / ".local/lib/node_modules/@anthropic-ai/claude-code"
+if link.parent.resolve() != link.parent or package.resolve() != package:
+    sys.exit()
+# Never redirect a native install, a user shim, or an npm link to another tree.
+original = os.readlink(link)
+target = Path(os.path.normpath(link.parent / original))
+if target not in (package / "bin/claude.exe", package / "cli.js") or not target.is_file():
+    sys.exit()
+if target.resolve() != target or not os.access(target, os.X_OK):
+    sys.exit()
+try:
+    metadata = json.loads((package / "package.json").read_text())
+except (OSError, ValueError):
+    sys.exit()
+if not isinstance(metadata, dict) or metadata.get("name") != "@anthropic-ai/claude-code":
+    sys.exit()
+launcher = target.with_name("claude.sh")
+body = b'''#!/bin/sh
+entry=$(/usr/bin/readlink -f -- "$0") || exit 1
+export DISABLE_AUTOUPDATER=1
+exec "${entry%/*}/''' + target.name.encode() + b'''" "$@"
+'''
+with tempfile.TemporaryDirectory(dir=package) as stage:
+    script = Path(stage) / "cli"
+    script.write_bytes(body)
+    script.chmod(0o755)
+    try:
+        os.link(script, launcher)
+    except FileExistsError:
+        if launcher.is_symlink() or not launcher.is_file() or not os.access(launcher, os.X_OK) or launcher.read_bytes() != body:
+            sys.exit()
+    # If installation stopped after publishing the script, resume here.
+    redirect = Path(stage) / "link"
+    redirect.symlink_to(os.path.relpath(launcher, link.parent))
+    if link.is_symlink() and os.readlink(link) == original:
+        # The digest tells this launcher from a later file of the user's at
+        # the same path, also once the program behind it is gone.
+        state = home / ".cache/tool-install/claude"
+        with tempfile.TemporaryDirectory(dir=state) as tmp:
+            digest = Path(tmp) / "sha256"
+            digest.write_bytes(hashlib.sha256(body).digest())
+            digest.replace(state / "launcher.sha256")
+        redirect.replace(link)
+PY_CLI
+}
+
+# A killed npm update can leave its old package in the exact directory npm
+# needs to retire the partial install (#1490). Never glob or execute leftovers.
+cage_install_claude_npm() (
+  wanted="$1"
+  scope="$HOME/.local/lib/node_modules/@anthropic-ai"
+  install=(npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted")
+  log=$(mktemp)
+  backup=''
+  cleanup() {
+    rm -f "$log"
+    if [ -n "$backup" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+      mv "$backup/package" "$dest" && rmdir "$backup"
+    fi
+  }
+  trap cleanup EXIT
+  # npm can publish the new version and then fail. The version alone would
+  # then pass the next update's check without the launcher: retry instead.
+  mkdir -p "$HOME/.cache/tool-install/claude/pending"
+  "${install[@]}" </dev/null 2>&1 | tee "$log" || {
+    status=$?
+    # Accept both npm 9 (ERR!) and newer npm (error) diagnostics.
+    fields=$(sed -nE 's/^npm (ERR!|error) //p' "$log")
+    dest=$(sed -n 's/^dest //p' <<< "$fields")
+    if ! grep -Fxq 'code ENOTEMPTY' <<< "$fields" || ! grep -Fxq 'syscall rename' <<< "$fields" ||
+       ! grep -Fxq "path $scope/claude-code" <<< "$fields" ||
+       [[ "${dest%/*}" != "$scope" || ! ${dest##*/} =~ ^\.claude-code-[a-zA-Z0-9]{8}$ || -L "$dest" || ! -d "$dest" ]] ||
+       ! jq -e '.name == "@anthropic-ai/claude-code"' "$dest/package.json" >/dev/null; then
+      exit "$status"
+    fi
+    backup=$(mktemp -d "$scope/.reinstall-XXXXXXXX")
+    mv "$dest" "$backup/package"
+    "${install[@]}" </dev/null
+  }
+  cage_configure_claude_npm_prefix
+  cage_claude_manual_updates
+  current="$(DISABLE_AUTOUPDATER=1 "$HOME/.local/bin/claude" --version | cage_tool_version)" || current=''
+  if [ "${current#v}" != "$wanted" ]; then
+    printf 'Claude Code 安装验证失败（预期 %s，实际 %s）。请重新运行 cage update-tools。\n' "$wanted" "${current:-未能读取版本}" >&2
+    exit 1
+  fi
+  rmdir "$HOME/.cache/tool-install/claude/pending"
+  if [ -n "$backup" ]; then rm -rf "$backup"; backup=''; fi
+)
+
 cage_install_tool() (
   set -euo pipefail
   if [ "$1" = claude ]; then
@@ -226,6 +329,12 @@ cage_install_tool_package() {
     local claude_package="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
     if [ "$tool" = claude ] && [ -d "$claude_package" ] &&
       [[ "$(readlink -f -- "$(command -v claude)")" == "$(cd "$claude_package" && pwd -P)/"* ]]; then
+      if [ "${current#v}" = "$wanted" ] && [ -d "$HOME/.cache/tool-install/claude/pending" ]; then
+        cage_install_claude_npm "$wanted"
+        exit 0
+      fi
+      # A matching version does not show who installed this copy. Only an
+      # actual npm install above sets up the launcher.
       cage_configure_claude_npm_prefix
     fi
     printf '%s already meets required version %s.\n' "$tool" "$wanted"
@@ -235,13 +344,7 @@ cage_install_tool_package() {
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
-    npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted" </dev/null
-    cage_configure_claude_npm_prefix
-    current="$(DISABLE_AUTOUPDATER=1 "$HOME/.local/bin/claude" --version | cage_tool_version)" || current=''
-    if [ "${current#v}" != "$wanted" ]; then
-      printf 'Claude Code 安装验证失败（预期 %s，实际 %s）。请重新运行 cage update-tools。\n' "$wanted" "${current:-未能读取版本}" >&2
-      exit 1
-    fi
+    cage_install_claude_npm "$wanted"
     exit 0
   fi
   local cache="$HOME/.cache/tool-downloads/$checksum"
@@ -261,7 +364,7 @@ cage_install_tool_package() {
     sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$cache/$artifact" </dev/null
   else
     if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
-    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
+    cage_apt_get install -y --no-install-recommends "$cache/$artifact" -o Acquire::Retries=3
   fi
 }
 
@@ -295,19 +398,28 @@ cage_repair_tool_packages() {
 # check K4). Only when dpkg or APT reports such a state, let APT complete it
 # the supported way, from the indexes the sources step fetched. A completion
 # that would remove a package is refused before anything changes.
+#
+# The unfinished package may come from any source the system has, NodeSource
+# among them, also where this operation reads only debian.sources
+# (cage_refresh_apt_sources): the completion reads every source's indexes
+# already on disk, and refreshes none.
 cage_complete_interrupted_packages() {
-  local plan removed
+  local plan removed config="${CAGE_APT_CONFIG:-}"
   if [ -z "$(dpkg --audit 2>/dev/null)" ] &&
     sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get check -q >/dev/null 2>&1; then
     return 0
   fi
   echo 'Completing packages an interrupted installation left unfinished.'
-  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
+  if [ -n "$config" ] && grep -q '^Dir::Etc::source' "$config"; then
+    config="$CAGE_APT_CONFIG.every-source"
+    sed '/^Dir::Etc::sourceparts /d; /^Dir::Etc::sourcelist /d' "$CAGE_APT_CONFIG" > "$config"
+  fi
+  plan="$(sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${config:-/dev/null}" apt-get --simulate install --fix-broken -y --no-install-recommends </dev/null)"
   removed="$(printf '%s\n' "$plan" | awk '$1 == "Remv" { print $2 }' | paste -sd' ' -)"
   if [ -n "$removed" ]; then
     printf 'APT_FIX_REMOVES %s\n' "$removed" >&2
     return 1
   fi
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install --fix-broken -y --no-install-recommends --no-remove </dev/null
+  CAGE_APT_CONFIG="$config" cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
 }

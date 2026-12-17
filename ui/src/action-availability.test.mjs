@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canEditSession, canNewTerminal, canOpenBrowserPage,
+  BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canManageTerminals, canEditSession, canNewTerminal, canOpenBrowserPage,
   canOpenDesktopPage, canShowDesktop, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
   canChangeSettings, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
   tabActions,
@@ -63,6 +63,10 @@ test("closing a plain terminal needs only the backend; a Claude Code terminal wa
   row(s => canCloseTerminal(s, { kind: "terminal" }),                                   "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");
   row(s => canCloseTerminal(s, { kind: "terminal", cli_session_id: "c", closed: true }), "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");
   row(s => canCloseTerminal(s, { kind: "terminal", cli_session_id: "c" }),              "✓✓··✓·✓·······✓✓··");
+});
+
+test("the terminals menu needs only the backend", () => {
+  row(canManageTerminals, "✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓··");
 });
 
 test("a session's 置顶 and 重命名 run beside the Claude Desktop install (B5)", () => {

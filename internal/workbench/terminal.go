@@ -3,12 +3,14 @@ package workbench
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
 	"strconv"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/gorilla/websocket"
 )
 
@@ -82,15 +84,22 @@ func (s *Server) newTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// browserProfileLogin: a Claude Code terminal for an account with its own
-// browser that is not signed in, which starts its sign-in (createTerminal →
-// startCodeLogin → changeAccountDesktop).
+// browserProfileLogin: a Claude Code terminal whose sign-in opens in an
+// account's own browser (createTerminal → startCodeLogin →
+// changeAccountDesktop): a new sign-in, or an account to sign in again that
+// has a browser or gets one now (upstream b1b9c671).
 func (s *Server) browserProfileLogin(input terminalRequest) bool {
-	if input.Kind != "claude" || !validClaudeID(input.ClaudeAccountID) {
+	if input.Kind != "claude" {
+		return false
+	}
+	if input.ClaudeAccountID == "login" {
+		return s.accountDesktopsSupported()
+	}
+	if !validClaudeID(input.ClaudeAccountID) {
 		return false
 	}
 	a, err := s.accountForRoute(input.ClaudeAccountID)
-	return err == nil && a.BrowserProfile && (a.Status != "ready" || a.CodeUnlinked)
+	return err == nil && (a.BrowserProfile || s.accountDesktopsSupported() && a.accountBrowserEligible()) && (a.Status != "ready" || a.CodeUnlinked)
 }
 
 // closeTerminal: a plain shell's close takes no operation lock; a Claude Code
@@ -113,6 +122,71 @@ func (s *Server) closeTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	s.terminals.remove(r.PathValue("id"))
 	jsonReply(w, map[string]bool{"ok": true})
+}
+
+type terminalBulkRequest struct {
+	Terminals []terminalTarget `json:"terminals"`
+}
+
+// terminalStopWait is the one deadline every terminal of a 停止全部终端
+// request shares.
+const terminalStopWait = 10 * time.Second
+
+func readTerminalTargets(w http.ResponseWriter, r *http.Request, action string) ([]terminalTarget, bool) {
+	var input terminalBulkRequest
+	if !readJSON(w, r, &input) {
+		return nil, false
+	}
+	if len(input.Terminals) > terminalBulkLimit {
+		requestError(w, usererror.Fail(action, fmt.Sprintf("原因是一次最多处理 %d 个终端，这次有 %d 个", terminalBulkLimit, len(input.Terminals)), "", nil))
+		return nil, false
+	}
+	return input.Terminals, true
+}
+
+// dismissEndedTerminals closes only the named tabs whose process has ended.
+// It never stops a process, archives a conversation or touches the environment.
+func (s *Server) dismissEndedTerminals(w http.ResponseWriter, r *http.Request) {
+	targets, ok := readTerminalTargets(w, r, "清除已结束的终端")
+	if !ok {
+		return
+	}
+	dismissed, kept := s.terminals.dismissEnded(targets)
+	jsonReply(w, map[string]any{"dismissed": nonNil(dismissed), "kept": nonNil(kept)})
+}
+
+// stopRunningTerminals ends the named running terminals the user confirmed.
+// Their tabs, output, conversations and archives remain. A terminal still
+// closing at the deadline is listed in failed and keeps closing.
+func (s *Server) stopRunningTerminals(w http.ResponseWriter, r *http.Request) {
+	targets, ok := readTerminalTargets(w, r, "停止全部终端")
+	if !ok {
+		return
+	}
+	stopped, skipped, failed := s.terminals.stopRunning(targets, terminalStopWait)
+	jsonReply(w, map[string]any{"stopped": nonNil(stopped), "skipped": nonNil(skipped), "failed": nonNil(failed),
+		"wait_seconds": int(terminalStopWait / time.Second)})
+}
+
+// terminalAutoDismiss saves 本机 Claude 退出后关闭标签 on its own: the switch
+// is in the terminals menu, and saving the settings page keeps it.
+func (s *Server) terminalAutoDismiss(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		p.AutoDismissHostTerminals = input.On
+		return true, nil
+	}); err != nil {
+		failure := usererror.Fail("切换「本机 Claude 退出后关闭标签」", "原因是设置文件无法写入，开关保持原样", "检查数据目录所在磁盘的空间后重试", err)
+		failure.Raw = err.Error()
+		requestError(w, failure)
+		return
+	}
+	jsonReply(w, map[string]bool{"auto_dismiss_host_terminals": input.On})
 }
 
 // terminalStream attaches a viewer. Without after it keeps the original

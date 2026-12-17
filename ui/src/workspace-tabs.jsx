@@ -9,6 +9,7 @@ import {
   ListX,
   FileCode2,
   Archive,
+  Laptop,
   LoaderCircle,
   Monitor,
   Search,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
+import { FailureTools } from "./failure-card";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
@@ -89,6 +91,7 @@ export function WorkspaceTabs({
   splitDrag,
   openingSession,
   sessionOpenError,
+  onSessionOpenTool,
   onSessionAccount,
   afterTabs,
 }) {
@@ -432,7 +435,7 @@ export function WorkspaceTabs({
                   : -1
               }
               disabled={!actions.select || (tab.historySession && (opening || runningElsewhere))}
-              title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
+              title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel, tab.sessionWorktree && tr("工作树 {0}", tab.sessionWorktree)].filter(Boolean).join(" · ")}
               onClick={() => onSelect(tab.id)}
               onContextMenu={(event) => showMenu(tab, event)}
               onKeyDown={(event) => {
@@ -485,8 +488,10 @@ export function WorkspaceTabs({
                 accountNumber={tab.claudeAccountNumber} />
               <span>{title}</span>
               {tab.claudeLabel && <small className="claude-tab-profile">{tab.claudeLabel}</small>}
+              {tab.sessionWorktree && <small className="session-worktree-label">{tr("工作树 {0}", tab.sessionWorktree)}</small>}
               {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
               {tab.sessionPaused && <small className="session-paused-label">{tr("已暂停")}</small>}
+              {tab.kind === "terminal" && !tab.historySession && !tab.closed && tab.stopping && <small className="session-paused-label">{tr("正在结束")}</small>}
               {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
               {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
                 <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}
@@ -494,6 +499,11 @@ export function WorkspaceTabs({
             {!horizontal && !vertical && runningElsewhere &&
               <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
                 <OwnerIcon size={15} aria-hidden="true" />
+              </span>}
+            {/* Typed into from a terminal on this computer (host_input), until that terminal detaches. */}
+            {!horizontal && !vertical && tab.kind === "terminal" && !tab.historySession && !tab.closed && tab.host_input &&
+              <span className="session-owner terminal-host-mark" role="img" aria-label={tr("本机控制")} tabIndex={0}>
+                <Laptop size={15} aria-hidden="true" />
               </span>}
             {horizontal || vertical ? (
               <button
@@ -521,7 +531,9 @@ export function WorkspaceTabs({
               </div>
             )}
           </div>
-          {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
+          {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}
+            {onSessionOpenTool && <FailureTools tools={sessionOpenError.tools} busy={Boolean(availability?.job?.running)}
+              onTool={name => onSessionOpenTool(name, sessionOpenError.session || tab.historySession)} />}</p>}
           </React.Fragment>
         );
       })}

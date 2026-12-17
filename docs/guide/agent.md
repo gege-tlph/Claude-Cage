@@ -134,13 +134,19 @@ cage agent call proxy.select --input /private/path/selection.json --wait 2m
 cage agent call proxy.status
 ```
 
-`cage agent call proxy.select` 只传 `node_id` 和可选的 `port`，命令名已指定操作。直接向 `POST /api/proxy/select` 发请求时，也可以带 `"action":"select"`，其他 `action` 值会被拒绝。链式代理使用 `proxy.route`，输入 `{"node_ids":["入口ID","最终出口ID"]}`（固定单节点链）或 `{"hops":[{"relay":{"strategy":"fallback"|"url-test","source_id":"来源ID"|"node_ids":["中转1","中转2"]}},{"node_id":"最终出口ID"}]}`（支持非出口中转跳使用自动切换组；`node_ids` 与 `hops` 不可同传，最终出口必须为单个固定节点），顺序为入口到出口。只传一个节点时与 `proxy.select` 相同，保留该节点在订阅中自带的 `dialer-proxy` 中转。`proxy.status` 的 `route_hops` 会返回结构化路由、候选数量及当前实时生效的中转节点 `active_node_id`；`route` 中的自动切换组显示为核心里的组名（如 `CAGE-RELAY-0`），只供显示，重建路由请用 `route_hops`。`proxy.select` 总是把路由替换为所选的单个节点：已有链会被清除，所选节点即使原本在链中也可以。节点无效、配置验证或核心启动失败时保留原路由；路由保存后的网络检查仍可能失败，应以 `proxy.status` 返回的当前路由为准。要保留或重建多跳链，请重新调用 `proxy.route`。更新订阅使用 `proxy.refresh` 和已有来源 `id`；本地来源没有订阅链接，`proxy.refresh` 需同时提供新的 `content`，按节点名称保留节点 ID、选择和出口规则。`proxy.edit-node` 输入来源 `id`、`node_id`、`server`、`server_port`，只修改本地节点的地址与端口；`proxy.import` 每次创建来源，不能盲目重试。
+`cage agent call proxy.select` 只传 `node_id` 和可选的 `port`，命令名已指定操作。直接向 `POST /api/proxy/select` 发请求时，也可以带 `"action":"select"`，其他 `action` 值会被拒绝。链式代理使用 `proxy.route`，输入 `{"node_ids":["入口ID","最终出口ID"]}`（固定单节点链）或 `{"hops":[{"relay":{"strategy":"fallback"|"url-test","source_id":"来源ID"|"node_ids":["中转1","中转2"]}},{"node_id":"最终出口ID"}]}`（支持非出口中转跳使用自动切换组；`node_ids` 与 `hops` 不可同传，最终出口必须为单个固定节点），顺序为入口到出口。只传一个节点时与 `proxy.select` 相同，保留该节点在订阅中自带的 `dialer-proxy` 中转。`proxy.status` 的 `route_hops` 会返回结构化路由、候选数量及当前实时生效的中转节点 `active_node_id`；`route` 中的自动切换组显示为核心里的组名（如 `CAGE-RELAY-0`），只供显示，重建路由请用 `route_hops`。`proxy.select` 总是把路由替换为所选的单个节点：已有链会被清除，所选节点即使原本在链中也可以。节点无效、配置验证或核心启动失败时保留原路由；路由保存后的网络检查仍可能失败，应以 `proxy.status` 返回的当前路由为准。要保留或重建多跳链，请重新调用 `proxy.route`。更新订阅使用 `proxy.refresh` 和已有来源 `id`；本地来源没有订阅链接，`proxy.refresh` 需同时提供新的 `content`，按节点名称保留节点 ID、选择和出口规则。`proxy.import` 每次创建来源，不能盲目重试。
+
+`proxy.edit-node` 需要来源 `id` 和 `node_id`。修改地址时一起传入 `server` 和 `server_port`，仅限本地节点。对于 `proxy.status` 返回了 `reality_mlkem` 的本地或订阅节点，可以单独传入 `reality_mlkem`。值为 `source` 时跟随最新来源，`on` 强制开启 X25519-MLKEM768，`off` 强制关闭。省略该字段会保留当前选择。手动设置在同一来源的同名 VLESS REALITY 节点刷新后继续生效。
 
 仅切换节点或代理链（包括跨国家切换）会保留运行中的环境和终端。旧网络连接和检查授权会被撤销，完整检查通过后才恢复联网。首次启用内置代理、修改代理端口或环境设置仍可能需要重启环境。
 
 若操作提示“代理节点已保存，外网尚未恢复”，先用 `proxy.status` 确认当前节点，再运行 `network.check`。检查会同步已保存且允许热切换的代理配置，不需要重开 App 或手动结束后台进程。若明确提示环境设置变化需要重启，先保存终端中的工作，执行 `environment.stop`，完成后再执行 `environment.start --wait 8m`；只退出重开 App 或重启工作台服务不能代替停止并启动环境。
 
+导入或刷新完成后，查看作业的 `data.proxy_import`。其中 `imported` 和 `skipped` 分别是导入和跳过的节点数。跳过部分节点时，按 `source_id` 在 `proxy.status` 的 `sources` 中找到对应来源，读取 `skipped` 数组里的节点序号和原因。代理已应用但环境尚未启动时，`proxy_check_pending: true` 表示联网检查仍待完成。无需为此再次重启代理。
+
 `proxy.import` 成功表示节点格式和核心配置通过校验。应用节点后，用 `settings.get` 读取完整设置，再将设置对象作为 `settings.probe` 的输入，通过所选代理发起真实 HTTPS 请求，核对返回的出口 IP 和位置。报告时分别说明导入校验、实际连通性与出口验证结果；主机上其他代理客户端可用或核心进程正在运行，都不能代替实际出口验证。环境启动后，仍需按下文核对 `network.check` 和当前网络授权，确认终端与浏览器等路径通过检查。
+
+如果 `settings.probe` 已测得公网 IPv4，但位置服务全部失败，命令仍以错误退出。`error.measured_ip` 只证明本次连接测得的出口地址，不能证明位置符合要求或网络已放行。所有服务均限流时，`error.code` 为 `location_rate_limited`，请稍后重试。所有服务均在 TLS 握手时失败则为 `location_tls_failed`，请检查节点连通性。多种原因并存或其他查询错误使用 `location_unavailable`，可查看 `error.message` 中的各项结果。
 
 VLESS + TCP + REALITY 节点若在语法校验通过后报 `REALITY authentication failed`，先对照原客户端与服务端参数，再按[网络指南的 REALITY 排查步骤](network.md#vless-reality-握手失败)检查 `reality-opts.support-x25519mlkem768`。按节点要求只调整这一项，重新导入、应用并重复相同的 HTTPS 与出口验证；不要批量改写所有 REALITY 节点、关闭证书校验或绕过出口规则。节点地址、UUID、公钥、short-id 和原始日志仍应留在私有排查材料中。
 
@@ -237,6 +243,7 @@ cage agent job 012345abcdef --wait 30m
 | `state_conflict`、`service_busy` | 读取当前任务和系统状态；有在途任务时等待原任务完成。 |
 | `unsupported_operation` | 检查当前平台的能力，使用对应版本指南。 |
 | `job_failed` | 保留 `data.error` 与脱敏的任务日志，检查当前配置、来源可用性、空间与主机条件。 |
+| `package_manager_busy` | 环境中另一个 apt/dpkg 进程（如首次开机的自动更新）在限定等待（一个脚本合计 300 秒）后仍持有 dpkg 或 APT 列表锁，作业 `recovery` 为 `package-manager-busy`，`retryable: true`。等待几分钟后执行 `next_action`（通常是 `environment.start`）；不要删除锁文件或结束该进程。中断的安装、依赖损坏和权限错误仍报 `job_failed`，不可重试。 |
 | `outcome_unknown`、`job_not_found` | 读取实际副作用；代理导入、安装和迁移都不能盲目重新提交。 |
 | 外网未放行或检查失败 | 检查所选代理、链路、出口规则、时间和位置；保持失败时关闭外网。用户授权后可切换节点或重检，不自动改为直连或降低规则。 |
 | `user_action_required` | 使用同一原生桥继续；系统要求生物认证、管理员确认时，完成验证后查询原状态。 |

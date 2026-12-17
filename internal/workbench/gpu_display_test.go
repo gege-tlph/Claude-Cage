@@ -98,6 +98,8 @@ func TestGPURestartMarkerReachesTheJobOnce(t *testing.T) {
 	if os.Getenv("CAGE_TEST_GPU_RESTART_HELPER") == "1" {
 		fmt.Println("CAGE_STEP gpu-done")
 		fmt.Println("CAGE_GPU_DISPLAY restart")
+		fmt.Println("CAGE_GPU_DISPLAY on")
+		fmt.Println("CAGE_GPU_DISPLAY off")
 		os.Exit(0)
 	}
 	t.Setenv("CAGE_TEST_GPU_RESTART_HELPER", "1")
@@ -111,9 +113,11 @@ func TestGPURestartMarkerReachesTheJobOnce(t *testing.T) {
 	}
 	s.exe = exe
 	asked := make(chan []bool, 1)
+	state := make(chan string, 1)
 	if _, err := s.submitJob("setup", func() error {
 		err := s.runCage("-test.run=^TestGPURestartMarkerReachesTheJobOnce$")
 		asked <- []bool{s.jobs.execution().takeGPURestart(), s.jobs.execution().takeGPURestart()}
+		state <- s.jobs.execution().gpuDisplayState()
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -121,6 +125,10 @@ func TestGPURestartMarkerReachesTheJobOnce(t *testing.T) {
 	job := awaitJobIdle(t, &s.jobs)
 	if got := <-asked; !slices.Equal(got, []bool{true, false}) || job.Error != "" || strings.Contains(job.Log, "CAGE_GPU_DISPLAY") {
 		t.Fatalf("restart asked %v, job %+v", got, job)
+	}
+	// The outputs' service: the last state told counts.
+	if got := <-state; got != "off" {
+		t.Fatalf("outputs' service state %q", got)
 	}
 	if _, err := s.submitJob("setup", func() error {
 		asked <- []bool{s.jobs.execution().takeGPURestart()}
@@ -206,5 +214,11 @@ func TestGPUAccelerationFacts(t *testing.T) {
 	s.preferences.GPUDisplay, s.ready = true, false
 	if got := s.gpuAccelerationLocked(use, true); got != nil {
 		t.Fatalf("not ready: %v", got)
+	}
+	// The guest's outputs' service did not start: the displays are VNC's.
+	s.ready = true
+	s.gpuDisplayOff.Store(true)
+	if got := s.gpuAccelerationLocked(use, true); got != nil {
+		t.Fatalf("outputs' service off: %v", got)
 	}
 }

@@ -918,9 +918,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
 			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
 		}
-		boot := func(inst *limatype.Instance) (time.Time, bool, error) {
+		boot := func(inst *limatype.Instance) (time.Time, startEnd, error) {
 			if err := reconcile.Reconcile(ctx, name); err != nil {
-				return time.Now(), false, err
+				return time.Now(), startEnd{}, err
 			}
 			// Lima writes cloud-config.yaml with 0o444 (Windows DOS ReadOnly); make it
 			// writable before hostagent regenerates it on restart.
@@ -931,56 +931,68 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			startCtx, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
 			var kernel atomic.Bool
-			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, serialOffset(inst.Dir), &kernel)
+			console := serialOffset(inst.Dir)
+			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
 			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
 			if err != nil && errors.Is(context.Cause(startCtx), errHostCPUBoot) {
 				err = errors.Join(errHostCPUBoot, err)
 			}
-			return started, kernel.Load(), err
+			end := startEnd{kernel: kernel.Load()}
+			if err != nil {
+				// The watch sees the kernel only while it watches the host's
+				// processor; the console shows it with either.
+				found := endOfStart(inst.Dir, console, started)
+				end = startEnd{kernel: end.kernel || found.kernel, qemuEnded: found.qemuEnded}
+			}
+			return started, end, err
 		}
 		display, err := prepareGPUDisplay(inst.Dir)
 		if err != nil {
 			return err
 		}
-		started, kernel, err := boot(inst)
+		started, end, err := boot(inst)
 		// Once more without the display that failed (gpu_display.go), which
 		// this host keeps until its GPU, Windows build or Cage changes: the
 		// software display after the GPU display when it is on, else none.
-		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), kernel); retries++ {
-			diagnostics.Log("warn", "vm/start", "start with "+display.name()+" ended before the guest's kernel, starting without it: "+diagnostics.Redact(err.Error()))
+		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), end); retries++ {
+			when := "before the guest's kernel"
+			if end.kernel {
+				when = "with QEMU ending after the guest's kernel"
+			}
+			diagnostics.Log("warn", "vm/start", "start with "+display.name()+" failed "+when+", starting without it: "+diagnostics.Redact(err.Error()))
 			if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
-				return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+				return vmStartError(errors.Join(err, stopErr), inst, started)
 			}
 			dir := inst.Dir
 			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
-				return vmStartError(errors.Join(err, recordErr), dir, started)
+				return vmStartError(errors.Join(err, recordErr), inst, started)
 			}
 			var prepareErr error
 			if display, prepareErr = prepareGPUDisplay(dir); prepareErr != nil {
-				return vmStartError(errors.Join(err, prepareErr), dir, started)
+				return vmStartError(errors.Join(err, prepareErr), inst, started)
 			}
 			if inst, err = l.inspect(ctx, name); err != nil {
 				return err
 			}
-			started, kernel, err = boot(inst)
+			started, end, err = boot(inst)
 		}
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
-			return vmStartError(err, inst.Dir, started)
+			return vmStartError(err, inst, started)
 		}
-		retry, keep := hostCPURetry(err, kernel)
+		retry, keep := hostCPURetry(err, end.kernel, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
-			return vmStartError(err, inst.Dir, started)
+			return vmStartError(err, inst, started)
 		}
 		// Once more with the compatible model (hostCPURetry). When that
 		// fails too the processor was not the cause, and the next start
 		// tries it again.
 		diagnostics.Log("warn", "vm/start", fmt.Sprintf("start with the host processor failed (compatible model kept: %v), starting with the compatible model: %s", keep, diagnostics.Redact(err.Error())))
 		if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
-			return vmStartError(errors.Join(err, stopErr), inst.Dir, started)
+			return vmStartError(errors.Join(err, stopErr), inst, started)
 		}
 		dir := inst.Dir
 		if markErr := cpuchoice.UseCompatibleCPU(dir); markErr != nil {
-			return vmStartError(err, dir, started)
+			return vmStartError(err, inst, started)
 		}
 		if inst, err = l.inspect(ctx, name); err != nil {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
@@ -990,7 +1002,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return vmStartError(err, dir, started)
+		return vmStartError(err, inst, started)
 	})
 }
 

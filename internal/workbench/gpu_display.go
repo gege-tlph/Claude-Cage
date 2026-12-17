@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"net/http"
-	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -33,10 +32,10 @@ func (s *Server) runningGPUDisplay(running bool) (vm.GPUDisplayUse, bool) {
 
 // gpuAccelerationLocked is what the status bar's GPU 加速 shows: nil unless
 // GPU 加速 is on and the running, ready environment started with it, not
-// with the display it falls back to. Else the GPU, Mesa's driver and the
-// outputs' full rate.
+// with the display it falls back to, and the guest's outputs' service runs
+// (gpuDisplayOff). Else the GPU, Mesa's driver and the outputs' full rate.
 func (s *Server) gpuAccelerationLocked(use vm.GPUDisplayUse, inUse bool) map[string]any {
-	if !inUse || !s.ready || !s.preferences.GPUDisplay {
+	if !inUse || !s.ready || !s.preferences.GPUDisplay || s.gpuDisplayOff.Load() {
 		return nil
 	}
 	rate := s.displayRate.Load()
@@ -64,19 +63,15 @@ func (s *Server) gpuDisplaySwitch(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	next.GPUDisplay = input.On
-	next.settleDisplay()
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	next, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		p.GPUDisplay = input.On
+		p.settleDisplay()
+		return true, nil
+	})
+	if err != nil {
 		requestError(w, err)
 		return
 	}
-	s.mu.Lock()
-	s.preferences.GPUDisplay = next.GPUDisplay
-	s.preferences.BalancedDisplay = next.BalancedDisplay
-	s.mu.Unlock()
 	running := s.vmRunning()
 	saved := s.savedRestartSettings()
 	s.mu.Lock()

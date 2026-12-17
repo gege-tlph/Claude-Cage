@@ -487,7 +487,7 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 		return "", err
 	}
 	if a.BrowserProfile {
-		command = "export LOGIN_OWNER=" + a.DesktopInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
+		command = "export LOGIN_OWNER=" + a.BrowserInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
 	} else if a.Source != "" {
 		command = "export LOGIN_OWNER=" + a.ID + "; " + command
 	}
@@ -768,38 +768,58 @@ var errAccountRouteConfirm = errors.New("应用账号线路失败，原因是还
 const accountRouteConfirm = "account-route-confirm"
 
 // accountRouteConfirmError is errAccountRouteConfirm for an account whose
-// Desktop unit runs: its Desktop, and its browser when it has one, close with
-// the change. restart: the core restarts too.
-// restored: the restored default Desktop runs as the account and closes too
-// (review S4). The page names them in one 「应用账号线路？」.
-type accountRouteConfirmError struct{ restart, close, browser, restored bool }
+// Desktop unit runs: the running windows (accountOpenParts) close with the
+// change. restart: the core restarts too. The page names them in one
+// 「应用账号线路？」.
+type accountRouteConfirmError struct {
+	restart, close bool
+	parts          accountWindowParts
+}
 
-// The page asks with the words of the value: "-desktop" for an account
-// without a browser, whose Desktop alone closes; "-default" when the restored
-// default Desktop closes as well.
+// The page asks with the words of the value: "-desktop" for the account's
+// Desktop alone; "-default" when the default Desktop running as the account
+// closes as well; "-browser-default" for the account's browser and the
+// default Desktop, its own Desktop; "-default-only" for that default Desktop
+// alone.
 const (
 	accountRouteConfirmClose               = "account-route-confirm-close"
 	accountRouteConfirmRestartClose        = "account-route-confirm-restart-close"
 	accountRouteConfirmCloseDesktop        = "account-route-confirm-close-desktop"
 	accountRouteConfirmRestartCloseDesktop = "account-route-confirm-restart-close-desktop"
 	accountRouteConfirmDefault             = "-default"
+	accountRouteConfirmBrowserDefault      = "-browser-default"
+	accountRouteConfirmDefaultOnly         = "-default-only"
 )
 
 func (e accountRouteConfirmError) Error() string {
+	p := e.parts
 	switch {
-	case e.restored && e.restart && e.browser:
+	case p.defaultDesktop && !p.desktop && p.browser && e.restart:
+		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的浏览器和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+	case p.defaultDesktop && !p.desktop && p.browser:
+		return "应用账号线路失败，原因是还没有确认（该账号的浏览器和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+	case p.defaultDesktop && !p.desktop && e.restart:
+		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+	case p.defaultDesktop && !p.desktop:
+		return "应用账号线路失败，原因是还没有确认（默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
+	}
+	// Past here the default Desktop closes only with the account's numbered
+	// Desktop.
+	withDefault, browser := p.defaultDesktop, p.browser
+	switch {
+	case withDefault && e.restart && browser:
 		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的浏览器、Desktop 和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
-	case e.restored && e.restart:
+	case withDefault && e.restart:
 		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的 Desktop 和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
-	case e.restored && e.browser:
+	case withDefault && browser:
 		return "应用账号线路失败，原因是还没有确认（该账号的浏览器、Desktop 和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
-	case e.restored:
+	case withDefault:
 		return "应用账号线路失败，原因是还没有确认（该账号的 Desktop 和默认 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
-	case e.restart && e.browser:
+	case e.restart && browser:
 		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
 	case e.restart:
 		return "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
-	case e.browser:
+	case browser:
 		return "应用账号线路失败，原因是还没有确认（该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
 	default:
 		return "应用账号线路失败，原因是还没有确认（该账号的 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。"
@@ -815,16 +835,22 @@ func accountRouteRecovery(err error) string {
 	if !errors.As(err, &e) || !e.close {
 		return accountRouteConfirm
 	}
-	recovery := accountRouteConfirmCloseDesktop
-	switch {
-	case e.restart && e.browser:
+	p := e.parts
+	recovery := accountRouteConfirmClose
+	if e.restart {
 		recovery = accountRouteConfirmRestartClose
-	case e.restart:
-		recovery = accountRouteConfirmRestartCloseDesktop
-	case e.browser:
-		recovery = accountRouteConfirmClose
 	}
-	if e.restored {
+	switch {
+	case p.defaultDesktop && !p.desktop && p.browser:
+		return recovery + accountRouteConfirmBrowserDefault
+	case p.defaultDesktop && !p.desktop:
+		return recovery + accountRouteConfirmDefaultOnly
+	case !p.browser && e.restart:
+		recovery = accountRouteConfirmRestartCloseDesktop
+	case !p.browser:
+		recovery = accountRouteConfirmCloseDesktop
+	}
+	if p.defaultDesktop {
 		recovery += accountRouteConfirmDefault
 	}
 	return recovery
@@ -854,34 +880,90 @@ func (accountWindowsOpenError) Is(target error) bool { return target == errAccou
 var (
 	errAccountBrowserClose = errors.New("应用账号线路失败，原因是该账号的浏览器和 Desktop 没能关闭。解决建议：关闭账号浏览器后重新应用。")
 	errAccountDesktopClose = errors.New("应用账号线路失败，原因是该账号的 Desktop 没能关闭。解决建议：关闭该账号的 Desktop 后重新应用。")
-	// The restored default Desktop signed in as the account (review S4).
+	// The default Desktop running as the account: the restored one it signed
+	// in to, or its own.
 	errRestoredDefaultClose        = errors.New("应用账号线路失败，原因是默认 Desktop 没能关闭。解决建议：关闭默认 Desktop 后重新应用。")
 	errAccountDesktopsClose        = errors.New("应用账号线路失败，原因是该账号的 Desktop 和默认 Desktop 没能关闭。解决建议：关闭这两个 Desktop 后重新应用。")
 	errAccountBrowserDesktopsClose = errors.New("应用账号线路失败，原因是该账号的浏览器、Desktop 和默认 Desktop 没能关闭。解决建议：关闭账号浏览器和默认 Desktop 后重新应用。")
+	errAccountBrowserDefaultClose  = errors.New("应用账号线路失败，原因是该账号的浏览器和默认 Desktop 没能关闭。解决建议：关闭账号浏览器和默认 Desktop 后重新应用。")
 )
 
-// accountWindowsCloseError names the Desktops of the account that did not
-// close (open): its own, the restored default Desktop, or both.
-func accountWindowsCloseError(a claudeAccount, open []accountDesktop) error {
-	restored, own := false, len(open) == 0
+// accountWindowParts is what the running units of an account are, as the
+// user sees them: its browser (in a display of its own, or in its numbered
+// Desktop's), its numbered Desktop, and the default Desktop running as the
+// account (its own Desktop, or the restored one it signed in to).
+type accountWindowParts struct{ browser, desktop, defaultDesktop bool }
+
+// accountOpenParts sorts open, units of accountDesktopUnits, into parts. With
+// none, the account's own Desktop and its browser are named.
+func accountOpenParts(a claudeAccount, open []accountDesktop) accountWindowParts {
+	if len(open) == 0 {
+		return accountWindowParts{browser: a.BrowserProfile, desktop: true}
+	}
+	var p accountWindowParts
 	for _, d := range open {
-		if d.restored {
-			restored = true
-		} else {
-			own = true
+		switch {
+		case d.id == "default":
+			p.defaultDesktop = true
+		case a.BrowserProfile && d.id == a.BrowserInstanceID:
+			p.browser = true
+			p.desktop = p.desktop || d.id == a.DesktopInstanceID
+		default:
+			p.desktop = true
 		}
 	}
+	return p
+}
+
+// accountWindowsCloseError names the windows of the account that did not
+// close (open).
+func accountWindowsCloseError(a claudeAccount, open []accountDesktop) error {
+	p := accountOpenParts(a, open)
 	switch {
-	case restored && !own:
+	case p.defaultDesktop && !p.desktop && p.browser:
+		return errAccountBrowserDefaultClose
+	case p.defaultDesktop && !p.desktop:
 		return errRestoredDefaultClose
-	case restored && a.BrowserProfile:
+	case p.defaultDesktop && p.browser:
 		return errAccountBrowserDesktopsClose
-	case restored:
+	case p.defaultDesktop:
 		return errAccountDesktopsClose
-	case a.BrowserProfile:
+	case p.browser:
 		return errAccountBrowserClose
 	}
 	return errAccountDesktopClose
+}
+
+// accountWindowsRunningError refuses to delete the account (deleting) or to
+// undo its adding while open, units of accountDesktopUnits, run: it names
+// those that run and what to close.
+func accountWindowsRunningError(a claudeAccount, open []accountDesktop, deleting bool) error {
+	p := accountOpenParts(a, open)
+	if deleting {
+		switch {
+		case p.defaultDesktop && !p.desktop && p.browser:
+			return errors.New("删除账号失败，原因是该账号的浏览器和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。")
+		case p.defaultDesktop && !p.desktop:
+			return errors.New("删除账号失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。")
+		case p.defaultDesktop && p.browser:
+			return errors.New("删除账号失败，原因是该账号的浏览器、Desktop 和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。")
+		case p.defaultDesktop:
+			return errors.New("删除账号失败，原因是该账号的 Desktop 和默认 Desktop 仍在运行。解决建议：关闭这两个 Desktop 后重试。")
+		case p.browser:
+			return errors.New("删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+		}
+		return errors.New("删除账号失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
+	}
+	// A draft has no identity, so no restored default Desktop runs as it.
+	switch {
+	case p.defaultDesktop && p.browser:
+		return errors.New("撤销添加失败，原因是该账号的浏览器和默认 Desktop 仍在运行。解决建议：关闭账号浏览器和默认 Desktop 后重试。")
+	case p.defaultDesktop:
+		return errors.New("撤销添加失败，原因是默认 Desktop 正以此账号运行。解决建议：关闭默认 Desktop 后重试。")
+	case p.browser:
+		return errors.New("撤销添加失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。")
+	}
+	return errors.New("撤销添加失败，原因是该账号的 Desktop 仍在运行。解决建议：关闭该账号的 Desktop 后重试。")
 }
 
 // accountDesktop is a Desktop instance that runs as an account, and its unit.
@@ -892,23 +974,28 @@ type accountDesktop struct {
 	restored bool
 }
 
-// runsRestoredDefault tells whether the restored default Desktop is among ds.
-func runsRestoredDefault(ds []accountDesktop) bool {
-	return slices.ContainsFunc(ds, func(d accountDesktop) bool { return d.restored })
-}
-
-// accountDesktopUnits are the Desktops that run as the account: its own and,
-// when the account is signed in to a restored default Desktop, that one too
-// (upstream 4f1aeefd).
+// accountDesktopUnits are the Desktops that run as the account: its own, the
+// display of its browser when that is not its Desktop's and, when the account
+// is signed in to a restored default Desktop, that one too (upstream
+// 4f1aeefd).
 func accountDesktopUnits(list *claudeAccountList, a claudeAccount) []accountDesktop {
 	id := a.DesktopInstanceID
+	if id == "" && a.BrowserProfile {
+		id = a.BrowserInstanceID
+	}
 	if id == "" {
 		id = a.ID // Directories created by earlier workbenches.
 	}
-	if id == "default" {
-		return []accountDesktop{{id: "default", unit: "desktop-session.service"}}
+	var units []accountDesktop
+	// The account's browser in a display of its own, beside the default
+	// Desktop it signed in to (upstream b1b9c671).
+	if a.BrowserProfile && a.BrowserInstanceID != id {
+		units = append(units, accountDesktop{id: a.BrowserInstanceID, unit: "desktop-" + a.BrowserInstanceID + ".service"})
 	}
-	units := []accountDesktop{{id: id, unit: "desktop-" + id + ".service"}}
+	if id == "default" {
+		return append(units, accountDesktop{id: "default", unit: "desktop-session.service"})
+	}
+	units = append(units, accountDesktop{id: id, unit: "desktop-" + id + ".service"})
 	if list.RestoredDefault != nil && list.RestoredDefault.AccountID == a.ID {
 		units = append(units, accountDesktop{id: "default", unit: "desktop-session.service", restored: true})
 	}
@@ -987,13 +1074,29 @@ func (s *Server) accountCoreRunning(p managedproxy.Store) bool {
 	return proxyCoreRunning(ctx, s.profile, p)
 }
 
-// accountRouteRestarts says an account's route needs a restart of the core.
+// accountRouteRestarts says an account's route needs a restart of the core:
+// the core lacks it, or a node of it is 待应用 (dialsPending).
 func (s *Server) accountRouteRestarts(exit, via string) bool {
 	if exit == "" {
 		return false
 	}
 	p, ok := s.appliedProxyStore()
-	return ok && missingAccountRoute(p, s.ferryRelaySources(p), managedproxy.AccountRouteID(exit, via), exit) && s.accountCoreRunning(p)
+	route := managedproxy.AccountRouteID(exit, via)
+	return ok && (missingAccountRoute(p, s.ferryRelaySources(p), route, exit) || dialsPending(s.pendingNodes(p), route)) && s.accountCoreRunning(p)
+}
+
+// pendingNodes are the nodes of p whose saved settings the running core does
+// not have (managedproxy.Pending): saved without a restart, since nothing
+// dialed them. Unreadable, or without a record of the core's start, none is.
+func (s *Server) pendingNodes(p managedproxy.Store) managedproxy.Pending {
+	pending, _ := p.Pending(s.profile)
+	return pending
+}
+
+// dialsPending says one of these account routes dials a pending node.
+// Switching an account onto it applies it, as a route the core lacks is.
+func dialsPending(pending managedproxy.Pending, routes ...string) bool {
+	return pending.Dialed(managedproxy.NodeScope{AccountRoutes: routes})
 }
 
 // pendingAccountRoutes are the routes of these accounts that the running core
@@ -1008,8 +1111,9 @@ func (s *Server) pendingAccountRoutes(accounts []claudeAccount) map[string]bool 
 		return pending
 	}
 	ferry := s.ferryRelaySources(p)
+	nodes := s.pendingNodes(p)
 	for _, a := range accounts {
-		if a.ProxyNodeID != "" && p.CheckAccountRoute(a.ProxyNodeID, a.ProxyViaID) == nil && missingAccountRoute(p, ferry, a.route(), a.ProxyNodeID) {
+		if a.ProxyNodeID != "" && p.CheckAccountRoute(a.ProxyNodeID, a.ProxyViaID) == nil && (missingAccountRoute(p, ferry, a.route(), a.ProxyNodeID) || dialsPending(nodes, a.route())) {
 			pending[a.route()] = true
 		}
 	}
@@ -1039,7 +1143,8 @@ func (s *Server) accountRouteApplied(route string) error {
 }
 
 // accountRoutesStale says the running core lacks an account route the
-// store would render now (accountRoutes).
+// store would render now (accountRoutes), or one in use dials a node that
+// is 待应用 (dialsPending).
 func (s *Server) accountRoutesStale() bool {
 	p, ok := s.appliedProxyStore()
 	if !ok {
@@ -1054,7 +1159,8 @@ func (s *Server) accountRoutesStale() bool {
 			return true
 		}
 	}
-	return false
+	routes, _ := s.accountRoutesInUse()
+	return len(routes) > 0 && dialsPending(s.pendingNodes(p), routes...)
 }
 
 // applyAccountRoutesNow applies the store again (the core restarts, as for a
@@ -1142,7 +1248,7 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 			// restored default Desktop signed in as the account too).
 			restart := s.accountRouteRestarts(node, via)
 			if !in.ConfirmClose || restart && !in.ConfirmApply {
-				return false, accountRouteConfirmError{restart: restart, close: true, browser: a.BrowserProfile, restored: runsRestoredDefault(open)}
+				return false, accountRouteConfirmError{restart: restart, close: true, parts: accountOpenParts(*a, open)}
 			}
 			return false, accountWindowsOpenError{open}
 		}

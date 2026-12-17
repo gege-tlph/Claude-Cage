@@ -133,9 +133,13 @@ func BindRelayProbeTargets(configPath string) []netip.AddrPort {
 		}
 	}
 	for _, node := range config.Proxies {
-		server, _ := node["server"].(string)
-		if dialer, _ := node["dialer-proxy"].(string); dialer == "" || dialer == BindRelayName {
-			add(server, portString(node["port"]))
+		if dialer, _ := node["dialer-proxy"].(string); dialer != "" && dialer != BindRelayName {
+			continue
+		}
+		// A WireGuard node dials its peers, not its top-level server.
+		for _, endpoint := range dialEndpoints(node) {
+			server, _ := endpointOption(endpoint, "server").(string)
+			add(strings.TrimSpace(server), portString(endpointOption(endpoint, "port")))
 		}
 	}
 	return targets

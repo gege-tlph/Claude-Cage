@@ -47,6 +47,10 @@ func (c *browserClient) close() {
 	c.http.CloseIdleConnections()
 }
 
+// net/http detaches a dial from request cancellation so it can pool the
+// resulting connection. Preserve only the signal needed while queued for SSH.
+type browserRequestDoneKey struct{}
+
 // The response owns cancellation until its body is closed. This also covers
 // event subscriptions, whose lifetime extends beyond receiving HTTP headers.
 func (c *browserClient) open(parent context.Context, token, method, path, contentType string, body io.Reader, length int64, timeout time.Duration) (*http.Response, error) {
@@ -61,6 +65,7 @@ func (c *browserClient) open(parent context.Context, token, method, path, conten
 		ctx, cancelTimeout = context.WithTimeout(ctx, timeout)
 		finish = func() { stop(); cancelTimeout(); cancel() }
 	}
+	ctx = context.WithValue(ctx, browserRequestDoneKey{}, ctx.Done())
 	req, err := http.NewRequestWithContext(ctx, method, browserOrigin+path, body)
 	if err != nil {
 		finish()
@@ -107,17 +112,18 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		reader = bytes.NewReader(body)
 	}
 	started := time.Now()
+	// Diagnostics name the route only: a query can carry a URL or a file name.
+	route, _, _ := strings.Cut(path, "?")
 	response, err := c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
 	// A slow answer names what held it: the guest runs browser operations one
 	// at a time, so one slow operation delays every tab click after it.
 	defer func() {
 		if elapsed := time.Since(started); elapsed >= time.Second {
-			diagnostics.Log("info", "browser", fmt.Sprintf("operation=%s slow_ms=%d", path, elapsed.Milliseconds()))
+			diagnostics.Log("info", "browser", fmt.Sprintf("operation=%s slow_ms=%d", route, elapsed.Milliseconds()))
 		}
 	}()
 	if err != nil {
 		failure := browserTransportError(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")
-		route, _, _ := strings.Cut(path, "?")
 		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s transport=%v", route, failure))
 		return nil, failure
 	}
@@ -130,6 +136,12 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		return nil, errors.New(browserOperation(path) + "失败：浏览器返回的数据超过 1 MiB，已停止读取。请关闭不再使用的标签页或扩展后再试；持续出现时导出诊断包。")
 	}
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusUnauthorized {
+			// The controller rejected the bearer token after SSH had already
+			// authenticated. Keep this distinct from an sshd handshake refusal.
+			diagnostics.Log("warn", "browser", "operation="+route+" stage=controller_auth http=401")
+			return nil, serviceHTTPFailure(browserOperation(path), response.StatusCode)
+		}
 		var result struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`
@@ -145,7 +157,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		// The browser answered but its control did not finish in time: busy,
 		// not a refusal and not a lost connection (#1571, #1580).
 		if code == "cdp_timeout" || code == "browser_busy" {
-			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d stage=%s code=%s", path, response.StatusCode, stage, code))
+			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d stage=%s code=%s", route, response.StatusCode, stage, code))
 			return nil, browserRejection{browserControlFailure(path, code)}
 		}
 		// Older guests sent Node's ENOSPC message in a 400. Never forward
@@ -204,14 +216,14 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 			"账号出口无效":                                                     "账号独立出口配置无效，请检查节点设置后重试。",
 		}
 		if reason := known[result.Error]; reason != "" {
-			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d reason=%s%s", path, response.StatusCode, result.Error, browserFailureFieldSuffix(stage, code)))
+			diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d reason=%s%s", route, response.StatusCode, result.Error, browserFailureFieldSuffix(stage, code)))
 			rejection := errors.New(browserOperation(path) + "失败：" + reason)
 			if result.Error == "Browser is starting" {
 				rejection = browserStarting{rejection}
 			}
 			return nil, browserRejection{rejection}
 		}
-		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d%s", path, response.StatusCode, browserFailureFieldSuffix(stage, code)))
+		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s http=%d%s", route, response.StatusCode, browserFailureFieldSuffix(stage, code)))
 		return nil, serviceHTTPFailure(browserOperation(path), response.StatusCode)
 	}
 	return data, nil
@@ -269,7 +281,7 @@ func knownBrowserFailureFields(stage, code string) (string, string) {
 		stage = ""
 	}
 	switch code {
-	case "cdp_timeout", "browser_busy", "not_ready", "browser_unavailable", "unreachable", "incomplete", "internal", "invalid_timezone":
+	case "cdp_timeout", "browser_busy", "not_ready", "browser_unavailable", "unreachable", "incomplete", "internal", "invalid_timezone", "invalid_request":
 	default:
 		code = ""
 	}

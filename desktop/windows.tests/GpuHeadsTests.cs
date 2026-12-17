@@ -29,6 +29,15 @@ internal static class GpuHeadsTests
         var topBar = new Rectangle(0, 48, 2560, 1552);
         Check(GpuHeads.SourceArea(topBar, monitor, new Size(1562, 1096)) == topBar, "taskbar at the top, source fits");
 
+        // Windows' text size over the screen's scale and zoom: what the page's
+        // devicePixelRatio adds; 1 when it adds nothing or does not fit.
+        Check(GpuHeads.TextScale(1.5, 1.5) == 1, "no text size");
+        Check(Math.Abs(GpuHeads.TextScale(1.875, 1.5) - 1.25) < 1e-9, "text at 125%");
+        Check(GpuHeads.TextScale(1.505, 1.5) == 1, "rounding of the page's scale");
+        Check(GpuHeads.TextScale(1.25, 1.5) == 1, "smaller than the control");
+        Check(GpuHeads.TextScale(4, 1) == 1, "beyond 225%");
+        Check(GpuHeads.TextScale(double.NaN, 1.5) == 1 && GpuHeads.TextScale(1.5, 0) == 1, "no numbers");
+
         // A stall is reported after StallNotice of hung checks in a row, and
         // a check that answers starts the count again.
         long since = 0;

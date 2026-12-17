@@ -19,6 +19,16 @@ func TestClassifyDialFailure(t *testing.T) {
 		// Written by the bundled core v1.19.33 on Linux.
 		{"interface gone", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: no such device"`, DialStageBind, "interface-missing"},
 		{"name not found", dial + `node.example.com:443 connect error: dns resolve failed: couldn't find ip"`, DialStageResolve, "not-found"},
+		{"AnyTLS closed session", dial + "failed to create session: use of closed network connection", DialStageHandshake, "session-closed"},
+		{"session EOF", dial + "failed to create session: EOF", DialStageHandshake, "session-closed"},
+		{"session broken pipe", dial + "failed to create session: write tcp 192.0.2.7:8888->192.0.2.1:443: write: broken pipe", DialStageHandshake, "session-closed"},
+		{"HTTP redirect", dial + "203.0.113.5:443 connect error: unexpected status: 302 Moved temporarily", DialStageHandshake, "http-302"},
+		{"HTTP CONNECT redirect", dial + "can not connect remote err code: 302", DialStageHandshake, "http-302"},
+		{"SSH host key algorithms", dial + "ssh: handshake failed: ssh: no common algorithm for host key", DialStageHandshake, "host-key"},
+		{"SSH verification", dial + "ssh: handshake failed: host key verification failed", DialStageHandshake, "host-key"},
+		{"peer domain timed out", dial + "resolve endpoint domain: context deadline exceeded", DialStageResolve, "unavailable"},
+		{"multiple peers", dial + "resolve endpoint domain for peer 3: dns resolve failed: couldn't find ip", DialStageResolve, "not-found"},
+		{"relayed domain", dial + "198.51.100.7:443 connect error: relay.example.com:443 connect error: no such host", DialStageResolve, "not-found"},
 		{"resolvers unreachable", dial + `node.example.com:443 connect error: dns resolve failed: all DNS requests failed, first error: read udp 192.0.2.4:36705->192.0.2.53:53: read: connection refused"`, DialStageResolve, "unavailable"},
 		{"port closed", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connect: connection refused"`, DialStageConnect, "refused"},
 		{"no answer", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: i/o timeout"`, DialStageConnect, "timeout"},
@@ -65,8 +75,14 @@ func TestClassifyDialFailure(t *testing.T) {
 		`level=info msg="[TCP] 127.0.0.1:50000 --> ipv4.icanhazip.com:443 match Match using CAGE"`,
 		`level=warning msg="Mihomo shutting down"`,
 		"connect error: context deadline exceeded",
+		dial + "use of closed network connection",
 		"REALITY Authentication: true",
 		"unreality authentication failed",
+		dial + "dns resolve failed: context deadline exceeded",
+		dial + "dns resolve failed: couldn't find ip",
+		dial + "198.51.100.1:443 connect error: dns resolve failed: all DNS requests failed",
+		dial + "outer.example.com:443 connect error: [2001:db8::1]:443 connect error: dns resolve failed",
+		dial + "target site.example.com:443 connect error: dns resolve failed",
 		dial + `203.0.113.5:443 connect error: something this table has never seen"`,
 	} {
 		if failure, ok := ClassifyDialFailure(line); ok {
@@ -80,6 +96,12 @@ func TestDialFailureRecordSurvivesRedaction(t *testing.T) {
 		for _, hop := range []string{"", RouteHopSingle, RouteHopRelay, RouteHopExit} {
 			for _, domain := range []bool{false, true} {
 				want := DialFailure{Stage: rule.stage, Cause: rule.cause, Hop: hop, DomainServer: domain}
+				if rule.stage == DialStageResolve && !domain {
+					if _, ok := ParseDialFailure(want.marker()); ok {
+						t.Errorf("accepted an unconfirmed DNS failure: %s", want.marker())
+					}
+					continue
+				}
 				if got, ok := ParseDialFailure(diagnostics.Redact(want.marker())); !ok || got != want {
 					t.Errorf("%+v was stored as %q", want, diagnostics.Redact(want.marker()))
 				}
@@ -88,6 +110,38 @@ func TestDialFailureRecordSurvivesRedaction(t *testing.T) {
 	}
 	if _, ok := ParseDialFailure("REALITY authentication failed"); ok {
 		t.Error("a core log line was read as a record")
+	}
+}
+
+func TestDialRouteDistinguishesPeerAndWebsiteLookups(t *testing.T) {
+	const config = `proxies:
+  - {name: direct, type: hysteria2, server: direct.example.com, port: 443}
+  - {name: relayed, type: hysteria2, server: relayed.example.com, port: 443, dialer-proxy: direct}
+  - {name: address, type: hysteria2, server: 192.0.2.5, port: 443}
+  - {name: tunnel, type: wireguard, server: vpn.example.com, port: 443}
+proxy-groups: [{name: CAGE, type: select, proxies: [direct]}]
+`
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	directPeer := func(protocol, proxy string) string { return directNodePeer(configPath, protocol, proxy) }
+	for _, tc := range []struct {
+		dial string
+		peer bool
+	}{
+		{"[TCP] dial CAGE", true},
+		{"[TCP] dial direct", true},
+		{"[UDP] dial CAGE", false},
+		{"[TCP] dial relayed", false},
+		{"[TCP] dial address", false},
+		{"[TCP] dial tunnel", false},
+	} {
+		failure, endpoints, ok := classifyDial(tc.dial+" --> site.example.com:443 error: dns resolve failed: context deadline exceeded", directPeer)
+		failure.Hop = endpointsHop(endpoints, configPath, nil)
+		if ok != tc.peer || ok && failure != (DialFailure{DialStageResolve, "unavailable", RouteHopSingle, true}) {
+			t.Errorf("%s: %v %+v", tc.dial, ok, failure)
+		}
 	}
 }
 
@@ -134,6 +188,15 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			DialFailure{DialStageHandshake, "reality", "", false}},
 		{"single domain timed out", single("node.example.com"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: node.example.com:443 connect error: dial tcp 203.0.113.5:443: i/o timeout",
 			DialFailure{DialStageConnect, "timeout", RouteHopSingle, true}},
+		{"direct AnyTLS peer reset", strings.Replace(single("node.example.com"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: failed to create session: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", RouteHopSingle, true}},
+		{"direct AnyTLS IP reset", strings.Replace(single("192.0.2.1"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: failed to create session: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", RouteHopSingle, false}},
+		{"AnyTLS other connection", strings.Replace(single("node.example.com"), "type: vless", "type: anytls", 1),
+			"[TCP] dial CAGE --> site.example.test:443 error: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
+			DialFailure{DialStageConnect, "reset", "", false}},
 		{"no endpoint", single("198.51.100.1"), "REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", "", false}},
 	} {

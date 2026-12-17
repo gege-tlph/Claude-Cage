@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const testSessionID = "de3ac0b3-1bad-43da-88ab-d86b7af32210"
@@ -39,6 +41,26 @@ func TestIdentityFailureExplainsFirstLaunch(t *testing.T) {
 	result, err := readResult(strings.NewReader(`{"type":"system","subtype":"cage_identity_unverified_start"}`), testSessionID, nil, nil, nil)
 	if result.Started || err == nil || !strings.Contains(err.Error(), "当前 Claude 账号") || strings.Contains(err.Error(), "新建会话") {
 		t.Fatalf("unexpected first-launch failure: %#v %v", result, err)
+	}
+}
+
+// #1490: an interrupted update left no runnable Claude Code. The turn names
+// the update action instead of the account or a new session.
+func TestMissingCLINamesUpdateNotIdentity(t *testing.T) {
+	result, err := readResult(strings.NewReader(`{"type":"system","subtype":"cage_cli_missing"}`), testSessionID, nil, nil, nil)
+	if result.Started || err == nil || err.Error() != CLIMissingMessage {
+		t.Fatalf("missing CLI: %#v %v", result, err)
+	}
+	if !strings.Contains(CLIMissingMessage, "更新环境工具") || strings.Contains(CLIMissingMessage, "新建会话") || strings.Contains(CLIMissingMessage, "账号") {
+		t.Fatalf("missing CLI failure does not name the update: %s", CLIMissingMessage)
+	}
+	// The saved history is not touched, and the failure offers the update.
+	if !strings.Contains(CLIMissingMessage, "聊天记录已保留") {
+		t.Fatalf("missing CLI failure does not say the history is kept: %s", CLIMissingMessage)
+	}
+	failure, ok := usererror.AsFailure(err)
+	if !ok || !slices.Equal(failure.Tools, []string{usererror.ToolUpdateTools}) {
+		t.Fatalf("missing CLI failure tools: %#v", failure)
 	}
 }
 

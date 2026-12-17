@@ -295,3 +295,59 @@ func TestProjectFileOpenOnlyOpensDocumentKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestHostOpenActionRejectsSwapAndMacBundle(t *testing.T) {
+	project := t.TempDir()
+	folder := filepath.Join(project, "safe")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(project, "evil.command")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(project, "report.pdf")
+	if err := os.WriteFile(report, []byte("%PDF-1.7\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A file classified for opening, or a folder, replaced by a script: the
+	// script is only revealed.
+	if action, _, err := hostOpenAction(script, "open", "windows"); err != nil || action != "reveal" {
+		t.Fatalf("a script must not open: action=%q err=%v", action, err)
+	}
+	if action, directory, err := hostOpenAction(report, "open", "windows"); err != nil || action != "open" || directory {
+		t.Fatalf("a document opens: action=%q directory=%v err=%v", action, directory, err)
+	}
+	if action, directory, err := hostOpenAction(folder, "open", "windows"); err != nil || action != "open" || !directory {
+		t.Fatalf("a real folder opens on Windows: action=%q err=%v", action, err)
+	}
+
+	// macOS bundles are folders that open would run.
+	bundle := filepath.Join(project, "Evil.app")
+	if err := os.Mkdir(bundle, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if action, _, err := hostOpenAction(bundle, "open", "darwin"); err != nil || action != "reveal" {
+		t.Fatalf("a macOS bundle is revealed: action=%q err=%v", action, err)
+	}
+	if action, _, err := hostOpenAction(folder, "open", "darwin"); err != nil || action != "open" {
+		t.Fatalf("a plain macOS folder opens: action=%q err=%v", action, err)
+	}
+	if action, _, err := hostOpenAction(script, "reveal", "darwin"); err != nil || action != "reveal" {
+		t.Fatalf("reveal stays available: action=%q err=%v", action, err)
+	}
+	if _, _, err := hostOpenAction(filepath.Join(project, "gone"), "reveal", "windows"); err == nil {
+		t.Fatal("a missing path was accepted")
+	}
+
+	// The controller classified the path as a folder, then the environment
+	// replaced it with a symlink to a script before this computer opened it.
+	swap := filepath.Join(project, "swap")
+	if err := os.Symlink(script, swap); err != nil {
+		t.Skip("symlink unavailable: " + err.Error())
+	}
+	if _, _, err := hostOpenAction(swap, "open", "windows"); err == nil {
+		t.Fatal("a symlink substituted for a folder was accepted")
+	}
+}

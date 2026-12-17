@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -13,6 +14,8 @@ import (
 const (
 	aptFailureMarker  = "APT_FAILED "
 	aptPartialMarker  = "APT_PARTIAL bytes="
+	aptLockWaitMarker = "APT_LOCK_WAIT seconds="
+	aptRetryMarker    = "APT_RETRY "
 	aptTailLines      = 6
 	aptTailLineBytes  = 200
 	aptCommandBytes   = 300
@@ -89,6 +92,10 @@ type aptEvidence struct {
 	tail          []string
 	// partialBytes is the size of unfinished downloads APT keeps for resuming.
 	partialBytes int64
+	// lockWaited is how many seconds the guest script waited in all for a
+	// package lock another process held, when the command gave up on one
+	// (APT_LOCK_WAIT); 0 when it did not wait or did not say.
+	lockWaited int
 }
 
 // parseAPTFailure reads the last APT failure marker written by
@@ -139,17 +146,31 @@ func parseAPTFailure(log string) *aptEvidence {
 	for start >= 0 && strings.TrimSpace(lines[start]) == "" {
 		start--
 	}
-	// The installer reports kept downloads on the line just before the marker;
-	// an earlier report belongs to another APT call.
-	if start >= 0 {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(lines[start]), aptPartialMarker); ok {
+	// The installer reports kept downloads and the lock wait on the lines just
+	// before the marker; an earlier report belongs to another APT call.
+	for ; start >= 0; start-- {
+		line := strings.TrimSpace(lines[start])
+		if rest, ok := strings.CutPrefix(line, aptPartialMarker); ok {
 			if n, err := strconv.ParseInt(rest, 10, 64); err == nil && n > 0 {
 				ev.partialBytes = n
 			}
-			start--
+			continue
 		}
+		if rest, ok := strings.CutPrefix(line, aptLockWaitMarker); ok {
+			if n, err := strconv.Atoi(rest); err == nil && n > 0 {
+				ev.lockWaited = n
+			}
+			continue
+		}
+		break
 	}
 	for i := start; i >= 0 && len(ev.tail) < aptTailLines; i-- {
+		// apt-bootstrap.sh retried an interrupted download: only the last
+		// attempt's output explains the failure, so a short final attempt
+		// does not inherit the earlier download error.
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), aptRetryMarker) {
+			break
+		}
 		if line := strings.TrimSpace(aptEndpointNote.ReplaceAllString(lines[i], "")); line != "" {
 			ev.tail = append([]string{clip(line, aptTailLineBytes)}, ev.tail...)
 		}
@@ -171,6 +192,111 @@ func aptPartialSize(n int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 }
 
+// PackageManagerBusyRecovery is Job.Recovery of an APT failure on a dpkg or
+// APT lists lock that another package manager (a first-boot cloud-init or
+// unattended-upgrades run) still held after the guest's bounded wait
+// (cage_apt_get, apt-bootstrap.sh). Only that failure clears by itself, so
+// an agent may submit the same operation again after a while.
+const PackageManagerBusyRecovery = "package-manager-busy"
+
+// errPackageManagerBusy joins a lock-busy failure's cause, so that the job
+// records PackageManagerBusyRecovery.
+var errPackageManagerBusy = &jobRecoveryError{Recovery: PackageManagerBusyRecovery, Err: errors.New("another package manager held the dpkg or APT lists lock")}
+
+// A preceding wait message may remain in the tail after APT acquired the
+// lock and failed for another reason. Only classify the final error.
+func finalPackageLockError(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.ToLower(strings.TrimSpace(lines[i]))
+		if !strings.HasPrefix(line, "e:") && !strings.HasPrefix(line, "dpkg: error:") {
+			continue
+		}
+		// APT appends this summary to both contention and permission errors.
+		// Require the preceding specific lists-lock diagnostic, not a stale wait.
+		if line == "e: unable to lock directory /var/lib/apt/lists/" {
+			for j := i - 1; j >= 0; j-- {
+				line = strings.ToLower(strings.TrimSpace(lines[j]))
+				if strings.HasPrefix(line, "e:") {
+					break
+				}
+			}
+			if !strings.HasPrefix(line, "e: could not get lock /var/lib/apt/lists/lock") {
+				return false
+			}
+		}
+		return strings.Contains(line, "lock") && (strings.Contains(line, "held by process") || strings.Contains(line, "is another process using it") || strings.Contains(line, " lock was locked by ") || strings.Contains(line, "resource temporarily unavailable"))
+	}
+	return false
+}
+
+// Lock files that cannot be opened at all mean APT ran without root;
+// waiting or retrying cannot change that.
+func packageLockPermission(lower string) bool {
+	return containsAny(lower, "could not open lock file", "are you root")
+}
+
+// APT names the holder as "It is held by process 812 (unattended-upgr)";
+// dpkg as "locked by /usr/bin/unattended-upgrade process with pid 812" or
+// "locked by another process with pid 812".
+var (
+	aptLockHolder  = regexp.MustCompile(`held by process (\d+) \(([^)]+)\)`)
+	dpkgLockHolder = regexp.MustCompile(`locked by (\S+) process with pid (\d+)`)
+)
+
+// packageLockHolder names the process the last lock message reports.
+func packageLockHolder(lines []string) (name, pid string) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m := aptLockHolder.FindStringSubmatch(lines[i]); m != nil {
+			return m[2], m[1]
+		}
+		if m := dpkgLockHolder.FindStringSubmatch(lines[i]); m != nil && m[1] != "another" {
+			return m[1][strings.LastIndex(m[1], "/")+1:], m[2]
+		}
+	}
+	return "", ""
+}
+
+// packageLockBusyReason: stage, when not empty, is the step that met the
+// lock; waited is aptEvidence.lockWaited. A guest script that did not wait,
+// or did not say, is not said to have waited.
+func packageLockBusyReason(stage string, lines []string, waited int) string {
+	name, pid := packageLockHolder(lines)
+	if waited <= 0 {
+		switch {
+		case stage != "" && name != "":
+			return "原因是" + stage + "时进程 " + name + "（进程号 " + pid + "）占着软件包锁"
+		case stage != "":
+			return "原因是" + stage + "时另一个软件包管理进程占着软件包锁"
+		case name != "":
+			return "原因是进程 " + name + "（进程号 " + pid + "）占着软件包锁"
+		}
+		return "原因是另一个软件包管理进程占着软件包锁"
+	}
+	wait := strconv.Itoa(waited)
+	switch {
+	case stage != "" && name != "":
+		return "原因是" + stage + "时进程 " + name + "（进程号 " + pid + "）占着软件包锁，共等了 " + wait + " 秒"
+	case stage != "":
+		return "原因是" + stage + "时另一个软件包管理进程占着软件包锁，共等了 " + wait + " 秒"
+	case name != "":
+		return "原因是进程 " + name + "（进程号 " + pid + "）占着软件包锁，共等了 " + wait + " 秒"
+	}
+	return "原因是另一个软件包管理进程占着软件包锁，共等了 " + wait + " 秒"
+}
+
+const (
+	packageLockBusyNext       = "等它结束后继续安装；锁文件和那个进程都没有动，不要手动删除锁文件"
+	packageLockPermissionNext = "导出诊断包反馈；等待或重试都不能解决，不要手动修改锁文件"
+)
+
+// packageLockPermissionReason: stage as for packageLockBusyReason.
+func packageLockPermissionReason(stage string) string {
+	if stage != "" {
+		return "原因是" + stage + "时 APT 没有取得 root 权限，打不开软件包锁文件"
+	}
+	return "原因是 APT 没有取得 root 权限，打不开软件包锁文件"
+}
+
 // packageInstallFailure explains a failed base package stage. Only fields the
 // guest reported are shown, and everything passes through diagnostics.Redact so
 // proxy addresses, credentials and paths never reach the interface.
@@ -180,6 +306,17 @@ func packageInstallFailure(action string, cause error, log string) error {
 		return nil
 	}
 	tail := strings.Join(ev.tail, "\n")
+	detail := "command=" + clip(ev.command, aptCommandBytes) + " exit=" + ev.exit + " tail=" + strings.ReplaceAll(tail, "\n", " | ")
+	if finalPackageLockError(ev.tail) {
+		f := usererror.Fail(action, packageLockBusyReason("", ev.tail, ev.lockWaited), strings.ReplaceAll(packageLockBusyNext, "继续安装", "重试"), cause, usererror.ToolLog)
+		diagnostics.Log("error", "package-install", diagnostics.Redact("reason="+f.Reason+" "+detail))
+		return f.AlsoCause(errPackageManagerBusy)
+	}
+	if packageLockPermission(strings.ToLower(tail)) {
+		f := usererror.Fail(action, packageLockPermissionReason(""), packageLockPermissionNext, cause, usererror.ToolDiagnostics, usererror.ToolLog)
+		diagnostics.Log("error", "package-install", diagnostics.Redact("reason="+f.Reason+" "+detail))
+		return f
+	}
 	reason := "APT 命令以退出码 " + ev.exit + " 结束，输出中没有可识别的原因"
 	next := "请查看下方输出末尾；仍无法判断时，导出诊断包并附上这些信息。"
 	lower := strings.ToLower(tail)
@@ -219,7 +356,7 @@ func packageInstallFailure(action string, cause error, log string) error {
 			pkgs = pkg
 		}
 	}
-	detail := "失败命令：" + clip(ev.command, aptCommandBytes)
+	detail = "失败命令：" + clip(ev.command, aptCommandBytes)
 	if pkgs != "" && strings.Contains(ev.command, "install") {
 		detail += "；涉及软件包：" + clip(pkgs, aptCommandBytes)
 	}

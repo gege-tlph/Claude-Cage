@@ -42,7 +42,9 @@ export function samplePoints(rect, step = 40) {
 
 // The report for the shell: null hides the window. still: the canvas holds
 // the head's picture (paintStill) and shows it in its place while it moves.
-export function report({ head, shown, canvas, frame, holes, still = false }) {
+// dpr: device pixels per CSS pixel as the page has them (devicePixelRatio),
+// which holds Windows' text size as well as the screen's scale and the zoom.
+export function report({ head, shown, canvas, frame, holes, still = false, dpr }) {
   if (!shown || head < 0 || !canvas) return null;
   const view = intersect(canvas, frame);
   if (!view) return null;
@@ -52,6 +54,7 @@ export function report({ head, shown, canvas, frame, holes, still = false }) {
     clip: box(view),
     holes: holes.map((h) => intersect(h, view)).filter(Boolean).map(box),
     ...(still ? { still: true } : {}),
+    ...(Number.isFinite(dpr) && dpr > 0 ? { dpr } : {}),
   };
 }
 
@@ -133,7 +136,11 @@ const samePlace = (a, b) => Boolean(a && b) && a.left === b.left && a.top === b.
 // head, which the shell can only draw over the page, a frame or more later.
 export function paintStill(client, bitmap) {
   const display = client?._display, size = client?.cageFramebufferSize;
-  if (!display?._drawCtx || !(size?.width > 0 && size?.height > 0)) return "";
+  // A disconnect disposes the display (its buffer 0×0) before the page
+  // stops the tracker: a picture arriving then is not drawn, as flip() could
+  // not copy from that buffer.
+  const buffer = display?._backbuffer;
+  if (!display?._drawCtx || !(size?.width > 0 && size?.height > 0) || !(buffer?.width > 0 && buffer?.height > 0)) return "";
   display._drawCtx.drawImage(bitmap, 0, 0, size.width, size.height);
   display._damage(0, 0, size.width, size.height);
   display.flip();
@@ -217,8 +224,11 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     };
     answer.then(done, done);
   };
+  // A picture not drawn is closed. Drawing can also throw when the display
+  // is torn down meanwhile; the picture then counts as not drawn.
   const draw = (bitmap) => {
-    const size = paint(client, bitmap);
+    let size = "";
+    try { size = paint(client, bitmap); } catch { size = ""; }
     if (size) still = { ...still, bitmap, size };
     else if (still?.bitmap !== bitmap) bitmap.close?.();
   };
@@ -275,7 +285,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     // size: it is drawn again over the whole of it.
     if (still?.bitmap && size && still.size !== sized) draw(still.bitmap);
     const next = report({ head, shown: visible, canvas: rect, frame: bounds, holes,
-      still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size) });
+      still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size), dpr: win.devicePixelRatio });
     if (!sameReport(next, last)) {
       last = next;
       send(next ?? { head, hide: true });
@@ -312,6 +322,9 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (e?.target && screen.contains?.(e.target)) return;
     if (doc.visibilityState !== "hidden" && isShown()) ask();
   };
+  // The shell dropped what it had shown, or can show a head it could not
+  // before: the next report goes to it even when it is the last one sent.
+  const again = () => { last = undefined; stale = true; wake(); };
   // Changes inside the screen (noVNC's cursor) put nothing over it.
   const observer = new win.MutationObserver((records) => {
     const screen = container.querySelector("canvas")?.parentElement;
@@ -322,12 +335,14 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   const sizes = win.ResizeObserver ? new win.ResizeObserver(resized) : null;
   sizes?.observe(container);
   const listen = [[win, "resize", settling], [doc, "scroll", settling], [doc, "visibilitychange", settling],
-    [doc, "pointerdown", pressed],
+    [doc, "pointerdown", pressed], [win, "cage-gpu-heads-report", again],
     ...MOVES.map((type) => [doc, type, moves]), ...SETTLES.map((type) => [doc, type, settling])];
   for (const [target, type, f] of listen) target.addEventListener(type, f, { capture: true, passive: true });
-  const poll = win.setInterval(() => { if (!frame) measure(clock()); }, POLL);
+  // A hidden page runs no animation frames: one asked for stays pending
+  // until the page shows, and the hide is measured here meanwhile.
+  const poll = win.setInterval(() => { if (!frame || doc.visibilityState === "hidden") measure(clock()); }, POLL);
   wake();
-  return () => {
+  const stop = () => {
     stopped = true;
     queued = null;
     win.cancelAnimationFrame(frame);
@@ -338,6 +353,10 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     still?.bitmap?.close?.();
     post({ head, hide: true });
   };
+  // Whether the canvas holds the head's picture as taken less than FRESH ms
+  // ago: else the canvas shows an older one, or none.
+  stop.pictureFresh = () => Boolean(still?.size) && still.at > clock() - FRESH;
+  return stop;
 }
 
 // Asks this computer's shell for the head's picture as it is now. The shell

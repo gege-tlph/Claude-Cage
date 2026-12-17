@@ -53,6 +53,7 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 		}
 	}
 	check(executionFailure("启动环境", errors.New("exit status 1"), "unknown").Error())
+	check(executionFailure("启动环境", errors.New("exit status 22"), "正在验证 Anthropic 安装源…\ncurl: (22) The requested URL returned error: 403").Error())
 	// Failures in three parts (desktop_failure.go): each part needs English.
 	checkFailure := func(err error) {
 		t.Helper()
@@ -68,8 +69,17 @@ func TestFailureMessagesHaveEnglish(t *testing.T) {
 			}
 		}
 	}
+	// A login terminal that ended by itself (terminal_session.go).
+	for _, stage := range []loginFailure{"callback", "exchange", "network", "denied", "unknown"} {
+		checkFailure(stage.failure())
+	}
 	for _, status := range []int{401, 404, 409, 413, 429, 502, 504} {
 		checkFailure(serviceHTTPFailure("传递文件", status))
+	}
+	// The worktree option of a new Claude Code terminal (terminal_worktree.go).
+	for _, err := range []error{errTerminalWorktreeName, errTerminalWorktreeKind, errTerminalWorktreeLauncher,
+		errTerminalWorktreeGit, errTerminalWorktreeLost, errTerminalWorktreeBusy, errTerminalWorktreeReserved} {
+		checkFailure(err)
 	}
 	for _, sent := range []string{"上传窗口已关闭，请重新选择文件", "原文件窗口已关闭", "请先完成已打开的文件窗口", "每个文件不能超过 2 GB", "项目文件夹尚未连接，请重新打开项目", "目标没有接收文件，请点击支持附件的输入框后重试", "上传已取消", "当前窗口没有请求文件夹", "文件夹正在交给应用", "文件位置无法读取", "下载服务不可用", "文件请求过大", "请选择项目文件夹"} {
 		err := fileServiceFailure(400, []byte(sent))

@@ -79,7 +79,7 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	}
 	login := terminal.id
 	if terminal.loginGuestID != "" {
-		// Match the official CLI helper's private browser and cleanup key.
+		// Match the official CLI helper's login and cleanup key.
 		login = terminal.loginGuestID
 	}
 	if a.BrowserProfile {
@@ -93,15 +93,14 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		terminal.loginRequested = time.Now()
 		terminal.mu.Unlock()
 		w.Header().Set("Cache-Control", "no-store")
-		jsonReply(w, map[string]string{"desktop_instance_id": a.DesktopInstanceID, "account_id": a.ID})
+		jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	reuse := s.preferences.ReuseClaudeLogin
-	s.mu.Unlock()
-	open := map[string]any{"login": login, "url": input.URL, "private": !reuse}
+	// The sign-in keeps its cookies with the account (browser-login.mjs),
+	// as an account's own browser does (upstream b1b9c671).
+	open := map[string]any{"login": login, "url": input.URL, "private": false}
 	if a.Source != "" {
 		open["account"] = a.ID
 	}
@@ -143,5 +142,5 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	terminal.loginRequested = time.Now()
 	terminal.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
-	jsonReply(w, map[string]any{"id": tab.ID, "incognito": !reuse})
+	jsonReply(w, map[string]any{"id": tab.ID, "incognito": false})
 }

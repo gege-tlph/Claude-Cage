@@ -12,6 +12,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestos"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
@@ -60,6 +61,7 @@ type Server struct {
 	desktopCatalogRevision atomic.Uint64
 	versionsRevision       atomic.Uint64
 	displayRate            atomic.Int64 // gpu_display.go
+	gpuDisplayOff          atomic.Bool  // gpu_display.go
 	versionsMu             sync.Mutex
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState
@@ -70,6 +72,7 @@ type Server struct {
 	desktopAppExports      desktopAppExports
 	desktopAppUpdates      desktopAppUpdates
 	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	accountBrowserResume   func(context.Context, claudeAccount) error // reopens a pending sign-in page, in tests
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
 	desktopViews           displayViewDemand
@@ -126,6 +129,7 @@ type Server struct {
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
 	preferences                                      Preferences
+	preferencesSave                                  sync.Mutex       // one change of workbench.json at a time (updatePreferences)
 	applied                                          *appliedSettings // restart-time settings in use (restart_pending.go)
 	jobs                                             jobManager
 	desktopOnboardingUntil                           time.Time
@@ -262,7 +266,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		return err
 	}
 	defer lock.Close()
-	if err = lockControllerForStart(lock); err != nil {
+	if err = waitForControllerProbe(func() error { return lockController(lock) }, controllerLockContended); err != nil {
 		if controllerLockContended(err) {
 			return errors.New("此配置已有工作台服务正在运行")
 		}
@@ -275,13 +279,13 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	// restart) names a controller that is gone: holding the lock proves it.
 	// Drop it before binding, so a launcher polling during startup does not
 	// send its old token to this controller and give up on the 401 (#1183).
-	if err := os.Remove(filepath.Join(profile, "control.json")); err != nil && !os.IsNotExist(err) {
+	if err := removeStaleControlRecord(profile); err != nil {
 		return err
 	}
 	if err := store.ImportLegacy(filepath.Dir(configPath)); err != nil {
 		diagnostics.Log("warn", "diagnostics", "legacy log import failed: "+err.Error())
 	}
-	exe, err := os.Executable()
+	exe, err := host.Executable()
 	if err != nil {
 		return err
 	}
@@ -661,6 +665,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-desktop", s.claudeDesktopStatus)
 	mux.HandleFunc("GET /api/claude-desktop/vnc-credentials", s.claudeDesktopCredentials)
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.claudeDesktopVNC)
+	mux.HandleFunc("GET /api/claude-desktop/input", s.claudeDesktopInput)
 	mux.HandleFunc("POST /api/claude-desktop/resize", s.claudeDesktopResize)
 	mux.HandleFunc("POST /api/display/refresh", s.displayRefresh)
 	mux.HandleFunc("POST /api/display/gpu", s.gpuDisplaySwitch)
@@ -676,6 +681,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/clipboard/files/{id}", s.clipboardArchive)
 	mux.HandleFunc("DELETE /api/clipboard/files/{id}", s.clipboardArchive)
 	mux.HandleFunc("POST /api/terminals", s.newTerminal)
+	mux.HandleFunc("POST /api/terminals/dismiss-ended", s.dismissEndedTerminals)
+	mux.HandleFunc("POST /api/terminals/stop-running", s.stopRunningTerminals)
+	mux.HandleFunc("POST /api/terminals/auto-dismiss", s.terminalAutoDismiss)
 	mux.HandleFunc("DELETE /api/terminals/{id}", s.closeTerminal)
 	mux.HandleFunc("POST /api/terminals/{id}/login-link", s.terminalLoginLink)
 	mux.HandleFunc("POST /api/terminals/{id}/metadata", s.terminalSessionMetadata)
@@ -953,6 +961,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		open := s.networkOpenLocked(time.Now())
 		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, Job: s.jobs.snapshot()}
 		s.mu.Unlock()
+		counts := s.terminals.counts()
+		state.Terminals = &counts
 		state.Job.Log = ""
 		jsonReply(w, state)
 		return
@@ -971,6 +981,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	orphaned := !running && s.vmOrphaned()
 	saved := s.savedRestartSettings()
 	gpuUse, gpuInUse := s.runningGPUDisplay(running)
+	untrackedBuild := untrackedBaseBuild(s.profile)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -1007,6 +1018,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
 	}
+	if untrackedBuild != nil {
+		view["untracked_base_build"] = untrackedBuild
+	}
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
@@ -1032,24 +1046,32 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {
-	v, _, ok := s.proposedWithOptions(w, r)
+	v, _, _, ok := s.proposedWithOptions(w, r)
 	return v, ok
 }
 
-func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (savedProfile, bool, bool) {
+// proposedWithOptions reads a settings request over the preferences in
+// force when it came in, and returns those as well: the fields the request
+// leaves alone are theirs, so a save writes back only what differs from
+// them.
+func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (savedProfile, Preferences, bool, bool) {
 	var input struct {
 		Settings
-		SaveStaticDraft bool `json:"save_static_draft"`
+		// An older window still sends the removed login setting; each
+		// sign-in now keeps its cookies with its account (upstream b1b9c671).
+		LegacyLoginPreference *bool `json:"reuse_claude_login,omitempty"`
+		SaveStaticDraft       bool  `json:"save_static_draft"`
 	}
 	// Older clients omit preferences introduced after their release.
 	s.mu.Lock()
+	base := s.preferences
 	input.MobileRelay = s.preferences.MobileRelay
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.ProjectFileCache = s.preferences.ProjectFileCache
 	input.GPUDisplay = s.preferences.GPUDisplay
-	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn
+	autoDismissHostTerminals := s.preferences.AutoDismissHostTerminals
 	densityChecked := s.preferences.DisplayDensityChecked
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
@@ -1068,24 +1090,26 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 		input.DNSBootstrapURLs = current.DNS.BootstrapURLs()
 	}
 	if !readJSON(w, r, &input) {
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
 	// The tools that act on this computer have their own route, open only to
 	// this computer's window; saving settings never changes them.
 	input.HostTools, input.HostPluginsOff, input.HostModeOn = hostTools, hostPluginsOff, hostModeOn
+	// 本机 Claude 退出后关闭标签 has its own switch and route as well.
+	input.AutoDismissHostTerminals = autoDismissHostTerminals
 	input.DisplayDensityChecked = densityChecked
 	input.settleDisplay()
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		requestError(w, err)
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
 	c, p, err := proposedSettings(input.Settings, old, s.profile)
 	if err != nil {
 		requestError(w, err)
-		return savedProfile{}, false, false
+		return savedProfile{}, base, false, false
 	}
-	return savedProfile{c, p}, input.SaveStaticDraft, true
+	return savedProfile{c, p}, base, input.SaveStaticDraft, true
 }
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.proposed(w, r)
@@ -1102,9 +1126,10 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	// A candidate bootstrap DNS is tested on an isolated preflight core, so the
-	// active core is only rebound when the probe will actually use it.
-	if !needsBootstrapPreflight(old, v.Config, p) {
+	// A candidate bootstrap DNS or card is tested on an isolated preflight
+	// core, so the active core is only rebound when the probe will actually
+	// use it.
+	if !s.needsCandidatePreflight(old, v.Config, p, v.Preferences) {
 		// A stopped environment has no running core to verify the exit with.
 		if !s.vmRunning() {
 			checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -1143,15 +1168,25 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 				err = usererror.Fail("验证代理出口", reason, "稍后再验证一次", err).WithLevel(usererror.LevelWarn)
 			}
 		}
+		// Keep the observed address out of errors, logs and diagnostics. Only
+		// the agent probe receives structured evidence on a failed lookup.
+		var lookup *exitpolicy.LocationLookupError
+		if requestInitiator(r) == jobInitiatorAgent && loc.IP != "" && errors.As(err, &lookup) {
+			w.Header().Set(measuredIPHeader, loc.IP)
+			w.Header().Set(locationErrorHeader, lookup.Code)
+		}
 		requestError(w, err)
 		return
 	}
 	jsonReply(w, loc)
 }
 
+var checkDNSEndpoints = cage.CheckDNS
+
 // dnsCheck queries a settings draft's encrypted DNS endpoints for the Debian
 // source through the selected proxy. A first installation whose APT cannot
-// resolve can test and change them before continuing (#815).
+// resolve can test and change them before continuing (#815). A draft that
+// binds another card is checked through a core of its own on that card.
 func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.proposed(w, r)
 	if !ok {
@@ -1163,8 +1198,22 @@ func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
+	if s.outboundInterfaceChanged(v.Preferences) {
+		p, err := managedproxy.Applied(s.profile, v.Config.ProxyURL, v.Config.ProxyRevision)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		preflight, err := s.startCandidateProxy(ctx, p, v.Config, v.Preferences)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		defer preflight.Close()
+		v.Config.ProxyURL = preflight.Endpoint
+	}
 	started := time.Now()
-	checks, err := cage.CheckDNS(ctx, v.Config, cage.DNSCheckHost)
+	checks, err := checkDNSEndpoints(ctx, v.Config, cage.DNSCheckHost)
 	if err != nil {
 		requestError(w, err)
 		return
@@ -1176,15 +1225,15 @@ func (s *Server) dnsCheck(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, reply)
 }
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
-	v, saveStaticDraft, ok := s.proposedWithOptions(w, r)
+	// previous is what the request was read over: a switch saved on its own
+	// while the request came in (本机 Claude 退出后关闭标签) is not in it,
+	// so the save leaves that switch alone.
+	v, previous, saveStaticDraft, ok := s.proposedWithOptions(w, r)
 	if !ok {
 		return
 	}
 	kind := "settings"
 	old, err := loadConfig(s.configPath)
-	s.mu.Lock()
-	previous := s.preferences
-	s.mu.Unlock()
 	if err == nil && !environmentSettingsChanged(old, previous, v) && previous.Workspace != v.Preferences.Workspace {
 		kind = "project"
 	}
@@ -1192,7 +1241,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		v.Preferences.BrowserHomeURL = s.preferences.BrowserHomeURL
 		s.mu.Unlock()
-		return s.applyWithOptions(v, true, saveStaticDraft)
+		return s.applyFrom(v, &previous, true, saveStaticDraft)
 	})
 }
 func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
@@ -1363,7 +1412,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	initiator := requestInitiator(r)
-	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), "base-building"} {
+	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), baseBuildInstance} {
 		if owner := cage.InstanceJobID(filepath.Join(s.profile, "state"), name); owner != "" {
 			_ = cage.RequestJobStop(s.profile, owner)
 		}

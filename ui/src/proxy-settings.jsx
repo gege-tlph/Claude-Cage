@@ -38,7 +38,7 @@ import "./proxy-layout.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
-import { isSourceFormDirty } from "./proxy-source-form.mjs";
+import { editableSourceNodes, isSourceFormDirty, nodeEditChanges, nodeEditOf } from "./proxy-source-form.mjs";
 import { FailureCard } from "./failure-card";
 import { failureOf } from "./failure-text.mjs";
 import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, repairAfterRouteDropped, restartEnvironment, restoreFerry } from "./failure-flows.mjs";
@@ -46,7 +46,7 @@ import { StatusIcon } from "./status-icon";
 import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
-import { choose, toChain, toSingle } from "./proxy-route.mjs";
+import { appliedRouteSourceErrors, choose, nodeLabel, nodeRowState, toChain, toSingle } from "./proxy-route.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { canTestLatency } from "./action-availability.mjs";
 import { withHttps } from "./web-address.mjs";
@@ -99,6 +99,10 @@ const emptyManual = {
 // first run it keeps its own 应用代理 row.
 // availability: the workbench's state (action-availability.mjs), for the
 // latency tests (canTestLatency, as the status bar asks it).
+// The label of a failed delay test, from the server's fixed code.
+export const delayFailureLabel = (failure) =>
+  ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
+
 export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
@@ -119,7 +123,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [notice, setNotice] = useState(""),
     [delays, setDelays] = useState({}),
     [fastest, setFastest] = useState(""),
-    [nodeEdit, setNodeEdit] = useState({ id: "", server: "", port: "" }),
+    [nodeEdit, setNodeEdit] = useState(nodeEditOf(null)),
     [connections, setConnections] = useState({ connections: [] }),
     [logs, setLogs] = useState([]),
     [port, setPort] = useState("17896"),
@@ -294,16 +298,17 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         // Imports report their counts; other actions show their result in
         // the summary and lists, so no "done" line lingers below (S4). A
         // confirmed update says the network is off only once it is.
+        const dropped = input.confirm_refresh && !updated.selected && !updated.network_open;
         setNotice(
           importedSource && !input.confirm_refresh
             ? tr("已导入 {0} 个节点，跳过 {1} 个", importedSource.nodes.length, importedSource.skipped?.length || 0)
-            : action === "refresh" && input.confirm_refresh && !updated.selected && !updated.network_open
-              ? tr("订阅已更新，网络已断开")
+            : dropped
+              ? action === "refresh" ? tr("订阅已更新，网络已断开") : tr("配置已导入，网络已断开")
               : "",
         );
         setDelays({});
         if (action === "import") { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); }
-        if (action === "import-local") { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); setNotice(tr("配置已导入")); }
+        if (action === "import-local" && !input.confirm_refresh) { setTab("nodes"); setSearch(""); setSource(""); setRegion(""); setNotice(tr("配置已导入")); }
       }
       return true;
     } catch (e) {
@@ -314,19 +319,20 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       if (alive.current) setPending("");
     }
   };
-  // An update without a node of the applied route (#1136) keeps the old
-  // configuration unless the user accepts disconnecting: the second update
-  // clears the whole route. A Ferry chain is then paired again from the
-  // updated nodes; otherwise the network stays closed until a node is
-  // applied. Cancel keeps the failure on the page.
-  const refreshSource = async (input) => {
-    if (await mutate("refresh", input)) return true;
+  // An update, or a local re-import, without a node of the applied route
+  // (#1136) keeps the old configuration unless the user accepts
+  // disconnecting: the second request clears the whole route. A Ferry chain
+  // is then paired again from the updated nodes; otherwise the network stays
+  // closed until a node is applied. Cancel keeps the failure on the page.
+  const updateSource = async (action, input) => {
+    if (await mutate(action, input)) return true;
     const jobID = failedRefreshJob.current;
     if (!jobID || !alive.current) return false;
     const { ferry, ok } = await confirmRouteRemoved(api, (options) =>
-      onConfirm({ ...options, title: tr(options.title), body: tr(options.body), confirm: tr(options.confirm) }));
+      onConfirm({ ...options, title: tr(options.title), body: tr(options.body), confirm: tr(options.confirm) }),
+    { local: action === "import-local" });
     if (!ok) return false;
-    if (!(await mutate("refresh", { id: input.id, confirm_refresh: jobID }))) return false;
+    if (!(await mutate(action, { id: input.id, confirm_refresh: jobID }))) return false;
     try {
       if (ferry) {
         setPending("ferry-repair");
@@ -345,11 +351,13 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (alive.current) {
       setTab("nodes");
       setSearch("");
-      setSource(input.id);
+      // A local import names its configuration, not the source.
+      setSource(action === "refresh" ? input.id : "");
       setRegion("");
     }
     return true;
   };
+  const refreshSource = (input) => updateSource("refresh", input);
   const applyRoute = async (nodeIDs) => {
     if (
       (!proxy.active && !needsMigration || Number(port) !== proxy.port) &&
@@ -396,7 +404,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               // failures; keep its reason instead of a fixed guess.
               delayReasons.current[id] = e.message;
               if (alive.current)
-                setDelays((old) => ({ ...old, [id]: "不可用 / 未载入" }));
+                setDelays((old) => ({ ...old, [id]: delayFailureLabel(e.delayFailure) }));
             }
           }
         }),
@@ -436,7 +444,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             delete delayReasons.current[result.node_id];
             delayTargets.current[result.node_id] = result.target;
           } else delayReasons.current[result.node_id] = result.error;
-          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : "不可用 / 未载入" }));
+          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : delayFailureLabel(result.failure) }));
         },
       });
       const pick = pickRelay({ region, candidates, results });
@@ -504,10 +512,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     }
     importPhase.finish(await mutate(form.id ? "edit" : "import", value));
   };
-  const editNodeAddress = () => {
-    const port = Number(nodeEdit.port);
-    if (!nodeEdit.id || !nodeEdit.server.trim() || !Number.isInteger(port) || port < 1 || port > 65535) return;
-    mutate("edit-node", { id: form.id, node_id: nodeEdit.id, server: nodeEdit.server.trim(), server_port: port });
+  // 编辑来源's node editor: a node's address (local sources) and a REALITY
+  // node's X25519-MLKEM768 choice; saving sends only what changed.
+  const editedSource = form?.id ? { ...proxy?.sources?.find((src) => src.id === form.id), remote: form.remote } : null;
+  const nodeChange = nodeEditChanges(editedSource, nodeEdit);
+  const saveNode = () => {
+    if (nodeChange.changed && nodeChange.valid) mutate("edit-node", nodeChange.input);
   };
   const savedRoute = hopsFromProxy(proxy) || (proxy?.route?.length
     ? proxy.route
@@ -641,16 +651,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     if (route.length === 1 && id === savedRoute.at(-1) && savedRoute.length === 1) return editRoute({ route: savedRoute, active: -1 });
     editRoute(choose(route, activeHop, id));
   };
-  const nodeState = (n) => {
-    if (n.blocked_reason) return { icon: "idle" };
-    const at = route.indexOf(n.id), applied = active && savedRoute.indexOf(n.id);
-    if (routeChanged && at >= 0) {
-      const role = route.length > 1 ? (at === route.length - 1 ? tr("出口") : tr("前置")) : "";
-      return { icon: "selected", tag: role ? tr("{0} · 待应用", role) : tr("待应用"), kind: "pending" };
-    }
-    if (active && applied >= 0) return { icon: "done", tag: applied === savedRoute.length - 1 ? tr("当前出口") : tr("当前前置"), kind: "current" };
-    return { icon: "idle" };
-  };
+  const nodeState = (n) => nodeRowState(n, { route, savedRoute, active, routeChanged }, tr);
   const exitSlot = route.length === 1 || activeHop === route.length - 1 || (activeHop < 0 && !route.at(-1));
   const pickLabel = activeHop >= 0 && route.length ? (activeHop === route.length - 1 ? "选择出口" : "选择前置") : "";
   const renderNodeRow = (n) => {
@@ -683,7 +684,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </small>
           </span>
         </button>
-        {state.tag ? <span className={`proxy-node-role ${state.kind}`}>{state.tag}</span>
+        {state.tag ? <span className={`proxy-node-role ${state.kind}`} title={state.title}>{state.tag}</span>
           : n.relay && <span className="proxy-node-role">{tr("本机中转")}</span>}
         <span className="proxy-delay" title={n.blocked_reason ? undefined : (delayReasons.current[n.id] ? localizeBackendMessage(delayReasons.current[n.id], tr) : delayTargets.current[n.id] || undefined)}>
           {!n.blocked_reason && (delays[n.id] ? tr(delays[n.id]) : tr("未测速"))}
@@ -738,6 +739,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       disabled={
         busy ||
         readingFile ||
+        (form.id && nodeChange.changed) ||
         (!form.id &&
           (mode === "url"
             ? !form.url.trim() || !form.name
@@ -882,7 +884,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
-          {thisComputer && <LocalConfigImport busy={busy} onImport={id => mutate("import-local", { id })}
+          {thisComputer && <LocalConfigImport busy={busy} onImport={id => updateSource("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
           <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
@@ -986,11 +988,16 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </ActionButton>
                 </div>
               </div>}
-              {proxy.route_error && !needsMigration && (
+              {proxy.route_error && proxy.route_error !== error && !needsMigration && (
                 <p role="alert" className="proxy-source-error">
                   <SafetyMessage message={proxy.route_error} />
                 </p>
               )}
+              {!needsMigration && appliedRouteSourceErrors(proxy).filter((s) => s.error !== error).map((s) => (
+                <p key={s.id} role="alert" className="proxy-source-error">
+                  {s.name} · {localizeBackendMessage(s.error, tr)}
+                </p>
+              ))}
               {failureBlock("error-message")}
             </section>
           )}
@@ -1216,8 +1223,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                       interval_hours: s.interval_hours,
                       remote: s.remote,
                     });
-                    const first = !s.remote && s.nodes[0];
-                    setNodeEdit(first ? { id: first.id, server: String(first.server ?? ""), port: String(first.port ?? "") } : { id: "", server: "", port: "" });
+                    setNodeEdit(nodeEditOf(editableSourceNodes(s)[0]));
                     setMode("url");
                   }}
                 >
@@ -1377,53 +1383,64 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </label>
                 </>
               )}
-              {form.id && !form.remote && (() => {
-                const source = proxy.sources.find((src) => src.id === form.id);
-                const nodesOfSource = source?.nodes ?? [];
-                return (
-                  <>
-                    <div className="proxy-node-edit">
-                      <strong>{tr("修改节点地址")}</strong>
-                      <div className="field-row">
-                        <label>
-                          {tr("节点")}
-                          <InlineSelect
-                            aria-label={tr("节点")}
-                            value={nodeEdit.id}
-                            disabled={busy}
-                            onValueChange={(value) => {
-                              const n = nodesOfSource.find((x) => x.id === value);
-                              setNodeEdit({ id: value, server: String(n?.server ?? ""), port: String(n?.port ?? "") });
-                            }}
-                          >
-                            {nodesOfSource.map((n) => (
-                              <option key={n.id} value={n.id}>{n.name}</option>
-                            ))}
-                          </InlineSelect>
-                        </label>
-                        <label>
-                          {tr("服务器")}
-                          <input value={nodeEdit.server} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, server: e.target.value })} />
-                        </label>
-                        <label>
-                          {tr("端口")}
-                          <input inputMode="numeric" value={nodeEdit.port} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, port: e.target.value })} />
-                        </label>
-                      </div>
-                      <button type="button" disabled={busy || !nodeEdit.id || !nodeEdit.server.trim() || !nodeEdit.port} onClick={editNodeAddress}>
-                        {tr("保存地址")}
-                      </button>
-                    </div>
-                    <ProxyYAMLInput
-                      content={form.content}
-                      disabled={busy}
-                      onReadingChange={setReadingFile}
-                      onContentChange={(content) => setForm((old) => ({ ...old, content }))}
-                      onFileRead={(_, content) => setForm((old) => ({ ...old, content }))}
-                    />
-                  </>
-                );
+              {form.id && (() => {
+                const nodesOfSource = editableSourceNodes(editedSource);
+                const node = nodesOfSource.find((item) => item.id === nodeEdit.id);
+                const reality = Boolean(node?.reality_mlkem);
+                return node && <div className="proxy-node-edit">
+                  <strong>{reality ? tr("节点配置") : tr("修改节点地址")}</strong>
+                  <div className="field-row">
+                    <label>
+                      {tr("节点")}
+                      <InlineSelect
+                        aria-label={tr("节点")}
+                        value={nodeEdit.id}
+                        disabled={busy}
+                        onValueChange={(value) => setNodeEdit(nodeEditOf(nodesOfSource.find((x) => x.id === value)))}
+                      >
+                        {nodesOfSource.map((n) => (
+                          <option key={n.id} value={n.id}>{nodeLabel(n, tr)}</option>
+                        ))}
+                      </InlineSelect>
+                    </label>
+                    {reality && <label title={tr("选「始终开启」或「始终关闭」后，来源刷新时保留这个选择")}>
+                      X25519-MLKEM768
+                      <InlineSelect
+                        aria-label="X25519-MLKEM768"
+                        value={nodeEdit.exchange}
+                        disabled={busy}
+                        onValueChange={(value) => setNodeEdit({ ...nodeEdit, exchange: value })}
+                      >
+                        <option value="source">{tr("跟随来源")}</option>
+                        <option value="on">{tr("始终开启")}</option>
+                        <option value="off">{tr("始终关闭")}</option>
+                      </InlineSelect>
+                    </label>}
+                    {!form.remote && <>
+                      <label>
+                        {tr("服务器")}
+                        <input value={nodeEdit.server} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, server: e.target.value })} />
+                      </label>
+                      <label>
+                        {tr("端口")}
+                        <input inputMode="numeric" value={nodeEdit.port} disabled={busy} onChange={(e) => setNodeEdit({ ...nodeEdit, port: e.target.value })} />
+                      </label>
+                    </>}
+                  </div>
+                  <button type="button" disabled={busy || !nodeChange.changed || !nodeChange.valid} onClick={saveNode}>
+                    {reality ? tr("保存节点设置") : tr("保存地址")}
+                  </button>
+                </div>;
               })()}
+              {form.id && !form.remote && (
+                <ProxyYAMLInput
+                  content={form.content}
+                  disabled={busy}
+                  onReadingChange={setReadingFile}
+                  onContentChange={(content) => setForm((old) => ({ ...old, content }))}
+                  onFileRead={(_, content) => setForm((old) => ({ ...old, content }))}
+                />
+              )}
               {mode === "file" && !form.id && (
                 <ProxyYAMLInput
                   content={form.content}

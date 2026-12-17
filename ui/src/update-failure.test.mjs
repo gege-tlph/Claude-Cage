@@ -12,6 +12,9 @@ test("update failures read as warnings with a retry", () => {
   assert.equal(manual.level, "info");
   assert.deepEqual(manual.tools, ["releases"]);
   assert.equal(updateFailure("更新未完成：原应用无法恢复。程序备份保留在 D:/backup", "failed"), null);
+  const installed = updateFailure("更新失败，原因是已安装 0.4.0，不需要这次更新。解决建议：重新启动 Cage lite。", "failed");
+  assert.equal(installed.reason, "原因是已安装 0.4.0，不需要这次更新");
+  assert.deepEqual(installed.tools, [], "retrying finds the installed version again");
 });
 
 test("the first line stands alone", () => {

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -228,16 +227,12 @@ func (s *Server) chooseDebianMirror(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Debian 软件源只能选择官方源优先、指定国内镜像优先或固定官方源。", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	next.DebianMirror = input.Preference
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		p.DebianMirror = input.Preference
+		return true, nil
+	}); err != nil {
 		requestError(w, errors.New("保存软件源选择失败，请重试"))
 		return
 	}
-	s.mu.Lock()
-	s.preferences = next
-	s.mu.Unlock()
 	jsonReply(w, map[string]any{"preference": input.Preference, "decided": true})
 }

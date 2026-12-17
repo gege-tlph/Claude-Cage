@@ -148,8 +148,13 @@ cage_prepare_debian_sources() { :; }
 			os.WriteFile(filepath.Join(root, "installed"), nil, 0o644)
 			os.WriteFile(filepath.Join(root, "accounts"), nil, 0o644)
 			out, recorded = run(t, root, c.env, 0)
-			if strings.Contains(out, "CAGE_") {
+			if strings.Contains(out, "CAGE_STEP") || strings.Contains(out, "CAGE_GPU_DISPLAY restart") {
 				t.Errorf("second run named steps or asked for a restart with nothing to install:\n%s", out)
+			}
+			// A start tells whether the outputs' service runs; the base
+			// build, which starts nothing, does not.
+			if told := strings.Contains(out, "CAGE_GPU_DISPLAY off\n"); told != (c.name == "device") {
+				t.Errorf("the service's state told %v:\n%s", told, out)
 			}
 			for _, unwanted := range []string{"apt-get", "update-grub", "daemon-reload", "groupadd", "useradd"} {
 				if strings.Contains(recorded, unwanted) {
@@ -210,6 +215,10 @@ cage_prepare_debian_sources() { :; }
 		}
 		if !strings.Contains(recorded, "-o APT::Update::Error-Mode=any update") {
 			t.Fatalf("no index update before the second try:\n%s", recorded)
+		}
+		// The status bar learns that the outputs' service does not run.
+		if !strings.Contains(out, "CAGE_GPU_DISPLAY off\n") {
+			t.Fatalf("the service's state was not told:\n%s", out)
 		}
 	})
 }

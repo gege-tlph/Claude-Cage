@@ -33,6 +33,8 @@ internal static partial class UpdatePolicy
         return [match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value, pre];
     }
 
+    public static bool IsVersion(string value) => VersionParts(value) != null;
+
     private static int Number(string a, string b) => a.Length != b.Length
         ? a.Length.CompareTo(b.Length) : string.CompareOrdinal(a, b);
 

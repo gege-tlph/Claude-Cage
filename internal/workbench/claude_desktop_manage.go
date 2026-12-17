@@ -1,8 +1,6 @@
 package workbench
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -79,19 +77,8 @@ func (s *Server) checkClaudeDesktop() (installed, latest string, err error) {
 	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), desktopAppCheckLimit)
 	defer cancel()
-	var output bytes.Buffer
 	script := cfg.GuestProfile.Linux(linuxAptLatest + claudeDesktopCheck)
-	runErr := runMaintenanceScriptWith(ctx, s.configPath, cfg, script, maintenanceOptions{desktopApp: true, check: true}, &output, &output)
-	text := output.String()
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if value, ok := strings.CutPrefix(line, "CAGE_INSTALLED "); ok {
-			installed = value
-		} else if value, ok := strings.CutPrefix(line, "CAGE_LATEST "); ok {
-			latest = value
-		}
-	}
+	installed, latest, text, runErr := runUpdateCheck(ctx, s.configPath, cfg, script, maintenanceOptions{desktopApp: true, check: true})
 	if runErr == nil && latest != "" {
 		return installed, latest, nil
 	}
@@ -102,7 +89,7 @@ func (s *Server) checkClaudeDesktop() (installed, latest string, err error) {
 // instance runs; the default instance's chosen sets of data after.
 func (s *Server) removeClaudeDesktop(data, records bool) error {
 	s.setMessage("正在卸载 Claude Desktop…")
-	if err := s.runDesktopAppScript(claudeDesktopRemove, 5*time.Minute); err != nil {
+	if err := s.runDesktopAppScript(cage.APTFunctions+claudeDesktopRemove, 5*time.Minute); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return err
 		}

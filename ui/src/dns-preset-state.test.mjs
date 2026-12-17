@@ -96,4 +96,7 @@ test("a result belongs to the endpoints it checked", () => {
   assert.notEqual(dnsCheckKey(draft), dnsCheckKey({ ...draft, dns_url: "https://9.9.9.9/dns-query" }));
   assert.notEqual(dnsCheckKey(draft), dnsCheckKey({ ...draft, dns_public_fallback: false }));
   assert.notEqual(dnsCheckKey(draft), dnsCheckKey({ ...draft, dns_fallback_urls: [] }));
+  // The check runs on the draft's adapter.
+  assert.equal(dnsCheckKey(draft), dnsCheckKey({ ...draft, outbound_interface: "" }));
+  assert.notEqual(dnsCheckKey(draft), dnsCheckKey({ ...draft, outbound_interface: "WLAN" }));
 });

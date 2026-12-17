@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 func TestResourceAllocationSaveAndStartup(t *testing.T) {
@@ -208,5 +210,26 @@ func TestWindowsAutomaticMemoryForStoppedAndRunningVM(t *testing.T) {
 			// The running VM was manually sized before the user restored auto.
 			check(7, true)
 		}
+	}
+}
+
+// The host's partition table refusal comes after the environment shrank its
+// file system: the failure says what changed and what did not.
+func TestColdShrinkTableRefusalSaysWhatChanged(t *testing.T) {
+	refusal := &cage.DiskTableCheckError{Err: errors.New("partition 2 (LBA 262144..33558527) exceeds target disk usable end 33554398")}
+	got, ok := usererror.AsFailure(coldShrinkFailure(16, refusal))
+	if !ok {
+		t.Fatalf("not a failure: %v", got)
+	}
+	want := "缩小硬盘失败，原因是硬盘分区表校验没有通过（目标 16 GiB），硬盘文件没有截断，环境里的文件系统已缩小。解决建议：启动环境继续使用。"
+	if got.Error() != want || strings.Join(got.Tools, ",") != usererror.ToolStart || !errors.Is(got, refusal) {
+		t.Fatalf("failure = %q %v, want %q", got.Error(), got.Tools, want)
+	}
+	if strings.Contains(got.Error(), "未作改动") || strings.Contains(got.Error(), "原磁盘") {
+		t.Fatalf("failure claims an untouched disk: %q", got.Error())
+	}
+	other := errors.New("truncate: access denied")
+	if err := coldShrinkFailure(16, other); err != other {
+		t.Fatalf("other errors changed: %v", err)
 	}
 }

@@ -6,12 +6,15 @@ import { useTranslation } from "./interface-language.mjs";
 import { DNSCheckResults, DNSField, DNSPreset, quad9Tool, useDNSCheck } from "./dns-preset";
 import { hostOf } from "./dns-preset-state.mjs";
 import { settingChanged } from "./settings-pending.mjs";
+import { OutboundInterfaceRow } from "./outbound-interface";
 
 // Encrypted DNS on the first-run proxy step. APT in the first installation
 // resolves through these endpoints, so when it cannot, they can be tested
 // through the applied node and changed here before continuing (#815). A
 // preset beside each field fills it in; when every endpoint's handshake is
-// cut off, the failure offers Quad9 (upstream 9920f8b8).
+// cut off, the failure offers Quad9 (upstream 9920f8b8). 出口网卡 comes
+// first: a VPN or a second adapter can keep the check from passing on the
+// adapter chosen by route, and the settings page is not reachable yet.
 export function InitializationDNS({ status, disabled, open }) {
   const tr = useTranslation();
   const [saved, setSaved] = useState(null);
@@ -35,7 +38,7 @@ export function InitializationDNS({ status, disabled, open }) {
   if (!draft) return error ? <p role="alert" className="error-message"><SafetyMessage message={error} /></p>
     : <details className="initialization-dns" aria-busy="true"><summary>{tr("加密 DNS")}</summary></details>;
   const busy = disabled || dns.checking || Boolean(jobId) || Boolean(status.job?.running);
-  const dirty = ["dns_url", "dns_fallback_urls"].some((key) => settingChanged(key, draft, saved));
+  const dirty = ["outbound_interface", "dns_url", "dns_fallback_urls"].some((key) => settingChanged(key, draft, saved));
   const update = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setError("");
@@ -52,6 +55,8 @@ export function InitializationDNS({ status, disabled, open }) {
 
   return <details className="initialization-dns" open={open || undefined}>
     <summary>{tr("加密 DNS")}<small>{hostOf(saved.dns_url)}</small></summary>
+    <OutboundInterfaceRow field value={draft.outbound_interface ?? ""} disabled={busy}
+      onChange={(next) => update("outbound_interface", next)} />
     <DNSField name={tr("加密 DNS")} preset={<DNSPreset draft={draft} update={update} disabled={busy} />}>
       <input aria-label={tr("加密 DNS")} value={draft.dns_url} onChange={(e) => update("dns_url", e.target.value)} disabled={busy} spellCheck="false" />
     </DNSField>

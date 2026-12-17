@@ -11,10 +11,9 @@ if [[ $id == default && $scope == restore-default ]]; then
   # Bring back a deleted or merged default Desktop (upstream 5f976a4e): its
   # old Electron profile, if any, moves to an archive. Account Desktops'
   # homes, Claude Code data and the keyrings stay where they are. The unit
-  # exists only once Desktop has opened (#1476). Same command as
-  # stopDefaultDesktop in claude_desktop.go: exit 5 means the unit is not
-  # loaded, so nothing is running (#1577).
-  if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service || [ $? -eq 5 ]; fi
+  # exists only once Desktop has opened (#1476); stop_default_desktop skips
+  # only an explicit not-found and fails the restore otherwise (#1480).
+  stop_default_desktop
   /usr/bin/python3 -I - <<'PYRESTORE'
 import os
 import tempfile
@@ -80,8 +79,14 @@ if [[ $scope == delete ]]; then
   sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
   if [[ -d $base ]]; then
     exec 9>&-
-    chmod -R u+rwX -- "$base" 2>/dev/null || :
-    rm -rf -- "$base"
+    if [[ $profile == persistent ]]; then
+      # The account's browser stays: Chromium and its keyring in home/.
+      # Only Desktop's own data goes.
+      rm -rf -- "$base/data" "$base/home/.config/Claude" "$base/home/.cache/Claude" "$base/home/.local/share/Claude"
+    else
+      chmod -R u+rwX -- "$base" 2>/dev/null || :
+      rm -rf -- "$base"
+    fi
   fi
   exit 0
 fi
@@ -100,6 +105,12 @@ else
   [[ $profile == persistent ]]
 fi
 if systemctl is-active --quiet "$unit.service"; then
+  # A Desktop started before its account had a browser serves none; it
+  # closes first (the controller names it: errAccountBrowserDesktop).
+  if [[ $action == browser && ! -S "$runtime/account-browser.sock" ]]; then
+    echo desktop-without-browser >&2
+    exit 1
+  fi
   if [[ $action != start || ! -f "$runtime/browser-only" ]]; then exit 0; fi
   # Switch from the standalone browser to Desktop. Both use the existing
   # Chromium directory and the same network scope.
@@ -250,7 +261,23 @@ dpi=$(awk -v scale="$display_scale" 'BEGIN {printf "%.0f", scale * 96 * 1024}')
 # Start with the logical size an earlier version had at 96 DPI.
 geometry=$(awk -v scale="$display_scale" 'BEGIN {printf "%dx%d", 1280 * scale, 800 * scale}')
 /usr/local/libexec/display-server -displayfd 3 3>"$XDG_RUNTIME_DIR/display" -geometry "$geometry" -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -auth "$XAUTHORITY" -nolisten tcp -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" &
-for _ in {1..100}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .05; done
+display_pid=$!
+# On a GPU output the number comes once the outputs' service has answered,
+# which gpu-display x waits up to 30 s for before it becomes Xtigervnc.
+for _ in {1..900}; do
+  test -s "$XDG_RUNTIME_DIR/display" && break
+  kill -0 "$display_pid" 2>/dev/null || break
+  sleep .05
+done
+if ! test -s "$XDG_RUNTIME_DIR/display"; then
+  if kill -0 "$display_pid" 2>/dev/null; then
+    echo "display server gave no display number within 45 s" >&2
+  else
+    wait "$display_pid" && status=0 || status=$?
+    echo "display server exited with status $status before giving a display number" >&2
+  fi
+  exit 1
+fi
 export DISPLAY=":$(cat "$XDG_RUNTIME_DIR/display")"
 xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
 # The environment file's values win over the unit's own Environment=, so the

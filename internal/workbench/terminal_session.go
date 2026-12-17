@@ -3,11 +3,15 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 var errTerminalInputFull = errors.New("terminal input queue is full")
@@ -19,6 +23,10 @@ type terminalPTY interface {
 	Kill() error
 }
 
+// normalExit is set only when the process ended by itself with status 0; a
+// stop, host disconnect, lock or input failure closes the PTY first.
+// hostStarted records launch provenance. hostInput is cleared when the host
+// terminal detaches, so it cannot identify the launcher afterwards.
 type terminalSession struct {
 	backgroundLogin       bool
 	mu                    sync.Mutex
@@ -31,21 +39,26 @@ type terminalSession struct {
 	workspace             string
 	kind, claudeAccountID string
 	loginGuestID          string
+	browserInstanceID     string // the account browser a login terminal's sign-in opens in
 	physicalProfile       string
 	loginRequested        time.Time
 	loginPrefix           int
 	loginLinkMu           sync.Mutex
 	loginLinkCleanup      sync.Once
 	claudeAccountSource   string
+	worktree              string // Claude Code worktree name of the session it serves.
 	cmd                   *exec.Cmd
 	file                  terminalPTY
 	history               []byte
 	written               uint64 // output bytes read so far; history holds the last of them
 	loginNotice           string
+	loginPending          bool // a Code login may still launch its replacement
 	dismissed             bool
 	exitOK                bool
 	exitCode              int
+	normalExit            bool
 	hostInput             bool
+	hostStarted           bool
 	closed                bool
 	clients               map[*terminalViewer]bool
 	done                  chan struct{}
@@ -64,23 +77,32 @@ func (t *terminalSession) accountID() string {
 func (t *terminalSession) ended() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.closed {
+	return t.endedLocked()
+}
+
+// The PTY can be closing while its process and final output are still pending.
+func (t *terminalSession) endedLocked() bool {
+	if !t.closed || t.done == nil {
+		return t.closed
+	}
+	select {
+	case <-t.done:
+		return true
+	default:
 		return false
 	}
-	if t.done != nil {
-		select {
-		case <-t.done:
-		default:
-			return false
-		}
-	}
-	return true
+}
+
+// A managed Claude terminal may have returned to its shell after /exit.
+func (t *terminalSession) activityLocked() (ended, claudeRunning bool) {
+	ended = t.endedLocked()
+	return ended, !ended && t.kind == "claude" && !t.conversationEnded
 }
 
 func (t *terminalSession) replaceable() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.closed && !t.dismissed && t.kind == "claude-login"
+	return t.closed && !t.dismissed && t.loginPending
 }
 
 func (t *terminalSession) ownsConversation() bool {
@@ -96,18 +118,16 @@ func newTerminalSession(file terminalPTY) *terminalSession {
 func (t *terminalSession) summary() map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	closed := t.closed
-	if t.done != nil {
-		select {
-		case <-t.done:
-			closed = true
-		default:
-			closed = false
-		}
-	}
-	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "workspace": t.workspace, "kind": t.kind,
+	closed, claudeRunning := t.activityLocked()
+	// stopping: its stop was asked for and its process has not ended yet.
+	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "stopping": t.closed && !closed, "workspace": t.workspace, "kind": t.kind,
 		"claude_account_id": t.claudeAccountID, "claude_account_source": t.claudeAccountSource, "cli_session_id": t.sharedID, "paused": t.paused,
-		"background_login": t.backgroundLogin, "login_notice": t.loginNotice, "cli_starting": t.cliStartupPendingLocked(), "host_input": t.hostInput}
+		"background_login": t.backgroundLogin, "login_notice": t.loginNotice, "cli_starting": t.cliStartupPendingLocked(), "host_input": t.hostInput,
+		"worktree": t.worktree, "browser_instance_id": t.browserInstanceID,
+		// generation tells a login tab from the terminal that later replaces
+		// it under the same ID; bulk actions name both values.
+		"host_started": t.hostStarted, "generation": t.creationOrder,
+		"claude_running": claudeRunning, "login_pending": t.loginPending}
 }
 
 func (t *terminalSession) cliStartupPendingLocked() bool {
@@ -130,11 +150,34 @@ func (t *terminalSession) finishCLIStartup() {
 	}
 }
 
-func (t *terminalSession) stopPTY() {
+// requestStop marks the stop before the manager lock is released: an
+// authorization worker must not replace a stopped login, and a repeated
+// request must not queue more closes while the console drains. run joins the
+// close before Wait. False when a stop or the exit came first.
+func (t *terminalSession) requestStop() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.loginPending = false
+	t.closed = true
+	go t.closePTY()
+	return true
+}
+
+// stopPTY waits for the teardown and reports whether a stop came first.
+func (t *terminalSession) stopPTY() bool {
+	t.mu.Lock()
+	stopped := t.closed
+	t.closed = true
+	t.mu.Unlock()
+	t.closePTY()
+	return stopped
+}
+
+func (t *terminalSession) closePTY() {
 	t.closeOnce.Do(func() {
-		t.mu.Lock()
-		t.closed = true
-		t.mu.Unlock()
 		if t.stopping != nil {
 			close(t.stopping)
 		}
@@ -333,7 +376,7 @@ func (t *terminalSession) subscribeFrom(after *uint64) *terminalSubscription {
 	subscription := &terminalSubscription{CLIStartup: t.cliStartupDone, CLIStarting: t.cliStartupPendingLocked(), session: t, viewer: viewer}
 	switch {
 	case t.kind == "claude-login":
-		subscription.History, subscription.HistoryReset = []byte("请在浏览器的临时登录页完成授权。若页面提供验证码，可返回此终端输入。\r\n"), true
+		subscription.History, subscription.HistoryReset = []byte(terminalLoginHistory), true
 	case after != nil:
 		subscription.History, subscription.HistoryOffset, subscription.HistoryReset = t.historyAfterLocked(*after)
 	default:
@@ -400,13 +443,18 @@ func (s *terminalSubscription) Close() {
 	s.viewer.signal()
 }
 
+// terminalLoginHistory stands for a login terminal's output, which is never
+// kept.
+const terminalLoginHistory = "邮箱验证码填回原登录网页，Claude Code 授权码填入此终端。\r\n"
+
 func (t *terminalSession) run() {
 	writerDone := make(chan struct{})
 	go func() { defer close(writerDone); t.writeInput() }()
-	t.read()
+	failure := t.read()
 	// An SSH process can remain alive after its output side closes. Once no
-	// output can be read, terminate and reap it before completing the session.
-	t.stopPTY()
+	// output can be read, terminate and reap it before completing the session,
+	// telling an exit of its own from a stop requested elsewhere.
+	stopped := t.stopPTY()
 	waitErr := t.file.Wait()
 	<-writerDone
 	// Admission is sealed under mu before stopping the writer. Release queued
@@ -416,7 +464,14 @@ func (t *terminalSession) run() {
 	}
 	t.mu.Lock()
 	t.exitOK = waitErr == nil
+	t.normalExit = t.exitOK && !stopped
 	t.exitCode = hostCLIExitCode(waitErr)
+	// A login terminal that ended by itself says why, from the CLI's own
+	// error line; none of its output is kept (upstream eeda42c2).
+	if t.kind == "claude-login" && !t.exitOK && !t.dismissed {
+		t.loginNotice = failure.notice()
+		diagnostics.Log("warn", "accounts", fmt.Sprintf("Claude login failed: stage=%s exit=%d", failure, t.exitCode))
+	}
 	for viewer := range t.clients {
 		viewer.closed = true
 		viewer.signal()
@@ -439,13 +494,83 @@ func (t *terminalSession) recordOutputLocked(chunk []byte) {
 	}
 }
 
-func (t *terminalSession) read() {
+// loginFailure is the step a Claude Code sign-in failed at, read from the
+// CLI's error line (upstream eeda42c2).
+type loginFailure string
+
+// failure is the login terminal's failure in three parts. One the CLI did
+// not name says only that the sign-in did not finish.
+func (stage loginFailure) failure() *usererror.Failure {
+	const action = "Claude 账号登录"
+	switch stage {
+	case "callback":
+		return usererror.Fail(action, "原因是授权回调没有通过", "回到原登录窗口重新授权", nil)
+	case "exchange":
+		return usererror.Fail(action, "原因是 Claude Code 没能用授权码换到凭据", "重新授权", nil)
+	case "network":
+		return usererror.Fail(action, "原因是连不上 Claude 授权服务", "检查账号出口后重新授权", nil)
+	case "denied":
+		return usererror.Fail(action, "原因是 Claude 拒绝了这次授权", "确认此账号可以使用 Claude Code 后重新授权", nil)
+	default:
+		return usererror.Fail(action, "原因是登录程序在授权完成前退出", "重新授权", nil)
+	}
+}
+
+func (stage loginFailure) notice() string { return stage.failure().Error() }
+
+// Only the CLI's own error line counts, never words in a URL or a pasted
+// code. A position in each public pattern is all that carries over PTY
+// reads; no login output is kept.
+const loginErrorPrefix = "Couldn't log in: "
+
+var loginErrors = [...]struct {
+	text  string
+	stage loginFailure
+}{
+	{loginErrorPrefix + "No authorization code received", "callback"},
+	{loginErrorPrefix + "Invalid state parameter", "callback"},
+	{loginErrorPrefix + "listen EADDRINUSE", "callback"},
+	{loginErrorPrefix + "Token exchange failed", "exchange"},
+	{loginErrorPrefix + "Failed to exchange", "exchange"},
+	{loginErrorPrefix + "invalid_grant", "exchange"},
+	{loginErrorPrefix + "access_denied", "denied"},
+	{loginErrorPrefix + "sign_in_not_permitted", "denied"},
+	{loginErrorPrefix + "getaddrinfo ENOTFOUND", "network"},
+	{loginErrorPrefix + "getaddrinfo EAI_AGAIN", "network"},
+}
+
+type loginErrorMatcher [len(loginErrors)]int
+
+func (m *loginErrorMatcher) observe(chunk []byte) loginFailure {
+	for _, b := range chunk {
+		for i, rule := range loginErrors {
+			pattern := rule.text
+			if b != pattern[m[i]] {
+				m[i] = 0
+			}
+			if b == pattern[m[i]] {
+				m[i]++
+				if m[i] == len(pattern) {
+					return rule.stage
+				}
+			}
+		}
+	}
+	return "unknown"
+}
+
+func (t *terminalSession) read() loginFailure {
+	failure := loginFailure("unknown")
+	var matcher loginErrorMatcher
 	buffer := make([]byte, 16<<10)
 	for {
 		n, err := t.file.Read(buffer)
 		if n > 0 {
 			chunk := append([]byte(nil), buffer[:n]...)
 			t.mu.Lock()
+			if t.kind == "claude-login" && failure == "unknown" {
+				failure = matcher.observe(chunk)
+			}
 			t.recordOutputLocked(chunk)
 			for viewer := range t.clients {
 				viewer.push(chunk)
@@ -453,7 +578,7 @@ func (t *terminalSession) read() {
 			t.mu.Unlock()
 		}
 		if err != nil {
-			break
+			return failure
 		}
 	}
 }

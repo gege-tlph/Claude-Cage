@@ -49,11 +49,11 @@ Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录�
 | TUIC | `tuic://UUID:密码@服务器:端口?congestion_control=…#名称` | TUIC v4 token 链接暂不支持 |
 | AnyTLS | `anytls://密码@服务器:端口?sni=…#名称` | 支持 `insecure`、`fp`、`alpn` |
 
-Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，支持 `obfs`（`none`、`websocket`、`grpc`、`h2`，VMess 另支持 `http`）、`obfsParam`、`path`、`tls`、`peer`、`allowInsecure`、`alpn`、`fp`、`tfo`、`udp`、VLESS 的 `pbk`/`sid`（与 `tls=1` 一起转换为 REALITY）及 VMess 的 `alterId`；VLESS 的 `xtls=2` 转换为 `flow: xtls-rprx-vision`。开启 `mux`、`xtls` 为其他非 0 取值、`obfsParam` 为 JSON 请求头，或含其他参数的链接会列在跳过原因中，请改用 Clash/Mihomo YAML。
+Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，支持 `obfs`（`none`、`websocket`、`grpc`、`h2`，VMess 另支持 `http`）、`obfsParam`、`path`、`tls`、`peer`、`allowInsecure`、`alpn`、`fp`（也可写作 `fingerprint`，两者取值冲突时会跳过该节点）、`tfo`、`udp`、VLESS 的 `pbk`/`sid`（与 `tls=1` 一起转换为 REALITY）及 VMess 的 `alterId`；VLESS 的 `xtls=2` 转换为 `flow: xtls-rprx-vision`。开启 `mux`、`xtls` 为其他非 0 取值、`obfsParam` 为 JSON 请求头，或含其他参数的链接会列在跳过原因中，请改用 Clash/Mihomo YAML。
 
 有些订阅把剩余流量、重置时间、套餐到期、客户端推荐或官网链接写成代理节点。名称符合这些提示格式、且地址为 `8.8.8.8:8` 时，Cage 会在导入和刷新时跳过该条目，并在来源的“查看原因”中标为“订阅信息占位节点”。
 
-无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。Xray/v2rayN 原生 JSON 与只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。同一份配置中 `type: inline` 的 provider 节点会一并导入；设置了 `override` 或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
+无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。Xray/v2rayN 原生 JSON 与只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。配置中的 `type: inline` 节点会一并导入。若 `override` 只指定了名称前缀 `additional-prefix` 或后缀 `additional-suffix`，导入时会保留前后缀。含其他覆盖项或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
 
 普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境公网 UDP 的阻断规则不受这些协议选项影响。
 
@@ -231,7 +231,7 @@ Windows 主机可使用带可用 IPv4 和默认路由的硬件网卡或系统自
 
 公共 DNS 备用默认关闭：开启后，当你设置的端点经节点不可用时，环境内的域名查询会发给第二家服务商，换取可用性；如果你选择某个 DoH 是为了只让一家服务商看到查询，请保持关闭，改为在“备用加密 DNS”中填写你信任的端点。备用端点与节点域名解析保存在配置目录的 `dns.json`，与主配置分开，旧版本读取主配置不受影响；回退到旧版本时这些附加设置不生效。
 
-如果所选代理出口会在安装或工具下载阶段中断 `curl` 的 TLS 1.3 握手，可在“设置 → 网络与代理”中显式开启“安装与工具下载兼容模式（限制 curl 最高使用 TLS 1.2）”。该开关默认关闭，仅作用于环境安装、工具更新和组件下载时的临时 `curl` 调用，不改变正常浏览、对话和 API 连接的 TLS 版本。
+如果所选代理出口会在安装或工具下载阶段中断 `curl` 的 TLS 1.3 握手，可在“设置 → 网络与代理”中显式开启“安装与工具下载兼容模式（限制 curl 最高使用 TLS 1.2）”。该开关默认关闭，仅作用于环境安装、工具更新和组件下载时的临时 `curl` 调用，不影响 APT 下载以及正常浏览、对话和 API 连接。
 
 出口位置默认只查询 ipwho.is、IP.SB、ipwhois.app、GeoJS 和 ipapi.co 五家服务。若它们经你的节点都不可用，可在“设置 → 网络与代理”中显式开启“出口位置查询备用服务 ipinfo.io”。该开关默认关闭，与安装兼容模式互相独立；开启后，仅在五家都失败时，经所选节点向第三方 ipinfo.io 发送已测得的出口 IP（请求 `https://ipinfo.io/<出口IP>/json`，不带账户、Cookie 或项目标识），换取国家或地区与时区。它的结果只用于国家级判断：州、省和城市留空，不会据此绑定或判定州、省、城市范围，这类规则在只有 ipinfo.io 结果时仍保持外网关闭。账号专用节点的出口核对也遵循同一开关。
 
@@ -253,6 +253,8 @@ reality-opts:
 ```
 
 这是节点内的配置片段，需放回完整的 Clash/Mihomo YAML 后重新导入、应用。保留原配置，每次只调整这一项，再重复相同的 HTTPS 与出口检查。部分节点在启用此项后可以恢复连接；请按原节点与服务端要求使用，不要对所有 REALITY 节点无条件添加或重写参数。若仍失败，保留日志继续排查，不能仅凭该错误判断服务端版本或设置，也不要通过关闭证书校验、放宽出口规则或启用直连回退处理。
+
+导入 VLESS 分享链接时，Cage 会读取链接中明确提供的 `support-x25519mlkem768` 参数。Surge 本地配置也可使用 `reality-support-x25519mlkem768` 或 `support-x25519mlkem768`，请只写其中一个。取值为 `true`、`false`、`1` 或 `0`。刷新时以来源本次提供的值为准，省略时沿用核心默认行为。
 
 ### TLS 节点无 client-fingerprint 时握手超时
 

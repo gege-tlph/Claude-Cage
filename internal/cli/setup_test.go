@@ -9,8 +9,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	agentvm "github.com/Lee-xeo/Claude-Cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/state"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
@@ -318,7 +320,8 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	if code != 0 {
 		t.Fatal(te.out())
 	}
-	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(profile, "config.json"))
 	if err := os.WriteFile(te.state.Path("setup.sh"), []byte("set -euo pipefail\nlocal_marker=ready\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +329,12 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	te.fake.ShellFunc = func(_ string, options vm.ShellOpts) int {
 		_, _ = io.Copy(io.Discard, options.Stdin)
 		commands = append(commands, strings.Join(options.Args, " "))
+		if len(commands) == 2 {
+			events, err := diagnostics.New(profile).EventsSince(time.Time{}, "setup")
+			if err != nil || len(events) == 0 || events[len(events)-1].Message != "Starting second-stage guest setup" {
+				t.Fatalf("second stage was not recorded before execution: %v %v", events, err)
+			}
+		}
 		return 0
 	}
 	if result := te.setupBase([]string{"setup", "--preinstall=none"}); result != 0 {
@@ -365,6 +374,30 @@ func TestSetupSessionVariablesAreNotExported(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("setup session misses %q", want)
 		}
+	}
+}
+
+// In Cage the setup script's APT calls wait for a package lock another
+// package manager holds: the APT bootstrap and cage_apt_get come before the
+// first call, and apt_get hands each call to cage_apt_get with its network
+// options, which reports the failure itself.
+func TestCageSetupAPTCallsWaitForPackageLocks(t *testing.T) {
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	script := cageInstallEnv() + install{"gh": true}.exports() + agentvm.SetupScript
+	gate := strings.Index(script, "CAGE_APT_BOOTSTRAP")
+	helper := strings.Index(script, "cage_apt_get() {")
+	first := strings.Index(script, "\n  apt_get update")
+	if gate < 0 || helper < gate || first < helper || strings.Count(script, "cage_apt_get() {") != 1 {
+		t.Fatalf("bootstrap at %d, helper at %d (%d times), first apt call at %d", gate, helper, strings.Count(script, "cage_apt_get() {"), first)
+	}
+	fn, _, _ := strings.Cut(script[strings.Index(script, "\napt_get() {"):], "\n}\n")
+	call := `cage_apt_get "$@" -o Acquire::Retries="$retries" -o Acquire::http::Timeout="$timeout" -o Acquire::https::Timeout="$timeout"`
+	if !strings.Contains(fn, `[[ "${CLAUDE_CAGE:-}" == 1 ]] && declare -F cage_apt_get`) || !strings.Contains(fn, call) {
+		t.Fatalf("apt_get does not hand Cage's calls to cage_apt_get:\n%s", fn)
+	}
+	// One failure marker per call: cage_apt_get's.
+	if strings.Count(fn, "APT_FAILED") != 1 || strings.Index(fn, "APT_FAILED") < strings.Index(fn, "elif sudo env DEBIAN_FRONTEND=noninteractive apt-get") {
+		t.Fatalf("apt_get reports a Cage failure twice:\n%s", fn)
 	}
 }
 

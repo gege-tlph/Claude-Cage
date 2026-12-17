@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 loader = importlib.machinery.SourceFileLoader('gpu_display', str(Path(__file__).with_name('gpu-display.py')))
 spec = importlib.util.spec_from_loader('gpu_display', loader)
@@ -96,6 +97,7 @@ class AcceptTest(unittest.TestCase):
         listener.listen(4)
         broker = gd.Broker.__new__(gd.Broker)
         broker.stopping = False
+        broker.needed = {}
         served = []
         broker.handle = lambda conn: (served.append(conn.gettimeout()), conn.close())
         loop = threading.Thread(target=broker.accept, args=(listener,))
@@ -119,6 +121,40 @@ class AcceptTest(unittest.TestCase):
             broker.stopping = True
             listener.close()
 
+    def test_sway_or_seatd_exiting_ends_the_service_with_a_failure(self):
+        import socket
+        import threading
+        import time
+
+        class Child:
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(4)
+        broker = gd.Broker.__new__(gd.Broker)
+        broker.stopping = False
+        broker.runtime = '/run/gpu-display/display'
+        sway, seatd = Child(), Child()
+        broker.needed = {'seatd': seatd, 'sway': sway}
+        result = []
+        loop = threading.Thread(target=lambda: result.append(broker.accept(listener)))
+        loop.start()
+        try:
+            time.sleep(1.2)
+            self.assertTrue(loop.is_alive())
+            ended = time.monotonic()
+            sway.returncode = 1
+            loop.join(5)
+            self.assertFalse(loop.is_alive())
+            self.assertLess(time.monotonic() - ended, 3)
+            self.assertEqual(result, [1])
+        finally:
+            broker.stopping = True
+            listener.close()
+
 
 class AcceleratedTest(unittest.TestCase):
     def test_no_render_node_is_not_accelerated(self):
@@ -137,6 +173,36 @@ class AcceleratedTest(unittest.TestCase):
     def test_request_number(self):
         # _IOWR('d', DRM_COMMAND_BASE + DRM_VIRTGPU_GETPARAM, struct drm_virtgpu_getparam)
         self.assertEqual(gd.VIRTGPU_GETPARAM, (3 << 30) | (16 << 16) | (ord('d') << 8) | (0x40 + 0x03))
+
+
+class ReachesDisplaysTest(unittest.TestCase):
+    def check(self, links, tmps):
+        """links: path -> namespace link (missing: OSError); tmps: path ->
+        (device, inode) (missing: OSError)."""
+        def readlink(path):
+            if path not in links:
+                raise OSError(path)
+            return links[path]
+
+        def stat(path):
+            if path not in tmps:
+                raise OSError(path)
+            return os.stat_result((0, tmps[path][1], tmps[path][0], 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(gd.os, 'readlink', readlink), mock.patch.object(gd.os, 'stat', stat):
+            return gd.reaches_displays(42, proc='/proc')
+
+    def test_same_network_namespace_reaches_the_abstract_socket(self):
+        self.assertTrue(self.check({'/proc/42/ns/net': 'net:[1]', '/proc/self/ns/net': 'net:[1]'}, {}))
+
+    def test_another_network_namespace_needs_the_same_tmp(self):
+        links = {'/proc/42/ns/net': 'net:[2]', '/proc/self/ns/net': 'net:[1]'}
+        self.assertTrue(self.check(links, {'/tmp': (8, 100), '/proc/42/root/tmp': (8, 100)}))
+        # PrivateTmp=yes: another directory on /tmp.
+        self.assertFalse(self.check(links, {'/tmp': (8, 100), '/proc/42/root/tmp': (8, 555)}))
+        self.assertFalse(self.check(links, {'/tmp': (8, 100)}))
+
+    def test_unknown_namespace_lets_the_requester_try(self):
+        self.assertTrue(self.check({}, {}))
 
 
 class ClearSocketsTest(unittest.TestCase):

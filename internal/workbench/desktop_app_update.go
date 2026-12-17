@@ -52,7 +52,7 @@ type desktopAppUpdateEntry struct {
 type desktopAppUpdates struct {
 	mu      sync.Mutex
 	items   map[string]desktopAppUpdateEntry
-	running map[string]chan struct{}
+	running map[string]*desktopAppCheckRun
 	// changed counts, by key, the times forget ran: an answer asked before
 	// the application changed is not kept.
 	changed map[string]uint64
@@ -62,6 +62,14 @@ type desktopAppUpdates struct {
 
 // updateCheck asks the vendor: the installed release and its latest.
 type updateCheck func() (installed, latest string, err error)
+
+// desktopAppCheckRun is one check under way. Its answer is set before done
+// closes, for those who waited on it: kept or not, it is theirs.
+type desktopAppCheckRun struct {
+	done  chan struct{}
+	reply desktopAppUpdate
+	err   error
+}
 
 // read is the last answer; a missing or old one starts a check beside it
 // while the environment is up and no job runs.
@@ -89,56 +97,51 @@ func (u *desktopAppUpdates) read(s *Server, key string, run updateCheck) desktop
 func (u *desktopAppUpdates) check(key string, run updateCheck) (desktopAppUpdate, error) {
 	u.mu.Lock()
 	if u.items == nil {
-		u.items, u.running, u.changed = map[string]desktopAppUpdateEntry{}, map[string]chan struct{}{}, map[string]uint64{}
+		u.items, u.running, u.changed = map[string]desktopAppUpdateEntry{}, map[string]*desktopAppCheckRun{}, map[string]uint64{}
 	}
-	if done, ok := u.running[key]; ok {
+	if under, ok := u.running[key]; ok {
 		u.mu.Unlock()
-		<-done
-		u.mu.Lock()
-		entry := u.items[key]
-		u.mu.Unlock()
-		if entry.failed {
-			return entry.reply, errors.New(entry.reply.Error)
-		}
-		return entry.reply, nil
+		<-under.done
+		return under.reply, under.err
 	}
-	done := make(chan struct{})
-	u.running[key] = done
+	this := &desktopAppCheckRun{done: make(chan struct{})}
+	u.running[key] = this
 	u.mu.Unlock()
-	var installed, latest string
-	var err error
-	current := false
 	for attempt := 0; ; attempt++ {
 		u.mu.Lock()
 		asked := u.changed[key]
 		u.mu.Unlock()
 		u.slot.Lock()
-		installed, latest, err = run()
+		installed, latest, err := run()
 		u.slot.Unlock()
-		u.mu.Lock()
-		current = u.changed[key] == asked
-		u.mu.Unlock()
-		// The application changed while the vendor was asked: once more.
-		if current || attempt == 1 {
-			break
+		now := time.Now()
+		entry := desktopAppUpdateEntry{checked: now, failed: err != nil,
+			reply: desktopAppUpdate{Version: installed, Latest: latest, Update: latest != "" && !sameRelease(installed, latest), Checked: now.UTC().Format(time.RFC3339)}}
+		if err != nil {
+			entry.reply = desktopAppUpdate{Checked: entry.reply.Checked, Error: err.Error()}
 		}
+		// Whether the application changed while the vendor was asked is
+		// read in the same hold of the lock that keeps the answer, so a
+		// forget can only come before (the answer is not kept) or after
+		// (it drops the answer).
+		u.mu.Lock()
+		current := u.changed[key] == asked
+		if !current && attempt == 0 {
+			// Changed meanwhile: once more.
+			u.mu.Unlock()
+			continue
+		}
+		// An answer the application changed under twice is given to
+		// whoever asked and not kept: the next read asks again.
+		if current {
+			u.items[key] = entry
+		}
+		this.reply, this.err = entry.reply, err
+		delete(u.running, key)
+		close(this.done)
+		u.mu.Unlock()
+		return entry.reply, err
 	}
-	now := time.Now()
-	entry := desktopAppUpdateEntry{checked: now, failed: err != nil,
-		reply: desktopAppUpdate{Version: installed, Latest: latest, Update: latest != "" && !sameRelease(installed, latest), Checked: now.UTC().Format(time.RFC3339)}}
-	if err != nil {
-		entry.reply = desktopAppUpdate{Checked: entry.reply.Checked, Error: err.Error()}
-	}
-	u.mu.Lock()
-	// An answer the application changed under twice is given to whoever
-	// asked and not kept: the next read asks again.
-	if current {
-		u.items[key] = entry
-	}
-	delete(u.running, key)
-	close(done)
-	u.mu.Unlock()
-	return entry.reply, err
 }
 
 // forget drops the answer after the application changed.
@@ -185,7 +188,6 @@ func (s *Server) checkDesktopApp(t desktopAppTarget) (installed, latest string, 
 	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), desktopAppCheckLimit)
 	defer cancel()
-	var output bytes.Buffer
 	opts := maintenanceOptions{
 		installHTTPSHosts: plan.httpsHosts,
 		allowedAPTAppID:   plan.allowedAPTAppID,
@@ -193,9 +195,30 @@ func (s *Server) checkDesktopApp(t desktopAppTarget) (installed, latest string, 
 		desktopApp:        true,
 		check:             true,
 	}
-	runErr := runMaintenanceScriptWith(ctx, s.configPath, cfg, desktopAppCheckScript(cfg.GuestProfile.Linux, plan.variables), opts, &output, &output)
-	text := output.String()
-	scanner := bufio.NewScanner(strings.NewReader(text))
+	installed, latest, text, runErr := runUpdateCheck(ctx, s.configPath, cfg, desktopAppCheckScript(cfg.GuestProfile.Linux, plan.variables), opts)
+	if runErr == nil && latest != "" {
+		return installed, latest, nil
+	}
+	return "", "", desktopAppCheckFailure(title, runErr, text, errors.Is(ctx.Err(), context.DeadlineExceeded))
+}
+
+// runUpdateCheck runs a check script in its maintenance operation. The
+// version lines come on standard output, which only the command writes;
+// diagnostics on standard error, where the maintenance proxy also writes
+// its refusals from goroutines of its own. text is both, standard output
+// first, for the failure's reason.
+func runUpdateCheck(ctx context.Context, configPath string, cfg cage.Config, script string, opts maintenanceOptions) (installed, latest, text string, err error) {
+	var stdout bytes.Buffer
+	var stderr checkDiagnostics
+	err = runMaintenanceScriptWith(ctx, configPath, cfg, script, opts, &stdout, &stderr)
+	installed, latest, text = readUpdateCheck(stdout.String(), stderr.String())
+	return installed, latest, text, err
+}
+
+// readUpdateCheck reads the CAGE_INSTALLED and CAGE_LATEST lines of a
+// check's standard output and joins both streams for its failure.
+func readUpdateCheck(stdout, stderr string) (installed, latest, text string) {
+	scanner := bufio.NewScanner(strings.NewReader(stdout))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if value, ok := strings.CutPrefix(line, "CAGE_INSTALLED "); ok {
@@ -204,10 +227,30 @@ func (s *Server) checkDesktopApp(t desktopAppTarget) (installed, latest string, 
 			latest = value
 		}
 	}
-	if runErr == nil && latest != "" {
-		return installed, latest, nil
+	text = stdout
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
 	}
-	return "", "", desktopAppCheckFailure(title, runErr, text, errors.Is(ctx.Err(), context.DeadlineExceeded))
+	return installed, latest, text + stderr
+}
+
+// checkDiagnostics is a check's standard error, written from more than one
+// goroutine.
+type checkDiagnostics struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (d *checkDiagnostics) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.buf.Write(p)
+}
+
+func (d *checkDiagnostics) String() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.buf.String()
 }
 
 // desktopAppCheckFailure names why the check gave no answer.

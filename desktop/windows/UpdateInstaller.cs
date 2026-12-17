@@ -61,9 +61,20 @@ internal static class UpdateInstaller
 
     // openProgress gets the versions and the installation folder, and may
     // give no window: the update then runs without one, as before 0.2.3.
+    // The step a preparation stopped at, as the App asks for it
+    // (ReportPreparationFailure). Only these fixed codes cross the pipe: a
+    // file system error can name private paths. AlreadyInstalled carries the
+    // installed version after a space, checked as a version first.
+    internal const string InvalidInstallation = "INVALID_INSTALLATION";
+    internal const string AlreadyInstalled = "ALREADY_INSTALLED";
+    internal const string InvalidPackage = "INVALID_PACKAGE";
+    internal const string ClientChanged = "CLIENT_CHANGED";
+    internal const string BackupFailed = "BACKUP_FAILED";
+
     public static async Task<int> Run(string? installerDiagnostics = null, Func<string, string, IUpdateProgressView?>? openProgress = null)
     {
         InstallPlan? plan = null;
+        string? preparationFailure = InvalidInstallation;
         string? backup = null;
         var installerStarted = false;
         var committed = false;
@@ -107,16 +118,25 @@ internal static class UpdateInstaller
             }
             previousVersion = FileVersionInfo.GetVersionInfo(original).ProductVersion ?? "";
             if (!UpdatePolicy.IsNewer(plan.Version, previousVersion))
+            {
+                // The installed version is this one or a later one: not a
+                // damaged installation.
+                if (UpdatePolicy.IsVersion(plan.Version) && UpdatePolicy.IsVersion(previousVersion))
+                    preparationFailure = AlreadyInstalled + " " + previousVersion;
                 throw new IOException("更新版本必须高于当前安装版本");
+            }
+            preparationFailure = InvalidPackage;
             VerifyArchive(plan.Archive, plan.Digest, plan.Version, targetPublisher);
             // Hold the verified file open without write/delete sharing until the
             // installer exits. Another process cannot swap it after verification.
             await using var archiveLock = new FileStream(plan.Archive, FileMode.Open, FileAccess.Read, FileShare.Read);
             VerifyArchive(plan.Archive, plan.Digest, plan.Version, targetPublisher);
+            preparationFailure = ClientChanged;
             using var parent = Process.GetProcessById(plan.ParentPid);
             if (parent.StartTime.ToUniversalTime().Ticks != plan.ParentStartTicks ||
                 !string.Equals(parent.MainModule?.FileName, original, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("更新请求进程身份不匹配");
+            preparationFailure = BackupFailed;
             backup = Path.Combine(AppUpdater.Root, "previous-" + plan.Confirmation);
             if (Directory.Exists(backup)) throw new IOException("更新备份目录已存在");
             // From here to the new version's confirmation. Before the commit the
@@ -138,6 +158,7 @@ internal static class UpdateInstaller
                 Authenticode.SamePublisher(UpdateRecovery.BackendPath(backup), targetPublisher);
             }
             progress?.Step(UpdateSteps.StopEnvironment);
+            preparationFailure = null;
             Console.WriteLine("READY"); await Console.Out.FlushAsync();
             if (await Console.In.ReadLineAsync(inputTimeout.Token) != "COMMIT") return 1;
             committed = true;
@@ -224,6 +245,18 @@ internal static class UpdateInstaller
             // Also when the update installer's own check of the patched folder
             // fails: it then exits with an error.
             if (plan?.Stage != null) AppUpdater.SkipPatch(plan.Version);
+            // The App shows a preparation failure at once when it asked for
+            // its code; the receipt is for older Apps and for outcomes after
+            // COMMIT, so the failure is not shown again at the next start.
+            if (!committed && plan?.ReportPreparationFailure == true)
+            {
+                if (preparationFailure != null)
+                {
+                    try { Console.WriteLine(preparationFailure); await Console.Out.FlushAsync(); }
+                    catch (IOException) { } // The App already closed its end of the pipe.
+                }
+                return 1;
+            }
             var detail = error.Message;
             var next = error is InstallerFileInUseException busy ? busy.Next : "重试更新";
             var recoveryIncomplete = false;

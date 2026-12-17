@@ -23,7 +23,7 @@ if running; then
 fi
 printf '正在卸载 Claude Desktop…\n'
 if dpkg-query -W -f='${Status}' claude-desktop 2>/dev/null | grep -q 'ok installed'; then
-  sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y claude-desktop </dev/null
+  cage_apt_get remove -y claude-desktop
 fi
 sudo rm -f -- /etc/apt/sources.list.d/claude-desktop.list /usr/share/keyrings/claude-desktop-archive-keyring.asc
 printf 'Claude Desktop 已卸载。\n'

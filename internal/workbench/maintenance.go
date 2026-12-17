@@ -255,8 +255,10 @@ func maintenanceScriptWithAPTScope(script, token string, container bool, allowed
 // registered, recorded as vendor_files) lead to hosts the maintenance proxy
 // refuses, so apt-get update would stop on them. They are left out of every
 // operation but the install or update of that application (allowedAPTAppID).
-// cage_refresh_apt_sources is a shell-local function; the installer calls it
-// again after it adds its own source.
+// An operation for no application reads debian.sources alone when the image
+// has it: sources the user added are not this operation's. Their downloaded
+// indexes are kept. cage_refresh_apt_sources is a shell-local function; the
+// Claude Desktop installer calls it again with the source it adds.
 func maintenanceScriptOn(script, token string, container bool, allowedAPTAppID string, port int) string {
 	if !validClaudeID(allowedAPTAppID) {
 		allowedAPTAppID = ""
@@ -287,7 +289,10 @@ cage_refresh_apt_sources() {
   local allowed="${cage_apt_allowed_app_id:-}"
   local filtered="$cage_maintenance_dir/sources.list.d"
   [ -d "$src_dir" ] || return 0
-  local exclude=""
+  local exclude="" base_only=false
+  if [ -z "$allowed" ] && [ -s "$src_dir/debian.sources" ]; then
+    base_only=true
+  fi
   local entry base id vendor_excluded
   for entry in "$src_dir"/desktop-app-*.list; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
@@ -299,7 +304,7 @@ cage_refresh_apt_sources() {
     fi
     exclude="$exclude$base"$'\n'
   done
-  if [ -d "$apps_dir" ] && command -v python3 >/dev/null 2>&1; then
+  if ! "$base_only" && [ -d "$apps_dir" ] && command -v python3 >/dev/null 2>&1; then
     vendor_excluded=$(python3 -I - "$apps_dir" "$src_dir" "$allowed" <<'APT_SOURCE_FILTER' 2>/dev/null || :
 import json, sys
 from pathlib import Path
@@ -326,20 +331,24 @@ APT_SOURCE_FILTER
   rm -rf "$filtered"
   (
     umask 077
-    grep -v '^Dir::Etc::sourceparts ' "$CAGE_APT_CONFIG" > "$CAGE_APT_CONFIG.new" || :
+    sed '/^Dir::Etc::sourceparts /d; /^Dir::Etc::sourcelist /d; /^APT::Get::List-Cleanup /d' "$CAGE_APT_CONFIG" > "$CAGE_APT_CONFIG.new"
     mv -f "$CAGE_APT_CONFIG.new" "$CAGE_APT_CONFIG"
   )
-  [ -n "$exclude" ] || return 0
+  "$base_only" || [ -n "$exclude" ] || return 0
   mkdir -m 0755 "$filtered"
   for entry in "$src_dir"/*; do
     [ -f "$entry" ] || continue
-    base=$(basename "$entry")
+    base=${entry##*/}
+    if "$base_only" && [ "$base" != debian.sources ] && [ "$base" != "${1:-}" ]; then
+      continue
+    fi
     if grep -qxF -- "$base" <<<"$exclude"; then
       continue
     fi
     ln -s "$entry" "$filtered/$base"
   done
-  printf 'Dir::Etc::sourceparts "%%s";\n' "$filtered" >> "$CAGE_APT_CONFIG"
+  printf 'Dir::Etc::sourceparts "%%s";\nAPT::Get::List-Cleanup "false";\n' "$filtered" >> "$CAGE_APT_CONFIG"
+  if "$base_only"; then printf 'Dir::Etc::sourcelist "-";\n' >> "$CAGE_APT_CONFIG"; fi
 }
 cage_refresh_apt_sources
 unset ALL_PROXY all_proxy NO_PROXY no_proxy FTP_PROXY ftp_proxy
@@ -490,11 +499,43 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 			return err
 		}
 		if failure := packageInstallFailure("安装或更新环境软件", err, output.String()); failure != nil {
+			if refused := maintenanceSourceRefused(err, proxy.blockedDestinations(), output.String()); refused != nil {
+				return refused
+			}
 			return failure
 		}
 		return executionFailure("安装或更新环境软件", err, output.String())
 	}
 	return nil
+}
+
+// maintenanceSourceRefused: the APT command that stopped the operation was
+// answered 403 while the maintenance proxy refused hosts in it, so the
+// refusal is the reason, not the download. A refusal before an APT command
+// that failed otherwise is left to that command's reason.
+func maintenanceSourceRefused(cause error, blocked []string, log string) *usererror.Failure {
+	if len(blocked) == 0 {
+		return nil
+	}
+	// The output of the last APT command: after the marker of the one before.
+	lines := strings.Split(log, "\n")
+	end, start := -1, 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(strings.TrimSpace(lines[i]), aptFailureMarker) {
+			continue
+		}
+		if end < 0 {
+			end = i
+			continue
+		}
+		start = i + 1
+		break
+	}
+	if end < 0 || !strings.Contains(strings.Join(lines[start:end], "\n"), "403") {
+		return nil
+	}
+	return usererror.Fail("安装或更新环境软件", "原因是安装代理没有放行 "+strings.Join(blocked, "、"),
+		"检查软件源或插件的下载地址是否变更后重试", cause, usererror.ToolLog)
 }
 
 // maintenanceProxyFailure: a plugin desktop application's install stopped

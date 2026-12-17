@@ -31,6 +31,26 @@ var proxyActionLeads = map[string]string{
 	"delete":       "删除订阅",
 	"restart":      "重启代理核心",
 	"stop":         "停止代理核心",
+	// edit-node of a REALITY node: its button reads 「保存节点设置」.
+	"edit-node-settings": "保存节点设置",
+}
+
+// proxyLeadAction is the action whose lead names the button a request came
+// from. A REALITY node, the only kind that takes the key exchange, has
+// 「保存节点设置」 whether its address changes too or not.
+func (s *Server) proxyLeadAction(action string, in proxyInput) string {
+	if action != "edit-node" {
+		return action
+	}
+	if in.RealityMLKEM != "" {
+		return "edit-node-settings"
+	}
+	if p, err := managedproxy.Load(s.profile); err == nil {
+		if n, ok := p.Find(in.NodeID); ok && n.SupportsRealityMLKEM() {
+			return "edit-node-settings"
+		}
+	}
+	return action
 }
 
 // proxyActionFailure gives a failed proxy action its operation, and the
@@ -38,6 +58,13 @@ var proxyActionLeads = map[string]string{
 func proxyActionFailure(action string, err error) error {
 	if err == nil {
 		return nil
+	}
+	retry := ""
+	if action == "route" || action == "select" {
+		retry = usererror.ToolReapply
+	}
+	if f := validationUnfinished(err, retry); f != nil {
+		err = f
 	}
 	err = usererror.Own(knownFailure("proxy", err))
 	f, ok := usererror.AsFailure(err)
@@ -131,6 +158,28 @@ var errSourceInUse = errors.New("该来源正用于当前代理链或自动切�
 // errProxyNotApplied is the start's own check that the saved node is the one
 // the core runs (runtime.go).
 var errProxyNotApplied = errors.New("内置代理配置未应用，请重新选择节点")
+
+// validationUnfinished: the core's check of a configuration did not finish
+// (managedproxy.ValidationUnfinishedError), returned as it is by the code
+// that ran it. Every such caller (changeProxy, applyProxy, the preflight
+// core) checks before it changes anything, so the configuration in use is
+// kept. retry, if any, carries the operation through before 导出诊断包.
+// Wrapped in text of its own, the error is left as its caller wrote it.
+func validationUnfinished(err error, retry string) *usererror.Failure {
+	unfinished, ok := err.(*managedproxy.ValidationUnfinishedError)
+	if !ok {
+		return nil
+	}
+	reason := "原因是代理核心 15 秒内没有完成配置校验，原配置已保留"
+	if !unfinished.TimedOut {
+		reason = fmt.Sprintf("原因是代理核心没有完成配置校验（退出码 %d），原配置已保留", unfinished.Code)
+	}
+	tools := []string{usererror.ToolDiagnostics}
+	if retry != "" {
+		tools = []string{retry, usererror.ToolDiagnostics}
+	}
+	return usererror.Because(reason, "重试", err, tools...)
+}
 
 // coreFailure: the bundled core did not come up (P6).
 func coreFailure(err error) *usererror.Failure {
@@ -265,10 +314,28 @@ func routeRemovedFailure(action string, err error, source string) *usererror.Fai
 	if removed.Skipped != "" {
 		reason = fmt.Sprintf("原因是更新后的订阅跳过了所选节点（%s）", removed.Skipped)
 	}
-	f := usererror.Fail(lead, reason, "更新订阅并确认断网，或先换节点", err, usererror.ToolRefresh, usererror.ToolSettingsNetwork).WithLevel(usererror.LevelWarn)
+	next, tools := "更新订阅并确认断网，或先换节点", []string{usererror.ToolRefresh, usererror.ToolSettingsNetwork}
+	if action == "import-local" {
+		// A configuration read from this computer: it is confirmed from the
+		// same import, never by downloading (a refresh has no new content).
+		reason = "原因是新配置里没有所选节点"
+		if removed.Skipped != "" {
+			reason = fmt.Sprintf("原因是新配置跳过了所选节点（%s）", removed.Skipped)
+		}
+		next, tools = "重新导入并确认断网，或先换节点", []string{usererror.ToolSettingsNetwork}
+	}
+	f := usererror.Fail(lead, reason, next, err, tools...).WithLevel(usererror.LevelWarn)
 	f.Subject = removed.Node
 	f.Target = source
 	return f
+}
+
+// localImportConfirmExpired: 「断开并导入」 confirmed an import of this
+// computer's configuration that no longer holds: the source it replaces,
+// or the applied route, changed since, or another change came first.
+// Nothing was imported and the network was not closed.
+func localImportConfirmExpired() error {
+	return usererror.Fail("导入配置", "原因是这次导入的确认已过期，网络和原配置都没有改动", "重新点「导入此配置」", nil)
 }
 
 func importFailure(action string, err error) *usererror.Failure {

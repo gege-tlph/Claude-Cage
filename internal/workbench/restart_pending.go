@@ -108,7 +108,6 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 	if s.applied != nil {
 		applied = *s.applied
 	}
-	next := s.preferences
 	s.mu.Unlock()
 	if len(pending) == 0 {
 		return pending, nil
@@ -116,17 +115,12 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 	preferences, resources := false, false
 	for _, id := range pending {
 		switch id {
-		case "balanced_display":
-			next.BalancedDisplay, preferences = applied.BalancedDisplay, true
-		case "project_file_cache":
-			next.ProjectFileCache, preferences = applied.ProjectFileCache, true
-		case "gpu_display":
-			next.GPUDisplay, preferences = applied.GPUDisplay, true
+		case "balanced_display", "project_file_cache", "gpu_display":
+			preferences = true
 		default:
 			resources = true
 		}
 	}
-	next.settleDisplay()
 	if resources {
 		// The allocation it started with: memory, CPUs, 启动时分配全部内存
 		// and the disk size it set then (the disk only grows at a start).
@@ -144,14 +138,22 @@ func (s *Server) restoreAppliedSettings(running bool) ([]string, error) {
 		}
 	}
 	if preferences {
-		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+		if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+			for _, id := range pending {
+				switch id {
+				case "balanced_display":
+					p.BalancedDisplay = applied.BalancedDisplay
+				case "project_file_cache":
+					p.ProjectFileCache = applied.ProjectFileCache
+				case "gpu_display":
+					p.GPUDisplay = applied.GPUDisplay
+				}
+			}
+			p.settleDisplay()
+			return true, nil
+		}); err != nil {
 			return pending, err
 		}
-		s.mu.Lock()
-		s.preferences.BalancedDisplay = next.BalancedDisplay
-		s.preferences.ProjectFileCache = next.ProjectFileCache
-		s.preferences.GPUDisplay = next.GPUDisplay
-		s.mu.Unlock()
 	}
 	saved = s.savedRestartSettings()
 	s.mu.Lock()

@@ -37,6 +37,14 @@ func (list claudeAccountList) validateDesktopBindings() error {
 		used[list.PendingDesktop] = true
 	}
 	for _, a := range list.Accounts {
+		// A browser shares the display of its account's numbered Desktop, or
+		// has one no other account or Desktop uses.
+		if id := a.BrowserInstanceID; id != "" && id != a.DesktopInstanceID {
+			if used[id] || !validClaudeID(id) {
+				return errors.New("多个账号引用了同一个浏览器或实例标识无效")
+			}
+			used[id] = true
+		}
 		if id := a.DesktopInstanceID; id != "" {
 			if used[id] || !validDesktopInstance(id) {
 				return errors.New("多个账号引用了同一个 Desktop 或实例标识无效")
@@ -111,11 +119,27 @@ func (list *claudeAccountList) desktopOwner(id string) *claudeAccount {
 	return nil
 }
 
+// displayOwner is the account a display belongs to: by its Desktop, or by its
+// browser when the account has no Desktop there (upstream b1b9c671).
+func (list *claudeAccountList) displayOwner(id string) *claudeAccount {
+	if owner := list.desktopOwner(id); owner != nil {
+		return owner
+	}
+	for i := range list.Accounts {
+		if list.Accounts[i].BrowserInstanceID == id {
+			return &list.Accounts[i]
+		}
+	}
+	return nil
+}
+
 func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 	var entry desktopEntry
-	if a := list.desktopOwner(id); a != nil {
+	if a := list.displayOwner(id); a != nil {
+		// The default Desktop's display never runs the account's browser.
 		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "",
-			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID, ProxyViaID: a.ProxyViaID}
+			BrowserProfile: a.BrowserProfile && id != "default", BrowserStandalone: a.BrowserInstanceID == id && a.DesktopInstanceID != id,
+			AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID, ProxyViaID: a.ProxyViaID}
 	} else {
 		label := "待登录 Desktop"
 		if id == "default" {
@@ -166,10 +190,14 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	if list.PendingDesktop == id {
 		list.PendingDesktop = ""
 	}
+	// The account keeps its browser, its sign-ins and site data on this
+	// display (linux-account-desktop.sh deletes the Desktop's data only).
 	if owner := list.desktopOwner(id); owner != nil {
 		owner.DesktopInstanceID = ""
 		owner.DesktopStatus, owner.DesktopConflict = "", ""
-		owner.BrowserProfile = false
+		if owner.BrowserProfile {
+			owner.BrowserInstanceID = id
+		}
 	}
 	if list.DesktopRedirects["default"] == id {
 		list.DefaultDesktopRemoved = true
@@ -196,7 +224,10 @@ func (list *claudeAccountList) createDesktop(account string) (desktopEntry, erro
 	}
 	if a.DesktopInstanceID == "" {
 		id := a.ID
-		if list.desktopOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop {
+		// The account's browser and its Desktop share one display.
+		if a.BrowserProfile {
+			id = a.BrowserInstanceID
+		} else if list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop {
 			id = randomToken()[:24]
 		}
 		a.DesktopInstanceID = id
@@ -385,6 +416,15 @@ func (s *Server) deleteAccountDesktop(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	exists := err == nil && list.hasDesktop(id)
+	// A display the account's browser shares is deleted as persistent: the
+	// browser's Chromium data and keyring stay.
+	var owner claudeAccount
+	if a := list.desktopOwner(id); a != nil && a.BrowserProfile && a.BrowserInstanceID == id {
+		owner = *a
+	}
+	// The browser stops with the Desktop: a sign-in running in it would lose
+	// its page.
+	signingIn := owner.ID != "" && s.claudeLoginActive(owner.ID)
 	remaining := 0
 	if err == nil {
 		remaining = list.desktopCount()
@@ -398,11 +438,15 @@ func (s *Server) deleteAccountDesktop(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if signingIn {
+		http.Error(w, errAccountBrowserDeleteLogin.Error(), http.StatusConflict)
+		return
+	}
 	if remaining <= 1 {
 		http.Error(w, "至少保留一个 Desktop 实例，不能删除最后一个", http.StatusBadRequest)
 		return
 	}
-	if err := s.changeAccountDesktop(s.operationContext(), id, claudeAccount{}, "delete"); err != nil {
+	if err := s.changeAccountDesktop(s.operationContext(), id, owner, "delete"); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -437,7 +481,7 @@ func (list *claudeAccountList) migrateDesktopInstances(observed map[string]deskt
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
 		_, exists := observed[a.ID]
-		if exists && a.DesktopInstanceID == "" && list.desktopOwner(a.ID) == nil && a.ID != list.PendingDesktop && list.DesktopRedirects[a.ID] == "" {
+		if exists && a.DesktopInstanceID == "" && list.displayOwner(a.ID) == nil && a.ID != list.PendingDesktop && list.DesktopRedirects[a.ID] == "" {
 			a.DesktopInstanceID = a.ID
 			changed = true
 		}
@@ -480,7 +524,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		}
 		return false, id, false
 	}
-	if owner != nil && owner.BrowserProfile {
+	if owner != nil && owner.BrowserProfile && id != "default" {
 		other := list.bySubject(subject)
 		if owner.Email == "" && other == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
@@ -518,6 +562,11 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	existing := list.bySubject(subject)
 	existingCodeProfile := id == "default" && existing != nil && validClaudeID(existing.guestID())
 	target := list.accountForDesktopLogin(existing, observation)
+	// An account with a browser and no Desktop already owns a display and
+	// its sign-ins: Desktop opens there instead of taking this window's.
+	if target.BrowserProfile && target.DesktopInstanceID == "" && id != "default" {
+		target.DesktopInstanceID = target.BrowserInstanceID
+	}
 	dest := target.DesktopInstanceID
 	if dest != "" && dest != id {
 		if list.DesktopRedirects == nil {
@@ -610,6 +659,14 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 			continue
 		}
 		changed, dest, restart := list.bindDesktop(id, *v.Identity)
+		// A numbered Desktop's account signs in to Code in that display's
+		// browser too (upstream b1b9c671). A manual network keeps none, and
+		// neither does the only account while it can keep the default
+		// directory (soleCodeAccount).
+		if owner := list.desktopOwner(dest); owner != nil && validClaudeID(dest) && !owner.BrowserProfile && owner.accountBrowserEligible() && !list.soleCodeAccount(owner.ID) {
+			owner.BrowserProfile, owner.BrowserInstanceID = true, dest
+			changed = true
+		}
 		if !changed {
 			m.mu.Unlock()
 			continue
@@ -713,6 +770,9 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	for _, a := range list.Accounts {
 		e := desktopEntry{ID: a.ID, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "", Running: observed[a.DesktopInstanceID].Running}
 		accounts = append(accounts, e)
+		if a.BrowserProfile && a.BrowserInstanceID != a.DesktopInstanceID {
+			add(a.BrowserInstanceID)
+		}
 		if a.DesktopInstanceID != "" && a.DesktopInstanceID != "default" {
 			add(a.DesktopInstanceID)
 		}

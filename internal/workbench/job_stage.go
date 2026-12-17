@@ -11,6 +11,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在验证代理出口"), "验证出口"},
 	{messagePrefix("正在应用出口所在地的时区与语言建议"), "应用时区"},
 	{messagePrefix("代理出口无法通过检查，正在启动离线环境"), "启动环境"},
+	{messagePrefix("正在测试加密 DNS"), "测试 DNS"},
 	{messagePrefix("首次准备 Linux 环境与开发工具"), "准备环境"},
 	{messagePrefix("正在启动浏览器与共享文件"), "启动浏览器"},
 	{messagePrefix("正在重启环境以加载 VM 外网络门槛"), "重启环境"},
@@ -20,6 +21,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在连接项目文件夹"), "连接项目"},
 	{messagePrefix("虚拟机关闭时间超出预期"), "停止环境"},
 	{messagePrefix("正在重新连接环境"), "连接环境"},
+	{messagePrefix("正在恢复容器连接"), "连接环境"},
 	// Proxy and exit.
 	{messagePrefix("正在验证新出口"), "验证出口"},
 	{messagePrefix("正在下载节点订阅"), "下载订阅"},
@@ -30,6 +32,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("正在应用内置代理节点"), "应用节点"},
 	{messagePrefix("节点已应用，正在重新检查环境出口"), "检查出口"},
 	{messagePrefix("节点已应用；启动环境后完成联网检查"), "应用节点"},
+	{messagePrefix("节点已保存，代理核心下次启动时应用"), "保存节点设置"},
 	{messagePrefix("正在识别物理网卡并重新绑定代理"), "绑定网卡"},
 	// Network checks.
 	{messagePrefix("浏览器出口检测暂时未成功"), "检查出口"},

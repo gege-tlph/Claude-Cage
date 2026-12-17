@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -77,6 +78,51 @@ func buildTestGPTImage(t *testing.T, path string, totalBytes int64, partitions [
 	}
 	if _, err := f.WriteAt(backup, int64(backupHdrLBA)*gptSectorSize); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateGPTShrinkIsReadOnlyBeforeClone(t *testing.T) {
+	dir := t.TempDir()
+	diskPath := filepath.Join(dir, "disk")
+	const origBytes = 20 << 30
+	const targetBytes = 16 << 30
+	safeEnd := uint64(targetBytes/512) - 4096
+	buildTestGPTImage(t, diskPath, origBytes, [][2]uint64{{2048, 262143}, {262144, safeEnd}})
+
+	f, err := os.Open(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	primaryBefore := make([]byte, gptSectorSize)
+	if _, err := f.ReadAt(primaryBefore, gptSectorSize); err != nil {
+		t.Fatal(err)
+	}
+
+	// A partition beyond the target is rejected without writing anything, so
+	// the caller can abort before spending a full-image clone.
+	tooSmall := safeEnd + 4096
+	if _, err := validateGPTShrink(f, int64(uint64(targetBytes)-(tooSmall-safeEnd)*512)); err == nil {
+		t.Fatal("expected overflow rejection")
+	}
+	if _, err := validateGPTShrink(f, 10<<30); err == nil {
+		t.Fatal("expected layout rejection")
+	}
+	primaryAfter := make([]byte, gptSectorSize)
+	if _, err := f.ReadAt(primaryAfter, gptSectorSize); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(primaryBefore, primaryAfter) {
+		t.Fatal("read-only validation modified the GPT")
+	}
+
+	// A valid check produces a layout that can be applied later.
+	layout, err := validateGPTShrink(f, targetBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layout.primary) != gptSectorSize || len(layout.backup) != gptSectorSize || len(layout.entries) == 0 {
+		t.Fatalf("incomplete layout: %+v", layout)
 	}
 }
 
@@ -204,6 +250,39 @@ func TestShrinkColdDiskImageRawCommitAndRollback(t *testing.T) {
 	for _, p := range []string{diskPath + diskBackupSuffix, yamlPath + limaYAMLBackupSuffix} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("backup left behind after commit: %s", p)
+		}
+	}
+}
+
+// A partition table the host check rejects leaves the disk file, its size
+// and lima.yaml as they were, without a backup, and names the refusal.
+func TestShrinkColdDiskImageTableRefusalKeepsTheDisk(t *testing.T) {
+	dir := t.TempDir()
+	diskPath := filepath.Join(dir, "disk")
+	yamlPath := filepath.Join(dir, "lima.yaml")
+	const origBytes = 20 << 30
+	const targetGiB = 16
+	beyond := uint64((int64(targetGiB)<<30)/512) + 4096
+	buildTestGPTImage(t, diskPath, origBytes, [][2]uint64{{2048, 262143}, {262144, beyond}})
+	yaml := "cpus: 2\nmemory: \"4GiB\"\ndisk: \"20GiB\"\n"
+	if err := os.WriteFile(yamlPath, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := ShrinkColdDiskImage(context.Background(), dir, targetGiB)
+	var refusal *DiskTableCheckError
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "exceeds target disk usable end") {
+		t.Fatalf("err = %v, want the partition table refusal", err)
+	}
+	info, statErr := DiskImageUsage(dir)
+	if statErr != nil || info.VirtualBytes != origBytes {
+		t.Fatalf("virtual bytes = %d, want %d (err=%v)", info.VirtualBytes, origBytes, statErr)
+	}
+	if y, _ := os.ReadFile(yamlPath); string(y) != yaml {
+		t.Fatalf("lima.yaml changed: %q", y)
+	}
+	for _, p := range []string{diskPath + diskBackupSuffix, yamlPath + limaYAMLBackupSuffix} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("backup made for a refused shrink: %s", p)
 		}
 	}
 }

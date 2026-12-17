@@ -19,6 +19,7 @@ var patterns = []struct {
 }{
 	{regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`), ""},
 	{regexp.MustCompile(`(?im)^(\s*(?:cookie|set-cookie|authorization|proxy-authorization)\s*[:=]).*$`), "${1} [redacted]"},
+	{regexp.MustCompile(`(?i)(host key mismatch, server send:)\s*[^\r\n"]+`), "${1} [redacted key]"},
 	{regexp.MustCompile(`(?is)-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]+-----|$)`), "[redacted key]"},
 	{regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `]+`), "[url]"},
 	{regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[a-z0-9._~+/=-]+`), "[redacted authorization]"},
@@ -32,9 +33,24 @@ var patterns = []struct {
 	// Windows paths (QEMU's arguments), stopping at the next drive's colon left
 	// its letter in this match and ":\Users\name\…" in the clear (#1519). The
 	// [home path] lead cleans that leftover in logs written before the fix.
-	{regexp.MustCompile("(?i)(?:[a-z]|\\[home path\\]):[\\\\/](?:[^\\r\\n\"'<>:`]|:[\\\\/])+"), "[home path]"},
+	// A path can also lose its drive letter (\Users\name\…).
+	{regexp.MustCompile("(?i)(?:(?:[a-z]|\\[home path\\]):[\\\\/]|\\\\{1,2}Users[\\\\/])(?:[^\\r\\n\"'<>:`]|:[\\\\/])+"), "[home path]"},
+	// UNC paths (\\wsl.localhost\Ubuntu\…, \\nas\share\…), also escaped once
+	// more as in a quoted string. Only where a path can begin: an escaped
+	// "\\n" inside a word stays.
+	{regexp.MustCompile(`(^|[\s"'=(,:])\\\\(?:\\\\)?[A-Za-z0-9._$?-]+\\{1,2}[^\r\n"'<>:` + "`" + `]+`), "${1}[home path]"},
+	// A host drive as the environment spells it (paths.Guest): /c/…,
+	// /d/Clients/…. A letter between slashes inside a longer path or a word
+	// (api/v1/d/items) is no drive. It goes before the names below, which
+	// would leave the drive's letter behind (/c/Users/…).
+	{regexp.MustCompile(`(^|[^A-Za-z0-9_.~/\\-])/[A-Za-z]/[^\r\n"'<>:` + "`" + `]+`), "${1}[home path]"},
 	{regexp.MustCompile("(?i)/(?:Users|home|Volumes|mnt|media|private|tmp|var|opt|Applications|usr|etc|run)/[^\\r\\n\"'<>:`]+"), "[home path]"},
-	{regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`), "[email]"},
+	// An apostrophe inside a name can leave a suffix after the mask, even
+	// in an old log. Keep closing quotes followed by a space or an error.
+	{regexp.MustCompile("\\[home path\\](?:'+[^\\s\"'<>:;,.`][^\\r\\n\"'<>:`]*)+"), "[home path]"},
+	// An apostrophe inside the local part (o'brien@…) belongs to it; a quote
+	// around the address stays.
+	{regexp.MustCompile(`[A-Za-z0-9._%+-]+(?:'[A-Za-z0-9._%+-]+)*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`), "[email]"},
 	// IPv6 must precede IPv4 so mapped addresses are removed as a whole. These
 	// expressions also run in GuestRunner's Python re engine.
 	{regexp.MustCompile(`(?i)(^|[^a-z0-9_])(?:\[` + ipv6Address + `(?:%[a-z0-9_.-]+)?\](?::[0-9]+)?|` + ipv6Address + `(?:%[a-z0-9_.-]+)?)`), "${1}[ip]"},

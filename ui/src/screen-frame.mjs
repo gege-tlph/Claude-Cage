@@ -37,8 +37,32 @@ export function freezeFrame(canvas, frame) {
   canvas.removeAttribute("tabindex");
   canvas.style.removeProperty("cursor");
   canvas.style.margin = "auto";
+  releaseFrame(frame, canvas);
   frame.replaceChildren(canvas);
   return true;
+}
+
+// Paints the canvas over in one colour, so an out-of-date picture in it does
+// not stand for the screen in the frozen frame (a GPU output's canvas holds
+// only the picture last taken from the shell: gpu-head.mjs).
+export function blankFrame(canvas, color = "#000") {
+  const context = canvas?.getContext?.("2d");
+  if (!context || !(canvas.width > 0 && canvas.height > 0)) return false;
+  context.fillStyle = color;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  return true;
+}
+
+// Empties frame. A WebView keeps a canvas's pixels until the element is
+// collected; noVNC left the frozen one to the page, so its pixels go here.
+export function releaseFrame(frame, keep = null) {
+  if (!frame) return;
+  for (const canvas of frame.querySelectorAll("canvas")) {
+    if (canvas === keep) continue;
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  if (!keep) frame.replaceChildren();
 }
 
 // The mouse button held on the screen, in framebuffer pixels where it was

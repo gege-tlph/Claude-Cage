@@ -70,6 +70,83 @@ func interfaceMonitorServer(t *testing.T) (*Server, *cage.EgressGate) {
 	return s, gate
 }
 
+func TestRecoverProxyBeforeContainerServicesStart(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	validate, start, check := validateProxyCore, startProxyCore, safetyCheckAfterApply
+	t.Cleanup(func() { validateProxyCore, startProxyCore, safetyCheckAfterApply = validate, start, check })
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	checked := 0
+	safetyCheckAfterApply = func(*Server) error { checked++; return nil }
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The guest's services are not up yet: the restarted core syncs its new
+	// revision into the gate, and the gate stays closed without a check.
+	if err := s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); err != nil {
+		t.Fatalf("proxy restart before guest services: %v", err)
+	}
+	after, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := gate.Status()
+	if checked != 0 || s.networkPaused || status.Mode != cage.GateClosed || after.ProxyRevision == cfg.ProxyRevision || status.Configuration != after.Fingerprint() {
+		t.Fatalf("proxy was not synced behind a closed gate: checks=%d paused=%v mode=%s", checked, s.networkPaused, status.Mode)
+	}
+	if err := s.checkNetworkIfWanted(); err == nil || gate.Status().Mode != cage.GateClosed {
+		t.Fatal("the start's own check passed with the guest's services missing")
+	}
+}
+
+// A start that restarts the core while the environment runs leaves the check
+// to its own end, after attach: here attach fails (no SSH connection) and the
+// boot that follows fails too, and the gate never opens on the way.
+func TestStartChecksRestartedProxyOnlyAfterAttach(t *testing.T) {
+	s := transferMountServer(t, true, "current")
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := cage.NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := cage.StartGateControl(s.configPath, s.instanceDir(), gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	physical, validate, start, check, probe := physicalProxyInterface, validateProxyCore, startProxyCore, safetyCheckAfterApply, probeEnvironmentLocation
+	t.Cleanup(func() {
+		physicalProxyInterface, validateProxyCore, startProxyCore, safetyCheckAfterApply, probeEnvironmentLocation = physical, validate, start, check, probe
+	})
+	// No core config is written: the binding does not match and the start
+	// restarts the core.
+	physicalProxyInterface = func(context.Context) (string, error) { return "test-uplink", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	checked := 0
+	safetyCheckAfterApply = func(*Server) error { checked++; return errors.New("checked before attach") }
+	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+		return Location{}, errors.New("exit not reachable")
+	}
+	s.exe = filepath.Join(t.TempDir(), "missing-controller")
+	err = s.startEnvironment(false)
+	after, loadErr := loadConfig(s.configPath)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if err == nil || checked != 0 || after.ProxyRevision == cfg.ProxyRevision || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("core restart checked before attach or failed open: checks=%d restarted=%t gate=%s err=%v", checked, after.ProxyRevision != cfg.ProxyRevision, gate.Status().Mode, err)
+	}
+}
+
 func TestInterfaceRecoveryRevokesGateAndPreservesManualPause(t *testing.T) {
 	previous := physicalProxyInterface
 	t.Cleanup(func() { physicalProxyInterface = previous })
@@ -440,7 +517,7 @@ func TestSettingsProbeRebindsActiveCoreOnlyWithoutBootstrapPreflight(t *testing.
 		restarts++
 		return os.WriteFile(filepath.Join(profile, "proxy", "config.yaml"), []byte("interface-name: wlp4s0\n"), 0600)
 	}
-	startPreflightProxy = func(context.Context, string, managedproxy.Store) (*managedproxy.PreflightProxy, error) {
+	startPreflightProxy = func(context.Context, string, managedproxy.Store, string) (*managedproxy.PreflightProxy, error) {
 		preflights++
 		return &managedproxy.PreflightProxy{Endpoint: preflightEndpoint}, nil
 	}
@@ -706,5 +783,72 @@ func TestSettingsProbeHTTPReportsTimeoutWithoutClosingGrant(t *testing.T) {
 	var failure usererror.Failure
 	if err := json.Unmarshal(data, &failure); err != nil || failure.Level != usererror.LevelWarn || failure.Next != "稍后再验证一次" {
 		t.Fatalf("probe failure %s (%v)", data, err)
+	}
+}
+
+// A successful process start is not a successful recovery. Exercise the path
+// through applyProxy and its subsequent, failing safety check (#1612): the
+// wait grows with each failure in a row and starts over on another uplink.
+func TestInterfaceRecoveryBacksOffAfterCoreStart(t *testing.T) {
+	s, gate := interfaceMonitorServer(t)
+	physical, validate, start := physicalProxyInterface, validateProxyCore, startProxyCore
+	t.Cleanup(func() {
+		physicalProxyInterface, validateProxyCore, startProxyCore = physical, validate, start
+	})
+	nic := "en7"
+	physicalProxyInterface = func(context.Context) (string, error) { return nic, nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	starts := 0
+	startProxyCore = func(context.Context, string, managedproxy.Store) error {
+		starts++
+		s.mu.Lock()
+		s.storageRecoveryError = "test: runtime unavailable"
+		s.mu.Unlock()
+		return nil
+	}
+	attempt := func() Job {
+		t.Helper()
+		s.op.Lock()
+		s.mu.Lock()
+		s.storageRecoveryError = ""
+		s.mu.Unlock()
+		s.applyProxyInterfaceObservation(s.observeProxyInterface(t.Context()))
+		s.op.Unlock()
+		job := awaitJobIdle(t, &s.jobs)
+		s.op.Lock()
+		s.op.Unlock()
+		return job
+	}
+	var last Job
+	for i, seconds := range []int{15, 30, 60, 120, 240, 300, 300} {
+		before := time.Now()
+		job := attempt()
+		if job.ID == last.ID || job.Error == "" || starts != i+1 || gate.Status().Mode != cage.GateClosed {
+			t.Fatalf("attempt %d: starts=%d job=%+v", i+1, starts, job)
+		}
+		last = job
+		s.mu.Lock()
+		retry := s.proxyNetworkRetry
+		s.mu.Unlock()
+		if wait := retry.Sub(before); wait < time.Duration(seconds)*time.Second || wait > time.Duration(seconds+5)*time.Second {
+			t.Fatalf("attempt %d retries after %s, want %ds", i+1, wait, seconds)
+		}
+		if job := attempt(); job.ID != last.ID || starts != i+1 {
+			t.Fatalf("attempt %d retried before its wait", i+1)
+		}
+		s.mu.Lock()
+		s.proxyNetworkRetry = time.Time{} // simulate expiry without sleeping
+		s.mu.Unlock()
+	}
+	nic = "en9"
+	before := time.Now()
+	if job := attempt(); job.ID == last.ID || starts != 8 {
+		t.Fatal("new interface did not retry at once")
+	}
+	s.mu.Lock()
+	retry := s.proxyNetworkRetry
+	s.mu.Unlock()
+	if wait := retry.Sub(before); wait > 20*time.Second {
+		t.Fatalf("new interface kept the old wait: %s", wait)
 	}
 }

@@ -206,3 +206,22 @@ func TestExecutionFailureNamesTooLongLimaPath(t *testing.T) {
 		}
 	}
 }
+
+// #1569: a refused signing key names the download and the next step, and an
+// unrelated curl 403 is not taken for a Desktop install problem.
+func TestDesktopSigningKeyDenied(t *testing.T) {
+	for _, line := range []string{
+		"curl: (22) The requested URL returned error: 403",
+		"curl: (56) The requested URL returned error: 403",
+	} {
+		message := executionFailure("安装或更新环境软件", errors.New("exit status 22"), "正在验证 Anthropic 安装源…\n"+line).Error()
+		for _, want := range []string{"签名密钥", "downloads.claude.ai", "HTTP 403", "节点"} {
+			if !strings.Contains(message, want) {
+				t.Fatalf("missing %s: %s", want, message)
+			}
+		}
+		if message := executionFailure("安装或更新环境软件", errors.New("exit status 22"), line).Error(); strings.Contains(message, "签名密钥") {
+			t.Fatal(message)
+		}
+	}
+}

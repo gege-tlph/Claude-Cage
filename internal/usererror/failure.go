@@ -65,6 +65,8 @@ const (
 	ToolInstallApp = "install-app"
 	ToolUpdateApp  = "update-app"
 	ToolRepairApp  = "repair-app"
+	// ToolUpdateTools runs 更新环境工具 (设置 › 关于) after its confirmation.
+	ToolUpdateTools = "update-tools"
 )
 
 // SelectedNode stands for the node a reason went through until the

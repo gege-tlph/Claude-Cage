@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"go.yaml.in/yaml/v3"
 )
 
 func localUpdateServer(t *testing.T) (*Server, string) {
@@ -129,6 +132,163 @@ func TestLocalSourceRefreshFromNewYAMLKeepsSelectionAndBinding(t *testing.T) {
 	}
 }
 
+func TestRealityNodeOverrideSurvivesRefreshAndCanFollowSourceAgain(t *testing.T) {
+	s, local := localUpdateServer(t)
+	store, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "https://sub.example.com/x"
+	const option = "support-x25519mlkem768"
+	const original = "vless://0b1e2a3c-0000-4000-8000-000000000003@r.example.com:443?security=reality&pbk=private-test-key"
+	if err := store.Import("订阅", source, []byte(original+"#R"), "remote", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, src := range store.Sources {
+		if src.ID == "remote" {
+			id = src.Nodes[0].ID
+		}
+	}
+	edit := func(mode string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"id":"remote","node_id":%q,"reality_mlkem":%q}`, id, mode)
+		w := request(s, "POST", "/api/proxy/edit-node", s.origin, body, true)
+		if w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+			t.Fatal(job.Error)
+		}
+	}
+	check := func(mode string, want, fromSource any) {
+		t.Helper()
+		w := request(s, "GET", "/api/proxy", s.origin, "", true)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"reality_mlkem":"`+mode+`"`) ||
+			strings.Contains(w.Body.String(), "private-test-key") || strings.Contains(w.Body.String(), "r.example.com") {
+			t.Fatalf("unexpected subscription node visibility or mode %s", mode)
+		}
+		saved, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Selected != local {
+			t.Fatal("editing an unselected node changed the route")
+		}
+		data, err := saved.Runtime(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct{ Proxies []map[string]any }
+		if err := yaml.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range out.Proxies {
+			if n["name"] != id {
+				continue
+			}
+			got := n["reality-opts"].(map[string]any)[option]
+			fromDisk, _ := saved.Find(id)
+			raw := fromDisk.Config["reality-opts"].(map[string]any)[option]
+			if got != want || raw != fromSource {
+				t.Errorf("mode %s generated %v (want %v), source value %v (want %v)", mode, got, want, raw, fromSource)
+			}
+			return
+		}
+		t.Fatal("node disappeared from runtime")
+	}
+	refresh := func(data string) {
+		t.Helper()
+		store, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Import("订阅", source, []byte(data), "remote", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(s.profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("source", nil, nil)
+	if err := s.changeProxy("edit-node", proxyInput{ID: "remote", NodeID: id, RealityMLKEM: "on", Server: "another.example", ServerPort: 443}, nil); err == nil {
+		t.Fatal("a local override allowed rewriting the subscription address")
+	}
+	check("source", nil, nil)
+	edit("on")
+	check("on", true, nil)
+	refresh(original + "&" + option + "=false#R")
+	check("on", true, false)
+	edit("off")
+	refresh(original + "&" + option + "=true#R")
+	check("off", false, true)
+	edit("source")
+	check("source", true, true)
+	edit("on")
+	refresh(original + "#another")
+	refresh(original + "#R")
+	check("source", nil, nil)
+}
+
+// A failed save names the button it came from: 「保存节点设置」 for a REALITY
+// node, its key exchange or its address alike, 「保存地址」 for any other.
+func TestEditNodeFailureLeadNamesItsButton(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	store, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reality = "vless://0b1e2a3c-0000-4000-8000-000000000003@r.example.com:443?security=reality&pbk=private-test-key#X"
+	if err := store.Import("订阅 R", "https://sub.example.com/r", []byte(reality), "remote-reality", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Import("本地 R", "", []byte(reality), "local-reality", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	node := func(source string) string {
+		for _, src := range store.Sources {
+			if src.ID == source {
+				return src.Nodes[0].ID
+			}
+		}
+		t.Fatalf("no source %s", source)
+		return ""
+	}
+	core := proxyCorePath
+	validate := validateProxyCore
+	t.Cleanup(func() { proxyCorePath, validateProxyCore = core, validate })
+	proxyCorePath = func() (string, error) { return "mihomo", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error {
+		return usererror.Because("原因是代理核心没有通过配置校验", "重试", nil)
+	}
+	for _, tc := range []struct {
+		name, body, lead string
+	}{
+		{"subscription key exchange", fmt.Sprintf(`{"id":"remote-reality","node_id":%q,"reality_mlkem":"off"}`, node("remote-reality")), "保存节点设置失败"},
+		{"local key exchange and address", fmt.Sprintf(`{"id":"local-reality","node_id":%q,"reality_mlkem":"on","server":"192.0.2.7","server_port":443}`, node("local-reality")), "保存节点设置失败"},
+		{"local REALITY address", fmt.Sprintf(`{"id":"local-reality","node_id":%q,"server":"192.0.2.7","server_port":443}`, node("local-reality")), "保存节点设置失败"},
+		{"other node address", fmt.Sprintf(`{"id":"local","node_id":%q,"server":"192.0.2.7","server_port":1081}`, node("local")), "保存地址失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := request(s, "POST", "/api/proxy/edit-node", s.origin, tc.body, true); w.Code != http.StatusOK {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if job := awaitJobIdle(t, &s.jobs); !strings.HasPrefix(job.Error, tc.lead+"，") {
+				t.Fatalf("failure %q, want it to start with %s", job.Error, tc.lead)
+			}
+		})
+	}
+	if f, _ := usererror.AsFailure(proxyActionFailure("edit-node-settings", usererror.Because("原因是x", "y", nil))); f.Lead != "保存节点设置失败" {
+		t.Fatalf("lead %+v", f)
+	}
+}
+
 func TestEditNodeAddressKeepsCredentialsAndIdentity(t *testing.T) {
 	s, a := localUpdateServer(t)
 	if err := s.changeProxy("edit-node", proxyInput{ID: "local", NodeID: a, Server: " node.example.com ", ServerPort: 4443}, nil); err != nil {
@@ -156,8 +316,12 @@ func TestEditNodeAddressKeepsCredentialsAndIdentity(t *testing.T) {
 		}
 	}
 	for _, bad := range []proxyInput{
+		{ID: "local", NodeID: a, RealityMLKEM: "on"},
+		{ID: "remote", NodeID: remote, RealityMLKEM: "off"},
 		{ID: "remote", NodeID: remote, Server: "198.51.100.1", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "bad host", ServerPort: 1},
+		{ID: "local", NodeID: a, Server: "[2001:db8::2", ServerPort: 443},
+		{ID: "local", NodeID: a, Server: "[node.example.com]", ServerPort: 443},
 		{ID: "local", NodeID: a, Server: "user@host", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "", ServerPort: 1},
 		{ID: "local", NodeID: a, Server: "198.51.100.1", ServerPort: 0},
@@ -220,5 +384,96 @@ func TestConfirmedRefreshAppliesTheReviewedSubscription(t *testing.T) {
 	}
 	if job := refreshProxyJob(t, s, proxyInput{ID: "remote", ConfirmRefresh: conflict.ID}); job.Error == "" {
 		t.Fatal("an applied confirmation was reused")
+	}
+}
+
+// Upstream 863c6219 (#1745, #1746): a WireGuard node dials its peer, so the
+// editor changes the one peer's address; a node with several peers has none
+// to show and is changed through YAML.
+func TestEditWireGuardPeerPersistsTheDialedAddress(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const data = `proxies:
+ - {name: single, type: wireguard, ip: 10.0.0.3, private-key: "ERERERERERERERERERERERERERERERERERERERERERE=", peers: [{server: 203.0.113.5, port: 51820, public-key: "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=", allowed-ips: ["0.0.0.0/0"]}]}
+ - {name: multi, type: wireguard, ip: 10.0.0.4, private-key: "ERERERERERERERERERERERERERERERERERERERERERE=", peers: [{server: 203.0.113.7, port: 51820}, {server: 203.0.113.8, port: 51820}]}`
+	if err := p.Import("wg", "", []byte(data), "wg", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	nodes := p.Sources[len(p.Sources)-1].Nodes
+	edit := func(index int, server string) error {
+		return s.changeProxy("edit-node", proxyInput{ID: "wg", NodeID: nodes[index].ID, Server: server, ServerPort: 51828}, nil)
+	}
+	if err := edit(0, "198.51.100.8"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := nodeConfig(t, s, "wg", "single")
+	peer := cfg["peers"].([]any)[0].(map[string]any)
+	if peer["server"] != "198.51.100.8" || fmt.Sprint(peer["port"]) != "51828" || cfg["server"] != nil || peer["public-key"] == nil || peer["allowed-ips"] == nil {
+		t.Fatal("edit did not update just the active peer address")
+	}
+	if err := edit(0, "127.0.0.1"); err == nil {
+		t.Error("local peer accepted")
+	}
+	if err := edit(1, "198.51.100.9"); err == nil || !strings.Contains(err.Error(), "2 个 WireGuard 对端") {
+		t.Errorf("multi-peer edit: %v", err)
+	}
+	w := request(s, "GET", "/api/proxy", s.origin, "", true)
+	var view struct {
+		Sources []struct {
+			ID    string           `json:"id"`
+			Nodes []map[string]any `json:"nodes"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range view.Sources {
+		if src.ID != "wg" {
+			continue
+		}
+		if src.Nodes[0]["server"] != "198.51.100.8" || src.Nodes[0]["multiple_endpoints"] != nil ||
+			src.Nodes[1]["multiple_endpoints"] != true || src.Nodes[1]["server"] != nil {
+			t.Fatalf("status addresses: %v", src.Nodes)
+		}
+	}
+}
+
+// An allowed local relay (#595) keeps its address on this computer: its
+// port can move to another allowed port, never to one that is not allowed.
+func TestEditLocalRelayKeepsTheRelayExemption(t *testing.T) {
+	s, _ := localUpdateServer(t)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{7890, 7891} {
+		if err := p.AllowLocalRelay(port); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Import("relay", "", []byte(`proxies: [{name: relay, type: socks5, server: 127.0.0.1, port: 7890}]`), "relay", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	id := p.Sources[len(p.Sources)-1].Nodes[0].ID
+	edit := func(port int) error {
+		return s.changeProxy("edit-node", proxyInput{ID: "relay", NodeID: id, Server: "127.0.0.1", ServerPort: port}, nil)
+	}
+	if err := edit(7891); err != nil {
+		t.Fatal(err)
+	}
+	if got := nodeConfig(t, s, "relay", "relay"); fmt.Sprint(got["port"]) != "7891" {
+		t.Fatalf("relay port not moved: %v", got)
+	}
+	if err := edit(7892); !errors.Is(err, managedproxy.ErrLocalProxyNode) {
+		t.Fatalf("relay moved to a port that is not allowed: %v", err)
 	}
 }

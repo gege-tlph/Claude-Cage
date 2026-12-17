@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,8 +41,8 @@ const (
 
 // DialFailure is why the core could not reach a node. Stage and Cause are
 // fixed words, never text from the log; Hop is empty when the log does not
-// name exactly one hop of the applied route. DomainServer marks a failed
-// server given by domain name: the core had resolved it before it connected.
+// name exactly one hop of the applied route. DomainServer means the core
+// identified a domain as the node endpoint, including a failed peer lookup.
 type DialFailure struct {
 	Stage        string
 	Cause        string
@@ -83,6 +84,11 @@ func ParseDialFailure(message string) (DialFailure, bool) {
 		}
 		failure.DomainServer = failure.DomainServer || field == "server=domain"
 	}
+	// Old streams also tagged DNS lookups for websites reached through the
+	// tunnel. Only records with node-domain evidence can identify a failed peer.
+	if stage == DialStageResolve && !failure.DomainServer {
+		return DialFailure{}, false
+	}
 	return failure, ok
 }
 
@@ -90,10 +96,11 @@ const realityFailure = `reality\b[\s:]*(?:authentication|auth|verification)\s+fa
 
 var (
 	// "[TCP] dial <group> (match <rule>) <source> --> <target> error: <cause>".
-	dialFailureLine = regexp.MustCompile(`\[(?:TCP|UDP)\] dial .*? error: (.*)$`)
+	dialFailureLine = regexp.MustCompile(`\[(TCP|UDP)\] dial (\S+).*? error: (.*)$`)
 	// Mihomo's outbounds wrap dial failures as "<server:port> connect error:
 	// <cause>"; through dialer-proxy the relay's endpoint is the innermost one.
-	dialFailureEndpoint = regexp.MustCompile(`(\S+) connect error:\s*`)
+	dialFailureEndpoint = regexp.MustCompile(`^(\S+) connect error:\s*`)
+	peerLookup          = regexp.MustCompile(`(?i)^resolve endpoint domain(?: for peer [0-9]+)?:`)
 	realityFailureLine  = regexp.MustCompile(`(?i)\b` + realityFailure)
 )
 
@@ -105,6 +112,10 @@ var dialFailureRules = []struct {
 	pattern      *regexp.Regexp
 	stage, cause string
 }{
+	// HTTP CONNECT and wrapped outbounds report redirects differently.
+	{regexp.MustCompile(`(?i)^(?:can not connect remote err code|unexpected status): 302\b`), DialStageHandshake, "http-302"},
+	// A returned host key can contain ECH or EOF as part of its Base64.
+	{regexp.MustCompile(`(?i)\b(?:host key mismatch|host key verification failed|no common algorithm for host key)\b`), DialStageHandshake, "host-key"},
 	{realityFailureLine, DialStageHandshake, "reality"},
 	// Go's TLS: "EncryptedClientHelloConfigList contains no valid configs",
 	// "server rejected ECH" and other ECH failures.
@@ -112,6 +123,7 @@ var dialFailureRules = []struct {
 
 	{regexp.MustCompile(`(?i)couldn't find ip|no such host`), DialStageResolve, "not-found"},
 	{regexp.MustCompile(`(?i)dns resolve failed|all DNS requests failed`), DialStageResolve, "unavailable"},
+	{peerLookup, DialStageResolve, "unavailable"},
 
 	{regexp.MustCompile(`(?i)no such device|interface not found|no such network interface|addr not found`), DialStageBind, "interface-missing"},
 	// With the interface chosen but no source address the system can use,
@@ -131,31 +143,90 @@ var dialFailureRules = []struct {
 	// The port answered, or the protocol has no connection to open first, and
 	// the handshake then got no reply in time.
 	{regexp.MustCompile(`(?i)context deadline exceeded`), DialStageHandshake, "timeout"},
+	// The core may report a session failure without naming a hop. This
+	// alone cannot distinguish authentication from a broken relay path.
+	{regexp.MustCompile(`(?i)failed to create session: (?:use of closed network connection|EOF|write tcp .*: broken pipe)\b`), DialStageHandshake, "session-closed"},
 	{regexp.MustCompile(`\bEOF\b`), DialStageHandshake, "closed"},
 }
 
 // ClassifyDialFailure reads one line of the core's log. It reports false for
 // lines that are not a failed dial and for causes it does not know.
 func ClassifyDialFailure(line string) (DialFailure, bool) {
-	cause := ""
+	failure, _, ok := classifyDial(line, nil)
+	return failure, ok
+}
+
+// classifyDial also returns the endpoints that wrap the cause, outermost
+// first. Some protocols log a failed peer operation without its endpoint:
+// directPeer, when given, names the server of the proxy when it is a node of
+// that protocol that dials no other node (directHysteriaPeer).
+func classifyDial(line string, directPeer func(protocol, proxy string) string) (DialFailure, []string, bool) {
+	cause, tcpProxy := line, ""
+	readingSession := false
+	var endpoints []string
 	if match := dialFailureLine.FindStringSubmatch(line); match != nil {
-		cause = match[1]
-		if nested := dialFailureEndpoint.FindAllStringIndex(cause, -1); nested != nil {
-			cause = cause[nested[len(nested)-1][1]:]
+		cause = match[3]
+		endpoints, cause = dialWrappers(cause)
+		// Hysteria2 TCP resolves the peer itself and passes the target
+		// name to the server. A UDP lookup can also be for the target.
+		if match[1] == "TCP" {
+			tcpProxy = match[2]
+			// A TCP read while creating an AnyTLS session is from the
+			// peer, before the target request. With a relay we cannot
+			// attribute it to a particular hop.
+			readingSession = len(endpoints) == 0 && match[2] == Group && strings.HasPrefix(cause, "failed to create session: read tcp ")
 		}
 	} else if !realityFailureLine.MatchString(line) {
 		// A REALITY failure is also recognized on its own, as older cores and
 		// redacted records write it.
-		return DialFailure{}, false
-	} else {
-		cause = line
+		return DialFailure{}, nil, false
 	}
 	for _, rule := range dialFailureRules {
-		if rule.pattern.MatchString(cause) {
-			return DialFailure{Stage: rule.stage, Cause: rule.cause}, true
+		if !rule.pattern.MatchString(cause) {
+			continue
 		}
+		failure := DialFailure{Stage: rule.stage, Cause: rule.cause}
+		if rule.stage == DialStageResolve && len(endpoints) == 0 && tcpProxy != "" && directPeer != nil {
+			if peer := directPeer("hysteria2", tcpProxy); peer != "" {
+				endpoints = []string{peer}
+			}
+		}
+		if readingSession && rule.stage == DialStageConnect && rule.cause == "reset" && directPeer != nil {
+			if peer := directPeer("anytls", Group); peer != "" {
+				endpoints = []string{peer}
+			}
+		}
+		if len(endpoints) > 0 {
+			failure.DomainServer = domainEndpoint(endpoints[len(endpoints)-1])
+		}
+		if rule.stage == DialStageResolve && peerLookup.MatchString(cause) {
+			// WireGuard names the peer lookup explicitly. An outer
+			// connect wrapper can describe a different hop.
+			failure.DomainServer = true
+			return failure, nil, true
+		}
+		if rule.stage == DialStageResolve && !failure.DomainServer {
+			// A tunnel can resolve a website on behalf of the caller.
+			// Do not reinterpret its timeout as a failed node handshake.
+			return DialFailure{}, nil, false
+		}
+		return failure, endpoints, true
 	}
-	return DialFailure{}, false
+	return DialFailure{}, nil, false
+}
+
+// dialWrappers strips the "<server:port> connect error: " wrappers from the
+// front of a cause and returns their endpoints, outermost first.
+func dialWrappers(cause string) ([]string, string) {
+	var endpoints []string
+	for {
+		wrapper := dialFailureEndpoint.FindStringSubmatch(cause)
+		if wrapper == nil {
+			return endpoints, cause
+		}
+		endpoints = append(endpoints, wrapper[1])
+		cause = cause[len(wrapper[0]):]
+	}
 }
 
 // CoreLogStream records the core's output under the "proxy" source. Before
@@ -165,29 +236,38 @@ func ClassifyDialFailure(line string) (DialFailure, bool) {
 func CoreLogStream(store *diagnostics.Store, profile, level string) *diagnostics.Stream {
 	runtimePath := filepath.Join(Dir(profile), "config.yaml")
 	groupNow := recentGroupNow(profile)
+	directPeer := func(protocol, proxy string) string { return directNodePeer(runtimePath, protocol, proxy) }
 	return diagnostics.NewStreamWithConsumer(store, "proxy", level, nil, func(line string) bool {
-		if failure, ok := ClassifyDialFailure(line); ok {
-			failure.Hop = failedHop(line, runtimePath, groupNow)
-			failure.DomainServer = failedServerIsDomain(line)
+		if failure, endpoints, ok := classifyDial(line, directPeer); ok {
+			failure.Hop = endpointsHop(endpoints, runtimePath, groupNow)
 			_ = store.Record("warn", "proxy", failure.marker())
 		}
 		return false
 	})
 }
 
-// failedServerIsDomain reports whether the endpoint the core failed to reach
-// names its server by domain, as configured, rather than by address.
-func failedServerIsDomain(line string) bool {
-	endpoints := dialFailureEndpoint.FindAllStringSubmatch(line, -1)
-	if endpoints == nil {
+func domainEndpoint(endpoint string) bool {
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil || host == "" {
 		return false
 	}
-	host, _, err := net.SplitHostPort(endpoints[len(endpoints)-1][1])
-	return err == nil && host != "" && net.ParseIP(host) == nil
+	_, err = netip.ParseAddr(host)
+	return err != nil
 }
 
 // failedHop returns "" unless the failed endpoint belongs to exactly one hop
 // of the selected route.
+func failedHop(line, runtimePath string, groupNow func(group string) string) string {
+	match := dialFailureLine.FindStringSubmatch(line)
+	if match == nil {
+		return ""
+	}
+	endpoints, _ := dialWrappers(match[3])
+	return endpointsHop(endpoints, runtimePath, groupNow)
+}
+
+// endpointsHop is failedHop for the endpoints that wrap the cause, outermost
+// first.
 //
 // A candidate of an auto relay group counts only when a connection of the
 // route used it. The line shows that when the hop after it wraps the failure
@@ -198,12 +278,11 @@ func failedServerIsDomain(line string) bool {
 // own exit. Such a candidate counts only while groupNow names it as the one
 // the group uses now (cage-13 M-S1); with no answer it names no hop, as
 // before upstream d9a84111.
-func failedHop(line, runtimePath string, groupNow func(group string) string) string {
-	endpoints := dialFailureEndpoint.FindAllStringSubmatch(line, -1)
-	if endpoints == nil {
+func endpointsHop(endpoints []string, runtimePath string, groupNow func(group string) string) string {
+	if len(endpoints) == 0 {
 		return ""
 	}
-	endpoint := endpoints[len(endpoints)-1][1]
+	endpoint := endpoints[len(endpoints)-1]
 	hops := appliedRouteHops(runtimePath)
 	failed, found, member := -1, 0, ""
 	for i, hop := range hops {
@@ -217,8 +296,8 @@ func failedHop(line, runtimePath string, groupNow func(group string) string) str
 			}
 		}
 	}
-	if found == 1 && hops[failed].group != "" && len(hops[failed].endpoints) > 1 {
-		wrapped := len(endpoints) > 1 && failed+1 < len(hops) && hops[failed+1].has(endpoints[len(endpoints)-2][1])
+	if found == 1 && hops[failed].group != "" && hops[failed].candidates() > 1 {
+		wrapped := len(endpoints) > 1 && failed+1 < len(hops) && hops[failed+1].has(endpoints[len(endpoints)-2])
 		if !wrapped && (groupNow == nil || groupNow(hops[failed].group) != member) {
 			return ""
 		}
@@ -269,10 +348,23 @@ const (
 
 // routeHop is one hop of the applied route: the server endpoints it may
 // dial and, for an auto relay group, the group and the member behind each.
+// A WireGuard node dials all of its peers (upstream #1745): each is an
+// endpoint, and a member has one entry in members per endpoint.
 type routeHop struct {
 	endpoints []string
 	members   []string
 	group     string
+}
+
+// candidates counts the members of an auto relay group hop.
+func (h routeHop) candidates() int {
+	n := 0
+	for i, member := range h.members {
+		if i == 0 || member != h.members[i-1] {
+			n++
+		}
+	}
+	return n
 }
 
 func (h routeHop) has(endpoint string) bool {
@@ -300,35 +392,13 @@ func runtimeRouteHops(path string) [][]string {
 // are its members: the core picks one per connection. The route goes on
 // through the dialer the candidates share.
 func appliedRouteHops(path string) []routeHop {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	config, ok := readRouteConfig(path)
+	if !ok {
 		return nil
 	}
-	var config struct {
-		Proxies []struct {
-			Name   string `yaml:"name"`
-			Server string `yaml:"server"`
-			Port   any    `yaml:"port"`
-			Dialer string `yaml:"dialer-proxy"`
-		} `yaml:"proxies"`
-		Groups []struct {
-			Name    string   `yaml:"name"`
-			Proxies []string `yaml:"proxies"`
-		} `yaml:"proxy-groups"`
-	}
-	if yaml.Unmarshal(data, &config) != nil {
-		return nil
-	}
-	type proxyInfo struct {
-		endpoint string
-		dialer   string
-	}
-	proxies := make(map[string]proxyInfo, len(config.Proxies))
+	proxies := make(map[string]routeProxy, len(config.Proxies))
 	for _, p := range config.Proxies {
-		proxies[p.Name] = proxyInfo{
-			endpoint: net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port)),
-			dialer:   p.Dialer,
-		}
+		proxies[p.Name] = p
 	}
 	groups := make(map[string][]string, len(config.Groups))
 	selected := ""
@@ -346,8 +416,8 @@ func appliedRouteHops(path string) []routeHop {
 	for name := selected; name != "" && name != BindRelayName && !seen[name]; {
 		seen[name] = true
 		if p, ok := proxies[name]; ok {
-			reversed = append(reversed, routeHop{endpoints: []string{p.endpoint}})
-			name = p.dialer
+			reversed = append(reversed, routeHop{endpoints: p.Endpoints})
+			name = p.Dialer
 			continue
 		}
 		members, ok := groups[name]
@@ -362,11 +432,13 @@ func appliedRouteHops(path string) []routeHop {
 			if !ok {
 				continue
 			}
-			hop.endpoints = append(hop.endpoints, p.endpoint)
-			hop.members = append(hop.members, member)
+			for _, endpoint := range p.Endpoints {
+				hop.endpoints = append(hop.endpoints, endpoint)
+				hop.members = append(hop.members, member)
+			}
 			if !haveNext {
-				next, haveNext = p.dialer, true
-			} else if p.dialer != next {
+				next, haveNext = p.Dialer, true
+			} else if p.Dialer != next {
 				sameNext = false
 			}
 		}
@@ -385,4 +457,73 @@ func appliedRouteHops(path string) []routeHop {
 		hops[len(reversed)-1-i] = hop
 	}
 	return hops
+}
+
+// routeConfig is the part of the runtime config that names the route.
+type routeConfig struct {
+	Proxies []routeProxy `yaml:"proxies"`
+	Groups  []struct {
+		Name    string   `yaml:"name"`
+		Proxies []string `yaml:"proxies"`
+	} `yaml:"proxy-groups"`
+}
+
+// routeProxy is a proxy of the runtime config as the route reads it. Its
+// Endpoints are the host:port it dials (dialEndpoints): its server, or each
+// peer of a WireGuard node, whose top-level server is then not dialed.
+type routeProxy struct {
+	Name, Type, Dialer string
+	Endpoints          []string
+}
+
+func (p *routeProxy) UnmarshalYAML(node *yaml.Node) error {
+	var config map[string]any
+	if err := node.Decode(&config); err != nil {
+		return err
+	}
+	p.Name, _ = config["name"].(string)
+	p.Type, _ = config["type"].(string)
+	p.Dialer, _ = config["dialer-proxy"].(string)
+	for _, endpoint := range dialEndpoints(config) {
+		host, _ := endpointOption(endpoint, "server").(string)
+		if host = strings.TrimSpace(host); host != "" {
+			p.Endpoints = append(p.Endpoints, net.JoinHostPort(strings.Trim(host, "[]"), fmt.Sprint(endpointOption(endpoint, "port"))))
+		}
+	}
+	return nil
+}
+
+func readRouteConfig(path string) (routeConfig, bool) {
+	var config routeConfig
+	data, err := os.ReadFile(path)
+	if err != nil || yaml.Unmarshal(data, &config) != nil {
+		return routeConfig{}, false
+	}
+	return config, true
+}
+
+// directNodePeer returns the server endpoint of proxy when it is a node of
+// the protocol that dials no other node; the group stands for its selected
+// node. A Hysteria2 node resolves its server itself, and an AnyTLS node reads
+// its session from the server, and the core's line for either names only the
+// target. The bind relay (#777) is no hop of the route.
+func directNodePeer(path, protocol, proxy string) string {
+	config, ok := readRouteConfig(path)
+	if !ok {
+		return ""
+	}
+	if proxy == Group {
+		proxy = ""
+		for _, group := range config.Groups {
+			if group.Name == Group && len(group.Proxies) == 1 {
+				proxy = group.Proxies[0]
+			}
+		}
+	}
+	for _, p := range config.Proxies {
+		if p.Name == proxy && p.Type == protocol && (p.Dialer == "" || p.Dialer == BindRelayName) && len(p.Endpoints) > 0 {
+			return p.Endpoints[0]
+		}
+	}
+	return ""
 }

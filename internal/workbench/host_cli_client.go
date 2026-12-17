@@ -24,12 +24,23 @@ import (
 	"golang.org/x/term"
 )
 
+// Terminals is absent from services that predate it.
 type hostCLIStatus struct {
-	Ready         bool  `json:"ready"`
-	Running       bool  `json:"vm_running"`
-	NetworkOpen   *bool `json:"network_open"`
-	NetworkPaused bool  `json:"network_paused"`
-	Job           Job   `json:"job"`
+	Ready         bool            `json:"ready"`
+	Running       bool            `json:"vm_running"`
+	NetworkOpen   *bool           `json:"network_open"`
+	NetworkPaused bool            `json:"network_paused"`
+	Job           Job             `json:"job"`
+	Terminals     *terminalCounts `json:"terminals,omitempty"`
+}
+
+// cliTerminalLine counts the listed terminals; empty when there are none or
+// the service does not count them.
+func cliTerminalLine(c *terminalCounts) string {
+	if c == nil || c.Running == 0 && c.Ended == 0 {
+		return ""
+	}
+	return fmt.Sprintf("终端：运行中 %d 个（Claude %d 个，本机控制 %d 个），已结束 %d 个。", c.Running, c.Claude, c.HostControlled, c.Ended)
 }
 
 const cliServiceRunning = "Cage lite 后台服务正在运行。"
@@ -485,13 +496,20 @@ func HostCLIWithOptions(ctx context.Context, config, action string, args []strin
 			}
 			return 1, err
 		}
+		terminals := cliTerminalLine(status.Terminals)
 		if status.Ready && status.Running {
 			fmt.Fprintln(out, "环境已就绪。")
+			if terminals != "" {
+				fmt.Fprintln(out, terminals)
+			}
 			return cliExchange(ctx, c, hostCLIRequest{Action: "account-status"}, in, out, errOut, out)
 		} else if status.Running {
 			fmt.Fprintln(out, "环境正在准备。")
 		} else {
 			fmt.Fprintln(out, "环境已停止。")
+		}
+		if terminals != "" {
+			fmt.Fprintln(out, terminals)
 		}
 		return 0, nil
 	}
@@ -627,6 +645,12 @@ func cliExchange(ctx context.Context, controller *controllerClient, in hostCLIRe
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
+	// Send only the calling terminal's color capability. The controller can
+	// outlive this terminal and have different environment variables.
+	if in.Action == "run" || in.Action == "run-by-name" {
+		color := os.Getenv("COLORTERM")
+		in.TrueColor = color == "truecolor" || color == "24bit"
+	}
 	if err = ws.WriteJSON(in); err != nil {
 		return 1, err
 	}

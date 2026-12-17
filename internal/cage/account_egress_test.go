@@ -1,8 +1,11 @@
 package cage
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/miekg/dns"
 )
 
 func TestAccountRouteRequiresBothGateAndNodeEvidence(t *testing.T) {
@@ -47,7 +51,7 @@ func TestAccountRouteRequiresBothGateAndNodeEvidence(t *testing.T) {
 	ready(http.StatusForbidden)
 	fixtureGrant(t, g)
 	ready(http.StatusNoContent)
-	permit, err := h.check(t.Context(), false)
+	permit, err := h.check(t.Context(), g.Status().Epoch, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,7 @@ func TestNodeProbeDoesNotInheritRequestCancellation(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		permit, err := h.check(first, false)
+		permit, err := h.check(first, g.Status().Epoch, false)
 		done <- result{permit, err}
 	}()
 	probe := <-observed
@@ -100,7 +104,7 @@ func TestNodeProbeDoesNotInheritRequestCancellation(t *testing.T) {
 	if got.err != nil || got.permit == nil || got.permit.Err() != nil {
 		t.Fatal("cancelled request revoked the account-wide permit", got.err)
 	}
-	second, err := h.check(context.Background(), false)
+	second, err := h.check(context.Background(), g.Status().Epoch, false)
 	if err != nil || second.Err() != nil {
 		t.Fatal("account permit unusable after first request was cancelled", err)
 	}
@@ -119,8 +123,9 @@ func TestNodeProbeEndsWhenTheGateCloses(t *testing.T) {
 			return ctx.Err()
 		}}
 	done := make(chan error, 1)
+	epoch := g.Status().Epoch
 	go func() {
-		_, err := h.check(context.Background(), false)
+		_, err := h.check(context.Background(), epoch, false)
 		done <- err
 	}()
 	probe := <-observed
@@ -133,7 +138,7 @@ func TestNodeProbeEndsWhenTheGateCloses(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("a probe cut off by the closing gate granted the node")
 	}
-	if _, err := h.check(context.Background(), false); err == nil {
+	if _, err := h.check(context.Background(), g.Status().Epoch, false); err == nil {
 		t.Fatal("a closed gate let the node through")
 	}
 }
@@ -176,5 +181,46 @@ func TestSaveAndLoadNodeLocation(t *testing.T) {
 	got, ok := LoadNodeLocation(profile, nodeID)
 	if !ok || got.CountryCode != "JP" || got.Timezone != "Asia/Tokyo" {
 		t.Fatalf("LoadNodeLocation = (%+v, %v), want ({JP Asia/Tokyo}, true)", got, ok)
+	}
+}
+
+func TestAccountDNSPreservesTCPRetryForLargeAnswers(t *testing.T) {
+	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wire, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if err := q.Unpack(wire); err != nil {
+			t.Error(err)
+			return
+		}
+		reply := new(dns.Msg).SetReply(q)
+		reply.Compress = true
+		for i := 1; i <= 40; i++ {
+			reply.Answer = append(reply.Answer, &dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, byte(i))})
+		}
+		wire, _ = reply.Pack()
+		w.Write(wire)
+	}))
+	defer doh.Close()
+	g := fixtureGate(t)
+	fixtureGrant(t, g)
+	h := nodeHandler{parent: g, life: t.Context(), fingerprint: g.Status().Configuration, verify: func(context.Context) error { return nil },
+		raw: &Egress{client: doh.Client(), dnsURLs: []string{doh.URL}}}
+	q := new(dns.Msg).SetQuestion("login.example.", dns.TypeA)
+	q.SetEdns0(512, false)
+	wire, _ := q.Pack()
+	for _, path := range []string{"/dns?udp=1", "/dns"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(wire)))
+		reply := new(dns.Msg)
+		if err := reply.Unpack(w.Body.Bytes()); err != nil || reply.Id != q.Id {
+			t.Fatalf("%s returned HTTP %d, DNS error %v", path, w.Code, err)
+		}
+		if path == "/dns?udp=1" {
+			if w.Body.Len() > 512 || !reply.Truncated || len(reply.Answer) != 0 {
+				t.Fatalf("UDP reply %d bytes, TC=%v, %d records", w.Body.Len(), reply.Truncated, len(reply.Answer))
+			}
+		} else if reply.Truncated || len(reply.Answer) != 40 {
+			t.Fatalf("legacy/TCP reply lost records: %d", len(reply.Answer))
+		}
 	}
 }

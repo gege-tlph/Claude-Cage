@@ -162,6 +162,14 @@ export function canCloseTerminal(s, tab) {
   return !(tab?.cli_session_id && !tab.closed) || !lockHeld(s);
 }
 
+// The sidebar's terminals menu: 清除已结束的终端, 停止全部终端 and 本机 Claude
+// 退出后关闭标签 take no lock and no ready (terminal.go dismissEndedTerminals,
+// stopRunningTerminals, terminalAutoDismiss); a stop that ends a Claude Code
+// terminal leaves its session as it is, unlike 归档.
+export function canManageTerminals(s) {
+  return reachable(s);
+}
+
 // Opening a history session starts its terminal: the environment runs, and
 // no job holds the lock, the install included (mobile_cli_http.go open).
 export function canOpenSession(s) {

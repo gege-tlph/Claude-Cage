@@ -37,7 +37,7 @@ func TestDesktopAppInstanceIsNeutralAndStable(t *testing.T) {
 	if strings.Contains(id, "codex") {
 		t.Fatalf("instance %q names the plugin", id)
 	}
-	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppResolve + linuxAppInstall, "remove": linuxAppRemove, "check": linuxAppResolve + linuxAppCheck} {
+	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppResolve + linuxAppPlace + linuxAppInstall, "remove": linuxAppRemove, "check": linuxAppResolve + linuxAppCheck} {
 		if regexp.MustCompile(`desktop-app-\$app_id|desktop-\$id|desktop-\$app_id`).FindString(script) == "" && name != "session" && name != "check" {
 			t.Fatalf("%s does not use the instance name", name)
 		}
@@ -117,7 +117,7 @@ func installerStubs(t *testing.T) string {
 	commands := map[string]string{
 		"sudo":      "#!/bin/sh\ncase \"$1\" in env|test|find|grep) exec \"$@\";; esac\necho blocked-privileged-operation >&2; exit 97\n",
 		"apt-get":   "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/apt-requests\"\n",
-		"systemctl": "#!/bin/sh\nexit 3\n",
+		"systemctl": "#!/bin/sh\nif [ \"$1\" = show ]; then echo inactive; exit 0; fi\nexit 3\n",
 		"dpkg":      "#!/bin/sh\necho arm64\n",
 		"gpg":       "#!/bin/sh\ncase \"$*\" in *--list-keys*) echo 'fpr:::::::::UNTRUSTEDKEY:';; esac\nexit 0\n",
 	}
@@ -141,7 +141,9 @@ func runInstaller(t *testing.T, target desktopAppTarget) (string, error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-s")
-	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppInstall)
+	// The parts desktopAppInstallScript sends, without the privileged
+	// support setup: the resolver (linux-app-resolve.sh) precedes the install.
+	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppResolve + linuxAppPlace + linuxAppInstall)
 	cmd.Env = append(os.Environ(), "HOME="+stubs, "PATH="+stubs+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -720,7 +722,11 @@ func TestDesktopAppJobEndsTheOpeningFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := make(chan struct{})
-	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, _ string) error {
+	s.desktopAppOpRunner = func(ctx context.Context, _ desktopAppTarget, action string) error {
+		if action == "abort" {
+			// The canceled opening's unit stopped (abortDesktopAppOpening).
+			return nil
+		}
 		close(opened)
 		<-ctx.Done()
 		return ctx.Err()

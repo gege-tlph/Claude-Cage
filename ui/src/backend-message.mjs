@@ -45,6 +45,8 @@ const PROGRESS_TEMPLATES = [
   [/^正在迁移环境数据 · ([\d.]+) \/ ([\d.]+) GiB$/, "正在迁移环境数据 · {0} / {1} GiB"],
   [/^正在把旧 Ubuntu 环境原样移到 (.+) …$/, "正在把旧 Ubuntu 环境原样移到 {0} …"],
   [/^独立配置 (\S+)$/, "独立配置 {0}"],
+  // A proxy job that skipped nodes ends with its counts (jobs.go).
+  [/^已导入 (\d+) 个节点，跳过 (\d+) 个$/, "已导入 {0} 个节点，跳过 {1} 个"],
 ];
 
 // Errors that carry a value: [pattern, catalog key, indexes of values that
@@ -73,6 +75,11 @@ const VALUE_TEMPLATES = [
   [/^无法连接 Ferry：经前置 (.+) 连接 Ferry 超时$/, "无法连接 Ferry：经前置 {0} 连接 Ferry 超时", []],
   [/^无法连接 Ferry：经前置 (.+) 解析不了 Ferry 的域名$/, "无法连接 Ferry：经前置 {0} 解析不了 Ferry 的域名", []],
   [/^无法连接 Ferry：经前置 (.+) 连不上 Ferry 服务器$/, "无法连接 Ferry：经前置 {0} 连不上 Ferry 服务器", []],
+  // A WireGuard node's peers (internal/managedproxy import.go
+  // normalizeWireGuardPeers, node_servers.go SetNodeAddress).
+  [/^WireGuard 节点 peers 第 (\d+) 项的 server 缺失或过长$/, "WireGuard 节点 peers 第 {0} 项的 server 缺失或过长", []],
+  [/^节点 (.+) 有 (\d+) 个 WireGuard 对端，请用 YAML 更新此来源来修改地址；节点未改动$/, "节点 {0} 有 {1} 个 WireGuard 对端，请用 YAML 更新此来源来修改地址；节点未改动", []],
+  [/^节点 (.+) 的 WireGuard peers 格式无效，请用 YAML 更新此来源；节点未改动$/, "节点 {0} 的 WireGuard peers 格式无效，请用 YAML 更新此来源；节点未改动", []],
 ];
 
 export const backendMessageKeys = [
@@ -120,6 +127,8 @@ export const backendMessageKeys = [
   "MASQUE 协议，无法导入，请改用其他协议的节点",
   "节点服务器缺失或过长",
   "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件",
+  "WireGuard 节点的 peers 必须为列表",
+  "WireGuard 节点的 peers 项必须为对象",
   "节点不能引用本机文件、网络接口或额外路由",
   "代理链必须引用同一来源中成功导入的具体节点，不能引用 DIRECT 或选择分组",
   "代理链存在循环",
@@ -152,7 +161,8 @@ export const backendMessageKeys = [
   "分享链接的传输方式暂不支持；请改用 Clash/Mihomo YAML",
   "Trojan 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
   "VLESS 分享链接的 encryption 暂不支持；请改用 Clash/Mihomo YAML",
-  "VLESS Reality 分享链接缺少公钥",
+  "VLESS REALITY 节点缺少公钥",
+  "support-x25519mlkem768 只能填写一次，取值为 true、false、1 或 0",
   "VLESS 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
   "VMess 分享链接不是 v2rayN 格式；请改用 Clash/Mihomo YAML",
   "VMess 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
@@ -220,6 +230,8 @@ export const backendMessageKeys = [
   "已更新订阅，并从自动前置移除 {0} 个已下线节点",
   "node_ids 与 hops 只能填写一个",
   "订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点",
+  "仅支持为 VLESS REALITY 节点设置密钥交换方式",
+  "reality_mlkem 只能选择 source、on 或 off",
   "服务器地址无效，请填写 IP 地址或域名",
   "节点端口应为 1–65535",
   "节点不存在",
@@ -234,6 +246,8 @@ export const backendMessageKeys = [
   "节点已应用；启动环境后完成联网检查",
   "代理节点已保存，外网尚未恢复；请重新检查联网条件：{0}",
   "随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在“设置 › 关于 › 诊断包”中导出诊断包查看校验记录；原配置已保留",
+  "代理核心没有完成配置校验（退出码 {0}），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包",
+  "代理核心 15 秒内没有完成配置校验，请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包",
   "代理端口已被占用，请更换独立端口",
   "无法启动自带代理核心",
   "代理核心启动失败，请查看私有代理日志",
@@ -366,6 +380,7 @@ export const backendMessageKeys = [
   "Claude Desktop 尚未启动",
   "Claude Code 正在安装或更新，请等待完成后重试",
   "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+  "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。",
   "至少保留一个 Desktop 实例，不能删除最后一个",
   "默认 Desktop 已删除，请从实例列表打开其他 Desktop",
 ];
@@ -561,6 +576,9 @@ function localizeComposed(trimmed, localize) {
   }
   if ((m = trimmed.match(/^订阅服务器返回 HTTP (\d+)$/))) {
     return translateTemplate(localize, "订阅服务器返回 HTTP {0}", m[1]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^代理核心没有完成配置校验（退出码 (-?\d+)），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包$/))) {
+    return translateTemplate(localize, "代理核心没有完成配置校验（退出码 {0}），请重试；仍失败时在“设置 › 关于 › 诊断包”中导出诊断包", m[1]) ?? trimmed;
   }
   if ((m = trimmed.match(/^测速失败：代理核心返回 HTTP (\d+)$/))) {
     return translateTemplate(localize, "测速失败：代理核心返回 HTTP {0}", m[1]) ?? trimmed;

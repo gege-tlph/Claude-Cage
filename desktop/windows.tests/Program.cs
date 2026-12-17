@@ -1,5 +1,28 @@
 using Cage.Windows;
 
+if (args is ["--install-update"])
+{
+    Environment.ExitCode = await UpdateInstaller.Run();
+    return;
+}
+
+// Exercise the process and JSON boundary, including output that must never be displayed.
+if (args is ["desktop", "--json", var fixture])
+{
+    Console.Error.WriteLine("private stderr");
+    if (fixture == "failed") { Console.WriteLine("private stdout"); Environment.Exit(23); }
+    if (fixture == "empty") Environment.Exit(17);
+    if (fixture == "invalid") Console.WriteLine("private stdout");
+    if (fixture == "ready") Console.WriteLine("""{"status":"ready","url":"http://localhost:6060/#test"}""");
+    if (fixture == "spoof") { Console.WriteLine("""{"message":"private stdout"}"""); Environment.Exit(11); }
+    if (fixture == "structured")
+    {
+        Console.WriteLine("""{"status":"error","message":"Keep this message"}""");
+        Environment.Exit(7);
+    }
+    return;
+}
+
 if (args is ["smoke-wait", var smokeRelease])
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -53,6 +76,26 @@ if (args is ["update-window-demo", var demoScenario, var demoTarget])
 }
 #endif
 
+foreach (var (kind, expected) in new[] { ("failed", "exit=23"), ("empty", "exit=17"), ("spoof", "exit=11"),
+    ("invalid", "stdout=invalid-json"), ("blank", "stdout=empty") })
+{
+    try { await Backend.JsonAt(Environment.ProcessPath!, ["desktop", "--json", kind]); }
+    catch (Backend.DesktopFailure error) when (error.Message == expected) { continue; }
+    throw new Exception("Missing startup error for " + kind);
+}
+var structured = await Backend.JsonAt(Environment.ProcessPath!, ["desktop", "--json", "structured"]);
+if (structured.Exit != 7 || structured.Data.Text("message") != "Keep this message")
+    throw new Exception("Structured startup error lost");
+var ready = await Backend.JsonAt(Environment.ProcessPath!, ["desktop", "--json", "ready"]);
+if (ready.Exit != 0 || ready.Data.Text("url") != "http://localhost:6060/#test")
+    throw new Exception("Valid desktop entry lost");
+try
+{
+    await Backend.JsonAt(Path.Combine(AppContext.BaseDirectory, "private-路径", "missing.exe"), ["desktop", "--json"]);
+    throw new Exception("Missing backend unexpectedly started");
+}
+catch (Backend.DesktopFailure error) when (error.Message.StartsWith("launch=") && int.TryParse(error.Message[7..], out _)) { }
+Console.WriteLine("Desktop startup: process exits, malformed output, launch failures, structured errors and ready entry passed.");
 await AppUpdaterTests.Run();
 InstallerDiagnosticTests.Run();
 if (args is ["--app-updater-only"]) return;
@@ -222,6 +265,93 @@ try
         if (broken) File.WriteAllText(Path.Combine(resources, "broken-backend"), "cannot start");
     }
     InstallFixture(backup, false); InstallFixture(candidate, true);
+    // A damaged installation must fail before READY without stopping the running app.
+    Directory.CreateDirectory(AppUpdater.Root);
+    var lastResult = Path.Combine(AppUpdater.Root, "last-result.json");
+    var missingMarker = new InstallPlan("unused", "unused", "99.0.0", "unused", candidate, 1, 2, Guid.NewGuid().ToString());
+    using var preparation = new AppUpdater(_ => {}, () => {}, () => {});
+    void CheckPreparationError(string? response, string expected)
+    {
+        try { preparation.RequireReady(response); }
+        catch (IOException error) when (error.Message.Contains(expected) && !error.Message.Contains(candidate)) { return; }
+        throw new Exception("update continued without READY");
+    }
+    preparation.RequireReady("READY");
+    CheckPreparationError(candidate, "准备失败");
+    // An installed version as new as the update's is its own answer, not a
+    // damaged installation; a code with no valid version stays generic.
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled + " 0.4.0", "原因是已安装 0.4.0，不需要这次更新。解决建议：重新启动 Cage lite。");
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled + " ..\\x", "准备失败");
+    CheckPreparationError(UpdateInstaller.AlreadyInstalled, "准备失败");
+    foreach (var report in new[] { false, true })
+    {
+        var plan = System.Text.Json.JsonSerializer.SerializeToNode(missingMarker)!;
+        if (report) plan["ReportPreparationFailure"] = true;
+        else plan.AsObject().Remove("ReportPreparationFailure");
+        var start = Backend.StartInfo(Environment.ProcessPath!, "--install-update");
+        start.RedirectStandardInput = true;
+        using var helper = System.Diagnostics.Process.Start(start)!;
+        await helper.StandardInput.WriteLineAsync(plan.ToJsonString());
+        helper.StandardInput.Close();
+        await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var response = await helper.StandardOutput.ReadLineAsync();
+        Check(helper.ExitCode == 1, "broken installation reached commit");
+        CheckPreparationError(response, report ? "完整安装包" : "准备失败");
+        Check(File.Exists(lastResult) == !report, "preparation failure was lost or reported twice");
+        File.Delete(lastResult);
+    }
+    if (OperatingSystem.IsWindows())
+    {
+        // The installed Cage.exe (this test program, version 1.0.0) is
+        // already as new as the update: the helper names that version.
+        var installed = Path.Combine(integration, "installed application");
+        Directory.CreateDirectory(installed);
+        File.WriteAllText(Path.Combine(installed, "Cage.install-id"), "io.github.lee-xeo.claude-cage");
+        File.Copy(Environment.ProcessPath!, Path.Combine(installed, "Cage.exe"));
+        var installedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(installed, "Cage.exe")).ProductVersion ?? "";
+        foreach (var offered in new[] { installedVersion, "0.9.0" })
+        {
+            var plan = new InstallPlan("unused", "unused", offered, Authenticode.OfficialPublisherKey, installed, 1, 2, Guid.NewGuid().ToString(), UnsignedSource: true, ReportPreparationFailure: true);
+            var start = Backend.StartInfo(Environment.ProcessPath!, "--install-update");
+            start.RedirectStandardInput = true;
+            using var helper = System.Diagnostics.Process.Start(start)!;
+            await helper.StandardInput.WriteLineAsync(System.Text.Json.JsonSerializer.Serialize(plan));
+            helper.StandardInput.Close();
+            await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var response = await helper.StandardOutput.ReadLineAsync();
+            Check(helper.ExitCode == 1 && response == UpdateInstaller.AlreadyInstalled + " " + installedVersion, $"installed {installedVersion}, offered {offered}: {response}");
+            CheckPreparationError(response, $"原因是已安装 {installedVersion}，不需要这次更新");
+        }
+    }
+    if (OperatingSystem.IsWindows())
+    {
+        // The test apphost needs its DLLs beside the copied helper; the
+        // released single-file build does not. The helper copy is made
+        // read-only once its preparation failed, so it cannot be deleted.
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+            File.Copy(file, Path.Combine(AppUpdater.Root, Path.GetFileName(file)), true);
+        string? held = null;
+        using var retry = new AppUpdater(_ => {}, () => throw new Exception("unexpected quit"), () => {
+            held = Directory.EnumerateFiles(AppUpdater.Root, "helper-*.exe").Single();
+            File.SetAttributes(held, FileAttributes.ReadOnly);
+        });
+        var plan = missingMarker with { Publisher = Authenticode.OfficialPublisherKey, UnsignedSource = true };
+        var preparedField = typeof(AppUpdater).GetField("prepared", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var runningField = typeof(AppUpdater).GetField("cancellation", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        preparedField.SetValue(retry, plan);
+        try
+        {
+            retry.Handle("complete");
+            using var installDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (runningField.GetValue(retry) != null) await Task.Delay(50, installDeadline.Token);
+            Check(held != null, "expected helper preparation failure");
+            Check(retry.Handle("install")["phase"] as string == "ready", "helper cleanup blocked retry");
+        }
+        finally
+        {
+            if (held != null && File.Exists(held)) { File.SetAttributes(held, FileAttributes.Normal); File.Delete(held); }
+        }
+    }
     var snapshotSource = Path.Combine(integration, "snapshot source");
     var snapshotTarget = Path.Combine(integration, "snapshot target");
     Directory.CreateDirectory(Path.Combine(snapshotSource, "my-project"));

@@ -17,6 +17,7 @@ const (
 var errClaudeUsageBusy = errors.New("正在检查其他账号的额度，请稍后重试")
 
 var errClaudeHistorySwitching = errors.New("该账号正在切换历史保存方式，请稍后重试")
+var errClaudeRouteSwitching = errors.New("该账号正在切换线路，请稍后重试")
 
 var errClaudeDataMoving = errors.New("正在换机或恢复 Claude 资料，请稍后重试")
 
@@ -33,11 +34,22 @@ type claudeUsageTarget struct {
 	id, guest, subject string
 }
 
+// What started a quota check. Only a click on 检查状态 runs one while the
+// account list asks for manual checks; the preference is read again at the
+// start of each check of a batch.
+type claudeUsageTrigger uint8
+
+const (
+	usagePanelOpen claudeUsageTrigger = iota
+	usageHandoff
+	usageManual
+)
+
 // Only opening a visible account panel starts a batch. It uses one worker,
 // leaving one slot available for an explicit refresh. Reading panel snapshots
 // can keep an existing batch alive but never starts another one.
 func (s *Server) startClaudePanelUsage(list claudeAccountList) {
-	if s.usageAvailability() != nil {
+	if list.Scheduling.ManualUsageOnly || s.usageAvailability() != nil {
 		return
 	}
 	epoch, unlocked := s.account.access()
@@ -85,7 +97,7 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList) {
 			if !visible || ctx.Err() != nil || s.usageAvailability() != nil {
 				return
 			}
-			if err := s.checkClaudeUsage(ctx, targets[i], true); !errors.Is(err, errClaudeUsageBusy) {
+			if err := s.checkClaudeUsage(ctx, targets[i], usagePanelOpen); !errors.Is(err, errClaudeUsageBusy) {
 				i++
 				continue
 			}
@@ -134,7 +146,7 @@ func (s *Server) refreshClaudeUsage(ctx context.Context, input claudeAccountInpu
 		if input.Identity == "" || current.subject() != input.Identity {
 			return errors.New("默认登录身份已经变化，请刷新账号面板")
 		}
-		return s.checkClaudeUsage(ctx, claudeUsageTarget{guest: "default", subject: input.Identity}, false)
+		return s.checkClaudeUsage(ctx, claudeUsageTarget{guest: "default", subject: input.Identity}, usageManual)
 	}
 	m := &s.claudeAccounts
 	m.mu.Lock()
@@ -165,10 +177,10 @@ func (s *Server) refreshClaudeUsage(ctx context.Context, input claudeAccountInpu
 			return errors.New("尚未检测到此账号的有效订阅登录")
 		}
 	}
-	return s.checkClaudeUsage(ctx, claudeUsageTarget{a.ID, a.guestID(), claudeIdentityHash(a.Email, a.Organization)}, false)
+	return s.checkClaudeUsage(ctx, claudeUsageTarget{a.ID, a.guestID(), claudeIdentityHash(a.Email, a.Organization)}, usageManual)
 }
 
-func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarget, automatic bool) error {
+func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarget, trigger claudeUsageTrigger) error {
 	if err := s.usageAvailability(); err != nil {
 		return err
 	}
@@ -199,6 +211,13 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 		m.mu.Unlock()
 		return errClaudeHistorySwitching
 	}
+	if m.routeSwitch != "" && m.routeSwitch == target.subject {
+		// The change of route holds the operation lock while it closes the
+		// account's windows; a check now would read the route being
+		// replaced and hold the change behind it.
+		m.mu.Unlock()
+		return errClaudeRouteSwitching
+	}
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
 		m.mu.Unlock()
@@ -209,7 +228,11 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 		m.mu.Unlock()
 		return errors.New("账号来源或身份已变化，请刷新面板")
 	}
-	if automatic && !claudeUsageDue(owner.UsageCheckedAt) {
+	if trigger != usageManual && list.Scheduling.ManualUsageOnly {
+		m.mu.Unlock()
+		return nil
+	}
+	if trigger == usagePanelOpen && !claudeUsageDue(owner.UsageCheckedAt) {
 		m.mu.Unlock()
 		return nil
 	}

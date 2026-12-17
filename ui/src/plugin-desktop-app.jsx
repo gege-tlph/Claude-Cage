@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { DatabaseZap, Download, RefreshCw, Settings2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopNameLabel, DesktopPane } from "./account-desktops";
@@ -53,6 +53,9 @@ export function PluginDesktopApp({
   onConfirm,
   onProjectOpened,
   onTool,
+  // onControl(control): the display's edit and paste controls, null once it
+  // is gone.
+  onControl,
   // onRunning(key, running): the application's state as this page reads it,
   // for its entry in the sidebar.
   onRunning,
@@ -67,6 +70,8 @@ export function PluginDesktopApp({
   const key = desktopAppKey(plugin, app.id);
   const windowVisible = useWindowVisibility();
   const screenVisible = visible && windowVisible;
+  // DesktopPane reports (id, control), and null when it unmounts.
+  const handleDesktopControl = useCallback((_id, control) => onControl?.(control), [onControl]);
   const [state, setState] = useState(null);
   const [statusError, setStatusError] = useState("");
   const [error, setError] = useState("");
@@ -387,7 +392,7 @@ export function PluginDesktopApp({
               systemClipboard={systemClipboard}
               onStatus={onStatus}
               onFallback={onFallback}
-              onControl={() => {}}
+              onControl={handleDesktopControl}
               busy={!canSession}
               close={(anchor) => run("stop", anchor)}
             />

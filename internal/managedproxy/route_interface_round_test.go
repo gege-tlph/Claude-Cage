@@ -378,6 +378,125 @@ func TestOnlyNodesInUseAreResolved(t *testing.T) {
 	}
 }
 
+// An edit of a node something dials now (a hop, a 前置 candidate, an
+// account's exit or its 前置) changes the core; an edit of a node nothing
+// dials does not, address or REALITY key exchange alike.
+func TestChangesNodesInUseOnlyForNodesDialedNow(t *testing.T) {
+	f := newScopeFixture(t)
+	const reality = "vless://0b1e2a3c-0000-4000-8000-000000000003@r.example.com:443?security=reality&pbk=private-test-key#R"
+	if err := f.s.Import("remote", "https://sub.example/x", []byte(reality), "remote", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.id["R"] = f.s.Sources[len(f.s.Sources)-1].Nodes[0].ID
+	clone := func() Store {
+		t.Helper()
+		data, err := json.Marshal(f.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var copied Store
+		if err := json.Unmarshal(data, &copied); err != nil {
+			t.Fatal(err)
+		}
+		return copied
+	}
+	edited := func(name string) Store {
+		t.Helper()
+		next := clone()
+		for i := range next.Sources {
+			for j := range next.Sources[i].Nodes {
+				n := &next.Sources[i].Nodes[j]
+				if n.ID != f.id[name] {
+					continue
+				}
+				if n.SupportsRealityMLKEM() {
+					off := false
+					n.RealityMLKEM = &off
+				} else if err := next.SetNodeAddress(*n, "192.0.2.99", 1081); err != nil {
+					t.Fatal(err)
+				}
+				return next
+			}
+		}
+		t.Fatalf("no node %s", name)
+		return next
+	}
+	scope := f.s.NodeScope()
+	for name, want := range map[string]bool{"r1": true, "r2": true, "exit": true, "acct": true, "accx": true, "via": true, "unused1": false, "unused2": false, "R": false} {
+		changed, err := clone().ChangesNodesInUse(edited(name), scope)
+		if err != nil || changed != want {
+			t.Errorf("editing %s: changes the core %v (%v), want %v", name, changed, err, want)
+		}
+	}
+	// The same node once an account goes out through it.
+	scope.AccountRoutes = append(slices.Clone(scope.AccountRoutes), f.id["R"])
+	if changed, err := clone().ChangesNodesInUse(edited("R"), scope); err != nil || !changed {
+		t.Fatalf("an account's exit was edited without changing the core: %v %v", changed, err)
+	}
+}
+
+// A node saved without a restart of the core is pending until the core
+// starts again with it; an account route that dials it, its exit or its
+// 前置, dials a pending node. Without a record of the start, none is.
+func TestPendingNodesAgainstTheLastStart(t *testing.T) {
+	f := newScopeFixture(t)
+	profile := t.TempDir()
+	edited := func(names ...string) Store {
+		t.Helper()
+		data, err := json.Marshal(f.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next Store
+		if err := json.Unmarshal(data, &next); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			n, _ := next.Find(f.id[name])
+			if err := next.SetNodeAddress(n, "192.0.2.99", 1081); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return next
+	}
+	if pending, err := edited("unused1").Pending(profile); err != nil || pending.Node(f.id["unused1"]) {
+		t.Fatalf("pending without a record of a start: %v", err)
+	}
+	if err := f.s.RecordStart(profile); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := f.s.Pending(profile); err != nil || pending.Dialed(f.s.NodeScope()) {
+		t.Fatalf("the store the core started with is pending: %v", err)
+	}
+	next := edited("unused1", "via")
+	pending, err := next.Pending(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"unused1": true, "via": true, "unused2": false, "exit": false, "acct": false, "accx": false} {
+		if pending.Node(f.id[name]) != want {
+			t.Errorf("%s pending %v, want %v", name, !want, want)
+		}
+	}
+	for route, want := range map[string]bool{
+		f.id["unused1"]: true,
+		AccountRouteID(f.id["accx"], f.id["via"]): true,
+		f.id["acct"]:    false,
+		f.id["accx"]:    false,
+		f.id["unused2"]: false,
+	} {
+		if pending.Dialed(NodeScope{AccountRoutes: []string{route}}) != want {
+			t.Errorf("route %s dials a pending node: %v, want %v", route, !want, want)
+		}
+	}
+	if err := next.RecordStart(profile); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := next.Pending(profile); err != nil || pending.Node(f.id["unused1"]) || pending.Node(f.id["via"]) {
+		t.Fatalf("still pending after the core started with it: %v", err)
+	}
+}
+
 // A latency test is the user's own request: the nodes it measures count for
 // the check and the binding before it, so a node whose domain resolves to a
 // private address is measured through the interface it is routed by.

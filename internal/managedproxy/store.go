@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -35,7 +36,34 @@ type Node struct {
 	Name   string         `json:"name"`
 	Type   string         `json:"type"`
 	Config map[string]any `json:"config"`
+	// RealityMLKEM: nil follows the current source; a set value overrides
+	// support-x25519mlkem768 at runtime. The imported option is never
+	// overwritten.
+	RealityMLKEM *bool `json:"reality_mlkem,omitempty"`
 }
+
+func (n Node) SupportsRealityMLKEM() bool {
+	options, _ := n.Config["reality-opts"].(map[string]any)
+	key, _ := options["public-key"].(string)
+	return n.Type == "vless" && key != ""
+}
+
+// A refresh keeps the choice only while the same source still has the same
+// named REALITY node. A removed node leaves no preference behind.
+func retainRealityOverrides(previous, next []Node) {
+	overrides := make(map[string]*bool)
+	for _, n := range previous {
+		if n.RealityMLKEM != nil && n.SupportsRealityMLKEM() {
+			overrides[n.ID] = n.RealityMLKEM
+		}
+	}
+	for i := range next {
+		if choice := overrides[next[i].ID]; choice != nil && next[i].SupportsRealityMLKEM() {
+			next[i].RealityMLKEM = choice
+		}
+	}
+}
+
 type Source struct {
 	ID        string      `json:"id"`
 	Name      string      `json:"name"`
@@ -316,6 +344,7 @@ func (s *Store) importSource(name, rawURL string, data []byte, id string, interv
 	src := Source{ID: id, Name: name, URL: rawURL, Interval: interval, Updated: time.Now(), Attempted: time.Now(), Nodes: nodes, Usage: usage, Skipped: skipped, NodeDNS: nodeDNS}
 	for i := range s.Sources {
 		if s.Sources[i].ID == id {
+			retainRealityOverrides(s.Sources[i].Nodes, src.Nodes)
 			if len(s.RouteHops) > 0 {
 				nextHops, pruned, err := s.refreshRouteHopsForSource(i, src)
 				var removed *RouteRemovedError
@@ -498,8 +527,11 @@ func (s Store) runtimeWithSocket(socketPath string) ([]byte, error) {
 				continue
 			}
 			config := make(map[string]any, len(n.Config))
-			for key, value := range n.Config {
-				config[key] = value
+			maps.Copy(config, n.Config)
+			if n.RealityMLKEM != nil && n.SupportsRealityMLKEM() {
+				options := maps.Clone(config["reality-opts"].(map[string]any))
+				options[RealityMLKEMOption] = *n.RealityMLKEM
+				config["reality-opts"] = options
 			}
 			// Older stores may contain legacy headers accepted before normalization.
 			if err := normalizeWebSocket(config); err != nil {
@@ -623,15 +655,165 @@ func (s Store) runtimeWithSocket(socketPath string) ([]byte, error) {
 	return yaml.Marshal(config)
 }
 
+// ChangesNodesInUse says next, s with nodes edited, renders the core
+// differently where something dials now: a proxy nodesInUse names for scope
+// (the environment's route with every 前置 candidate, the account routes in
+// use, each with the hops it dials through), or any part of the config
+// beside the proxies. A node nothing dials can change without restarting the
+// core; it takes effect at the core's next start.
+func (s Store) ChangesNodesInUse(next Store, scope NodeScope) (bool, error) {
+	render := func(p Store) (map[string]any, map[string]any, error) {
+		data, err := p.runtimeWithSocket("")
+		if err != nil {
+			return nil, nil, err
+		}
+		var config map[string]any
+		if err := yaml.Unmarshal(data, &config); err != nil {
+			return nil, nil, err
+		}
+		proxies := map[string]any{}
+		list, _ := config["proxies"].([]any)
+		for _, item := range list {
+			if proxy, ok := item.(map[string]any); ok {
+				name, _ := proxy["name"].(string)
+				proxies[name] = proxy
+			}
+		}
+		return config, proxies, nil
+	}
+	before, beforeProxies, err := render(s)
+	if err != nil {
+		return true, err
+	}
+	after, afterProxies, err := render(next)
+	if err != nil {
+		return true, err
+	}
+	used := runtimeNodesInUse(before, scope)
+	maps.Copy(used, runtimeNodesInUse(after, scope))
+	for name := range used {
+		if !reflect.DeepEqual(beforeProxies[name], afterProxies[name]) {
+			return true, nil
+		}
+	}
+	delete(before, "proxies")
+	delete(after, "proxies")
+	return !reflect.DeepEqual(before, after), nil
+}
+
+// StartedProxiesFile, in Dir, records each proxy of the config the core was
+// last started with, by name, as a digest of its settings.
+const StartedProxiesFile = "started-proxies.json"
+
+// proxyDigests are the proxies of s's core config, by name, and the config.
+func (s Store) proxyDigests() (map[string]string, map[string]any, error) {
+	data, err := s.runtimeWithSocket("")
+	if err != nil {
+		return nil, nil, err
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, nil, err
+	}
+	digests := map[string]string{}
+	list, _ := config["proxies"].([]any)
+	for _, item := range list {
+		proxy, _ := item.(map[string]any)
+		name, _ := proxy["name"].(string)
+		if name == "" {
+			continue
+		}
+		b, err := json.Marshal(proxy)
+		if err != nil {
+			return nil, nil, err
+		}
+		sum := sha256.Sum256(b)
+		digests[name] = hex.EncodeToString(sum[:])
+	}
+	return digests, config, nil
+}
+
+// RecordStart records s as the config a start of the core writes. Start
+// does it with the config; without a record, no node is pending.
+func (s Store) RecordStart(profile string) error {
+	path := filepath.Join(Dir(profile), StartedProxiesFile)
+	digests, _, err := s.proxyDigests()
+	var b []byte
+	if err == nil {
+		b, err = json.Marshal(digests)
+	}
+	if err == nil {
+		err = Write(path, b)
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+// Pending is what of a store the running core does not have: the proxies,
+// by name, that render differently than at the core's last start, or were
+// not in it. A node saved without a restart of the core (an edit of one
+// nothing dialed) is pending until the core starts again.
+type Pending struct {
+	proxies map[string]bool
+	config  map[string]any
+}
+
+// Pending compares s with the record of the core's last start (RecordStart).
+// The caller asks only while the core runs.
+func (s Store) Pending(profile string) (Pending, error) {
+	b, err := os.ReadFile(filepath.Join(Dir(profile), StartedProxiesFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return Pending{}, nil
+	}
+	if err != nil {
+		return Pending{}, err
+	}
+	var started map[string]string
+	if err := json.Unmarshal(b, &started); err != nil {
+		return Pending{}, err
+	}
+	now, config, err := s.proxyDigests()
+	if err != nil {
+		return Pending{}, err
+	}
+	pending := Pending{proxies: map[string]bool{}, config: config}
+	for name, digest := range now {
+		if started[name] != digest {
+			pending.proxies[name] = true
+		}
+	}
+	return pending, nil
+}
+
+// Node says the node's own settings are pending.
+func (p Pending) Node(id string) bool { return p.proxies[id] }
+
+// Dialed says the account routes of scope, or the environment's route, dial
+// a pending proxy (nodesInUse).
+func (p Pending) Dialed(scope NodeScope) bool {
+	if len(p.proxies) == 0 {
+		return false
+	}
+	for name := range runtimeNodesInUse(p.config, scope) {
+		if p.proxies[name] {
+			return true
+		}
+	}
+	return false
+}
+
 func routeHasIPv6Server(route []string, nodes map[string]map[string]any) bool {
 	for _, id := range route {
-		server, _ := nodes[id]["server"].(string)
-		server = strings.TrimSpace(server)
-		if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
-			server = server[1 : len(server)-1]
-		}
-		if addr, err := netip.ParseAddr(server); err == nil && addr.Is6() && !addr.Is4In6() {
-			return true
+		// A WireGuard node dials its peers, not its top-level server.
+		for _, server := range nodeServers(nodes[id]) {
+			if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
+				server = server[1 : len(server)-1]
+			}
+			if addr, err := netip.ParseAddr(server); err == nil && addr.Is6() && !addr.Is4In6() {
+				return true
+			}
 		}
 	}
 	return false

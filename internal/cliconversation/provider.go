@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 type Runner struct {
@@ -48,6 +50,18 @@ var (
 	sessionIDPattern = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 	toolNamePattern  = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,128}$")
 )
+
+// CLIMissingMessage is the failure when the environment has no runnable
+// Claude Code (missing, or its program incomplete) and no installer runs.
+// The environment's helpers print the same text; the workbench localizes it
+// as one message.
+const CLIMissingMessage = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。"
+
+// CLIMissing is that failure in its three parts (CLIMissingMessage joined),
+// offering 更新环境工具 as its tool.
+func CLIMissing() error {
+	return usererror.Fail("启动 Claude Code", "原因是环境里找不到完整的 Claude Code，聊天记录已保留", "在「设置 › 关于」点「更新环境工具」", nil, usererror.ToolUpdateTools)
+}
 
 const (
 	maxPromptBytes = 64 << 10
@@ -251,6 +265,10 @@ func readResult(reader io.Reader, sessionID string, onText func(string), approva
 		}
 		if e.Type == "system" && e.Subtype == "cage_identity_unverified" {
 			return result, errors.New("无法验证本会话原先使用的上游，请检查主机配置或新建会话")
+		}
+		if e.Type == "system" && e.Subtype == "cage_cli_missing" {
+			// Reported before any identity is bound: the session stays resumable.
+			return result, CLIMissing()
 		}
 		if e.Type == "system" && e.Subtype == "cage_identity_unverified_start" {
 			return result, errors.New("无法验证当前 Claude 账号或上游配置，请在电脑 Cage lite 检查账号和环境配置")

@@ -151,8 +151,15 @@ export function installRemoteInput(
     }).catch(() => { if (owner === nativeOwner) { deactivateNative(); nativeFailed = true; } });
   };
   const position = (x, y) => {
-    target.style.left = `${Math.max(0, Math.min(x, window.innerWidth - 1))}px`;
+    const left = Math.max(0, Math.min(x, window.innerWidth - 1));
+    target.style.left = `${left}px`;
     target.style.top = `${Math.max(0, Math.min(y, window.innerHeight - 24))}px`;
+    if (webviewComposition()) {
+      // In a 1px control the IME scrolls its Pinyin under the candidate
+      // window: the hidden control gets room for the preedit, on one line.
+      target.style.width = `${Math.min(480, window.innerWidth - left)}px`;
+      target.style.whiteSpace = "pre";
+    }
   };
   const showPreedit = () => {
     const allowed = (localPreedit && !caretState?.password) ||
@@ -441,12 +448,6 @@ export function installRemoteInput(
     focusHandoff = null;
     if (!container.contains(event.target)) cancelCopy();
   }, true);
-  on(document, "visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      focusHandoff = null;
-      cancelCopy();
-    }
-  });
   on(window, "cage-native-input", (event) => {
     const value = event.detail;
     if (disposed || !value || value.owner !== nativeOwner) return;
@@ -677,7 +678,11 @@ export function installRemoteInput(
     handled.clear();
   };
   on(window, "cage-input-interrupted", () => { focusHandoff = null; });
-  on(window, "cage-window-deactivated", () => { focusHandoff = null; pendingAlt = null; });
+  const deactivateWindow = () => { focusHandoff = null; release(); };
+  on(window, "cage-window-deactivated", deactivateWindow);
+  on(document, "visibilitychange", () => {
+    if (document.visibilityState === "hidden") deactivateWindow();
+  });
   on(window, "blur", () => {
     // Moving between the native editor and WebView2 also raises DOM blur.
     if (!window.chrome?.webview) focusHandoff = null;
@@ -811,9 +816,12 @@ export function installRemoteInput(
       }
       if (mapping && event.key === "Meta") event.stopImmediatePropagation();
       const altGr = event.ctrlKey && event.altKey;
+      // AltGr reported as such types its character, ASCII ones too (AltGr+Q
+      // is @ on a German layout); a plain Ctrl+Alt+key stays a shortcut.
+      const altGraph = altGr && event.getModifierState?.("AltGraph") === true;
       const nonTextSurface = Boolean(caretRect && caretKnown && !caretState?.available);
       if (!event.metaKey && (!event.ctrlKey || altGr) && [...event.key].length === 1 &&
-          event.key.codePointAt(0) > 127) {
+          (event.key.codePointAt(0) > 127 || altGraph && event.key.codePointAt(0) >= 32 && event.key !== "\x7f")) {
         // Fullwidth punctuation and Windows AltGr symbols may arrive without a
         // composition session. Sending them as X11 keysyms can drop them in Xvnc.
         event.preventDefault();

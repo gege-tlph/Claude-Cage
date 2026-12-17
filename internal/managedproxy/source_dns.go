@@ -31,7 +31,7 @@ func subscriptionNodeDNS(data []byte) ([]string, error) {
 	var input struct {
 		DNS yaml.Node `yaml:"dns"`
 	}
-	if yaml.Unmarshal(data, &input) != nil || input.DNS.Kind != yaml.MappingNode {
+	if UnmarshalClashConfig(data, &input) != nil || input.DNS.Kind != yaml.MappingNode {
 		return nil, nil // Share-link lists have no DNS configuration.
 	}
 	var dns struct {
@@ -139,11 +139,11 @@ func (src Source) IsRelaySubscription() bool {
 	return src.Name == RelaySourceName && src.URL != ""
 }
 
-// nodeServerName is the node's server as the resolver sees it; numeric when
-// it is an address, which nothing resolves.
-func nodeServerName(node Node) (host string, numeric bool) {
-	host, _ = node.Config["server"].(string)
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+// resolverHost is a server a node dials (nodeServers: its server, or each
+// WireGuard peer's) as the resolver sees it; numeric when it is an address,
+// which nothing resolves.
+func resolverHost(server string) (host string, numeric bool) {
+	host = strings.ToLower(strings.TrimSuffix(server, "."))
 	_, err := netip.ParseAddr(strings.Trim(host, "[]"))
 	return host, err == nil
 }
@@ -158,8 +158,13 @@ func (s Store) relayDomains(blocked map[string]string) map[string]bool {
 			continue
 		}
 		for _, node := range src.Nodes {
-			if host, numeric := nodeServerName(node); blocked[node.ID] == "" && !numeric && exactDNSHost(host) {
-				domains[host] = true
+			if blocked[node.ID] != "" {
+				continue
+			}
+			for _, server := range nodeServers(node.Config) {
+				if host, numeric := resolverHost(server); !numeric && exactDNSHost(host) {
+					domains[host] = true
+				}
 			}
 		}
 	}
@@ -202,19 +207,23 @@ func (s Store) sourceDNSPolicies(blocked map[string]string) (map[string][]string
 			if blocked[node.ID] != "" {
 				continue
 			}
-			host, numeric := nodeServerName(node)
-			if numeric || relay[host] {
-				continue
-			}
-			if previous, ok := owners[host]; ok && !sameServers(previous, servers) {
-				return nil, errors.New("多个来源对同一节点域名指定了不同 DNS，无法隔离解析；请统一这些来源的节点 DNS 或移除冲突来源，原配置已保留")
-			}
-			owners[host] = servers
-			if custom {
-				if !exactDNSHost(host) {
-					return nil, errors.New("使用订阅节点 DNS 时，节点服务器必须是具体域名或 IP，不能包含通配符或匹配规则")
+			// Only the servers the core dials: a WireGuard node with peers
+			// never resolves its top-level server.
+			for _, server := range nodeServers(node.Config) {
+				host, numeric := resolverHost(server)
+				if numeric || relay[host] {
+					continue
 				}
-				policies[host] = servers
+				if previous, ok := owners[host]; ok && !sameServers(previous, servers) {
+					return nil, errors.New("多个来源对同一节点域名指定了不同 DNS，无法隔离解析；请统一这些来源的节点 DNS 或移除冲突来源，原配置已保留")
+				}
+				owners[host] = servers
+				if custom {
+					if !exactDNSHost(host) {
+						return nil, errors.New("使用订阅节点 DNS 时，节点服务器必须是具体域名或 IP，不能包含通配符或匹配规则")
+					}
+					policies[host] = servers
+				}
 			}
 		}
 	}

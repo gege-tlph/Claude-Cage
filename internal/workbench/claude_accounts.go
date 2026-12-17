@@ -27,8 +27,12 @@ var errClaudeNeedsLogin = errors.New("所选 Claude 账号需要重新登录")
 // fields enter this registry; the official CLI owns authentication in the VM.
 type claudeAccount struct {
 	// BrowserProfile: the account has its own browser (upstream 3fef1ebc),
-	// in its Desktop's unit and network.
+	// in the account's network. BrowserInstanceID is the display it runs in,
+	// registered apart from the Desktop (upstream b1b9c671): a first sign-in
+	// creates it without a Desktop, and deleting the numbered Desktop keeps
+	// it. When the account has a numbered Desktop, both share that display.
 	BrowserProfile    bool   `json:"browser_profile,omitempty"`
+	BrowserInstanceID string `json:"browser_instance_id,omitempty"`
 	DesktopInstanceID string `json:"desktop_instance_id,omitempty"`
 	DesktopStatus     string `json:"desktop_status,omitempty"`
 	// DesktopConflict: with DesktopStatus identity_conflict, the account
@@ -113,8 +117,9 @@ type claudeAccountList struct {
 }
 
 type claudeScheduling struct {
-	Mode         string `json:"mode"`
-	SwitchPolicy string `json:"switch_policy"`
+	Mode            string `json:"mode"`
+	SwitchPolicy    string `json:"switch_policy"`
+	ManualUsageOnly bool   `json:"manual_usage_only,omitempty"`
 }
 
 func (p claudeScheduling) defaults() claudeScheduling {
@@ -136,6 +141,7 @@ type claudeAccountManager struct {
 	historyCommand  func(context.Context, string, []string) (map[string]string, error)
 	historyMu       sync.Mutex // the history sync and a switch, each reading the list inside
 	historySwitch   string     // the identity whose history is being switched: no quota check starts
+	routeSwitch     string     // the identity whose route is being changed (beginAccountRouteSwitch): no quota check starts
 	dataHold        bool       // a device reset or restore moves ~/.claude and the account folders
 	usageActive     map[string]*claudeUsageCall
 	panelRunning    bool
@@ -222,7 +228,13 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.ProxyNodeID != "" && !validClaudeID(a.ProxyNodeID) || a.ProxyViaID != "" && (a.ProxyNodeID == "" || !validClaudeID(a.ProxyViaID)) || !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
-		if a.BrowserProfile && (!validClaudeID(a.DesktopInstanceID) || a.Source != "managed" || a.DesktopDedicatedNetwork) {
+		// Saved before the browser had its own record: it lives in the
+		// numbered Desktop's display, whose HOME holds its Chromium data.
+		if a.BrowserProfile && a.BrowserInstanceID == "" {
+			a.BrowserInstanceID = a.DesktopInstanceID
+		}
+		if a.BrowserProfile != (a.BrowserInstanceID != "") || a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) || a.Source != "managed" || a.DesktopDedicatedNetwork ||
+			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) {
 			return list, errors.New("账号浏览器配置无效，请从备份恢复")
 		}
 		// Older quota probes could mark a Desktop-only identity as changed.

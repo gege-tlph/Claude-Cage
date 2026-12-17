@@ -20,12 +20,13 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
-// The unit is written the first time Desktop opens. An environment that has
-// never opened it has nothing to stop, which must not fail an update (#1476).
-// A unit file systemd has not loaded (older environment images) has nothing
-// running either: stop then exits 5, "not loaded", which also counts as
-// stopped (#1577). Any other stop failure still fails the caller.
-const stopDefaultDesktop = "if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service || [ $? -eq 5 ]; fi"
+// Before the first launch and on older images the service can be absent
+// (#1476, #1577). Only an explicit not-found is safe to skip. A failed
+// query or stop must block the install or archive and preserve its status.
+const stopDefaultDesktop = `desktop_load=$(systemctl show --property=LoadState --value desktop-session.service) || exit $?
+if [ "$desktop_load" != not-found ]; then
+  sudo systemctl stop desktop-session.service
+fi`
 
 type claudeDesktopTestHooks struct {
 	inspect      func(context.Context) (map[string]desktopObservation, error)
@@ -714,4 +715,19 @@ func (s *Server) streamDesktopCommand(w http.ResponseWriter, r *http.Request, co
 	}
 	defer func() { cancel(); writer.Close(); reader.Close(); _ = cmd.Wait() }()
 	s.streamVNC(w, r, reader, writer, func() { cancel(); _ = writer.Close(); _ = reader.Close() })
+}
+
+// claudeDesktopInput owns one private stdin/stdout relay for the default
+// desktop, as account Desktop instances already do. The command and HOME
+// belong to the selected environment; neither is supplied by the WebSocket.
+func (s *Server) claudeDesktopInput(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != s.origin {
+		http.Error(w, "请求来源无效", http.StatusForbidden)
+		return
+	}
+	if !s.vmRunning() {
+		http.Error(w, "环境尚未启动", http.StatusConflict)
+		return
+	}
+	s.streamDesktopCommand(w, r, "exec /usr/local/libexec/native-input --relay")
 }

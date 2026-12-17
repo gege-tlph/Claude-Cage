@@ -91,6 +91,11 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 		return f
 	}
 	switch {
+	// A container's network worker printed only the failed stage: its file
+	// share did not come up (containerenv.ErrShareStartup). The container
+	// and its files stay; a new start brings the worker up again.
+	case op == "up" && strings.Contains(output, containerenv.ErrShareStartup.Error()):
+		return fail("原因是容器文件共享没有连上", "重试启动；仍失败时导出诊断包", usererror.ToolStart, usererror.ToolDiagnostics)
 	// 启动时分配全部内存 checked the computer before QEMU. With the virtual
 	// machine up, an earlier try in this job did.
 	case strings.Contains(output, cage.StartupMemoryNotReserved) && facts.vm() != vmUp:
@@ -375,6 +380,20 @@ func qemuFailure(action string, cause error, output string, facts failureFacts) 
 	lower := strings.ToLower(message)
 	fail := func(reason, next string, tools ...string) *usererror.Failure {
 		return usererror.Fail(action, reason, next, cause, tools...)
+	}
+	// The guest's kernel oopsed in its processor-cache lookup and the boot
+	// stopped (vm.CacheDivideErrorFailure, #1102). The start already tried
+	// the compatible processor model where it had begun with the host's.
+	if strings.Contains(message, "cpuid4_cache_lookup_regs") {
+		reason := "原因是 Linux 内核读取 CPU 缓存信息时发生除零错误，之后没有启动进展"
+		if m := limaNoProgress.FindAllStringSubmatch(output, -1); len(m) > 0 {
+			if wait := limaDuration(m[len(m)-1][1]); wait != "" {
+				reason = "原因是 Linux 内核读取 CPU 缓存信息时发生除零错误，之后没有启动进展（" + wait + "）"
+			}
+		}
+		f := fail(reason, "导出诊断包反馈；重试会停在同一处", usererror.ToolDiagnostics, usererror.ToolLog)
+		f.Raw = lastErrorLine(message)
+		return f
 	}
 	switch {
 	case containsAny(lower, `failed to get "write" lock`, "is another process using the image"):

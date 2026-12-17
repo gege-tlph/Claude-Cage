@@ -106,6 +106,7 @@ type commandOutput struct {
 	TimedOut     bool   `json:"timed_out,omitempty"`
 	NextOffset   int    `json:"next_offset,omitempty"`
 	SkippedBytes int    `json:"skipped_bytes,omitempty"`
+	Warning      string `json:"warning,omitempty"`
 }
 
 func (c Command) tool() *mcp.Tool {
@@ -302,6 +303,7 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 	if err := cmd.Start(); err != nil {
 		return commandOutput{}, err
 	}
+	checkGroup := observeCommandGroup(cmd.Process)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var waitErr error
@@ -331,8 +333,12 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 	}
 
 	result := commandOutput{Output: output.String(), Truncated: output.truncated()}
-	if ctx.Err() != nil {
-		result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+	// Freeze the command outcome before checking for surviving processes.
+	// Checking also releases the Windows accounting handle, even on timeout.
+	ctxErr := ctx.Err()
+	remaining := checkGroup != nil && checkGroup()
+	if ctxErr != nil {
+		result.TimedOut = errors.Is(ctxErr, context.DeadlineExceeded)
 		result.ExitCode = -1
 		return result, nil
 	}
@@ -344,7 +350,34 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 	default:
 		return result, waitErr
 	}
+	// The shell has exited. Any surviving group members are outside the
+	// completed command's control, including when polled via command_job.
+	if remaining {
+		result.Warning = "The command exited, but processes it started were still running on this computer. They are not managed by command_job."
+	}
 	return result, nil
+}
+
+// A finished shell's group counts as still running only when it is not
+// empty on every check, groupRecheck apart, for groupSettle.
+const (
+	groupSettle  = 250 * time.Millisecond
+	groupRecheck = 25 * time.Millisecond
+)
+
+// stillActive reports whether active holds now and on each check, every
+// step, until wait has passed; the first empty check ends it.
+func stillActive(active func() bool, wait, step time.Duration, sleep func(time.Duration)) bool {
+	if !active() {
+		return false
+	}
+	for waited := time.Duration(0); waited < wait; waited += step {
+		sleep(step)
+		if !active() {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveDir returns the directory to run in and the allowed project directory

@@ -135,7 +135,7 @@ func TestClaudeHistorySwitchWaitsForQuotaCheck(t *testing.T) {
 		default:
 			t.Error("the switch ran while a quota check was still running")
 		}
-		blocked <- s.checkClaudeUsage(context.Background(), claudeUsageTarget{id: id, guest: id, subject: subject}, false)
+		blocked <- s.checkClaudeUsage(context.Background(), claudeUsageTarget{id: id, guest: id, subject: subject}, usageManual)
 		return map[string]string{id: "isolated"}, nil
 	}
 	go func() {

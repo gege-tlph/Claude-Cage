@@ -105,8 +105,9 @@ export function BrowserTabRail({ tabs, metadata, active, availability, splitDrag
 // request here asks: the browser answers and no job stops or restarts it
 // (action-availability.mjs canUseBrowser, B1); 恢复编辑器 also waits for the
 // lock. progress draws the line under the header (a job other than a Claude
-// Desktop install, update or opening, desktop-install-job.mjs).
-export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, availability, progress, focused, compact, triggerRef, vertical,
+// Desktop install, update or opening, desktop-install-job.mjs). loginReturn:
+// 返回登录窗口 (login-return.jsx), where 返回授权页 is.
+export function BrowserHeader({ loginReturn, vault, onManageVault, tab, tabs, metadata, availability, progress, focused, compact, triggerRef, vertical,
   sidebarButton, exitButton, splitDrag, onSelect, onClose, onCloseMany, onRename, onPin, onReorder, onNew,
   location, menu, back, forward, action, onNavigate, onOpen, onNewPrivate, onNewRegular, onCloseBrowser, onSettings, onReload, downloads, onStatus, onEditor, onRecover, recoveringEditor, onPageFocus }) {
   const tr = useTranslation();
@@ -219,6 +220,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, avail
           <RefreshCw size={15} />
         </button>
       </div>
+      {loginReturn}
       {tab.resumeAuthorization && <button type="button" disabled={!usable}
         onClick={() => action("/browser/resume-authorization", { id: tab.id })}>{tr("返回授权页")}</button>}
       <BrowserAddressBar tab={tab} tabs={tabs} ready={usable} onNavigate={onNavigate} onSelect={onSelect}

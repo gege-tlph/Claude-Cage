@@ -124,6 +124,27 @@ function paste(RFB) {
 
 const ctrlV = [[0xffe1, false], [0xffe3, true], [0x76, true], [0x76, false], [0xffe3, false], [0xffe1, true]];
 
+test("queued Pinyin keeps the latest unsent preedit without crossing keys or sessions (#1552)", async t => {
+  const RFB = await loadRFB(t);
+  if (!RFB) return;
+  const p = paste(RFB);
+  t.after(p.restore);
+  RFB.messages.clientFence = (_socket, _flags, payload) => queueMicrotask(() => p.fence(payload));
+  const sent = [];
+  p.rfb._cageSendKey = () => sent.push("key");
+  const submit = (session, mode, text) =>
+    p.rfb.cageRunInput(() => sent.push(text), { session, mode });
+  submit("a", "begin", "start");
+  submit("a", "update", "z");
+  submit("a", "update", "zh");
+  p.rfb.sendKey(0xffe1, "ShiftLeft", true);
+  submit("a", "update", "zhong");
+  submit("b", "update", "w");
+  submit("b", "update", "wo");
+  await submit("b", "commit", "我");
+  assert.deepEqual(sent, ["start", "zh", "key", "zhong", "wo", "我"]);
+});
+
 test("Windows Desktop commits to the current field with clipboard sync offline", async (t) => {
   const RFB = await loadRFB(t);
   if (!RFB) return;
@@ -292,4 +313,30 @@ test("a new connection repeats the display's last pointer position", async (t) =
   const third = client(browser);
   third.rfb._cageRepeatPointer();
   assert.deepEqual(third.packets, [pointer(12, 34)]);
+});
+
+test("relay commit waits behind earlier input and completes before Enter", async (t) => {
+  const RFB = await loadRFB(t);
+  if (!RFB) return;
+  const p = paste(RFB);
+  t.after(p.restore);
+  let release;
+  const requests = [];
+  const desktop = desktopTextInput(p.rfb, value => {
+    requests.push(value);
+    if (value.mode === "commit") return new Promise(resolve => { release = () => resolve({ available: true }); });
+    return Promise.resolve({ available: true, context: "field" });
+  }, () => true, () => false);
+  const result = desktop.insert("Я");
+  p.rfb.sendKey(0xff0d, "Enter", true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, []);
+  p.fence("cage-input-1");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests.map(v => v.mode), ["status", "begin", "commit"]);
+  assert.deepEqual(p.keys, []);
+  release();
+  await result;
+  await p.rfb._cageInputChain;
+  assert.deepEqual(p.keys, [[0xff0d, true]]);
 });

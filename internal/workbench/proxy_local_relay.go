@@ -85,5 +85,5 @@ func (s *Server) changeLocalRelay(port int, allow bool, resumeVersion *uint64) e
 	if err := p.Save(s.profile); err != nil {
 		return err
 	}
-	return s.applyProxy(p, cfg, resumeVersion, false)
+	return s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion})
 }

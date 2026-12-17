@@ -39,6 +39,22 @@ func (s *Server) verifiedCodeAccount(ctx context.Context, guest, routeID string)
 	if err != nil {
 		return empty, err
 	}
+	// A terminal's new sign-in (在此终端登录) may be an identity the list
+	// already has, ready for Code: the terminal goes on as that account, in
+	// its own directory. The new account's browser and web data stay where
+	// they are; its card says the identity is already listed (upstream
+	// b1b9c671).
+	if routeID == "" {
+		if draft := list.find(guest); draft != nil && draft.browserDraft() {
+			if existing := list.bySubject(reading.subject()); existing != nil && existing.Status == "ready" && !existing.CodeUnlinked {
+				draft.Status = "duplicate"
+				if err := s.saveClaudeAccounts(list); err != nil {
+					return empty, err
+				}
+				return list.explicitCodeAccount(existing.ID)
+			}
+		}
+	}
 	return s.archiveCodeReading(ctx, &list, guest, reading)
 }
 
@@ -207,6 +223,26 @@ func (a claudeAccount) signedInByDefault(defaultSubject string) bool {
 // decides. Accounts with their own browser keep their independent directory.
 func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
 	return a.Source == "managed" && !a.BrowserProfile && a.signedInByDefault(defaultSubject)
+}
+
+// soleCodeAccount reports whether id names the only registered account and
+// that account's Code launches can stay in the default directory (see
+// cliDefaultAccount and keepsDefaultConfig) whenever the default login is its
+// subscription. Such an account gets its own browser only from its own
+// sign-in: a browser registered when its numbered Desktop starts or is
+// reconciled would move `cage claude` out of the default directory for good.
+// Neither participation nor status is checked: both change without a sign-in.
+func (list *claudeAccountList) soleCodeAccount(id string) bool {
+	a := list.find(id)
+	if a == nil || a.Source != "managed" || a.BrowserProfile || a.CodeUnlinked {
+		return false
+	}
+	for _, other := range list.Accounts {
+		if other.ID != id && !other.browserDraft() {
+			return false
+		}
+	}
+	return true
 }
 
 // Preserve a file-backed default login in its own directory when first seen.

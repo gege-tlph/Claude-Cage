@@ -1,7 +1,6 @@
 package cage
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -12,15 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
-	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 type StorageLocation struct {
@@ -615,47 +611,12 @@ func stoppedStorage(source string) error {
 			continue
 		}
 		dir := filepath.Join(source, "lima", inst.Name())
-		entries, err := os.ReadDir(dir)
+		running, _, err := instanceRunning(dir, true)
 		if err != nil {
-			return err
+			return fmt.Errorf("无法核验虚拟机进程记录 %s：%w", inst.Name(), err)
 		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasSuffix(name, ".pid") && name != "cage-running.json" {
-				continue
-			}
-			if name == filenames.HostAgentStartingPID {
-				// This record also carries the start token; its owner decides
-				// whether the launch it names is still alive.
-				if store.CheckHostAgentLaunch(dir) != nil {
-					return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
-				}
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				return err
-			}
-			var pid int
-			started := ""
-			if name == "cage-running.json" {
-				if len(bytes.TrimSpace(data)) == 0 || !json.Valid(data) {
-					// Records are replaced atomically after fsync, so an empty or
-					// cut-off file only comes from an interrupted write and names no live VM.
-					continue
-				}
-				var record runningProfile
-				err = json.Unmarshal(data, &record)
-				pid, started = record.PID, record.Started
-			} else {
-				pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
-			}
-			if err != nil || pid < 1 {
-				return fmt.Errorf("无法核验虚拟机进程记录 %s", name)
-			}
-			if profileProcessAlive(pid) && ProcessStartMatches(pid, started) {
-				return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
-			}
+		if running {
+			return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
 		}
 	}
 	return nil

@@ -107,7 +107,7 @@ pacman -S --needed make patch diffutils git tar gzip findutils curl \
   mingw-w64-ucrt-x86_64-{gcc,glib2,pixman,libslirp,libepoxy,virglrenderer,SDL2,dtc,ninja,python,pkgconf}
 ```
 
-仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限用硬链接还原这些条目，目录条目使用目录联接。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标更新后硬链接不会跟随，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。
+仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限创建文件硬链接和目录联接。exFAT、FAT32 等分区不支持硬链接，脚本会复制文件，并在构建前核对内容。目录联接仍需支持它的文件系统，构建自检也仍需把 `RUNNER_TEMP` 指向 NTFS 分区。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标被 Git 替换后，旧硬链接和副本不会跟随更新，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。
 回到普通用户的 PowerShell 7，从仓库根目录构建。按实际安装位置设置 `CAGE_MSYS2_ROOT`。
 
 ```powershell
@@ -151,6 +151,7 @@ Start-ScheduledTask CageBuildOnce   # 完成后 Unregister-ScheduledTask CageBui
 
 源码构建常见主机环境问题排查：
 
+- **`Your Windows doesn't fully support CET`**。部分补丁较旧的 Windows 10 22H2 可以运行 `dotnet --version`，但无法启动 SDK 的原生 C# 编译器或打包后的 `Cage.exe`。构建脚本会在编译 QEMU 之前运行所选 SDK 的 `Roslyn\bincore\csc.exe -version`。遇到此错误时，先安装可用的 Windows 更新，重启后重试构建。[#1714](https://github.com/Lee-xeo/Claude-Cage/issues/1714)
 - **Go 编译进程（`compile.exe`）停在 0% CPU 且无报错挂起**：通常是第三方企业/高校同步盘（如 AnyShare 文件监控服务）或安全软件向子进程注入了 Hook DLL。可在 PowerShell 运行 `(Get-Process compile).Modules` 查看加载的非系统 DLL，并将 `go.exe`、`compile.exe`、`link.exe`、`vet.exe`、`asm.exe`、`cgo.exe`（以及运行期使用的 `cage.exe`、`Cage.exe`、`mihomo.exe`、`qemu-system-x86_64.exe`、`qemu-img.exe`、`ssh.exe`）加入其排除列表，或构建期间暂停该服务。
 - **低完整性（Low Mandatory Level / Low IL）检出目录导致 `verify-vm-assets` 报 `mkdir %TEMP%\cage-vm-assets-*: Access is denied`**：部分自动化 Agent 沙箱创建的目录带有 `Low Mandatory Level` 标签，从该目录启动的可执行文件继承低完整性级别，无法写入中等完整性的 `%TEMP%`。`build-windows.ps1` 会在开始前调用 `icacls` 与 `whoami /groups` 预检并提示。遇到此情况请将仓库复制到不带低完整性标签的普通本地目录（如 `C:\src\Claude-Cage`）再构建；若仅因默认 `%TEMP%` 对构建子进程不可写，也可在构建前设置 `$env:CAGE_TEMP`（或 `TEMP`/`TMP`）指向可写临时目录。
 

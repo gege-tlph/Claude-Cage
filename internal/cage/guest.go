@@ -57,14 +57,6 @@ func guestAudioInputScript() string {
 	return "sudo install -d -m 0755 /usr/local/libexec\nsudo tee /usr/local/libexec/audio-input >/dev/null <<'CAGE_AUDIO_INPUT'\n" + guestAudioInput + "\nCAGE_AUDIO_INPUT\nsudo chmod 0755 /usr/local/libexec/audio-input\n"
 }
 
-//go:embed guest-audio-output.py
-var guestAudioOutput string
-
-// GuestAudioOutputScript is the playback bridge. The workbench sends it over
-// SSH for each audio connection, so it is not part of the installed guest
-// components and needs no component update.
-func GuestAudioOutputScript() string { return guestAudioOutput }
-
 //go:embed guest-memory.sh
 var guestMemory string
 
@@ -88,6 +80,9 @@ var browserVisibility string
 
 //go:embed browser-wheel.mjs
 var browserWheel string
+
+//go:embed browser-loading.mjs
+var browserLoading string
 
 //go:embed display-density.mjs
 var displayDensity string
@@ -136,17 +131,37 @@ func displayGovernorScript() string {
 	// A first install can reach this before anything else created libexec.
 	script := "sudo install -d -m 0755 /usr/local/libexec\n" +
 		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
-	// The service that hands out the GPU outputs started with the guest, on
-	// the program as it was then. A program that differs now takes its place
-	// here, before the desktops' displays ask it for their outputs.
-	script += "display_outputs_program=$(sha256sum /usr/local/libexec/gpu-display 2>/dev/null || true)\n"
+	// The display programs are written by every guest start and by each
+	// opening of Claude Desktop or a plugin application, which can run at
+	// once: they take turns on libexec itself, and each program takes its
+	// place by a rename, so a display starting meanwhile reads either the
+	// earlier or the new program whole.
+	script += "{\nflock -w 30 9 || echo 'The display programs are written without waiting for another writer (30 s).' >&2\ndisplay_outputs_program=\n"
 	for _, file := range []struct{ name, body string }{{"display-server", displayServer}, {"gpu-display", gpuDisplay}, {"display-input", displayInput}} {
-		script += "sudo tee /usr/local/libexec/" + file.name + " >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 /usr/local/libexec/" + file.name + "\n"
+		path := "/usr/local/libexec/" + file.name
+		script += "sudo tee " + path + ".new.$$ >/dev/null <<'CAGE_DISPLAY_FILE'\n" + strings.TrimRight(file.body, "\n") + "\nCAGE_DISPLAY_FILE\nsudo chmod 0755 " + path + ".new.$$\n" +
+			"if sudo cmp -s " + path + ".new.$$ " + path + "; then sudo rm -f " + path + ".new.$$; else sudo mv -f " + path + ".new.$$ " + path
+		if file.name == "gpu-display" {
+			script += "; display_outputs_program=changed"
+		}
+		script += "; fi\n"
 	}
-	script += `if [ "$display_outputs_program" != "$(sha256sum /usr/local/libexec/gpu-display)" ] && systemctl is-active --quiet gpu-display.service; then
-  sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+	// The service that hands out the GPU outputs runs the program it started
+	// with. Starting it again ends the displays on every output, and only
+	// the browser's display starts again by itself: while a desktop has an
+	// output, a new program waits (program-changed, gone at the next boot)
+	// for a run of this when none has, or for the next start of the guest.
+	script += `if systemctl is-active --quiet gpu-display.service; then
+  if [ -n "$display_outputs_program" ]; then sudo touch /run/gpu-display/program-changed; fi
+  if [ -e /run/gpu-display/program-changed ] && ! python3 -I -c 'import json, sys; heads = json.load(open("/run/gpu-display/heads.json")).get("heads", []); sys.exit(0 if any(h.get("user") != "cage-browser" for h in heads) else 1)' 2>/dev/null; then
+    sudo rm -f /run/gpu-display/program-changed
+    sudo systemctl restart gpu-display.service || echo 'The GPU display service did not start again; the desktops keep their VNC display.' >&2
+  fi
+else
+  sudo rm -f /run/gpu-display/program-changed
 fi
 unset display_outputs_program
+} 9</usr/local/libexec
 `
 	return script
 }
@@ -263,7 +278,7 @@ func phoneBrowserScript() string {
 
 func browserServices() string {
 	// Earlier versions installed an unused Tailscale stdio client here.
-	return "sudo rm -f /usr/local/lib/tailnet-client.mjs\n" + deviceObservationScript() + "sudo tee /usr/local/lib/wait-services.py >/dev/null <<'CAGE_WAIT_SERVICES'\n" + guestWaitServices + "\nCAGE_WAIT_SERVICES\n" + toolInstallFunctions() + "\n" + "sudo tee /usr/local/lib/browser-homepage.mjs >/dev/null <<'CAGE_BROWSER_HOMEPAGE'\n" + browserHomepage + "\nCAGE_BROWSER_HOMEPAGE\n" + "sudo tee /usr/local/lib/browser-visibility.mjs >/dev/null <<'CAGE_BROWSER_VISIBILITY'\n" + browserVisibility + "\nCAGE_BROWSER_VISIBILITY\nsudo tee /usr/local/lib/browser-wheel.mjs >/dev/null <<'CAGE_BROWSER_WHEEL'\n" + browserWheel + "\nCAGE_BROWSER_WHEEL\nsudo tee /usr/local/lib/display-density.mjs >/dev/null <<'CAGE_DISPLAY_DENSITY'\n" + displayDensity + "\nCAGE_DISPLAY_DENSITY\n" + displayGovernorScript() + PhoneDesktopProvisionScript() + phoneBrowserScript() + "\nsudo tee /usr/local/lib/browser-extensions.mjs >/dev/null <<'CAGE_BROWSER_EXTENSIONS'\n" + browserExtensions + "\nCAGE_BROWSER_EXTENSIONS\n" + "\nsudo tee /usr/local/lib/browser-history.mjs >/dev/null <<'CAGE_BROWSER_HISTORY'\n" + browserHistory + "\nCAGE_BROWSER_HISTORY\n" + "\nsudo tee /usr/local/lib/browser-extension-archive.py >/dev/null <<'CAGE_EXTENSION_ARCHIVE'\n" + browserExtensionArchive + "\nCAGE_EXTENSION_ARCHIVE\n" + "\nsudo tee /usr/local/lib/browser-private.mjs >/dev/null <<'CAGE_BROWSER_PRIVATE'\n" + browserPrivate + "\nCAGE_BROWSER_PRIVATE\n" + "\nsudo tee /usr/local/lib/browser-cookies.mjs >/dev/null <<'CAGE_BROWSER_COOKIES'\n" + browserCookies + "\nCAGE_BROWSER_COOKIES\n" + "\nsudo tee /usr/local/lib/browser-vault.mjs >/dev/null <<'CAGE_BROWSER_VAULT'\n" + browserVault + "\nCAGE_BROWSER_VAULT\n" + guestMemory + "\n" + GuestDiskGrowScript + "\n" + guestDiagnostics() + guestAudioInputScript() + guestAudio + "\n" + guestOpenScript() + splitExtensionScript() + browserClipboardScript() + imageInputScript() + "\nsudo tee /usr/local/lib/browser-uploads.mjs >/dev/null <<'CAGE_BROWSER_UPLOADS'\n" + browserUploads + "\nCAGE_BROWSER_UPLOADS\n" + guestServices + "\nsudo tee /usr/local/lib/browser-downloads.mjs >/dev/null <<'CAGE_BROWSER_DOWNLOADS'\n" + browserDownloads + "\nCAGE_BROWSER_DOWNLOADS\n" + "\nsudo tee /usr/local/libexec/editor-migrate >/dev/null <<'CAGE_EDITOR_MIGRATE'\n" + editorMigrate + "\nCAGE_EDITOR_MIGRATE\nsudo chmod 0755 /usr/local/libexec/editor-migrate\n" + "\nsudo tee /usr/local/libexec/apply-theme >/dev/null <<'CAGE_APPLY_THEME'\n" + GuestThemeScript + "\nCAGE_APPLY_THEME\nsudo chmod 0755 /usr/local/libexec/apply-theme\n" + "\nif [ -f /usr/local/libexec/claude-desktop-session ]; then sudo tee /usr/local/libexec/claude-desktop-session >/dev/null <<'CAGE_CLAUDE_SESSION'\n" + claudeDesktopSession + "\nCAGE_CLAUDE_SESSION\nsudo chmod 0755 /usr/local/libexec/claude-desktop-session\nfi\n" + "\nsudo tee /usr/local/lib/browser-audit.mjs >/dev/null <<'CAGE_BROWSER_AUDIT'\n" + browserAudit + "\nCAGE_BROWSER_AUDIT\n" + "\nsudo tee /usr/local/lib/browser-agent.mjs >/dev/null <<'CAGE_BROWSER_AGENT'\n" + browserAgent + "\nCAGE_BROWSER_AGENT\n" + "sudo tee /usr/local/libexec/save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/libexec/save-download\nprintf 'cage-browser ALL=(root) NOPASSWD: /usr/local/libexec/save-download *\\n' | sudo tee /etc/sudoers.d/save-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/save-download\n" + "\nsudo python3 - \"$cage_novnc_root\" <<'CAGE_NOVNC_PATCH'\n" + novncPatch + "\nCAGE_NOVNC_PATCH\n" + "\nsudo tee \"$cage_novnc_root/cage-clipboard.js\" >/dev/null <<'CAGE_CLIPBOARD_JS'\n" + clipboardJS + "\nCAGE_CLIPBOARD_JS\n" + `sudo python3 - <<'PYCODE'
+	return "sudo rm -f /usr/local/lib/tailnet-client.mjs\n" + deviceObservationScript() + "sudo tee /usr/local/lib/wait-services.py >/dev/null <<'CAGE_WAIT_SERVICES'\n" + guestWaitServices + "\nCAGE_WAIT_SERVICES\n" + "sudo tee /usr/local/lib/browser-homepage.mjs >/dev/null <<'CAGE_BROWSER_HOMEPAGE'\n" + browserHomepage + "\nCAGE_BROWSER_HOMEPAGE\n" + "sudo tee /usr/local/lib/browser-visibility.mjs >/dev/null <<'CAGE_BROWSER_VISIBILITY'\n" + browserVisibility + "\nCAGE_BROWSER_VISIBILITY\nsudo tee /usr/local/lib/browser-wheel.mjs >/dev/null <<'CAGE_BROWSER_WHEEL'\n" + browserWheel + "\nCAGE_BROWSER_WHEEL\nsudo tee /usr/local/lib/browser-loading.mjs >/dev/null <<'CAGE_BROWSER_LOADING'\n" + browserLoading + "\nCAGE_BROWSER_LOADING\nsudo tee /usr/local/lib/display-density.mjs >/dev/null <<'CAGE_DISPLAY_DENSITY'\n" + displayDensity + "\nCAGE_DISPLAY_DENSITY\n" + displayGovernorScript() + PhoneDesktopProvisionScript() + phoneBrowserScript() + "\nsudo tee /usr/local/lib/browser-extensions.mjs >/dev/null <<'CAGE_BROWSER_EXTENSIONS'\n" + browserExtensions + "\nCAGE_BROWSER_EXTENSIONS\n" + "\nsudo tee /usr/local/lib/browser-history.mjs >/dev/null <<'CAGE_BROWSER_HISTORY'\n" + browserHistory + "\nCAGE_BROWSER_HISTORY\n" + "\nsudo tee /usr/local/lib/browser-extension-archive.py >/dev/null <<'CAGE_EXTENSION_ARCHIVE'\n" + browserExtensionArchive + "\nCAGE_EXTENSION_ARCHIVE\n" + "\nsudo tee /usr/local/lib/browser-private.mjs >/dev/null <<'CAGE_BROWSER_PRIVATE'\n" + browserPrivate + "\nCAGE_BROWSER_PRIVATE\n" + "\nsudo tee /usr/local/lib/browser-cookies.mjs >/dev/null <<'CAGE_BROWSER_COOKIES'\n" + browserCookies + "\nCAGE_BROWSER_COOKIES\n" + "\nsudo tee /usr/local/lib/browser-vault.mjs >/dev/null <<'CAGE_BROWSER_VAULT'\n" + browserVault + "\nCAGE_BROWSER_VAULT\n" + guestMemory + "\n" + GuestDiskGrowScript + "\n" + guestDiagnostics() + guestAudioInputScript() + guestAudio + "\n" + guestOpenScript() + splitExtensionScript() + browserClipboardScript() + imageInputScript() + "\nsudo tee /usr/local/lib/browser-uploads.mjs >/dev/null <<'CAGE_BROWSER_UPLOADS'\n" + browserUploads + "\nCAGE_BROWSER_UPLOADS\n" + guestServices + "\nsudo tee /usr/local/lib/browser-downloads.mjs >/dev/null <<'CAGE_BROWSER_DOWNLOADS'\n" + browserDownloads + "\nCAGE_BROWSER_DOWNLOADS\n" + "\nsudo tee /usr/local/libexec/editor-migrate >/dev/null <<'CAGE_EDITOR_MIGRATE'\n" + editorMigrate + "\nCAGE_EDITOR_MIGRATE\nsudo chmod 0755 /usr/local/libexec/editor-migrate\n" + "\nsudo tee /usr/local/libexec/apply-theme >/dev/null <<'CAGE_APPLY_THEME'\n" + GuestThemeScript + "\nCAGE_APPLY_THEME\nsudo chmod 0755 /usr/local/libexec/apply-theme\n" + "\nif [ -f /usr/local/libexec/claude-desktop-session ]; then sudo tee /usr/local/libexec/claude-desktop-session >/dev/null <<'CAGE_CLAUDE_SESSION'\n" + claudeDesktopSession + "\nCAGE_CLAUDE_SESSION\nsudo chmod 0755 /usr/local/libexec/claude-desktop-session\nfi\n" + "\nsudo tee /usr/local/lib/browser-audit.mjs >/dev/null <<'CAGE_BROWSER_AUDIT'\n" + browserAudit + "\nCAGE_BROWSER_AUDIT\n" + "\nsudo tee /usr/local/lib/browser-agent.mjs >/dev/null <<'CAGE_BROWSER_AGENT'\n" + browserAgent + "\nCAGE_BROWSER_AGENT\n" + "sudo tee /usr/local/libexec/save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/libexec/save-download\nprintf 'cage-browser ALL=(root) NOPASSWD: /usr/local/libexec/save-download *\\n' | sudo tee /etc/sudoers.d/save-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/save-download\n" + "\nsudo python3 - \"$cage_novnc_root\" <<'CAGE_NOVNC_PATCH'\n" + novncPatch + "\nCAGE_NOVNC_PATCH\n" + "\nsudo tee \"$cage_novnc_root/cage-clipboard.js\" >/dev/null <<'CAGE_CLIPBOARD_JS'\n" + clipboardJS + "\nCAGE_CLIPBOARD_JS\n" + `sudo python3 - <<'PYCODE'
 from pathlib import Path
 import re
 p = Path("/usr/share/novnc/vnc.html")
@@ -279,7 +294,9 @@ PYCODE
 `
 }
 
-var GuestSetup = APTBootstrapScript + "\n" + guestDependencies + "\n" + browserServices()
+// GuestSetup defines the tool and APT functions before the first package
+// install, so every install of the script shares one lock deadline.
+var GuestSetup = APTBootstrapScript + "\n" + toolInstallFunctions() + "\n" + guestDependencies + "\n" + browserServices()
 
 //go:embed editor-theme.json
 var editorTheme string
@@ -321,7 +338,19 @@ var toolVersions string
 var toolDownload string
 
 //go:embed guest-tools.sh
-var guestTools string
+var guestToolBody string
+
+//go:embed apt-lock.sh
+var aptLock string
+
+//go:embed guest-apt.sh
+var guestAPT string
+
+// APTFunctions provides the shared APT entry point (cage_apt_get) to
+// standalone guest scripts.
+var APTFunctions = aptLock + "\n" + guestAPT + "\n"
+
+var guestTools = APTFunctions + guestToolBody
 
 //go:embed debian-mirrors.sh
 var DebianMirrorsScript string
@@ -330,7 +359,22 @@ var DebianMirrorsScript string
 var aptBootstrap string
 
 // APTBootstrapScript preserves the temporary maintenance proxy through sudo.
-var APTBootstrapScript = "set -e\nsudo env APT_CONFIG=\"${CAGE_APT_CONFIG:-/dev/null}\" sh -se <<'CAGE_APT_BOOTSTRAP'\n" + aptBootstrap + "\nCAGE_APT_BOOTSTRAP\n"
+// It sets the script's one APT lock wait budget (cage_apt_get, guest-apt.sh)
+// before any subshell can copy it. The bootstrap's own wait for an
+// interrupted installation or its APT upgrade is a stage of its own, with a
+// budget of the same length.
+var APTBootstrapScript = aptBootstrapScript(false)
+
+// aptBootstrapScript with configureAll replays dpkg's pending configuration
+// even when its journal is empty, waiting for a lock holder as for a journal.
+func aptBootstrapScript(configureAll bool) string {
+	arg := ""
+	if configureAll {
+		arg = " -- configure-all"
+	}
+	return "set -e\n" + aptLock + `: "${cage_apt_lock_left:=$cage_apt_lock_wait}" "${cage_apt_lock_waited:=0}"
+` + "sudo env CAGE_APT_LOCK_WAIT=\"$cage_apt_lock_wait\" APT_CONFIG=\"${CAGE_APT_CONFIG:-/dev/null}\" sh -se" + arg + " <<'CAGE_APT_BOOTSTRAP'\n" + aptBootstrap + "\nCAGE_APT_BOOTSTRAP\n"
+}
 
 // DebianPrepareScript runs before Lima's own dependency installation as well
 // as Cage setup. Its version check also covers previously created guests.
@@ -421,7 +465,7 @@ CAGE_DOWNLOAD_IDLE
 ` + guestTools + `
 cage_install_chromium() {
   cage_cache_chromium --no-install-recommends chromium chromium-l10n
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends chromium chromium-l10n </dev/null
+  cage_apt_get install -y --no-install-recommends chromium chromium-l10n
 }
 `
 }
@@ -464,18 +508,16 @@ func RequiredToolVersions() map[string]string {
 func ToolsUpdateScript() string { return ToolsUpdateScriptFor(false) }
 
 func ToolsUpdateScriptFor(tls12Compat bool) string {
-	return "set -euo pipefail\nexport PATH=\"$HOME/.local/bin:$PATH\"\n" + InstallTLS12Prelude(tls12Compat) + `
-sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null
-` + APTBootstrapScript + ToolInstallPrelude() + `
+	return "set -euo pipefail\nexport PATH=\"$HOME/.local/bin:$PATH\"\n" + InstallTLS12Prelude(tls12Compat) + aptBootstrapScript(true) + ToolInstallPrelude() + `
 echo 'CAGE_STEP sources'
 cage_repair_tool_packages
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get update </dev/null
+cage_apt_get update
 cage_complete_interrupted_packages
 echo 'CAGE_STEP chromium'
 cage_install_chromium
 echo 'CAGE_STEP display'
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends python3-xlib </dev/null || echo 'python3-xlib is unavailable; displays keep their full refresh rate.' >&2
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends xsettingsd </dev/null || echo 'xsettingsd is unavailable; displays keep their configured density.' >&2
+cage_apt_get install -y --no-install-recommends python3-xlib || echo 'python3-xlib is unavailable; displays keep their full refresh rate.' >&2
+cage_apt_get install -y --no-install-recommends xsettingsd || echo 'xsettingsd is unavailable; displays keep their configured density.' >&2
 echo 'CAGE_STEP devtools'
 cage_install_tool mise
 cage_install_tool gh
@@ -534,7 +576,7 @@ unset account_name
 `
 
 func componentStartScript() string {
-	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + gpuDisplaySetup + "\n" + gpuNamesScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
+	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + toolInstallFunctions() + "\n" + gpuDisplaySetup + "\n" + gpuNamesScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
 }
 
 func markGuestStart(body string) string {

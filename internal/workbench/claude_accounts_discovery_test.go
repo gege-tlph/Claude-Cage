@@ -629,3 +629,76 @@ func TestClaudeLoginConfirmationFollowsDraftArchivedByPanelPoll(t *testing.T) {
 		}
 	})
 }
+
+// A finished login keeps its directory unless it is certainly signed out and
+// idle, and it reports 「本次登录未完成」 only when it was discarded.
+func TestFinishedLoginKeepsUnconfirmedOrBusyAttempt(t *testing.T) {
+	for _, mode := range []string{"no_subject", "signed_out_busy", "signed_out"} {
+		t.Run(mode, func(t *testing.T) {
+			s := testServer(t)
+			login, err := s.selectClaudeAccount("", true, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var discarded string
+			s.claudeAccounts.discardProfile = func(_ context.Context, id string) error { discarded = id; return nil }
+			s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+				if mode == "no_subject" {
+					return claudeGuestSnapshot{LoggedIn: true}, nil
+				}
+				return claudeGuestSnapshot{}, nil
+			}
+			if mode == "signed_out_busy" {
+				s.op.Lock()
+			}
+			err = s.confirmClaudeLogin(t.Context(), login.ID)
+			if mode == "signed_out_busy" {
+				s.op.Unlock()
+			}
+			if (err != nil) != (mode == "no_subject") || mode == "no_subject" && !strings.Contains(err.Error(), "这次登录已保留") {
+				t.Fatal(err)
+			}
+			list, err := s.loadClaudeAccounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			notice := s.claudeAccounts.loginNotice
+			if mode == "no_subject" && !strings.HasPrefix(notice, "确认登录失败，原因是 Claude Code 已登录") {
+				t.Fatal(notice)
+			}
+			if mode == "signed_out" {
+				if list.PendingLogin != "" || discarded != login.ID || notice != "本次登录未完成，没有添加账号" {
+					t.Fatal("signed-out idle login was not settled", list, discarded, notice)
+				}
+				return
+			}
+			if list.PendingLogin != login.ID || discarded != "" || strings.Contains(notice, "未完成") {
+				t.Fatal("kept login was discarded or reported unfinished", list, discarded, notice)
+			}
+		})
+	}
+}
+
+// A sign-in in an account's browser that failed reports why on the accounts
+// page, to that sign-in only, and does not read the account's credentials,
+// which may still be an earlier login's (upstream eeda42c2).
+func TestFailedBrowserLoginDoesNotConfirmPreviousCredentials(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+		t.Error("a failed sign-in read the account's credentials")
+		return claudeGuestSnapshot{}, nil
+	}
+	s.claudeAccounts.loginAccount = id
+	login := &terminalSession{claudeAccountID: id, browserInstanceID: id, loginNotice: loginFailure("callback").notice()}
+	s.finishAccountLogin(login)
+	if got := s.claudeAccounts.loginNotice; got != login.loginNotice {
+		t.Fatalf("panel lost the callback failure: %q", got)
+	}
+	s.claudeAccounts.loginAccount = strings.Repeat("b", 24)
+	s.claudeAccounts.loginNotice = ""
+	s.finishAccountLogin(login)
+	if got := s.claudeAccounts.loginNotice; got != "" {
+		t.Fatalf("other account received this failure: %q", got)
+	}
+}

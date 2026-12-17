@@ -22,6 +22,22 @@ import (
 // else: APT's default Debian source.
 const DNSCheckHost = "deb.debian.org"
 
+// CheckSetupDNSTransport asks cfg's encrypted DNS for DNSCheckHost through
+// its proxy, with the failover and retries of the installation's own
+// queries. Any answer, one without an address too, shows the transport
+// works (the installation then tries its other mirrors); only a transport
+// that does not work fails.
+func CheckSetupDNSTransport(ctx context.Context, cfg Config) error {
+	e, err := NewEgress(cfg)
+	if err != nil {
+		return err
+	}
+	defer e.client.CloseIdleConnections()
+	q := new(dns.Msg).SetQuestion(dns.Fqdn(DNSCheckHost), dns.TypeA)
+	_, err = e.ExchangeDNS(ctx, q)
+	return err
+}
+
 // DNSEndpointCheck is one encrypted DNS endpoint's answer for a name, queried
 // through the selected proxy as guest DNS is (#815).
 type DNSEndpointCheck struct {

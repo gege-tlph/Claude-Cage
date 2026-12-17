@@ -373,6 +373,7 @@ export function SettingsPanel({
     try {
       const payload = { ...edits };
       delete payload.browser_home_url;
+      delete payload.auto_dismiss_host_terminals;
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
       savingJob = { id: result.id, draft: edits };
@@ -772,7 +773,7 @@ export function SettingsPanel({
                               onChange={(e) => update("dns_public_fallback", e.target.checked)}
                             />
                           </label>
-                          <label className="settings-row settings-switch-row" title={tr("默认关闭。仅当所选代理出口会中断 curl 的 TLS 1.3 握手、导致安装或工具下载失败时开启；不影响正常浏览与对话连接。")}>
+                          <label className="settings-row settings-switch-row" title={tr("默认关闭。仅当所选代理中断 curl 的 TLS 1.3 握手，导致安装或工具下载失败时开启。不影响 APT 下载、浏览或对话。")}>
                             <span className="settings-row-copy">
                               <strong>{tr("安装与工具下载兼容模式（限制 curl 最高使用 TLS 1.2）")}</strong>
                             </span>
@@ -1019,13 +1020,6 @@ export function SettingsPanel({
                   </div>
                 </div>
                 <div className="settings-card">
-                  {typeof current.reuse_claude_login === "boolean" && <label className="settings-row settings-switch-row" title={tr("每次授权使用独立的浏览器会话。关闭后可复用登录状态。")}>
-                    <span className="settings-row-copy">
-                      <strong>{tr("使用无痕标签页登录 Claude")}</strong>
-                    </span>
-                    <input type="checkbox" role="switch" checked={!draft.reuse_claude_login}
-                      onChange={(event) => update("reuse_claude_login", !event.target.checked)} />
-                  </label>}
                   {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，滚动和输入时画质再降低一些；Linux 环境同时减少 Claude Desktop 的动效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>
@@ -1035,7 +1029,7 @@ export function SettingsPanel({
                       disabled={gpuDisplayOn(draft, current)}
                       onChange={(event) => update("balanced_display", event.target.checked)} />
                   </label>}
-                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Vulkan 渲染（没有 Vulkan 时用 Direct3D 12）。")}>
+                  {current.gpu_display_host && !isRemoteClient() && <label className="settings-row settings-switch-row" title={tr("环境里的 OpenGL 经 VirGL 交给这台电脑的显卡，由 Vulkan 渲染（Vulkan 不可用时用 Direct3D 12）。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("GPU 加速")}</strong>
                       {current.gpu_display_host !== "ready" && <small>{tr("无可用显卡")}</small>}

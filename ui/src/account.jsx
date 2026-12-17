@@ -62,6 +62,7 @@ import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
 import { AccountLockContext } from "./account-lock.js";
 import { VerifyButton } from "./system-verify";
+import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
@@ -112,6 +113,7 @@ export function AccountProvider({ children }) {
   const unlockedRef = useRef(false);
   useEffect(() => { unlockedRef.current = Boolean(account?.unlocked); }, [account?.unlocked]);
   const sequence = useRef(0);
+  const reconnectRef = useRef(null);
   const refresh = async () => {
     const current = ++sequence.current;
     try {
@@ -183,18 +185,18 @@ export function AccountProvider({ children }) {
       }
       if (live) timer = setTimeout(poll, document.hidden ? 10000 : 2500);
     };
-    const start = async () => {
-      try {
-        if (location.hash) {
-          await api("/session", { token: location.hash.slice(1) });
-          history.replaceState(null, "", location.pathname);
-        }
-        window.dispatchEvent(new Event("cage-session-ready"));
-        if (live) await poll();
-      } catch (e) {
-        if (live) setError(e.message);
-      }
-    };
+    // A failed first /session keeps its token: reconnecting retries it and
+    // then starts polling, rather than only refreshing a session never made.
+    const bootstrap = createSessionBootstrapper({
+      initialToken: location.hash.slice(1),
+      postSession: (token) => api("/session", { token }),
+      clearHash: () => history.replaceState(null, "", location.pathname),
+      onReady: () => window.dispatchEvent(new Event("cage-session-ready")),
+      startPolling: async () => { if (live) await poll(); },
+      refresh,
+      onError: (message) => { if (live) setError(message); },
+    });
+    reconnectRef.current = () => bootstrap().catch(() => {});
     const locked = () => {
       // The workbench stays under the lock and its reads are refused until
       // unlock: only the first refusal is news.
@@ -207,17 +209,27 @@ export function AccountProvider({ children }) {
       );
       refresh().catch(() => {});
     };
-    start();
+    void bootstrap().catch(() => {});
     window.addEventListener("cage-account-locked", locked);
     return () => {
       live = false;
       sequence.current++;
       clearTimeout(timer);
+      reconnectRef.current = null;
       window.removeEventListener("cage-account-locked", locked);
     };
   }, []);
+  // The Windows shell reloads the page with a fresh session token; elsewhere
+  // the first session is retried in place.
+  const reconnect = () => {
+    if (nativeAvailable()) {
+      void native("reconnect").catch(() => reconnectRef.current?.());
+      return;
+    }
+    void reconnectRef.current?.();
+  };
   return (
-    <AccountContext.Provider value={{ account, error, refresh, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error, refresh, reconnect, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );
@@ -297,7 +309,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, reconnect, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -466,7 +478,7 @@ export function AccountGate({ children }) {
   };
   if (!creating) return lockFrame(<AccountLock
     account={account} connectionError={connectionError} busy={busy} error={error}
-    password={password} setPassword={setPassword} submit={submit} refresh={refresh} wrong={wrong}
+    password={password} setPassword={setPassword} submit={submit} reconnect={reconnect} wrong={wrong}
     remember={localDesktop() ? rememberThisDevice : null} setRemember={setRememberLogin}
     deviceSupport={deviceSupport} enterTrusted={enterTrusted}
     unlockBiometric={async () => {
@@ -542,7 +554,7 @@ export function AccountGate({ children }) {
 // over the workbench once it has been open. Names and states
 // only: the account, whether its environment runs, the password.
 function AccountLock({
-  account, connectionError, busy, error, password, setPassword, submit, refresh, wrong,
+  account, connectionError, busy, error, password, setPassword, submit, reconnect, wrong,
   remember, setRemember, deviceSupport, enterTrusted, unlockBiometric, onForgot,
 }) {
   const tr = useTranslation();
@@ -609,7 +621,7 @@ function AccountLock({
       {!account && connectionError && (
         <>
           <p role="alert" className="account-error">{tr(connectionError)}</p>
-          <button onClick={() => refresh().catch(() => {})}>{tr("重新连接")}</button>
+          <button onClick={() => reconnect()}>{tr("重新连接")}</button>
         </>
       )}
       <p className="account-lock-note">

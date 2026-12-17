@@ -114,7 +114,23 @@ dpi=$(awk -v scale="$display_scale" 'BEGIN {printf "%.0f", scale * 96 * 1024}')
 geometry=$(awk -v scale="$display_scale" 'BEGIN {printf "%dx%d", 1280 * scale, 800 * scale}')
 # -displayfd picks a free X display under concurrent launches.
 /usr/local/libexec/display-server -displayfd 3 3>"$XDG_RUNTIME_DIR/display" -geometry "$geometry" -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -auth "$XAUTHORITY" -nolisten tcp -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" &
-for _ in {1..100}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .05; done
+display_pid=$!
+# On a GPU output the number comes once the outputs' service has answered,
+# which gpu-display x waits up to 30 s for before it becomes Xtigervnc.
+for _ in {1..900}; do
+  test -s "$XDG_RUNTIME_DIR/display" && break
+  kill -0 "$display_pid" 2>/dev/null || break
+  sleep .05
+done
+if ! test -s "$XDG_RUNTIME_DIR/display"; then
+  if kill -0 "$display_pid" 2>/dev/null; then
+    echo "display server gave no display number within 45 s" >&2
+  else
+    wait "$display_pid" && status=0 || status=$?
+    echo "display server exited with status $status before giving a display number" >&2
+  fi
+  exit 1
+fi
 export DISPLAY=":$(cat "$XDG_RUNTIME_DIR/display")"
 xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
 dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LANG LC_ALL

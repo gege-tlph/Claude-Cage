@@ -209,6 +209,36 @@ func serveDelayCore(t *testing.T, profile string, handler http.HandlerFunc) {
 	t.Cleanup(func() { _ = server.Close() })
 }
 
+func TestProxyDelayNamesWhyALoadedNodeFailed(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+		text   string
+	}{
+		{404, "unloaded", "节点未载入核心"},
+		{503, "upstream", "连接节点或前置失败"},
+		{504, "timeout", "测速超时"},
+		{500, "", "代理核心返回 HTTP 500"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			s := testServer(t)
+			p, _ := managedproxy.Load(s.profile)
+			fakeDelayCore(t, s.profile, map[string]int{proxyDelayPrimaryURL: tc.status, proxyDelayFallbackURL: tc.status})
+			single, _ := json.Marshal(proxyInput{NodeID: p.Selected})
+			w := request(s, "POST", "/api/proxy/delay", s.origin, string(single), true)
+			if got := w.Header().Get("X-Cage-Proxy-Delay"); w.Code != http.StatusBadRequest || got != tc.code || !strings.Contains(w.Body.String(), tc.text) {
+				t.Fatalf("single delay status=%d code=%q message=%s", w.Code, got, w.Body.String())
+			}
+			batch, _ := json.Marshal(proxyInput{NodeIDs: []string{p.Selected}})
+			w = request(s, "POST", "/api/proxy/delay", s.origin, string(batch), true)
+			var reply struct{ Results []proxyDelayResult }
+			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.Results) != 1 || reply.Results[0].Failure != tc.code {
+				t.Fatalf("batch delay %d %s: %v", w.Code, w.Body.String(), err)
+			}
+		})
+	}
+}
+
 func TestProxyDelayFallsBackOnlyWhenTargetTimesOut(t *testing.T) {
 	primary, fallback := proxyDelayPrimaryURL, proxyDelayFallbackURL
 	for _, tc := range []struct {

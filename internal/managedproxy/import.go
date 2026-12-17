@@ -63,7 +63,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		Groups    []map[string]any `yaml:"proxy-groups"`
 		Providers yaml.Node        `yaml:"proxy-providers"`
 	}
-	yamlErr := yaml.Unmarshal(data, &input)
+	yamlErr := UnmarshalClashConfig(data, &input)
 	var proxies []map[string]any
 	var presetReasons []string
 	if yamlErr == nil {
@@ -98,7 +98,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 	for i, p := range proxies {
 		// Canonicalize only fields Cage reads or rewrites. Protocol parameters
 		// and opaque maps such as HTTP headers belong to the bundled core.
-		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "dialer-proxy")
+		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "port", "udp", "dialer-proxy")
 		adoptUserIDAlias(p)
 		name, _ := p["name"].(string)
 		counts[name]++
@@ -114,6 +114,11 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		typ, _ := p["type"].(string)
 		server, _ := p["server"].(string)
 		notice := subscriptionNoticeLabel(name, server, p)
+		var peerErr error
+		if notice == "" && presetReasons[i] == "" && keyErrors[i] == nil {
+			peerErr = normalizeWireGuardPeers(typ, p)
+		}
+		servers := nodeServers(p)
 		issue := NodeIssue{Index: i + 1}
 		if notice != "" {
 			issue.Name = notice // Do not copy a subscription URL or token from the notice.
@@ -142,11 +147,10 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 			} else if unsupportedCoreTypes[known] != "" {
 				issue.Type, issue.Reason = known, unsupportedCoreTypes[known]
 			}
-		case server == "" || len(server) > 253:
+		case peerErr != nil:
+			issue.Reason = peerErr.Error()
+		case len(server) > 253 || len(servers) == 0 || (typ != "wireguard" && server == ""):
 			issue.Reason = "节点服务器缺失或过长"
-		case local.contains(server) && !relays.relay(p):
-			localCount++
-			issue.Reason = ErrLocalProxyNode.Error()
 		default:
 			if err := normalizeWebSocket(p); err != nil {
 				issue.Reason = err.Error()
@@ -164,6 +168,18 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 				}
 			}
 			defaultRealityFingerprint(p)
+		}
+		if issue.Reason == "" {
+			// Addresses and ports are checked node by node (upstream 79bd410d):
+			// a bad one skips only its node. Local addresses are checked after
+			// the IDNA conversion, on every peer of a WireGuard node and on its
+			// inactive top-level server too; an allowed relay stays.
+			if err := normalizeImportedEndpoints(p); err != nil {
+				issue.Reason = err.Error()
+			} else if local.containsNode(server, nodeServers(p)) && !relays.relay(p) {
+				localCount++
+				issue.Reason = ErrLocalProxyNode.Error()
+			}
 		}
 		issues[i] = issue
 		if issue.Reason != "" {
@@ -324,9 +340,8 @@ func resolveGroupNode(target string, groups map[string][]string, names map[strin
 }
 
 // inlineProviderNodes reads nodes from inline proxy-providers in file order.
-// Remote and file providers are not fetched. An inline provider whose override
-// or filters would rewrite or drop its nodes is reported instead of imported,
-// because Cage would otherwise apply them differently from the source client.
+// Remote and file providers are not fetched. Only name decorations are safe
+// to apply here, before duplicate detection and dialer resolution.
 func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 	if node.Kind != yaml.MappingNode {
 		return nil, nil
@@ -342,22 +357,66 @@ func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 		if node.Content[i+1].Decode(&provider) != nil || !strings.EqualFold(provider.Type, "inline") {
 			continue
 		}
-		reason := ""
-		for key := range provider.Rest {
-			switch optionKey(key) {
-			case "override", "filter", "exclude-filter", "exclude-type":
-				reason = "inline provider 设置了 override 或过滤规则，暂不支持；请展开为顶层 proxies 后再导入"
-			}
-		}
+		prefix, suffix, ok := providerNameOverrides(provider.Rest)
 		for _, p := range provider.Payload {
 			if p == nil {
 				p = map[string]any{}
+			}
+			reason := ""
+			if !ok {
+				reason = "inline provider 设置了 override 或过滤规则，暂不支持；请展开为顶层 proxies 后再导入"
+			} else if (prefix != "" || suffix != "") && normalizeImportKeys(p, "name", "server") == nil {
+				name, _ := p["name"].(string)
+				server, _ := p["server"].(string)
+				// Keep subscription notices recognizable for redaction, and bound
+				// the expanded size even if one long prefix applies to every node.
+				if strings.TrimSpace(name) != "" && subscriptionNoticeLabel(name, server, p) == "" {
+					if len(prefix)+len(name)+len(suffix) > 240 {
+						reason = "节点名称为空或过长"
+					} else {
+						p["name"] = prefix + name + suffix
+					}
+				}
 			}
 			nodes = append(nodes, p)
 			reasons = append(reasons, reason)
 		}
 	}
 	return nodes, reasons
+}
+
+func providerNameOverrides(options map[string]any) (prefix, suffix string, ok bool) {
+	if normalizeImportKeys(options, "override", "filter", "exclude-filter", "exclude-type") != nil {
+		return "", "", false
+	}
+	for _, key := range []string{"filter", "exclude-filter", "exclude-type"} {
+		if _, found := options[key]; found {
+			return "", "", false
+		}
+	}
+	raw, found := options["override"]
+	if !found {
+		return "", "", true
+	}
+	override, ok := raw.(map[string]any)
+	if !ok || normalizeImportKeys(override, "additional-prefix", "additional-suffix") != nil {
+		return "", "", false
+	}
+	for key, value := range override {
+		text, ok := value.(string)
+		if !ok {
+			return "", "", false
+		}
+		switch key {
+		case "additional-prefix":
+			prefix = text
+		case "additional-suffix":
+			suffix = text
+		default:
+			return "", "", false
+		}
+	}
+	return prefix, suffix, true
 }
 
 // Mihomo's decoder matches keys case-insensitively and treats '_' as '-'.
@@ -464,6 +523,35 @@ func normalizeWireGuardPrivateKey(typ string, p map[string]any) error {
 	}
 	if !inlineWireGuardPrivateKey(p["private-key"]) {
 		return errors.New("WireGuard 节点的 private-key 必须直接填写 32 字节的 Base64 私钥，不能引用本机文件")
+	}
+	return nil
+}
+
+// normalizeWireGuardPeers collapses the case and underscore spellings of
+// peers and of each peer's server and port, which the core reads either way,
+// and trims each peer's server. Every peer needs one: the core dials them
+// all (upstream #1745).
+func normalizeWireGuardPeers(typ string, p map[string]any) error {
+	if typ != "wireguard" {
+		return nil
+	}
+	if err := normalizeImportKeys(p, "peers"); err != nil {
+		return err
+	}
+	peers, err := wireGuardPeers(p)
+	if err != nil {
+		return err
+	}
+	for i, peer := range peers {
+		if err := normalizeImportKeys(peer, "server", "port"); err != nil {
+			return err
+		}
+		server, ok := peer["server"].(string)
+		server = strings.TrimSpace(server)
+		if !ok || server == "" || len(server) > 253 {
+			return fmt.Errorf("WireGuard 节点 peers 第 %d 项的 server 缺失或过长", i+1)
+		}
+		peer["server"] = server
 	}
 	return nil
 }

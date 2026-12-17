@@ -4,6 +4,9 @@
 .dns-field { display: grid; gap: 8px; min-width: 0; }
 .dns-field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .dns-field-name { min-width: 0; font-weight: 550; color: var(--strong); }
+/* 出口网卡 in the first run's block: its state after the name. */
+.dns-field-name > small { margin-left: 8px; color: var(--muted); font-weight: 400; }
+.dns-field-name > small.outbound-interface-problem { color: var(--danger); }
 .dns-field-head > .inline-select { flex: none; }
 .dns-field > input, .dns-field > textarea { width: 100%; box-sizing: border-box; }
 .dns-check { display: grid; justify-items: start; }

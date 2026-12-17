@@ -2,14 +2,17 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/docker/go-units"
 	"go.yaml.in/yaml/v3"
 )
@@ -307,7 +310,7 @@ func (s *Server) shrinkEnvironmentDisk(targetDiskGiB int) error {
 		return err
 	}
 	if err := cage.ShrinkColdDiskImage(ctx, s.instanceDir(), targetDiskGiB); err != nil {
-		return err
+		return coldShrinkFailure(targetDiskGiB, err)
 	}
 	if err := s.startEnvironment(false); err != nil {
 		_ = s.stopEnvironment()
@@ -316,6 +319,18 @@ func (s *Server) shrinkEnvironmentDisk(targetDiskGiB int) error {
 	}
 	cage.CommitDiskShrink(s.instanceDir())
 	return nil
+}
+
+// coldShrinkFailure: the stopped disk's shrink failed after the environment
+// had already shrunk its file system and moved its partition table. A refusal
+// by the host's partition table check left the disk file as it was.
+func coldShrinkFailure(targetDiskGiB int, err error) error {
+	var table *cage.DiskTableCheckError
+	if !errors.As(err, &table) {
+		return err
+	}
+	return usererror.Fail("缩小硬盘", "原因是硬盘分区表校验没有通过（目标 "+strconv.Itoa(targetDiskGiB)+" GiB），硬盘文件没有截断，环境里的文件系统已缩小",
+		"启动环境继续使用", err, usererror.ToolStart)
 }
 
 type networkCheckError struct{ error }

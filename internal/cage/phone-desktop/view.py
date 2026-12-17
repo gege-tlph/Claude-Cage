@@ -90,7 +90,13 @@ def display_size(width, height):
         run('xrandr', '--newmode', name, f'{(width+32)*(height+8)*60/1000000:.3f}',
             *[str(v) for v in (width, width+8, width+16, width+32, height, height+1, height+2, height+8)], '+HSync', '-VSync')
         run('xrandr', '--addmode', output, name)
-    run('xrandr', '--output', output, '--mode', name)
+    if output.startswith('XWAYLAND'):
+        # On a GPU output gpu-display switches and keeps the picture: after
+        # xrandr's switch to another size the output shows an empty screen
+        # until each window has drawn again.
+        run('/usr/local/libexec/gpu-display', 'mode', output, name)
+    else:
+        run('xrandr', '--output', output, '--mode', name)
     for line in modes.splitlines():
         fields = line.split()
         if fields and fields[0].startswith(('phone-', 'cage-phone-')) and fields[0] != name:

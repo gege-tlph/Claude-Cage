@@ -134,6 +134,25 @@ def clear_sockets(directory):
                 pass
 
 
+def reaches_displays(pid, proc='/proc'):
+    """Whether the process pid can connect to a display this service
+    starts: Xwayland listens on an abstract socket, which only its network
+    namespace reaches, and on a file in /tmp/.X11-unix, which only a
+    process that sees this /tmp reaches. A systemd unit with
+    NetworkNamespacePath= and PrivateTmp=yes reaches neither. True when
+    that cannot be told: the requester then finds out itself (run_x)."""
+    try:
+        if os.readlink(f'{proc}/{pid}/ns/net') == os.readlink(f'{proc}/self/ns/net'):
+            return True
+    except OSError:
+        return True
+    try:
+        mine, theirs = os.stat('/tmp'), os.stat(f'{proc}/{pid}/root/tmp')
+    except OSError:
+        return False
+    return (mine.st_dev, mine.st_ino) == (theirs.st_dev, theirs.st_ino)
+
+
 def sd_notify(message):
     address = os.environ.get('NOTIFY_SOCKET')
     if not address:
@@ -195,6 +214,9 @@ class Broker:
         self.heads = {}  # index -> request dict
         self.lock = threading.Lock()
         self.children = []
+        # The programs every output needs, by name: once one exits, the
+        # service ends (accept).
+        self.needed = {}
         self.stopping = False
 
     def as_display(self, args, env=None, **kw):
@@ -216,9 +238,10 @@ class Broker:
         clear_sockets(self.runtime)
         seat = '/run/seatd.sock'
         if not os.path.exists(seat):
-            self.children.append(subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],
-                                                  env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'SEATD_VTBOUND': '0'},
-                                                  stdout=self.log('seatd.log'), stderr=subprocess.STDOUT))
+            self.needed['seatd'] = subprocess.Popen(['seatd', '-u', DISPLAY_USER, '-g', DISPLAY_USER],
+                                                    env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'SEATD_VTBOUND': '0'},
+                                                    stdout=self.log('seatd.log'), stderr=subprocess.STDOUT)
+            self.children.append(self.needed['seatd'])
             for _ in range(100):
                 if os.path.exists(seat):
                     break
@@ -232,6 +255,7 @@ class Broker:
                                          'WLR_LIBINPUT_NO_DEVICES': '1'},
                                     stdout=self.log('sway.log'), stderr=subprocess.STDOUT)
         self.children.append(self.sway)
+        self.needed['sway'] = self.sway
         for _ in range(200):
             names = os.listdir(self.runtime)
             wayland = [n for n in names if re.match(r'^wayland-[0-9]+$', n)]
@@ -283,35 +307,47 @@ class Broker:
         listener.listen(16)
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, 'stopping', True))
         sd_notify('READY=1')
-        self.accept(listener)
-        self.stop()
+        self.stop(self.accept(listener))
 
     def accept(self, listener):
-        """Serves requests until a stop is asked for, and notices that within
-        a second. Python runs a signal's handler in this thread only, between
-        its own steps: a signal the kernel hands to another thread would
-        leave an accept() without a time limit asleep, and the service
-        running until systemd gives up on the stop (90 s of a shutdown)."""
+        """Serves requests until a stop is asked for (0) or sway or seatd
+        has exited (1), and notices either within a second. Without them no
+        output shows anything and no display can start, while this process
+        alone keeps the unit active: ending it with a failure has systemd
+        start the outputs again (Restart=on-failure), and ends every
+        request's connection, so each desktop's gpu-display x ends too.
+        Python runs a signal's handler in this thread only, between its own
+        steps: a signal the kernel hands to another thread would leave an
+        accept() without a time limit asleep, and the service running until
+        systemd gives up on the stop (90 s of a shutdown)."""
         listener.settimeout(1)
         while not self.stopping:
+            ended = [f'{name} exited with {child.returncode}' for name, child in self.needed.items() if child.poll() is not None]
+            if ended:
+                print(f'{", ".join(ended)}; see {self.runtime}; the service ends to be started again', file=sys.stderr, flush=True)
+                return 1
             try:
                 conn, _ = listener.accept()
             except (socket.timeout, InterruptedError):
                 continue
             conn.settimeout(None)
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+        return 0
 
-    def stop(self):
+    def stop(self, status=0):
         for child in self.children:
             child.terminate()
         # At once: the requests' threads are not waited for.
-        os._exit(0)
+        os._exit(status)
 
     def handle(self, conn):
         head = None
         try:
-            _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+            pid, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
             user = pwd.getpwuid(uid).pw_name
+            if not reaches_displays(pid):
+                raise RuntimeError(f'process {pid} has another network namespace and another /tmp: '
+                                   'it could not connect to a display started here')
             lines = Lines(conn)
             deadline = time.monotonic() + 10
             request = json.loads(lines.next(lambda: time.monotonic() < deadline) or b'{}')
@@ -619,7 +655,18 @@ def run_x(argv):
             except OSError:
                 pass
 
-    server = module.Server(args['listen'], password, name=f'gpu-head-{head}', on_size=report)
+    try:
+        server = module.Server(args['listen'], password, name=f'gpu-head-{head}', on_size=report)
+    except Exception as error:
+        # Input is served from this process, as is everything the session
+        # starts on this display: one it cannot reach (another network
+        # namespace and another /tmp than the service's) gets Xtigervnc
+        # here instead. Closing the request ends the display on the output.
+        print(f'gpu-display: cannot use display :{display}: {error!r}', file=sys.stderr, flush=True)
+        answers.close()
+        broker.close()
+        os.environ.pop('DISPLAY', None)
+        return NO_GPU
     # The caller learns the display once input is served, as from Xtigervnc.
     if args['displayfd'] is not None:
         os.write(args['displayfd'], f'{display}\n'.encode())

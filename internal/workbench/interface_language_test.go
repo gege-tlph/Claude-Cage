@@ -60,4 +60,15 @@ func TestInterfaceLanguageStaysOnDesktopProfile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.profile, uilocale.PreferenceFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("wrote into the workload profile: %v", err)
 	}
+	// The language the environment's terminal notices use follows the same
+	// preference.
+	if got := s.activeInterfaceLanguage(); got != uilocale.Host() {
+		t.Fatalf("active language following the system: %q", got)
+	}
+	if w := request(s, "POST", endpoint, s.origin, `{"language":"en"}`, true); w.Code != 200 {
+		t.Fatalf("POST language: %d %s", w.Code, w.Body.String())
+	}
+	if got := s.activeInterfaceLanguage(); got != "en" {
+		t.Fatalf("active language: %q", got)
+	}
 }

@@ -46,7 +46,8 @@ if (offline) {
     for (const name of ["Dockerfile.guest","restore-apt-sources.sh","build-guest.sh"])
       fs.copyFileSync(path.join("deploy/cloud",name),path.join(recipe,name));
     fs.mkdirSync(path.join(stage,"internal/cage"),{recursive:true});
-    fs.copyFileSync("internal/cage/apt-bootstrap.sh",path.join(stage,"internal/cage/apt-bootstrap.sh"));
+    for (const name of ["apt-lock.sh","apt-bootstrap.sh"])
+      fs.copyFileSync(path.join("internal/cage", name),path.join(stage,"internal/cage", name));
     for (const name of ["cage-server.service","cage-container-engine.service"])
       fs.copyFileSync(path.join("deploy/cloud",name),path.join(stage,name));
     const runtime = JSON.parse(fs.readFileSync("deploy/cloud/runtime-artifacts.json"));

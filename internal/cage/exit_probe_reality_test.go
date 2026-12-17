@@ -90,7 +90,7 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 				t.Fatalf("expected ErrRealityAuthFailed only, got ip=%q err=%v", ip, err)
 			}
 			message := err.Error()
-			wanted := []string{"REALITY 认证没有通过", tc.want, "public-key", "short-id", "servername"}
+			wanted := []string{"REALITY 认证没有通过", tc.want, "public-key", "short-id", "servername", "support-x25519mlkem768"}
 			if tc.markers[0] == managedproxy.RouteHopExit {
 				wanted = append(wanted, "不做 SNI 嗅探的前置")
 			}

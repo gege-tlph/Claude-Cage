@@ -297,6 +297,15 @@ export function relaySourceOf(sources, known) {
     || (sources || []).find((source) => source.name === RELAY_SOURCE && source.remote) || null;
 }
 
+// ferrySkippedExits: the exits of the Ferry source its last import skipped
+// (an endpoint import refuses), by name, with their reasons. An update that
+// skipped the exit in use moved the route to the nearest exit
+// (ferryFollowExit); the card names them as a state.
+export function ferrySkippedExits(ferrySource) {
+  const seen = new Set();
+  return (ferrySource?.skipped || []).filter((issue) => issue?.name && !seen.has(issue.name) && seen.add(issue.name));
+}
+
 // ferryChainInUse: the applied route is a Ferry chain, a 前置 and then an
 // exit of the Ferry source, and Ferry still lets this computer use it, as
 // the card's canRestore and the backend's ferryRouteInUse read it: not after

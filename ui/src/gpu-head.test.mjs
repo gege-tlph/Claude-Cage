@@ -50,6 +50,14 @@ test("the report: canvas, the part in view and the layers over it", () => {
   assert.ok(sameReport(report({ head: 1, shown: true, canvas, frame, holes: [] }), report({ head: 1, shown: true, canvas, frame, holes: [] })));
 });
 
+test("the page's device pixels per CSS pixel go along when known", () => {
+  const base = { head: 1, shown: true, canvas: rect(0, 0, 100, 50), frame: rect(0, 0, 100, 50), holes: [] };
+  assert.equal(report({ ...base, dpr: 1.875 }).dpr, 1.875);
+  assert.equal("dpr" in report(base), false);
+  assert.equal("dpr" in report({ ...base, dpr: NaN }), false);
+  assert.equal("dpr" in report({ ...base, dpr: 0 }), false);
+});
+
 test("positions keep their fractions for the shell to round", () => {
   // A 1540-pixel canvas at 150 %: 1026.667 CSS pixels wide from 263.167.
   const canvas = rect(263.16668701171875, 80, 1289.8334350585938, 781.3333740234375);
@@ -211,7 +219,7 @@ test("frames are measured while something may move, then only by the poll", () =
 
 // A screen in a container, a layer that can be put over it, and a tracker
 // with its posts.
-function setup({ takeStill = null, post } = {}) {
+function setup({ takeStill = null, post, display, paint } = {}) {
   const fake = fakeWindow({ getComputedStyle: (e, pseudo) => pseudo ? undefined : (e.style || { position: "static", opacity: "1" }) });
   const state = { canvasRect: rect(10, 10, 410, 310), layer: null };
   const canvas = { getBoundingClientRect: () => state.canvasRect };
@@ -224,13 +232,46 @@ function setup({ takeStill = null, post } = {}) {
       return l && x >= r.left && x < r.right && y >= r.top && y < r.bottom ? l : canvas;
     } };
   const posts = [], painted = [];
-  const client = { _fbName: "gpu-head-0", cageFramebufferSize: { width: 600, height: 450 } };
+  const client = { _fbName: "gpu-head-0", cageFramebufferSize: { width: 600, height: 450 }, _display: display };
   const stop = trackGpuHead(client, container, {
     post: post || ((r) => { posts.push(r); }), isShown: () => true, takeStill,
-    paint: (c, bitmap) => { painted.push([bitmap, `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`]); return `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`; },
+    paint: paint || ((c, bitmap) => { painted.push([bitmap, `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`]); return `${c.cageFramebufferSize.width}x${c.cageFramebufferSize.height}`; }),
     doc, win: fake.win });
   return { ...fake, state, canvas, screen, container, doc, posts, painted, client, stop };
 }
+
+test("a hidden page reports the hide by the poll, and the shell can ask for the report again", () => {
+  const t = setup();
+  let now = 1000;
+  while (t.frames.length) t.run(now += 16);
+  const shown = t.posts.at(-1);
+  assert.equal(shown.head, 0);
+  assert.ok(shown.rect);
+  // Hidden: the frame asked for never runs, the poll measures.
+  t.doc.visibilityState = "hidden";
+  t.fire("visibilitychange", t.doc);
+  assert.equal(t.frames.length, 1);
+  t.win.now = now += 250; t.intervals[0]();
+  assert.deepEqual(t.posts.at(-1), { head: 0, hide: true });
+  const count = t.posts.length;
+  // Asked again while hidden: the hide again.
+  t.fire("cage-gpu-heads-report", t.win);
+  t.win.now = now += 250; t.intervals[0]();
+  assert.equal(t.posts.length, count + 1);
+  assert.deepEqual(t.posts.at(-1), { head: 0, hide: true });
+  // Shown: the pending frame reports the head.
+  t.doc.visibilityState = "visible";
+  t.run(now += 16);
+  assert.deepEqual(t.posts.at(-1), shown);
+  while (t.frames.length) t.run(now += 16);
+  // Asked again while nothing changed: the same report goes once more.
+  const before = t.posts.length;
+  t.fire("cage-gpu-heads-report", t.win);
+  while (t.frames.length) t.run(now += 16);
+  assert.equal(t.posts.length, before + 1);
+  assert.deepEqual(t.posts.at(-1), shown);
+  t.stop();
+});
 
 const menu = (box) => ({ tagName: "DIV", childNodes: [{ nodeType: 1 }], parentElement: null, contains: () => false,
   style: { opacity: "1", position: "fixed", backgroundColor: "rgb(40, 40, 40)", backgroundImage: "none", boxShadow: "none" },
@@ -342,6 +383,21 @@ test("a press on the page outside the screen takes the picture; one on the scree
   t.stop();
 });
 
+test("the picture in the canvas counts as fresh for two seconds after it was asked for", async () => {
+  const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
+  t.run(1000);
+  assert.equal(t.stop.pictureFresh(), false);
+  t.win.now = 2000; t.fire("pointerdown", {});
+  await tick();
+  assert.equal(t.painted.length, 1);
+  const stop = t.stop;
+  t.win.now = 3900;
+  assert.equal(stop.pictureFresh(), true);
+  t.win.now = 4100;
+  assert.equal(stop.pictureFresh(), false);
+  stop();
+});
+
 test("while the canvas moves its picture stands in for the head, until it holds still", async () => {
   const closed = [];
   let taken = 0;
@@ -442,6 +498,7 @@ test("without pictures a move shows the head as it goes", () => {
 test("the picture goes over the whole framebuffer in noVNC's buffer", () => {
   const calls = [];
   const display = {
+    _backbuffer: { width: 600, height: 400 },
     _drawCtx: { drawImage: (...args) => calls.push(["draw", ...args]) },
     _damage: (...args) => calls.push(["damage", ...args]),
     flip: () => calls.push(["flip"]),
@@ -451,6 +508,42 @@ test("the picture goes over the whole framebuffer in noVNC's buffer", () => {
   assert.deepEqual(calls, [["draw", bitmap, 0, 0, 600, 400], ["damage", 0, 0, 600, 400], ["flip"]]);
   assert.equal(paintStill({ _display: display, cageFramebufferSize: { width: 0, height: 0 } }, bitmap), "");
   assert.equal(paintStill({}, bitmap), "");
+  // A disposed display: its buffer is 0×0 and nothing is drawn.
+  display._backbuffer.width = display._backbuffer.height = 0;
+  assert.equal(paintStill({ _display: display, cageFramebufferSize: { width: 600, height: 400 } }, bitmap), "");
+  assert.equal(calls.length, 3);
+});
+
+test("a picture that arrives after the display was disposed is closed, not drawn", async () => {
+  let closed = 0, flips = 0;
+  const backbuffer = { width: 600, height: 450 };
+  const display = {
+    _backbuffer: backbuffer, _drawCtx: { drawImage() {} }, _damage() {},
+    // A canvas of 0×0 as drawImage's source throws, as in the browser.
+    flip() { if (!backbuffer.width) throw new Error("InvalidStateError"); flips++; },
+  };
+  const t = setup({ display, paint: paintStill, takeStill: async () => ({ bitmap: { close() { closed++; } } }) });
+  t.run(1000);
+  t.win.now = 2000; t.fire("pointerdown", {});
+  await tick();
+  assert.deepEqual([flips, closed], [1, 0]);
+  // The disconnect disposed the display; the page has not stopped the tracker yet.
+  backbuffer.width = backbuffer.height = 0;
+  t.win.now = 2500; t.fire("pointerdown", {});
+  await tick();
+  // Not drawn; the picture before it and the late one are both closed.
+  assert.deepEqual([flips, closed], [1, 2]);
+  t.stop();
+});
+
+test("a picture whose drawing throws is closed, and nothing is left unhandled", async () => {
+  let closed = 0;
+  const t = setup({ paint: () => { throw new Error("InvalidStateError"); }, takeStill: async () => ({ bitmap: { close() { closed++; } } }) });
+  t.run(1000);
+  t.win.now = 2000; t.fire("pointerdown", {});
+  await tick(); await tick();
+  assert.equal(closed, 1);
+  t.stop();
 });
 
 // The page's side of WebView2's shared buffers.

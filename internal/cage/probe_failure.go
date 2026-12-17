@@ -136,12 +136,13 @@ func probeNode(hop string) string {
 func probeReality(hop string, cause error) *usererror.Failure {
 	// A provider may change REALITY parameters (fingerprint, hybrid
 	// key exchange) while an earlier import keeps the old ones: updating the
-	// subscription fixed exactly that (upstream issue #1594).
-	next := "更新订阅，或核对节点的 public-key、short-id 和 servername 后重新导入"
+	// subscription fixed exactly that (upstream issue #1594). The hybrid key
+	// exchange (support-x25519mlkem768) must match what the server requires.
+	next := "更新订阅，或核对节点的 public-key、short-id、servername 和服务端要求的 support-x25519mlkem768 后重新导入"
 	if hop == managedproxy.RouteHopExit {
 		// A 前置 that sniffs SNI forwards the exit's REALITY handshake to the
 		// real site its servername names (upstream d9a84111).
-		next = "更新订阅，或核对节点的 public-key、short-id 和 servername 后重新导入，或换一个不做 SNI 嗅探的前置"
+		next = "更新订阅，或核对节点的 public-key、short-id、servername 和服务端要求的 support-x25519mlkem768 后重新导入，或换一个不做 SNI 嗅探的前置"
 	}
 	return usererror.Because(fmt.Sprintf("原因是%s的 REALITY 认证没有通过（代理核心日志：REALITY authentication failed）", probeNode(hop)),
 		next, cause,
@@ -188,7 +189,7 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			return usererror.Because(fmt.Sprintf("原因是%s的域名没有解析到地址", node), "更新订阅，或核对节点的服务器域名",
 				ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics).OnRoute()
 		}
-		return usererror.Because(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答", node), "确认本机网络已连接，或核对节点 DNS",
+		return usererror.Because(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答", node), "确认本机网络已连接并核对节点 DNS；本机能访问这些 DNS 时，检查 VPN 或内容过滤器是否拦截了绑定物理网卡的连接",
 			ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics)
 	case managedproxy.DialStageConnect:
 		reason, next := fmt.Sprintf("原因是连接%s超时（端口没有应答）", node), "检查本机网络，或换一个节点"
@@ -199,6 +200,12 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			reason, next = fmt.Sprintf("原因是本机网络没有到%s的路由", node), "确认本机网络已连接，或换一个节点"
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
+			// Only a single node's reset is known to follow the lookup: on a
+			// chain the core may not say which hop it read from.
+			if failure.DomainServer && failure.Hop == managedproxy.RouteHopSingle {
+				reason = fmt.Sprintf("原因是%s的域名已解析，随后连接被重置", node)
+				next = "稍后重试；其他客户端能用同一节点时，核对两边节点 DNS 解析到的地址是否一致，或向服务商确认节点地址"
+			}
 		case "timeout":
 			// Another app's TUN mode or a full-tunnel VPN takes the default
 			// route, and TCP nodes time out through the physical adapter the
@@ -230,6 +237,10 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		return probeReality(failure.Hop, errors.Join(ErrProxyHandshakeFailed, ErrRealityAuthFailed))
 	case "ech":
 		reason, next = fmt.Sprintf("原因是%s的 ECH 配置不可用或被服务端拒绝", node), "向服务商要有效的 ECH 配置后重新导入，或关闭节点的 ech-opts"
+	case "http-302":
+		reason, next = fmt.Sprintf("原因是与%s握手时收到 HTTP 302 重定向", node), "核对节点的协议和端口；代理链向服务商确认出口节点是否允许从前置节点连入"
+	case "host-key":
+		reason, next = fmt.Sprintf("原因是%s的 SSH 主机密钥校验没有通过，或主机密钥算法不匹配", node), "经可信渠道向服务商核对公钥，再检查节点的 host-key 和 host-key-algorithms"
 	case "certificate":
 		reason, next = fmt.Sprintf("原因是%s的证书没有通过验证", node), "核对节点的 servername 和证书设置后重新导入"
 	case "not-tls":
@@ -238,6 +249,10 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		reason, next = fmt.Sprintf("原因是%s拒绝了认证（密码、UUID 或用户名不对）", node), "更新订阅，或核对节点的密码后重新导入"
 	case "timeout":
 		reason, next = fmt.Sprintf("原因是已向%s发出握手，但没有等到应答", node), "UDP 节点确认端口放行 UDP，或换一个节点"
+	case "session-closed":
+		// The core names no hop here: a rejected password and a relay that
+		// cannot reach the next hop read the same.
+		reason, next = "原因是创建代理会话时连接已关闭", "检查节点是否可用；代理链分别测试前置节点和出口节点，并确认前置节点能连到出口节点的地址和端口"
 	case "closed":
 		reason, next = fmt.Sprintf("原因是%s在握手完成前关闭了连接", node), "核对节点的协议、传输方式和密码后重新导入"
 	}

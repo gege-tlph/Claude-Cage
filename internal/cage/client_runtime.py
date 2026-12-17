@@ -53,6 +53,32 @@ class RuntimePathConflict(ValueError):
 CLAUDE_INSTALL_LOCK = ".cache/tool-install/claude"
 
 
+def incomplete_claude_launcher(binary):
+    """True for the launcher cage_claude_manual_updates wrote when the npm
+    program it starts is gone, as an interrupted update can leave it: which()
+    still finds a command that cannot run (#1490)."""
+    if not binary or not sys.platform.startswith("linux"):
+        return False
+    package = Path.home() / ".local/lib/node_modules/@anthropic-ai/claude-code"
+    launcher = Path(binary).resolve()
+    if launcher == package / "bin/claude.sh":
+        target = package / "bin/claude.exe"
+    elif launcher == package / "claude.sh":
+        target = package / "cli.js"
+    else:
+        return False
+    if target.is_file() and os.access(target, os.X_OK):
+        return False
+    try:
+        # Only the launcher whose digest was recorded, never a user's file
+        # at the same path.
+        digest = Path.home() / CLAUDE_INSTALL_LOCK / "launcher.sha256"
+        return (launcher.stat().st_size < 1024 and digest.is_file() and digest.stat().st_size == 32 and
+                hashlib.sha256(launcher.read_bytes()).digest() == digest.read_bytes())
+    except OSError:
+        return False
+
+
 def claude_installing():
     if os.name == "nt":
         return False

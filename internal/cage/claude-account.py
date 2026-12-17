@@ -71,6 +71,11 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
+# Printed in the terminal; the workbench shows the same text
+# (cliconversation.CLIMissingMessage).
+CLAUDE_MISSING_MESSAGE = "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。"
+
+
 class ClaudeCLIInstalling(ValueError):
     pass
 
@@ -2987,7 +2992,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 return 0
             raise ValueError("not the default subscription configuration")
     binary = os.environ.get("CAGE_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
-    if not binary:
+    if not binary or _runtime["incomplete_claude_launcher"](binary):
         if _runtime["claude_installing"]():
             raise ClaudeCLIInstalling("Claude is being installed")
         raise ClaudeCLINotInstalled("Claude is not installed")
@@ -3052,8 +3057,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 os.chmod(opener_dir, PRIVATE_MODE)
                 os.symlink(launcher_path, Path(opener_dir) / "xdg-open")
                 env["PATH"] = opener_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
-        # Set the handler before spawning so SSH/window closure also disposes
-        # the ephemeral browser and its cookies.
+        # A disconnected PTY still needs to finish its own login request.
         def interrupted(_signum, _frame):
             raise KeyboardInterrupt()
         if hasattr(signal, "SIGHUP"):
@@ -3072,6 +3076,18 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
     if mode in ("run", "native"):
         if os.name != "nt" and (owner_args or scoped or sys.platform == "darwin"):
             env["BROWSER"] = _runtime["launcher"](scoped or OPEN, executable=True, arguments=owner_args, login_config=config_directory(base))
+            if sys.platform.startswith("linux") and owner_args and scoped:
+                # The interactive CLI may invoke xdg-open directly too. The
+                # launcher directory is private and keyed by the launcher body.
+                directory = Path(env["BROWSER"]).with_suffix(".d")
+                directory.mkdir(mode=PRIVATE_MODE, exist_ok=True)
+                opener = directory / "xdg-open"
+                try:
+                    opener.symlink_to(env["BROWSER"])
+                except FileExistsError:
+                    if opener.resolve() != Path(env["BROWSER"]).resolve():
+                        raise ValueError("browser launcher conflict")
+                env["PATH"] = str(directory) + os.pathsep + env.get("PATH", "")
         # Like Desktop, the native CLI must see the account's shared defaults
         # through its profile even for subcommands that accept no extra flags.
         shared_profile_resources(base, desktop=(mode == "native"))
@@ -3121,7 +3137,7 @@ def entrypoint(args):
     except ClaudeCLIInstalling:
         print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
-        print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
+        print(CLAUDE_MISSING_MESSAGE, file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
     except _runtime["LauncherNotExecutable"]:

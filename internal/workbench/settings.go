@@ -24,7 +24,6 @@ import (
 )
 
 type Preferences struct {
-	ReuseClaudeLogin     bool `json:"reuse_claude_login"`
 	TransferAllowUnclean bool `json:"transfer_allow_unclean"`
 	BalancedDisplay      bool `json:"balanced_display"`
 	// DisplayDensityChecked records that BalancedDisplay was turned off once
@@ -88,6 +87,11 @@ type Preferences struct {
 	// OutboundInterface is the network card the proxy core binds to, chosen
 	// by hand; empty chooses it automatically, as before (D31, #1595).
 	OutboundInterface string `json:"outbound_interface,omitempty"`
+	// AutoDismissHostTerminals closes the workbench tab of a Claude terminal
+	// started from a host terminal once its process exits normally. Off by
+	// default; a stop, disconnect or lock keeps the ended tab listed. Saved
+	// only by its switch in the terminals menu (terminalAutoDismiss).
+	AutoDismissHostTerminals bool `json:"auto_dismiss_host_terminals,omitempty"`
 }
 
 func (p Preferences) locationOptions() exitpolicy.LookupOptions {
@@ -121,9 +125,6 @@ func (s *Server) prepareEnvironment() error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	p := s.preferences
-	s.mu.Unlock()
 	path := environmentWorkspace(s.profile)
 	// Promote an existing installation's VM once, preserving its disk and login state.
 	if _, err := os.Stat(filepath.Join(s.profile, "environment.json")); os.IsNotExist(err) {
@@ -158,29 +159,26 @@ func (s *Server) prepareEnvironment() error {
 	if err = writePrivate(filepath.Join(s.profile, "environment.json"), record); err != nil {
 		return err
 	}
-	if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
-		// A private legacy directory cannot remain an authorized project.
-		if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
-			p.Workspace = ""
+	_, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
+			// A private legacy directory cannot remain an authorized project.
+			if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
+				p.Workspace = ""
+			}
 		}
-	}
-	if p.Workspace == "" {
-		if saved, err := s.readSharedProjects(); err == nil {
-			for _, candidate := range saved.Paths {
-				if valid, err := validateWorkspace(candidate, s.profile); err == nil {
-					p.Workspace = valid
-					break
+		if p.Workspace == "" {
+			if saved, err := s.readSharedProjects(); err == nil {
+				for _, candidate := range saved.Paths {
+					if valid, err := validateWorkspace(candidate, s.profile); err == nil {
+						p.Workspace = valid
+						break
+					}
 				}
 			}
 		}
-	}
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), p); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.preferences = p
-	s.mu.Unlock()
-	return nil
+		return true, nil
+	})
+	return err
 }
 
 // settleDisplay keeps 优先流畅 and GPU 加速 from being on together. The first
@@ -237,7 +235,13 @@ func writePrivate(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
+	return writePrivateBytes(path, append(b, '\n'))
+}
+
+// writePrivateBytes replaces path with data, readable only by this user.
+func writePrivateBytes(path string, data []byte) error {
+	err := host.EnsurePrivateDir(filepath.Dir(path))
+	if err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".cage-write-*")
@@ -246,7 +250,7 @@ func writePrivate(path string, v any) error {
 	}
 	defer os.Remove(f.Name())
 	if err = host.ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
+		_, err = f.Write(data)
 	}
 	if err == nil {
 		err = f.Sync()

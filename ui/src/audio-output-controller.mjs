@@ -1,12 +1,17 @@
-// Host playback follows guest demand (open PR #1644). While nothing in the
-// environment is playing, the AudioContext stays suspended so the host audio
-// device is not kept running for silence, and the socket only carries the
-// guest's blocked Pulse subscription.
+import { audioRetryDelay, stableConnectionMs } from "./audio-retry.mjs";
 
 // Connection attempts in a row before audio stops retrying by itself, until
 // audio is turned on again (#1613).
 export const maxAudioFailures = 4;
-export const audioRetryDelay = failures => Math.min(2500 * 2 ** (failures - 1), 20000);
+// The stream carries the guest's silence as well. After this long of all-zero
+// PCM the host device is suspended until the next packet with sound.
+export const silenceSuspendMs = 1000;
+
+function silentPacket(data) {
+  const bytes = new Uint8Array(data);
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] !== 0) return false;
+  return true;
+}
 
 export class AudioOutput {
   constructor(onState, onError = () => {}, deps = {}) {
@@ -19,14 +24,15 @@ export class AudioOutput {
       WebSocket: deps.WebSocket ?? globalThis.WebSocket,
       AudioContext: deps.AudioContext ?? globalThis.AudioContext,
       AudioWorkletNode: deps.AudioWorkletNode ?? globalThis.AudioWorkletNode,
+      now: deps.now ?? (() => performance.now()),
       setTimeout: deps.setTimeout ?? ((callback, delay) => setTimeout(callback, delay)),
       clearTimeout: deps.clearTimeout ?? (timer => clearTimeout(timer)),
     };
     this.active = false;
-    this.demand = false;
-    // A resume has succeeded once in this window: later playback can resume
-    // the device without a gesture, and an idle one needs no device at all.
-    this.unlocked = false;
+    this.visible = true;
+    // The device is suspended for silence or while a reconnect waits. It has
+    // run once by then, so the next sound resumes it without a gesture.
+    this.sleeping = false;
     this.volume = 1;
     this.generation = 0;
     this.failures = 0;
@@ -38,18 +44,22 @@ export class AudioOutput {
     this.disposed = false;
     this.retry = null;
     this.preparing = null;
-    this.finishing = false;
+  }
+  setVisible(visible) {
+    // A working stream keeps playing in a hidden window; only new attempts wait.
+    this.visible = visible;
+    if (visible) this.activate();
   }
   setActive(active) {
     if (this.active === active) return;
     this.active = active;
-    if (active) {
-      this.failures = 0;
-      this.activate();
-    } else {
-      this.demand = false;
+    this.failures = 0;
+    if (active) this.activate();
+    else {
       this.disconnect();
-      this.suspendPlayback();
+      this.sleeping = false;
+      this.context?.suspend().catch(() => {});
+      this.onState("idle");
       this.onError("");
     }
   }
@@ -57,73 +67,33 @@ export class AudioOutput {
     this.volume = value;
     if (this.gain) this.gain.gain.value = value;
   }
-  // Called for every key and click in the window.
+  // Called for every key and click in the window. It does not cut a retry's
+  // wait short or revive audio that gave up (#1613), and it does not wake a
+  // device that is suspended for silence.
   activate() {
-    if (this.disposed || !this.active) return;
+    if (this.disposed || !this.active || !this.visible || this.retry || this.failures >= maxAudioFailures) return;
+    if (this.sleeping || this.context?.state === "running") {
+      this.connect();
+      return;
+    }
     try {
-      this.ensureContext();
-      if (this.unlocked && !this.demand) {
-        // Nothing plays: the device stays suspended, and a key or click does
-        // not cut a retry's wait short or revive one that gave up (#1613).
-        if (!this.retry) this.connect();
-        return;
+      if (!this.context) {
+        const Context = this.deps.AudioContext;
+        this.context = new Context({ latencyHint: "interactive" });
+        this.context.onstatechange = () => {
+          if (this.disposed || !this.active || this.sleeping || this.retry) return;
+          if (this.context.state === "running") this.connect();
+          else { this.disconnect(); this.onState("blocked"); }
+        };
       }
       // Call resume directly from the pointer/key handler, before awaiting any
       // API request, so the WebView keeps the user gesture.
       const resume = this.context.resume();
-      if (this.context.state === "running") this.finishUnlock();
-      else this.onState(this.demand ? "blocked" : "idle");
+      if (this.context.state !== "running") this.onState("blocked");
       void resume.then(() => {
-        if (this.disposed || !this.active) return;
-        if (this.context.state === "running") this.finishUnlock();
-        else if (this.demand) this.onState("blocked");
-      }).catch(() => this.onState(this.demand ? "blocked" : "idle"));
+        if (this.context.state === "running") this.connect();
+      }).catch(() => this.onState("blocked"));
     } catch { this.onState("unsupported"); }
-  }
-  // A successful resume unlocks later playback. Silence must not leave the
-  // device running, but the watcher still has to be connected so the next
-  // real playback can start capture. No resume means no guest process.
-  finishUnlock() {
-    if (this.finishing) return;
-    this.finishing = true;
-    try {
-      this.unlocked = true;
-      if (!this.retry) this.connect();
-      if (!this.demand) this.suspendPlayback();
-    } finally {
-      this.finishing = false;
-    }
-  }
-  ensureContext() {
-    if (this.context) return;
-    const Context = this.deps.AudioContext;
-    this.context = new Context({ latencyHint: "interactive" });
-    this.context.onstatechange = () => {
-      if (this.disposed || !this.active) return;
-      if (this.context.state === "running") this.finishUnlock();
-      else this.onState(this.demand ? "blocked" : "idle");
-    };
-  }
-  applyDemand(demand) {
-    this.demand = Boolean(demand);
-    if (this.disposed || !this.active) return;
-    if (!this.demand) {
-      this.suspendPlayback();
-      return;
-    }
-    try {
-      this.ensureContext();
-      void this.context.resume().then(() => {
-        if (!this.demand || this.disposed || !this.active) return;
-        this.onState(this.context.state === "running" ? "playing" : "blocked");
-      }).catch(() => { if (this.demand) this.onState("blocked"); });
-    } catch { this.onState("unsupported"); }
-  }
-  suspendPlayback() {
-    this.node?.port.postMessage("reset");
-    const pending = this.context?.suspend();
-    this.onState("idle");
-    return pending?.catch(() => {});
   }
   disconnect() {
     this.generation++;
@@ -149,76 +119,96 @@ export class AudioOutput {
     return this.preparing;
   }
   async connect() {
-    if (!this.active || this.disposed || !this.context || this.socket || this.opening) return;
+    if (!this.active || this.disposed || !this.visible || this.retry || this.socket || this.opening) return;
     if (this.failures >= maxAudioFailures) return;
-    this.deps.clearTimeout(this.retry);
-    this.retry = null;
+    if (!this.sleeping && this.context?.state !== "running") return;
     this.opening = true;
     const generation = this.generation;
     const live = () => this.active && !this.disposed && generation === this.generation;
-    this.onState(this.demand ? "connecting" : "idle");
+    this.onState("connecting");
     const reconnect = () => {
       if (!live()) return;
-      this.opening = false;
-      this.socket = null;
-      // Whatever was playing has no stream any more: release the device.
-      if (this.demand) {
-        this.demand = false;
-        this.suspendPlayback();
-      }
-      this.node?.port.postMessage("reset");
-      this.failures++;
+      this.disconnect();
+      // Without a stream nothing may keep the device running.
+      this.sleep();
+      const delay = audioRetryDelay(this.failures++);
       this.onState("disconnected");
       if (this.failures >= maxAudioFailures) {
-        this.onError("声音连接未能建立");
+        // The last attempt's own reason stays; a socket that just closed has none.
+        this.onError(this.lastReason || "声音连接未能建立");
         return;
       }
       this.retry = this.deps.setTimeout(() => {
         this.retry = null;
-        this.connect();
-      }, audioRetryDelay(this.failures));
+        this.activate();
+      }, delay);
     };
     try {
       await this.prepare();
+      if (!live()) return;
       const format = await this.deps.api("/audio");
       if (!live()) return;
       if (format.format !== "s16le" || format.sample_rate !== 48000 || format.channels !== 2) throw new Error("声音格式不兼容");
+      this.lastReason = "";
       this.onError("");
-      // demand=1 asks for the demand messages; an older server ignores it and
-      // sends PCM alone, which then plays as it arrives (12-09).
-      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio?demand=1"));
+      const socket = new this.deps.WebSocket(this.deps.socketURL("/audio?silence=compact"));
       socket.binaryType = "arraybuffer";
       this.socket = socket;
-      let confirmed = false, demandKnown = false;
+      const opened = this.deps.now();
+      let confirmed = false;
+      let silentSince = null;
       socket.onmessage = ({ data }) => {
         if (!live()) return;
         if (typeof data === "string") {
-          let header;
-          try { header = JSON.parse(data); }
-          catch { socket.close(); return; }
-          if (header?.format !== undefined) {
+          try {
+            const header = JSON.parse(data);
             confirmed = header.format === "s16le" && header.sample_rate === 48000 && header.channels === 2;
-            if (!confirmed) socket.close();
-            // The server took the connection; a quiet stream is not a failure.
-            else this.failures = 0;
-            return;
-          }
-          if (confirmed && typeof header?.demand === "boolean") { demandKnown = true; this.applyDemand(header.demand); }
+          } catch { confirmed = false; }
+          if (!confirmed) socket.close();
+          else if (this.sleeping) this.onState("idle");
           return;
         }
-        if (confirmed && !demandKnown && !this.demand) this.applyDemand(true);
-        if (confirmed && this.demand) {
-          this.onState("playing");
-          this.node.port.postMessage(data, [data]);
+        if (!confirmed) return;
+        // Only all-zero PCM is silence. A shorter gap stays in the playback
+        // queue so sounds keep their spacing. A suspended device keeps the
+        // stream open, and the packet that wakes it is queued, not dropped.
+        if (silentPacket(data)) {
+          if (this.sleeping) return;
+          silentSince ??= this.deps.now();
+          if (this.deps.now() - silentSince >= silenceSuspendMs) {
+            this.node.port.postMessage("reset");
+            this.sleep();
+            this.onState("idle");
+            return;
+          }
+        } else {
+          silentSince = null;
+          if (this.sleeping) {
+            this.sleeping = false;
+            this.context.resume().catch(() => { if (live()) this.onState("blocked"); });
+          }
         }
+        this.onState("playing");
+        this.node.port.postMessage(data, [data]);
       };
-      socket.onclose = reconnect;
+      socket.onclose = () => {
+        // A header followed by a quick close is still a failed attempt; only
+        // a stream that stayed up clears the count.
+        if (confirmed && this.deps.now() - opened >= stableConnectionMs) this.failures = 0;
+        reconnect();
+      };
       socket.onerror = () => socket.close();
       this.opening = false;
     } catch (error) {
+      this.lastReason = error.message || "";
       if (live()) this.onError(error.message || "声音连接未能建立，请重试");
       reconnect();
     }
+  }
+  sleep() {
+    if (this.sleeping) return;
+    this.sleeping = true;
+    this.context?.suspend().catch(() => {});
   }
   close() {
     this.disposed = true;

@@ -4,7 +4,7 @@ import RFB from "../.generated/novnc/core/rfb.js";
 import { releaseCapture } from "../.generated/novnc/core/util/events.js";
 import { Veil, veilContinues } from "./environment-veil.jsx";
 import { screenConnection } from "./screen-connection.mjs";
-import { freezeFrame, heldPointer, onFirstFrame, releasePointer } from "./screen-frame.mjs";
+import { blankFrame, freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
 import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
 import { useAfterUnlock } from "./account-lock.js";
@@ -49,10 +49,16 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   // and the mouse button held at the drop (released on the next connection).
   const afterDrop = useRef(false), heldAtDrop = useRef(null);
   useAfterUnlock(() => machine.current.retryNow({ quiet: true }));
-  useEffect(() => () => machine.current.dispose(), []);
+  useEffect(() => {
+    const frame = frozenFrame.current;
+    return () => {
+      machine.current.dispose();
+      releaseFrame(frame);
+    };
+  }, []);
   // The last frame leaves with the frozen layer; the label's pulse with the label.
   useEffect(() => {
-    if (!shown.frozen && shown.leaving !== "frozen") frozenFrame.current?.replaceChildren();
+    if (!shown.frozen && shown.leaving !== "frozen") releaseFrame(frozenFrame.current);
   }, [shown.frozen, shown.leaving]);
   useEffect(() => { if (!shown.label) setNudged(false); }, [shown.label]);
   useEffect(() => {
@@ -150,6 +156,9 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         drop({ inputFocused = false, release } = {}) {
           if (closed) return;
           stopFrame?.();
+          // On a GPU output the canvas has only the picture last taken
+          // from the shell, which can be minutes old.
+          const staleOnHead = Boolean(stopHead) && !stopHead.pictureFresh?.();
           stopHead?.(); stopHead = null;
           setHeadMissing(-1);
           setOnHead(false);
@@ -161,8 +170,12 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
           release?.();
           if (connected) {
             afterDrop.current = true;
-            // The picture that showed stays as the frozen frame.
-            if (connection.state().shown) freezeFrame(canvas, frozenFrame.current);
+            // The picture that showed stays as the frozen frame; on a GPU
+            // output without a recent one, a plain frame does.
+            if (connection.state().shown) {
+              if (staleOnHead) blankFrame(canvas);
+              freezeFrame(canvas, frozenFrame.current);
+            }
           }
           connection.failed(id);
           if (hadFocus) frozen.current?.focus({ preventScroll: true });

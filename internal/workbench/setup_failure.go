@@ -127,6 +127,12 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 	network := []string{usererror.ToolSettingsNetwork, usererror.ToolStart}
 	var f *usererror.Failure
 	switch pkg, halfInstalled := halfInstalledPackage(tail); {
+	// Only the final error counts: a wait message can stay in the tail after
+	// APT got the lock and failed for another reason.
+	case finalPackageLockError(ev.tail):
+		f = usererror.Because(packageLockBusyReason(stage, ev.tail, ev.lockWaited), packageLockBusyNext, cause, retry...).AlsoCause(errPackageManagerBusy)
+	case packageLockPermission(lower):
+		f = usererror.Because(packageLockPermissionReason(stage), packageLockPermissionNext, cause, usererror.ToolDiagnostics, usererror.ToolLog)
 	case halfInstalled:
 		f = usererror.Because("原因是"+stage+"时，软件包 "+pkg+" 停在上次被打断的半安装状态，软件源里没有它的安装包", "继续安装，不要手动删除 dpkg 的状态文件", cause, retry...)
 	case strings.Contains(lower, "dpkg was interrupted"):
@@ -152,8 +158,6 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 		f = usererror.Because(reason, "稍后继续安装", cause, retry...)
 	case strings.Contains(lower, "no space left on device"):
 		f = usererror.Because("原因是"+stage+"时环境磁盘空间不足", "在环境与恢复 › 资源中调大硬盘上限后继续安装", cause, usererror.ToolSettingsProject, usererror.ToolStart)
-	case containsAny(lower, "could not get lock", "unable to acquire the dpkg", "another process using it"):
-		f = usererror.Because("原因是"+stage+"时另一个安装进程占着软件包管理器", "稍后继续安装，不要手动删除安装锁文件", cause, retry...)
 	case containsAny(lower, "failed to fetch", "unable to fetch some archives"):
 		// Any other fetch error: an HTTP status, a hash or size mismatch
 		// (upstream a052016b). Finished packages stay in the APT cache.

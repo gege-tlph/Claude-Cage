@@ -177,6 +177,100 @@ func TestAccountRouteIsConfirmedSavedAndApplied(t *testing.T) {
 	}
 }
 
+// A node saved without a restart of the core (nothing dialed it) is 待应用
+// while the core runs; an account switched onto it asks, as for a route the
+// core lacks, and applies it with the restart, the pause kept. The core's
+// start clears it.
+func TestPendingNodeIsAppliedWhenAnAccountSwitchesToIt(t *testing.T) {
+	running := true
+	s, ids := routeApplyServer(t, &running)
+	starts := 0
+	startProxyCore = func(_ context.Context, profile string, p managedproxy.Store) error {
+		starts++
+		return p.RecordStart(profile)
+	}
+	if err := s.changeProxy("restart", proxyInput{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	starts = 0
+	pendingNodes := func() []string {
+		t.Helper()
+		w := request(s, "GET", "/api/proxy", s.origin, "", true)
+		var reply struct {
+			Sources []struct {
+				Nodes []struct {
+					ID      string `json:"id"`
+					Pending bool   `json:"pending"`
+				} `json:"nodes"`
+			} `json:"sources"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		var pending []string
+		for _, src := range reply.Sources {
+			for _, n := range src.Nodes {
+				if n.Pending {
+					pending = append(pending, n.ID)
+				}
+			}
+		}
+		return pending
+	}
+	if got := pendingNodes(); len(got) != 0 {
+		t.Fatalf("pending right after the core started: %v", got)
+	}
+
+	body := `{"id":"relay","node_id":"` + ids["jp"] + `","server":"192.0.2.99","server_port":1}`
+	if w := request(s, "POST", "/api/proxy/edit-node", s.origin, body, true); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" || starts != 0 {
+		t.Fatalf("saving a node nothing dials: %d starts, %+v", starts, job)
+	}
+	if got := pendingNodes(); !slices.Equal(got, []string{ids["jp"]}) {
+		t.Fatalf("pending %v, want the saved node", got)
+	}
+	running = false
+	if got := pendingNodes(); len(got) != 0 {
+		t.Fatalf("pending without a running core: %v", got)
+	}
+	running = true
+
+	pauseProxyNetwork(t, s)
+	change := map[string]any{"action": "update", "id": routeAccountA, "proxy_node_id": ids["jp"]}
+	if w := changeAccounts(s, change); w.Code != http.StatusConflict || w.Header().Get("X-Cage-Recovery") != accountRouteConfirm {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+	change["confirm_apply"] = true
+	job := applyJobOf(t, changeAccounts(s, change))
+	if done := awaitJobIdle(t, &s.jobs); job == "" || done.ID != job || done.Error != "" || starts != 1 {
+		t.Fatalf("job %q, %d starts: %+v", job, starts, done)
+	}
+	if got := accountExit(t, s); got != [2]string{ids["jp"], ""} {
+		t.Fatalf("not saved: %v", got)
+	}
+	if got := pendingNodes(); len(got) != 0 {
+		t.Fatalf("still pending after the core started with it: %v", got)
+	}
+	s.mu.Lock()
+	paused := s.networkPaused
+	s.mu.Unlock()
+	if !paused {
+		t.Fatal("applying the account's node ended the pause")
+	}
+	// Applied: switching to it again neither asks nor restarts.
+	delete(change, "confirm_apply")
+	change["proxy_node_id"] = ids["hk"]
+	if job := applyJobOf(t, changeAccounts(s, change)); job != "" {
+		t.Fatalf("restarted for a node the core has: %s", job)
+	}
+	change["proxy_node_id"] = ids["jp"]
+	if job := applyJobOf(t, changeAccounts(s, change)); job != "" || starts != 1 {
+		t.Fatalf("restarted again: %s", job)
+	}
+}
+
 // While another job runs, the saved route waits for its end; the first use
 // used to find it neither applied nor queued (M1).
 func TestAccountRouteWaitsForTheRunningJob(t *testing.T) {

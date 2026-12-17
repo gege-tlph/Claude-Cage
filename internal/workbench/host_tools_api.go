@@ -385,45 +385,40 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 }
 
 func (s *Server) recordHostPluginOn(name string, on bool) error {
-	s.mu.Lock()
-	next := s.preferences
-	s.mu.Unlock()
-	var off []string
-	if next.HostPluginsOff != "" {
-		off = strings.Split(next.HostPluginsOff, ",")
-	}
-	// Host mode is kept apart from the list; an older "commands" entry there
-	// goes once anything is recorded.
-	off = slices.DeleteFunc(off, func(other string) bool { return other == hostCommandsPlugin })
-	if name == hostCommandsPlugin {
-		if next.HostModeOn == on {
-			return nil
+	_, err := s.updatePreferences(func(next *Preferences) (bool, error) {
+		var off []string
+		if next.HostPluginsOff != "" {
+			off = strings.Split(next.HostPluginsOff, ",")
 		}
-		next.HostModeOn = on
-		// Host mode starts from asking each time it is turned on: an "always
-		// allow" given while it was on does not outlast turning it off. Taken
-		// back on both turns, it must be gone before host mode is on.
-		if err := s.hostGrantStore().revokeHostMode(); err != nil && on {
-			return err
+		// Host mode is kept apart from the list; an older "commands" entry
+		// there goes once anything is recorded.
+		off = slices.DeleteFunc(off, func(other string) bool { return other == hostCommandsPlugin })
+		if name == hostCommandsPlugin {
+			if next.HostModeOn == on {
+				return false, nil
+			}
+			next.HostModeOn = on
+			// Host mode starts from asking each time it is turned on: an
+			// "always allow" given while it was on does not outlast turning
+			// it off. Taken back on both turns, it must be gone before host
+			// mode is on.
+			if err := s.hostGrantStore().revokeHostMode(); err != nil && on {
+				return false, err
+			}
+		} else {
+			if on != slices.Contains(off, name) {
+				return false, nil
+			}
+			off = slices.DeleteFunc(off, func(other string) bool { return other == name })
+			if !on {
+				off = append(off, name)
+				sort.Strings(off)
+			}
 		}
-	} else {
-		if on != slices.Contains(off, name) {
-			return nil
-		}
-		off = slices.DeleteFunc(off, func(other string) bool { return other == name })
-		if !on {
-			off = append(off, name)
-			sort.Strings(off)
-		}
-	}
-	next.HostPluginsOff = strings.Join(off, ",")
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.preferences.HostPluginsOff, s.preferences.HostModeOn = next.HostPluginsOff, next.HostModeOn
-	s.mu.Unlock()
-	return nil
+		next.HostPluginsOff = strings.Join(off, ",")
+		return true, nil
+	})
+	return err
 }
 
 func (s *Server) getHostTools(w http.ResponseWriter, r *http.Request) {
@@ -533,15 +528,13 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
-		next := previous
-		next.HostTools = *body.Enabled
-		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+		if _, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+			p.HostTools = *body.Enabled
+			return true, nil
+		}); err != nil {
 			requestError(w, err)
 			return
 		}
-		s.mu.Lock()
-		s.preferences.HostTools = next.HostTools
-		s.mu.Unlock()
 	}
 	if body.RevokeGrant != "" {
 		if err := s.revokeHostGrant(body.RevokeGrant); err != nil {
@@ -653,6 +646,24 @@ type hostMarketCache struct {
 	entries []hostbridge.MarketEntry
 	fetched time.Time
 	err     error
+	// diskRead: the kept list (host_market_cache.go) was looked for.
+	diskRead bool
+	// reading is the read started last, while it runs.
+	reading *hostMarketRead
+	// started numbers the reads as they start; shown is the number of the
+	// read whose result entries and err hold.
+	started, shown uint64
+	// failures counts the reads that failed since the last good one; a
+	// stale list is read again for the page only from retryAt.
+	failures int
+	retryAt  time.Time
+}
+
+// hostMarketRead is one read of the list; done is closed once its result
+// is in the cache, or was left out as older than the one there.
+type hostMarketRead struct {
+	n    uint64
+	done chan struct{}
 }
 
 type marketStatsCall struct {
@@ -737,24 +748,21 @@ func (s *Server) hostMarketClient() *http.Client {
 
 // hostMarketEntries reads the community list, at most once per max age
 // unless refresh is set. A failed read keeps the last good list.
+// An install and the environment's catalog wait for a list within the max
+// age; the market page takes the kept one at once (hostMarketList).
 func (s *Server) hostMarketEntries(ctx context.Context, refresh bool) ([]hostbridge.MarketEntry, time.Time, error) {
 	cache := &s.hostMarket
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	s.loadHostMarketLocked()
 	if !refresh && !cache.fetched.IsZero() && time.Since(cache.fetched) < hostMarketMaxAge {
 		return cache.entries, cache.fetched, cache.err
 	}
-	fetch, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	entries, err := hostbridge.CommunityMarket.Fetch(fetch, s.hostMarketClient())
-	cache.err = err
-	if err == nil {
-		cache.entries, cache.fetched = entries, time.Now()
-	} else if cache.fetched.IsZero() {
-		// Do not ask again on every poll while the list cannot be reached.
-		return nil, time.Time{}, err
+	read := cache.reading
+	if refresh || read == nil {
+		read = s.startHostMarketReadLocked()
 	}
-	return cache.entries, cache.fetched, cache.err
+	return s.awaitHostMarketLocked(ctx, read, nil)
 }
 
 type hostMarketEntryView struct {
@@ -808,15 +816,13 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 	var kind string
 	var err error
 	if r.URL.Query().Get("market") == "1" {
-		entries, _, _ := s.hostMarketEntries(r.Context(), false)
+		entries, _, _, _ := s.hostMarketList(r.Context(), hostMarketOpen)
 		index := slices.IndexFunc(entries, func(entry hostbridge.MarketEntry) bool { return entry.Name == name })
 		if index < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		fetch, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		defer cancel()
-		data, kind, err = hostbridge.CommunityMarket.FetchIcon(fetch, s.hostMarketClient(), entries[index])
+		data, kind, err = s.hostMarketIcon(r.Context(), entries[index])
 	} else {
 		data, kind, err = hostbridge.ReadIcon(filepath.Join(s.hostPluginDir(), name))
 	}
@@ -832,22 +838,36 @@ func (s *Server) hostPluginIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
-	entries, fetched, err := s.hostMarketEntries(r.Context(), r.URL.Query().Get("refresh") == "1")
+	ask := hostMarketOpen
+	switch {
+	case r.URL.Query().Get("refresh") == "1":
+		ask = hostMarketRefresh
+	case r.URL.Query().Get("poll") == "1":
+		ask = hostMarketPoll
+	}
+	entries, fetched, err, refreshing := s.hostMarketList(r.Context(), ask)
 	downloads := s.hostMarketStats.snapshot()
 	view := struct {
 		Source  string `json:"source"`
 		Fetched string `json:"fetched"`
 		Error   string `json:"error,omitempty"`
+		// Failure is the failed read Error tells of; the list, if any, is
+		// the one read at Fetched.
+		Failure *usererror.Failure `json:"failure,omitempty"`
+		// Refreshing: the list shown is the kept one and a newer one is
+		// being read.
+		Refreshing bool `json:"refreshing,omitempty"`
 		// Categories are the market's sections, in the order to show them.
 		Categories []string              `json:"categories"`
 		Entries    []hostMarketEntryView `json:"entries"`
-	}{Source: "https://github.com/Lee-xeo/cage-plugins", Categories: hostbridge.KnownCategories, Entries: []hostMarketEntryView{}}
+	}{Source: "https://github.com/Lee-xeo/cage-plugins", Categories: hostbridge.KnownCategories, Entries: []hostMarketEntryView{}, Refreshing: refreshing}
 	if !fetched.IsZero() {
 		view.Fetched = fetched.UTC().Format(time.RFC3339)
 	}
 	if err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("market error=%v", err))
-		view.Error = "暂时无法读取插件市场，请检查主机网络或代理后重试"
+		view.Failure = hostMarketFailure(err)
+		view.Error = view.Failure.Error()
 	}
 	for _, entry := range entries {
 		unavailable := entry.Unavailable(version.PluginEngine)

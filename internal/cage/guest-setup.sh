@@ -4,7 +4,7 @@ set -euo pipefail
 # the lists of the base image and the offline package's own source, and must
 # end as a normal install does. The services step refreshes when it adds
 # missing packages to an existing environment.
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends locales tzdata iproute2 iptables tigervnc-standalone-server openbox xdg-utils x11-xserver-utils tigervnc-tools novnc websockify fonts-noto-cjk fonts-noto-color-emoji python3-xlib xsettingsd </dev/null
+cage_apt_get install -y --no-install-recommends locales tzdata iproute2 iptables tigervnc-standalone-server openbox xdg-utils x11-xserver-utils tigervnc-tools novnc websockify fonts-noto-cjk fonts-noto-color-emoji python3-xlib xsettingsd
 if ! id cage-browser >/dev/null 2>&1; then
   sudo useradd --create-home --shell /bin/bash cage-browser
 fi

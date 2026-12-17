@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 )
 
@@ -106,17 +107,18 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.clientWorkspace = workspace
 		s.mu.Unlock()
 	} else if activateLocal {
-		preferences.Workspace = workspace
-		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), preferences); err != nil {
+		if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+			p.Workspace = workspace
+			return true, nil
+		}); err != nil {
 			requestError(w, err)
 			return
 		}
-		s.mu.Lock()
 		if input.Activate {
+			s.mu.Lock()
 			s.clientWorkspace = ""
+			s.mu.Unlock()
 		}
-		s.preferences.Workspace = workspace
-		s.mu.Unlock()
 	}
 	if input.Activate || activateLocal {
 		// Only plugins taking ${PROJECT_DIR}, in the background.
@@ -165,10 +167,13 @@ func (p *projectShare) close() {
 // The local SFTP server owns the host authorization boundary for the mount. The remote shell receives only that directory's byte stream.
 // owner 是环境挂载呈现的属主，nil 时按未知处理，环境的 chown 照旧原样交给宿主。
 func startProjectTransport(cmd *exec.Cmd, path string, owner *reversesshfs.Owner) (*projectShare, error) {
-	output, err := cmd.StdoutPipe()
+	output, childOutput, err := projectOutputPipe()
 	if err != nil {
 		return nil, err
 	}
+	// Only the child may retain the writer after Start, or SFTP never sees EOF.
+	defer childOutput.Close()
+	cmd.Stdout = childOutput
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		_ = output.Close()
@@ -230,10 +235,10 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), 15*time.Second)
 	defer cancel()
-	quoted := shellescape.Quote(guestPath(path))
+	mount := containerenv.NewShareMount(s.profile, guestPath(path))
 	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
 	// this explicitly authorized path, without changing other projects' mounts.
-	prepared, err := s.guest(ctx, prepareProjectMountCommand(quoted))
+	prepared, err := s.guest(ctx, mount.Prepare())
 	if err != nil {
 		return errors.New("无法在 Cage lite 中准备项目目录")
 	}
@@ -257,14 +262,14 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	s.mu.Lock()
 	cache := s.preferences.ProjectFileCache
 	s.mu.Unlock()
-	script := "exec sshfs " + shellescape.Quote(":"+filepath.ToSlash(path)) + " " + quoted + " -o " + projectShareOptions(owner, cache)
+	script := mount.Command(filepath.ToSlash(path), projectShareOptions(owner, cache))
 	cmd := s.sshCommand(s.lifetimeContext(), "-T", s.sshTarget(), "--", script)
 	share, err := startProjectTransport(cmd, path, owner)
 	if err != nil {
 		return err
 	}
 	for {
-		if _, err = s.guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(guestPath(probe.Name()))+")\" = "+shellescape.Quote(challenge)); err == nil {
+		if _, err = s.guest(ctx, "mountpoint -q "+shellescape.Quote(guestPath(path))+" && test \"$(cat "+shellescape.Quote(guestPath(probe.Name()))+")\" = "+shellescape.Quote(challenge)); err == nil {
 			break
 		}
 		select {
@@ -290,19 +295,7 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 // already knows about a shared file before asking the host again.
 const projectFileCacheSeconds = 20
 
-// prepareProjectMountCommand clears any live or stale FUSE mount at quoted
-// before creating the mount directory. mountpoint -q calls stat(2) and fails
-// with ENOTCONN/EIO on a stale FUSE mount, so inspect /proc/self/mountinfo
-// first via findmnt --nocanonicalize and fall back to sudo umount -l when
-// fusermount3 cannot detach the stale entry.
-func prepareProjectMountCommand(quoted string) string {
-	mounted := "findmnt -rn --nocanonicalize --mountpoint " + quoted + " >/dev/null 2>&1"
-	return "if " + mounted + " || mountpoint -q -- " + quoted + " 2>/dev/null; then " +
-		"fusermount3 -uz " + quoted + " 2>/dev/null || sudo -n umount -l -- " + quoted + " 2>/dev/null || ! " + mounted + "; " +
-		"fi && sudo mkdir -p -- " + quoted + " && sudo chown \"$(id -u):$(id -g)\" -- " + quoted + " && id -u && id -g"
-}
-
-// parseGuestOwner 从 prepareProjectMountCommand 的输出末尾读出环境用户的 UID 与 GID，读不出时返回 nil。
+// parseGuestOwner 从挂载准备命令的输出末尾读出环境用户的 UID 与 GID，读不出时返回 nil。
 func parseGuestOwner(output []byte) *reversesshfs.Owner {
 	fields := strings.Fields(string(output))
 	if len(fields) < 2 {
@@ -334,7 +327,7 @@ func projectShareOptions(owner *reversesshfs.Owner, cache bool) string {
 	if owner != nil {
 		ids = fmt.Sprintf("uid=%d,gid=%d", owner.UID, owner.GID)
 	}
-	options := `slave,allow_other,cache=no,nodev,nosuid,` + ids
+	options := containerenv.ShareOptions + "," + ids
 	if cache {
 		options += fmt.Sprintf(",entry_timeout=%d,attr_timeout=%d,negative_timeout=%d", projectFileCacheSeconds, projectFileCacheSeconds, projectFileCacheSeconds)
 	}
@@ -497,19 +490,13 @@ func (s *Server) restoreProjectShares() {
 		}
 	}
 	if current == "" && firstRestored != "" {
-		s.mu.Lock()
-		next := s.preferences
-		s.mu.Unlock()
-		if next.Workspace == "" {
-			next.Workspace = firstRestored
-			if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err == nil {
-				s.mu.Lock()
-				if s.preferences.Workspace == "" {
-					s.preferences.Workspace = firstRestored
-				}
-				s.mu.Unlock()
+		_, _ = s.updatePreferences(func(p *Preferences) (bool, error) {
+			if p.Workspace != "" {
+				return false, nil
 			}
-		}
+			p.Workspace = firstRestored
+			return true, nil
+		})
 	}
 	s.mu.Lock()
 	s.projectErrors = failures

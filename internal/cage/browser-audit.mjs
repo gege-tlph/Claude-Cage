@@ -79,14 +79,23 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
     ({ targetId } = await openSettingsTarget(cdp, url));
     const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }, undefined, settingsReadTimeout);
     const response = await cdp("Runtime.evaluate", {
-      expression: `(async () => ({timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        expected_timezone: new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone,
-        language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
-        ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}}))()`,
+      expression: `(async () => {
+        let expected_timezone;
+        try {
+          expected_timezone = new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone;
+        } catch (error) {
+          if (error instanceof RangeError) return {invalidTimezone: true};
+          throw error;
+        }
+        return {timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, expected_timezone,
+          language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
+          ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}};
+      })()`,
       awaitPromise: true, returnByValue: true,
     }, sessionId, settingsReadTimeout);
     if (response.exceptionDetails || !response.result?.value)
       throw new Error("浏览器配置诊断未完成");
+    if (response.result.value.invalidTimezone) throw new Error("诊断时区无效");
     return response.result.value;
   } finally {
     if (targetId) {
@@ -102,13 +111,27 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
 }
 
 // Network probes retain a disposable context with no account cookies.
+// The failing command is recorded where it is called: Chromium's error text
+// can hold a URL or a local path and is never used as the stage.
+class AuditCommandError extends Error {
+  constructor(method, cause) {
+    super(cause?.message, { cause });
+    this.stage = commandTimeoutStage(method);
+    this.code = cause?.code;
+  }
+}
+
 export async function auditBrowser(
-  cdp,
+  command,
   exclusions,
   network,
   expectedTimezone,
   device = false,
 ) {
+  const cdp = async (method, ...args) => {
+    try { return await command(method, ...args); }
+    catch (error) { throw new AuditCommandError(method, error); }
+  };
   void retryLeftovers(cdp, exclusions);
   const settings = await readBrowserSettings(cdp, exclusions, expectedTimezone, device);
   if (!network) return settings;
@@ -231,15 +254,21 @@ export function commandTimeoutStage(method) {
 // original text, which can hold a page address or a path, is dropped.
 export function classifyAuditFailure(error) {
   const message = String(error?.message || "");
+  const stage = error instanceof AuditCommandError ? error.stage : "";
   const timed = message.match(commandTimeout);
   if (timed || error?.code === "cdp_timeout")
-    return { status: 503, stage: commandTimeoutStage(timed?.[1] || ""), code: "cdp_timeout", error: "Browser command timed out" };
+    return { status: 503, stage: stage || commandTimeoutStage(timed?.[1] || ""), code: "cdp_timeout", error: "Browser command timed out" };
   if (error?.code === "browser_busy")
     return { status: 503, stage: "tab_open", code: "browser_busy", error: "Browser is opening a tab" };
   if (message === "Browser is starting")
     return { status: 503, stage: "readiness", code: "not_ready", error: message };
   if (/no browser is open/i.test(message))
     return { status: 503, stage: "create_target", code: "browser_unavailable", error: "Failed to open new tab - no browser is open" };
+  // Any other failed browser command keeps its stage, not its text.
+  if (stage) return { status: 500, stage, code: "internal", error: "浏览器检测未能完成" };
+  // Only the request parser reports a bad request; its text can quote the body.
+  if (error instanceof SyntaxError || message === "Request too large")
+    return { status: 400, stage: "request", code: "invalid_request", error: "浏览器检测请求无效" };
   const known = {
     "诊断时区无效": [400, "request", "invalid_timezone"],
     "诊断页面无法连接": [503, "navigate", "unreachable"],
@@ -247,7 +276,7 @@ export function classifyAuditFailure(error) {
     "浏览器配置诊断未完成": [500, "read_settings", "incomplete"],
     "浏览器诊断未完成": [500, "read_network", "incomplete"],
   };
-  if (known[message]) {
+  if (Object.hasOwn(known, message)) {
     const [status, stage, code] = known[message];
     return { status, stage, code, error: message };
   }

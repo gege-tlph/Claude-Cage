@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -27,8 +29,8 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"bind/interface-missing", ErrProxyBindFailed, []string{"本机网卡已不存在", "重新检测"}, false},
 		{"bind/address-unavailable hop=single", ErrInterfaceDialRefused, []string{"地址不可用", "10049", "TUN"}, false},
 		{"bind/refused", ErrProxyBindFailed, []string{"不允许代理核心", "防火墙"}, false},
-		{"resolve/not-found hop=exit", ErrProxyResolveFailed, []string{"代理链出口节点的域名没有解析到地址", "更新订阅"}, true},
-		{"resolve/unavailable", ErrProxyResolveFailed, []string{"DNS 都没有应答"}, false},
+		{"resolve/not-found hop=exit server=domain", ErrProxyResolveFailed, []string{"代理链出口节点的域名没有解析到地址", "更新订阅"}, true},
+		{"resolve/unavailable server=domain", ErrProxyResolveFailed, []string{"DNS 都没有应答", "VPN", "绑定物理网卡"}, false},
 		{"connect/refused hop=relay", ErrProxyConnectFailed, []string{"代理链前置节点拒绝了连接", "端口没有开放"}, true},
 		{"connect/timeout hop=single", ErrProxyConnectFailed, []string{"连接所选节点超时"}, true},
 		{"connect/unreachable", ErrProxyConnectFailed, []string{"没有到代理节点的路由"}, true},
@@ -38,6 +40,7 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 		{"handshake/not-tls", ErrProxyHandshakeFailed, []string{"没有按 TLS 应答"}, true},
 		{"handshake/rejected", ErrProxyHandshakeFailed, []string{"拒绝了认证"}, true},
 		{"handshake/timeout", ErrProxyHandshakeFailed, []string{"没有等到应答", "UDP"}, true},
+		{"handshake/session-closed", ErrProxyHandshakeFailed, []string{"创建代理会话时连接已关闭", "前置节点", "出口节点"}, true},
 		{"handshake/closed hop=relay", ErrProxyHandshakeFailed, []string{"代理链前置节点在握手完成前关闭了连接"}, true},
 		{"handshake/tls", ErrProxyHandshakeFailed, []string{"TLS 握手失败", "client-fingerprint"}, true},
 		{"handshake/reality hop=exit", ErrRealityAuthFailed, []string{"代理链出口节点的 REALITY 认证没有通过"}, true},
@@ -131,6 +134,37 @@ func TestExitProbeNamesANodeThatDoesNotForward(t *testing.T) {
 	_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 2 * time.Second}, services, time.Minute, unreachable.URL)
 	if !errors.Is(err, ErrProxyConnectFailed) || !strings.Contains(err.Error(), "没有转发数据") {
 		t.Fatalf("expected the node not forwarding, got %v", err)
+	}
+}
+
+// A lookup the core made for a website through the node is no failure of the
+// node: the stream does not record it, and a record without node-domain
+// evidence from an older core does not count.
+func TestTargetDNSDoesNotOutvoteHandshakeTimeout(t *testing.T) {
+	store := useDiagnosticStore(t)
+	stream := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
+	const dial = "[TCP] dial CAGE (match InUser/cage) 127.0.0.1:5000 --> site.example:443 error: "
+	for _, reason := range []string{
+		"dns resolve failed: context deadline exceeded",
+		"context deadline exceeded",
+		"dns resolve failed: context deadline exceeded",
+	} {
+		if _, err := stream.Write([]byte(dial + reason + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Record("warn", "proxy", managedproxy.DialFailureMarker+"resolve/unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), false)
+	if !onlyTimeouts || failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "timeout" {
+		t.Fatalf("expected only a handshake timeout, got %+v, timeouts=%v", failure, onlyTimeouts)
+	}
+	if f := probeDialFailure(failure); f == nil || !strings.Contains(f.Error(), "UDP") {
+		t.Fatalf("unexpected diagnosis: %v", f)
 	}
 }
 
@@ -249,5 +283,98 @@ func TestConnectTimeoutNamesHostTUN(t *testing.T) {
 	withHostTUN(t, "")
 	if f := probeDialFailure(timeout); strings.Contains(f.Reason+f.Next, "TUN") {
 		t.Fatalf("without TUN: %q / %q", f.Reason, f.Next)
+	}
+}
+
+// An SSH node that answers with another host key is named as such, ahead of
+// a refused fallback address, and the key it sent stays out of the log.
+func TestSSHHostKeyMismatchSurvivesFallbackAndRedaction(t *testing.T) {
+	store := useDiagnosticStore(t)
+	stream := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
+	const dial = "[TCP] dial CAGE --> site.example:443 error: ssh.example:22 connect error: "
+	const key = "AAAAbcd/ECH+XXX/EOF+1234"
+	for _, cause := range []string{"connection refused", "ssh: handshake failed: host key mismatch, server send: ssh-ed25519 " + key} {
+		if _, err := stream.Write([]byte(dial + cause + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-time.Minute)
+	failure, _, onlyTimeouts := coreDialFailure(since, false)
+	if failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "host-key" || onlyTimeouts {
+		t.Fatalf("missing SSH diagnosis: %+v", failure)
+	}
+	f := probeDialFailure(failure)
+	if !errors.Is(f, ErrProxyHandshakeFailed) || ExitProbeTransient(f) || !strings.Contains(f.Error(), "host-key-algorithms") {
+		t.Fatalf("unexpected SSH diagnosis: %v", f)
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Message, key) {
+			t.Fatal("server key appeared in diagnostics")
+		}
+	}
+	if got := diagnostics.Redact("ssh: handshake failed: host key mismatch, server send: ssh-ed25519 " + key); strings.Contains(got, key) {
+		t.Fatalf("server key survived redaction: %q", got)
+	}
+}
+
+// Only a single node's reset after its name resolved says so (#1573); a
+// chain or an address does not.
+func TestResetAfterResolvingSingleNodeDoesNotBlameDNS(t *testing.T) {
+	withHostTUN(t, "")
+	for _, tc := range []struct {
+		domain   bool
+		hop      string
+		resolved bool
+	}{
+		{true, managedproxy.RouteHopSingle, true},
+		{false, managedproxy.RouteHopSingle, false},
+		{true, "", false},
+		{true, managedproxy.RouteHopExit, false},
+	} {
+		f := probeDialFailure(managedproxy.DialFailure{Stage: managedproxy.DialStageConnect, Cause: "reset", DomainServer: tc.domain, Hop: tc.hop})
+		if !errors.Is(f, ErrProxyConnectFailed) || strings.Contains(f.Reason, "域名已解析") != tc.resolved ||
+			!strings.Contains(f.Reason, "连接被重置") || strings.Contains(f.Reason, "路由") {
+			t.Errorf("%+v: %q / %q", tc, f.Reason, f.Next)
+		}
+	}
+}
+
+// #1576: a second attempt reached the exit and received a redirect.
+func TestExitRedirectExplainsSameHopTimeout(t *testing.T) {
+	store := useDiagnosticStore(t)
+	profile := t.TempDir()
+	const chain = `proxies:
+  - {name: relay, server: relay.example, port: 1080}
+  - {name: exit, server: exit.example, port: 443, dialer-proxy: relay}
+proxy-groups: [{name: CAGE, proxies: [exit]}]`
+	if err := managedproxy.Write(filepath.Join(managedproxy.Dir(profile), "config.yaml"), []byte(chain)); err != nil {
+		t.Fatal(err)
+	}
+	stream := managedproxy.CoreLogStream(store, profile, "warn")
+	const dial = "[TCP] dial CAGE --> site.example:443 error: exit.example:443 connect error: "
+	for _, cause := range []string{"context deadline exceeded", "unexpected status: 302 Moved temporarily"} {
+		if _, err := stream.Write([]byte(dial + cause + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), true)
+	if failure.Cause != "http-302" || failure.Hop != managedproxy.RouteHopExit || onlyTimeouts {
+		t.Fatalf("redirect mistaken for a timeout: %+v", failure)
+	}
+	f := probeDialFailure(failure)
+	message := diagnostics.Redact(f.Error())
+	if !strings.Contains(message, "代理链出口节点") || !strings.Contains(message, "HTTP 302") ||
+		strings.Contains(message, "exit.example") || ExitProbeTransient(f) {
+		t.Fatal(message)
 	}
 }

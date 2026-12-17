@@ -66,8 +66,12 @@ for (const [width, height] of [[1280, 720], [820, 540], [820, 400], [820, 280]])
     assert.equal(await rows.count(), 20);
     const box = await menu.boundingBox();
     assert.ok(box.y >= 0 && box.y + box.height <= height, "the menu goes out of the window");
-    // With the wheel: the last row ends up inside the menu, on top, and works.
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 24);
+    // With the wheel over the visible part of the account list: the list
+    // scrolls, or in a low window the whole menu (仅手动查询额度 stays below
+    // the list either way); the last row ends up inside the menu, on top,
+    // and works.
+    const list = await menu.locator(".popup-menu-scroll").boundingBox();
+    await page.mouse.move(list.x + list.width / 2, Math.min(list.y + list.height, box.y + box.height) - 24);
     const reached = (row) => row.evaluate((element) => {
       const menu = element.closest(".popup-menu").getBoundingClientRect();
       const up = element.querySelector("button");
@@ -84,9 +88,12 @@ for (const [width, height] of [[1280, 720], [820, 540], [820, 400], [820, 280]])
       await page.waitForTimeout(30);
     }
     assert.ok(await reached(rows.nth(1)), "the first accounts cannot be scrolled back to");
-    // And with the keyboard.
+    // And with the keyboard: End reaches the switch under the list, the
+    // account above it is the last one.
     await page.keyboard.press("End");
-    assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), /账号 20 的优先级$/, "End is not the last account");
+    assert.equal(await page.evaluate(() => document.activeElement.closest(".popup-menu-switch")?.innerText.trim()), "仅手动查询额度", "End is not the menu's last item");
+    await page.keyboard.press("ArrowUp");
+    assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), /账号 20 的优先级$/, "the item above the switch is not the last account");
     await page.waitForTimeout(200);
     assert.ok(await reached(rows.last()), "the focused account is not in view");
     assert.equal(await pageHeight(), before, "the menu made the page taller");

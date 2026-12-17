@@ -32,6 +32,12 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
+import { useWorkbenchReady } from "./use-workbench-ready";
+import {
+  resolveDesktopEditTarget,
+  resolveTextTransferTarget,
+  supersedeDialog,
+} from "./workbench-dialog-state.mjs";
 import { api, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
@@ -64,7 +70,7 @@ import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-se
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
 import { TitleBar } from "./window-controls";
-import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
+import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTerminalTargets, terminalResultMatches } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
@@ -72,8 +78,8 @@ import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
   claudeDesktopUpdateEventAction,
+  desktopDialogTitles,
   desktopLabel,
-  desktopTitle,
   fallbackDesktopInstance,
   workbenchAudioEnabled,
   workbenchClipboardEnabled,
@@ -84,6 +90,7 @@ import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
+import { LoginReturn } from "./login-return";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
 import { BrowserSettingsPage } from "./browser-settings";
@@ -104,6 +111,7 @@ import {
   persistProjectAppearance,
   tabName,
   sameState,
+  liveBrowserSnapshot,
   mergeTabs,
   mergeBrowserTabs,
   shouldShowBrowserError,
@@ -124,8 +132,8 @@ import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activi
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
-import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
-import { accountName, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
+import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
 import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
@@ -264,6 +272,9 @@ function App() {
     [transfer, setTransfer] = useState(null),
     [safetyOpen, setSafetyOpen] = useState(false),
     [quitting, setQuitting] = useState(null);
+  // The mask closes an open Desktop rename box (renameUnderMask).
+  useEffect(() => { setRename((current) => renameUnderMask(current, privacyMask)); }, [privacyMask]);
+  const shownRename = renameUnderMask(rename, privacyMask);
   // Each notification counts: one said twice in a row shows and is heard again.
   // tone is "error", "success", "busy" or "info"; without one the text decides.
   const setToast = (text, tone = "", action = null) => {
@@ -338,7 +349,6 @@ function App() {
     browserStreamReady = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
     refreshStatus = useRef(null),
-    launchAcknowledged = useRef(false),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
@@ -569,6 +579,12 @@ function App() {
   // The sign-in that runs in an account's own browser (upstream 3fef1ebc):
   // its end does not move the page to 账号管理.
   const accountBrowserLogin = useRef("");
+  // The sign-in whose account browser showed in front, and where it began
+  // ("terminal", "accounts" or "browser"): when it ends while that browser
+  // still shows, the view goes back there (upstream b1b9c671).
+  const loginReturn = useRef(null);
+  // The browser displays of the sign-ins without a tab (account page, host).
+  const [backgroundBrowsers, setBackgroundBrowsers] = useState([]);
   const tabsBeforeLogin = useRef("");
   const [enrollmentID, setEnrollmentID] = useState("");
   const [enrollmentAccountID, setEnrollmentAccountID] = useState("");
@@ -579,10 +595,16 @@ function App() {
       void claudeProfiles.load();
     }
   }, [terminalAccounts, claudeProfiles.load]);
-  const finishedLogins = tabs.filter((tab) => tab.terminalKind === "claude-login" && tab.closed).map((tab) => tab.id).sort().join(",");
+  const finishedLogins = useRef(new Set());
   useEffect(() => {
-    if (finishedLogins) claudeProfiles.load();
-  }, [finishedLogins, claudeProfiles.load]);
+    // Removing an ended login must not refresh accounts for another login
+    // that was already closed. A replacement can reuse the same tab ID.
+    const closed = tabs.filter(tab => tab.terminalKind === "claude-login" && tab.closed)
+      .map(tab => `${tab.id}:${tab.generation ?? 0}`);
+    const newlyClosed = closed.some(id => !finishedLogins.current.has(id));
+    finishedLogins.current = new Set(closed);
+    if (newlyClosed) void claudeProfiles.load();
+  }, [tabs, claudeProfiles.load]);
   const notify = setToast;
   // Ferry signed this computer out of an account limited to some computers
   // (internal/workbench/ferry_revoke.go): said once, wherever the user is.
@@ -619,7 +641,7 @@ function App() {
   }, [status?.account_desktops_supported, accountDesktops.refresh]);
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
-      title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry, privacyMask)) : "关闭 Claude Desktop？",
+      ...(entry?.label ? desktopDialogTitles("关闭 {0}？", entry, privacyMask) : { title: "关闭 Claude Desktop？" }),
       body: "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。",
       confirm: "关闭应用",
       anchor,
@@ -751,6 +773,13 @@ function App() {
   const clipboardConnection = getClientContext().connection_id;
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
+  const pluginDesktopControl = useRef(null);
+  const handlePluginDesktopControl = useCallback((control) => {
+    pluginDesktopControl.current = control;
+  }, []);
+  // dialogRef is the dialog on screen: a newer one answers the one it covers
+  // with false, and a late answer of a covered one changes nothing.
+  const dialogRef = useRef(null);
   useEffect(() => {
     if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
@@ -784,8 +813,13 @@ function App() {
     if (results[1].status === "fulfilled") setProxy(results[1].value);
     else setProxy(null);
   };
+  const displayDialog = (next) => {
+    dialogRef.current = next;
+    setDialog(next);
+  };
+  const openDialog = (next) => displayDialog(supersedeDialog(dialogRef.current, next));
   const confirm = (options) =>
-    new Promise((resolve) => setDialog({ ...options, resolve }));
+    new Promise((resolve) => openDialog({ ...options, resolve }));
   // 关闭 on a desktop application's entry in the sidebar: the same question
   // as on its page, floating under the button; its page, open or not,
   // follows the closing through the application's status.
@@ -1103,14 +1137,17 @@ function App() {
     setTerminalChoice(previous => previous?.anchor === anchor ? null
       : { path: tab.workspace, anchor, split: { target: tab.id, side } });
   };
-  const createTerminal = async (path, kind, accountId, autoHandoff, split) => {
+  const createTerminal = async (path, kind, accountId, autoHandoff, split, worktree) => {
     setTerminalChoice(null);
     const result = await api("/terminals", {
       workspace: path, kind,
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
+      ...(kind === "claude" && typeof worktree === "string" && { worktree }),
     });
     showTerminal(result, split);
+    // A sign-in first: it opens in the account's own browser.
+    if (result.browser_instance_id) await showAccountLogin(result, "terminal");
     sessionsChanged();
     if (kind === "claude" && result.claude_account_id &&
         !claudeProfiles.accounts?.some((profile) => profile.id === result.claude_account_id)) {
@@ -1119,9 +1156,19 @@ function App() {
   };
   // The account browser (upstream 3fef1ebc): an account's own Chromium in
   // the environment, on its route. A card without one gets it here.
+  // A sign-in's account browser shows in front.
+  const showAccountLogin = async (result, origin) => {
+    const id = result.browser_instance_id;
+    const pending = { id, session: result.id, origin };
+    loginReturn.current = pending;
+    const catalog = await accountDesktops.refresh(true);
+    if (loginReturn.current !== pending) return;
+    const entry = catalog?.instances?.find(item => item.id === id);
+    if (entry) await accountDesktops.act(entry, "focus");
+  };
   const openAccountBrowser = async (profile) => {
     const entry = profile.account_id ? profile : profile.browser_profile
-      ? { ...profile, id: profile.desktop_instance_id, account_id: profile.id }
+      ? { ...profile, id: profile.browser_instance_id || profile.desktop_instance_id, account_id: profile.id }
       : await api("/claude-account-browsers", { account_id: profile.id });
     return accountDesktops.act(entry, "browser");
   };
@@ -1144,10 +1191,14 @@ function App() {
     terminalListRevision.current++;
     accountLogin.current = result.id;
     loginAccount.current = result.claude_account_id || id || "";
-    accountBrowserLogin.current = browserProfile ? result.id : "";
+    // Where account browsers exist, every sign-in opens in its account's
+    // (upstream b1b9c671): the controller names it.
+    const inAccountBrowser = browserProfile || Boolean(result.browser_instance_id);
+    accountBrowserLogin.current = inAccountBrowser ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || id || "");
-    if (browserProfile) return result.id;
+    if (result.browser_instance_id) await showAccountLogin(result, browserProfile ? "browser" : "accounts");
+    if (inAccountBrowser) return result.id;
     const tab = browserSnapshot.current?.tabs?.find(t => t.id === browserSnapshot.current.active && t.login);
     if (tab) showBrowserResult(tab);
     return result.id;
@@ -1196,7 +1247,10 @@ function App() {
     } catch (error) {
       if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
         const message = (controller.signal.aborted ? controller.signal.reason : error).message;
-        setSessionOpenError({ id: session.id, message });
+        // The failure's tools (更新环境工具 when Claude Code is missing) go
+        // under the text; after one of them the session opens again.
+        const tools = controller.signal.aborted ? [] : error.failure?.tools || [];
+        setSessionOpenError({ id: session.id, message, tools, session });
       }
     } finally {
       clearTimeout(timer);
@@ -1251,7 +1305,7 @@ function App() {
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
       onClose={() => setTerminalChoice(null)}
-      onSelect={(kind, accountId, autoHandoff) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split).catch((e) => notify(e.message, "error"))} />
+      onSelect={(kind, accountId, autoHandoff, worktree) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, worktree).catch((e) => notify(e.message, "error"))} />
   );
   const openEditor = async (path = workspace) => {
     if (!path) { setProjectDialog({}); return; }
@@ -1410,16 +1464,17 @@ function App() {
   // With none left the home page, set as such: an empty selection was filled
   // by the next browser state with the browser's own page, which then came
   // up over the home page a moment later.
-  const leaveClosedTab = async (tab) => {
+  // gone: other tabs leaving with it, never chosen in its place.
+  const leaveClosedTab = async (tab, gone = new Set()) => {
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
       await select(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
-      const group = displayTabs.filter((item) =>
+      const group = displayTabs.filter((item) => (item.id === tab.id || !gone.has(item.id)) && (
         tab.kind === "terminal"
           ? item.kind === "terminal" && item.workspace === tab.workspace
-          : item.kind !== "terminal",
+          : item.kind !== "terminal"),
       );
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
@@ -1428,6 +1483,70 @@ function App() {
         if (tab.kind === "terminal") setHome(true);
         setActive("");
       }
+    }
+  };
+  // 清除已结束的终端 (the sidebar's terminals menu): only tabs whose process
+  // has ended. The host checks each again and keeps one that runs again,
+  // waits for the terminal that replaces its login, or was replaced.
+  const dismissEndedTerminals = async () => {
+    const terminals = endedTerminalTargets(tabs);
+    if (!terminals.length) return;
+    try {
+      const result = await api("/terminals/dismiss-ended", { terminals });
+      terminalListRevision.current++;
+      const dismissed = result.dismissed || [];
+      const wasDismissed = terminalResultMatches(terminals, dismissed);
+      const gone = tabs.filter(tab => tab.closed && wasDismissed(tab));
+      const shown = gone.find(tab => tab.id === active || split && tab.id === other?.id);
+      if (shown) await leaveClosedTab(shown, new Set(gone.map(tab => tab.id)));
+      setTabs(list => list.filter(tab => !(tab.closed && wasDismissed(tab))));
+      if (result.kept?.length) notify(tr("已清除 {0} 个已结束的终端；{1} 个状态已变化，留在列表里", dismissed.length, result.kept.length));
+    } catch (error) {
+      notify(error.message, "error");
+    }
+    refreshStatus.current?.();
+  };
+  // 停止全部终端: the running terminals listed now, after one confirmation.
+  // Tabs, output, conversation history and archives stay; the host gives all
+  // of them one deadline and names those still closing when it passes.
+  const stopRunningTerminals = async () => {
+    const terminals = runningTerminalTargets(tabs);
+    if (!terminals.length) return;
+    let result = null;
+    const confirmed = await confirm({
+      title: tr("停止全部终端？"),
+      body: tr("{0} 个终端里正在运行的命令和 Claude Code 会话将结束运行，请确认你的工作已保存。", terminals.length),
+      confirm: "停止全部终端", pendingLabel: "正在停止…",
+      submit: async () => { result = await api("/terminals/stop-running", { terminals }); },
+    });
+    if (!confirmed || !result) return;
+    terminalListRevision.current++;
+    const stopped = result.stopped || [];
+    const wasStopped = terminalResultMatches(terminals, stopped);
+    const failed = result.failed || [], skipped = result.skipped || [];
+    // Those still closing at the deadline show 正在结束 and are not offered
+    // to 停止全部终端 again.
+    const stillClosing = terminalResultMatches(terminals, failed);
+    setTabs(list => list.map(tab => wasStopped(tab) ? { ...tab, closed: true, host_input: false, login_pending: false, claude_running: false }
+      : stillClosing(tab) ? { ...tab, stopping: true } : tab));
+    if (failed.length) {
+      const names = tabs.filter(stillClosing).map(tab => `「${tabName({ ...tab, incognito: false }, metadata, project, tr)}」`).join("");
+      notify(stopped.length
+        ? tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，其余 {2} 个已停止，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds, stopped.length)
+        : tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds), "error");
+    } else if (skipped.length) {
+      notify(tr("已停止 {0} 个终端；{1} 个状态已变化，没有处理", stopped.length, skipped.length));
+    }
+    sessionsChanged();
+    refreshStatus.current?.();
+  };
+  // 本机 Claude 退出后关闭标签, saved on its own (POST /terminals/auto-dismiss).
+  const setAutoDismissHostTerminals = async (on) => {
+    try {
+      const result = await api("/terminals/auto-dismiss", { on });
+      setSettings(previous => previous && { ...previous, ...result });
+    } catch (error) {
+      notify(error.message, "error");
     }
   };
   const navigate = async (id, address) => {
@@ -1521,6 +1640,7 @@ function App() {
     if (name === "settings:dns") { openSettings("network"); return openSettingsSection("dns"); }
     if (name === "settings:project" || name === "settings:resources") return openSettings("project");
     if (name === "settings:about") return openSettings("about");
+    if (name === "update-tools") return updateEnvironmentTools(api, confirm);
     if (name === "reapply") return reapplyNode(api);
     if (name === "recheck") return recheckNetwork(api);
     if (name === "refresh" || name === "refresh-host" || name === "refresh-node") {
@@ -1550,6 +1670,12 @@ function App() {
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
     if (name === "repair-desktop") return desktopFlow(api, "repair", "start");
   };
+  // A tool under a session that did not open carries on to opening it.
+  const sessionOpenTool = async (name, session) => {
+    const result = await failureTool(name);
+    if (result !== TOOL_CANCELED) void openSessionTerminal(session);
+    return result;
+  };
   const cancelAutomaticExit = () => {
     quitAfterStop.current = null;
     setQuitting(null);
@@ -1559,7 +1685,7 @@ function App() {
     try {
       await native("quitNow");
     } catch (error) {
-      setQuitting({ error: error.message });
+      setQuitting({ error: error.message, desktopOnly: true });
     }
   };
   const stopAndQuit = async () => {
@@ -1624,7 +1750,7 @@ function App() {
             api("/terminals"),
           ]);
           if (!live) return;
-          const b = browserResult || browserSnapshot.current;
+          const b = browserResult ? liveBrowserSnapshot(browserResult, browserSnapshot.current.active) : browserSnapshot.current;
           const legacyMetadata = readLocal(clientStorageKey("cage-tab-layout"), {})[next.environment_identity_directory || next.environment_directory || next.workspace] || {};
           for (const item of t) {
             const saved = legacyMetadata["terminal:" + item.id];
@@ -1644,7 +1770,21 @@ function App() {
           }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
+          const returning = loginReturn.current;
+          if (returning && !t.some(item => item.id === returning.session && item.kind === "claude-login" && !item.closed)) {
+            loginReturn.current = null;
+            const view = notificationViewRef.current;
+            if (view.desktopOpen && !view.managementPage && !view.settingsOpen && view.activeDesktopID === returning.id) {
+              if (returning.origin === "terminal") void view.select("terminal:" + returning.session);
+              if (returning.origin === "accounts") {
+                setDesktopOpen(false);
+                setManagementPage("claude-accounts");
+              }
+            }
+          }
           const logins = t.filter(item => item.background_login);
+          const loginIDs = logins.filter(item => !item.closed && item.browser_instance_id).map(item => item.browser_instance_id);
+          setBackgroundBrowsers(previous => sameState(previous, loginIDs) ? previous : loginIDs);
           const enrollment = accountLogin.current
             ? logins.find(item => item.id === accountLogin.current && (item.claude_account_id || "") === loginAccount.current)
             : logins.length === 1 ? logins[0] : undefined;
@@ -1782,31 +1922,14 @@ function App() {
   useEffect(() => {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
-  const statusLoaded = Boolean(status);
-  useEffect(() => {
-    if (!settings || !statusLoaded || fatal || connectionError || launchAcknowledged.current || !nativeAvailable()) return;
-    // Effects run after the workbench render commits. HTML navigation alone
-    // cannot confirm a successful upgrade when session/API startup failed.
-    let live = true;
-    let timer;
-    const acknowledge = () => {
-      native("workbenchReady").then((accepted) => {
-        if (!live) return;
-        if (accepted === true) launchAcknowledged.current = true;
-        else timer = setTimeout(acknowledge, 3000);
-      }).catch(() => {
-        if (live) timer = setTimeout(acknowledge, 3000);
-      });
-    };
-    acknowledge();
-    return () => { live = false; clearTimeout(timer); };
-  }, [settings, statusLoaded, fatal, connectionError]);
+  useWorkbenchReady(Boolean(settings && status && !fatal && !connectionError));
   const notificationPrefsRef = useRef(defaultNotificationPreferences);
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
   const desktopUpdatePromptingRef = useRef(false);
   const notificationViewRef = useRef({});
   notificationViewRef.current = {
+    activeDesktopID,
     settingsOpen,
     managementPage,
     desktopOpen,
@@ -1905,6 +2028,16 @@ function App() {
     stream.addEventListener("clipboard", (event) => {
       remote.current?.receiveCopy?.(JSON.parse(event.data));
     });
+    // An account's browser asked to open, for a sign-in link the CLI opened
+    // there (desktop-auth-browser.py): only its display's ID comes here.
+    stream.addEventListener("account-browser", async (event) => {
+      let id = "";
+      try { ({ id } = JSON.parse(event.data)); } catch { return; }
+      const desktops = notificationViewRef.current.accountDesktops;
+      const catalog = await desktops?.refresh(true);
+      const entry = catalog?.instances?.find(item => item.id === id && item.browser_profile);
+      if (entry) await desktops.act(entry, entry.running ? "focus" : "browser");
+    });
     stream.addEventListener("desktop-update", () => {
       const state = notificationViewRef.current;
       const decision = claudeDesktopUpdateEventAction({
@@ -1932,7 +2065,7 @@ function App() {
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
     stream.onmessage = (event) => {
-      const b = JSON.parse(event.data);
+      const b = liveBrowserSnapshot(JSON.parse(event.data), browserSnapshot.current.active);
       setBrowserError("");
       if (b.desktopFocus === true) {
         const currentDesktops = notificationViewRef.current.accountDesktops;
@@ -2151,9 +2284,8 @@ function App() {
     };
     window.addEventListener("keydown", key, true);
     window.cageEditAction = (command) => {
-      if (
+      const blocked = Boolean(
         settingsOpen ||
-        managementPage ||
         transfer ||
         dialog ||
         quitDialog ||
@@ -2161,15 +2293,23 @@ function App() {
         safetyOpen ||
         projectDialog ||
         terminalChoice ||
-        rename ||
-        showHome
-      )
-        return false;
-      if (terminal)
-        return terminalControls.current.get(current.id)?.edit(command) || false;
-      if (desktopOpen)
-        return accountDesktopControl.current?.edit(command) || false;
-      return remote.current?.edit(command) || false;
+        rename
+      );
+      // An application page is a management page whose display takes the
+      // native edit commands (select all, copy) like the account Desktop.
+      const target = resolveDesktopEditTarget({
+        blocked,
+        showHome,
+        pluginDesktopOpen: appPageOpen,
+        managementPage,
+        terminal,
+        desktopOpen,
+        pluginDesktopControl: pluginDesktopControl.current,
+        terminalControl: current ? terminalControls.current.get(current.id) : null,
+        accountDesktopControl: accountDesktopControl.current,
+        remoteControl: remote.current,
+      });
+      return target?.edit(command) || false;
     };
     window.cageWorkbenchAction = async (command) => {
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -2245,12 +2385,8 @@ function App() {
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
-        if (isRemoteClient()) {
-          await native("quitNow");
-          return;
-        }
-        if (status && !connectionError && !status.vm_running && !busy) {
-          await native("quitNow");
+        if (isRemoteClient() || (status && !connectionError && !status.vm_running && !busy)) {
+          await quitDesktopOnly();
           return;
         }
         if (connectionError || fatal) {
@@ -2258,7 +2394,9 @@ function App() {
             title: "退出 Cage lite",
             body: "工作台连接已中断，退出后环境里正在运行的任务将继续运行。",
             confirm: "仅退出桌面应用",
-            resolve: (confirmed) => confirmed && native("quitNow"),
+            resolve: (confirmed) => {
+              if (confirmed) void quitDesktopOnly();
+            },
           });
           return;
         }
@@ -2269,7 +2407,7 @@ function App() {
           secondary: "保留运行并退出",
           resolve: async (result) => {
             if (result === "secondary") {
-              await native("quitNow");
+              await quitDesktopOnly();
             } else if (result) {
               await stopAndQuit();
             }
@@ -2302,6 +2440,7 @@ function App() {
     savedTabs,
     selectedProject,
     desktopOpen,
+    appPageOpen,
     viewingAccountDesktop,
     terminalChoice,
     setupProxy,
@@ -2427,22 +2566,28 @@ function App() {
     if (status?.workspace) setSelectedProject(status.workspace);
   }, [status?.workspace]);
   const finishDialog = async (value) => {
-    if (!dialog || dialog.pending) return;
-    if (value === true && dialog.submit) {
-      setDialog({ ...dialog, pending: true, error: "" });
-      try { await dialog.submit(); }
+    const activeDialog = dialog;
+    if (!activeDialog || activeDialog.pending || dialogRef.current !== activeDialog) return;
+    if (value === true && activeDialog.submit) {
+      const pendingDialog = { ...activeDialog, pending: true, error: "" };
+      displayDialog(pendingDialog);
+      try { await activeDialog.submit(); }
       catch (error) {
-        setDialog({ ...dialog, pending: false, error: error.message });
+        if (dialogRef.current === pendingDialog) {
+          displayDialog({ ...pendingDialog, pending: false, error: error.message });
+        }
         return;
       }
+      // A newer dialog has answered this one already.
+      if (dialogRef.current !== pendingDialog) return;
     }
-    const resolve = dialog.resolve;
-    setDialog(null);
+    const resolve = activeDialog.resolve;
+    displayDialog(null);
     // A dialog with a checkbox answers a confirmation with what was ticked;
     // one with a list of them, with each (a check whose required one is not
     // ticked counts as not ticked).
-    resolve(value === true && dialog.checks ? { checks: dialogTicks(dialog) }
-      : value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
+    resolve(value === true && activeDialog.checks ? { checks: dialogTicks(activeDialog) }
+      : value === true && activeDialog.check ? { checked: Boolean(activeDialog.checked) } : value);
   };
   const finishQuit = (value) => {
     setQuitDialog(null);
@@ -2479,17 +2624,22 @@ function App() {
   const terminalHeader = (tab, firstSplitPane) => {
     const path = tab?.workspace || workspace;
     const account = tab?.claude_account_id && terminalAccountName(tab);
-    const detail = tab?.terminalKind === "claude-login" ? tr("登录 · {0}", account || tr("新账号"))
+    const accountDetail = tab?.terminalKind === "claude-login" ? tr("登录 · {0}", account || tr("新账号"))
       : account ? tab.claude_account_source === "default" ? tr("Claude · {0}（启动时账号）", account) : `Claude · ${account}` : "";
+    // The worktree is a segment of its own, outside the account control.
+    const worktreeDetail = tab?.worktree ? tr("工作树 {0}", tab.worktree) : "";
+    const detail = [accountDetail, worktreeDetail].filter(Boolean).join(" · ");
     const location = tab ? `heading-${tab.id}` : "heading";
-    const hint = tab?.claude_account_source === "default"
-      ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。" : detail;
+    const accountHint = tab?.claude_account_source === "default"
+      ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。" : accountDetail;
+    const hint = accountHint === accountDetail ? detail : accountHint;
     return <TerminalHeader tab={tab} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={hint}
-      account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <SessionAccount header id={tab.cli_session_id}
-        label={detail || tr("Claude 账号")} hint={tr(hint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
+      account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <><SessionAccount header id={tab.cli_session_id}
+        label={accountDetail || tr("Claude 账号")} hint={tr(accountHint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
         held={!canSwitchSessionAccount(availability)}
-        onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />}
+        onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />
+        {worktreeDetail && <span className="terminal-detail terminal-worktree" title={worktreeDetail}>{worktreeDetail}</span>}</>}
       availability={availability} progress={environmentBusy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
       onSplit={(side, anchor) => newSplit(tab, side, anchor)}
       sidebarButton={(!firstSplitPane || tab.id === firstSplitPane) && sidebarButton(paneSide(tab.id))}
@@ -2506,7 +2656,18 @@ function App() {
   };
   const paneTabs = tab => !dualBrowser ? browserTabs : browserTabs.filter(item =>
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
+  // The account browsers Code sign-ins run in: the accounts page's, a host
+  // command's and each login terminal's (upstream eeda42c2).
+  const loginBrowsers = backgroundBrowsers.concat(tabs.filter(t => t.terminalKind === "claude-login" && !t.closed && t.browser_instance_id)
+    .map(t => t.browser_instance_id));
+  const loginWindows = (accountDesktops.catalog?.instances || []).filter(entry =>
+    entry.running && entry.browser_profile && (loginBrowsers.includes(entry.id) ||
+      (enrollmentID && entry.account_id === enrollmentAccountID)));
+  const enrollmentWindow = enrollmentID ? loginWindows.find(entry => entry.account_id === enrollmentAccountID) : undefined;
   const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
+    loginReturn={<LoginReturn key={tab.id + ":" + (tab.document || "")} tab={tab} windows={loginWindows} tabs={browserTabs}
+      usable={canUseBrowser(availability)} select={select} focus={entry => accountDesktops.act(entry, "focus")}
+      onCancelLogin={enrollmentID ? () => cancelAccountLogin().catch(error => notify(error.message, "error")) : undefined} />}
     vertical={browserTabLayout === "vertical"}
     availability={availability} progress={environmentBusy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
@@ -2529,7 +2690,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
-          title={dialog.title}
+          title={dialogTitle(dialog, privacyMask)}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
           footer={
@@ -2547,14 +2708,16 @@ function App() {
           }
         >
           <div className="modal-body">
-            {(Array.isArray(dialog.body) ? dialog.body : [dialog.body]).map((line, index) => <p key={index}>{tr(line)}</p>)}
+            {[dialogBody(dialog, privacyMask)].flat().map((line, index) => <p key={index}>{tr(line)}</p>)}
             {dialog.checks?.length > 0 && <div className="modal-checks">
               {dialog.checks.map(item => {
                 const ticks = dialogTicks(dialog);
                 const held = Boolean(item.requires) && !ticks[item.requires];
                 return <label key={item.key} className={`modal-check${held ? " held" : ""}`}>
                   <input type="checkbox" checked={ticks[item.key]} disabled={dialog.pending || held}
-                    onChange={event => setDialog(current => current && { ...current, ticks: { ...current.ticks, [item.key]: event.target.checked } })} />
+                    onChange={event => {
+                      if (dialogRef.current === dialog) displayDialog({ ...dialog, ticks: { ...dialog.ticks, [item.key]: event.target.checked } });
+                    }} />
                   <span>{tr(item.label)}</span>
                   {item.detail && <span className="modal-check-detail">{item.detail}</span>}
                 </label>;
@@ -2563,9 +2726,13 @@ function App() {
             {dialog.check && <label className="modal-check">
               <span>{tr(dialog.check)}</span>
               <input type="checkbox" role="switch" checked={Boolean(dialog.checked)} disabled={dialog.pending}
-                onChange={event => setDialog(current => current && { ...current, checked: event.target.checked })} />
+                onChange={event => {
+                  if (dialogRef.current === dialog) displayDialog({ ...dialog, checked: event.target.checked });
+                }} />
             </label>}
-            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.error} /></div>}
+            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.privateTitle
+              ? accountRedactor({ accounts: claudeProfiles.accounts, detected: claudeProfiles.detected }, privacyMask)(dialog.error)
+              : dialog.error} /></div>}
           </div>
         </Modal>
       )}
@@ -2588,7 +2755,7 @@ function App() {
                     {quitting.error ? tr("留在 Cage lite") : tr("取消自动退出")}
                   </button>
                   <button onClick={quitDesktopOnly}>{tr("仅退出桌面应用")}</button>
-                  {quitting.error && (
+                  {quitting.error && !quitting.desktopOnly && (
                     <button className="primary" onClick={stopAndQuit}>
                       {tr("重试停止并退出")}
                     </button>
@@ -2756,6 +2923,7 @@ function App() {
             onSessionOpen={openSessionTerminal}
             openingSession={openingSession}
             sessionOpenError={sessionOpenError}
+            onSessionOpenTool={sessionOpenTool}
             onSessionAccount={setSessionAccount}
             onSessionArchive={archiveSession}
             onSessionPin={pinSession}
@@ -2774,6 +2942,10 @@ function App() {
             onClose={closeTab}
             onRename={renameTab}
             onPin={pinTab}
+            onDismissEndedTerminals={dismissEndedTerminals}
+            onStopRunningTerminals={stopRunningTerminals}
+            autoDismissHostTerminals={Boolean(settings?.auto_dismiss_host_terminals)}
+            onAutoDismissHostTerminals={setAutoDismissHostTerminals}
             splitDrag={splitDrag}
             onProjectReorder={order => persist("cage-sidebar-project-order",
               { ...savedProjectOrder, [tabLayoutKey]: order }, setSavedProjectOrder)}
@@ -2800,7 +2972,7 @@ function App() {
             defaultDesktopRunning={defaultDesktopRunning}
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
-            onDesktopRename={(desktop) => setRename({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true })}
+            onDesktopRename={(desktop) => setRename(renameUnderMask({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true }, privacyMask))}
             onClaudeDesktop={async () => {
               // Stopped or starting: the page opens under its veil (10a).
               if (!running || desktopVeil === "starting" || desktopVeil === "stopping") {
@@ -2896,6 +3068,7 @@ function App() {
                   systemClipboard={browser.capabilities?.systemClipboard !== false}
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onConfirm={confirm} onTool={failureTool}
+                  onControl={handlePluginDesktopControl}
                   onRunning={appsRunning.set}
                   closing={closingApps.includes(`${openPage.plugin}/${openPage.app.id}`)}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
@@ -2915,6 +3088,7 @@ function App() {
                   }} /> : <ClaudeAccountsPanel proxySources={proxy?.sources || []} ferryVia={proxy?.account_via_auto ? tr("自动前置") : proxy?.account_via || ""} desktopNetwork={status.account_desktops_supported} store={claudeProfiles} tabs={tabs} onConfirm={confirm}
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
+                  returnToLogin={enrollmentWindow && (() => accountDesktops.act(enrollmentWindow, "focus"))}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
                   runningDesktops={new Map((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => [item.id, item]))}
                   onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
@@ -2941,6 +3115,7 @@ function App() {
               authorizeAccount={authorizeAccount}
               enrollmentID={enrollmentID}
               enrollmentAccountID={enrollmentAccountID}
+              loginBrowsers={loginBrowsers}
               cancelLogin={cancelAccountLogin}
               ready={Boolean(status.ready)}
               availability={availability}
@@ -3318,7 +3493,7 @@ function App() {
           }}
         />
       )}
-      {rename && (
+      {shownRename && (
         <Modal
           title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.session ? tr("重命名会话") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
@@ -3456,9 +3631,15 @@ function App() {
                 onClick={() => {
                   // The dialog stays with the text when nothing could take it
                   // (upstream #1682); the account Desktop panes say why themselves.
-                  const controller = desktopOpen ? accountDesktopControl.current : remote.current;
+                  const controller = resolveTextTransferTarget({
+                    pluginDesktopOpen: appPageOpen,
+                    desktopOpen,
+                    pluginDesktopControl: pluginDesktopControl.current,
+                    accountDesktopControl: accountDesktopControl.current,
+                    remoteControl: remote.current,
+                  });
                   if (controller?.pasteText(transfer.text)) setTransfer(null);
-                  else if (!desktopOpen || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"));
+                  else if ((!desktopOpen && !appPageOpen) || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"));
                 }}
               >
                 {tr("粘贴到 Cage lite")}

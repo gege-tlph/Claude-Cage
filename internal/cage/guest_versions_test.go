@@ -494,7 +494,8 @@ func TestAccountHelperSeesClaudeInstallOnlyWhileTheStepRuns(t *testing.T) {
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	const installing, missing = "Claude Code 正在安装或更新", "未找到官方 Claude Code CLI"
+	// claude-account.py prints CLAUDE_MISSING_MESSAGE when no CLI is found.
+	const installing, missing = "Claude Code 正在安装或更新", "原因是环境里找不到完整的 Claude Code"
 	if out := probe(); !strings.Contains(out, missing) {
 		t.Fatalf("before any install: %s", out)
 	}
@@ -572,6 +573,9 @@ printf 'prefix=/usr\nfetch-retries=1\n' > "$HOME/global-npmrc"
 printf '#!/bin/sh\nprintf "9.9.9 (Claude Code)\\n"\n' > "$package/claude.exe"
 chmod +x "$package/claude.exe"
 if [ "$TEST_INSTALL" = npm ]; then
+  # A package Cage could have installed. Checking its version alone does not
+  # set up the launcher: only an npm install by the tool manager does.
+  printf '{"name":"@anthropic-ai/claude-code"}' > "$package/../package.json"
   ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe "$HOME/.local/bin/claude"
 else
   # An old npm package may still be on disk after a native install.
@@ -593,6 +597,7 @@ cage_install_tool claude
 grep -qx 'fund=false' "$HOME/.npmrc"
 test "$(cat "$HOME/global-npmrc")" = $'prefix=/usr\nfetch-retries=1'
 if [ "$TEST_INSTALL" = npm ]; then
+  test "$(readlink "$HOME/.local/bin/claude")" = ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
   grep -qx "prefix=$HOME/.local" "$HOME/.npmrc"
   test "$(npm prefix --global)" = "$HOME/.local"
   test "$(cat "$HOME/config-writes")" = config
@@ -607,6 +612,87 @@ fi
 				t.Fatalf("existing %s installation: %v\n%s", install, err, out)
 			}
 		})
+	}
+}
+
+// Claude Code's own updater can remove the only executable before its
+// download finishes (#1490). The command a terminal finds starts it with the
+// updater off; the shell that started it keeps its own setting.
+func TestManagedClaudeKeepsUpdatesManual(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("bash", "-c", ToolInstallPrelude()+`
+set -euo pipefail
+unset DISABLE_AUTOUPDATER DISABLE_UPDATES
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/bin" "$HOME/.claude"
+printf 'untouched' > "$HOME/.claude/settings.json"
+version=1.0.0
+flock() { :; }
+dpkg() {
+  if [ "$1" = --print-architecture ]; then echo arm64; return; fi
+  test "$2" = "$4"
+}
+cage_cache_claude() { :; }
+npm() {
+  case "$1" in
+    view) printf '"%s"\n' "$version";;
+    prefix) echo "$HOME/.local";;
+    install)
+      test "$6" = "@anthropic-ai/claude-code@$version"
+      package="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
+      if [ -e "$package" ]; then mv "$package" "$(mktemp -d "$HOME/before-update.XXXXXX")/old"; fi
+      mkdir -p "$package/bin"
+      printf '{"name":"@anthropic-ai/claude-code","bin":{"claude":"bin/claude.exe"}}' > "$package/package.json"
+      echo "$version" > "$package/version"
+      cat > "$package/bin/claude.exe" <<'CLI'
+#!/bin/sh
+if [ "$1" = --version ]; then cat "$HOME/.local/lib/node_modules/@anthropic-ai/claude-code/version"; exit; fi
+printf '%s|%s|%s|%s\n' "${DISABLE_AUTOUPDATER:-}" "${DISABLE_UPDATES:-}" "$1" "$2"
+CLI
+      chmod +x "$package/bin/claude.exe"
+      ln -sf ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe "$HOME/.local/bin/claude"
+      if [ "${interrupted:-}" = yes ]; then return 41; fi;;
+    *) return 1;;
+  esac
+}
+for version in 1.0.0 2.0.0 2.0.0; do
+  cage_install_tool claude
+  test "$(claude --version)" = "$version"
+  observed=$(claude 'one two' '$HOME')
+  echo "$version $observed"
+  test "$observed" = '1||one two|$HOME'
+  test -z "${DISABLE_AUTOUPDATER+x}"
+done
+test -s "$HOME/.cache/tool-install/claude/launcher.sha256"
+test ! -e "$HOME/.cache/tool-install/claude/pending"
+# npm published the next release, then failed before the launcher was set
+# up. The next update installs the same version again.
+version=3.0.0
+set +e
+interrupted=yes cage_install_tool claude
+status=$?
+set -e
+test "$status" = 41
+test -d "$HOME/.cache/tool-install/claude/pending"
+test "$(claude --version)" = "$version"
+cage_install_tool claude
+echo "after retry: $(claude one two)"
+test "$(claude one two)" = '1||one|two'
+test ! -e "$HOME/.cache/tool-install/claude/pending"
+# A user's replacement at the same path must continue to behave normally.
+rm "$HOME/.local/bin/claude"
+cp "$HOME/.local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe" "$HOME/.local/bin/claude"
+cage_install_tool claude
+test "$(claude one two)" = '||one|two'
+test "$(cat "$HOME/.claude/settings.json")" = untouched
+`)
+	cmd.Env = append(os.Environ(), "HOME="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("managed Claude updates: %v\n%s", err, out)
 	}
 }
 
@@ -1056,3 +1142,74 @@ for _path in _os.environ.get("FSYNC_DIRS", "").split(_os.pathsep):
             if _flushed == (_info.st_dev, _info.st_ino):
                 print("dir-fsync " + _path)
 `
+
+// #1490: npm retires an existing package to a deterministic sibling before
+// unpacking. A killed update can leave both directories and no executable.
+func TestClaudeReinstallAfterInterruptedNPMUpdate(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
+	for _, scenario := range []string{"interrupted", "other-package", "other-error", "other-backup", "retry-failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := exec.Command("bash", "-c", ToolInstallPrelude()+`
+set -eu
+export PATH="$HOME/.local/bin:$PATH"
+scope="$HOME/.local/lib/node_modules/@anthropic-ai"
+retired="$scope/.claude-code-svH1UjLz"
+mkdir -p "$scope/claude-code" "$retired" "$scope/.claude-code-QqQQqQqQ" "$HOME/.local/bin"
+echo saved > "$retired/data"
+echo '{"name":"@anthropic-ai/claude-code"}' > "$retired/package.json"
+if [ "$SCENARIO" = other-backup ]; then echo '{"name":"unrelated"}' > "$retired/package.json"; fi
+echo untouched > "$scope/.claude-code-QqQQqQqQ/data"
+claude() { return 1; }
+dpkg() { echo arm64; }
+flock() { :; }
+cage_cache_claude() { :; }
+npm() {
+  case "$1" in
+    view) echo '"9.8.7"';;
+    prefix) echo "$HOME/.local";;
+    install)
+      echo attempt >> "$HOME/attempts"
+      if [ -e "$retired" ]; then
+        code=ENOTEMPTY
+        package=claude-code
+        if [ "$SCENARIO" = other-error ]; then code=EACCES; fi
+        if [ "$SCENARIO" = other-package ]; then package=other; fi
+        printf 'npm error code %s\nnpm error syscall rename\nnpm error path %s/%s\nnpm error dest %s\n' "$code" "$scope" "$package" "$retired" >&2
+        return 190
+      fi
+      if [ "$SCENARIO" = retry-failed ]; then return 41; fi
+      printf '#!/bin/sh\necho 9.8.7\n' > "$HOME/.local/bin/claude"
+      chmod +x "$HOME/.local/bin/claude";;
+    *) return 42;;
+  esac
+}
+cage_install_tool claude`)
+			cmd.Env = append(os.Environ(), "HOME="+dir, "SCENARIO="+scenario)
+			out, err := cmd.CombinedOutput()
+			wantStatus, wantAttempts := 190, 1
+			switch scenario {
+			case "interrupted":
+				wantStatus, wantAttempts = 0, 2
+			case "retry-failed":
+				wantStatus, wantAttempts = 41, 2
+			}
+			attempts, _ := os.ReadFile(filepath.Join(dir, "attempts"))
+			if cmd.ProcessState.ExitCode() != wantStatus || strings.Count(string(attempts), "attempt") != wantAttempts {
+				t.Fatalf("attempts %q, exit %v\n%s", attempts, err, out)
+			}
+			scope := filepath.Join(dir, ".local/lib/node_modules/@anthropic-ai")
+			if data, err := os.ReadFile(filepath.Join(scope, ".claude-code-QqQQqQqQ/data")); err != nil || string(data) != "untouched\n" {
+				t.Fatal("unrelated directory changed", err)
+			}
+			if wantStatus != 0 {
+				if data, err := os.ReadFile(filepath.Join(scope, ".claude-code-svH1UjLz/data")); err != nil || string(data) != "saved\n" {
+					t.Fatal("failed install lost old package", err)
+				}
+			}
+		})
+	}
+}

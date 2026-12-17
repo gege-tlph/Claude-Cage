@@ -33,6 +33,8 @@ const TOOLS = {
   checklist: { label: "查看检查清单", icon: <ListChecks size={15} /> },
   // 设置 › 关于, where the environment components are updated.
   "settings:about": { label: "查看并更新", icon: <RefreshCw size={15} />, settings: true },
+  // 更新环境工具 itself, as 设置 › 关于 runs it (failure-flows.mjs).
+  "update-tools": { label: "更新环境工具", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   "settings:network": { label: "网络与代理", icon: <Globe2 size={15} />, settings: true },
   "settings:dns": { label: "加密 DNS", icon: <SlidersHorizontal size={15} />, settings: true },
   "settings:project": { label: "环境与恢复", icon: <RotateCcw size={15} />, settings: true },
@@ -98,6 +100,17 @@ function ToolButton({ name, primary, onTool, labels, held = false }) {
   }
   return <ActionButton className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
     disabled={held && name !== "diagnostics" && phase.phase === "idle"} onClick={run}>{label}</ActionButton>;
+}
+
+// FailureTools are a failure's tool buttons without the card, under a
+// failure shown as one line of text (a session that did not open). Only the
+// tools onTool runs are offered.
+export function FailureTools({ tools = [], onTool, busy = false }) {
+  const shown = tools.filter((name) => TOOLS[name]?.waits && name !== "diagnostics");
+  if (!shown.length) return null;
+  return <span className="failure-tools-inline">
+    {shown.map((name) => <ToolButton key={name} name={name} onTool={onTool} labels={{}} held={busy} />)}
+  </span>;
 }
 
 // localizeFailure translates a failure's text: the backend's templates, then

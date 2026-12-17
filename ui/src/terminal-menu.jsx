@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
 import { useTranslation } from "./interface-language.mjs";
+import { accountName, usePrivacyMask } from "./privacy-mask.mjs";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
 import { focusChecked, MenuGroup, moveFocus, RadioItem, SwitchItem } from "./popup-menu";
 import { TERMINAL_LIMIT } from "./session-order.mjs";
@@ -12,6 +13,8 @@ import {
   defaultTerminalAccount,
   eligibleAutoAccounts,
   reconcileTerminalAccount,
+  terminalWorktreeNameProblem,
+  terminalWorktreeRequest,
 } from "./terminal-menu-state.mjs";
 import { composingKey } from "./ime-key.mjs";
 
@@ -23,6 +26,7 @@ import { composingKey } from "./ime-key.mjs";
 // (browserSignIn).
 export function TerminalMenu({ choice, busy, installRunning = false, atLimit = false, profiles, usesOfficialCLI, projects, onProject, onClose, onSelect }) {
   const tr = useTranslation();
+  const masked = usePrivacyMask();
   // An account browser not yet signed in has no Code login to start with
   // (upstream 3fef1ebc).
   const codeAccounts = useMemo(() => profiles.accounts?.filter((profile) => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
@@ -31,6 +35,9 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
   const [configuring, setConfiguring] = useState(false);
   const [account, setAccount] = useState("auto");
   const [handoff, setHandoff] = useState(false);
+  const [worktree, setWorktree] = useState(false);
+  const [worktreeName, setWorktreeName] = useState("");
+  const worktreeField = useRef(null);
   const manualAccount = useRef(false);
   const manualHandoff = useRef(false);
   const close = useRef(onClose);
@@ -118,6 +125,8 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     manualAccount.current = false;
     manualHandoff.current = false;
     applyAccount(defaultTerminalAccount(codeAccounts));
+    setWorktree(false);
+    setWorktreeName("");
     setConfiguring(true);
     void profiles.load();
   };
@@ -137,9 +146,13 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
     const handoffNote = account === "login" ? "登录后按该账号的接续分组查找备用账号。"
       : hasBackup ? "使用同一接续分组内的可用账号。"
       : "目前没有同组备用账号。在账号管理中设置接续分组并启用备用账号后生效。";
-    const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${a.label}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
+    const accountLabel = (a) => `#${String(a.number).padStart(2, "0")} ${accountName(a, masked)}${a.status === "ready" ? "" : " · " + tr("需要登录")}`;
     const signInWaits = (a) => installRunning && browserSignIn(a);
     const chosenWaits = signInWaits(accounts.find(a => a.id === account));
+    const worktreeProblem = worktree ? terminalWorktreeNameProblem(worktreeName, choice.path) : "";
+    const worktreeInvalid = Boolean(worktreeProblem);
+    const createDisabled = busy || chosenWaits || (autoDisabled && account === "auto") || worktreeInvalid;
+    const create = () => onSelect("claude", account, handoff, terminalWorktreeRequest(worktree, worktreeName));
     return float(<div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
       role="group" aria-label={tr("新建 Claude Code 终端")}>
       <div className="popup-menu-scroll">
@@ -156,9 +169,21 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
       <SwitchItem checked={handoff} disabled={busy} label={tr("额度用尽后自动接续")}
         onChange={checked => { manualHandoff.current = true; setHandoff(checked); }} />
       {handoff && <p className="popup-menu-note">{tr(handoffNote)}</p>}
+      <SwitchItem checked={worktree} disabled={busy} label={tr("独立工作树")}
+        title={tr("在项目的 .claude/worktrees/ 下新建 Git 工作树，Claude 在里面工作")}
+        onChange={checked => { setWorktree(checked); if (checked) requestAnimationFrame(() => worktreeField.current?.focus()); }} />
+      {worktree && <div className="terminal-worktree-name">
+        <input ref={worktreeField} type="text" value={worktreeName} disabled={busy} maxLength={64}
+          spellCheck={false} autoComplete="off" aria-label={tr("工作树名称")} placeholder={tr("自动")}
+          title={tr("英文字母、数字、- 和 _，字母或数字开头，最多 64 个字符，不能全是数字")}
+          aria-invalid={worktreeInvalid || undefined} aria-describedby={worktreeInvalid ? "terminal-worktree-state" : undefined}
+          onChange={event => setWorktreeName(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && !composingKey(event) && !createDisabled) { event.preventDefault(); create(); } }} />
+        {worktreeInvalid && <small id="terminal-worktree-state" role="status">{worktreeProblem === "reserved" ? tr("Windows 保留名称") : tr("名称无效")}</small>}
+      </div>}
       <div className="popup-menu-footer">
-        <button type="button" className="primary" disabled={busy || chosenWaits || (autoDisabled && account === "auto")}
-          onClick={() => onSelect("claude", account, handoff)}>{tr("创建 Claude Code 终端")}</button>
+        <button type="button" className="primary" disabled={createDisabled}
+          onClick={create}>{tr("创建 Claude Code 终端")}</button>
       </div>
     </div>);
   }

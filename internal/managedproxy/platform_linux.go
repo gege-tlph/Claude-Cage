@@ -239,6 +239,8 @@ func startLinuxCore(ctx context.Context, profile string, s Store) (err error) {
 	if err := Write(path, b); err != nil {
 		return err
 	}
+	// A record that cannot be written is removed: no node is then pending.
+	_ = s.RecordStart(profile)
 	_ = os.Remove(Socket(profile))
 	log := CoreLogStream(diagnostics.New(profile), profile, "warn")
 

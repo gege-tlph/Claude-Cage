@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +46,9 @@ type proxyInput struct {
 	Port       int                     `json:"port"`
 	Server     string                  `json:"server"`
 	ServerPort int                     `json:"server_port"`
+	// RealityMLKEM sets a VLESS REALITY node's support-x25519mlkem768:
+	// "source" follows the source, "on" and "off" are kept across refreshes.
+	RealityMLKEM string `json:"reality_mlkem"`
 	// Action may repeat the operation named by the request path, which
 	// scripted callers tend to send (#763); a different value is rejected.
 	Action string `json:"action"`
@@ -203,6 +204,21 @@ func (s *Server) refreshChangesNodesInUse(next managedproxy.Store) bool {
 	return false
 }
 
+// editChangesNodesInUse says an edit of a node changes what the core dials
+// now: the environment's route, Ferry's chain and 前置 included, with every
+// candidate of a 前置 group, or the route of an account, now or at the last
+// apply. Unreadable, it counts as in use.
+func (s *Server) editChangesNodesInUse(next managedproxy.Store) bool {
+	saved, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return true
+	}
+	scope := s.nodeScope(nil)
+	scope.AccountRoutes = append(scope.AccountRoutes, saved.AccountRoutes...)
+	changed, err := saved.ChangesNodesInUse(next, scope)
+	return err != nil || changed
+}
+
 // proxyInUse says applying new nodes now would cut something off: the
 // environment runs, its network is open and the core carries a connection.
 func (s *Server) proxyInUse() bool {
@@ -349,9 +365,13 @@ func networkNotRestored(err error) error {
 // subscription can contain node credentials and must not be sent to the UI.
 type pendingProxyRefresh struct {
 	jobID, sourceID, sourceURL, revision string
-	updated                              time.Time
-	data                                 []byte
-	usage                                string
+	// localHandle: the content-bound handle of the configuration a local
+	// import read. Only an import-local with that handle may confirm it, and
+	// a pending refresh (empty) only a refresh.
+	localHandle string
+	updated     time.Time
+	data        []byte
+	usage       string
 }
 
 func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
@@ -368,14 +388,31 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	blocked := p.BlockedNodes()
 	sources := []any{}
 	ferry := s.ferryRelaySources(p)
+	listed := map[string]map[string]any{}
 	for _, src := range p.Sources {
 		nodes := []any{}
 		for _, n := range src.Nodes {
 			node := map[string]any{"id": n.ID, "name": n.Name, "type": n.Type}
+			listed[n.ID] = node
+			if n.SupportsRealityMLKEM() {
+				mode := "source"
+				if n.RealityMLKEM != nil {
+					mode = "off"
+					if *n.RealityMLKEM {
+						mode = "on"
+					}
+				}
+				node["reality_mlkem"] = mode
+			}
 			if src.URL == "" {
 				// Local nodes can be edited in place, so the form shows their
 				// address. Credentials and other options are never returned.
-				node["server"], node["port"] = n.Config["server"], n.Config["port"]
+				// A WireGuard node with several peers is changed through YAML.
+				if server, port, ok := n.SingleAddress(); ok {
+					node["server"], node["port"] = server, port
+				} else {
+					node["multiple_endpoints"] = true
+				}
 			}
 			if reason := blocked[n.ID]; reason != "" {
 				node["blocked_reason"] = reason
@@ -395,7 +432,17 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_, appliedErr := managedproxy.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision)
 	active := appliedErr == nil
-	running := managedproxy.Running(ctx, s.profile, p)
+	running := proxyCoreRunning(ctx, s.profile, p)
+	if active && running {
+		// A node saved without a restart of the core: 待应用 until it starts.
+		if pending, err := p.Pending(s.profile); err == nil {
+			for id, node := range listed {
+				if pending.Node(id) {
+					node["pending"] = true
+				}
+			}
+		}
+	}
 	state, label := "unconfigured", "尚未配置"
 	_, selected := p.Find(p.Selected)
 	if selected {
@@ -468,6 +515,13 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(routeErr, managedproxy.ErrLocalProxyNode) {
 			state, label = "migration_required", "需要迁移代理节点"
 		}
+	} else if state == "stopped" {
+		// The core of the rolled-back route did not start: that job's error
+		// is the reason it is stopped.
+		last := s.jobs.snapshot()
+		if last.Kind == "proxy" && last.stoppedProxyRevision == p.Revision && p.Revision != "" {
+			routeError = last.Error
+		}
 	}
 	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": true, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
@@ -503,7 +557,8 @@ func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	pauseVersion := s.safety.pauseVersion
 	s.mu.Unlock()
-	s.launchRequest(w, r, "proxy", func() error { return proxyActionFailure(action, s.changeProxy(action, input, &pauseVersion)) })
+	lead := s.proxyLeadAction(action, input)
+	s.launchRequest(w, r, "proxy", func() error { return proxyActionFailure(lead, s.changeProxy(action, input, &pauseVersion)) })
 }
 
 // Every operation that validates or starts the bundled core fails before a job
@@ -515,7 +570,7 @@ var proxyCoreActions = map[string]bool{"import": true, "import-local": true, "re
 // workbench keep their wording, and translation. Checks against saved sources
 // and nodes stay in changeProxy, which runs serialized with other operations.
 func checkProxyInput(action string, in proxyInput) error {
-	if in.ConfirmRefresh != "" && (action != "refresh" || in.Content != "" || in.URL != "" || in.HostDownload) {
+	if in.ConfirmRefresh != "" && (action != "refresh" && action != "import-local" || in.Content != "" || in.URL != "" || in.HostDownload) {
 		return errors.New("确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh")
 	}
 	switch action {
@@ -561,12 +616,20 @@ func checkProxyInput(action string, in proxyInput) error {
 			if in.NodeID == "" {
 				return errors.New("缺少 node_id：请填写 proxy.status 返回的节点 ID")
 			}
-			server := strings.Trim(strings.TrimSpace(in.Server), "[]")
-			if len(server) > 253 || net.ParseIP(server) == nil && !nodeHostname.MatchString(server) {
-				return errors.New("服务器地址无效，请填写 IP 地址或域名")
+			switch in.RealityMLKEM {
+			case "":
+			case "source", "on", "off":
+				// The key exchange alone; an address with it is checked below.
+				if in.Server == "" && in.ServerPort == 0 {
+					return nil
+				}
+			default:
+				return errors.New("reality_mlkem 只能选择 source、on 或 off")
 			}
-			if in.ServerPort < 1 || in.ServerPort > 65535 {
-				return errors.New("节点端口应为 1–65535")
+			// The same check as import: brackets only around an IPv6
+			// address, an international name in its ASCII form.
+			if _, err := managedproxy.NormalizeNodeAddress(in.Server, in.ServerPort); err != nil {
+				return err
 			}
 		}
 	case "select":
@@ -684,12 +747,21 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	ctx := s.operationContext()
 	// Nobody asked for this change and waits for its result.
 	automatic := resumeVersion == nil
+	var localHandle string
 	if action == "import-local" {
+		localHandle = in.ID
 		// Resolve the content-bound handle again inside the serialized job.
 		// Never accept a path, subscription URL, or raw node secrets from the UI.
+		confirm := in.ConfirmRefresh
 		in, err = s.localProxyConfig(in.ID)
 		if err != nil {
 			return err
+		}
+		if confirm != "" {
+			// Re-importing a saved local source that dropped a hop of the
+			// applied route is confirmed as a refresh is: the content that
+			// job read replaces the source and the route is cleared (#1574).
+			action, in = "refresh", proxyInput{ID: in.ID, ConfirmRefresh: confirm}
 		}
 	}
 	if action == "stop" {
@@ -744,7 +816,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if automatic && action == "restart" {
 			return s.applyAutomatically(p, cfg)
 		}
-		return s.applyProxy(p, cfg, resumeVersion, action != "restart")
+		return s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion, selectExit: action != "restart"})
 	}
 	_, oldRouteErr := p.Route()
 	migrating := errors.Is(oldRouteErr, managedproxy.ErrLocalProxyNode)
@@ -787,31 +859,44 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	} else if action == "edit-node" {
 		// Address and port of a locally imported node can change in place; the
 		// credentials and protocol options stay as imported (#204). Nodes of a
-		// subscription are rewritten by its next refresh, so they are refused.
+		// subscription are rewritten by its next refresh, so only their REALITY
+		// key exchange choice, which a refresh keeps, can be set.
+		if err := checkProxyInput(action, in); err != nil {
+			return err
+		}
 		if index < 0 {
 			return errors.New("订阅来源不存在")
 		}
-		if p.Sources[index].URL != "" {
+		src := &p.Sources[index]
+		if src.URL != "" && in.Server != "" {
 			return errors.New("订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点")
 		}
-		server := strings.Trim(strings.TrimSpace(in.Server), "[]")
-		if len(server) > 253 || net.ParseIP(server) == nil && !nodeHostname.MatchString(server) {
-			return errors.New("服务器地址无效，请填写 IP 地址或域名")
-		}
-		if in.ServerPort < 1 || in.ServerPort > 65535 {
-			return errors.New("节点端口应为 1–65535")
-		}
-		found := false
-		for i, n := range p.Sources[index].Nodes {
-			if n.ID == in.NodeID {
-				config := maps.Clone(n.Config)
-				config["server"], config["port"] = server, in.ServerPort
-				p.Sources[index].Nodes[i].Config = config
-				found = true
+		var node *managedproxy.Node
+		for i := range src.Nodes {
+			if src.Nodes[i].ID == in.NodeID {
+				node = &src.Nodes[i]
+				break
 			}
 		}
-		if !found {
+		if node == nil {
 			return errors.New("节点不存在")
+		}
+		if in.RealityMLKEM != "" {
+			if !node.SupportsRealityMLKEM() {
+				return errors.New("仅支持为 VLESS REALITY 节点设置密钥交换方式")
+			}
+			node.RealityMLKEM = nil
+			if in.RealityMLKEM != "source" {
+				enabled := in.RealityMLKEM == "on"
+				node.RealityMLKEM = &enabled
+			}
+		}
+		if in.Server != "" {
+			// The server and port the node dials: a WireGuard node's one
+			// peer. SetNodeAddress checks them as import does.
+			if err := p.SetNodeAddress(*node, in.Server, in.ServerPort); err != nil {
+				return err
+			}
 		}
 		candidate := p
 		if candidate.Selected == "" {
@@ -842,13 +927,19 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		usage := ""
 		if action == "refresh" {
 			if index < 0 {
+				if localHandle != "" {
+					return localImportConfirmExpired()
+				}
 				return errors.New("订阅来源不存在")
 			}
 			src := p.Sources[index]
 			if in.ConfirmRefresh != "" {
 				pending := s.pendingProxyRefresh
-				if pending == nil || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
+				if pending == nil || pending.localHandle != localHandle || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
 					pending.sourceURL != src.URL || !pending.updated.Equal(src.Updated) || pending.revision != p.Revision {
+					if localHandle != "" {
+						return localImportConfirmExpired()
+					}
 					return errors.New("这次更新的确认已过期，请重新更新来源")
 				}
 				data, usage = pending.data, pending.usage
@@ -939,13 +1030,14 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if next, followed := s.ferryFollowExitOn(action, p, index, in, data, usage); followed {
 			p = next
 		} else if prunedRelayNodes, err = importSource(in.Name, in.URL, data, in.ID, in.Interval, usage); err != nil {
-			// A manual update keeps what it downloaded for the user's
-			// confirmation (confirm_refresh), in memory only.
+			// A manual update, or a local import of a saved source, keeps
+			// what it read for the user's confirmation (confirm_refresh), in
+			// memory only.
 			var removed *managedproxy.RouteRemovedError
-			if action == "refresh" && resumeVersion != nil && errors.As(err, &removed) {
+			if (action == "refresh" || action == "import-local") && index >= 0 && resumeVersion != nil && errors.As(err, &removed) {
 				src := p.Sources[index]
 				s.pendingProxyRefresh = &pendingProxyRefresh{
-					jobID: s.jobs.execution().id, sourceID: src.ID, sourceURL: src.URL,
+					localHandle: localHandle, jobID: s.jobs.execution().id, sourceID: src.ID, sourceURL: src.URL,
 					updated: src.Updated, revision: p.Revision, data: data, usage: usage,
 				}
 			}
@@ -957,13 +1049,16 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			s.proxySourceFailure(in.ID, err)
 			return err
 		}
+		added := p.Sources[len(p.Sources)-1]
+		if index >= 0 && in.ID != "" {
+			added = p.Sources[index]
+		}
+		if resumeVersion != nil {
+			s.jobs.execution().importedProxySource(added)
+		}
 		candidate := p
 		if _, ok := candidate.Find(candidate.Selected); !ok || migrating {
 			// Validate new nodes without switching the saved environment chain.
-			added := p.Sources[len(p.Sources)-1]
-			if index >= 0 && in.ID != "" {
-				added = p.Sources[index]
-			}
 			// The first node that is a valid exit on its own. A local relay
 			// listed first is only a hop, and must not roll back the whole
 			// source (#595); validation then does not depend on YAML order.
@@ -1010,6 +1105,19 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			}
 			return p.Save(s.profile)
 		}
+		if action == "edit-node" {
+			// Editing a node never ends a pause, as updating its source does
+			// not. A node nothing dials now is saved without restarting the
+			// core, so no connection through it is cut off.
+			resumeVersion = nil
+			if !s.editChangesNodesInUse(p) {
+				if err = p.Save(s.profile); err != nil {
+					return err
+				}
+				s.setMessage("节点已保存，代理核心下次启动时应用")
+				return nil
+			}
+		}
 		if action == "refresh" && in.ConfirmRefresh == "" {
 			if s.runtimeUnchanged(p) {
 				running := s.proxyCoreRuns(ctx, p)
@@ -1024,7 +1132,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				switch {
 				case !running && userStarted:
 					// Nothing to cut off: start the core that stopped.
-					return s.applyProxy(p, cfg, nil, false)
+					return s.applyProxy(p, cfg, proxyApplyOptions{})
 				case !running && s.proxyCoreWanted():
 					// So do Cage's own updates, but not one that was stopped
 					// on purpose.
@@ -1080,7 +1188,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if automatic {
 			err = s.applyAutomatically(p, cfg)
 		} else {
-			err = s.applyProxy(p, cfg, resumeVersion, false)
+			err = s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion})
 		}
 		if err != nil {
 			return err
@@ -1133,10 +1241,16 @@ func (s *Server) closeProxyGate(reason string) error {
 	return s.revokeNetworkNow(reason, false)
 }
 
-func (s *Server) activateProxy(p managedproxy.Store, old cage.Config) (returned error) {
-	// The explicit start operation already requested networking. A pause made
-	// after that request must survive any core recovery within the start.
-	return s.applyProxy(p, old, nil, false)
+type proxyApplyOptions struct {
+	// resumeVersion is set only by an explicit request to resume networking.
+	// Without it a pause stays, including one made during environment
+	// startup while the core restarts.
+	resumeVersion *uint64
+	// selectExit takes the exit policy the newly selected node carries.
+	selectExit bool
+	// checkAfterAttach keeps the gate closed after the core restarts. The
+	// environment's start checks the network once its services answer.
+	checkAfterAttach bool
 }
 
 // applyAutomatically is applyProxy for a change Cage makes by itself. Nobody
@@ -1148,7 +1262,7 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	s.mu.Lock()
 	recheck := s.recovery.RunID != "" || s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateOpen
 	s.mu.Unlock()
-	err := s.applyProxy(p, cfg, nil, false)
+	err := s.applyProxy(p, cfg, proxyApplyOptions{})
 	if err == nil || !recheck || errors.Is(err, context.Canceled) || !s.vmRunning() {
 		return err
 	}
@@ -1171,7 +1285,7 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	return err
 }
 
-func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion *uint64, selectExit bool) (returned error) {
+func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyApplyOptions) (returned error) {
 	ctx := s.operationContext()
 	previous, err := managedproxy.Load(s.profile)
 	if err != nil {
@@ -1215,7 +1329,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	}()
 	p.Revision = managedproxy.Token()
 	cfg := old
-	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, selectExit)
+	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, opt.selectExit)
 	if err := p.Save(s.profile); err != nil {
 		return err
 	}
@@ -1225,6 +1339,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return err
 	}
 	if err := startProxyCore(ctx, s.profile, p); err != nil {
+		s.jobs.execution().proxyCoreStopped(previous.Revision)
 		return err
 	}
 	committed = true
@@ -1232,8 +1347,8 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	s.coreRestart.stopped, s.coreRestart.armed = false, false
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
-	if resumeVersion != nil {
-		if err := s.resumeNetworkIntentAt(*resumeVersion); err != nil {
+	if opt.resumeVersion != nil {
+		if err := s.resumeNetworkIntentAt(*opt.resumeVersion); err != nil {
 			return err
 		}
 	}
@@ -1259,7 +1374,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 			return err
 		}
 		s.publishGate(state)
-		if paused {
+		if paused || opt.checkAfterAttach {
 			return nil
 		}
 		s.setMessage("节点已应用，正在重新检查环境出口…")
@@ -1269,10 +1384,11 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return s.startEnvironment(false)
 	}
 	s.setMessage("节点已应用；启动环境后完成联网检查")
+	if opt.resumeVersion != nil {
+		s.jobs.execution().proxyCheckWaits()
+	}
 	return nil
 }
-
-var nodeHostname = regexp.MustCompile(`^(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$`)
 
 // Delay targets. A single target can time out through a working node (for
 // example when the exit's route to one CDN is degraded), so a timeout on the
@@ -1325,6 +1441,17 @@ type proxyDelayResult struct {
 	Delay  int    `json:"delay,omitempty"`
 	Target string `json:"target,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Failure: the DelayFailure code (unloaded, timeout, upstream), if any.
+	Failure string `json:"failure,omitempty"`
+}
+
+// delayFailureCode is the fixed code of a delay test that failed, or "".
+func delayFailureCode(err error) string {
+	var failure *managedproxy.DelayFailure
+	if errors.As(err, &failure) {
+		return failure.Code
+	}
+	return ""
 }
 
 type proxyDelayReply struct {
@@ -1374,6 +1501,9 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
+			if code := delayFailureCode(err); code != "" {
+				w.Header().Set("X-Cage-Proxy-Delay", code)
+			}
 			requestError(w, err)
 			return
 		}
@@ -1427,7 +1557,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 				delay, target, err := measureProxyDelay(r.Context(), s.profile, id)
 				results[i] = proxyDelayResult{NodeID: id, Delay: delay, Target: delayTarget(target)}
 				if err != nil {
-					results[i] = proxyDelayResult{NodeID: id, Error: err.Error()}
+					results[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}
 				}
 			}
 		}()
@@ -1543,10 +1673,16 @@ func (s *Server) refreshProxySubscriptions() {
 	s.dropStaleRefreshes(p)
 	// A source whose update is put off is not downloaded again meanwhile;
 	// the other sources are.
-	for _, src := range p.Sources {
+	for i, src := range p.Sources {
 		if s.deferredProxyRefreshes[src.ID] == nil && src.URL != "" && src.Interval > 0 && time.Since(src.Updated) >= time.Duration(src.Interval)*time.Hour && time.Since(src.Attempted) > 15*time.Minute {
 			if _, err := p.Route(); errors.Is(err, managedproxy.ErrLocalProxyNode) {
 				return
+			}
+			// Nothing is attempted while its route is not up (startup
+			// included): the source stays due for the next round instead of
+			// failing and waiting 15 minutes.
+			if !s.subscriptionRouteReady(p, i) {
+				continue
 			}
 			// Downloads the way a manual update does (subscriptionsViaNode).
 			_, _ = s.submitJob("proxy-update", func() error {
@@ -1569,6 +1705,26 @@ func (s *Server) refreshProxySubscriptions() {
 			return proxyActionFailure("refresh", s.changeProxy("refresh", proxyInput{ID: next.sourceID, deferred: next}, nil))
 		})
 	}
+}
+
+// subscriptionRouteReady: a scheduled download of source index can go now.
+// One over this computer's network always can. One through the applied node
+// (subscriptionsViaNode) or the Ferry source's through its 前置 needs that
+// route applied and its core answering.
+func (s *Server) subscriptionRouteReady(p managedproxy.Store, index int) bool {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return false
+	}
+	if ferrySourceIndex(p, loadFerryState(s.profile)) != index && !s.subscriptionsViaNode(cfg) {
+		return true
+	}
+	if s.proxyStore.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*time.Second)
+	defer cancel()
+	return proxyCoreRunning(ctx, s.profile, p)
 }
 
 // Before serving requests, retire an older core that could still expose local

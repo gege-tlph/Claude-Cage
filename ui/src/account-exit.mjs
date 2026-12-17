@@ -35,18 +35,24 @@ export function viaForExit(sources, exit, via) {
 // to the closing of the account's Desktop, and its browser when it has one
 // ("-desktop": no browser), or both;
 // "-default": the restored default Desktop signed in as the account closes
-// too (review S4). routeConsent is what the reply sends once the user agreed.
+// too (review S4); "-browser-default" and "-default-only": the account's own
+// Desktop is the default Desktop, which closes with its browser or alone.
+// routeConsent is what the reply sends once the user agreed.
 export function routeConsent(recovery) {
   switch (recovery) {
     case "account-route-confirm": return { confirm_apply: true };
     case "account-route-confirm-close":
     case "account-route-confirm-close-default":
     case "account-route-confirm-close-desktop":
-    case "account-route-confirm-close-desktop-default": return { confirm_close: true };
+    case "account-route-confirm-close-desktop-default":
+    case "account-route-confirm-close-browser-default":
+    case "account-route-confirm-close-default-only": return { confirm_close: true };
     case "account-route-confirm-restart-close":
     case "account-route-confirm-restart-close-default":
     case "account-route-confirm-restart-close-desktop":
-    case "account-route-confirm-restart-close-desktop-default": return { confirm_apply: true, confirm_close: true };
+    case "account-route-confirm-restart-close-desktop-default":
+    case "account-route-confirm-restart-close-browser-default":
+    case "account-route-confirm-restart-close-default-only": return { confirm_apply: true, confirm_close: true };
     default: return null;
   }
 }

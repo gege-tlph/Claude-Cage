@@ -160,6 +160,11 @@ func TestBaseCloudInitAPTProgress(t *testing.T) {
 		{relay("Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages.diff/Index [63.3 kB]"), index},
 		{relay("Ign:7 https://mirrors.ustc.edu.cn/debian trixie InRelease"), index},
 		{"[cloud-init] Get:3 http://deb.debian.org/debian trixie/main Sources [10.5 MB]", index},
+		// The first boot's dependencies download through apt_get_progress (lima 0072).
+		{relay("+ apt_get_progress update -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false -o Acquire::Languages=none"), index},
+		{relay("apt-get update: 42.5% downloaded"), index},
+		{relay("+ apt_get_progress install -y --no-upgrade --no-install-recommends -q --download-only rsync"), deps},
+		{relay("apt-get install: 7.0% downloaded"), deps},
 		{relay("+ apt-get install -y --no-upgrade --no-install-recommends -q rsync"), deps},
 		{relay("Need to get 445 kB of archives."), deps},
 		{relay("Get:1 http://deb.debian.org/debian trixie/main amd64 rsync amd64 3.4.1+ds1-5 [445 kB]"), deps},
@@ -180,6 +185,8 @@ func TestBaseCloudInitAPTProgress(t *testing.T) {
 		relay("Fetched 10.6 MB in 3min 2s (58.1 kB/s)"),
 		relay("Cloud-init v. 25.1.4 running 'modules:final' at Wed, 26 Nov 2026 02:00:00 +0000."),
 		relay("Err:3 http://deb.debian.org/debian trixie/main Sources"),
+		relay("apt-get upgrade: 10.0% downloaded"),
+		relay("++ apt-get -o APT::Status-Fd=3 update"),
 		// Cage's own setup script installs later, under its own labels.
 		"Get:3 http://deb.debian.org/debian trixie/main Sources [10.5 MB]",
 		"Setting up rsync (3.4.1+ds1-5) ...",
@@ -279,5 +286,56 @@ func TestSetupProgressNamesTheDisplayParts(t *testing.T) {
 	}
 	if p := parseSetupProgress("CAGE_STEP gpu-packages"); p != nil {
 		t.Fatalf("a start's step read as install progress: %+v", p)
+	}
+}
+
+// A resumed installation says so, and a package lock wait shows over the
+// step it interrupted until other output follows (UB18).
+func TestSetupProgressFollowsResumeAndLockWaits(t *testing.T) {
+	var m jobManager
+	var op sync.Mutex
+	var labels []string
+	var phases []string
+	_, err := m.submit(&op, "start", 0, nil, nil, func() error {
+		e := m.execution()
+		e.setSetupProgress(&SetupProgress{Phase: "image", System: "debian-13", Label: "正在准备 Debian 13 镜像"})
+		for _, line := range []string{
+			"Resuming installation in the existing base VM...",
+			"Finishing an interrupted package installation...",
+			"dpkg: error: dpkg frontend lock was locked by /usr/bin/unattended-upgrade process with pid 812",
+			"Another package manager is running; waiting for it to finish (0s of 300s)...",
+			"Another package manager is running; waiting for it to finish (5s of 300s)...",
+			"Setting up openbox (3.6.1-12) ...",
+			"Installing base packages...",
+			"Waiting for another package manager to release the APT lock (0s of 300s)...",
+			"",
+			"Hit:1 https://deb.debian.org/debian trixie InRelease",
+			"CAGE_TOOL_BYTES chromium.deb 5 10",
+			"Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 812 (unattended-upgr)...",
+			"Reading package lists...",
+		} {
+			_, _ = e.Write([]byte(line + "\n"))
+			p := m.snapshot().SetupProgress
+			labels = append(labels, p.Label)
+			phases = append(phases, p.Phase)
+		}
+		data, _ := json.Marshal(m.snapshot().SetupProgress)
+		if strings.Contains(string(data), "efore") {
+			t.Errorf("the interrupted step reached the interface: %s", data)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &m)
+	want := []string{"正在继续安装", "正在继续安装", "正在继续安装", "正在等待软件包锁", "正在等待软件包锁", "正在继续安装",
+		"正在安装 Linux 基础软件包", "正在等待软件包锁", "正在等待软件包锁", "正在安装 Linux 基础软件包",
+		"正在下载 Chromium 浏览器", "正在等待软件包锁", "正在下载 Chromium 浏览器"}
+	if strings.Join(labels, "|") != strings.Join(want, "|") {
+		t.Fatalf("labels:\n%q\nwant:\n%q", labels, want)
+	}
+	if phases[0] != "packages" || phases[3] != "packages" || phases[11] != "packages" {
+		t.Fatalf("phases: %q", phases)
 	}
 }

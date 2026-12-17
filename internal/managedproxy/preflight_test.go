@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -149,6 +151,20 @@ func TestHelperPreflightCore(t *testing.T) {
 		if mode == "fail-validate" {
 			os.Exit(5)
 		}
+		if mode == "early-exit" {
+			fmt.Fprintln(os.Stderr, "starting configuration test")
+			os.Exit(1)
+		}
+		if mode == "unreadable-file" {
+			fmt.Fprintf(os.Stderr, "time=now level=error msg=\"read %s: is a directory\"\n", configPath)
+		}
+		if mode == "invalid-config" {
+			fmt.Fprintln(os.Stderr, `time=now level=error msg="proxy 0: unsupport proxy type: invalid"`)
+		}
+		if mode == "invalid-config" || mode == "unreadable-file" || mode == "summary-only" {
+			fmt.Fprintf(os.Stderr, "configuration file %s test failed\n", configPath)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	if mode == "fail-start" {
@@ -229,14 +245,14 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		preflightPhysicalInterface, preflightCorePath = oldIface, oldCore
 	})
 	mockHostNetwork(t, nil, func(netip.Addr) (netip.Addr, bool) { return netip.Addr{}, false })
-	preflightPhysicalInterface = func(context.Context) (string, error) { return "en0", nil }
+	preflightPhysicalInterface = func(context.Context, string) (string, error) { return "en0", nil }
 	preflightCorePath = func() (string, error) { return wrapper, nil }
 
 	candidate := s
 	candidate.BootstrapDNS = []string{"https://223.6.6.6/dns-query", "https://1.12.12.12/dns-query"}
 	candidate.GuestDNS = []string{"https://dns.quad9.net/dns-query"}
 
-	preflight, err := StartPreflight(t.Context(), profile, candidate)
+	preflight, err := StartPreflight(t.Context(), profile, candidate, "")
 	if err != nil {
 		t.Fatalf("StartPreflight failed: %v", err)
 	}
@@ -333,7 +349,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	unready, err := StartPreflight(ctx, profile, candidate)
+	unready, err := StartPreflight(ctx, profile, candidate, "")
 	if unready != nil {
 		unready.Close()
 		t.Fatal("returned a candidate endpoint without a listening proxy")
@@ -342,12 +358,45 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		t.Fatalf("control-only proxy: %v", err)
 	}
 
-	// Validation failure cleans up and returns the standard validation error.
-	if err := os.WriteFile(modeFile, []byte("fail-validate"), 0600); err != nil {
-		t.Fatal(err)
+	// An exit code, even 1 with a startup log, isn't a verdict on the
+	// candidate. Only a rejection of this file should suggest editing it.
+	for _, tc := range []struct {
+		mode    string
+		code    int
+		message string
+	}{
+		{"fail-validate", 5, "没有完成配置校验（退出码 5）"},
+		{"early-exit", 1, "没有完成配置校验（退出码 1）"},
+		{"summary-only", 1, "没有完成配置校验"},
+		{"unreadable-file", 1, "没有完成配置校验"},
+		{"invalid-config", 1, "核对节点协议和参数"},
+	} {
+		if err := os.WriteFile(modeFile, []byte(tc.mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := StartPreflight(t.Context(), profile, candidate, "")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != tc.code || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), profile) {
+			t.Errorf("%s: want status %d and %q without private paths, got %v", tc.mode, tc.code, tc.message, err)
+		}
+		if tc.mode != "invalid-config" && err != nil && strings.Contains(err.Error(), "原配置已保留") {
+			t.Errorf("%s: the validator cannot know which settings have been saved: %v", tc.mode, err)
+		}
 	}
-	if _, err := StartPreflight(t.Context(), profile, candidate); err == nil || !strings.Contains(err.Error(), "未通过配置校验") {
-		t.Fatalf("expected validation error, got %v", err)
+	events, readErr := diagnostics.New(profile).EventsSince(time.Time{}, "proxy-validation")
+	if readErr != nil || !slices.ContainsFunc(events, func(e diagnostics.Event) bool {
+		return strings.Contains(e.Message, "exit_code=5")
+	}) {
+		t.Errorf("silent validator left no exit code in diagnostics: %v %v", events, readErr)
+	}
+
+	// #1408: failing to launch the executable says nothing about the candidate.
+	missing := filepath.Join(profile, "private-core-path")
+	preflightCorePath = func() (string, error) { return missing, nil }
+	_, err = StartPreflight(t.Context(), profile, candidate, "")
+	preflightCorePath = func() (string, error) { return wrapper, nil }
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "无法启动") || strings.Contains(err.Error(), missing) {
+		t.Errorf("launch failure misreported: %v", err)
 	}
 
 	// Early process exit fails promptly (does not wait 15s) and cleans up.
@@ -355,10 +404,72 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		t.Fatal(err)
 	}
 	started := time.Now()
-	if _, err := StartPreflight(t.Context(), profile, candidate); err == nil {
+	if _, err := StartPreflight(t.Context(), profile, candidate, ""); err == nil {
 		t.Fatal("expected early exit error")
 	} else if time.Since(started) > 5*time.Second {
 		t.Fatalf("early exit waited too long: %v", time.Since(started))
+	}
+}
+
+// fakeCoreValidation stands in for the core's check of a configuration
+// (validateCoreConfig, run as TestMain's -t -d dir -f config), as the mode
+// file in dir says.
+func fakeCoreValidation(dir string) int {
+	mode, _ := os.ReadFile(filepath.Join(dir, "fake-validation-mode"))
+	switch strings.TrimSpace(string(mode)) {
+	case "hang":
+		time.Sleep(time.Minute)
+	case "exit-2":
+		fmt.Fprintln(os.Stderr, "starting configuration test")
+		return 2
+	}
+	return 0
+}
+
+// A check that did not finish says so, with its limit or exit code, as an
+// error the caller can name: not a start of the core, and nothing about
+// what the caller kept.
+func TestUnfinishedValidationNamesTheCheck(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, dir := t.TempDir(), t.TempDir()
+	config := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(config, []byte("mixed-port: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	limit := coreValidationTimeout
+	t.Cleanup(func() { coreValidationTimeout = limit })
+	for _, tc := range []struct {
+		mode     string
+		limit    time.Duration
+		timedOut bool
+		code     int
+		text     string
+	}{
+		{"hang", time.Second, true, 0, "代理核心 15 秒内没有完成配置校验"},
+		{"exit-2", time.Minute, false, 2, "代理核心没有完成配置校验（退出码 2）"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "fake-validation-mode"), []byte(tc.mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+		coreValidationTimeout = tc.limit
+		err := validateCoreConfig(t.Context(), profile, exe, dir, config)
+		var unfinished *ValidationUnfinishedError
+		if !errors.As(err, &unfinished) || unfinished.TimedOut != tc.timedOut || unfinished.Code != tc.code {
+			t.Fatalf("%s: %#v", tc.mode, err)
+		}
+		if text := err.Error(); !strings.HasPrefix(text, tc.text) || strings.Contains(text, "启动") || strings.Contains(text, "原配置已保留") {
+			t.Fatalf("%s: %q", tc.mode, text)
+		}
+	}
+	// A finished check without errors passes.
+	if err := os.WriteFile(filepath.Join(dir, "fake-validation-mode"), []byte("pass"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCoreConfig(t.Context(), profile, exe, dir, config); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -396,9 +507,9 @@ func TestStartPreflightWithRealBundledMihomo(t *testing.T) {
 			iface = "lo"
 		}
 	}
-	preflightPhysicalInterface = func(context.Context) (string, error) { return iface, nil }
+	preflightPhysicalInterface = func(context.Context, string) (string, error) { return iface, nil }
 
-	preflight, err := StartPreflight(t.Context(), profile, s)
+	preflight, err := StartPreflight(t.Context(), profile, s, "")
 	if err != nil {
 		t.Fatalf("real mihomo preflight failed: %v", err)
 	}

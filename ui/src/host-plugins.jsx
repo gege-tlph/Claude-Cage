@@ -15,6 +15,7 @@ import "./claude-desktop.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -204,16 +205,22 @@ export function useHostPlugins(active) {
       }
     } catch { /* Stats are optional and must never delay or break loading the market list. */ }
   }, []);
-  const loadMarket = useCallback(async (fresh = false) => {
+  // The host answers with its kept list at once; refreshing says a newer one
+  // is being read, which is asked for again until that read ends.
+  const loadMarket = useCallback(async (fresh = false, quiet = false, tries = 0) => {
     const current = ++marketRevision.current;
-    setMarket(previous => ({ ...previous, loading: true }));
-    void loadMarketStats(fresh);
+    if (!quiet) setMarket(previous => ({ ...previous, loading: true }));
+    if (!quiet) void loadMarketStats(fresh);
     try {
-      const value = await api(`/host-tools/market${fresh ? "?refresh=1" : ""}`);
-      if (mounted.current && current === marketRevision.current) setMarket({ ...value, loading: false, loaded: true });
+      const value = await api(`/host-tools/market${marketQuery(fresh, quiet)}`);
+      if (!mounted.current || current !== marketRevision.current) return;
+      const answer = marketAnswer(value, tries);
+      setMarket(answer.market);
+      if (answer.again) setTimeout(() => {
+        if (mounted.current && current === marketRevision.current) void loadMarket(false, true, tries + 1);
+      }, 1500);
     } catch (e) {
-      if (mounted.current && current === marketRevision.current)
-        setMarket(previous => ({ ...previous, loading: false, loaded: true, missing: e.status === 404, error: e.status === 404 ? "" : e.message }));
+      if (mounted.current && current === marketRevision.current) setMarket(previous => marketRequestFailed(previous, e));
     }
   }, [loadMarketStats]);
   const loadDrafts = useCallback(async () => {
@@ -787,7 +794,7 @@ function Market({ model, onConfirm, onPage }) {
             <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={tr("搜索插件市场")} aria-label={tr("搜索插件市场")} />
           </label>
           {!market.missing && <button type="button" disabled={market.loading} onClick={() => model.loadMarket(true)}>
-            <RefreshCw size={15} className={market.loading ? "spin" : undefined} />{tr("刷新")}
+            <RefreshCw size={15} className={market.loading || market.refreshing ? "spin" : undefined} />{tr("刷新")}
           </button>}
         </div>
         {fetched && !Number.isNaN(fetched.getTime()) && <small className="plugin-market-fetched">{tr("更新于") + " "}{fetched.toLocaleString(activeInterfaceLanguage())}</small>}
@@ -796,8 +803,12 @@ function Market({ model, onConfirm, onPage }) {
         <button type="button" aria-pressed={!chosen} onClick={() => setCategory("")}>{tr("全部")}</button>
         {sections.map(name => <button key={name} type="button" aria-pressed={chosen === name} onClick={() => setCategory(name)}>{tr(categoryNames[name])}</button>)}
       </div>}
-      {market.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("暂时无法读取社区插件")}</strong><p>{localizeBackendMessage(market.error, tr)}</p></div>
-        <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>}
+      {market.failure ? <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
+        <strong>{localizeBackendMessage(market.failure.lead, tr)}{tr("，")}{localizeBackendMessage(market.failure.reason, tr)}{marketKept(market.fetched, tr, activeInterfaceLanguage())}</strong>
+        {market.failure.next && <p>{tr("解决建议")}{tr("：")}{localizeBackendMessage(market.failure.next, tr)}</p>}</div>
+        <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>
+        : market.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("暂时无法读取社区插件")}</strong><p>{localizeBackendMessage(market.error, tr)}</p></div>
+          <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>}
       {updates.length > 0 && <section className="plugin-market-section">
         <h3>{tr("可更新")}<em>{updates.length}</em></h3>
         <div className="plugin-card-grid">{updates.map(card)}</div>

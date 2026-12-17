@@ -311,7 +311,7 @@ func (s *Server) safetyCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pauseNetwork(w http.ResponseWriter, r *http.Request) {
-	if err := s.pauseNetworkNow("已手动暂停外网；离线终端和文件仍可使用"); err != nil {
+	if err := s.revokeNetwork("已手动暂停外网；离线终端和文件仍可使用", true, true); err != nil {
 		requestError(w, err)
 		return
 	}
@@ -323,13 +323,21 @@ func (s *Server) pauseNetworkNow(reason string) error {
 }
 
 func (s *Server) revokeNetworkNow(reason string, pause bool) error {
+	return s.revokeNetwork(reason, pause, false)
+}
+
+// manual marks the user's own pause request, the only caller that may treat a
+// stopped environment without a live controller as already paused.
+func (s *Server) revokeNetwork(reason string, pause, manual bool) error {
 	var intentErr error
+	var generation uint64
 	s.mu.Lock()
 	if pause {
 		s.safety.interruption = nil
 		s.recovery = networkRecovery{}
 		s.networkPaused = true
 		s.safety.pauseVersion++
+		generation = s.safety.pauseVersion
 		intentErr = s.saveNetworkIntentLocked(true)
 	}
 	if s.checkCancel != nil {
@@ -342,14 +350,57 @@ func (s *Server) revokeNetworkNow(reason string, pause bool) error {
 	s.safetyOp.Lock()
 	defer s.safetyOp.Unlock()
 	client, err := s.gateClient()
-	if err != nil {
-		return errors.Join(intentErr, err)
-	}
-	state, err := client.Close(context.Background(), reason)
 	if err == nil {
-		s.publishGate(state)
+		var state cage.GateStatus
+		state, err = client.Close(context.Background(), reason)
+		if err == nil {
+			s.publishGate(state)
+			return intentErr
+		}
+	}
+	missing := errors.Is(err, os.ErrNotExist) || errors.Is(err, cage.ErrGateNotListening)
+	if manual && pause && intentErr == nil && missing && s.pausedWithoutEnvironment(generation, client) {
+		return nil
 	}
 	return errors.Join(intentErr, err)
+}
+
+// pausedWithoutEnvironment reports whether a saved pause has no gate to close.
+// It requires the pause to be the current intent, no lifecycle operation that
+// could start the environment, an authoritative stopped state and no new
+// controller. The caller holds safetyOp.
+func (s *Server) pausedWithoutEnvironment(generation uint64, previous *cage.GateClient) bool {
+	// Jobs take op before safetyOp, so never wait for it here.
+	if !s.op.TryLock() {
+		return false
+	}
+	defer s.op.Unlock()
+	// An admitted job may not hold op yet.
+	if s.busy() {
+		return false
+	}
+	if running, err := controllerVMState(s.profile); err != nil || running {
+		return false
+	}
+	client, err := s.gateClient()
+	if err == nil {
+		// A replacement must receive its own close, even during startup.
+		if previous == nil || *client != *previous {
+			return false
+		}
+		if _, err = client.Status(context.Background()); !errors.Is(err, cage.ErrGateNotListening) {
+			return false
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing || !s.networkPaused || s.networkIntentError != "" || s.safety.pauseVersion != generation {
+		return false
+	}
+	s.safety.Gate = nil
+	return true
 }
 
 func (s *Server) safetyExport(w http.ResponseWriter, r *http.Request) {

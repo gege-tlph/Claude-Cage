@@ -86,6 +86,24 @@ test("English names the system proxy when a host subscription download failed bo
   }
 });
 
+// The Windows update helper names the step its preparation stopped at.
+test("English names the step a Windows update preparation stopped at", () => {
+  setMessages(english);
+  try {
+    for (const [zh, en] of [
+      ["原因是无法验证当前安装，仍在用 0.3.2", "the current installation can't be verified, still using 0.3.2"],
+      ["原因是更新安装包没有通过校验，仍在用 0.3.2", "the update package failed verification, still using 0.3.2"],
+      ["重试更新，会重新下载安装包", "Retry the update; the package is downloaded again"],
+      ["原因是无法确认发起更新的进程，仍在用 0.3.2", "the process that started the update can't be confirmed, still using 0.3.2"],
+      ["原因是无法备份当前应用，仍在用 0.3.2", "the current app can't be backed up, still using 0.3.2"],
+    ]) {
+      assert.equal(localizeBackendMessage(zh, translate), en);
+    }
+  } finally {
+    setMessages({});
+  }
+});
+
 test("an allocation failure lists each account's reason in English", () => {
   setMessages(english);
   try {

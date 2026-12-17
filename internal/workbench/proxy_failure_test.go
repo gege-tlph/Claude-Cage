@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -256,5 +257,56 @@ func selectTestNode(t *testing.T, s *Server, name string) {
 	p.Selected = p.Sources[len(p.Sources)-1].Nodes[0].ID
 	if err := p.Save(s.profile); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A configuration check of the core that did not finish names the check,
+// its limit or exit code, and that the configuration in use is kept; the
+// retry of the operation goes before 导出诊断包. Text a caller wrapped it in
+// stays as written.
+func TestUnfinishedValidationIsThreePart(t *testing.T) {
+	timedOut := &managedproxy.ValidationUnfinishedError{TimedOut: true}
+	exited := &managedproxy.ValidationUnfinishedError{Code: 2}
+	for _, tc := range []struct {
+		name    string
+		failure error
+		lead    string
+		reason  string
+		tools   []string
+	}{
+		{"import", proxyActionFailure("import", timedOut), "导入订阅失败", "原因是代理核心 15 秒内没有完成配置校验，原配置已保留", []string{"diagnostics"}},
+		{"route", proxyActionFailure("route", exited), "", "原因是代理核心没有完成配置校验（退出码 2），原配置已保留", []string{"reapply", "diagnostics"}},
+		{"start", knownFailure("start", exited), "", "原因是代理核心没有完成配置校验（退出码 2），原配置已保留", []string{"start", "diagnostics"}},
+	} {
+		f, ok := usererror.AsFailure(tc.failure)
+		if !ok || f.Lead != tc.lead || f.Reason != tc.reason || f.Next != "重试" || !slices.Equal(f.Tools, tc.tools) {
+			t.Errorf("%s: %+v", tc.name, f)
+		}
+	}
+	wrapped := fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", timedOut)
+	if _, ok := usererror.AsFailure(knownFailure("settings", wrapped)); ok {
+		t.Fatal("a wrapped check lost the text around it")
+	}
+}
+
+// An import whose check does not finish leaves the saved sources as they were.
+func TestUnfinishedValidationKeepsTheSources(t *testing.T) {
+	s := testServer(t)
+	before, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validate := validateProxyCore
+	t.Cleanup(func() { validateProxyCore = validate })
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error {
+		return &managedproxy.ValidationUnfinishedError{TimedOut: true}
+	}
+	err = proxyActionFailure("import", s.changeProxy("import", proxyInput{Name: "新来源", Content: `proxies: [{name: b, type: socks5, server: 192.0.2.9, port: 1}]`}, nil))
+	if f, ok := usererror.AsFailure(err); !ok || f.Lead != "导入订阅失败" || !strings.Contains(f.Reason, "原配置已保留") {
+		t.Fatalf("failure %v", err)
+	}
+	after, err := managedproxy.Load(s.profile)
+	if err != nil || len(after.Sources) != len(before.Sources) || after.Revision != before.Revision {
+		t.Fatalf("the sources changed: %d → %d (%v)", len(before.Sources), len(after.Sources), err)
 	}
 }

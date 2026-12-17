@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"path/filepath"
 )
 
 // displayDensity turns "balanced display" (优先流畅) off once for a
@@ -29,23 +28,18 @@ func (s *Server) displayDensity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "屏幕像素比无效", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	next := s.preferences
-	changed := *input.DevicePixelRatio >= highDensityRatio && !next.DisplayDensityChecked
-	if changed {
-		next.DisplayDensityChecked = true
-		next.BalancedDisplay = false
-	}
-	s.mu.Unlock()
-	if changed {
-		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
-			requestError(w, err)
-			return
+	changed := false
+	next, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+		changed = *input.DevicePixelRatio >= highDensityRatio && !p.DisplayDensityChecked
+		if changed {
+			p.DisplayDensityChecked = true
+			p.BalancedDisplay = false
 		}
-		s.mu.Lock()
-		s.preferences.DisplayDensityChecked = true
-		s.preferences.BalancedDisplay = false
-		s.mu.Unlock()
+		return changed, nil
+	})
+	if err != nil {
+		requestError(w, err)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"changed": changed, "balanced_display": next.BalancedDisplay})

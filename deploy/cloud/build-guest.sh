@@ -89,7 +89,9 @@ read -r cage_cpu_quota cage_cpu_period < "/sys/fs/cgroup$cage_parent/cpu.max"
 }
 cage_network_id=$(engine network create --label "cn.cage.image-build=$cage_build_id" "$cage_network")
 mkdir "$cage_stage/context"
-cp deploy/cloud/Dockerfile.guest deploy/cloud/restore-apt-sources.sh internal/cage/apt-bootstrap.sh "$cage_stage/context/"
+cp deploy/cloud/Dockerfile.guest deploy/cloud/restore-apt-sources.sh "$cage_stage/context/"
+# apt-bootstrap.sh reads its dpkg lock wait from apt-lock.sh.
+cat internal/cage/apt-lock.sh internal/cage/apt-bootstrap.sh > "$cage_stage/context/apt-bootstrap.sh"
 DOCKER_BUILDKIT=0 engine build --cgroup-parent "$cage_slice" --network "$cage_network" \
   "${cage_base_args[@]}" --file "$cage_stage/context/Dockerfile.guest" --tag "$cage_base" "$cage_stage/context" > "$cage_stage/base-build.log" 2>&1
 cage_container_id=$(engine create --name "$cage_builder" --label "cn.cage.image-build=$cage_build_id" \

@@ -8,14 +8,15 @@ import http from "node:http";
 import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, startNavigation } from "./browser-login.mjs";
+import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
-import { BrowserHistory } from "./browser-history.mjs";
+import { BrowserHistory, navigationEntry } from "./browser-history.mjs";
 import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
+import { LoadingPoll } from "./browser-loading.mjs";
 import { nativeInput } from "./native-input.mjs";
 import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
@@ -47,7 +48,8 @@ try {
 } catch {}
 function rememberSelection() {
   const tab = targets.get(activeId);
-  if (tab && !tab.login && !tab.incognito && !tab.routeScoped)
+  // An email sign-in link is not reopened at the next start (eeda42c2).
+  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !magicLinkPage(tab.url))
     try {
       writeFileSync(selectionFile, JSON.stringify({ url: tab.url }), {
         mode: 0o600,
@@ -64,14 +66,16 @@ const splitURL = `chrome-extension://${extensionId}/control.html`;
 const settingsURL = `chrome-extension://${extensionId}/settings.html`;
 const extensionRepairURL = "chrome://extensions/?cage-browser-controller";
 const isSettingsTab = tab => tab.url === settingsURL || tab.url.startsWith(settingsURL + "#");
-const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : tab.url;
+// An email sign-in link's token never leaves the environment (eeda42c2).
+const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : magicLinkPage(tab.url) || tab.url;
 let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
 const favicons = new Map(), faviconRequests = new Map(), documents = new Map();
 // The tabs Chromium shows as loading (split-extension readPaneLoading).
-let loadingTabs = new Set(), loadingRequest = null;
+let loadingTabs = new Set();
 // Tabs newTab made, loading until Chromium's own state covers them: their
-// about:blank is complete before the page is asked for. Settled ones leave at
-// the next read of Chromium's state.
+// about:blank is complete before the page is asked for. Settled ones leave
+// with the answer to the first read of Chromium's state that starts after
+// they settle.
 const openingTabs = new Set(), settledOpenings = new Set();
 // Private tabs, which the split extension does not see: loading from their
 // main frame's Page.frameStartedLoading to its frameStoppedLoading.
@@ -325,6 +329,7 @@ chrome.stdio[4].on("data", (chunk) => {
     } catch {
       continue;
     }
+    if (!event || typeof event !== "object") continue;
     if (event.id) {
       const call = pending.get(event.id);
       if (!call) continue;
@@ -495,8 +500,7 @@ function scheduleSplitMeasure() {
         const [metrics, history] = await Promise.all([
           cdp("Page.getLayoutMetrics", {}, sid), cdp("Page.getNavigationHistory", {}, sid),
         ]);
-        return { width: metrics.cssLayoutViewport.clientWidth, back: history.currentIndex > 0,
-          forward: history.currentIndex < history.entries.length - 1 };
+        return { width: metrics.cssLayoutViewport.clientWidth, ...navigationState(history) };
       }));
       if (pair !== splitView) return;
       const fraction = pages[0].width / (pages[0].width + pages[1].width);
@@ -578,45 +582,43 @@ function refreshFavicon(id) {
   });
 }
 
-// Reads every loading tab again; an answer to an older read is dropped.
-function refreshLoading() {
+// Reads every loading tab once (browser-loading.mjs keeps one read out at a
+// time). The openings settled when the read starts leave with its answer.
+async function readLoading() {
   if (!splitSession) return void releaseOpenings();
-  const request = {};
-  loadingRequest = request;
-  void cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession)
-    .then(({ result }) => {
-      if (loadingRequest !== request) return;
-      if (!Array.isArray(result.value)) return void releaseOpenings();
-      const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
-      const ended = [...loadingTabs].filter(id => !next.has(id));
-      const same = next.size === loadingTabs.size && !ended.length;
-      loadingTabs = next;
-      if (!releaseOpenings() && !same) broadcastState();
-      for (const id of ended) syncTargetInfo(id);
-    }).catch(() => {
-      if (loadingRequest === request) releaseOpenings();
-    }).finally(() => {
-      if (loadingRequest === request) loadingRequest = null;
-    });
+  const settled = [...settledOpenings];
+  try {
+    const { result } = await cdp("Runtime.evaluate", { expression: "readPaneLoading()", awaitPromise: true, returnByValue: true }, splitSession);
+    if (!Array.isArray(result.value)) return void releaseOpenings(settled);
+    const next = new Set(result.value.filter(id => typeof id === "string" && targets.has(id)));
+    const ended = [...loadingTabs].filter(id => !next.has(id));
+    const same = next.size === loadingTabs.size && !ended.length;
+    loadingTabs = next;
+    if (!releaseOpenings(settled) && !same) broadcastState();
+    for (const id of ended) syncTargetInfo(id);
+  } catch {
+    releaseOpenings(settled);
+  }
+}
+// A page that stops loading without committing (a download, an empty or
+// cancelled answer) changes no tab status: read again while a tab loads.
+const loadingPoll = new LoadingPoll({ read: readLoading, pending: () => loadingTabs.size > 0 || openingTabs.size > 0 });
+function refreshLoading() {
+  loadingPoll.request();
 }
 // A new tab's page is asked for: its own loading state takes over.
 function settleOpening(id) {
   settledOpenings.add(id);
   refreshLoading();
 }
-// Drops the settled openings; true when that was published.
-function releaseOpenings() {
-  if (!settledOpenings.size) return false;
-  for (const id of settledOpenings) openingTabs.delete(id);
-  settledOpenings.clear();
+// Drops the given settled openings; true when that was published.
+function releaseOpenings(ids = [...settledOpenings]) {
+  const released = ids.filter(id => settledOpenings.delete(id));
+  if (!released.length) return false;
+  for (const id of released) openingTabs.delete(id);
   broadcastState();
   return true;
 }
-// A page that stops loading without committing (a download, an empty or
-// cancelled answer) changes no tab status: read again while a tab loads.
-setInterval(() => {
-  if (loadingTabs.size || openingTabs.size) refreshLoading();
-}, 1000);
 // A navigation that ends without a page keeps the address and title it
 // started with in Chromium's last targetInfoChanged, though the old page
 // stays: read them again when a tab stops loading.
@@ -670,6 +672,9 @@ async function activate(id, focus = false) {
     console.error("Browser visibility sync deferred during focus:", formatCDPDiagnostic(error));
     await cdp("Target.activateTarget", { targetId: id }).catch(() => {});
   }
+  // A download popup can close while it is being shown; targetDestroyed
+  // has then selected a live tab already.
+  if (!targets.has(id)) throw new Error("Tab no longer exists");
   // Chromium shows the tab from here, so the workbench follows at once. A
   // page still waiting for its site (a link's new tab) answers the session's
   // page calls only when its document arrives.
@@ -839,6 +844,9 @@ async function tabState() {
   await refreshNavigation();
   return publicState();
 }
+function navigationState(history) {
+  return { back: !!navigationEntry(history, -1), forward: !!navigationEntry(history, 1) };
+}
 async function refreshNavigation() {
   const id = activeId, sequence = ++navigationSequence;
   if (!targets.has(id)) return;
@@ -846,11 +854,7 @@ async function refreshNavigation() {
     const history = await cdp("Page.getNavigationHistory", {}, await session(id));
     // A slow response for an earlier navigation must not replace newer state.
     if (id !== activeId || sequence !== navigationSequence || !targets.has(id)) return;
-    navigation = {
-      id,
-      back: history.currentIndex > 0,
-      forward: history.currentIndex < history.entries.length - 1,
-    };
+    navigation = { id, ...navigationState(history) };
     broadcastState();
   } catch {
     // Keep the last confirmed state while the browser is temporarily unavailable.
@@ -858,7 +862,7 @@ async function refreshNavigation() {
 }
 function displayTitle(tab) {
   if (isSettingsTab(tab)) return "设置";
-  if (tab.login) return "账号授权";
+  if (tab.login || magicLinkPage(tab.url)) return "账号授权";
   if (tab.url === "about:blank") return "新标签页";
   const title = tab.title;
   if (
@@ -886,6 +890,7 @@ function publicState() {
       id: t.targetId,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
+      emailVerification: t.emailVerification || Boolean(magicLinkPage(t.url)) || undefined,
       resumeAuthorization: t.resumeAuthorization || undefined,
       title: displayTitle(t),
       url: publicURL(t),
@@ -1078,13 +1083,20 @@ const server = http.createServer(async (req, res) => {
       // Load only for a phone operation, keeping desktop startup independent.
       const { PhoneBrowser } = await import("./browser-phone.mjs");
       phoneBrowser ??= new PhoneBrowser({ binary: browserBinary });
+      const op = req.url.slice("/phone-browser/".length);
+      // An open whose caller went away stops launching and closes what it started.
+      const controller = op === "open" ? new AbortController() : null;
+      const cancel = () => controller.abort();
+      if (controller) {
+        if (res.destroyed) return;
+        res.once("close", cancel);
+      }
       try {
-        const op = req.url.slice("/phone-browser/".length);
-        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input)));
+        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input, controller?.signal)));
       } catch (error) {
         res.writeHead([403, 409, 410, 503].includes(error.status) ? error.status : 400);
         res.end(JSON.stringify({ error: error.message }));
-      }
+      } finally { res.off("close", cancel); }
       return;
     }
     if (req.url === "/desktop-focus") {
@@ -1095,6 +1107,19 @@ const server = http.createServer(async (req, res) => {
     // A plugin desktop application took a sign-in link (guest-open.sh).
     if (req.url === "/app-focus") {
       broadcastState(false, false, true);
+      res.end('{"ok":true}');
+      return;
+    }
+    // An account's browser asked to open (desktop-auth-browser.py): only
+    // the display's ID crosses the event stream; sign-in links stay in the
+    // account's display (b1b9c671).
+    if (req.url === "/account-browser") {
+      if (!/^[a-f0-9]{24}$/.test(input.account) || !events.size) {
+        res.writeHead(409);
+        res.end("{}");
+        return;
+      }
+      for (const stream of events) stream.write("event: account-browser\ndata: " + JSON.stringify({ id: input.account }) + "\n\n");
       res.end('{"ok":true}');
       return;
     }
@@ -1137,7 +1162,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(failure.status);
         res.end(JSON.stringify({ error: failure.error, stage: failure.stage, code: failure.code }));
       };
-      if (typeof input.timezone !== "string" || input.timezone.length > 128) {
+      if (typeof input?.timezone !== "string" || !input.timezone || input.timezone.length > 128) {
         reply(classifyAuditFailure(new Error("诊断时区无效")));
         return;
       }
@@ -1169,14 +1194,13 @@ const server = http.createServer(async (req, res) => {
       const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
       if (req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
         const external = req.url === "/new" && !isClaudeSignIn(input.url);
-        const privateLogin = !external && !existsSync("/etc/workbench/login-browser-mode");
         openingTargets++;
         try {
           return await loginBrowser.open(input.login || randomUUID(), input.url, async tab => {
             targets.set(tab.targetId, loginBrowser.tab(tab));
             await activate(tab.targetId, true);
             return session(tab.targetId);
-          }, { private: privateLogin, route: input.route, account: input.account, external });
+          }, { private: false, route: input.route, account: input.account, external });
         } finally {
           openingTargets--;
         }
@@ -1204,6 +1228,13 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/reload-unreachable")
         return reloadUnreachableTabs({ tabs: [...targets.values()], cdp, session, skip: isEditorTab });
       if (req.url === "/settings") return browserSettings(input.mode || "general");
+      // Read when 返回登录窗口 opens on an email verification page: the HTTP
+      // status of its failed check only (eeda42c2).
+      if (req.url === "/login-status") {
+        const tab = targets.get(input.id);
+        if (!tab || !(tab.emailVerification || magicLinkPage(tab.url))) return {};
+        return verificationStatus(cdp, await session(input.id));
+      }
       if (req.url === "/info") {
         const { product, protocolVersion } = await cdp("Browser.getVersion");
         return { product, protocolVersion };
@@ -1333,7 +1364,7 @@ const server = http.createServer(async (req, res) => {
         case "/forward": {
           const sid = await session(id),
             h = await cdp("Page.getNavigationHistory", {}, sid),
-            entry = h.entries[h.currentIndex + (req.url === "/back" ? -1 : 1)];
+            entry = navigationEntry(h, req.url === "/back" ? -1 : 1);
           if (entry)
             await cdp(
               "Page.navigateToHistoryEntry",
@@ -1355,9 +1386,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     // A browser command that timed out is the browser busy, not a request
-    // the browser refused.
+    // the browser refused. /audit answers its fixed fields for every
+    // failure, a body that did not parse included.
     const timeout = classifyAuditFailure(error);
-    if (timeout.code === "cdp_timeout") {
+    if (req.url === "/audit" || timeout.code === "cdp_timeout") {
       res.writeHead(timeout.status);
       res.end(JSON.stringify({ error: timeout.error, stage: timeout.stage, code: timeout.code }));
       return;

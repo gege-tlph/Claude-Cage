@@ -34,10 +34,17 @@ delegated() {
   done
 }
 preflight() {
+  # Non-interactive SSH sessions may leave the system tool directories out of
+  # PATH; the engine's own PATH has them. The change stays local to the probe.
+  local PATH="$PATH:/usr/sbin:/sbin"
   [[ $(uname -s) == Linux && $(uname -m) == x86_64 && $(id -u) != 0 ]] || exit 61
   [[ -c /dev/fuse && -c /dev/net/tun && -f /sys/fs/cgroup/cgroup.controllers ]] || exit 62
-  for tool in newuidmap newgidmap iptables ip tar sha256sum systemctl flock; do command -v "$tool" >/dev/null || exit 62; done
+  for tool in iptables ip; do command -v "$tool" >/dev/null || exit 81; done
+  for tool in newuidmap newgidmap tar sha256sum systemctl flock; do command -v "$tool" >/dev/null || exit 62; done
   systemctl --user show-environment >/dev/null || exit 63
+  # systemctl reaches the user manager on its private socket even without the
+  # session bus that the engine's systemd cgroup driver needs.
+  [[ -S "/run/user/$(id -u)/bus" ]] || exit 80
   delegated || exit 77
   for map in /etc/subuid /etc/subgid; do
     awk -F: -v user="$(id -un)" -v uid="$(id -u)" '($1==user || $1==uid) && $3>=65536 {ok=1} END {exit !ok}' "$map" || exit 62
