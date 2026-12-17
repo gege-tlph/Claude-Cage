@@ -71,7 +71,7 @@ type serialStart struct {
 // a start that gave the guest the host's processor, which is WHPX's
 // (cpuchoice).
 func serialOffset(instanceDir string) serialStart {
-	f, err := os.Open(filepath.Join(instanceDir, filenames.SerialLog))
+	f, err := openConsole(filepath.Join(instanceDir, filenames.SerialLog))
 	if err != nil {
 		return serialStart{}
 	}
@@ -176,7 +176,7 @@ func qemuNamedCause(agent []byte) bool {
 // readConsole: the serial console written since start (all of it when the
 // log is another file or was started again), at most its last 4 MiB.
 func readConsole(instanceDir string, start serialStart) []byte {
-	f, err := os.Open(filepath.Join(instanceDir, filenames.SerialLog))
+	f, err := openConsole(filepath.Join(instanceDir, filenames.SerialLog))
 	if err != nil {
 		return nil
 	}
