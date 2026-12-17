@@ -59,7 +59,7 @@ try {
   // or opened after; the number, the note and the command name stay.
   const mask = page.getByRole("button", { name: "隐私打码", exact: true });
   const shows = (text) => card().evaluate((el, text) => [el.textContent, ...[...el.querySelectorAll("*")]
-    .flatMap(node => [node.getAttribute("title"), node.getAttribute("aria-label"), node.value])].some(value => value?.includes(text)), text);
+    .flatMap(node => [node.getAttribute("title"), node.getAttribute("aria-label"), node.value])].some(value => typeof value === "string" && value.includes(text)), text);
   const masked = async () => {
     assert.equal(await valueFor("Claude 邮箱").textContent(), "••••••");
     assert.equal(await shows(original.email), false);
