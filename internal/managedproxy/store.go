@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -652,6 +653,52 @@ func (s Store) runtimeWithSocket(socketPath string) ([]byte, error) {
 	// protocol and TLS setup into the node's displayed HTTP latency.
 	config["unified-delay"] = true
 	return yaml.Marshal(config)
+}
+
+// ChangesNodesInUse says next, s with nodes edited, renders the core
+// differently where something dials now: a proxy nodesInUse names for scope
+// (the environment's route with every 前置 candidate, the account routes in
+// use, each with the hops it dials through), or any part of the config
+// beside the proxies. A node nothing dials can change without restarting the
+// core; it takes effect at the core's next start.
+func (s Store) ChangesNodesInUse(next Store, scope NodeScope) (bool, error) {
+	render := func(p Store) (map[string]any, map[string]any, error) {
+		data, err := p.runtimeWithSocket("")
+		if err != nil {
+			return nil, nil, err
+		}
+		var config map[string]any
+		if err := yaml.Unmarshal(data, &config); err != nil {
+			return nil, nil, err
+		}
+		proxies := map[string]any{}
+		list, _ := config["proxies"].([]any)
+		for _, item := range list {
+			if proxy, ok := item.(map[string]any); ok {
+				name, _ := proxy["name"].(string)
+				proxies[name] = proxy
+			}
+		}
+		return config, proxies, nil
+	}
+	before, beforeProxies, err := render(s)
+	if err != nil {
+		return true, err
+	}
+	after, afterProxies, err := render(next)
+	if err != nil {
+		return true, err
+	}
+	used := runtimeNodesInUse(before, scope)
+	maps.Copy(used, runtimeNodesInUse(after, scope))
+	for name := range used {
+		if !reflect.DeepEqual(beforeProxies[name], afterProxies[name]) {
+			return true, nil
+		}
+	}
+	delete(before, "proxies")
+	delete(after, "proxies")
+	return !reflect.DeepEqual(before, after), nil
 }
 
 func routeHasIPv6Server(route []string, nodes map[string]map[string]any) bool {

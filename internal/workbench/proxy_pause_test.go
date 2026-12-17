@@ -275,3 +275,102 @@ func TestManualProxySelectionMayResumeExistingPause(t *testing.T) {
 		t.Fatal("explicit node resume was not durable", err)
 	}
 }
+
+// Saving a node's REALITY key exchange never ends a pause. A node nothing
+// dials is only saved: the core keeps running, and an open network stays
+// open. A node of the route restarts the core, and the pause still stays.
+func TestEditNodeKeepsPauseAndRestartsOnlyForNodesInUse(t *testing.T) {
+	const reality = "vless://0b1e2a3c-0000-4000-8000-000000000003@r.example.com:443?security=reality&pbk=private-test-key#R"
+	setup := func(t *testing.T, onRoute bool) (*Server, *cage.EgressGate, *int, *int, string) {
+		t.Helper()
+		s, gate := interfaceMonitorServer(t)
+		grantTestGate(t, gate)
+		s.publishGate(gate.Status())
+		p, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Import("订阅", "https://sub.example.com/x", []byte(reality), "remote", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		node := p.Sources[len(p.Sources)-1].Nodes[0].ID
+		if onRoute {
+			p.Selected = node
+		}
+		if err := p.Save(s.profile); err != nil {
+			t.Fatal(err)
+		}
+		validate, start, running, check, core := validateProxyCore, startProxyCore, proxyCoreRunning, safetyCheckAfterApply, proxyCorePath
+		t.Cleanup(func() {
+			validateProxyCore, startProxyCore, proxyCoreRunning, safetyCheckAfterApply, proxyCorePath = validate, start, running, check, core
+		})
+		proxyCorePath = func() (string, error) { return "mihomo", nil }
+		proxyCoreRunning = func(context.Context, string, managedproxy.Store) bool { return true }
+		validateProxyCore = func(_ context.Context, profile string, candidate managedproxy.Store) error {
+			_, err := candidate.Runtime(profile)
+			return err
+		}
+		starts, checks := 0, 0
+		startProxyCore = func(context.Context, string, managedproxy.Store) error { starts++; return nil }
+		safetyCheckAfterApply = func(*Server) error { checks++; return nil }
+		return s, gate, &starts, &checks, node
+	}
+	edit := func(t *testing.T, s *Server, node string) managedproxy.Store {
+		t.Helper()
+		body := `{"id":"remote","node_id":"` + node + `","reality_mlkem":"off"}`
+		if w := request(s, "POST", "/api/proxy/edit-node", s.origin, body, true); w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+			t.Fatal(job.Error)
+		}
+		p, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, _ := p.Find(node)
+		if saved.RealityMLKEM == nil || *saved.RealityMLKEM {
+			t.Fatal("the key exchange was not saved")
+		}
+		return p
+	}
+	paused := func(s *Server) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.networkPaused
+	}
+
+	t.Run("node nothing dials, paused", func(t *testing.T) {
+		s, gate, starts, checks, node := setup(t, false)
+		pauseProxyNetwork(t, s)
+		p := edit(t, s, node)
+		if !paused(s) || gate.Status().Mode != cage.GateClosed {
+			t.Fatal("saving the node ended the pause")
+		}
+		if *starts != 0 || *checks != 0 || p.Revision != "test-revision" {
+			t.Fatalf("the core was restarted: %d starts, %d checks, revision %q", *starts, *checks, p.Revision)
+		}
+	})
+	t.Run("node nothing dials, network open", func(t *testing.T) {
+		s, gate, starts, checks, node := setup(t, false)
+		before := gate.Status()
+		edit(t, s, node)
+		if after := gate.Status(); after.Mode != cage.GateOpen || after.Epoch != before.Epoch {
+			t.Fatalf("saving a node nothing dials closed the network: %+v", after)
+		}
+		if *starts != 0 || *checks != 0 {
+			t.Fatalf("the core was restarted: %d starts, %d checks", *starts, *checks)
+		}
+	})
+	t.Run("node of the route, paused", func(t *testing.T) {
+		s, gate, starts, checks, node := setup(t, true)
+		pauseProxyNetwork(t, s)
+		p := edit(t, s, node)
+		if *starts != 1 || p.Revision == "test-revision" {
+			t.Fatalf("the route's node was not applied: %d starts, revision %q", *starts, p.Revision)
+		}
+		if !paused(s) || gate.Status().Mode != cage.GateClosed || *checks != 0 {
+			t.Fatalf("applying the route's node ended the pause: %d checks", *checks)
+		}
+	})
+}

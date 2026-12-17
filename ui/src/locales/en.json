@@ -2927,6 +2927,7 @@
   "节点字段 {0} 存在重复写法，请仅保留一种": "Node field {0} is written more than one way. Keep only one",
   "节点已应用，正在重新检查环境出口…": "Node applied; rechecking the environment exit…",
   "节点已应用；启动环境后完成联网检查": "Node applied; the network check finishes after the environment starts",
+  "节点已保存，代理核心下次启动时应用": "Node saved; it applies at the proxy core's next start",
   "节点服务器缺失或过长": "Node server missing or too long",
   "节点未包含在更新中": "Node not included in the update",
   "节点未载入核心；请先应用节点以载入当前列表": "Nodes aren't loaded in the core; apply a node first to load the current list",

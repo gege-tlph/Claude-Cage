@@ -204,6 +204,21 @@ func (s *Server) refreshChangesNodesInUse(next managedproxy.Store) bool {
 	return false
 }
 
+// editChangesNodesInUse says an edit of a node changes what the core dials
+// now: the environment's route, Ferry's chain and 前置 included, with every
+// candidate of a 前置 group, or the route of an account, now or at the last
+// apply. Unreadable, it counts as in use.
+func (s *Server) editChangesNodesInUse(next managedproxy.Store) bool {
+	saved, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return true
+	}
+	scope := s.nodeScope(nil)
+	scope.AccountRoutes = append(scope.AccountRoutes, saved.AccountRoutes...)
+	changed, err := saved.ChangesNodesInUse(next, scope)
+	return err != nil || changed
+}
+
 // proxyInUse says applying new nodes now would cut something off: the
 // environment runs, its network is open and the core carries a connection.
 func (s *Server) proxyInUse() bool {
@@ -1070,6 +1085,19 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				return err
 			}
 			return p.Save(s.profile)
+		}
+		if action == "edit-node" {
+			// Editing a node never ends a pause, as updating its source does
+			// not. A node nothing dials now is saved without restarting the
+			// core, so no connection through it is cut off.
+			resumeVersion = nil
+			if !s.editChangesNodesInUse(p) {
+				if err = p.Save(s.profile); err != nil {
+					return err
+				}
+				s.setMessage("节点已保存，代理核心下次启动时应用")
+				return nil
+			}
 		}
 		if action == "refresh" && in.ConfirmRefresh == "" {
 			if s.runtimeUnchanged(p) {
