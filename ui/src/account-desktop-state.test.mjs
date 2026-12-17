@@ -6,6 +6,7 @@ import {
   canDeleteDesktop,
   claudeDesktopUpdateEventAction,
   desktopClipboardState,
+  desktopDialogTitles,
   desktopInstances,
   desktopMergeNoticeTarget,
   desktopLabel,
@@ -27,6 +28,7 @@ import {
   removeDesktopPane,
 } from "./account-desktop-state.mjs";
 import { setMessages } from "./message-catalog.mjs";
+import { MASKED_NAME, dialogTitle } from "./privacy-mask.mjs";
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
@@ -365,4 +367,24 @@ test("an account browser's own display is no Desktop instance (upstream b1b9c671
   // A Desktop opened on the browser's display shares it, and counts.
   const shared = { ...catalog, instances: [defaultEntry, { ...browser, browser_standalone: false }] };
   assert.equal(visibleDesktopCount(shared), 2);
+});
+
+test("the sole Desktop's tooltip and the Desktop confirm titles follow the privacy mask, numbers kept", () => {
+  const email = "lin@example.com";
+  const bound = { id: "c".repeat(24), number: 3, label: email, email, running: true };
+  assert.equal(flatDesktopTooltip(bound, "默认 Desktop", false), `Claude Desktop · #03 ${email}`);
+  assert.equal(flatDesktopTooltip(bound, "默认 Desktop", true), `Claude Desktop · #03 ${MASKED_NAME}`);
+  // A name the user gave stays.
+  assert.equal(flatDesktopTooltip(instanceA, "默认 Desktop", true), "Claude Desktop · #01 工作账号");
+  for (const template of ["关闭 {0}？", "删除 {0}？"]) {
+    // Opened unmasked, then masked: the open dialog switches to privateTitle.
+    const opened = desktopDialogTitles(template, bound, false);
+    assert.ok(opened.title.includes(email));
+    assert.ok(!dialogTitle(opened, true).includes(email));
+    assert.equal(dialogTitle(opened, true), template.replace("{0}", `#03 ${MASKED_NAME}`));
+    assert.equal(dialogTitle(opened, false), opened.title);
+    // Opened masked: neither title names the email, unmasked later or not.
+    const hidden = desktopDialogTitles(template, bound, true);
+    for (const masked of [true, false]) assert.ok(!dialogTitle(hidden, masked).includes(email));
+  }
 });

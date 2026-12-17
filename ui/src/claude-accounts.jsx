@@ -9,7 +9,7 @@ import { waitForJob } from "./failure-flows.mjs";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { accountName, accountNameOrNumber, accountRedactor, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { accountEmail, accountName, accountNameOrNumber, accountRedactor, noteDraft, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 // Ordinary reads never start an upstream usage query.
@@ -437,7 +437,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
           {active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
           <button type="button" className="icon-button claude-profile-edit" disabled={busy} aria-label={tr("修改 {0} 的备注", (displayName))}
             title={tr("账号备注")}
-            onClick={() => { setLabel(profile.label === profile.email ? "" : profile.label || ""); setRenaming(true); }}><Pencil size={13} /></button>
+            onClick={() => { setLabel(noteDraft(profile, masked)); setRenaming(true); }}><Pencil size={13} /></button>
         </div>}
         <div className="claude-profile-meta">
           <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
@@ -480,7 +480,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
         <dl className="claude-account-details">
           {!!profile.number && <div><dt>{tr("Cage lite 编号")}</dt><dd><bdi>{accountNumber(profile.number)}</bdi></dd></div>}
           <div><dt>{tr("Cage ID")}</dt><dd><code dir="ltr">{profile.id}</code></dd></div>
-          <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{profile.email}</bdi> : "—"}</dd></div>
+          <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{accountEmail(profile, masked)}</bdi> : "—"}</dd></div>
         </dl>
         {profile.source === "managed" && !profile.code_unlinked && (
           <label className="check-line claude-history-separate"

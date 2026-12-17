@@ -38,6 +38,7 @@ import {
   addDesktopBeside,
   canDeleteDesktop,
   desktopClipboardState,
+  desktopDialogTitles,
   desktopInstances,
   desktopLabel,
   desktopMergeNoticeTarget,
@@ -269,7 +270,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       if (
         action === "stop" &&
         !(await confirm({
-          title: translate("关闭 {0}？", title(account)),
+          ...desktopDialogTitles("关闭 {0}？", account, privacyMasked()),
           body: translate(account.running && account.browser_only
             ? "账号浏览器将关闭，请确认你的工作已保存。"
             : "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
@@ -370,7 +371,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   async function remove(account, anchor = null) {
     if (lock.current) return false;
     const confirmed = await confirm({
-      title: translate("删除 {0}？", title(account)),
+      ...desktopDialogTitles("删除 {0}？", account, privacyMasked()),
       body: account.browser_profile
         ? translate("删除会清除此 Desktop 的资料，账号浏览器的登录和网站数据保留。")
         : account.running
@@ -436,6 +437,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // page shows the veil, the install bar or 未启动 and starts nothing (12-13).
 // renamable: 重命名 changes only the Desktop's record, which needs no running
 // environment (action-availability.mjs canRenameDesktop, button audit B4).
+// The privacy mask turns it off: the rename box shows the name, which can be
+// an email (renameUnderMask).
 // showable: a numbered Desktop's row and 向右拆分 only show it, and wait
 // for nothing but the backend (canShowDesktop).
 // AccountBrowserRows: the open account browsers, under 浏览器 in the
@@ -477,7 +480,7 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
 
 export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
-  usePrivacyMask();
+  const masked = usePrivacyMask();
   const { catalog, expanded, panes, pending } = model;
   const [creating, setCreating] = useState(false);
   const [accountID, setAccountID] = useState("");
@@ -552,7 +555,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
           <button
             type="button"
             className="sidebar-link"
-            title={flatDesktopTooltip(sole, tr("默认 Desktop"))}
+            title={flatDesktopTooltip(sole, tr("默认 Desktop"), masked)}
             aria-current={flatSelected ? "page" : undefined}
             disabled={Boolean(pending) || (isDefaultSole ? disabled && !openable : !showable)}
             onClick={openSole}
@@ -656,7 +659,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                     <DesktopRowAction
                       label={tr("重命名")}
                       icon={Pencil}
-                      disabled={Boolean(pending) || !renamable}
+                      disabled={Boolean(pending) || !renamable || masked}
                       onClick={() => onRename(defaultEntry)}
                     />
                   )}
@@ -706,7 +709,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                       <DesktopRowAction
                         label={tr("重命名")}
                         icon={Pencil}
-                        disabled={Boolean(pending) || !renamable}
+                        disabled={Boolean(pending) || !renamable || masked}
                         onClick={() => onRename(a)}
                       />
                     )}

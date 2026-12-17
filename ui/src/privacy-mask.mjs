@@ -69,6 +69,34 @@ export function accountNameOrNumber(account, masked) {
   return accountName(account, masked);
 }
 
+// The account's Claude email as its settings show it: MASKED_NAME while
+// masked, "" when it has none.
+export function accountEmail(account, masked) {
+  const email = String(account?.email || "").trim();
+  return masked && email ? MASKED_NAME : email;
+}
+
+// The text the note editor starts with: the note the user gave, not the
+// email. While masked, a note with an address in it is not shown there
+// either (accountName shows it as MASKED_NAME).
+export function noteDraft(account, masked) {
+  const label = String(account?.label || "");
+  if (!label || label === account?.email) return "";
+  return masked && label.includes("@") ? "" : label;
+}
+
+// A Desktop's name can be an account's email, and its rename box shows the
+// name in its input: while masked the box does not open, and one already
+// open closes. The caller checks this while rendering too, so the render
+// that turns the mask on never shows the box.
+export const renameUnderMask = (rename, masked) => masked && rename?.desktop ? null : rename;
+
+// A confirm dialog that names an account carries privateTitle, and
+// privateBody when its body names it too. They are chosen while rendering,
+// so a dialog opened before the mask turned on follows it.
+export const dialogTitle = (dialog, masked) => masked && dialog?.privateTitle ? dialog.privateTitle : dialog?.title;
+export const dialogBody = (dialog, masked) => masked && dialog?.privateBody ? dialog.privateBody : dialog?.body;
+
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

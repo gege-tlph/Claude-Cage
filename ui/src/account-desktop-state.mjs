@@ -76,12 +76,19 @@ export function soleDesktopInstance(catalog) {
   return instances.find((item) => item.id !== "default") || null;
 }
 
-export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop") {
+export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop", masked = false) {
   if (!instance) return "Claude Desktop";
   const label = (instance.label || "").trim();
   const hasDetail = Boolean(instance.number > 0 || (label && label !== defaultLabel && label !== "默认 Desktop"));
-  return hasDetail ? `Claude Desktop · ${desktopTitle(instance)}` : "Claude Desktop";
+  return hasDetail ? `Claude Desktop · ${desktopTitle(instance, masked)}` : "Claude Desktop";
 }
+
+// The title of a confirm dialog naming a Desktop (template "关闭 {0}？"),
+// with privateTitle for the privacy mask (dialogTitle in privacy-mask.mjs).
+export const desktopDialogTitles = (template, a, masked = false) => ({
+  title: translate(template, desktopTitle(a, masked)),
+  privateTitle: translate(template, desktopTitle(a, true)),
+});
 
 export function mergedDefaultInstance(catalog) {
   const target = catalog?.redirects?.default;

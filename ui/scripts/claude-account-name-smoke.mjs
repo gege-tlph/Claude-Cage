@@ -54,6 +54,33 @@ try {
   }
   assert.equal(await name().inputValue(), "sarah");
   assert.equal(await card().getByRole("button", { name: "保存名称" }).isDisabled(), true);
+  // The privacy mask: the email leaves the settings, the card's text, titles,
+  // accessible names and input values, whether the settings were open before
+  // or opened after; the number, the note and the command name stay.
+  const mask = page.getByRole("button", { name: "隐私打码", exact: true });
+  const shows = (text) => card().evaluate((el, text) => [el.textContent, ...[...el.querySelectorAll("*")]
+    .flatMap(node => [node.getAttribute("title"), node.getAttribute("aria-label"), node.value])].some(value => value?.includes(text)), text);
+  const masked = async () => {
+    assert.equal(await valueFor("Claude 邮箱").textContent(), "••••••");
+    assert.equal(await shows(original.email), false);
+    assert.equal(await valueFor("Cage lite 编号").textContent(), "#03");
+    assert.equal(await name().inputValue(), "sarah");
+  };
+  await mask.click();
+  await masked();
+  await mask.click();
+  assert.equal(await valueFor("Claude 邮箱").textContent(), original.email);
+  await settings().click();
+  await mask.click();
+  await settings().click();
+  await masked();
+  // The note editor starts with the note, which has no address in it.
+  await card().getByRole("button", { name: "修改 旧备注 的备注" }).click();
+  assert.equal(await card().getByRole("textbox", { name: "账号备注" }).inputValue(), "旧备注");
+  await card().getByRole("button", { name: "取消", exact: true }).click();
+  await mask.click();
+  assert.equal(await valueFor("Claude 邮箱").textContent(), original.email);
+  assert.equal(mutations.length, 0);
   const capture = process.env.CAGE_TEST_CAPTURE;
   if (capture) {
     await mkdir(capture, { recursive: true });

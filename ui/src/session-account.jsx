@@ -103,10 +103,14 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   const sessionPaused = paused || session.paused;
   const occupied = sessionPaused || session.active;
   const switching=sw && sw.phase!=="completed";
-  const targetLabel=labelName(view.candidates.find(a=>a.id===target)?.label || "",masked);
+  const targetName=view.candidates.find(a=>a.id===target)?.label || "";
+  const targetLabel=labelName(targetName,masked);
   const state=session.account_failure?tr("需要处理"):switching?tr("正在交接"):view.unopened?tr("用其他账号继续"):"";
   const handOver=async()=>{
-    if(onConfirm && !(await onConfirm({title:tr("把这段对话交给 {0} 继续？",targetLabel),body:tr("当前终端会结束，这段对话改用 {0} 继续。",targetLabel),confirm:tr("换账号继续")})))return;
+    // privateTitle and privateBody show while the privacy mask is on.
+    const hidden=labelName(targetName,true);
+    if(onConfirm && !(await onConfirm({title:tr("把这段对话交给 {0} 继续？",targetLabel),privateTitle:tr("把这段对话交给 {0} 继续？",hidden),
+      body:tr("当前终端会结束，这段对话改用 {0} 继续。",targetLabel),privateBody:tr("当前终端会结束，这段对话改用 {0} 继续。",hidden),confirm:tr("换账号继续")})))return;
     pending.current ||= {action:"switch",target,request_id:crypto.randomUUID(),source_id:view.source_id,confirm:true,continue:continueTask};
     void change(pending.current);
   };

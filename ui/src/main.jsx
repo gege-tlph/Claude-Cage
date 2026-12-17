@@ -78,8 +78,8 @@ import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
   claudeDesktopUpdateEventAction,
+  desktopDialogTitles,
   desktopLabel,
-  desktopTitle,
   fallbackDesktopInstance,
   workbenchAudioEnabled,
   workbenchClipboardEnabled,
@@ -133,7 +133,7 @@ import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, waitForJob } from "./failure-flows.mjs";
-import { accountName, accountRedactor, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
 import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
 import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
@@ -272,6 +272,9 @@ function App() {
     [transfer, setTransfer] = useState(null),
     [safetyOpen, setSafetyOpen] = useState(false),
     [quitting, setQuitting] = useState(null);
+  // The mask closes an open Desktop rename box (renameUnderMask).
+  useEffect(() => { setRename((current) => renameUnderMask(current, privacyMask)); }, [privacyMask]);
+  const shownRename = renameUnderMask(rename, privacyMask);
   // Each notification counts: one said twice in a row shows and is heard again.
   // tone is "error", "success", "busy" or "info"; without one the text decides.
   const setToast = (text, tone = "", action = null) => {
@@ -638,7 +641,7 @@ function App() {
   }, [status?.account_desktops_supported, accountDesktops.refresh]);
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
-      title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry, privacyMask)) : "关闭 Claude Desktop？",
+      ...(entry?.label ? desktopDialogTitles("关闭 {0}？", entry, privacyMask) : { title: "关闭 Claude Desktop？" }),
       body: "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。",
       confirm: "关闭应用",
       anchor,
@@ -2674,7 +2677,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
-          title={privacyMask && dialog.privateTitle ? dialog.privateTitle : dialog.title}
+          title={dialogTitle(dialog, privacyMask)}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
           footer={
@@ -2692,7 +2695,7 @@ function App() {
           }
         >
           <div className="modal-body">
-            {(Array.isArray(dialog.body) ? dialog.body : [dialog.body]).map((line, index) => <p key={index}>{tr(line)}</p>)}
+            {[dialogBody(dialog, privacyMask)].flat().map((line, index) => <p key={index}>{tr(line)}</p>)}
             {dialog.checks?.length > 0 && <div className="modal-checks">
               {dialog.checks.map(item => {
                 const ticks = dialogTicks(dialog);
@@ -2955,7 +2958,7 @@ function App() {
             defaultDesktopRunning={defaultDesktopRunning}
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
-            onDesktopRename={(desktop) => setRename({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true })}
+            onDesktopRename={(desktop) => setRename(renameUnderMask({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true }, privacyMask))}
             onClaudeDesktop={async () => {
               // Stopped or starting: the page opens under its veil (10a).
               if (!running || desktopVeil === "starting" || desktopVeil === "stopping") {
@@ -3476,7 +3479,7 @@ function App() {
           }}
         />
       )}
-      {rename && (
+      {shownRename && (
         <Modal
           title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.session ? tr("重命名会话") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
