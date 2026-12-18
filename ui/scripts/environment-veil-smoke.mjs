@@ -59,7 +59,9 @@ try {
   await veil.getByRole("button", { name: "启动环境", exact: true }).click();
   await title("正在启动环境").waitFor();
   assert.equal(starts.length, 1);
-  assert.equal(await veil.locator(".environment-veil-detail").innerText(), "正在验证代理出口…");
+  // Until polling sees the accepted start, its own line only repeats the
+  // title and none is shown; the job's step follows.
+  await veil.locator(".environment-veil-detail").getByText("正在验证代理出口…", { exact: true }).waitFor({ timeout: 5000 });
   Object.assign(state.status, { ready: true, vm_running: true, safety: gate("checking") });
   state.tabs = [{ id: "web-2", kind: "web", title: "Example", url: "https://example.com/" }];
   state.active = "web-2";
