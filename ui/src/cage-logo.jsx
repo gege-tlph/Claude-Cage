@@ -10,9 +10,10 @@ import "./crab-motion.css";
 // a still mark. Leaving sleep, it wakes first. intro: the cage shuts as the
 // mark appears (the splash, a veil that does not follow another). hello:
 // the arrival it greets (main.jsx homeVisit); it waves once per arrival,
-// unless asleep. wear: drawn on the crab, moving with it; scene: drawn over
-// the cage, under the z's (the holiday egg, holiday-logo.jsx).
-export function CageLogo({ className = "", label, mood = "", intro = false, hello, wear, scene }) {
+// unless asleep. inside: drawn with the crab, behind the cage's frame and
+// bars; scene: drawn over the cage, under the z's (both for the holiday
+// egg, holiday-logo.jsx).
+export function CageLogo({ className = "", label, mood = "", intro = false, hello, inside, scene }) {
   const shown = useCrabMood(mood);
   const waving = useHello(hello, shown);
   const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
@@ -39,8 +40,8 @@ export function CageLogo({ className = "", label, mood = "", intro = false, hell
           <rect x="36.5" y="66" width="5.8" height="9" />
           <rect x="70.6" y="66" width="4.6" height="9" />
         </g>
-        {wear}
       </g>
+      {inside}
       <rect className="cage-mark-frame" x="7.3" y="12.3" width="85.4" height="73.6" pathLength="100" />
       <rect className="cage-mark-bar cage-mark-bar-1" x="29" y="12" width="5.8" height="74" />
       <rect className="cage-mark-bar cage-mark-bar-2" x="65.2" y="12" width="5.8" height="74" />

@@ -6,8 +6,8 @@ import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
-import { HolidayLogo } from "./holiday-logo.jsx";
-import { HOLIDAY_LINES, holidayOn, holidayPreview } from "./holiday.mjs";
+import { HolidayLogo, todaysHoliday } from "./holiday-logo.jsx";
+import { HOLIDAY_LINES } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { JobBar, useJobClock } from "./job-steps.jsx";
 import { clock } from "./job-steps.mjs";
@@ -72,12 +72,6 @@ export function useEnvironmentInstalled(status, local) {
 }
 
 let lastLine = "";
-
-// Today's holiday, if any; the development server also takes one from the
-// page address (?holiday=christmas or newyear).
-function todaysHoliday() {
-  return (import.meta.env?.DEV && holidayPreview(location.search)) || holidayOn(new Date());
-}
 
 function timeGreeting(hour) {
   if (hour >= 5 && hour < 11) return "早上好";

@@ -10,6 +10,7 @@ const base = (process.env.CAGE_UI_URL || "http://127.0.0.1:5198/").replace(/\/?$
 const lines = {
   christmas: ["圣诞特赦：小螃蟹放风一天", "笼门没锁，圣诞老人干的", "今年的 bug 都打包寄给圣诞老人了", "小螃蟹戴好帽子，横着去过节了", "平安夜，愿你的代码平平安安", "圣诞老人也在排队等编译"],
   newyear: ["新年大赦：小螃蟹出笼一天", "新的一年，bug 少一点，头发多一点", "旧年的 TODO，就留在旧年吧", "跨年请远离生产环境", "新年第一个 commit，写点好的", "小螃蟹出去看烟花了，笼子替它值班"],
+  springfestival: ["新春特赦：小螃蟹出笼拜年", "小螃蟹给你发红包了，里面装的是 bug", "恭喜发财，编译通过", "今年的 bug 留给年兽吧", "过年不加班，代码也回家过年", "财神螃蟹到，横着走进来"],
 };
 
 async function open(query, { reduced = false } = {}) {
@@ -24,14 +25,27 @@ async function open(query, { reduced = false } = {}) {
   });
 }
 
-for (const holiday of ["christmas", "newyear"]) {
+for (const holiday of ["christmas", "newyear", "springfestival"]) {
   const { browser, page, errors } = await open(`?holiday=${holiday}`);
   try {
     const mark = page.locator(`.home-greeting .holiday-mark.holiday-${holiday}`);
     await mark.waitFor();
-    assert.ok(await mark.locator(".holiday-hat rect").count() > 0, `${holiday}: hat`);
+    // In the cage the hat is pressed, drawn behind the cage's frame.
+    const behind = svg => {
+      const wear = svg.querySelector(".holiday-wear-pressed");
+      return Boolean(wear?.querySelector(".holiday-hat rect")) && !svg.querySelector(".holiday-wear-worn")
+        && Boolean(wear.compareDocumentPosition(svg.querySelector(".cage-mark-frame")) & Node.DOCUMENT_POSITION_FOLLOWING);
+    };
+    assert.ok(await mark.evaluate(behind), `${holiday}: hat pressed in the cage`);
+    // The sidebar's mark wears the pressed hat too, and stays still.
+    const small = page.locator(`.sidebar-brand .holiday-small.holiday-${holiday}`);
+    assert.ok(await small.evaluate(behind), `${holiday}: sidebar hat`);
+    assert.equal(await small.evaluate(svg => [...svg.querySelectorAll("*")].some(node => getComputedStyle(node).animationName !== "none")), false, `${holiday}: sidebar still`);
     await page.locator(`.home-greeting .holiday-mark.holiday-escape`).waitFor();
     await page.locator(`.home-greeting .holiday-mark.holiday-out.holiday-show`).waitFor({ timeout: 8000 });
+    // Out of the cage the hat is worn, over the cage.
+    assert.equal(await mark.locator(".holiday-wear-pressed").count(), 0, `${holiday}: pressed hat gone`);
+    assert.ok(await mark.locator(".holiday-wear-worn .holiday-hat rect").count() > 0, `${holiday}: hat worn`);
     const show = holiday === "christmas" ? ".holiday-flake" : ".holiday-burst";
     assert.ok(await mark.locator(show).count() > 0, `${holiday}: show`);
     const quip = await page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
@@ -57,7 +71,7 @@ if (!holidayOn(new Date())) {
   const { browser, page, errors } = await open("");
   try {
     await page.locator(".home-greeting .welcome-logo").waitFor();
-    assert.equal(await page.locator(".holiday-mark").count(), 0);
+    assert.equal(await page.locator(".holiday-mark, .holiday-small").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

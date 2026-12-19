@@ -1,22 +1,42 @@
-// The holiday egg on the home page (holiday-logo.jsx): on Christmas Eve and
-// Christmas Day, and on New Year's Eve and New Year's Day, the crab leaves
-// its cage for the day, wearing a hat, and the greeting's quip is a holiday
-// one. Every other day nothing of it shows. Days follow this computer's
-// local date.
+// The holiday egg (holiday-logo.jsx): on Christmas Eve and Christmas Day,
+// on New Year's Eve and New Year's Day, and on the Spring Festival's eve and
+// first day, the crab wears the holiday's hat. On the home page it breaks
+// out of its cage for the day and the greeting's quip is a holiday one; in
+// the sidebar it only wears the hat. Every other day nothing of it shows.
+// Days follow this computer's local date.
 
-// The holiday on a date: christmas, newyear, or "" for an ordinary day.
+// The Spring Festival's first day (正月初一) by year, month and day, from
+// the published calendar; the eve (除夕) is the day before. The Chinese
+// calendar in Intl is a day off for some years (2027, 2030), so it is not
+// used. After the last year here the Spring Festival shows nothing.
+export const SPRING_FESTIVAL = {
+  2027: [2, 6], 2028: [1, 26], 2029: [2, 13], 2030: [2, 3], 2031: [1, 23],
+  2032: [2, 11], 2033: [1, 31], 2034: [2, 19], 2035: [2, 8], 2036: [1, 28],
+  2037: [2, 15], 2038: [2, 4], 2039: [1, 24], 2040: [2, 12],
+};
+
+// The holiday on a date: christmas, newyear, springfestival, or "" for an
+// ordinary day.
 export function holidayOn(date) {
   const month = date.getMonth() + 1, day = date.getDate();
   if (month === 12 && (day === 24 || day === 25)) return "christmas";
   if ((month === 12 && day === 31) || (month === 1 && day === 1)) return "newyear";
+  const first = SPRING_FESTIVAL[date.getFullYear()];
+  if (first) {
+    const start = new Date(date.getFullYear(), first[0] - 1, first[1] - 1);
+    const end = new Date(date.getFullYear(), first[0] - 1, first[1] + 1);
+    if (date >= start && date < end) return "springfestival";
+  }
   return "";
 }
+
+const HOLIDAYS = ["christmas", "newyear", "springfestival"];
 
 // A holiday named in the page address (?holiday=christmas), for a look on
 // an ordinary day; only the development server reads it.
 export function holidayPreview(search) {
   const asked = new URLSearchParams(search).get("holiday");
-  return asked === "christmas" || asked === "newyear" ? asked : "";
+  return HOLIDAYS.includes(asked) ? asked : "";
 }
 
 // The quips for each holiday, in place of the everyday ones
@@ -39,6 +59,14 @@ export const HOLIDAY_LINES = {
     "新年第一个 commit，写点好的",
     "小螃蟹出去看烟花了，笼子替它值班",
   ],
+  springfestival: [
+    "新春特赦：小螃蟹出笼拜年",
+    "小螃蟹给你发红包了，里面装的是 bug",
+    "恭喜发财，编译通过",
+    "今年的 bug 留给年兽吧",
+    "过年不加班，代码也回家过年",
+    "财神螃蟹到，横着走进来",
+  ],
 };
 
 // How long the escape lasts, once a session, after the crab's wave
@@ -50,29 +78,118 @@ export const HOLIDAY_LINES = {
 // cage, one bar short, 40 units left, so the two stay about centred where
 // the mark was; the flakes and bursts below are placed for that scene.
 export const ESCAPE_MS = 3600;
-export const SHOW_MS = { christmas: 7000, newyear: 3200 };
+export const SHOW_MS = { christmas: 7000, newyear: 3200, springfestival: 3200 };
 
-// The hats, drawn on the crab's head in cells of 4 units: [x, y, width,
-// height, part]. The Santa hat leans right, its tip and pompom hanging past
-// the brim; the party hat stands straight in gold and red bands.
-export const HATS = {
-  christmas: [
-    [33, 25, 34, 6, "fur"],
-    [36, 21, 28, 4, "red"],
-    [40, 17, 24, 4, "red"],
-    [46, 13, 20, 4, "red"],
-    [54, 9, 16, 4, "red"],
-    [62, 9, 8, 8, "red"],
-    [68, 13, 8, 8, "fur"],
-  ],
-  newyear: [
-    [39, 25, 22, 5, "gold"],
-    [41, 21, 18, 4, "red"],
-    [43, 17, 14, 4, "gold"],
-    [45, 13, 10, 4, "red"],
-    [47, 9, 6, 4, "gold"],
-    [46, 3, 8, 6, "red"],
-  ],
+// Pixel art as rows of characters, one per cell: each letter a part
+// (holiday.css colours them), "." empty. Returns [x, y, width, height, part]
+// rectangles in units of the mark's grid, a run of one part per rectangle,
+// the art's top left at x, y.
+const PARTS = { R: "red", D: "dark", G: "gold", W: "fur", S: "shade" };
+export function sprite(art, cell, x, y) {
+  const rects = [];
+  art.trim().split("\n").forEach((row, line) => {
+    for (let at = 0; at < row.length;) {
+      const part = row[at];
+      let end = at + 1;
+      while (row[end] === part) end += 1;
+      if (part !== ".") rects.push([x + at * cell, y + line * cell, (end - at) * cell, cell, PARTS[part]]);
+      at = end;
+    }
+  });
+  return rects;
+}
+
+// What the crab wears (hat) and holds (held), moving with the crab, the
+// held one with its right claw too. Each hat is oversized and pulled down
+// to just above the eyes, its band lower on the left: the Santa hat's tip
+// bends over to the right and hangs down that side, its pompom by the
+// band's right end; the party hat sits on the head's top-left corner,
+// leaning left; the God of Wealth's hat covers the head's top, a coin on its
+// front and its wings out either side. In the cage the hat is pressed: the
+// band as worn, the rest squashed under the cage's roof. On the Spring
+// Festival the crab also holds up a red envelope in its right claw.
+const RED_ENVELOPE = sprite(`
+DDDD
+RDDR
+RRRR
+RGGR
+RGGR
+RRRR`, 3.5, 76, 36);
+export const WEAR = {
+  christmas: {
+    hat: sprite(`
+............RRRRR....
+..........RRRRRRRR...
+.........RRRRRRRRRR..
+........RRRRRDDDDRR..
+.......RRRRRRRDDDRRR.
+......RRRRRRRRRDDDRR.
+.....RRRRRRRRRRRRDWWW
+....RRRRRRRRRRRRRRWWW
+...RRRRRRRRRRRWWWWWWS
+..RRRRRWWWWWWWWWWWSWS
+.WWWWWWWWWWWWSSSSS...
+WWWWWWWWWWW..........
+WWWWW................`, 3.5, 15.5, -5),
+    pressed: sprite(`
+............RRRRRRR...
+.........RRRRRDDDDRR..
+.......RRRRRRRRRDDRWW.
+....RRRRRRRRRRRRWWWWWW
+..RRRRWWWWWWWWWWWWWWW.
+WWWWWWWWWWWWWSSSSSS...
+WWWWWWWWWWWW..........
+WW....................`, 3.5, 15.5, 12.5),
+  },
+  newyear: {
+    hat: sprite(`
+.GG........
+GGG........
+.GG........
+..RR.......
+..RRG......
+..GGG......
+..GGGR.....
+..GRRRR....
+..RRRRGG...
+..RRGGGGG..
+..GGGGGGRR.
+..GGGRRRRRR
+..GRRRRRR..
+..RRRRR....
+..RR.......`, 3.5, 8.5, -12),
+    pressed: sprite(`
+.GG......
+..RG.....
+.GGGR....
+.GRRRGG..
+.RGGGGRR.
+GGGRRRRRR
+GRRRRRR..
+RRRRR....
+RR.......`, 3.5, 15.5, 9),
+  },
+  springfestival: {
+    hat: sprite(`
+.........GGG..........
+.........RRRRRR.......
+.....RRRRGGGRRRR......
+.....RRRRGDGRRRR....G.
+.....RRRRGGGRRRRR.GGGG
+GG...RRRRRRRRRGGGGGGGG
+GGGG.GGGGGGGGGGGGG..G.
+GG..GGGGGGGGDDDDDD....
+....DDDDDDDDD.........`, 3.5, 8.5, 5.5),
+    pressed: sprite(`
+.........GGG..........
+......RRRRGGRRRR......
+.....RRRRGDGRRRR...GGG
+.....RRRRRGRRRRGGGGGGG
+GGGG.RGGGGGGGGGGGG..G.
+GG..GGGGGGGGDDDDDD....
+....DDDDDDDDD.........`, 3.5, 8.5, 12.5),
+    held: RED_ENVELOPE,
+  },
 };
 
 // Snow lying on the cage's roof: a band over the frame's top edge and a
@@ -93,16 +210,21 @@ export const FLAKES = [
   [44, -36, 3, 3.4], [96, -30, 4, 3.2], [140, -22, 3, 0.8], [4, -30, 4, 2.0], [116, -40, 3, 2.8],
 ];
 
-// Fireworks over the scene: each burst's centre, its colour, and when it
-// goes off (seconds into the show).
+// Fireworks over the scene: each burst's centre and when it goes off
+// (seconds into the show); its colour per holiday, red and gold only for
+// the Spring Festival.
 export const BURSTS = [
-  { x: 2, y: -30, color: "gold", at: 0 },
-  { x: 96, y: -46, color: "red", at: 0.35 },
-  { x: 142, y: -18, color: "teal", at: 0.7 },
-  { x: 46, y: -52, color: "teal", at: 1.15 },
-  { x: 120, y: -58, color: "gold", at: 1.5 },
-  { x: -26, y: -8, color: "red", at: 1.85 },
+  { x: 2, y: -30, at: 0 },
+  { x: 96, y: -46, at: 0.35 },
+  { x: 142, y: -18, at: 0.7 },
+  { x: 46, y: -52, at: 1.15 },
+  { x: 120, y: -58, at: 1.5 },
+  { x: -26, y: -8, at: 1.85 },
 ];
+export const BURST_COLORS = {
+  newyear: ["gold", "red", "teal", "teal", "gold", "red"],
+  springfestival: ["red", "gold", "red", "gold", "red", "gold"],
+};
 
 // A burst in pixel frames: the spark, then rings of 4, 8 and 8 sparks
 // further out, each `cell` units square, centred on x, y.

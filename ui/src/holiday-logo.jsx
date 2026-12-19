@@ -1,9 +1,15 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { CageLogo } from "./cage-logo.jsx";
 import { HELLO_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
-import { BURSTS, DUST, ESCAPE_MS, FLAKES, HATS, SHOW_MS, SNOW_CAP, burstFrames } from "./holiday.mjs";
+import { BURSTS, BURST_COLORS, DUST, ESCAPE_MS, FLAKES, SHOW_MS, SNOW_CAP, WEAR, burstFrames, holidayOn, holidayPreview } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import "./holiday.css";
+
+// Today's holiday, if any (holiday.mjs); the development server also takes
+// one from the page address (?holiday=christmas, newyear or springfestival).
+export function todaysHoliday() {
+  return (import.meta.env?.DEV && holidayPreview(location.search)) || holidayOn(new Date());
+}
 
 // Whether the crab has escaped its cage in this session: it escapes once,
 // at the first arrival the splash no longer covers; after that it is
@@ -13,11 +19,39 @@ let escaped = false;
 // same visit does not play it twice.
 let shownArrival;
 
-// The home page's mark on a holiday (holiday.mjs): the crab in its hat. At
-// the first arrival it waves (cage-logo.jsx hello), then breaks out of the
-// cage (holiday.mjs ESCAPE_MS) and stands beside it; then snow falls
-// (christmas) or fireworks go off (newyear), at every arrival. Without
-// motion the crab is simply out and nothing falls or bursts.
+const cells = rects => rects.map(([x, y, width, height, part], index) =>
+  <rect key={index} className={`holiday-${part}`} x={x} y={y} width={width} height={height} />);
+
+// The hat, and on the Spring Festival the red envelope in the right claw;
+// holiday.css moves them with the crab. Pressed: the hat squashed under the
+// cage's roof, drawn in the cage behind its frame and bars; otherwise as
+// worn, drawn over the cage.
+function Wear({ holiday, pressed = false }) {
+  const { hat, held } = WEAR[holiday];
+  return <g className={`holiday-wear holiday-wear-${pressed ? "pressed" : "worn"}`}>
+    <g className="holiday-follows">
+      <g className="holiday-hat">{cells(pressed ? WEAR[holiday].pressed : hat)}</g>
+      {held && <g className="holiday-held">{cells(held)}</g>}
+    </g>
+  </g>;
+}
+
+// The sidebar's mark on a holiday: the crab in its cage, its hat pressed
+// under the roof, still. Any other day, the plain mark.
+export function HolidayMark({ className = "" }) {
+  const holiday = todaysHoliday();
+  if (!holiday) return <CageLogo className={className} />;
+  return <CageLogo className={`${className} holiday-small holiday-${holiday}`} inside={<Wear holiday={holiday} pressed />} />;
+}
+
+// The home page's mark on a holiday (holiday.mjs): the crab in its hat,
+// pressed under the cage's roof. At the first arrival it waves
+// (cage-logo.jsx hello), then breaks out of the cage (holiday.mjs
+// ESCAPE_MS), its hat springing up as it clears the roof, and stands beside
+// it; then snow falls
+// (christmas) or fireworks go off (newyear, springfestival), at every
+// arrival. Without motion the crab is simply out and nothing falls or
+// bursts.
 export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
   const covered = useSyncExternalStore(subscribeSplash, splashShown);
   const [phase, setPhase] = useState(() => escaped || reducedMotion() ? "out" : "in");
@@ -45,13 +79,16 @@ export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
     return () => clearTimeout(timer);
   }, [show, holiday]);
   const classes = [className, "holiday-mark", `holiday-${holiday}`, `holiday-${phase}`, show && "holiday-show"];
+  const colors = BURST_COLORS[holiday];
+  const pressed = phase !== "out";
+  const worn = phase === "escape" || phase === "out";
   return <CageLogo className={classes.filter(Boolean).join(" ")} label={label} mood={mood} hello={arrival}
-    wear={<g className="holiday-hat">{HATS[holiday].map(([x, y, width, height, part], index) =>
-      <rect key={index} className={`holiday-${part}`} x={x} y={y} width={width} height={height} />)}</g>}
+    inside={pressed && <Wear holiday={holiday} pressed />}
     scene={<>
       {holiday === "christmas" && <g className="holiday-on-cage holiday-snow-cap">
         {SNOW_CAP.map(([x, y, width, height], index) => <rect key={index} x={x} y={y} width={width} height={height} />)}
       </g>}
+      {worn && <Wear holiday={holiday} />}
       {phase === "escape" && <g className="holiday-dust">
         {DUST.map(([x, y, width, height], index) => <rect key={index} x={x} y={y} width={width} height={height} />)}
       </g>}
@@ -59,8 +96,8 @@ export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
         {FLAKES.map(([x, y, size, at], index) =>
           <rect key={index} className="holiday-flake" x={x} y={y} width={size} height={size} style={{ animationDelay: `${at}s` }} />)}
       </g>}
-      {show && holiday === "newyear" && <g className="holiday-fireworks">
-        {BURSTS.map((burst, index) => <g key={index} className={`holiday-burst holiday-${burst.color}`}>
+      {show && colors && <g className="holiday-fireworks">
+        {BURSTS.map((burst, index) => <g key={index} className={`holiday-burst holiday-${colors[index]}`}>
           {burstFrames(burst.x, burst.y).map((frame, step) =>
             <g key={step} className={`holiday-burst-frame holiday-burst-frame-${step + 1}`} style={{ animationDelay: `${burst.at}s` }}>
               {frame.map((rect, cell) => <rect key={cell} {...rect} />)}

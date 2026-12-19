@@ -27,7 +27,7 @@ import {
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { CageLogo } from "./cage-logo.jsx";
+import { HolidayMark } from "./holiday-logo.jsx";
 import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
@@ -405,7 +405,7 @@ export function WorkspaceSidebar({
           aria-current={home ? "page" : undefined}
           title={tr("首页")}
         >
-          <CageLogo className="brand-logo" />
+          <HolidayMark className="brand-logo" />
           <ProductName />
         </button>
         <button

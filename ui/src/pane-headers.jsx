@@ -10,13 +10,13 @@ import { BrowserHistory } from "./browser-history";
 import { BrowserAddressBar } from "./browser-address-bar";
 import { tabName } from "./workspace-state.mjs";
 import { isMac, shortcut } from "./platform.mjs";
-import { CageLogo } from "./cage-logo.jsx";
+import { HolidayMark } from "./holiday-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { canNewTerminal, canOpenEditor, canUseBrowser, tabActions } from "./action-availability.mjs";
 
 export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); return  <button className="icon-button sidebar-expand"
   aria-label={tr("展开侧栏")} onClick={onClick}>
-  <CageLogo className="sidebar-expand-logo" />
+  <HolidayMark className="sidebar-expand-logo" />
   <PanelLeftOpen className="sidebar-expand-icon" size={18} />
 </button>; };
 
