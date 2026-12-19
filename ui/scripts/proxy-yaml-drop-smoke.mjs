@@ -55,6 +55,13 @@ try {
   await dropzone.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, "empty.png"), fullPage: true });
 
+  const quantumult = "[server_local]\nvless=edge.example:443, method=none, password=00000000-0000-4000-8000-000000000001, obfs=wss, tag=Example";
+  await drop([{ name: "Example.conf", content: quantumult }]);
+  await expectText(dropzone, "Example.conf");
+  assert.equal(await editor.inputValue(), quantumult);
+  assert.equal(await name.inputValue(), "Example");
+  await name.fill("");
+
   // Keyboard activation reaches the actual file input, including same-file reselection.
   await dropzone.focus();
   const firstChooser = page.waitForEvent("filechooser");

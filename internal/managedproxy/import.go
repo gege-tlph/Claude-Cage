@@ -93,6 +93,8 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 			proxies, presetReasons, input.Groups = conf, reasons, nil
 		} else if links, reasons, ok := shareLinkNodes(data); ok {
 			proxies, presetReasons, input.Groups = links, reasons, nil
+		} else if nodes, reasons, ok := quantumultNodes(data); ok {
+			proxies, presetReasons, input.Groups = nodes, reasons, nil
 		} else if yamlErr != nil {
 			return nil, nil, errors.New("无法读取订阅内容：需要 Clash/Mihomo YAML、WireGuard/AmneziaWG 配置、分享链接列表或其 Base64 编码")
 		}

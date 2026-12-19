@@ -3466,6 +3466,7 @@
   "修改": "Edit",
   "完成": "Done",
   "移除 {0}": "Remove {0}",
+  "Quantumult X 节点参数无效或暂不支持，请改用 Clash/Mihomo YAML": "The Quantumult X node has invalid or unsupported parameters; use Clash/Mihomo YAML instead",
   "Shadowrocket 分享链接含有暂不支持的参数；请改用 Clash/Mihomo YAML": "The Shadowrocket share link has unsupported parameters; use Clash/Mihomo YAML instead",
   "请检查宿主机到镜像站的网络连接，或稍后继续安装。": "Check this computer's connection to the mirror, or continue the installation later.",
   "请检查宿主机到镜像站的网络连接，或稍后继续安装；已下载的部分会保留，继续安装时从断点续传。": "Check this computer's connection to the mirror, or continue the installation later. Downloaded parts are kept and resume when you continue.",
