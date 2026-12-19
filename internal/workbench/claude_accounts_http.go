@@ -60,6 +60,9 @@ type claudeAccountInput struct {
 	Scheduling              claudeSchedulingUpdate `json:"scheduling"`
 	Order                   []string               `json:"order"`
 	HistoryIsolated         *bool                  `json:"history_isolated,omitempty"`
+	// ImportDesktopHistory: 更换绑定账号 also imports the card's Desktop's
+	// local Code sessions.
+	ImportDesktopHistory bool `json:"import_desktop_history,omitempty"`
 }
 
 func (s *Server) listClaudeAccounts(w http.ResponseWriter, r *http.Request) {

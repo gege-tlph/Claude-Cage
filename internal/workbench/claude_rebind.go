@@ -5,10 +5,15 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -16,9 +21,41 @@ import (
 // login (更换绑定账号, upstream 1374c0a0): the identities the card had before,
 // whose saved conversations in the one guest directory GuestID the card's
 // current login continues (resumeSelection).
+//
+// Desktop: the import of the card's Desktop's local Code sessions chosen with
+// the last change, until it ran (upstream d9349f03). Imported: how many it
+// added, and ImportedGeneration the Desktop window that listed its sessions
+// before them.
 type claudeRebindHistory struct {
-	GuestID  string   `json:"guest_id"`
-	Subjects []string `json:"subjects"`
+	Desktop            *desktopHistoryImport `json:"desktop,omitempty"`
+	Imported           int                   `json:"imported,omitempty"`
+	ImportedGeneration int                   `json:"imported_generation,omitempty"`
+	GuestID            string                `json:"guest_id"`
+	Subjects           []string              `json:"subjects"`
+}
+
+// desktopHistoryImport moves the local session index of Desktop Instance from
+// the identity From (of organization Organization) to To. It runs when that
+// Desktop is signed in to To; Failure is why the last run did not, and a
+// failed one runs again after the Desktop's login changes.
+type desktopHistoryImport struct {
+	Instance     string `json:"instance"`
+	From         string `json:"from"`
+	Organization string `json:"organization"`
+	To           string `json:"to"`
+	Failed       bool   `json:"failed,omitempty"`
+	Failure      string `json:"failure,omitempty"`
+}
+
+// Why an import did not run (desktopHistoryImport.Failure).
+const (
+	desktopImportLogin   = "login"   // a login changed while it ran
+	desktopImportOwner   = "owner"   // the earlier Desktop login is not known
+	desktopImportUnknown = "unknown" // anything else
+)
+
+func (h *claudeRebindHistory) clearDesktop() {
+	h.Desktop, h.Imported, h.ImportedGeneration = nil, 0, 0
 }
 
 // claudeReplacement previews an in-place change. It is never saved: Identity
@@ -68,7 +105,7 @@ func (list claudeAccountList) replacement(a *claudeAccount, reading claudeGuestS
 	if list.bySubject(next) != nil {
 		return nil, errRebindDuplicate
 	}
-	token := sha256.Sum256([]byte(strings.Join([]string{a.ID, a.guestID(), old, next}, "\n")))
+	token := sha256.Sum256([]byte(strings.Join([]string{a.ID, a.guestID(), a.DesktopInstanceID, old, next}, "\n")))
 	return &claudeReplacement{a.ID, fmt.Sprintf("%x", token), reading.email(), strings.TrimSpace(reading.Organization), reading.Plan}, nil
 }
 
@@ -198,6 +235,11 @@ func (s *Server) rebindClaudeAccount(parent context.Context, input claudeAccount
 	if !slices.Contains(a.Rebind.Subjects, old) {
 		a.Rebind.Subjects = append(a.Rebind.Subjects, old)
 	}
+	// A change without the import, or a later one, drops the earlier import.
+	a.Rebind.clearDesktop()
+	if input.ImportDesktopHistory && validDesktopInstance(a.DesktopInstanceID) && a.Organization != "" {
+		a.Rebind.Desktop = &desktopHistoryImport{Instance: a.DesktopInstanceID, From: old, Organization: a.Organization, To: expected}
+	}
 	if strings.EqualFold(a.Label, a.Email) {
 		a.Label = preview.Email
 	}
@@ -238,3 +280,124 @@ func (list claudeAccountList) resumeSelection(saved claudeSelection) claudeSelec
 	}
 	return saved
 }
+
+// desktopImportRun is an import due on a Desktop, taken from the saved list.
+type desktopImportRun struct {
+	AccountID, GuestID string
+	Task               desktopHistoryImport
+}
+
+// desktopImportDue is the import of the account a, due now that its Desktop
+// instance is observed: only on that Desktop, signed in to the identity the
+// card was changed to, the card signed in to it too. A failed one runs again
+// only after the Desktop's login changed. The guest checks the live Desktop
+// and Code logins again before it writes.
+func desktopImportDue(a *claudeAccount, instance string, observation desktopObservation, loginChanged bool) *desktopImportRun {
+	login := observation.Identity
+	if a == nil || a.Rebind == nil || a.Rebind.Desktop == nil || a.Rebind.GuestID != a.guestID() ||
+		a.DesktopInstanceID != instance || !validDesktopInstance(instance) || observation.BrowserOnly ||
+		a.Status != "ready" || a.DesktopStatus != "ready" || login == nil || !login.LoggedIn {
+		return nil
+	}
+	task := *a.Rebind.Desktop
+	if task.Instance != instance || login.subject() != task.To || a.subject() != task.To || !slices.Contains(a.Rebind.Subjects, task.From) || task.Failed && !loginChanged {
+		return nil
+	}
+	return &desktopImportRun{AccountID: a.ID, GuestID: a.guestID(), Task: task}
+}
+
+// importDesktopHistory runs an import with no lock held, then records how it
+// ended, unless the card's import changed meanwhile.
+func (s *Server) importDesktopHistory(ctx context.Context, run desktopImportRun, generation int) error {
+	task := run.Task
+	cmd := "exec /usr/bin/python3 -I -c " + shellescape.Quote(cage.DesktopHistoryScript())
+	for _, arg := range []string{task.Instance, run.GuestID, task.From, task.Organization, task.To} {
+		cmd += " " + shellescape.Quote(arg)
+	}
+	data, stderr, err := s.guestControlWithStderr(ctx, cmd)
+	count, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, loadErr := s.loadClaudeAccounts()
+	if loadErr != nil {
+		return loadErr
+	}
+	a := list.find(run.AccountID)
+	if a == nil || a.Rebind == nil || a.Rebind.Desktop == nil || a.guestID() != run.GuestID ||
+		a.Rebind.Desktop.Instance != task.Instance || a.Rebind.Desktop.From != task.From || a.Rebind.Desktop.To != task.To {
+		return nil
+	}
+	if err != nil || parseErr != nil || count < 0 {
+		diagnostics.Log("warn", "accounts", fmt.Sprintf("desktop history import failed: err=%v stderr=%q", err, sanitizeAccountNetworkStderr(stderr)))
+		a.Rebind.Desktop.Failed, a.Rebind.Desktop.Failure = true, desktopImportReason(stderr)
+	} else {
+		a.Rebind.Imported, a.Rebind.Desktop = count, nil
+		a.Rebind.ImportedGeneration = generation
+	}
+	return s.saveClaudeAccounts(list)
+}
+
+// desktopImportReason reads why desktop-history.py stopped.
+func desktopImportReason(stderr string) string {
+	switch {
+	case strings.Contains(stderr, "Login changed") || strings.Contains(stderr, "Desktop account changed"):
+		return desktopImportLogin
+	case strings.Contains(stderr, "Cannot identify the previous Desktop login") || strings.Contains(stderr, "Invalid previous account"):
+		return desktopImportOwner
+	}
+	return desktopImportUnknown
+}
+
+func (a *claudeAccount) needsHistoryReload(v desktopObservation) bool {
+	return a.Rebind != nil && a.Rebind.Imported > 0 && a.Rebind.ImportedGeneration == v.Generation &&
+		v.Running && !v.BrowserOnly && v.Identity != nil && v.Identity.LoggedIn && v.Identity.subject() == a.subject()
+}
+
+// reopenImportedDesktop restarts the Desktop window that listed its local
+// sessions before an import added more, and only that window: one restarted,
+// signed out or changed again since is left alone.
+func (s *Server) reopenImportedDesktop(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ID         string `json:"id"`
+		AccountID  string `json:"account_id"`
+		Generation int    `json:"generation"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !validDesktopInstance(input.ID) || !validClaudeID(input.AccountID) || input.Generation <= 0 {
+		http.Error(w, errDesktopReopenChanged.Error(), http.StatusConflict)
+		return
+	}
+	s.launchRequest(w, r, "desktop-instance-reopen", func() error {
+		ctx := s.operationContext()
+		s.claudeAccounts.mu.Lock()
+		list, err := s.loadClaudeAccounts()
+		s.claudeAccounts.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		a := list.desktopOwner(input.ID)
+		if a == nil || a.ID != input.AccountID {
+			return errDesktopReopenChanged
+		}
+		observed, err := s.inspectDesktops(ctx)
+		if err != nil {
+			return err
+		}
+		v := observed[input.ID]
+		if input.Generation != v.Generation || !a.needsHistoryReload(v) {
+			return errDesktopReopenChanged
+		}
+		if err := s.stopDesktopInstance(ctx, input.ID); err != nil {
+			return err
+		}
+		return s.startBoundDesktop(ctx, input.ID, *a)
+	})
+}
+
+var errDesktopReopenChanged = usererror.Fail("重新打开 Desktop", "原因是这个 Desktop 窗口已重新打开过或换了登录", "打开 Desktop 查看导入的会话", nil)

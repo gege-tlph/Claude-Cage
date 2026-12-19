@@ -172,6 +172,10 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	if !list.hasDesktop(id) || list.desktopCount() <= 1 {
 		return false
 	}
+	// Its sessions' import goes with it.
+	if a := list.desktopOwner(id); a != nil && a.Rebind != nil {
+		a.Rebind.clearDesktop()
+	}
 	if id == "default" {
 		list.DefaultDesktopRemoved = true
 		list.RestoredDefault = nil
@@ -713,6 +717,12 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 			continue
 		}
 		changed, dest, restart := list.bindDesktop(id, *v.Identity)
+		// The import chosen with 更换绑定账号 runs once the Desktop is
+		// signed in to the new identity, after the lock is let go.
+		var due *desktopImportRun
+		if !restart && dest == id {
+			due = desktopImportDue(list.desktopOwner(id), id, v, changed)
+		}
 		// A numbered Desktop's account signs in to Code in that display's
 		// browser too (upstream b1b9c671). A manual network keeps none, and
 		// neither does the only account while it can keep the default
@@ -723,6 +733,11 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		}
 		if !changed {
 			m.mu.Unlock()
+			if due != nil {
+				if err := s.importDesktopHistory(ctx, *due, v.Generation); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if restart {
@@ -742,19 +757,28 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		if err != nil {
 			return err
 		}
-		if restart && !observed[dest].Running && dest != "default" {
-			if err := s.changeAccountDesktop(ctx, dest, target, "start"); err != nil {
+		if due != nil {
+			if err := s.importDesktopHistory(ctx, *due, v.Generation); err != nil {
 				return err
 			}
-			observed[dest] = desktopObservation{Running: true}
-		} else if restart && dest == "default" && !observed[dest].Running {
-			if err := s.startClaudeDesktop(); err != nil {
+		}
+		if restart && !observed[dest].Running {
+			if err := s.startBoundDesktop(ctx, dest, target); err != nil {
 				return err
 			}
 			observed[dest] = desktopObservation{Running: true}
 		}
 	}
 	return nil
+}
+
+// startBoundDesktop starts the Desktop id of the account a: the default one,
+// or a numbered one on its account's route.
+func (s *Server) startBoundDesktop(ctx context.Context, id string, a claudeAccount) error {
+	if id == "default" {
+		return s.startClaudeDesktop()
+	}
+	return s.changeAccountDesktop(ctx, id, a, "start")
 }
 
 func (s *Server) stopDesktopInstance(ctx context.Context, id string) error {
@@ -807,6 +831,9 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		e := list.desktopEntry(id)
 		e.Running = observed[id].Running
 		e.Generation = observed[id].Generation
+		if owner := list.desktopOwner(id); owner != nil && owner.needsHistoryReload(observed[id]) {
+			e.ImportedSessions = owner.Rebind.Imported
+		}
 		e.BrowserOnly = observed[id].BrowserOnly
 		e.BrowserRunning = observed[id].BrowserRunning
 		if e.Running && e.BrowserOnly && validClaudeID(id) {

@@ -1187,6 +1187,18 @@ function App() {
     if (entry?.running && !entry.browser_only) return accountDesktops.act(entry, "show");
     return accountDesktops.act({ id: profile.id }, "start", false, true);
   };
+  // A Desktop window that listed its local sessions before 更换绑定账号
+  // imported more restarts, that window only (upstream d9349f03).
+  const reopenImportedDesktop = async (entry) => {
+    const accepted = await api("/desktop-instances/reopen-imported", {
+      id: entry.id, account_id: entry.account_id, generation: entry.generation,
+    });
+    const job = await waitForJob(api, accepted.id);
+    if (entry.id === "default") setDefaultDesktopSignal(n => n + 1);
+    await accountDesktops.refresh(true);
+    if (!job) throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
+    if (job.error || job.canceled) throw new Error(job.error || tr("操作已取消"));
+  };
   const cancelAccountLogin =() => api("/terminals/" + enrollmentID, undefined, "DELETE");
   // browserProfile: the sign-in opens in the account's own browser; no
   // browser tab of Cage's is shown for it.
@@ -2592,13 +2604,16 @@ function App() {
   useEffect(() => {
     if (unplaced) changeTabMetadata({ ...metadata, order: displayTabs.map((tab) => tab.id) });
   }, [unplaced, displayTabs.map((tab) => tab.id).join("\n")]);
+  const dialogAnswer = (active) => active.checks ? { checks: dialogTicks(active) }
+    : active.check ? { checked: Boolean(active.checked) } : undefined;
   const finishDialog = async (value) => {
     const activeDialog = dialog;
     if (!activeDialog || activeDialog.pending || dialogRef.current !== activeDialog) return;
     if (value === true && activeDialog.submit) {
       const pendingDialog = { ...activeDialog, pending: true, error: "" };
       displayDialog(pendingDialog);
-      try { await activeDialog.submit(); }
+      // The submit gets the answer the dialog resolves with.
+      try { await activeDialog.submit(dialogAnswer(activeDialog)); }
       catch (error) {
         if (dialogRef.current === pendingDialog) {
           displayDialog({ ...pendingDialog, pending: false, error: error.message });
@@ -2613,8 +2628,7 @@ function App() {
     // A dialog with a checkbox answers a confirmation with what was ticked;
     // one with a list of them, with each (a check whose required one is not
     // ticked counts as not ticked).
-    resolve(value === true && activeDialog.checks ? { checks: dialogTicks(activeDialog) }
-      : value === true && activeDialog.check ? { checked: Boolean(activeDialog.checked) } : value);
+    resolve(value === true ? dialogAnswer(activeDialog) ?? value : value);
   };
   const finishQuit = (value) => {
     setQuitDialog(null);
@@ -3118,6 +3132,7 @@ function App() {
                   returnToLogin={enrollmentWindow && (() => accountDesktops.act(enrollmentWindow, "focus"))}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
                   openAccountDesktop={status.account_desktops_supported ? openAccountDesktop : undefined}
+                  reopenImportedDesktop={reopenImportedDesktop}
                   runningDesktops={new Map((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => [item.id, item]))}
                   onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
                   onFerrySignIn={() => openSettings("network:ferry")} />}

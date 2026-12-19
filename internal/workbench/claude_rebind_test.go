@@ -161,3 +161,117 @@ func TestRebindNoticeForAnotherCardsIdentity(t *testing.T) {
 		t.Fatalf("preview: %v", err)
 	}
 }
+
+// The import chosen with 更换绑定账号 waits for the card's Desktop to sign in
+// to the new identity; a failed one waits for its login to change, and a
+// deleted Desktop takes its import along (upstream d9349f03).
+func TestRebindDesktopImportBookkeeping(t *testing.T) {
+	s, list := usageServer(t, 2)
+	a := &list.Accounts[0]
+	a.Organization = "00000000-0000-0000-0000-000000000002"
+	a.DesktopInstanceID, a.DesktopStatus = strings.Repeat("d", 24), "ready"
+	list.Accounts[1].DesktopInstanceID = strings.Repeat("e", 24)
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	old := a.subject()
+	next := claudeGuestSnapshot{LoggedIn: true, Email: "new@example.org", Organization: "00000000-0000-0000-0000-000000000004"}
+	s.claudeAccounts.probe = func(_ context.Context, id string) (claudeGuestSnapshot, error) {
+		if id == a.ID {
+			return next, nil
+		}
+		return claudeGuestSnapshot{LoggedIn: true, Email: id + "@example.org"}, nil
+	}
+	s.claudeAccounts.rebindLogin = func(context.Context, string, string) (claudeGuestSnapshot, error) { return next, nil }
+	if err := s.confirmClaudeLogin(t.Context(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := s.rebindClaudeAccount(t.Context(), claudeAccountInput{Action: "preview_rebind", ID: a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The confirmation names the card's Desktop too.
+	s.claudeAccounts.mu.Lock()
+	moved, _ := s.loadClaudeAccounts()
+	moved.find(a.ID).DesktopInstanceID = strings.Repeat("f", 24)
+	if err := s.saveClaudeAccounts(moved); err != nil {
+		t.Fatal(err)
+	}
+	s.claudeAccounts.mu.Unlock()
+	if _, err := s.rebindClaudeAccount(t.Context(), claudeAccountInput{Action: "rebind", ID: a.ID, Identity: preview.Identity, ImportDesktopHistory: true}); err != errRebindChanged {
+		t.Fatalf("a confirmation for another Desktop: %v", err)
+	}
+	s.claudeAccounts.mu.Lock()
+	moved.find(a.ID).DesktopInstanceID = a.DesktopInstanceID
+	if err := s.saveClaudeAccounts(moved); err != nil {
+		t.Fatal(err)
+	}
+	s.claudeAccounts.mu.Unlock()
+	if _, err := s.rebindClaudeAccount(t.Context(), claudeAccountInput{Action: "rebind", ID: a.ID, Identity: preview.Identity, ImportDesktopHistory: true}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := current.find(a.ID)
+	task := got.Rebind.Desktop
+	if task == nil || task.Instance != a.DesktopInstanceID || task.From != old || task.Organization != a.Organization || task.To != next.subject() || got.DesktopStatus != "identity_conflict" {
+		t.Fatalf("import not scheduled: %+v %+v", task, got)
+	}
+	instance := a.DesktopInstanceID
+	oldLogin := claudeGuestSnapshot{LoggedIn: true, Email: a.Email, Organization: a.Organization}
+	if desktopImportDue(got, instance, desktopObservation{Running: true, Identity: &oldLogin}, true) != nil {
+		t.Fatal("import while the Desktop is signed in to the earlier login")
+	}
+	got.DesktopStatus = "ready"
+	signedIn := desktopObservation{Running: true, Generation: 3, Identity: &next}
+	due := desktopImportDue(got, instance, signedIn, false)
+	if due == nil || due.AccountID != a.ID || due.GuestID != got.guestID() || due.Task != *task {
+		t.Fatalf("import not due: %+v", due)
+	}
+	if desktopImportDue(got, list.Accounts[1].DesktopInstanceID, signedIn, true) != nil || desktopImportDue(got, instance, desktopObservation{Running: true, BrowserOnly: true, Identity: &next}, true) != nil {
+		t.Fatal("import on another display")
+	}
+	task.Failed, task.Failure = true, desktopImportOwner
+	if desktopImportDue(got, instance, signedIn, false) != nil || desktopImportDue(got, instance, signedIn, true) == nil {
+		t.Fatal("a failed import runs again only after the Desktop's login changed")
+	}
+	if err := s.saveClaudeAccounts(current); err != nil {
+		t.Fatal(err)
+	}
+	view, _, err := s.claudePanelView(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shown := range view.Accounts {
+		if shown.ID == a.ID && (shown.DesktopImportFailure != desktopImportOwner || shown.Rebind != nil) {
+			t.Fatalf("panel: %+v", shown)
+		}
+	}
+	for stderr, want := range map[string]string{
+		"ValueError: Login changed":                              desktopImportLogin,
+		"ValueError: Desktop account changed":                    desktopImportLogin,
+		"ValueError: Cannot identify the previous Desktop login": desktopImportOwner,
+		"ValueError: Invalid previous account":                   desktopImportOwner,
+		"ssh: connect refused":                                   desktopImportUnknown,
+	} {
+		if got := desktopImportReason(stderr); got != want {
+			t.Fatalf("%q: %s", stderr, got)
+		}
+	}
+	// After the import: only the window that listed the sessions before it.
+	got.Rebind.Desktop, got.Rebind.Imported, got.Rebind.ImportedGeneration = nil, 2, 3
+	if !got.needsHistoryReload(signedIn) {
+		t.Fatal("no reopen offered")
+	}
+	for _, later := range []desktopObservation{{Running: true, Generation: 4, Identity: &next}, {Running: true, Generation: 3, Identity: &oldLogin}, {Generation: 3, Identity: &next}} {
+		if got.needsHistoryReload(later) {
+			t.Fatalf("reopen offered for %+v", later)
+		}
+	}
+	got.Rebind.Desktop = &desktopHistoryImport{Instance: instance}
+	if !current.deleteDesktop(instance) || got.Rebind.Desktop != nil || got.Rebind.Imported != 0 {
+		t.Fatalf("deleted Desktop kept its import: %+v", got.Rebind)
+	}
+}

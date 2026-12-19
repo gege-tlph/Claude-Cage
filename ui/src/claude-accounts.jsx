@@ -308,6 +308,20 @@ export const accountRouteDialog = (recovery = "account-route-confirm") => ({
   confirm: translate("应用"),
 });
 
+// The import of the Desktop's local Code sessions chosen with 更换绑定账号
+// (upstream d9349f03) that did not run, in three parts.
+function desktopImportFailureText(tr, profile, masked) {
+  const email = accountEmail(profile, masked);
+  switch (profile.desktop_import_failure) {
+    case "login":
+      return tr("导入 Desktop 本地会话失败，原因是导入时 Desktop 或 Code 的登录变了，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。", email);
+    case "owner":
+      return tr("导入 Desktop 本地会话失败，原因是认不出换绑前 Desktop 登录的账号，原会话没有改动。解决建议：在 Desktop 中先登录一次换绑前的账号，再登录 {0}。", email);
+    default:
+      return tr("导入 Desktop 本地会话失败，原因未识别，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。", email);
+  }
+}
+
 // A Desktop signed in as an identity that is not its account's (upstream
 // 3fef1ebc): which card it belongs to, when one does, in three parts.
 function desktopConflictText(tr, profile, accounts, masked) {
@@ -317,6 +331,10 @@ function desktopConflictText(tr, profile, accounts, masked) {
     return profile.email
       ? tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中换回原账号后重新授权。", name)
       : tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中登录另一个账号后重新授权。", name);
+  }
+  // After 更换绑定账号 the Desktop still has the earlier login.
+  if (profile.rebound && profile.email) {
+    return tr("绑定 Desktop 登录失败，原因是 Desktop 登录的不是换绑后的账号。解决建议：在 Desktop 中退出登录，再登录 {0}。", accountEmail(profile, masked));
   }
   return profile.email
     ? tr("绑定 Desktop 登录失败，原因是登录身份不是此账号的。解决建议：在账号浏览器中换回原账号后重新授权。")
@@ -350,7 +368,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, importedDesktop, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, reopenDesktop, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -566,6 +584,13 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     </div>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
     {conflict && <p className="account-error" role="alert">{desktopConflictText(tr, profile, accounts, masked)}</p>}
+    {profile.desktop_import_failure && <p className="account-error" role="alert">{desktopImportFailureText(tr, profile, masked)}</p>}
+    {/* Imported after the Desktop window listed its sessions: it shows them once reopened. */}
+    {importedDesktop && reopenDesktop && <div className="claude-rebind-pending">
+      <span role="status">{tr("已导入 {0} 条本地 Code 会话", importedDesktop.imported_sessions)}</span>
+      <button type="button" disabled={busy || !!environment}
+        onClick={event => perform(() => reopenDesktop(importedDesktop, event.currentTarget))}>{tr("重新打开 Desktop")}</button>
+    </div>}
     <ProfileNotices notices={profile.notices} redact={accountRedactor({ accounts }, masked)} />
     <div className="claude-profile-actions">
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
@@ -604,7 +629,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, reopenImportedDesktop, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -768,22 +793,38 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     const sameEmail = (next.email || "").toLowerCase() === (profile.email || "").toLowerCase();
     const named = (email, organization) => sameEmail ? [email, organization].filter(Boolean).join(" · ") : email;
     const before = named(profile.email, profile.organization), after = named(next.email, next.organization);
+    // The card's Desktop keeps its local Code sessions under the earlier
+    // login; they can come along (upstream d9349f03), on by default.
+    const importable = Boolean(openAccountDesktop && profile.desktop_instance_id && profile.organization);
     let changed = false;
     await onConfirm({
       title: translate("更换「{0}」的绑定账号？", accountNameOrNumber(profile, privacyMasked())),
       privateTitle: translate("更换「{0}」的绑定账号？", accountNameOrNumber(profile, true)),
       body: translate("此账号卡片将从 {0} 换到 {1}，继续旧会话时对话历史将发给 {1}。", before, after),
       privateBody: translate("此账号卡片将换到新登录的账号，继续旧会话时对话历史将发给新账号。"),
+      ...(importable ? { check: translate("导入原 Desktop 的本地 Code 会话"), checked: true } : {}),
       confirm: translate("更换"),
       pendingLabel: translate("正在更换…"),
       anchor,
-      submit: async () => {
-        await load({ action: "rebind", id: profile.id, identity: next.identity });
+      submit: async (answer) => {
+        await load({ action: "rebind", id: profile.id, identity: next.identity, import_desktop_history: Boolean(importable && answer?.checked) });
         changed = true;
       },
     });
     // The new identity's quota, unless quotas are checked by hand only.
     if (changed && !store.scheduling?.manual_usage_only) await load({ action: "refresh", id: profile.id }).catch(() => {});
+  };
+  const reopenDesktop = async (entry, anchor) => {
+    await onConfirm({
+      title: translate("重新打开 Desktop？"),
+      body: entry.browser_profile
+        ? translate("Claude Desktop 将重新打开，账号浏览器的窗口将关闭，请确认你的工作已保存。")
+        : translate("Claude Desktop 将重新打开，未保存的工作将丢失，请确认你的工作已保存。"),
+      confirm: translate("重新打开"),
+      pendingLabel: translate("正在重新打开…"),
+      anchor,
+      submit: () => reopenImportedDesktop(entry),
+    });
   };
   const joinDetected = async () => {
     try { await load({ action: "join", identity: detected.identity }); }
@@ -847,6 +888,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
           accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop} rebind={rebind}
+          reopenDesktop={reopenImportedDesktop && reopenDesktop} importedDesktop={profile.desktop_instance_id && runningDesktops?.get(profile.desktop_instance_id)?.imported_sessions > 0 && runningDesktops.get(profile.desktop_instance_id).account_id === profile.id ? runningDesktops.get(profile.desktop_instance_id) : null}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>

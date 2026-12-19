@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -37,6 +38,9 @@ type claudePanelAccount struct {
 	FerryExitOff bool `json:"ferry_exit_off,omitempty"`
 	// Rebound: the card's Code login was changed in place (更换绑定账号).
 	Rebound bool `json:"rebound,omitempty"`
+	// DesktopImportFailure: why the import of its Desktop's local Code
+	// sessions chosen then did not run (desktopImportLogin, …).
+	DesktopImportFailure string `json:"desktop_import_failure,omitempty"`
 }
 
 type claudePanel struct {
@@ -237,6 +241,9 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	for i := range view.Accounts {
 		view.Accounts[i].claudeAccount = list.Accounts[i]
 		a := &view.Accounts[i]
+		if a.Rebind != nil && a.Rebind.Desktop != nil && a.Rebind.Desktop.Failed {
+			a.DesktopImportFailure = cmp.Or(a.Rebind.Desktop.Failure, desktopImportUnknown)
+		}
 		a.Rebound, a.Rebind = a.Rebind != nil, nil
 		a.UsageChecking = !a.CodeUnlinked && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
 		a.Notices = notices[a.guestID()]

@@ -7938,5 +7938,19 @@
   "在账号卡片点「检查状态」后重试": "Click \"Check status\" on the account card, then try again",
   "授权 Code 失败": "Couldn't authorize Code",
   "原因是登录身份已属于另一张账号卡片": "the signed-in identity already belongs to another account card",
-  "用另一个账号重新授权 Code": "Authorize Code again with another account"
+  "用另一个账号重新授权 Code": "Authorize Code again with another account",
+  "导入原 Desktop 的本地 Code 会话": "Import the original Desktop's local Code sessions",
+  "绑定 Desktop 登录失败，原因是 Desktop 登录的不是换绑后的账号。解决建议：在 Desktop 中退出登录，再登录 {0}。": "Couldn't bind the Desktop sign-in: the Desktop isn't signed in to the newly bound account. Suggestion: sign out in Desktop, then sign in to {0}.",
+  "导入 Desktop 本地会话失败，原因是导入时 Desktop 或 Code 的登录变了，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。": "Couldn't import the Desktop's local sessions: the Desktop or Code sign-in changed during the import; the original sessions are unchanged. Suggestion: sign in to {0} again in Desktop.",
+  "导入 Desktop 本地会话失败，原因是认不出换绑前 Desktop 登录的账号，原会话没有改动。解决建议：在 Desktop 中先登录一次换绑前的账号，再登录 {0}。": "Couldn't import the Desktop's local sessions: the account Desktop was signed in to before the change isn't recognized; the original sessions are unchanged. Suggestion: in Desktop, sign in once to the account from before the change, then sign in to {0}.",
+  "导入 Desktop 本地会话失败，原因未识别，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。": "Couldn't import the Desktop's local sessions: cause not recognized; the original sessions are unchanged. Suggestion: sign in to {0} again in Desktop.",
+  "已导入 {0} 条本地 Code 会话": "{0} local Code sessions imported",
+  "重新打开 Desktop": "Reopen Desktop",
+  "重新打开 Desktop？": "Reopen Desktop?",
+  "Claude Desktop 将重新打开，账号浏览器的窗口将关闭，请确认你的工作已保存。": "Claude Desktop will reopen and the account browser's windows will close. Make sure your work is saved.",
+  "Claude Desktop 将重新打开，未保存的工作将丢失，请确认你的工作已保存。": "Claude Desktop will reopen and unsaved work will be lost. Make sure your work is saved.",
+  "正在重新打开…": "Reopening…",
+  "重新打开 Desktop 失败": "Couldn't reopen Desktop",
+  "原因是这个 Desktop 窗口已重新打开过或换了登录": "this Desktop window was already reopened or its sign-in changed",
+  "打开 Desktop 查看导入的会话": "Open Desktop to see the imported sessions"
 }
