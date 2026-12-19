@@ -8,7 +8,7 @@ import http from "node:http";
 import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
+import { LoginBrowser, formatCDPDiagnostic, isAccountLogin, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
@@ -48,8 +48,9 @@ try {
 } catch {}
 function rememberSelection() {
   const tab = targets.get(activeId);
-  // An email sign-in link is not reopened at the next start (eeda42c2).
-  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !magicLinkPage(tab.url))
+  // A page whose address carries sign-in data is not reopened at the next
+  // start (eeda42c2; challenge_redirect: upstream a60228382).
+  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !isAccountLogin(tab.url))
     try {
       writeFileSync(selectionFile, JSON.stringify({ url: tab.url }), {
         mode: 0o600,
@@ -167,7 +168,7 @@ const browserWheel = new BrowserWheel({
   pointer: pointerProbe,
   activity: displayActivity,
   target: async () => {
-    if (!ready || !targets.has(activeId) || splitView || inspectors.size || !visibility.visible) return null;
+    if (!ready || !targets.has(activeId) || splitView || inspectors.size || !visibility.visible || signInTab(activeId)) return null;
     return session(activeId).catch(() => null);
   },
 });
@@ -475,6 +476,10 @@ async function applyTabColorScheme(sessionId) {
     features: [{ name: "prefers-color-scheme", value: browserTheme }],
   }, sessionId).catch(() => {});
 }
+// A sign-in page and its popups: the session only navigates and reads page
+// state. No injected observer, no frame auto-attach, no file chooser
+// interception, no media emulation, and the wheel stays the display's.
+const signInTab = id => Boolean(targets.get(id)?.login) || loginBrowser.signIn(id);
 async function session(id, timeout = 12000) {
   if (!targets.has(id)) throw new Error("Tab no longer exists");
   if (!sessions.has(id))
@@ -483,6 +488,7 @@ async function session(id, timeout = 12000) {
       cdp("Target.attachToTarget", { targetId: id, flatten: true }, undefined, timeout).then(async (r) => {
         uploadSessions.set(r.sessionId, id);
         await cdp("Page.enable", {}, r.sessionId, timeout);
+        if (signInTab(id)) return r.sessionId;
         await cdp("Page.setInterceptFileChooserDialog", { enabled: true }, r.sessionId, timeout);
         await browserClipboard.attach(r.sessionId, id).then(result => {
           if (result?.skipped.length) console.warn("Browser copy observer skipped a modified or replaced document; reload the page to enable copy buttons.");
@@ -1284,7 +1290,7 @@ const server = http.createServer(async (req, res) => {
           rmSync(themeFile, { force: true });
         }
         displaySettings.setTheme(browserTheme);
-        await Promise.allSettled([...sessions.values()].map(async pendingSession => applyTabColorScheme(await pendingSession)));
+        await Promise.allSettled([...sessions].filter(([id]) => !signInTab(id)).map(async ([, pendingSession]) => applyTabColorScheme(await pendingSession)));
         return { ok: true, variant: browserTheme };
       }
       if (req.url === "/resize")
