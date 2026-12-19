@@ -261,6 +261,34 @@ func TestRootedGuestSymlink(t *testing.T) {
 	}
 }
 
+func TestCloudListingKeepsLocalLinkPrivate(t *testing.T) {
+	local, root := setupRooted(t, false)
+	if err := local.Symlink("/usr/bin/python3", filepath.Join(root, "src", "python")); err != nil {
+		t.Fatal(err)
+	}
+	_, remote := cloudClient(t, root, true)
+	if _, err := remote.ReadLink("/src/python"); err == nil {
+		t.Fatal("remote share revealed a local link target")
+	}
+	info, err := remote.Lstat("/src/python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := remote.ReadDir("/src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "python" {
+			if e.Mode().Type() != info.Mode().Type() || e.Size() != info.Size() {
+				t.Fatalf("remote listing exposes local link (%v, %d), stat returned (%v, %d)", e.Mode(), e.Size(), info.Mode(), info.Size())
+			}
+			return
+		}
+	}
+	t.Fatal("missing entry in remote listing")
+}
+
 func TestRootedGuestSymlinkKeepsOrdinarySystemFile(t *testing.T) {
 	c, root, h := setupRootedHandlers(t, false)
 	name := filepath.Join(root, "src", "ordinary")

@@ -480,8 +480,11 @@ func (d *dirLister) ListAt(ls []os.FileInfo, offset int64) (int, error) {
 	}
 	for len(d.buf) < len(ls) && !d.eof {
 		fis, err := d.f.Readdir(len(ls) - len(d.buf))
-		if linkErr := presentGuestLinks(d.f, fis); linkErr != nil {
-			return 0, linkErr
+		// Cloud grants expose host files, just like cloudHandlers.Lstat.
+		if !d.cloud {
+			if linkErr := presentGuestLinks(d.f, fis); linkErr != nil {
+				return 0, linkErr
+			}
 		}
 		d.buf = append(d.buf, fis...)
 		if errors.Is(err, io.EOF) {
