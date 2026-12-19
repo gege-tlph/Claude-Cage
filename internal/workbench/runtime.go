@@ -1113,6 +1113,7 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	s.jobs.execution().settingsSaved()
 	relaySwitched := s.bindRelaySwitched(oldPrefs, v.Preferences)
 	outboundSwitched := s.outboundInterfaceSwitched(oldPrefs, v.Preferences)
+	s.udpSwitched(oldPrefs, v.Preferences)
 	if !changed && ready && browserHomeURL(oldPrefs) != browserHomeURL(v.Preferences) {
 		ctx, cancel := s.controlContext()
 		defer cancel()

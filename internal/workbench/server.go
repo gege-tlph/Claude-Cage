@@ -179,6 +179,11 @@ type Server struct {
 	draftStoreOverride string
 	// safetyProbeControl stands in for the guest safety probe's SSH command in tests.
 	safetyProbeControl func(context.Context, string) ([]byte, error)
+	// probeUDPRoute stands in for cage.ProbeUDPRoute in tests.
+	probeUDPRoute func(context.Context, cage.Config, string) (cage.UDPProbeResult, error)
+	udpRoute      udpRouteState
+	// writeBrowserWebRTC stands in for the guest's policy file in tests.
+	writeBrowserWebRTC func(context.Context, string) error
 	// tailnetTool stands in for the running Tailscale plugin in tests.
 	tailnetTool             func(context.Context, string, json.RawMessage) (*mcp.CallToolResult, error)
 	hostViewMu              sync.Mutex
@@ -1006,7 +1011,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
-		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
+		"safety": s.safetyViewLocked(), "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 		"restart_pending":  s.restartPendingLocked(running, saved),
 		"gpu_acceleration": s.gpuAccelerationLocked(gpuUse, gpuInUse),
@@ -1082,6 +1087,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.DirectLAN = s.preferences.DirectLAN
 	input.LocationIPInfoFallback = s.preferences.LocationIPInfoFallback
 	input.BindRelayOff = s.preferences.BindRelayOff
+	input.UDPOff = s.preferences.UDPOff
 	input.OutboundInterface = s.preferences.OutboundInterface
 	s.mu.Unlock()
 	// Clients predating the DNS options keep the saved ones.

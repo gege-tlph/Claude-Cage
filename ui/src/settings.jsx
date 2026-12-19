@@ -41,6 +41,7 @@ import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
 import { useSidebarEdge } from "./sidebar-edge.mjs";
 import { followSaved, pendingSummary, restartTimeChanges, settingChanged, settingsChanged, gpuDisplayOn, withGpuDisplay } from "./settings-pending.mjs";
+import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
@@ -719,6 +720,19 @@ export function SettingsPanel({
                           type="checkbox"
                           checked={Boolean(draft.subscriptions_via_node)}
                           onChange={(e) => update("subscriptions_via_node", e.target.checked)}
+                        />
+                      </label>
+                    </div>
+                    <div className="settings-disclosure-card">
+                      <label className="settings-switch-row settings-disclosure-switch" title={[tr("默认开启。联网检查时同时检测 UDP：检测包经出口节点发出并收到回复后，环境同时使用 TCP 和 UDP，否则只使用 TCP。关闭后始终只使用 TCP。"), draft.udp_off ? "" : udpStateReason(status?.safety?.udp, tr)].filter(Boolean).join("\n")}>
+                        <SlidersHorizontal size={15} aria-hidden="true" />
+                        <span>{tr("为支持的出口节点启用 UDP")}</span>
+                        {!draft.udp_off && udpStateLabel(status?.safety?.udp, tr) ? <small>{udpStateLabel(status.safety.udp, tr)}</small> : null}
+                        <input
+                          role="switch"
+                          type="checkbox"
+                          checked={!draft.udp_off}
+                          onChange={(e) => update("udp_off", !e.target.checked)}
                         />
                       </label>
                     </div>

@@ -523,7 +523,10 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 			routeError = last.Error
 		}
 	}
-	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": true, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
+	s.mu.Lock()
+	udpOpen := s.udpOpenLocked()
+	s.mu.Unlock()
+	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
 func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("action") == "import-local" && !s.requireLocalConfigAccess(w, r) {
@@ -1625,7 +1628,13 @@ func (s *Server) proxyLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	// Whitelisted lifecycle messages avoid publishing upstream raw log lines,
 	// which can contain subscription secrets, credentials and host paths.
-	lines := []string{"环境公网 UDP、IPv6、ICMP：阻断", "业务 DNS：经选定节点转发", "代理基础设施 DNS：" + strings.Join(p.NodeResolvers(), "、") + "（主机网络，并行查询）"}
+	lines := []string{"环境公网 UDP、IPv6、ICMP：阻断"}
+	s.mu.Lock()
+	if s.udpOpenLocked() {
+		lines = []string{"环境公网 UDP：经出口节点转发", "环境公网 IPv6、ICMP：阻断"}
+	}
+	s.mu.Unlock()
+	lines = append(lines, "业务 DNS：经选定节点转发", "代理基础设施 DNS："+strings.Join(p.NodeResolvers(), "、")+"（主机网络，并行查询）")
 	if proxyInterfaceCoreRunning(r.Context(), s.profile, p) {
 		lines = append(lines, "内置核心运行中；已读回当前节点选择")
 		if p.HasRelayGroups() {

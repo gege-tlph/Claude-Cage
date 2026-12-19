@@ -49,7 +49,7 @@ func networkConfiguration(gate *cage.EgressGate, identity *guestidentity.Identit
 		// No NAT-to-host entries and no automatically published ports.
 		NAT: map[string]string{}, Forwards: map[string]string{},
 		Ec2MetadataAccess: false,
-		Outbound:          gate.Allows, DialContext: gate.DialContext,
+		Outbound:          gate.Allows, DialContext: gate.DialContext, UDPUnreachable: gate.UDPUnreachable,
 		DNSExchange: gate.ExchangeDNS,
 	}
 }

@@ -6,7 +6,7 @@ const NAMES = {
   dns_url: "加密 DNS", dns_fallback_urls: "备用加密 DNS", dns_bootstrap_urls: "节点域名解析",
   dns_public_fallback: "公共 DNS 备用", install_tls12_compat: "安装与工具下载兼容模式", subscriptions_via_node: "经所选节点下载订阅",
   tls_client_hello_split: "TLS ClientHello 分段传输兼容模式", location_ipinfo_fallback: "出口位置查询备用服务 ipinfo.io",
-  outbound_interface: "出口网卡",
+  outbound_interface: "出口网卡", udp_off: "为支持的出口节点启用 UDP",
   exit_policy: "IP 变化规则", direct_lan: "局域网直连",
   timezone: "时区", auto_timezone: "时区", locale: "系统语言", auto_language: "系统语言", browser_language: "网页首选语言",
   clock_12_hour: "时间显示格式", claude_terminal_command: "Claude 终端启动命令",
@@ -22,7 +22,7 @@ const LISTS = new Set(["dns_fallback_urls", "dns_bootstrap_urls"]);
 // Switches the backend leaves out while they are off (omitempty): off in
 // the draft against none saved is not a change (「待应用：GPU 加速」 stayed
 // after the switch was turned off and applied).
-const OFF_WHEN_MISSING = new Set(["gpu_display"]);
+const OFF_WHEN_MISSING = new Set(["gpu_display", "udp_off"]);
 
 function comparable(key, value) {
   if (key === "exit_policy") return canonicalExitPolicy(value);

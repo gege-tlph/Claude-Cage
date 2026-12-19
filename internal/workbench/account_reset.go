@@ -571,7 +571,7 @@ func (s *Server) removeAccountData() error {
 		failures = append(failures, err)
 	}
 	proxyDir := managedproxy.Dir(s.profile)
-	for _, name := range []string{"sources.json", "config.yaml", managedproxy.StartedProxiesFile, "account-policy"} {
+	for _, name := range []string{"sources.json", "config.yaml", managedproxy.StartedProxiesFile, managedproxy.UDPEntryFile, "account-policy"} {
 		if err := host.RemoveAllWritable(filepath.Join(proxyDir, name)); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)
 		}

@@ -158,7 +158,7 @@ Cage 在配置目录旁建立内部传输目录（默认为 `%USERPROFILE%\.clau
 
 点击“恢复浏览器”。这会尝试恢复画面连接，已有终端仍可运行。若整个工作台提示连接中断，先重新打开 App；仍失败时查看“操作日志”。
 
-在 Cage 浏览器访问 `localhost`，连接的是当前 Cage 环境。开发服务需要在 Cage 终端中启动；主机上运行的同名端口不属于同一地址空间。公网 UDP、IPv6 或局域网直连受限时，相关工具也可能无法连接；主动启用的私网连接见[Tailscale 排障](guide/troubleshooting.md#tailscale-登录或-ssh-失败)。
+在 Cage 浏览器访问 `localhost`，连接的是当前 Cage 环境。开发服务需要在 Cage 终端中启动；主机上运行的同名端口不属于同一地址空间。公网 IPv6、局域网直连受限，或当前出口不支持 UDP 时，相关工具也可能无法连接；主动启用的私网连接见[Tailscale 排障](guide/troubleshooting.md#tailscale-登录或-ssh-失败)。
 
 ## 上传窗口仍显示 Cage 内部目录
 

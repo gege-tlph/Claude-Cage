@@ -84,6 +84,9 @@ type Preferences struct {
 	// core always binds its interface itself, and no A/B dial runs (#777).
 	// On by default, when the mode starts only on the program's own finding.
 	BindRelayOff bool `json:"bind_relay_off,omitempty"`
+	// UDPOff keeps the environment on TCP only. Off by default: UDP opens by
+	// itself on a route whose exit carries it (udp_route.go).
+	UDPOff bool `json:"udp_off,omitempty"`
 	// OutboundInterface is the network card the proxy core binds to, chosen
 	// by hand; empty chooses it automatically, as before (D31, #1595).
 	OutboundInterface string `json:"outbound_interface,omitempty"`

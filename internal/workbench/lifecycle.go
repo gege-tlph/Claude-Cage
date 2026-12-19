@@ -70,6 +70,7 @@ func (s *Server) startMonitors() {
 			// before changing guest components. Other jobs cancel observation.
 			if !s.busy() {
 				s.monitorSafety()
+				s.watchLostUDP()
 			}
 			select {
 			case <-ctx.Done():

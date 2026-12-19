@@ -129,6 +129,7 @@ func Run(args []string) bool {
 				logrus.Fatal(err)
 			}
 			usernet.Outbound, usernet.GuestDial = gate.Allows, gate.DialContext
+			usernet.UDPUnreachable = gate.UDPUnreachable
 			usernet.DNSExchange, dns.Exchange = gate.ExchangeDNS, gate.ExchangeDNS
 		}
 		if err := cfg.RecordRunning(string(st), args[len(args)-1]); err != nil {

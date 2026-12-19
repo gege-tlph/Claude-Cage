@@ -111,7 +111,8 @@ const flags = [
   "--restore-last-session",
   "--no-default-browser-check",
   "--disable-quic",
-  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // WebRTC's use of UDP is a managed policy (cage-webrtc.json): the switch
+  // would hold for the whole run, and the network can change under it.
   "--disable-session-crashed-bubble",
   // The workbench lists downloads itself. Chromium's download bubble has no
   // toolbar to hang from in fullscreen and showed over the page's top left

@@ -41,6 +41,8 @@ type safetyState struct {
 	Error        string             `json:"error,omitempty"`
 	ExitIP       string             `json:"exit_ip,omitempty"`
 	VerifiedAt   time.Time          `json:"verified_at,omitempty"`
+	// UDP is set only on the copy a status carries (safetyViewLocked).
+	UDP *udpView `json:"udp,omitempty"`
 }
 
 type networkObservation struct {
@@ -115,6 +117,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 	}
 	event := s.observeInterruptionLocked(old, state)
 	s.safety.Gate = &state
+	s.noteLostUDPLocked(state)
 	// However the network opened again, the recheck of an earlier closure has
 	// nothing left to do, nor one left from an earlier run of the
 	// environment. One scheduled for a later closure stays.
@@ -1181,6 +1184,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 		owned = state
 		s.publishGate(state)
 	}
+	// The UDP probe runs beside the checks below, so it adds no time of its
+	// own. A check that does not open the network ends it.
+	udpProbe := s.startUDPProbe(s.lifetimeContext(), cfg, state)
+	defer func() {
+		if udpProbe != nil && !granted {
+			udpProbe.cancel()
+		}
+	}()
 	report := cage.SafetyReport{Policy: cage.SafetyPolicyVersion, ID: randomToken()[:32], RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
 	saveReport = func() {
 		// Preserve partial reports too: cancellation or a transport failure must
@@ -1435,6 +1446,8 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if err = report.Authorizes(state.RunID, cfg.Fingerprint(), time.Now()); err != nil {
 		return err
 	}
+	exits := []string{hostIP, network.Egress.IP, browser.Network.IP}
+	udpLate := s.checkUDPRoute(ctx, client, cfg, owned, udpProbe, exits)
 	s.safetyOp.Lock()
 	defer s.safetyOp.Unlock()
 	s.mu.Lock()
@@ -1455,6 +1468,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.mu.Lock()
 	s.safety.VerifiedAt = time.Now()
 	s.mu.Unlock()
+	if udpLate {
+		s.openLateUDP(client, cfg, state, udpProbe, exits)
+	}
+	s.syncBrowserUDP()
 	return nil
 }
 
@@ -1642,6 +1659,10 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	}
 	s.finishSafetyObservation(ctx, client, state, ip, issue, recoverable)
 	timing.stage("finish_observation")
+	if issue == "" {
+		s.followUDPRoute(ctx, client, cfg, ip, false)
+		timing.stage("udp_route")
+	}
 }
 
 const transientExitProbeMessage = "出口检测暂时超时，正在重试"

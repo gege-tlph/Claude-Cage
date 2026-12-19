@@ -551,6 +551,7 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if err != nil {
 		return err
 	}
+	b = s.addUDPEntry(profile, b)
 	if err = Write(path, b); err != nil {
 		return err
 	}

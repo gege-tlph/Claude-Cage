@@ -35,11 +35,24 @@ export function useStatusItems() {
   return [items, set];
 }
 
+// UDPMark: a U in a box beside the exit's address while the environment's
+// UDP leaves from that exit too. Nothing shows on TCP alone.
+function UDPMark() {
+  const tr = useTranslation();
+  const name = tr("UDP 已启用");
+  return <span className="status-udp-mark" role="img" aria-label={name} title={name}>
+    <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+      <rect x="0.6" y="0.6" width="11.8" height="11.8" rx="2.4" />
+      <path d="M4.2 3.6v3.3a2.3 2.3 0 0 0 4.6 0V3.6" />
+    </svg>
+  </span>;
+}
+
 // NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops when it does
 // not fit; the privacy mask leaves it (it hides addresses only). The popup
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton).
-export function NetworkChip({ label, healthy, place, exitLines, timezone, timezoneAuto, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+export function NetworkChip({ label, healthy, place, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -56,7 +69,9 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, timezo
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
           <span className="status-menu-value status-exit-lines" title={exitLines.join(" · ")}>
-            {exitLines.map((line, index) => <span key={index}>{line}</span>)}
+            {exitLines.map((line, index) => index || !udpOpen
+              ? <span key={index}>{line}</span>
+              : <span key={index} className="status-exit-address"><span>{line}</span><UDPMark /></span>)}
           </span>
         </div>
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>

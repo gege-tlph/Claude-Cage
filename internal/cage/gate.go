@@ -23,6 +23,8 @@ const (
 	GateLease         = 90 * time.Second
 	DiagnosticHost    = "198.18.0.254"
 	DiagnosticAddress = "198.18.0.254:80"
+	// maxGateConnections bounds the guest connections open at one time.
+	maxGateConnections = 1024
 )
 
 var ErrGateClosed = errors.New("Cage lite 外网未放行，请在工作台完成关键检查")
@@ -40,22 +42,28 @@ type GateCounters struct {
 }
 
 type GateStatus struct {
-	ChangedAt             time.Time     `json:"changed_at,omitzero"`
-	SupportsObservedClose bool          `json:"supports_observed_close,omitempty"`
-	Epoch                 uint64        `json:"epoch"`
-	PolicyVerified        bool          `json:"policy_verified"`
-	Policy                string        `json:"policy"`
-	RunID                 string        `json:"run_id"`
-	CheckID               string        `json:"check_id,omitempty"`
-	CheckStartedAt        time.Time     `json:"check_started_at,omitempty"`
-	Configuration         string        `json:"configuration"`
-	Mode                  string        `json:"mode"`
-	Fault                 bool          `json:"fault"`
-	Until                 time.Time     `json:"until"`
-	Reason                string        `json:"reason,omitempty"`
-	Counters              GateCounters  `json:"counters"`
-	Connections           int           `json:"connections"`
-	Report                *SafetyReport `json:"report,omitempty"`
+	ChangedAt             time.Time    `json:"changed_at,omitzero"`
+	SupportsObservedClose bool         `json:"supports_observed_close,omitempty"`
+	Epoch                 uint64       `json:"epoch"`
+	PolicyVerified        bool         `json:"policy_verified"`
+	Policy                string       `json:"policy"`
+	RunID                 string       `json:"run_id"`
+	CheckID               string       `json:"check_id,omitempty"`
+	CheckStartedAt        time.Time    `json:"check_started_at,omitempty"`
+	Configuration         string       `json:"configuration"`
+	Mode                  string       `json:"mode"`
+	Fault                 bool         `json:"fault"`
+	Until                 time.Time    `json:"until"`
+	Reason                string       `json:"reason,omitempty"`
+	Counters              GateCounters `json:"counters"`
+	Connections           int          `json:"connections"`
+	// SupportsUDP: this gate takes a UDP route (GateClient.SetUDP). UDP:
+	// guest datagrams go out through one now. UDPLost: they did, until the
+	// route stopped answering them (udp_watch.go).
+	SupportsUDP bool          `json:"supports_udp,omitempty"`
+	UDP         bool          `json:"udp,omitempty"`
+	UDPLost     bool          `json:"udp_lost,omitempty"`
+	Report      *SafetyReport `json:"report,omitempty"`
 }
 
 // EgressGate is owned by the hostagent, not by the guest or browser UI.
@@ -73,6 +81,14 @@ type EgressGate struct {
 	timer                             *time.Timer
 	connections                       map[*gateConn]struct{}
 	probeRequests                     int
+	// udp is the permit guest datagrams go out with (nil: none), udpNext the
+	// one Grant puts in force, udpFlows the flows udp has open, udpLost that
+	// its route stopped answering. Under mu.
+	udp, udpNext *udpPermit
+	udpFlows     int
+	udpLost      bool
+	// udpWatchTimes is set before the gate takes a route.
+	udpWatchTimes udpWatchTimes
 	// window mirrors epoch, mode and Until for the reads and writes of open
 	// connections, which must not wait on mu. It is replaced, under mu, in
 	// the same critical section as every change of those fields.
@@ -123,7 +139,7 @@ func NewEgressGate(cfg Config) (*EgressGate, error) {
 		cancel()
 		return nil, err
 	}
-	g := &EgressGate{config: cfg, raw: raw, diagnostic: diagnostic, failedDiagnostic: failed,
+	g := &EgressGate{config: cfg, raw: raw, diagnostic: diagnostic, failedDiagnostic: failed, udpWatchTimes: defaultUDPWatch,
 		epochContext: ctx, cancel: cancel, connections: make(map[*gateConn]struct{}),
 		state: GateStatus{Policy: SafetyPolicyVersion, RunID: hex.EncodeToString(id[:]), Configuration: cfg.Fingerprint(), Mode: GateClosed, Reason: "等待关键检查"}}
 	// DoH pools must obey revocation too; only this private transport can dial
@@ -186,6 +202,7 @@ func (g *EgressGate) Status() GateStatus {
 	s.Epoch = g.epoch
 	s.PolicyVerified = verified
 	s.Connections = len(g.connections)
+	s.SupportsUDP, s.UDP, s.UDPLost = true, g.udp != nil, g.udpLost
 	if s.Report != nil {
 		r := *s.Report
 		r.Checks = append([]SafetyCheck(nil), r.Checks...)
@@ -248,6 +265,9 @@ func (g *EgressGate) transitionLocked(mode string, fault bool, reason string) []
 	g.state.Mode, g.state.Fault, g.state.Reason = mode, fault, reason
 	g.leaseDeadline = time.Time{}
 	g.state.Until = time.Time{}
+	// Every connection below ends, UDP flows among them.
+	g.replaceUDPLocked(nil)
+	g.udpNext, g.udpLost = nil, false
 	if mode == GateClosed {
 		g.state.CheckID = ""
 	}
@@ -333,7 +353,9 @@ func (g *EgressGate) Grant(report SafetyReport) error {
 		g.mu.Unlock()
 		return err
 	}
+	udp := g.udpNext
 	connections := g.transitionLocked(GateOpen, false, "")
+	g.udp = udp
 	g.state.CheckID = ""
 	report.Checks = append([]SafetyCheck(nil), report.Checks...)
 	g.state.Report = &report
@@ -371,6 +393,7 @@ func (g *EgressGate) Allows(network string, dst netip.AddrPort) bool {
 	// holds up the gate or the reads and writes of open connections.
 	diagnostic := network == "tcp" && dst.String() == DiagnosticAddress
 	public := g.raw.Allows(network, dst)
+	udp := network == "udp" && g.udpPublic(dst)
 	lan := !public && directLAN(g.config.DirectLAN, network, dst, directLANOffHost)
 	// What a refusal counts as private. Only TCP can be public, and then the
 	// same policy has just answered it.
@@ -381,7 +404,7 @@ func (g *EgressGate) Allows(network string, dst netip.AddrPort) bool {
 	if active && g.state.Mode == GateChecking && diagnostic {
 		return true
 	}
-	if active && g.state.Mode == GateOpen && (public || lan) {
+	if active && g.state.Mode == GateOpen && (public || lan || udp && g.udpTakesFlowsLocked()) {
 		return true
 	}
 	switch network {
@@ -416,7 +439,7 @@ func (g *EgressGate) track(c net.Conn, epoch uint64) (net.Conn, error) {
 
 func (g *EgressGate) trackWithAccount(c net.Conn, epoch uint64, account *accountLease) (net.Conn, error) {
 	g.mu.Lock()
-	if !g.validLocked(epoch) || len(g.connections) >= 1024 {
+	if !g.validLocked(epoch) || len(g.connections) >= maxGateConnections {
 		g.mu.Unlock()
 		_ = c.SetDeadline(time.Now())
 		_ = c.Close()
@@ -438,6 +461,9 @@ func (g *EgressGate) trackWithAccount(c net.Conn, epoch uint64, account *account
 
 func (g *EgressGate) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	dst, err := netip.ParseAddrPort(addr)
+	if err == nil && network == "udp" {
+		return g.dialUDP(ctx, dst)
+	}
 	if err != nil || (network != "tcp" && network != "tcp4" && network != "tcp6") {
 		return nil, ErrGateClosed
 	}
@@ -507,6 +533,7 @@ type gateConn struct {
 	epoch   uint64
 	once    sync.Once
 	account *accountLease // optional, protected by gate.mu
+	udp     *udpPermit    // a UDP flow's permit; it ends with it
 }
 
 type accountLease struct {
@@ -579,6 +606,9 @@ func (c *gateConn) valid() bool {
 	if a := c.account; a != nil && !a.node.valid(a.permit) {
 		return false
 	}
+	if c.udp != nil && c.udp.revoked.Load() {
+		return false
+	}
 	return c.gate.window.Load().valid(c.epoch)
 }
 
@@ -622,6 +652,9 @@ func (c *gateConn) Close() error {
 			c.account.stop()
 		}
 		delete(c.gate.connections, c)
+		if c.udp != nil && c.udp == c.gate.udp {
+			c.gate.udpFlows--
+		}
 		c.gate.mu.Unlock()
 	})
 	return err

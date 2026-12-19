@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -82,6 +83,37 @@ func (s Store) RelayNode(active func(group string) string) (id string, ok bool, 
 	}
 	return s.Chain[len(s.Chain)-2], true, nil
 }
+
+// IntermediateEndpoints are the core endpoints of the hops before the exit,
+// entry first: what a request through one leaves from is that hop's own exit.
+// For an auto 前置 it is the node the group uses now. It fails when a hop has
+// none to ask, and is empty for a route of one node.
+func (s Store) IntermediateEndpoints(active func(group string) string) ([]string, error) {
+	hops, err := s.ResolveRoute()
+	if err != nil {
+		return nil, err
+	}
+	var endpoints []string
+	for _, hop := range hops[:max(0, len(hops)-1)] {
+		id := hop.NodeID
+		if hop.Relay != nil {
+			if id = active(hop.GroupName); !slices.Contains(hop.Candidates, id) {
+				return nil, ErrRelayMemberUnknown
+			}
+		}
+		endpoint, local := s.localRelayEndpoint(id)
+		if !local {
+			if endpoint, err = s.NodeEndpoint(id); err != nil {
+				return nil, err
+			}
+		}
+		endpoints = append(endpoints, endpoint)
+	}
+	return endpoints, nil
+}
+
+// ErrRelayMemberUnknown: the core does not say which node an auto 前置 uses.
+var ErrRelayMemberUnknown = errors.New("自动前置当前使用的节点未知")
 
 // ActiveMember names the node a group of the running core uses now, or ""
 // when the core does not answer.
