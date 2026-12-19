@@ -1035,3 +1035,51 @@ func TestScanClashInlineProviderNameOverride(t *testing.T) {
 		t.Fatalf("unexpected nodes %v, %v", nodes, err)
 	}
 }
+
+func TestVergeNodeHostsSurviveScanAndReimport(t *testing.T) {
+	root := t.TempDir()
+	loc := []Location{{"Clash Verge Rev", root, Verge, ""}}
+	writeConfig(t, root, "cache.yaml", "payload: [{name: cached, type: http, server: cache.example, port: 8080}]")
+	scan := func(alias string) Config {
+		t.Helper()
+		writeConfig(t, root, "clash-verge.yaml", testNode+`hosts:
+  PROXY.example: next.example
+  next.example: `+alias+`
+  cache.example: [203.0.113.20]
+  provider.example: edge.example
+  unrelated.example: private.example
+dns:
+  proxy-server-nameserver: [udp://127.0.0.1:7874]
+proxy-providers:
+  local: {path: ./cache.yaml}
+  inline:
+    type: inline
+    payload: [{name: inline, type: http, server: provider.example, port: 9090}]
+`)
+		configs := Scan(loc, []byte("session"))
+		if len(configs) != 1 || configs[0].Nodes != 3 || configs[0].Error != "" {
+			t.Fatalf("scan: %s", mustJSON(t, configs))
+		}
+		if strings.Contains(string(configs[0].Data), "private.example") || strings.Contains(mustJSON(t, configs), alias) {
+			t.Fatal("exposed unrelated hosts or private node details")
+		}
+		return configs[0]
+	}
+	first, changed := scan("fast.example"), scan("new.example")
+	var s managedproxy.Store
+	for cIndex, c := range []Config{first, changed} {
+		if err := s.Import(c.Name, "", c.Data, c.SourceID, 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		alias := []string{"fast.example", "new.example"}[cIndex]
+		want := []string{alias, "203.0.113.20", "edge.example"}
+		for j, n := range s.Sources[0].Nodes {
+			if n.Config["server"] != want[j] {
+				t.Errorf("%s dials %v, want %s", n.Name, n.Config["server"], want[j])
+			}
+		}
+	}
+	if first.ID == changed.ID || first.SourceID != changed.SourceID || len(s.Sources) != 1 {
+		t.Fatal("alias change must invalidate the preview without duplicating the source")
+	}
+}

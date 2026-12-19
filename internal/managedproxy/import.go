@@ -58,6 +58,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		return nil, nil, errors.New("配置为空或超过 8 MiB")
 	}
 	var input struct {
+		Hosts     NodeHosts        `yaml:"hosts"`
 		Proxies   []map[string]any `yaml:"proxies"`
 		Payload   []map[string]any `yaml:"payload"`
 		Groups    []map[string]any `yaml:"proxy-groups"`
@@ -182,6 +183,8 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 			} else if local.containsNode(server, nodeServers(p)) && !relays.relay(p) {
 				localCount++
 				issue.Reason = ErrLocalProxyNode.Error()
+			} else if err := input.Hosts.apply(p); err != nil {
+				issue.Reason = err.Error()
 			}
 		}
 		issues[i] = issue

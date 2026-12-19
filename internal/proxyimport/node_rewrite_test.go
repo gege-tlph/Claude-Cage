@@ -30,71 +30,6 @@ func byName(proxies []map[string]any) map[string]map[string]any {
 	return out
 }
 
-func TestExpandNodeHostsKeepsTheOriginalTLSName(t *testing.T) {
-	hosts, _, proxies := parseNodes(t, `
-hosts:
-  alias.example.test: 203.0.113.7
-  Upper.Example.Test: [203.0.113.8, 203.0.113.9]
-  cname.example.test: entry.example.test
-  entry.example.test: 203.0.113.10
-  '+.wild.example.test': 203.0.113.11
-  '*.one.example.test': 203.0.113.12
-  loop-a.example.test: loop-b.example.test
-  loop-b.example.test: loop-a.example.test
-proxies:
-  - {name: trojan, type: trojan, server: alias.example.test, port: 443, password: p}
-  - {name: trojan-sni, type: trojan, server: alias.example.test, port: 443, password: p, sni: cert.example.test}
-  - {name: vmess-ws, type: vmess, server: upper.example.test, port: 443, uuid: u, tls: true, network: ws, ws-opts: {path: /ws}}
-  - {name: vmess-plain, type: vmess, server: alias.example.test, port: 80, uuid: u}
-  - {name: vless-host, type: vless, server: alias.example.test, port: 443, uuid: u, tls: true, network: ws, ws-opts: {headers: {host: cdn.example.test}}}
-  - {name: cname, type: hysteria2, server: cname.example.test, port: 443, password: p}
-  - {name: wild-self, type: ss, server: wild.example.test, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: wild-deep, type: ss, server: a.b.wild.example.test, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: one-level, type: ss, server: a.one.example.test, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: two-levels, type: ss, server: a.b.one.example.test, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: chained, type: trojan, server: alias.example.test, port: 443, password: p, dialer-proxy: trojan}
-  - {name: address, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: loop, type: ss, server: loop-a.example.test, port: 443, cipher: aes-128-gcm, password: p}
-  - {name: unlisted, type: ss, server: other.example.test, port: 443, cipher: aes-128-gcm, password: p}
-`)
-	expandNodeHosts(hosts, proxies)
-	got := byName(proxies)
-	check := func(name, key string, want any) {
-		t.Helper()
-		if got[name][key] != want {
-			t.Fatalf("%s %s = %v, want %v", name, key, got[name][key], want)
-		}
-	}
-	check("trojan", "server", "203.0.113.7")
-	check("trojan", "sni", "alias.example.test")
-	check("trojan-sni", "sni", "cert.example.test")
-	check("vmess-ws", "server", "203.0.113.8")
-	check("vmess-ws", "servername", "upper.example.test")
-	if host := got["vmess-ws"]["ws-opts"].(map[string]any)["headers"].(map[string]any)["Host"]; host != "upper.example.test" {
-		t.Fatalf("ws Host = %v", host)
-	}
-	check("vmess-plain", "server", "203.0.113.7")
-	if _, ok := got["vmess-plain"]["servername"]; ok {
-		t.Fatal("a plain node gained a TLS name")
-	}
-	headers := got["vless-host"]["ws-opts"].(map[string]any)["headers"].(map[string]any)
-	if len(headers) != 1 || headers["host"] != "cdn.example.test" {
-		t.Fatalf("explicit Host changed: %v", headers)
-	}
-	check("cname", "server", "203.0.113.10")
-	check("cname", "sni", "cname.example.test")
-	check("wild-self", "server", "203.0.113.11")
-	check("wild-deep", "server", "203.0.113.11")
-	check("one-level", "server", "203.0.113.12")
-	check("two-levels", "server", "a.b.one.example.test")
-	check("chained", "server", "alias.example.test")
-	check("address", "server", "198.51.100.1")
-	check("unlisted", "server", "other.example.test")
-	if server := got["loop"]["server"]; server != "loop-a.example.test" && server != "loop-b.example.test" {
-		t.Fatalf("loop server = %v", server)
-	}
-}
-
 func TestResolveDialerGroupsUsesTheSavedChoiceOrTheFirstMember(t *testing.T) {
 	_, groups, proxies := parseNodes(t, `
 proxy-groups:
@@ -235,15 +170,5 @@ proxies:
 		if n.Name == "HOME" && n.Config["dialer-proxy"] == "AI稳定" {
 			t.Fatalf("group after a broken entry not resolved: %v", n.Config)
 		}
-	}
-}
-
-// A blank host header is filled in place, not joined by a second "Host".
-func TestKeepServerNameFillsABlankHostHeader(t *testing.T) {
-	p := map[string]any{"type": "vless", "network": "ws", "ws-opts": map[string]any{"headers": map[string]any{"host": ""}}}
-	keepServerName(p, "alias.example.test")
-	headers := p["ws-opts"].(map[string]any)["headers"].(map[string]any)
-	if len(headers) != 1 || headers["host"] != "alias.example.test" {
-		t.Fatalf("headers = %v", headers)
 	}
 }
