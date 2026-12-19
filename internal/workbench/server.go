@@ -80,6 +80,8 @@ type Server struct {
 	browserTabReload       func(context.Context) error
 	browserReloads         int // error-page tab reloads still running after a grant (browser_reload.go)
 	browserViews           displayViewDemand
+	accountBrowserViews    sync.Map // desktop instance ID -> *accountBrowserView
+	accountBrowserUpdate   func(string, bool) error
 	desktopStatus          desktopStatusCache
 	agentNativeQueue       agentNativeQueue
 	clipboardSelections    clipboardSelections

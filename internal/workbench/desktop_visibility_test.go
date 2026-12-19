@@ -6,6 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +210,99 @@ func TestDesktopFailedRestoreReleasesItsViewer(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("viewer leaked after failure")
+	}
+}
+
+func TestAccountBrowserBackgroundWithTwoViewersAndOtherAccounts(t *testing.T) {
+	s := testServer(t)
+	firstID, secondID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	type change struct {
+		id    string
+		shown bool
+	}
+	changes := make(chan change, 16)
+	s.accountBrowserUpdate = func(id string, show bool) error {
+		changes <- change{id, show}
+		return nil
+	}
+	want := func(id string, show bool) {
+		t.Helper()
+		select {
+		case got := <-changes:
+			if got != (change{id, show}) {
+				t.Fatalf("unexpected visibility change %+v", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing visibility change for %s, show=%v", id, show)
+		}
+	}
+	view := func(id string) func() {
+		release, err := s.acquireAccountBrowser(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	one := view(firstID)
+	want(firstID, true)
+	two := view(firstID)
+	one()
+	s.observeAccountBrowser(secondID, 1)
+	want(secondID, false)
+	two()
+	again := view(firstID)
+	other := view(secondID)
+	want(secondID, true)
+	other()
+	want(secondID, false)
+	again()
+	want(firstID, false)
+}
+
+// The script only touches a display that runs the browser without Desktop,
+// restores only what it minimized, and reaches the display inside the unit.
+func TestAccountBrowserVisibilityScriptRunsInsideTheUnit(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	id := strings.Repeat("c", 24)
+	run := filepath.ToSlash(t.TempDir())
+	// Functions in place of the guest's programs: sudo prints what it runs.
+	stubs := "systemctl() { cat " + run + "/main-pid; }\nsudo() { cat >/dev/null; printf '%s\\n' \"$*\"; }\n"
+	visibility := func(show bool) string {
+		t.Helper()
+		script := strings.ReplaceAll(accountBrowserVisibilityScript(id, show), "/run/desktop-"+id, run)
+		out, err := exec.Command(bash, "--noprofile", "--norc", "-c", stubs+script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("show=%v: %v %s", show, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(run, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main-pid", "4242\n")
+	if got := visibility(false); got != "" {
+		t.Fatalf("a display with Desktop was changed: %s", got)
+	}
+	write("browser-only", "")
+	enter := "-n nsenter --target 4242 --mount --net --setuid "
+	if got := visibility(false); !strings.HasPrefix(got, enter) || !strings.HasSuffix(got, "/usr/bin/python3 -I - false "+run) {
+		t.Fatalf("hide: %s", got)
+	}
+	if got := visibility(true); got != "" {
+		t.Fatalf("restored with nothing minimized: %s", got)
+	}
+	write("hidden-windows.json", "{}")
+	if got := visibility(true); !strings.HasPrefix(got, enter) || !strings.HasSuffix(got, "/usr/bin/python3 -I - true "+run) {
+		t.Fatalf("show: %s", got)
+	}
+	write("main-pid", "0\n")
+	if got := visibility(true); got != "" {
+		t.Fatalf("ran without the unit: %s", got)
 	}
 }

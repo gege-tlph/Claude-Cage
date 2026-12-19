@@ -5,13 +5,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-def desktop_program(exe):
-    """Whether exe is a file of the claude-desktop package: its program,
-    wherever a release of the package puts it."""
-    if exe == '/usr/lib/claude-desktop/claude-desktop':
-        return True
+def package_file(exe, package):
+    """Whether exe is a file of the installed package, wherever a release
+    of the package puts it."""
     info = Path('/var/lib/dpkg/info')
-    for listing in [info / 'claude-desktop.list', *info.glob('claude-desktop:*.list')]:
+    for listing in [info / f'{package}.list', *info.glob(f'{package}:*.list')]:
         try:
             with listing.open(encoding='utf-8', errors='replace') as f:
                 for line in f:
@@ -23,14 +21,26 @@ def desktop_program(exe):
     return False
 
 
-def owner(window, pid_atom):
+def desktop_program(exe):
+    """Whether exe is the program of the claude-desktop package."""
+    return exe == '/usr/lib/claude-desktop/claude-desktop' or package_file(exe, 'claude-desktop')
+
+
+def browser_program(exe):
+    """Whether exe is the account browser: Chromium, or Chrome where
+    Chromium is missing (desktop-auth-browser.py)."""
+    return (exe == '/usr/lib/chromium/chromium' or package_file(exe, 'chromium')
+            or package_file(exe, 'google-chrome-stable'))
+
+
+def owner(window, pid_atom, program):
     from Xlib import X
     prop = window.get_full_property(pid_atom, X.AnyPropertyType)
     if prop is None or len(prop.value) != 1:
         return None
     pid = int(prop.value[0])
     try:
-        if not desktop_program(str(Path(f'/proc/{pid}/exe').resolve())):
+        if not program(str(Path(f'/proc/{pid}/exe').resolve())):
             return None
         fields = Path(f'/proc/{pid}/stat').read_text().split(') ', 1)[1].split()
         return [pid, fields[19]]
@@ -38,16 +48,23 @@ def owner(window, pid_atom):
         return None
 
 
-def visibility(show):
-    runtime = Path('/run/desktop-session')
+def visibility(show, runtime=None):
+    # With a runtime folder: the account browser's own display
+    # (/run/desktop-<id>), only while it runs without Desktop.
+    browser = runtime is not None
+    runtime = runtime or Path('/run/desktop-session')
     if not runtime.is_dir():
+        return
+    if browser and not (runtime / 'browser-only').exists():
         return
     # Startup and legacy unmanaged sessions must remain viewable before the
     # managed session is ready. Previously hidden windows can always restore.
-    if not (runtime / 'keyring-ready').exists() and not (runtime / 'hidden-windows.json').exists():
+    if not browser and not (runtime / 'keyring-ready').exists() and not (runtime / 'hidden-windows.json').exists():
         return
     from Xlib import X, display, error, protocol
-    os.environ.update(DISPLAY=':78', XAUTHORITY=str(runtime / 'Xauthority'))
+    program = browser_program if browser else desktop_program
+    number = (runtime / 'display').read_text().strip() if browser else '78'
+    os.environ.update(DISPLAY=':' + number, XAUTHORITY=str(runtime / 'Xauthority'))
     os.umask(0o077)
     with (runtime / 'visibility.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -62,7 +79,7 @@ def visibility(show):
                 for key, identity in saved['windows'].items():
                     window = connection.create_resource_object('window', int(key))
                     try:
-                        if owner(window, pid_atom) != identity:
+                        if owner(window, pid_atom, program) != identity:
                             continue
                         window.map()
                         mapped.append(window.id)
@@ -83,7 +100,7 @@ def visibility(show):
             for wid in clients.value if clients is not None else []:
                 window = connection.create_resource_object('window', int(wid))
                 try:
-                    identity = owner(window, pid_atom)
+                    identity = owner(window, pid_atom, program)
                     if identity is None or window.get_attributes().map_state != X.IsViewable:
                         continue
                     saved['windows'][str(window.id)] = identity
@@ -101,7 +118,16 @@ def visibility(show):
             Path(pending.name).replace(saved_file)
             for window in windows:
                 try:
-                    if owner(window, pid_atom) == saved['windows'][str(window.id)]:
+                    if owner(window, pid_atom, program) != saved['windows'][str(window.id)]:
+                        continue
+                    if browser:
+                        # IconicState (ICCCM): the window manager minimizes the
+                        # browser window, so the browser can treat its pages as
+                        # hidden and stop painting them. Unmapped, it would not.
+                        root.send_event(protocol.event.ClientMessage(window=window, client_type=connection.intern_atom('WM_CHANGE_STATE'),
+                                        data=(32, [3, 0, 0, 0, 0])),
+                                        event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+                    else:
                         window.unmap()
                 except error.XError:
                     continue
@@ -111,4 +137,4 @@ def visibility(show):
 
 
 if __name__ == '__main__':
-    visibility(sys.argv[1] == 'true')
+    visibility(sys.argv[1] == 'true', Path(sys.argv[2]) if len(sys.argv) > 2 else None)

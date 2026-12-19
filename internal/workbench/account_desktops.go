@@ -98,6 +98,15 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		s.sharedDesktopClipboard(w, r, id)
 		return
 	case "vnc":
+		// The account's own browser is minimized while nobody views it.
+		if owner := list.displayOwner(id); owner != nil && owner.BrowserProfile && owner.BrowserInstanceID == id {
+			release, err := s.acquireAccountBrowser(id)
+			if err != nil {
+				http.Error(w, "无法恢复账号浏览器画面，请重新连接", http.StatusBadGateway)
+				return
+			}
+			defer release()
+		}
 		s.streamDesktopSocket(w, r, run+"/vnc.sock")
 		return
 	case "vnc-credentials":
@@ -339,6 +348,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	}
 	if action == "start" {
 		s.watchDesktopLogins()
+	}
+	if action == "delete" {
+		s.accountBrowserViews.Delete(instance)
 	}
 	return nil
 }

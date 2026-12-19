@@ -4445,6 +4445,7 @@
   "Claude Desktop 画面尺寸未能调整": "Couldn't resize the Claude Desktop view",
   "环境尚未启动": "The environment isn't running",
   "无法恢复 Claude Desktop 画面，请重新连接": "Can't restore the Claude Desktop view. Reconnect",
+  "无法恢复账号浏览器画面，请重新连接": "Can't restore the account browser view. Reconnect",
   "无法连接应用画面": "Can't connect to the app view",
   "读取 Claude Desktop 状态": "Read the Claude Desktop status",
   "请确认环境仍在运行；重新连接后再打开应用。持续失败时导出诊断包。": "Make sure the environment is still running, reconnect, then open the app again. If it keeps failing, export diagnostics.",
