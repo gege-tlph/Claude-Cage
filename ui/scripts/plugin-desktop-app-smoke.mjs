@@ -79,8 +79,8 @@ const { page, browser, state, errors } = await createWorkbench({
         const op = { id: "op-" + actions.length, kind: "desktop-app-" + action, target: "codex-app/codex", running: true, message: "", local: true };
         if (action === "start" && failStart) {
           failStart = false;
-          Object.assign(app, { busy: false, op: op.id, action, error: "打开 Codex 失败，原因未识别（最后一条错误：exit status 1）。解决建议：重试打开。",
-            failure: { level: "error", lead: "打开 Codex 失败", reason: "原因未识别", raw: "exit status 1", next: "重试打开", tools: ["open-app", "diagnostics"], unknown: true } });
+          Object.assign(app, { busy: false, op: op.id, action, error: "打开 Codex 失败，原因未识别（最后一条错误：exit status 1）。解决建议：重新打开。",
+            failure: { level: "error", lead: "打开 Codex 失败", reason: "原因未识别", raw: "exit status 1", next: "重新打开", tools: ["open-app", "diagnostics"], unknown: true } });
         } else {
           Object.assign(app, { busy: false, op: op.id, action, error: "", failure: null, running: action === "start" });
         }
@@ -108,7 +108,7 @@ try {
   await dialog.getByRole("button", { name: "下载并安装", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   // The failure is the page's own, with the application's tools.
-  const card = page.locator(".desktop-failure");
+  const card = page.locator(".plugin-desktop-app .environment-veil.with-card .failure-card");
   await card.waitFor();
   assert.match(await card.innerText(), /安装 Codex 失败/);
   assert.match(await card.innerText(), /解决建议/);
@@ -137,14 +137,14 @@ try {
     .some((button) => button.textContent.trim() === "管理" && button.disabled));
   const openButton = notStarted.getByRole("button", { name: "打开", exact: true });
   assert.equal(await openButton.isEnabled(), true, "打开 beside another application's install");
-  // A failed opening: the page's card, with 打开 Codex; no job, nothing on the status bar's job.
+  // A failed opening: the page's card, with 重新打开; no job, nothing on the status bar's job.
   failStart = true;
   await openButton.click();
-  const openCard = page.locator(".desktop-failure");
+  const openCard = page.locator(".plugin-desktop-app .environment-veil.with-card .failure-card");
   await openCard.waitFor();
   assert.match(await openCard.innerText(), /打开 Codex 失败/);
   assert.match(await openCard.innerText(), /解决建议/);
-  await openCard.getByRole("button", { name: "打开 Codex", exact: true }).waitFor();
+  await openCard.getByRole("button", { name: "重新打开", exact: true }).waitFor();
   assert.equal(state.status.job.id, "other-install", "the opening left the job queue alone");
   await openCard.getByRole("button", { name: "关闭", exact: true }).click();
   await openCard.waitFor({ state: "detached" });

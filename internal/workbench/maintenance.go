@@ -396,6 +396,11 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
+	// A virtual machine has account browsers (accountDesktopsSupported): the
+	// browser controller sends every Claude sign-in page to one.
+	if !containerenv.Configured(filepath.Dir(configPath)) {
+		themePrefix += "CAGE_ACCOUNT_BROWSERS=1\n"
+	}
 	// A start probes the Debian sources only before a package install.
 	return runMaintenanceScriptWith(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{prepare: cage.DebianSourcesOnDemand}, stdout, stderr)
 }

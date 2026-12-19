@@ -85,6 +85,8 @@ const VALUE_TEMPLATES = [
 export const backendMessageKeys = [
   ...PROGRESS_TEMPLATES.map(([, key]) => key),
   ...VALUE_TEMPLATES.map(([, key]) => key),
+  "原因是所选节点没有通过出口检查：{0}",
+  "原因是账号出口没有通过出口检查：{0}",
   "代理核心当前绑定的出口网卡或节点路由接口已变化；请重启代理核心以重新绑定",
   "内置代理不支持当前系统",
   "正在执行自动完整重检，通过后恢复联网",
@@ -565,6 +567,13 @@ function localizeComposed(trimmed, localize) {
   const whole = localizeByTemplate(trimmed, localize, ruleKeys);
   if (whole !== null && !/\p{Script=Han}/u.test(whole)) return whole;
   let m;
+  if ((m = trimmed.match(/^(原因是(?:所选节点|账号出口)没有通过出口检查)：([\s\S]+)$/))) {
+    // The cause is worded as the checks do, or as a reason of its own without
+    // its 「原因是」 (internal/workbench account_browser.go accountExitFailure).
+    const said = ["", "原因是", "原因是 "].map((start) => [start + m[2], localizeBackendMessage(start + m[2], localize)]);
+    const [, detail] = said.find(([, text]) => !/\p{Script=Han}/u.test(text)) || said.find(([source, text]) => text !== source) || [];
+    return translateTemplate(localize, `${m[1]}：{0}`, detail ?? m[2]) ?? trimmed;
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }

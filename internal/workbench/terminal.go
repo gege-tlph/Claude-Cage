@@ -99,7 +99,7 @@ func (s *Server) browserProfileLogin(input terminalRequest) bool {
 		return false
 	}
 	a, err := s.accountForRoute(input.ClaudeAccountID)
-	return err == nil && (a.BrowserProfile || s.accountDesktopsSupported() && a.accountBrowserEligible()) && (a.Status != "ready" || a.CodeUnlinked)
+	return err == nil && (a.BrowserProfile || s.accountDesktopsSupported() && a.Source != "") && (a.Status != "ready" || a.CodeUnlinked)
 }
 
 // closeTerminal: a plain shell's close takes no operation lock; a Claude Code

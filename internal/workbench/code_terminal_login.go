@@ -42,7 +42,9 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			done()
 			return nil, err
 		}
-		if a.BrowserProfile || a.Source == "managed" && (s.accountDesktopsSupported() || !a.CodeUnlinked && a.Email != "") {
+		// The environment's default login signs in to a directory of its
+		// own, in its browser too.
+		if a.Source == "managed" && (a.BrowserProfile || s.accountDesktopsSupported() || !a.CodeUnlinked && a.Email != "") {
 			draft.GuestID = a.guestID()
 			existingProfile = true
 		}

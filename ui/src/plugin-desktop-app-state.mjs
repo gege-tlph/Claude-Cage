@@ -25,10 +25,12 @@ const WAITS = {
 // application runs, or it opens or closes (state: its status,
 // desktop_app_ops.go; closing: a close sent and not yet seen in it), or "".
 // Closing covers the screen, whose connection ends before the application.
-export function appWait(job, key, state = null, closing = false) {
+// pending: an action the page sent, not seen in either yet.
+export function appWait(job, key, state = null, closing = false, pending = "") {
   if (job?.running && appPageJob(job, key)) return WAITS[job.kind] || "";
   if (closing || (state?.busy && state.action === "stop")) return "正在关闭 {0}";
-  return state?.busy && state.action === "start" ? "正在打开 {0}" : "";
+  if (state?.busy && state.action === "start" || pending === "start") return "正在打开 {0}";
+  return WAITS["desktop-app-" + pending] || "";
 }
 
 // appOpFailure is the failure of the application's last opening or closing
@@ -54,10 +56,11 @@ export const APP_TOOL_FLOWS = {
   "repair-app": ["repair", "start"],
 };
 
-// The tools name the application.
+// The tools name the application; opening it on its own page is opening it
+// again.
 export function appToolLabels(title) {
   return {
-    "open-app": translate("打开 {0}", title),
+    "open-app": translate("重新打开"),
     "install-app": translate("安装 {0}", title),
     "update-app": translate("更新 {0}", title),
     "repair-app": translate("修复 {0}", title),
@@ -129,17 +132,4 @@ export function appDataChecks(sizes, { clearing = false, requires = "", neutral 
 // application's.
 export function appHasData(sizes) {
   return Boolean(sizes) && (sizes.data_bytes > 0 || sizes.records_bytes > 0);
-}
-
-// appFailureCause: why the application's unit failed, from systemd's Result
-// and the main process's status (desktop_apps.go desktopAppSnapshot).
-export function appFailureCause(state, tr = translate) {
-  const status = Number(state?.failure_status) || 0;
-  switch (state?.failure_reason) {
-    case "exit-code": return tr("退出码 {0}", status);
-    case "signal": case "core-dump": return tr("被信号 {0} 结束", status);
-    case "timeout": return tr("启动超时");
-    case "start-limit-hit": return tr("短时间内反复退出");
-    default: return state?.failure_reason || tr("原因未知");
-  }
 }

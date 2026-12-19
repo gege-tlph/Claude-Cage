@@ -3,6 +3,7 @@ package usererror
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -67,6 +68,9 @@ const (
 	ToolRepairApp  = "repair-app"
 	// ToolUpdateTools runs 更新环境工具 (设置 › 关于) after its confirmation.
 	ToolUpdateTools = "update-tools"
+	// ToolAccountExit opens Claude 账号管理 with the settings of the account
+	// in Target, where its 账号出口 is.
+	ToolAccountExit = "account-exit"
 )
 
 // SelectedNode stands for the node a reason went through until the
@@ -98,11 +102,21 @@ type Failure struct {
 	Subject string `json:"subject,omitempty"`
 	// Target is what a tool acts on, such as the subscription to update.
 	Target string `json:"target,omitempty"`
+	// Account is whose browser a failure is about. The interface puts the name
+	// in the lead, under its privacy mask; the text here, which goes to the
+	// log too, has none.
+	Account *Account `json:"account,omitempty"`
 	// Route marks a failure of the route itself: traffic did not get through
 	// the selected node or chain (the exit probe, the terminal channel). Only
 	// such a failure is offered 「恢复 Ferry 代理链」 on a Ferry route.
 	Route bool `json:"-"`
 	cause error
+}
+
+// Account names an account as its row in the sidebar does: 「#02 Label」.
+type Account struct {
+	Number uint32 `json:"number,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // Fail builds an error-level failure of action: 「{action}失败，{reason}」.
@@ -155,6 +169,36 @@ func (f *Failure) OnRoute() *Failure {
 func (f *Failure) AlsoCause(err error) *Failure {
 	f.cause = errors.Join(f.cause, err)
 	return f
+}
+
+// For is f with target as what its tools act on (Target). f itself stays as
+// it is and in the chain, so errors.Is still matches it.
+func (f *Failure) For(target string) *Failure {
+	c := *f
+	c.Target, c.cause = target, f
+	return &c
+}
+
+// Of is f about account, f in the chain as For leaves it.
+func (f *Failure) Of(account Account) *Failure {
+	c := *f
+	c.Account, c.cause = &account, f
+	return &c
+}
+
+// Doing is f as a failure of action, f in the chain as For leaves it: a step
+// two operations share names the one it stopped.
+func (f *Failure) Doing(action string) *Failure {
+	c := *f
+	c.Lead, c.cause = LeadOf(action), f
+	return &c
+}
+
+// Without is f without tool, f in the chain as For leaves it.
+func (f *Failure) Without(tool string) *Failure {
+	c := *f
+	c.Tools, c.cause = slices.DeleteFunc(slices.Clone(f.Tools), func(name string) bool { return name == tool }), f
+	return &c
 }
 
 // WithLevel sets the level and returns f.

@@ -128,7 +128,7 @@ if [[ -x /usr/local/libexec/claude-desktop-program ]] && found=$(/usr/local/libe
   desktop_program=$found
 fi
 if [[ $action != browser ]]; then
-  test -x "$desktop_program"
+  test -x "$desktop_program" || { echo '请先安装 Claude Desktop'; exit 1; }
 else
   [[ $profile == persistent ]]
 fi
@@ -215,6 +215,26 @@ export PATH=/usr/bin:/bin XDG_CURRENT_DESKTOP=Openbox
 mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
 # Give the login browser the same profile, network namespace and callback
 # handler as its originating Desktop. gio reads these defaults in this HOME.
+#
+# A sign-in page of the default Desktop can open in this display too
+# (guest-open.sh): claude-open hands its callback back to that Desktop, from
+# the environment's own mounts and network, while the mark the controller left
+# is fresh. Any other callback is for this display's Desktop.
+opener="$base/bin"
+mkdir -p "$opener"
+cat > "$opener/claude-open" <<'OPEN'
+#!/bin/sh
+mark=${XDG_RUNTIME_DIR:-/nonexistent}/desktop-return
+case "${3:-}" in claude://*)
+  if [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -15 2>/dev/null)" ] &&
+    printf '%s' "$3" | sudo -n nsenter --target 1 --mount --net setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups /usr/local/bin/xdg-open --stdin; then
+    rm -f -- "$mark"
+    exit 0
+  fi ;;
+esac
+exec "$@"
+OPEN
+chmod 0700 "$opener/claude-open"
 python3 - "$base" "$desktop_program" <<'PY'
 from pathlib import Path
 import sys
@@ -238,7 +258,7 @@ cache.read(apps/'mimeinfo.cache')
 if 'MIME Cache' not in cache:
     cache.add_section('MIME Cache')
 for name,mimes,line in [
- ('com.anthropic.Claude',['claude'],arg(sys.argv[2])+' '+arg('--user-data-dir='+str(base/'data'))+' %u'),
+ ('com.anthropic.Claude',['claude'],arg(base/'bin/claude-open')+' '+arg(sys.argv[2])+' '+arg('--user-data-dir='+str(base/'data'))+' %u'),
  ('web',['http','https'],'/usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py %u')]:
     (apps/(name+'.desktop')).write_text('[Desktop Entry]\nType=Application\nName='+name+'\nExec='+line+'\nMimeType='+''.join('x-scheme-handler/'+m+';' for m in mimes)+'\n')
     for mime in mimes:
@@ -252,8 +272,6 @@ PY
 # /run is mounted noexec, so the opener lives in the private profile. A
 # skipped opener made the login callback start a Desktop without this
 # instance's data folder instead of returning to the one that signed in.
-opener="$base/bin"
-mkdir -p "$opener"
 cat > "$opener/xdg-open" <<'OPEN'
 #!/bin/sh
 case "${1:-}" in

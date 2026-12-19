@@ -56,13 +56,51 @@ func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
 		!strings.Contains(command, "LOGIN_OWNER="+profiles[0].ID) || strings.Contains(command, "CAGE_") {
 		t.Fatalf("unbound Code authentication did not select the permanent browser: %q %v", command, err)
 	}
-	// A default account has no browser of its own.
-	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: strings.Repeat("d", 24), Source: "default", Email: "d@example.org"}}}); err != nil {
+	// The environment's default login and an account on a manual network
+	// have one too: the default login's is 普通终端's, the manual network's
+	// runs in its numbered Desktop's display, whose network it is.
+	desktop, terminal := strings.Repeat("e", 24), strings.Repeat("f", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{
+		{ID: strings.Repeat("d", 24), Source: "default", Email: "d@example.org", Enabled: true, Status: "ready"},
+		{ID: strings.Repeat("c", 24), Source: "managed", ProfileID: strings.Repeat("c", 24), Email: "c@example.org", Enabled: true, Status: "ready",
+			DesktopDedicatedNetwork: true, DesktopInstanceID: desktop},
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	response := request(s, "POST", endpoint, s.origin, `{"account_id":"`+strings.Repeat("d", 24)+`"}`, true)
-	if response.Code == http.StatusOK || !strings.Contains(response.Body.String(), errAccountBrowserAccount.Error()) {
-		t.Fatalf("the default account got a browser: %d %s", response.Code, response.Body.String())
+	for _, want := range []struct{ account, display string }{{strings.Repeat("d", 24), terminal}, {strings.Repeat("c", 24), desktop}} {
+		response := request(s, "POST", endpoint, s.origin, `{"account_id":"`+want.account+`"}`, true)
+		var entry desktopEntry
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &entry) != nil || entry.ID != want.display || !entry.BrowserProfile {
+			t.Fatalf("%s got no browser of its own: %d %s", want.account, response.Code, response.Body.String())
+		}
+	}
+	list, err = s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal("an account browser of the default login or a manual network does not load again:", err)
+	}
+	if a := list.find(strings.Repeat("d", 24)); a == nil || a.Source != "default" || a.BrowserProfile || list.TerminalBrowser != terminal {
+		t.Fatalf("the default login's browser: %+v", a)
+	}
+	if a := list.find(strings.Repeat("c", 24)); a == nil || !a.DesktopDedicatedNetwork || a.BrowserInstanceID != desktop {
+		t.Fatalf("the manual network's browser: %+v", a)
+	}
+}
+
+// A manual network is named after the display its browser runs in: one of
+// another name is not made for it.
+func TestManualNetworkBrowserKeepsItsDisplay(t *testing.T) {
+	s := testServer(t)
+	id, other := strings.Repeat("c", 24), strings.Repeat("b", 24)
+	list := claudeAccountList{Accounts: []claudeAccount{
+		{ID: id, Source: "managed", ProfileID: id, Email: "c@example.org", Status: "ready", DesktopDedicatedNetwork: true},
+		{ID: other, Source: "managed", ProfileID: other, Email: "b@example.org", Status: "ready", DesktopInstanceID: id},
+	}}
+	if _, err := s.configureAccountBrowser(&list, accountBrowserInput{AccountID: id}); !errors.Is(err, errAccountBrowserManualNetwork) {
+		t.Fatalf("a manual network got a display of another name: %v %+v", err, list.find(id))
+	}
+	list.Accounts[1].DesktopInstanceID = ""
+	if got, err := s.configureAccountBrowser(&list, accountBrowserInput{AccountID: id}); err != nil || got != id {
+		t.Fatalf("a manual network's display: %q %v", got, err)
 	}
 }
 
@@ -442,9 +480,9 @@ func TestAccountBrowserRecordsFromBeforeTheirOwnInstanceMigrate(t *testing.T) {
 	}
 	// Records that no account can hold are refused, not repaired.
 	for _, bad := range []string{
-		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_instance_id":"` + instance + `"}`,
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_instance_id":"default"}`,
 		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"` + instance + `","desktop_instance_id":"` + plain + `"}`,
-		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"` + instance + `","desktop_dedicated_network":true}`,
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"default"}`,
 	} {
 		if err := os.WriteFile(filepath.Join(s.profile, "claude-accounts.json"), []byte(`{"accounts":[`+bad+`]}`), 0o600); err != nil {
 			t.Fatal(err)
@@ -597,17 +635,17 @@ func TestCodeLoginReservesIndependentBrowsersAndRecoversAfterRestart(t *testing.
 	}
 }
 
-// The environment's default login and an account on a manual network sign
-// in as before, without a browser of their own.
-func TestPrepareAccountBrowserLeavesIneligibleAccounts(t *testing.T) {
+// An account on a manual network signs in in a browser of its own too, on
+// the display its network is named after.
+func TestPrepareAccountBrowserGivesManualNetworkItsBrowser(t *testing.T) {
 	s := testServer(t)
 	manual := strings.Repeat("a", 24)
 	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: manual, Source: "managed", Status: "signed_out", DesktopDedicatedNetwork: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.prepareAccountBrowser(manual, manual)
-	if err != nil || a.BrowserProfile || a.BrowserInstanceID != "" {
-		t.Fatalf("a manual-network account got a browser: %+v %v", a, err)
+	if err != nil || !a.BrowserProfile || a.BrowserInstanceID != manual || !a.DesktopDedicatedNetwork {
+		t.Fatalf("a manual-network account got no browser of its own: %+v %v", a, err)
 	}
 	if _, err := s.prepareAccountBrowser(strings.Repeat("b", 24), strings.Repeat("b", 24)); !errors.Is(err, errAccountBrowserRecord) {
 		t.Fatal("a sign-in that is no longer pending got an account", err)
@@ -656,7 +694,7 @@ func TestAccountBrowserResumeNeedsAnActiveLogin(t *testing.T) {
 		t.Fatal("resumed without a sign-in", err)
 	}
 	login := newTerminalSession(nil)
-	login.id, login.kind, login.claudeAccountID = "1234567890abcdef", "claude-login", id
+	login.id, login.kind, login.claudeAccountID, login.loginGuestID = "1234567890abcdef", "claude-login", id, id
 	s.terminals.sessions = map[string]*terminalSession{login.id: login}
 	if err := s.resumeAccountBrowserLogin(t.Context(), a); err != nil || len(resumed) != 1 || resumed[0] != id {
 		t.Fatal("the active sign-in was not resumed", err)
@@ -665,7 +703,7 @@ func TestAccountBrowserResumeNeedsAnActiveLogin(t *testing.T) {
 
 // An account from before account browsers gets its browser on the display of
 // its numbered Desktop when that Desktop next starts; the Desktop then serves
-// it (persistent). A manual network keeps none. With two registered accounts
+// it (persistent), on a manual network too. With two registered accounts
 // neither is the CLI's only account (soleCodeAccount; the single-account case
 // is in TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin).
 func TestDesktopStartGivesItsAccountTheBrowser(t *testing.T) {
@@ -699,11 +737,11 @@ func TestDesktopStartGivesItsAccountTheBrowser(t *testing.T) {
 	if a := started[plain]; !a.BrowserProfile || a.BrowserInstanceID != plain {
 		t.Fatalf("the Desktop started without its account's browser: %+v", a)
 	}
-	if a := started[manual]; a.BrowserProfile {
-		t.Fatalf("a manual network got a browser: %+v", a)
+	if a := started[manual]; !a.BrowserProfile || a.BrowserInstanceID != manual || !a.DesktopDedicatedNetwork {
+		t.Fatalf("a manual network's Desktop started without its browser: %+v", a)
 	}
 	list, err := s.loadClaudeAccounts()
-	if err != nil || !list.find(plain).BrowserProfile || list.find(manual).BrowserProfile {
+	if err != nil || !list.find(plain).BrowserProfile || !list.find(manual).BrowserProfile {
 		t.Fatal("the registry did not record the browser", err)
 	}
 }
