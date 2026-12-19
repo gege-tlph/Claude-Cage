@@ -11,7 +11,10 @@
 .local-background button { flex:none; }
 .client-stage { flex:1; display:flex; min-height:0; min-width:0; }
 .client-workbench { flex:1; min-width:0; min-height:0; overflow:hidden; }
-.client-workbench > .app, .client-workbench .account-gate { height:100%; min-height:0; }
+/* The workbench fills what the SSH list and the bar above leave, not the
+   whole window as .app does alone (.account-workbench lies between). */
+.client-workbench .app { width:auto; }
+.client-workbench .app, .client-workbench .account-gate { height:100%; min-height:0; }
 .client-workbench .boot-screen { height:100%; }
 .client-loading { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; color:var(--muted); }
 .client-error { display:flex; align-items:center; gap:12px; justify-content:space-between; margin:12px; }
