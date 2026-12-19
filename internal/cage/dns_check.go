@@ -32,7 +32,7 @@ func CheckSetupDNSTransport(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	defer e.client.CloseIdleConnections()
+	defer func() { e.dnsClient().CloseIdleConnections() }()
 	q := new(dns.Msg).SetQuestion(dns.Fqdn(DNSCheckHost), dns.TypeA)
 	_, err = e.ExchangeDNS(ctx, q)
 	return err
@@ -114,7 +114,7 @@ func (e *Egress) checkDNSEndpoint(ctx context.Context, endpoint, host string) DN
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
-	resp, err := e.client.Do(req)
+	resp, err := e.dnsClient().Do(req)
 	if err != nil {
 		// The URL is shown beside the result; keep only the cause.
 		var urlErr *url.Error
@@ -190,6 +190,6 @@ func CheckDNS(ctx context.Context, c Config, host string) ([]DNSEndpointCheck, e
 	if err != nil {
 		return nil, err
 	}
-	defer e.client.CloseIdleConnections()
+	defer func() { e.dnsClient().CloseIdleConnections() }()
 	return e.CheckDNSEndpoints(ctx, host), nil
 }

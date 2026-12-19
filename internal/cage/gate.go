@@ -50,6 +50,7 @@ type GateStatus struct {
 	CheckStartedAt        time.Time     `json:"check_started_at,omitempty"`
 	Configuration         string        `json:"configuration"`
 	Mode                  string        `json:"mode"`
+	DNSUnavailable        bool          `json:"dns_unavailable,omitempty"`
 	Fault                 bool          `json:"fault"`
 	Until                 time.Time     `json:"until"`
 	Reason                string        `json:"reason,omitempty"`
@@ -66,6 +67,7 @@ type EgressGate struct {
 	mu                                sync.Mutex
 	raw, diagnostic, failedDiagnostic *Egress
 	state                             GateStatus
+	lastDNSStart                      time.Time
 	epoch                             uint64
 	epochContext                      context.Context
 	cancel                            context.CancelFunc
@@ -246,6 +248,7 @@ func (g *EgressGate) transitionLocked(mode string, fault bool, reason string) []
 	g.epochContext, g.cancel = context.WithCancel(context.Background())
 	g.state.ChangedAt = time.Now().UTC()
 	g.state.Mode, g.state.Fault, g.state.Reason = mode, fault, reason
+	g.state.DNSUnavailable = false
 	g.leaseDeadline = time.Time{}
 	g.state.Until = time.Time{}
 	if mode == GateClosed {
@@ -491,9 +494,16 @@ func (g *EgressGate) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg,
 		return nil, err
 	}
 	defer done()
-	r, err := g.raw.ExchangeDNS(ctx, query)
+	started := time.Now()
+	r, upstream, err := g.raw.resolveDNS(ctx, query)
 	g.mu.Lock()
 	valid := g.validLocked(epoch)
+	// A late timeout must not undo recovery already observed on a newer
+	// query. The fixed diagnostic probe uses a separate pool and no vote.
+	if valid && upstream && ctx.Err() == nil && started.After(g.lastDNSStart) {
+		g.lastDNSStart = started
+		g.state.DNSUnavailable = err != nil
+	}
 	g.mu.Unlock()
 	if !valid {
 		return nil, ErrGateClosed
