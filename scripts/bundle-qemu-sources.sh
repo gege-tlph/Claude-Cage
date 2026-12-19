@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Bundle the exact QEMU/firmware revisions and the packages owning its DLLs.
+# Bundle the exact QEMU/firmware revisions, the packages owning its DLLs and
+# the virglrenderer source the runtime builds with its patches.
 set -euo pipefail
 repository=$(cygpath -u "$1")
 runtime=$(cygpath -u "$2")
@@ -42,10 +43,17 @@ if grep -Eq '^[-+U]' "$stage/source/firmware-revisions.txt"; then echo 'Firmware
 cp "$runtime/build-source-packages.txt" "$runtime/build-packages.txt" "$runtime/cage-build.json" "$stage/source/cage/"
 cp "$repository/scripts/build-qemu-windows.sh" "$repository/scripts/build-qemu-windows.ps1" "$repository/scripts/bundle-qemu-sources.sh" "$stage/source/cage/"
 cp -R "$repository/patches/qemu" "$stage/source/cage/patches"
+cp -R "$repository/patches/virglrenderer" "$stage/source/cage/patches-virglrenderer"
 keymap_url=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).qemuKeycodemap.url" "$repository/packaging/windows/dependencies.json")
 keymap_hash=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).qemuKeycodemap.hash" "$repository/packaging/windows/dependencies.json")
 curl --fail --location --retry 3 -o "$stage/source/keycodemapdb.tar.gz" "$keymap_url"
 printf '%s  %s\n' "$keymap_hash" "$stage/source/keycodemapdb.tar.gz" | sha256sum -c -
+virgl_file=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.file" "$repository/packaging/windows/dependencies.json")
+virgl_url=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.url" "$repository/packaging/windows/dependencies.json")
+virgl_hash=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.hash" "$repository/packaging/windows/dependencies.json")
+[[ $virgl_file =~ ^[a-zA-Z0-9+_.-]+$ ]] || { echo 'virglrenderer source identity is missing.' >&2; exit 1; }
+curl --fail --location --retry 3 -o "$stage/source/$virgl_file" "$virgl_url"
+printf '%s  %s\n' "$virgl_hash" "$stage/source/$virgl_file" | sha256sum -c -
 while read -r base version; do
     [[ $base =~ ^[a-zA-Z0-9+_.-]+$ && $version =~ ^[a-zA-Z0-9+_.:-]+$ ]] || exit 1
     found=false

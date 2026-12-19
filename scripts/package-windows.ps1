@@ -124,7 +124,7 @@ if (Test-Path (Join-Path $qemuRuntime 'cage-build.json')) {
     Copy-Item $keymapArchive $keymapSource -Force
     $changesSource = Join-Path $OutputDirectory ('qemu-' + $dependencies.qemu.version + '-cage-changes-source.tar.gz')
     $tar = if ($IsWindows) { Join-Path $env:SystemRoot 'System32/tar.exe' } else { 'tar' }
-    Invoke-BuildTool $tar @('-czf', $changesSource, '-C', $repository, 'patches/qemu', 'scripts/build-qemu-windows.ps1',
+    Invoke-BuildTool $tar @('-czf', $changesSource, '-C', $repository, 'patches/qemu', 'patches/virglrenderer', 'scripts/build-qemu-windows.ps1',
         'scripts/build-qemu-windows.sh', '-C', $qemuRuntime, 'cage-build.json', 'build-packages.txt')
     $releaseFiles += @($keymapSource, $changesSource)
 }

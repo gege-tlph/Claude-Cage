@@ -15,8 +15,11 @@ if ($UseFingerprintCache -and $OutputDirectory) { throw 'UseFingerprintCache sel
 $DependencyCache = [IO.Path]::GetFullPath($DependencyCache)
 $dependencies = Get-Content -LiteralPath (Join-Path $repository 'packaging/windows/dependencies.json') -Raw | ConvertFrom-Json
 $patchDirectory = Join-Path $repository 'patches/qemu'
-$inputs = @((Join-Path $PSScriptRoot 'build-qemu-windows.sh'), $PSCommandPath) + @(Get-ChildItem -LiteralPath $patchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName)
-$fingerprintText = $dependencies.qemuSource.hash + $dependencies.qemuKeycodemap.hash + (($inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join '')
+$virglPatchDirectory = Join-Path $repository 'patches/virglrenderer'
+$inputs = @((Join-Path $PSScriptRoot 'build-qemu-windows.sh'), $PSCommandPath) + @(Get-ChildItem -LiteralPath $patchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName) +
+    @(Get-ChildItem -LiteralPath $virglPatchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName)
+$fingerprintText = $dependencies.qemuSource.hash + $dependencies.qemuKeycodemap.hash + $dependencies.virglrendererSource.hash + $dependencies.virglrendererPyYAML.hash +
+    (($inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join '')
 $fingerprintText += ConvertTo-Json -Compress -InputObject @($env:CC, $env:CXX)
 $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($fingerprintText)))
 
@@ -32,7 +35,7 @@ function Build-WindowsQemuRuntime {
     if ($MsysDirectory -notmatch $shortPath) {
         throw 'CAGE_MSYS2_ROOT must be a short local path with ASCII characters and no spaces (for example C:\msys64).'
     }
-    $required = @('usr/bin/bash.exe', 'usr/bin/cygpath.exe', 'usr/bin/tar.exe', 'usr/bin/gzip.exe',
+    $required = @('usr/bin/bash.exe', 'usr/bin/cygpath.exe', 'usr/bin/tar.exe', 'usr/bin/gzip.exe', 'usr/bin/bzip2.exe',
         'usr/bin/make.exe', 'usr/bin/patch.exe', 'usr/bin/git.exe', 'usr/bin/diff.exe', 'usr/bin/pacman.exe',
         'ucrt64/bin/gcc.exe', 'ucrt64/bin/g++.exe', 'ucrt64/bin/as.exe', 'ucrt64/bin/ld.exe',
         'ucrt64/bin/ninja.exe', 'ucrt64/bin/python.exe', 'ucrt64/bin/pkg-config.exe', 'ucrt64/bin/strip.exe', 'ucrt64/bin/objdump.exe')
@@ -75,8 +78,9 @@ function Build-WindowsQemuRuntime {
         # Use the selected MSYS2 tools without running login scripts that can
         # change the working directory or PATH on a contributor's machine.
         $shell = @('--noprofile', '--norc', (Join-Path $PSScriptRoot 'build-qemu-windows.sh'))
-        try { Invoke-BuildTool (Join-Path $uclib 'pkg-config.exe') @('--print-errors', '--exists', 'glib-2.0', 'pixman-1', 'slirp', 'epoxy', 'virglrenderer', 'sdl2') }
-        catch { throw 'Missing QEMU libraries in MSYS2 UCRT64. Install glib2, pixman, libslirp, libepoxy, virglrenderer and SDL2 from the packages listed in docs/windows.md#windows-源码构建.' }
+        # virglrenderer is built from source below (patches/virglrenderer).
+        try { Invoke-BuildTool (Join-Path $uclib 'pkg-config.exe') @('--print-errors', '--exists', 'glib-2.0', 'pixman-1', 'slirp', 'epoxy', 'sdl2') }
+        catch { throw 'Missing QEMU libraries in MSYS2 UCRT64. Install glib2, pixman, libslirp, libepoxy and SDL2 from the packages listed in docs/windows.md#windows-源码构建.' }
         # Capture the check so a failure can be explained; PowerShell 7.0 and 7.1
         # turn redirected native stderr into terminating errors under Stop.
         $preflightLog = Join-Path $stage 'compiler-preflight.log'
@@ -97,6 +101,9 @@ function Build-WindowsQemuRuntime {
         # wheels so configure never needs PyPI.
         $wheels = Join-Path $DependencyCache 'qemu-python-wheels'
         foreach ($wheel in $dependencies.qemuPythonWheels) { [void](Get-VerifiedDependency $wheel $wheels) }
+        $virglArchive = Get-VerifiedDependency $dependencies.virglrendererSource $DependencyCache
+        $pyyamlArchive = Get-VerifiedDependency $dependencies.virglrendererPyYAML $DependencyCache
+        Invoke-BuildTool $bash ($shell + @('virglrenderer', $stage, $virglArchive, $virglPatchDirectory, $pyyamlArchive, $archive)) | Out-Host
         Invoke-BuildTool $bash ($shell + @('configure', $stage, $archive, $keymapArchive, $patchDirectory, $wheels)) | Out-Host
         if ($TestPythonBootstrap) {
             Invoke-BuildTool (Join-Path $uclib 'python.exe') @('-I', (Join-Path $PSScriptRoot 'qemu-mkvenv-path.test.py'),
@@ -116,7 +123,10 @@ function Build-WindowsQemuRuntime {
         $files = @(Get-ChildItem -LiteralPath $packaged -File | Sort-Object Name | ForEach-Object {
             [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
         })
-        [ordered]@{ fingerprint = $fingerprint; source = $dependencies.qemuSource.commit; files = $files } |
+        $virglrenderer = [ordered]@{ version = $dependencies.virglrendererSource.version; sha256 = $dependencies.virglrendererSource.hash
+            patches = @(Get-ChildItem -LiteralPath $virglPatchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object {
+                [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } }) }
+        [ordered]@{ fingerprint = $fingerprint; source = $dependencies.qemuSource.commit; virglrenderer = $virglrenderer; files = $files } |
             ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $packaged 'cage-build.json')
         if (-not (Test-WindowsQemuBuildManifest $packaged $fingerprint)) { throw 'The staged QEMU runtime fails manifest verification.' }
         [void][IO.Directory]::CreateDirectory($built)

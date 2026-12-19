@@ -87,7 +87,7 @@ runs:
         path: |
           _output/windows-deps
           _output/linux-deps/mihomo-*.gz
-        key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'scripts/build-qemu-windows.*') }}
+        key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'patches/virglrenderer/**', 'scripts/build-qemu-windows.*') }}
         # A changed build input starts from the newest earlier v3 cache: every
         # file in it is checked against its pinned digest before use, and only
         # what is missing is downloaded, so one download host being down (an
@@ -119,7 +119,7 @@ runs:
         path: |
           _output/windows-deps
           _output/linux-deps/mihomo-*.gz
-        key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'scripts/build-qemu-windows.*') }}
+        key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'patches/virglrenderer/**', 'scripts/build-qemu-windows.*') }}
     - uses: actions/cache/restore@v4
       if: inputs.corresponding-sources == 'true'
       id: qemu_sources

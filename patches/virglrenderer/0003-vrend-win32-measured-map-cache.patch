@@ -1,0 +1,196 @@
+Windows: with VIRGL_WIN32_MEASURE_MAP_CACHE=1, take the caching type of
+persistent buffer maps from the page attributes Windows reports for them
+(VirtualQuery) instead of guessing it from the host GL strings.
+
+Three persistent coherent buffers (4 KiB, 1 MiB, 4 MiB) are mapped the way
+vrend_create_buffer() maps blobs; when all three give one type, that type is
+reported and VIRGL_CAP_ARB_BUFFER_STORAGE is set. Every later blob map is
+measured again: a map that is not whole pages of one caching type is undone
+and refused with -EINVAL, and the measured type replaces the reported one
+for that resource (virglrenderer.c passes it on to the embedder's map_info).
+Without the variable nothing changes.
+
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -1243,6 +1243,10 @@
+       if (!ret) {
+          res->map_size = map_size;
+          res->mapped_from_pipe_resource = true;
++#ifdef WIN32
++         /* vrend may have replaced the inferred type with the measured one */
++         res->map_info = vrend_renderer_resource_get_map_info(res->pipe_resource);
++#endif
+       }
+    } else {
+       enum virgl_resource_fd_type fd_type = res->fd_type;
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -77,6 +77,45 @@
+ #include <dxgi1_2.h>
+ #endif
+ 
++#ifdef WIN32
++/* Caching type of the host mapping [ptr, ptr + size), read from the page
++ * attributes Windows reports for it.  NONE unless the range is page aligned,
++ * whole pages, committed PAGE_READWRITE and one caching type throughout. */
++static uint32_t vrend_win32_map_cache_type(const void *ptr, uint64_t size)
++{
++   SYSTEM_INFO si;
++   uintptr_t start = (uintptr_t)ptr;
++   uintptr_t end = start + size;
++   uint32_t type = VIRGL_RENDERER_MAP_CACHE_NONE;
++
++   GetSystemInfo(&si);
++   if (!ptr || !size || start % si.dwPageSize || size % si.dwPageSize || end < start)
++      return VIRGL_RENDERER_MAP_CACHE_NONE;
++
++   for (uintptr_t addr = start; addr < end;) {
++      MEMORY_BASIC_INFORMATION mbi;
++      uint32_t t;
++
++      if (!VirtualQuery((const void *)addr, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
++          (mbi.Protect & 0xff) != PAGE_READWRITE || (mbi.Protect & PAGE_GUARD))
++         return VIRGL_RENDERER_MAP_CACHE_NONE;
++
++      if (mbi.Protect & PAGE_WRITECOMBINE)
++         t = VIRGL_RENDERER_MAP_CACHE_WC;
++      else if (mbi.Protect & PAGE_NOCACHE)
++         t = VIRGL_RENDERER_MAP_CACHE_UNCACHED;
++      else
++         t = VIRGL_RENDERER_MAP_CACHE_CACHED;
++
++      if (type != VIRGL_RENDERER_MAP_CACHE_NONE && t != type)
++         return VIRGL_RENDERER_MAP_CACHE_NONE;
++      type = t;
++      addr = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
++   }
++   return type;
++}
++#endif
++
+ /*
+  * VIRTGPU_DRM_CAPSET_VIRGL has version 0 and 1, but they are both
+  * virgl_caps_v1 and are exactly the same.
+@@ -383,6 +422,14 @@
+ 
+    /* inferred GL caching type */
+    uint32_t inferred_gl_caching_type;
++#ifdef WIN32
++   /* VIRGL_WIN32_MEASURE_MAP_CACHE=1: the caching type is measured once from
++    * the page attributes of persistent maps (probed), and when that gave one
++    * type (checked) every blob map is measured again */
++   bool win32_map_cache_probed;
++   bool win32_map_cache_checked;
++   uint32_t win32_map_count[VIRGL_RENDERER_MAP_CACHE_MASK + 1];
++#endif
+ 
+    uint64_t features[feat_last / 64 + 1];
+ 
+@@ -12370,6 +12417,52 @@
+    }
+ }
+ 
++#ifdef WIN32
++/* The embedder asks for the measured caching type with
++ * VIRGL_WIN32_MEASURE_MAP_CACHE=1; without it the host GL strings decide as
++ * before. */
++static bool vrend_win32_measure_map_cache(void)
++{
++   const char *value = getenv("VIRGL_WIN32_MEASURE_MAP_CACHE");
++   return value && strcmp(value, "1") == 0;
++}
++
++/* Allocate buffers the way vrend_create_buffer() does for persistent coherent
++ * blobs (one suballocation-sized, two dedicated-sized), map them and read the
++ * caching type of the returned pages.  NONE if any map fails or they differ. */
++static uint32_t vrend_win32_probe_storage_cache_type(void)
++{
++   static const uint32_t sizes[] = { 4096, 1 << 20, 4 << 20 };
++   const GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT |
++                            GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
++   uint32_t type = VIRGL_RENDERER_MAP_CACHE_NONE;
++
++   for (unsigned i = 0; i < ARRAY_SIZE(sizes); i++) {
++      GLuint bo = 0;
++      uint32_t t = VIRGL_RENDERER_MAP_CACHE_NONE;
++      void *ptr;
++
++      glGenBuffersARB(1, &bo);
++      glBindBufferARB(GL_COPY_WRITE_BUFFER, bo);
++      glBufferStorage(GL_COPY_WRITE_BUFFER, sizes[i], NULL, flags);
++      ptr = glMapBufferRange(GL_COPY_WRITE_BUFFER, 0, sizes[i], flags);
++      if (ptr) {
++         t = vrend_win32_map_cache_type(ptr, sizes[i]);
++         glUnmapBuffer(GL_COPY_WRITE_BUFFER);
++      }
++      glBindBufferARB(GL_COPY_WRITE_BUFFER, 0);
++      glDeleteBuffersARB(1, &bo);
++
++      virgl_info("storage probe: %u bytes at %p, cache type %u\n", sizes[i], ptr, t);
++      if (t == VIRGL_RENDERER_MAP_CACHE_NONE ||
++          (type != VIRGL_RENDERER_MAP_CACHE_NONE && t != type))
++         return VIRGL_RENDERER_MAP_CACHE_NONE;
++      type = t;
++   }
++   return type;
++}
++#endif
++
+ static void vrend_renderer_fill_caps_v2(int gl_ver, int gles_ver,  union virgl_caps *caps)
+ {
+    GLint max;
+@@ -12715,6 +12808,21 @@
+        * Note Intel VMX ignores the caching type returned from virglrenderer, while AMD SVM and
+        * ARM honor it.
+        */
++#ifdef WIN32
++      /* Measured on request: the caching type comes from the pages a
++       * persistent map actually returns, whatever the GL strings say, and is
++       * checked again on every blob map. */
++      if (vrend_win32_measure_map_cache()) {
++         if (!vrend_state.win32_map_cache_probed) {
++            vrend_state.win32_map_cache_probed = true;
++            vrend_state.inferred_gl_caching_type = vrend_win32_probe_storage_cache_type();
++            vrend_state.win32_map_cache_checked =
++               vrend_state.inferred_gl_caching_type != VIRGL_RENDERER_MAP_CACHE_NONE;
++            virgl_info("storage probe on '%s': cache type %u\n", renderer,
++                       vrend_state.inferred_gl_caching_type);
++         }
++      } else
++#endif
+       if (is_mesa) {
+          if (strstr(vendor, "Intel") != NULL)
+             vrend_state.inferred_gl_caching_type = VIRGL_RENDERER_MAP_CACHE_CACHED;
+@@ -13512,6 +13620,32 @@
+    if (!*map)
+       return -EINVAL;
+ 
++#ifdef WIN32
++   if (vrend_state.win32_map_cache_checked) {
++      /* The guest maps these pages with the caching type reported for this
++       * resource, and the hypervisor maps them whole: refuse a map that is
++       * not whole pages of one caching type, else report the type of these
++       * pages. */
++      uint32_t t = vrend_win32_map_cache_type(*map, res->size);
++      uint32_t n = ++vrend_state.win32_map_count[t];
++
++      if (t == VIRGL_RENDERER_MAP_CACHE_NONE) {
++         virgl_error("blob map refused: %" PRIu64 " bytes at %p are not whole pages of one caching type\n",
++                     res->size, *map);
++         glUnmapBuffer(res->target);
++         glBindBufferARB(res->target, 0);
++         *map = NULL;
++         return -EINVAL;
++      }
++      if (t != res->map_info)
++         virgl_warn("blob map: caching type %u measured, %u inferred; using measured\n",
++                    t, res->map_info);
++      res->map_info = t;
++      if (n <= 8 || n % 1000 == 0)
++         virgl_info("blob map #%u type %u: %" PRIu64 " bytes at %p\n", n, t, res->size, *map);
++   }
++#endif
++
+    glBindBufferARB(res->target, 0);
+    *out_size = res->size;
+    return 0;
