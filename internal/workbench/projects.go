@@ -398,28 +398,26 @@ func (s *Server) setProjectError(path string, err error) {
 // The saved directory grants are the project list. Retain a legacy current
 // selection as an ordinary project, without granting the transfer directory.
 func (s *Server) projectPaths() ([]string, error) {
-	var saved sharedProjects
-	if b, err := os.ReadFile(filepath.Join(s.profile, "projects.json")); err == nil {
-		if err = json.Unmarshal(b, &saved); err != nil {
-			return nil, err
-		}
-	} else if !os.IsNotExist(err) {
+	saved, err := s.readSharedProjects()
+	if err != nil {
 		return nil, err
 	}
-	paths := []string{}
+	return s.projectPathsFrom(saved), nil
+}
+
+func (s *Server) projectPathsFrom(saved sharedProjects) []string {
+	paths := make([]string, 0, len(saved.Paths)+1)
+	seen := make(map[string]bool, len(saved.Paths)+1)
 	s.mu.Lock()
 	current := s.preferences.Workspace
 	s.mu.Unlock()
 	for _, path := range append(saved.Paths, current) {
-		found := path == ""
-		for _, existing := range paths {
-			found = found || path == existing
-		}
-		if !found {
+		if path != "" && !seen[path] {
+			seen[path] = true
 			paths = append(paths, path)
 		}
 	}
-	return s.appendClientMounts(paths), nil
+	return s.appendClientMounts(paths)
 }
 
 func (s *Server) projectWorkspace(path string) (string, error) {
