@@ -617,6 +617,54 @@ func (s *Server) inspectDesktops(ctx context.Context) (map[string]desktopObserva
 	return observations, nil
 }
 
+// desktopCatalogCheck bounds each guest round trip of a catalog refresh: the
+// inspection, and the reconciliation that follows it.
+const desktopCatalogCheck = 90 * time.Second
+
+// refreshDesktopCatalog reads the instances over SSH without the operation
+// lock, so the list refresh that follows every account change keeps no
+// sign-out or new terminal waiting for its round trip. It reconciles only an
+// observation made under the account registry still current
+// (desktopCatalogRevision). A poll (loginEvent false) that cannot take the
+// lock at once, or whose registry changed meanwhile, returns what it observed
+// unreconciled. A login notification may be the only one: it waits for the
+// lock until ctx ends (waitOpLock) and reads again when the registry changed.
+func (s *Server) refreshDesktopCatalog(ctx context.Context, loginEvent bool) (map[string]desktopObservation, error) {
+	for {
+		revision := s.desktopCatalogRevision.Load()
+		check, cancel := context.WithTimeout(ctx, desktopCatalogCheck)
+		observed, err := s.inspectDesktops(check)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if loginEvent {
+			if err := s.waitOpLock(ctx, false); err != nil {
+				return observed, err
+			}
+		} else if !s.op.TryLock() {
+			return observed, nil
+		}
+		if revision != s.desktopCatalogRevision.Load() {
+			s.op.Unlock()
+			if loginEvent && ctx.Err() == nil {
+				continue
+			}
+			return observed, ctx.Err()
+		}
+		defer s.op.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if loginEvent {
+			defer s.desktopCatalogRevision.Add(1)
+		}
+		check, cancel = context.WithTimeout(ctx, desktopCatalogCheck)
+		defer cancel()
+		return observed, s.reconcileDesktops(check, observed)
+	}
+}
+
 // Called with the operation lock. Persist the new owner before using its route
 // or Code configuration, and close the old execution scope before rebinding it.
 func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desktopObservation) error {
@@ -717,14 +765,10 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if supported && s.vmRunning() {
 		// A list request during startup still returns the observed state. Only
 		// the lock holder may change an instance's owner or service.
-		canReconcile := s.op.TryLock()
-		if canReconcile {
-			defer s.op.Unlock()
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), desktopCatalogCheck)
 		defer cancel()
 		var err error
-		observed, err = s.inspectDesktops(ctx)
+		observed, err = s.refreshDesktopCatalog(ctx, false)
 		if err != nil && !s.environmentSettled() {
 			// Starting, stopping or restarting: the guest's SSH is expected
 			// to be away. 409 keeps the last catalog on the page without a
@@ -732,9 +776,6 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 			// running environment that cannot be read.
 			http.Error(w, "环境尚未就绪", http.StatusConflict)
 			return
-		}
-		if err == nil && canReconcile {
-			err = s.reconcileDesktops(ctx, observed)
 		}
 		if err != nil {
 			http.Error(w, err.Error(), 502)
