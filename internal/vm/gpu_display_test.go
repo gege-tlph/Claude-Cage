@@ -105,6 +105,7 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	t.Setenv(GPUDisplayEnv, "1")
 	t.Setenv(SoftwareDisplayEnv, "0")
 	t.Setenv(GPURendererEnv, "")
+	t.Setenv(GPUBlobEnv, "0") // TestGPUBlob has the display with blob memory
 	t.Setenv("AGENT_VM_QEMU_DIR", t.TempDir())
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("GPU display chosen without Mesa next to QEMU")
@@ -262,13 +263,14 @@ func TestZinkBlobByGPU(t *testing.T) {
 		renderers string
 		want      string
 	}{
-		{"NVIDIA", nvidia, "1", "zink d3d12", "zink-blob zink d3d12"},
-		{"AMD", amd, "1", "zink d3d12", "zink-blob zink d3d12"},
+		{"NVIDIA", nvidia, "", "zink d3d12", "zink-blob zink d3d12"},
+		{"NVIDIA, asked for", nvidia, "1", "zink d3d12", "zink-blob zink d3d12"},
+		{"AMD", amd, "", "zink d3d12", "zink-blob zink d3d12"},
 		{"NVIDIA, D3D12 first", nvidia, "1", "d3d12 zink", "d3d12 zink-blob zink"},
 		{"NVIDIA, kept to zink", nvidia, "1", "zink", "zink-blob zink"},
 		{"NVIDIA, kept to D3D12", nvidia, "1", "d3d12", "d3d12"},
 		{"NVIDIA, blob off", nvidia, "0", "zink d3d12", "zink d3d12"},
-		{"Intel, zink first", intel, "1", "zink d3d12", "zink d3d12"},
+		{"Intel, zink first", intel, "", "zink d3d12", "zink d3d12"},
 		{"Intel, D3D12 first", intel, "1", "d3d12 zink", "d3d12 zink"},
 		{"Intel, kept to zink", intel, "1", "zink", "zink"},
 	} {
@@ -340,7 +342,7 @@ func TestBlobMemoryShortage(t *testing.T) {
 	}
 }
 
-// With GPUBlobEnv=1 a start tries zink with blob memory, and after that
+// A start tries zink with blob memory unless GPUBlobEnv is 0, and after that
 // failed, zink without it; D3D12 and the software display never get it.
 func TestGPUBlob(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -364,7 +366,7 @@ func TestGPUBlob(t *testing.T) {
 		renderer, blob string
 		want           bool
 	}{
-		{"zink", "", false},
+		{"zink", "", true},
 		{"zink", "0", false},
 		{"zink", "1", true},
 		{"d3d12", "1", false},
@@ -377,7 +379,7 @@ func TestGPUBlob(t *testing.T) {
 		}
 	}
 	t.Setenv(GPURendererEnv, "")
-	t.Setenv(GPUBlobEnv, "1")
+	t.Setenv(GPUBlobEnv, "")
 	dir := t.TempDir()
 	request, choice, _ := gpuDisplayFor(dir)
 	if !request.Blob || choice.mode != gpuModeZinkBlob {
@@ -415,9 +417,12 @@ func TestGPUBlob(t *testing.T) {
 	if next, _ := gpuchoice.Get(dir); err != nil || prepared.mode != gpuModeZink || next.Blob {
 		t.Fatalf("after a crash: %+v, %+v, %v", prepared, next, err)
 	}
-	t.Setenv(GPUBlobEnv, "")
+	if err := forgetGPUFallback(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GPUBlobEnv, "0")
 	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || next.mode != gpuModeZink {
-		t.Fatalf("switch off after blob failed: %+v, %+v, %q", request, next, reason)
+		t.Fatalf("switched off: %+v, %+v, %q", request, next, reason)
 	}
 	t.Setenv(GPUBlobEnv, "1")
 	t.Setenv(GPUDisplayEnv, "")

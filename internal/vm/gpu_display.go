@@ -49,9 +49,10 @@ const intelVendorID = 0x8086
 // renderer.
 const GPURendererEnv = "CAGE_GPU_RENDERER"
 
-// GPUBlobEnv set to 1 tries the zink renderer with blob memory
-// (gpuchoice.Request.Blob: OpenGL 4.6 in the guest) before the zink
-// renderer, except on Intel GPUs (withZinkBlob). Off by default.
+// GPUBlobEnv set to 0 turns blob memory off: starts then go without the zink
+// renderer with it (gpuchoice.Request.Blob: OpenGL 4.6 in the guest), which is
+// tried before the zink renderer otherwise, except on Intel GPUs
+// (withZinkBlob).
 const GPUBlobEnv = "CAGE_GPU_BLOB"
 
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
@@ -64,8 +65,8 @@ const (
 	// gpuModeZink: virtio-gpu-gl, rendered by Mesa's zink driver on the
 	// first Vulkan device.
 	gpuModeZink = "zink"
-	// gpuModeZinkBlob: gpuModeZink with blob memory, tried before it with
-	// GPUBlobEnv=1. A mode of its own, so that a failure of it leaves the
+	// gpuModeZinkBlob: gpuModeZink with blob memory, tried before it
+	// (withZinkBlob). A mode of its own, so that a failure of it leaves the
 	// zink display as it was.
 	gpuModeZinkBlob = "zink-blob"
 	// gpuModeD3D12: virtio-gpu-gl, rendered by Mesa's D3D12 driver.
@@ -274,12 +275,12 @@ func gpuRenderers() []string {
 	}
 }
 
-// withZinkBlob puts gpuModeZinkBlob before gpuModeZink where it is on and
-// gpu may have it. Intel GPUs never do, wherever zink stands in their order
+// withZinkBlob puts gpuModeZinkBlob before gpuModeZink unless it is turned
+// off (GPUBlobEnv) or gpu may not have it. Intel GPUs never do, wherever zink stands in their order
 // and also with GPURendererEnv=zink: they keep OpenGL 4.3.
 func withZinkBlob(renderers []string, gpu HostGPU) []string {
 	at := slices.Index(renderers, gpuModeZink)
-	if at < 0 || os.Getenv(GPUBlobEnv) != "1" || gpu.VendorID == intelVendorID {
+	if at < 0 || os.Getenv(GPUBlobEnv) == "0" || gpu.VendorID == intelVendorID {
 		return renderers
 	}
 	return slices.Insert(slices.Clone(renderers), at, gpuModeZinkBlob)
