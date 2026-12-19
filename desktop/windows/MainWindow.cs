@@ -1002,7 +1002,7 @@ internal sealed class MainWindow : Form
                     using (var picker = new FolderBrowserDialog { Description = InterfaceLanguage.Text(request.Text("purpose") == "environmentStorage" ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 Cage lite 共享。请选择具体项目。"), UseDescriptionForTitle = true, ShowNewFolderButton = true })
                         result = ShowPickerDialog(picker) == DialogResult.OK ? picker.SelectedPath : "";
                     break;
-                case "clipboardRead": result = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : ""); break;
+                case "clipboardRead": result = await SharedClipboard.PasteText(); break;
                 case "clipboardRevision": result = SharedClipboard.Revision; break;
                 case "clipboardSyncCancel": SharedClipboard.Cancel(); result = true; break;
                 case "clipboardSyncRead": result = await SharedClipboard.Read(request, lifetime.Token); break;
@@ -1042,19 +1042,7 @@ internal sealed class MainWindow : Form
                     if (response.Exit != 0) throw new IOException(response.Data.Text("message"));
                     result = response.Data; break;
                 }
-                case "clipboardReadContent":
-                    if (SharedClipboard.WithRetry(Clipboard.ContainsFileDropList)) result = RememberFiles(SharedClipboard.WithRetry(() => Clipboard.GetFileDropList().Cast<string>().ToArray()));
-                    else if (SharedClipboard.RichText(SharedClipboard.WithRetry(Clipboard.GetDataObject)) is { } copiedText) result = new { text = copiedText };
-                    else if (SharedClipboard.ReadPngBytes() is { } pngBytes)
-                    {
-                        if (pngBytes.Length > 20 * 1024 * 1024) throw new InvalidDataException("图片不能超过 20 MB");
-                        using var pngStream = new MemoryStream(pngBytes);
-                        using var clipboardImage = Image.FromStream(pngStream);
-                        if ((long)clipboardImage.Width * clipboardImage.Height > 40_000_000) throw new InvalidDataException("图片不能超过 4000 万像素");
-                        result = new { png = Convert.ToBase64String(pngBytes) };
-                    }
-                    else result = new { text = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : "") };
-                    break;
+                case "clipboardReadContent": result = await SharedClipboard.Paste(RememberFiles); break;
                 case "appReference":
                     var appReference = request.Text("kind") switch {
                         "source" => "https://github.com/gege-tlph/Claude-Cage/commits/main",

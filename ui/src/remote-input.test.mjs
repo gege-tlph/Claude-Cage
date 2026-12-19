@@ -52,9 +52,18 @@ function fixture(native = false, browserComposition = false, options = {}) {
   win.innerWidth = 1280;
   win.innerHeight = 800;
   const rfb = new EventTarget();
+  // With options.novnc, keys that pass the input layer are held and sent the
+  // way noVNC's keyboard does, on the same list as the input layer's keys.
+  const novncHeld = new Map();
   rfb.setKeyboardTarget = (element) => {
     rfb.target = element;
-    return options.releaseKeyboardKey;
+    return options.releaseKeyboardKey ?? (options.novnc ? (code) => {
+      if (!novncHeld.has(code)) return null;
+      const sym = novncHeld.get(code);
+      novncHeld.delete(code);
+      keys.push([sym, code, false]);
+      return sym;
+    } : undefined);
   };
   rfb.events = rfb;
   rfb.sendKey = (...args) => keys.push(args);
@@ -109,7 +118,8 @@ function fixture(native = false, browserComposition = false, options = {}) {
     nativeAvailable: () => native,
     getKeycode: (e) => e.code,
     getKeysym: (e) =>
-      ({ Shift: e.code === "ShiftRight" ? 0xffe2 : 0xffe1, Control: 0xffe3, Alt: 0xffe9, Meta: 0xffeb, Enter: 0xff0d })[e.key] ??
+      ({ Shift: e.code === "ShiftRight" ? 0xffe2 : 0xffe1, Control: 0xffe3, Alt: 0xffe9, AltGraph: 0xfe03, Meta: 0xffeb, Enter: 0xff0d,
+        ArrowLeft: 0xff51, ArrowRight: 0xff53, Backspace: 0xff08, Delete: 0xffff })[e.key] ??
       (e.key.length === 1 ? e.key.codePointAt(0) : null),
     Keysyms: {
       lookup: (codepoint) =>
@@ -155,8 +165,23 @@ function fixture(native = false, browserComposition = false, options = {}) {
       },
     },
   );
-  const key = (type, key, code, extra = {}) => {
+  if (options.novnc) {
+    doc.addEventListener("keydown", (event) => {
+      if (novncHeld.has(event.code)) return;
+      const sym = context.getKeysym(event);
+      novncHeld.set(event.code, sym);
+      keys.push([sym, event.code, true]);
+    });
+    doc.addEventListener("keyup", (event) => {
+      if (!novncHeld.has(event.code)) return;
+      keys.push([novncHeld.get(event.code), event.code, false]);
+      novncHeld.delete(event.code);
+    });
+  }
+  const key = (type, key, code, { timeStamp, ...extra } = {}) => {
     const event = new Event(type, { cancelable: true });
+    // Event.timeStamp is read-only; AltGr detection compares key times.
+    if (timeStamp !== undefined) Object.defineProperty(event, "timeStamp", { value: timeStamp });
     Object.assign(event, {
       key,
       code,
@@ -1037,6 +1062,10 @@ test("AltGr types ASCII characters as text, while Ctrl+Alt shortcuts stay keys",
     const shortcut = { ctrlKey: true, altKey: true, getModifierState: () => false };
     assert.equal(f.key("keydown", "t", "KeyT", shortcut).defaultPrevented, false);
     assert.equal(f.key("keydown", "@", "Digit2", shortcut).defaultPrevented, false);
+    // Windows also reports AltGraph for a real Ctrl+Alt on such a layout: a
+    // letter, a digit or the key's own symbol stays a shortcut.
+    for (const [character, code] of [["t", "KeyT"], ["2", "Digit2"], [".", "Period"], ["?", "Slash"]])
+      assert.equal(f.key("keydown", character, code, { ...altGraph, shiftKey: character === "?" }).defaultPrevented, false, code);
     assert.deepEqual(f.texts, ["@", "{", "\\", "€"]);
   } finally { f.controller.dispose(); }
 });
@@ -1815,3 +1844,188 @@ test('remote hover shape updates even without an editable focus and rejects arbi
     }
   });
 }
+
+// Windows AltGr in WebView2: a synthetic ControlLeft, then AltRight reported
+// as "Alt" or "AltGraph", then the character with ctrlKey and altKey. The
+// noVNC model holds and sends what passes the input layer, so f.keys is the
+// key stream on the wire; `held` is what the guest held when text arrived.
+const heldKeys = keys => {
+  const count = new Map();
+  for (const [sym, , down] of keys) count.set(sym, (count.get(sym) || 0) + (down ? 1 : -1));
+  return [...count].filter(([, n]) => n > 0).map(([sym]) => sym);
+};
+function windowsKeyboard({ webview = true, mode = "native" } = {}) {
+  const clock = fakeClock();
+  const inserted = [];
+  let wire = [];
+  const f = fixture(false, false, {
+    ...clock, novnc: true,
+    insertText: async (text) => { inserted.push({ text, held: heldKeys(wire) }); },
+  });
+  wire = f.keys;
+  if (webview) f.win.chrome = { webview: {} };
+  f.setMode(mode);
+  f.rfb.focus();
+  const both = { ctrlKey: true, altKey: true };
+  const down = (altKey = "Alt", altCode = "AltRight", after = 0) => {
+    f.key("keydown", "Control", "ControlLeft", { ctrlKey: true, timeStamp: 1000 });
+    f.key("keydown", altKey, altCode, { ...both, timeStamp: 1000 + after });
+  };
+  const type = (key, code, extra = {}) => {
+    const event = f.key("keydown", key, code, { ...both, ...extra });
+    f.key("keyup", key, code, { ...both, ...extra });
+    return event;
+  };
+  const up = (altKey = "Alt", altCode = "AltRight") => {
+    f.key("keyup", altKey, altCode, { ctrlKey: true });
+    f.key("keyup", "Control", "ControlLeft");
+  };
+  return { ...f, clock, inserted, down, type, up };
+}
+
+for (const altKey of ["Alt", "AltGraph"]) {
+  test(`Windows AltGr (${altKey}) commits layout symbols once without a held modifier`, async () => {
+    const f = windowsKeyboard();
+    try {
+      // German KeyQ @ and Digit7 {, Spanish Digit2 @ and Digit3 #, and €.
+      for (const [key, code] of [["@", "KeyQ"], ["{", "Digit7"], ["@", "Digit2"], ["#", "Digit3"], ["€", "KeyE"]]) {
+        f.keys.length = 0;
+        f.down(altKey);
+        assert.equal(f.type(key, code).defaultPrevented, true, key);
+        f.up(altKey);
+        assert.deepEqual(f.inserted.splice(0), [{ text: key, held: [] }], key);
+        // Alt never reaches the guest; noVNC's Control is released before the text.
+        assert.ok(!f.keys.some(([sym, , pressed]) => pressed && [0xffe9, 0xffea, 0x40, 0x7b, 0x23].includes(sym)), key);
+        assert.deepEqual(heldKeys(f.keys), [], key + " left a key held");
+      }
+      await f.clock.advance(1000);
+      assert.deepEqual(f.inserted, [], "no late duplicate");
+    } finally { f.controller.dispose(); }
+  });
+}
+
+test("Ctrl+Alt shortcuts that produce no layout text keep their keys", async () => {
+  const f = windowsKeyboard();
+  try {
+    // Fast right Alt (AltGr evidence) with keys that report their own symbol,
+    // a slow right Alt and a left Alt: the same keys as before this change.
+    for (const [altCode, after, key, code] of [
+      ["AltRight", 0, "ArrowLeft", "ArrowLeft"], ["AltRight", 0, "q", "KeyQ"], ["AltRight", 0, "2", "Digit2"],
+      ["AltRight", 0, ".", "Period"], ["AltRight", 200, "@", "KeyQ"], ["AltLeft", 0, "@", "KeyQ"],
+    ]) {
+      const label = `${altCode}+${after}ms+${code}`;
+      f.keys.length = 0;
+      f.down("Alt", altCode, after);
+      assert.equal(f.type(key, code).defaultPrevented, false, label);
+      f.up("Alt", altCode);
+      const pressed = f.keys.filter(([, , down]) => down).map(([sym]) => sym);
+      assert.deepEqual(pressed.slice(0, 2).sort((a, b) => a - b), [0xffe3, 0xffe9], label);
+      assert.equal(pressed.length, 3, label);
+      assert.deepEqual(heldKeys(f.keys), [], label);
+    }
+    // IME keys under AltGr stay with the host input method.
+    f.down();
+    for (const [key, extra] of [["Process", { keyCode: 229 }], ["Dead", {}], ["@", { keyCode: 229 }], ["@", { isComposing: true }]])
+      assert.equal(f.key("keydown", key, "Digit2", { ctrlKey: true, altKey: true, ...extra }).defaultPrevented, false, key);
+    f.up();
+    await f.clock.advance(100);
+    assert.deepEqual(f.inserted, []);
+  } finally { f.controller.dispose(); }
+});
+
+test("a shortcut after AltGr text restores Control and Alt, and blur releases everything", async () => {
+  const f = windowsKeyboard();
+  try {
+    f.down();
+    f.type("@", "KeyQ");
+    f.keys.length = 0;
+    f.type("ArrowLeft", "ArrowLeft");
+    const pressed = f.keys.filter(([, , down]) => down).map(([sym]) => sym);
+    assert.deepEqual(pressed.slice(0, 2).sort((a, b) => a - b), [0xffe3, 0xffe9]);
+    assert.equal(pressed[2], 0xff51);
+    f.up();
+    assert.deepEqual(heldKeys(f.keys), []);
+    for (const finish of ["blur", "cage-window-deactivated"]) {
+      f.keys.length = 0;
+      f.down();
+      f.type("@", "KeyQ");
+      f.win.dispatchEvent(new Event(finish));
+      f.up();
+      assert.deepEqual(heldKeys(f.keys), [], finish);
+      assert.ok(!f.keys.some(([sym]) => sym === 0xffe9), finish + " must not send a lone Alt");
+    }
+    assert.deepEqual(f.inserted.map(({ text }) => text), ["@", "@", "@"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("Alt+click after AltGr text restores Control and Alt before the button", () => {
+  const f = windowsKeyboard();
+  try {
+    f.down();
+    f.type("@", "KeyQ");
+    f.keys.length = 0;
+    const click = new Event("pointerdown");
+    Object.assign(click, { altKey: true, ctrlKey: true, button: 0, clientX: 20, clientY: 20 });
+    f.container.dispatchEvent(click);
+    assert.deepEqual(f.keys.map(([sym, , down]) => [sym, down]).sort(([a], [b]) => a - b), [[0xffe3, true], [0xffe9, true]]);
+    f.up();
+    assert.deepEqual(heldKeys(f.keys), []);
+  } finally { f.controller.dispose(); }
+});
+
+test("Win stays held for a real chord and a lost Win release ends before AltGr text", () => {
+  const f = windowsKeyboard();
+  try {
+    f.key("keydown", "Meta", "MetaLeft", { metaKey: true });
+    f.key("keydown", "ArrowLeft", "ArrowLeft", { metaKey: true });
+    f.key("keyup", "ArrowLeft", "ArrowLeft", { metaKey: true });
+    assert.deepEqual(heldKeys(f.keys), [0xffeb], "Win+ArrowLeft keeps Win");
+    // The layout picker consumed the Win release; the next key has no metaKey.
+    f.down();
+    f.type("@", "KeyQ");
+    f.up();
+    assert.deepEqual(f.inserted, [{ text: "@", held: [] }]);
+    assert.deepEqual(heldKeys(f.keys), []);
+  } finally { f.controller.dispose(); }
+});
+
+test("AltGr text keeps its order between per-character Chinese and a Pinyin phrase", async () => {
+  const f = windowsKeyboard();
+  try {
+    for (const character of "中国") f.key("keydown", character, "");
+    f.down();
+    f.type("@", "KeyQ");
+    f.up();
+    inputEvent(f, "compositionstart");
+    f.target.value = "nihao";
+    inputEvent(f, "input", { data: "nihao", inputType: "insertCompositionText", isComposing: true });
+    inputEvent(f, "compositionend", { data: "你好" });
+    await f.clock.advance(8);
+    assert.deepEqual(f.inserted.map(({ text }) => text), ["中国", "@", "你好"]);
+  } finally { f.controller.dispose(); }
+});
+
+for (const [label, options] of [["the system browser workbench", { webview: false }], ["macOS keyboard mode", { mode: "mac" }]]) {
+  test(`${label} keeps Ctrl+Alt symbols as keys without the AltGraph state`, () => {
+    const f = windowsKeyboard(options);
+    try {
+      f.down();
+      assert.equal(f.type("@", "KeyQ").defaultPrevented, false);
+      f.up();
+      assert.deepEqual(f.inserted, []);
+      assert.ok(f.keys.some(([sym, , down]) => sym === 0x40 && down));
+    } finally { f.controller.dispose(); }
+  });
+}
+
+test("the system browser workbench types AltGraph state symbols with no modifier held", () => {
+  const f = windowsKeyboard({ webview: false });
+  try {
+    const altGraph = { getModifierState: (name) => name === "AltGraph" };
+    f.down("AltGraph");
+    assert.equal(f.type("@", "KeyQ", altGraph).defaultPrevented, true);
+    f.up("AltGraph");
+    assert.deepEqual(f.inserted, [{ text: "@", held: [] }]);
+    assert.deepEqual(heldKeys(f.keys), []);
+  } finally { f.controller.dispose(); }
+});
