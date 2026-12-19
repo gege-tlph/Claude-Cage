@@ -44,6 +44,10 @@ const (
 // renderer.
 const GPURendererEnv = "CAGE_GPU_RENDERER"
 
+// GPUBlobEnv set to 1 gives a start with the zink renderer blob memory
+// (gpuchoice.Request.Blob): OpenGL 4.6 in the guest. Off by default.
+const GPUBlobEnv = "CAGE_GPU_BLOB"
+
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
 // on Vulkan and Direct3D 12 (dxil.dll is Direct3D 12's). Without libEGL.dll
 // and libGLESv2.dll QEMU's GL display ends at its start (0xc0000005).
@@ -189,6 +193,7 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 			request.Software = true
 		case gpuModeZink:
 			request.Adapter, request.Renderer = gpu.Name, gpuchoice.RendererZink
+			request.Blob = os.Getenv(GPUBlobEnv) == "1"
 		default:
 			request.Adapter = gpu.Name
 		}

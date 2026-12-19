@@ -46,6 +46,24 @@ type Request struct {
 	// Software asks for the 2D device: no 3D for the guest, no Mesa on
 	// the host.
 	Software bool `json:"software,omitempty"`
+	// Blob gives the zink device host-visible blob memory (BlobHostMem)
+	// and has virglrenderer measure how the host maps it, so that the
+	// guest gets persistent buffer maps and OpenGL 4.6. Without
+	// RendererZink, or with Software, it does nothing.
+	Blob bool `json:"blob,omitempty"`
+}
+
+// BlobHostMem is the size of the guest's window onto host blob memory. On
+// a Windows host the window is only an address range: what the guest
+// allocates in it is host memory, the window itself is not.
+const BlobHostMem = "1G"
+
+// MeasureMapCacheEnv set to 1 has virglrenderer take the caching type of
+// persistent buffer maps from their pages (patches/virglrenderer).
+const MeasureMapCacheEnv = "VIRGL_WIN32_MEASURE_MAP_CACHE"
+
+func (r Request) blob() bool {
+	return r.Blob && !r.Software && r.Renderer == RendererZink
 }
 
 // Mesa's drivers for the 3D device.
@@ -124,7 +142,11 @@ func Device(r Request) string {
 	if r.Software {
 		device = "virtio-gpu-pci"
 	}
-	return fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
+	value := fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
+	if r.blob() {
+		value += ",blob=on,hostmem=" + BlobHostMem
+	}
+	return value
 }
 
 // Display is the QEMU -display value for r: SDL with OpenGL for the 3D
@@ -140,7 +162,8 @@ func Display(r Request) string {
 // Env is what QEMU's environment gains for r: the embedded SDL display and
 // per-monitor DPI awareness, so that a window's pixels are the guest's
 // pixels, and for the 3D device Mesa's driver (D3D12 on the named adapter;
-// zink with the adapter's name as its renderer's).
+// zink with the adapter's name as its renderer's, and with blob memory
+// virglrenderer's measured caching type).
 func Env(r Request) []string {
 	env := []string{
 		"CAGE_SDL_EMBED=1",
@@ -157,6 +180,9 @@ func Env(r Request) []string {
 			// the guest's driver cuts what passes 63 characters with its
 			// "virgl (" prefix: name the card the way D3D12 does.
 			env = append(env, "force_gl_renderer="+RendererZink+" ("+r.Adapter+")")
+		}
+		if r.blob() {
+			env = append(env, MeasureMapCacheEnv+"=1")
 		}
 		return env
 	}

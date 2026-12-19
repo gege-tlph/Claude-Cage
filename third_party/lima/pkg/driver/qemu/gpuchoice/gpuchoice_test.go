@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +127,71 @@ func TestUsed(t *testing.T) {
 	}
 	if Used(dir, time.Now().Add(time.Hour)) {
 		t.Fatal("an older attempt counted")
+	}
+}
+
+// Without Blob every request gives the device, display, environment and
+// request file it gave before Blob existed.
+func TestBlobOff(t *testing.T) {
+	for _, c := range []struct {
+		r      Request
+		device string
+	}{
+		{Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink}, "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+		{Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A"}, "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+		{Request{Heads: 8, Width: 1280, Height: 800, Software: true}, "virtio-gpu-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+	} {
+		if got := Device(c.r); got != c.device {
+			t.Fatalf("Device(%+v) = %q", c.r, got)
+		}
+		if env := Env(c.r); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, MeasureMapCacheEnv) }) {
+			t.Fatalf("Env(%+v) = %v", c.r, env)
+		}
+		dir := t.TempDir()
+		if err := Set(dir, c.r); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, requestFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "blob") {
+			t.Fatalf("request file %s", data)
+		}
+	}
+}
+
+func TestBlob(t *testing.T) {
+	r := Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink, Blob: true}
+	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800,blob=on,hostmem=1G" {
+		t.Fatal(got)
+	}
+	if got := Display(r); got != "sdl,gl=core,window-close=off" {
+		t.Fatal(got)
+	}
+	plain := r
+	plain.Blob = false
+	if env := Env(r); !slices.Equal(env, append(Env(plain), "VIRGL_WIN32_MEASURE_MAP_CACHE=1")) {
+		t.Fatal(env)
+	}
+	dir := t.TempDir()
+	if err := Set(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Get(dir); !ok || got != r {
+		t.Fatalf("Get = %+v, %v", got, ok)
+	}
+	// Blob is zink's alone: D3D12 and the 2D device ignore it.
+	for _, other := range []Request{
+		{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererD3D12, Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Software: true, Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Renderer: RendererZink, Software: true, Blob: true},
+	} {
+		without := other
+		without.Blob = false
+		if Device(other) != Device(without) || !slices.Equal(Env(other), Env(without)) {
+			t.Fatalf("%+v: %q %v", other, Device(other), Env(other))
+		}
 	}
 }

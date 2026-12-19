@@ -245,3 +245,43 @@ func TestGPUDisplayInUse(t *testing.T) {
 		t.Fatal("in use after the request was cleared")
 	}
 }
+
+// Blob memory goes to zink starts with GPUBlobEnv=1 only.
+func TestGPUBlob(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows hosts only")
+	}
+	if _, err := ProbeHostGPU(); err != nil {
+		t.Skip("no host GPU: ", err)
+	}
+	qemu := t.TempDir()
+	for _, name := range mesaRuntime {
+		if err := os.WriteFile(filepath.Join(qemu, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("AGENT_VM_QEMU_DIR", qemu)
+	t.Setenv(GPUDisplayEnv, "1")
+	t.Setenv(SoftwareDisplayEnv, "0")
+	for _, c := range []struct {
+		renderer, blob string
+		want           bool
+	}{
+		{"zink", "", false},
+		{"zink", "0", false},
+		{"zink", "1", true},
+		{"d3d12", "1", false},
+	} {
+		t.Setenv(GPURendererEnv, c.renderer)
+		t.Setenv(GPUBlobEnv, c.blob)
+		request, _, reason := gpuDisplayFor(t.TempDir())
+		if reason != "" || request.Blob != c.want {
+			t.Fatalf("%s with %s=%q: %+v, %q", c.renderer, GPUBlobEnv, c.blob, request, reason)
+		}
+	}
+	t.Setenv(GPUDisplayEnv, "")
+	t.Setenv(SoftwareDisplayEnv, "")
+	if request, _, reason := gpuDisplayFor(t.TempDir()); reason != "" || !request.Software || request.Blob {
+		t.Fatalf("software display with %s=1: %+v, %q", GPUBlobEnv, request, reason)
+	}
+}
