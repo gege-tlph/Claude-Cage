@@ -173,17 +173,130 @@ func TestWritableNameWin32(t *testing.T) {
 	}
 }
 
-func TestRootedSymlinkUnsupported(t *testing.T) {
+func TestRootedGuestSymlink(t *testing.T) {
 	c, root := setupRooted(t, false)
-	if err := c.Symlink("main.go", filepath.Join(root, "src", "link")); err == nil {
-		t.Fatal("expected an error")
+	p := func(rel string) string { return filepath.Join(root, rel) }
+	link := p("src/link")
+	check := func(path, target string) {
+		t.Helper()
+		fi, err := c.Lstat(path)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("Lstat %s: %v, %v", path, fi, err)
+		}
+		if got, err := c.ReadLink(path); err != nil || got != target {
+			t.Fatalf("ReadLink %s: %q, %v; want %q", path, got, err, target)
+		}
 	}
-	if _, err := os.Lstat(filepath.Join(root, "src", "link")); err == nil {
-		t.Fatal("the symlink was created")
+	if err := c.Symlink("main.go", link); err != nil {
+		t.Fatal(err)
+	}
+	check(link, "main.go")
+	entries, err := c.ReadDir(p("src"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range entries {
+		if entry.Name() == "link" {
+			found = entry.Mode()&os.ModeSymlink != 0
+		}
+	}
+	if !found {
+		t.Fatalf("guest link missing from directory listing: %v", entries)
+	}
+	if err := c.Symlink("different", link); err == nil {
+		t.Fatal("symlink unexpectedly replaced an existing entry")
+	}
+	for _, flags := range []int{os.O_RDONLY, os.O_WRONLY | os.O_TRUNC} {
+		if file, err := c.OpenFile(link, flags); err == nil {
+			file.Close()
+			t.Fatalf("unexpectedly opened a guest link with flags %d", flags)
+		}
+	}
+	if err := c.Link(link, p("src/hardlink")); err == nil {
+		t.Fatal("unexpectedly created a hard link to a guest link")
+	}
+	if err := c.Chmod(link, 0o444); err == nil {
+		t.Fatal("unexpectedly changed a guest link with SETSTAT")
+	}
+	if err := c.Symlink("anything", p(".git/blocked")); err == nil {
+		t.Fatal("unexpectedly created a link in the protected directory")
+	}
+
+	if err := c.Mkdir(p("other")); err != nil {
+		t.Fatal(err)
+	}
+	crossDirectory := p("other/cross-dir")
+	if err := c.Symlink("../src/main.go", crossDirectory); err != nil {
+		t.Fatal(err)
+	}
+	check(crossDirectory, "../src/main.go")
+	if err := c.Rename(crossDirectory, p("src/moved")); err != nil {
+		t.Fatal(err)
+	}
+	check(p("src/moved"), "../src/main.go")
+	for _, target := range []string{"/usr/bin/python3", "/d/shared/data", "../missing"} {
+		tmp := p("src/replacement")
+		if err := c.Symlink(target, tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.PosixRename(tmp, link); err != nil {
+			t.Fatal(err)
+		}
+		check(link, target)
+	}
+	if err := c.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("removed guest link still exists: %v", err)
+	}
+	if got, err := os.ReadFile(p("src/main.go")); err != nil || string(got) != "orig" {
+		t.Fatalf("ordinary target changed: %q, %v", got, err)
+	}
+
+	readonly, sharedRoot := setupRooted(t, true)
+	if err := readonly.Symlink("main.go", filepath.Join(sharedRoot, "src", "blocked")); err == nil {
+		t.Fatal("unexpectedly created a link on a read-only share")
 	}
 }
 
-// Windows 无法 chown：把属主设为呈现属主自身或 -1 时视为不变并成功，其他 ID 仍报错。
+func TestRootedGuestSymlinkKeepsOrdinarySystemFile(t *testing.T) {
+	c, root, h := setupRootedHandlers(t, false)
+	name := filepath.Join(root, "src", "ordinary")
+	parent, base, err := h.openParent(filepath.Join("src", "ordinary"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(parent)
+	ea := []byte{0, 0, 0, 0, 0, 5, 1, 0, 'O', 'T', 'H', 'E', 'R', 0, 'X'}
+	fh, err := ntCreateWithEA(parent, base, windows.FILE_WRITE_EA,
+		windows.FILE_ATTRIBUTE_SYSTEM, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE,
+		windows.OBJ_DONT_REPARSE, ea)
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows.CloseHandle(fh)
+	fi, err := c.Lstat(name)
+	if err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("ordinary SYSTEM file Lstat: %v, %v", fi, err)
+	}
+	if _, err := c.ReadDir(filepath.Dir(name)); err != nil {
+		t.Fatalf("directory listing with an ordinary SYSTEM file: %v", err)
+	}
+	file, err := c.OpenFile(name, os.O_WRONLY|os.O_TRUNC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.Write([]byte("ordinary content"))
+	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
+		t.Fatalf("write or close: %v, %v", writeErr, closeErr)
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "ordinary content" {
+		t.Fatalf("ordinary SYSTEM file content: %q, %v", got, err)
+	}
+}
+
 func TestRootedChownPresentedOwner(t *testing.T) {
 	c, root, h := setupRootedHandlers(t, false)
 	owner := Owner{UID: 1000, GID: 1000}

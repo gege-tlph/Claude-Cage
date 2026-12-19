@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -206,6 +207,10 @@ func (h *rootedHandlers) checkHandle(fh windows.Handle) error {
 }
 
 func ntCreate(dir windows.Handle, name string, access, attrs, disposition, options, objFlags uint32) (windows.Handle, error) {
+	return ntCreateWithEA(dir, name, access, attrs, disposition, options, objFlags, nil)
+}
+
+func ntCreateWithEA(dir windows.Handle, name string, access, attrs, disposition, options, objFlags uint32, ea []byte) (windows.Handle, error) {
 	objectName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return windows.InvalidHandle, err
@@ -218,7 +223,9 @@ func ntCreate(dir windows.Handle, name string, access, attrs, disposition, optio
 	oa.Length = uint32(unsafe.Sizeof(*oa))
 	var fh windows.Handle
 	err = windows.NtCreateFile(&fh, access|windows.SYNCHRONIZE, oa, &windows.IO_STATUS_BLOCK{}, nil, attrs, fileShareAll,
-		disposition, options|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_FOR_BACKUP_INTENT, 0, 0)
+		disposition, options|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_FOR_BACKUP_INTENT,
+		uintptr(unsafe.Pointer(unsafe.SliceData(ea))), uint32(len(ea)))
+	runtime.KeepAlive(ea)
 	if err != nil {
 		return windows.InvalidHandle, ntError(err)
 	}
@@ -364,6 +371,10 @@ func (h *rootedHandlers) openFile(r *sftp.Request) (*os.File, error) {
 			return nil, errDenied
 		}
 	}
+	if err := rejectGuestLinkHandle(fh); err != nil {
+		windows.CloseHandle(fh)
+		return nil, err
+	}
 	if pf.Trunc {
 		if err := windows.Ftruncate(fh, 0); err != nil {
 			windows.CloseHandle(fh)
@@ -439,15 +450,12 @@ func (h *rootedHandlers) mkdir(r *sftp.Request) error {
 	return windows.CloseHandle(fh)
 }
 
-// symlink is not supported: creating a symlink needs a privilege, or the developer mode,
-// and CreateSymbolicLink takes a path, so it would follow symlinks in the parent directories.
-func (h *rootedHandlers) symlink(*sftp.Request) error {
-	return sftp.ErrSSHFxOpUnsupported
-}
-
 func (h *rootedHandlers) link(r *sftp.Request) error {
 	return h.twoPaths(r.Filepath, r.Target, windows.FILE_WRITE_ATTRIBUTES|windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_NON_DIRECTORY_FILE, true, func(src, newParent windows.Handle, newBase string) error {
+			if err := rejectGuestLinkHandle(src); err != nil {
+				return err
+			}
 			return setName(src, fileLinkInformation, 0, newParent, newBase)
 		})
 }
@@ -569,6 +577,9 @@ func (h *rootedHandlers) setstat(r *sftp.Request) error {
 	}
 	defer windows.CloseHandle(parent)
 	defer windows.CloseHandle(fh)
+	if err := rejectGuestLinkHandle(fh); err != nil {
+		return err
+	}
 	return setstatHandle(fh, r)
 }
 
