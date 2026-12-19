@@ -11,6 +11,11 @@
 }
 .cage-mark-crab .cage-mark-eyes rect {
   fill: #282828;
+  /* Not snapped to whole pixels: the eyes sit at different fractions of a
+     pixel, so snapped they come out a pixel apart in width at some sizes
+     and scales (64 px at 150 %: 6 and 5). Smoothed, both keep the same
+     width. */
+  shape-rendering: geometricPrecision;
 }
 .cage-mark-frame {
   fill: none;
