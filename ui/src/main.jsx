@@ -1173,7 +1173,21 @@ function App() {
       : await api("/claude-account-browsers", { account_id: profile.id });
     return accountDesktops.act(entry, "browser");
   };
-  const cancelAccountLogin = () => api("/terminals/" + enrollmentID, undefined, "DELETE");
+  // An account card's Claude Desktop: a running one shows; a stopped one, or
+  // none yet, starts on the account's display, as 新建 Desktop does (the
+  // start registers the account's browser by the same rules). The default
+  // Desktop shows its own page.
+  const openAccountDesktop = async (profile) => {
+    if (profile.desktop_instance_id === "default") {
+      accountDesktops.clear();
+      setManagementPage(""); setHome(false); setDesktopOpen(true);
+      return;
+    }
+    const entry = accountDesktops.catalog?.instances?.find(item => item.id === profile.desktop_instance_id);
+    if (entry?.running && !entry.browser_only) return accountDesktops.act(entry, "show");
+    return accountDesktops.act({ id: profile.id }, "start", false, true);
+  };
+  const cancelAccountLogin =() => api("/terminals/" + enrollmentID, undefined, "DELETE");
   // browserProfile: the sign-in opens in the account's own browser; no
   // browser tab of Cage's is shown for it.
   const authorizeAccount = async (id, proxyNode, proxyVia, browserProfile = false) => {
@@ -3103,6 +3117,7 @@ function App() {
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   returnToLogin={enrollmentWindow && (() => accountDesktops.act(enrollmentWindow, "focus"))}
                   openAccountBrowser={status.account_desktops_supported ? openAccountBrowser : undefined}
+                  openAccountDesktop={status.account_desktops_supported ? openAccountDesktop : undefined}
                   runningDesktops={new Map((accountDesktops.catalog?.instances || []).filter(item => item.running).map(item => [item.id, item]))}
                   onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen}
                   onFerrySignIn={() => openSettings("network:ferry")} />}

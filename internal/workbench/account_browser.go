@@ -20,7 +20,7 @@ import (
 const (
 	accountBrowserOpener     = "/usr/local/lib/desktop-auth-browser.py"
 	accountBrowserIPPage     = "https://api.ip.sb/ip"
-	accountBrowserClaudePage = "https://claude.ai/login"
+	accountBrowserClaudePage = "https://claude.ai/" // signed out, claude.ai itself sends it on to its login page
 )
 
 // Failures, in three parts. Upstream's sentences are rewritten our way.
