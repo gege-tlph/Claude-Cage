@@ -22,6 +22,17 @@ let profiles = original();
 let instances = [];
 const posted = [];
 
+// Every card's action row stays on one line at 1280 px (an empty usage note
+// has no height and does not count).
+const oneLineRows = async (label) => {
+  const wrapped = await page.$$eval(".claude-profile-actions", (rows) => rows.filter((row) => {
+    const boxes = [...row.children].map((child) => child.getBoundingClientRect()).filter((box) => box.height > 0);
+    const top = Math.min(...boxes.map((box) => box.top));
+    return boxes.some((box) => box.top > top + 10);
+  }).length);
+  assert.equal(wrapped, 0, label + ": an account card's action row wraps");
+};
+
 const shot = async (name) => {
   if (!shots) return;
   await page.waitForTimeout(400); // A dialog's entrance ends.
@@ -102,6 +113,9 @@ try {
   // A card signed in to another identity says so, with 更换绑定账号.
   await cardA.getByRole("status").filter({ hasText: "登录身份已改变" }).waitFor();
   await cardA.getByRole("button", { name: "重新授权 Code", exact: true }).waitFor();
+  // The state is said once: not again in the usage note.
+  assert.equal(await cardA.locator(".claude-quota-age").textContent(), "");
+  await oneLineRows("zh");
   await shot("01-cards-zh");
 
   // Claude Desktop on a card without a Desktop: made for the account, then started.
@@ -134,15 +148,24 @@ try {
   // The new identity's quota is read once.
   for (let i = 0; i < 30 && !posted.some((p) => p.action === "refresh" && p.id === idA); i++) await page.waitForTimeout(100);
   assert.ok(posted.some((p) => p.action === "refresh" && p.id === idA));
-  // The Desktop still has the earlier login: what to do, in three parts.
-  await cardA.getByRole("alert").filter({ hasText: "绑定 Desktop 登录失败，原因是 Desktop 登录的不是换绑后的账号。解决建议：在 Desktop 中退出登录，再登录 new@example.test。" }).waitFor();
+  // The Desktop still has the earlier login: what to do, in three parts,
+  // with the card's own Claude Desktop as the tool.
+  const conflict = cardA.getByRole("alert").filter({ hasText: "绑定 Desktop 登录失败" });
+  await conflict.waitFor();
+  assert.equal(await conflict.locator(".failure-card-lead").textContent(), "绑定 Desktop 登录失败，原因是 Desktop 登录的不是换绑后的账号");
+  assert.equal(await conflict.locator(".failure-card-next").textContent(), "解决建议：在 Desktop 中退出登录，再登录 new@example.test");
+  await conflict.getByRole("button", { name: "打开 Claude Desktop", exact: true }).waitFor();
   assert.equal(await cardA.getByRole("button", { name: "更换绑定账号", exact: true }).count(), 0);
   await shot("03-after-rebind-zh");
 
   // The import that did not run.
   profiles.find((p) => p.id === idA).desktop_import_failure = "owner";
   await openAccounts();
-  await cardA.getByRole("alert").filter({ hasText: "导入 Desktop 本地会话失败，原因是认不出换绑前 Desktop 登录的账号，原会话没有改动。" }).waitFor();
+  const importFailure = cardA.getByRole("alert").filter({ hasText: "导入 Desktop 本地会话失败" });
+  assert.equal(await importFailure.locator(".failure-card-lead").textContent(), "导入 Desktop 本地会话失败，原因是认不出换绑前 Desktop 登录的账号，原会话没有改动");
+  assert.equal(await importFailure.locator(".failure-card-next").textContent(), "解决建议：在 Desktop 中先登录一次换绑前的账号，再登录 new@example.test");
+  // The Desktop tool is offered once, under the first failure.
+  assert.equal(await importFailure.getByRole("button").count(), 0);
   await shot("04-import-failed-zh");
 
   // Imported after the window listed its sessions: 重新打开 Desktop, confirmed under the button.
@@ -168,6 +191,7 @@ try {
   const cardEnA = page.getByRole("article", { name: "#01 工作账号", exact: true });
   await cardEnA.getByRole("button", { name: "Claude Desktop", exact: true }).waitFor();
   await cardEnA.getByRole("status").filter({ hasText: "Sign-in identity changed" }).waitFor();
+  await oneLineRows("en");
   await shot("01-cards-en");
   await cardEnA.getByRole("button", { name: "Change bound account", exact: true }).click();
   const dialogEn = page.getByRole("dialog", { name: "Change the bound account of \"工作账号\"?" });
@@ -175,7 +199,8 @@ try {
   await shot("02-rebind-dialog-en");
   await dialogEn.getByRole("button", { name: "Change", exact: true }).click();
   await dialogEn.waitFor({ state: "hidden" });
-  await cardEnA.getByRole("alert").filter({ hasText: "Couldn't bind the Desktop sign-in" }).waitFor();
+  const conflictEn = cardEnA.getByRole("alert").filter({ hasText: "Couldn't bind the Desktop sign-in" });
+  assert.equal(await conflictEn.locator(".failure-card-next").textContent(), "Suggestion: Sign out in Desktop, then sign in to new@example.test");
   await shot("03-after-rebind-en");
   profiles.find((p) => p.id === idA).desktop_import_failure = "login";
   await page.reload();

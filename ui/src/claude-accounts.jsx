@@ -7,6 +7,7 @@ import { AddAccountMenu, SchedulingMenu } from "./account-menus";
 import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, ferryNode, nodeName, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
 import { nodeLabel } from "./proxy-route.mjs";
 import { waitForJob } from "./failure-flows.mjs";
+import { FailureCard } from "./failure-card";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
@@ -203,9 +204,11 @@ function ProfileUsage({ quota, state }) {
   </div>;
 }
 
-function UsageNote({ profile, state }) {
+// quiet: the card says the state above already; the note keeps its place.
+function UsageNote({ profile, state, quiet = false }) {
   const tr = useTranslation();
   const now = useContext(QuotaTime);
+  if (quiet) return <small className="claude-quota-age" />;
   const updated = usageUpdatedAt(profile);
   const label = usageLabels[state] ? tr(usageLabels[state]) : tr("暂无额度信息");
   const reason = state === "unverified" && usageReasons[profile.usage_reason];
@@ -259,6 +262,14 @@ const noticeTexts = (tr) => ({
 
 // The item, paths and unrecognized messages come from the environment;
 // redact hides account addresses in them while the privacy mask is on.
+// A failure on a card, in the three lines of a FailureCard; tools only
+// where the card can run them.
+function CardFailure({ failure, onTool, busy }) {
+  return <div className="claude-profile-failure">
+    <FailureCard compact failure={onTool ? failure : { ...failure, tools: [] }} onTool={onTool} busy={busy} />
+  </div>;
+}
+
 function ProfileNotices({ notices, redact = (text) => text }) {
   const tr = useTranslation();
   if (!notices?.length) return null;
@@ -309,36 +320,34 @@ export const accountRouteDialog = (recovery = "account-route-confirm") => ({
 });
 
 // The import of the Desktop's local Code sessions chosen with 更换绑定账号
-// (upstream d9349f03) that did not run, in three parts.
-function desktopImportFailureText(tr, profile, masked) {
+// (upstream d9349f03) that did not run: a failure in three parts, the
+// parts translated here (the card's FailureCard leaves them as they are).
+function desktopImportFailure(tr, profile, masked) {
   const email = accountEmail(profile, masked);
-  switch (profile.desktop_import_failure) {
-    case "login":
-      return tr("导入 Desktop 本地会话失败，原因是导入时 Desktop 或 Code 的登录变了，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。", email);
-    case "owner":
-      return tr("导入 Desktop 本地会话失败，原因是认不出换绑前 Desktop 登录的账号，原会话没有改动。解决建议：在 Desktop 中先登录一次换绑前的账号，再登录 {0}。", email);
-    default:
-      return tr("导入 Desktop 本地会话失败，原因未识别，原会话没有改动。解决建议：在 Desktop 中重新登录 {0}。", email);
-  }
+  const [reason, next] = {
+    login: [tr("原因是导入时 Desktop 或 Code 的登录变了，原会话没有改动"), tr("在 Desktop 中重新登录 {0}", email)],
+    owner: [tr("原因是认不出换绑前 Desktop 登录的账号，原会话没有改动"), tr("在 Desktop 中先登录一次换绑前的账号，再登录 {0}", email)],
+  }[profile.desktop_import_failure] || [tr("原因未识别，原会话没有改动"), tr("在 Desktop 中重新登录 {0}", email)];
+  return { level: "error", lead: tr("导入 Desktop 本地会话失败"), reason, next, tools: ["open-desktop"] };
 }
 
 // A Desktop signed in as an identity that is not its account's (upstream
 // 3fef1ebc): which card it belongs to, when one does, in three parts.
-function desktopConflictText(tr, profile, accounts, masked) {
+function desktopConflict(tr, profile, accounts, masked) {
+  const failure = (reason, next, tools = []) => ({ level: "error", lead: tr("绑定 Desktop 登录失败"), reason, next, tools });
   const other = profile.desktop_conflict && accounts?.find((a) => a.id === profile.desktop_conflict);
   if (other) {
     const name = accountCaption(other, masked);
-    return profile.email
-      ? tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中换回原账号后重新授权。", name)
-      : tr("绑定 Desktop 登录失败，原因是登录身份已属于「{0}」。解决建议：在账号浏览器中登录另一个账号后重新授权。", name);
+    return failure(tr("原因是登录身份已属于「{0}」", name),
+      profile.email ? tr("在账号浏览器中换回原账号后重新授权") : tr("在账号浏览器中登录另一个账号后重新授权"));
   }
   // After 更换绑定账号 the Desktop still has the earlier login.
   if (profile.rebound && profile.email) {
-    return tr("绑定 Desktop 登录失败，原因是 Desktop 登录的不是换绑后的账号。解决建议：在 Desktop 中退出登录，再登录 {0}。", accountEmail(profile, masked));
+    return failure(tr("原因是 Desktop 登录的不是换绑后的账号"), tr("在 Desktop 中退出登录，再登录 {0}", accountEmail(profile, masked)), ["open-desktop"]);
   }
   return profile.email
-    ? tr("绑定 Desktop 登录失败，原因是登录身份不是此账号的。解决建议：在账号浏览器中换回原账号后重新授权。")
-    : tr("绑定 Desktop 登录失败，原因是登录身份已属于另一张账号卡片。解决建议：在账号浏览器中登录另一个账号后重新授权。");
+    ? failure(tr("原因是登录身份不是此账号的"), tr("在账号浏览器中换回原账号后重新授权"))
+    : failure(tr("原因是登录身份已属于另一张账号卡片"), tr("在账号浏览器中登录另一个账号后重新授权"));
 }
 
 function AccountNameForm({ profile, busy, perform, change }) {
@@ -386,6 +395,8 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const codeStatusTitle = profile.code_unlinked ? tr("Code 待授权") : "Code · " + (statusLabels[profile.status] ? tr(statusLabels[profile.status]) : tr("状态未知"));
   const conflict = profile.desktop_status === "identity_conflict";
+  // A Code login of another identity waiting for 更换绑定账号.
+  const rebindPending = !fromTerminal && profile.status === "changed";
   const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权")
     : conflict ? tr("Desktop 登录身份不符")
     : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
@@ -576,15 +587,19 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
       {active > 0 && " " + tr("原工作终端仍保留首次分配的标签。请重新打开工作会话确认身份。")}
     </p>}
     {/* A Code login of another identity waits for 更换绑定账号 (upstream 1374c0a0). */}
-    {!fromTerminal && profile.status === "changed" && <div className="claude-rebind-pending">
+    {rebindPending && <div className="claude-rebind-pending">
       <span role="status">{tr("登录身份已改变")}</span>
       <button type="button" disabled={busy || !!environment || active > 0 || masked}
         title={masked ? tr("关闭隐私打码后可更换") : active > 0 ? tr("请先关闭该账号的终端") : undefined}
         onClick={event => perform(() => rebind(profile, event.currentTarget))}>{tr("更换绑定账号")}</button>
     </div>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
-    {conflict && <p className="account-error" role="alert">{desktopConflictText(tr, profile, accounts, masked)}</p>}
-    {profile.desktop_import_failure && <p className="account-error" role="alert">{desktopImportFailureText(tr, profile, masked)}</p>}
+    {/* 打开 Claude Desktop is the card's own Claude Desktop button, offered
+        once: under the first of the two failures. */}
+    {conflict && <CardFailure failure={desktopConflict(tr, profile, accounts, masked)}
+      onTool={openAccountDesktop && (() => perform(() => openAccountDesktop(profile)))} busy={busy || !!environment} />}
+    {profile.desktop_import_failure && <CardFailure failure={desktopImportFailure(tr, profile, masked)}
+      onTool={!conflict && openAccountDesktop ? () => perform(() => openAccountDesktop(profile)) : undefined} busy={busy || !!environment} />}
     {/* Imported after the Desktop window listed its sessions: it shows them once reopened. */}
     {importedDesktop && reopenDesktop && <div className="claude-rebind-pending">
       <span role="status">{tr("已导入 {0} 条本地 Code 会话", importedDesktop.imported_sessions)}</span>
@@ -610,7 +625,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
         <SlidersHorizontal size={13} />{tr("设置")}
         {hasRoutingConfig && <i className="claude-config-dot" aria-hidden="true" />}
       </button>
-      <UsageNote profile={profile} state={usage.state} />
+      <UsageNote profile={profile} state={usage.state} quiet={rebindPending} />
       {isDraft ? (
         !active && <button className="text-button" disabled={busy} onClick={() => perform(() => cancelDraft(profile))}>{tr("撤销添加")}</button>
       ) : (
