@@ -65,7 +65,7 @@ export function installRemoteInput(
   target.className = "remote-text-input";
   target.style.cssText = "position:fixed;left:0;top:0";
   container.append(target);
-  transport.setKeyboardTarget(target);
+  const releaseKeyboardKey = transport.setKeyboardTarget(target);
   const on = (object, type, fn, options) => {
     object.addEventListener(type, fn, options);
     listeners.push(() => object.removeEventListener(type, fn, options));
@@ -699,6 +699,13 @@ export function installRemoteInput(
       acted();
       if ((event.isTrusted || event.cageNativeInput) && (!copyContext || ["Enter", " ", "Tab"].includes(event.key) ||
           event.ctrlKey || event.metaKey || event.altKey)) prepareCopy();
+      // A system shortcut such as Win+Space can consume the Meta keyup
+      // without a blur. Release only that stale key, before the next key.
+      if (event.key !== "Meta" && !event.metaKey && mode() !== "mac") {
+        for (const code of ["MetaLeft", "MetaRight"]) {
+          if (physical.delete(code)) releaseKeyboardKey?.(code);
+        }
+      }
       if (event.key === "Alt" && mode() !== "mac") {
         const code = getKeycode(event);
         physical.add(code);

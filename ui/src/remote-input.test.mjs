@@ -54,6 +54,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
   const rfb = new EventTarget();
   rfb.setKeyboardTarget = (element) => {
     rfb.target = element;
+    return options.releaseKeyboardKey;
   };
   rfb.events = rfb;
   rfb.sendKey = (...args) => keys.push(args);
@@ -1372,6 +1373,71 @@ test("a punctuation key the IME leaves unanswered keeps a following Alt+F", asyn
     } finally {
       f.controller.dispose();
     }
+  }
+});
+
+// noVNC's keyboard on the input target: it sees the keys remote-input lets
+// through and remembers what it pressed, as its _keyDownList does.
+function noVNCKeyboard(f) {
+  const held = new Map(), wire = [];
+  const sym = event => ({ Meta: 0xffeb, Backspace: 0xff08, ArrowLeft: 0xff51, " ": 0x20 })[event.key];
+  f.doc.addEventListener("keydown", event => {
+    if (!held.has(event.code)) held.set(event.code, sym(event));
+    wire.push([held.get(event.code), event.code, true]);
+  });
+  f.doc.addEventListener("keyup", event => {
+    if (!held.has(event.code)) return;
+    wire.push([held.get(event.code), event.code, false]);
+    held.delete(event.code);
+  });
+  const release = code => {
+    if (!held.has(code)) return;
+    const value = held.get(code);
+    wire.push([value, code, false]);
+    held.delete(code);
+    return value;
+  };
+  return { wire, release };
+}
+
+test("outside Mac mode a Windows key whose release a system shortcut took is released before the next key (#1830)", () => {
+  for (const code of ["MetaLeft", "MetaRight"]) {
+    let keyboard;
+    const f = fixture(false, false, { releaseKeyboardKey: value => keyboard.release(value) });
+    keyboard = noVNCKeyboard(f);
+    try {
+      f.setMode("native");
+      f.key("keydown", "Meta", code, { metaKey: true });
+      // Win+Left is a real shortcut: the key stays held.
+      f.key("keydown", "ArrowLeft", "ArrowLeft", { metaKey: true });
+      f.key("keyup", "ArrowLeft", "ArrowLeft", { metaKey: true });
+      // Win+Space: the layout switcher takes Space and the Windows key release.
+      f.key("keydown", " ", "Space", { metaKey: true });
+      assert.deepEqual(keyboard.wire, [
+        [0xffeb, code, true], [0xff51, "ArrowLeft", true], [0xff51, "ArrowLeft", false], [0x20, "Space", true],
+      ], code);
+      keyboard.wire.length = 0;
+      f.key("keydown", "Backspace", "Backspace");
+      f.key("keyup", "Backspace", "Backspace");
+      f.key("keydown", "Backspace", "Backspace");
+      assert.deepEqual(keyboard.wire, [
+        [0xffeb, code, false], [0xff08, "Backspace", true], [0xff08, "Backspace", false], [0xff08, "Backspace", true],
+      ], `${code} must be released once, before Backspace`);
+    } finally { f.controller.dispose(); }
+  }
+});
+
+test("a Windows key released normally, or in Mac mode, is not released again", () => {
+  for (const mode of ["native", "mac"]) {
+    const released = [];
+    const f = fixture(false, false, { releaseKeyboardKey: code => { released.push(code); } });
+    try {
+      f.setMode(mode);
+      f.key("keydown", "Meta", "MetaLeft", { metaKey: true });
+      if (mode === "native") f.key("keyup", "Meta", "MetaLeft");
+      f.key("keydown", "Backspace", "Backspace");
+      assert.deepEqual(released, [], mode);
+    } finally { f.controller.dispose(); }
   }
 });
 

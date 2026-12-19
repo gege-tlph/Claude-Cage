@@ -101,6 +101,11 @@ try {
       compositions: [],
       input: install(),
       install,
+      installNativeKeyboard() {
+        options.mode = () => "native";
+        this.input = install();
+        rfb.focus();
+      },
       installComposition() {
         this.input.dispose();
         options.tabId = () => "tab-1";
@@ -449,6 +454,31 @@ try {
     "CANVAS",
   );
   assert.deepEqual(await keys(), []);
+  await page.evaluate(() => probe.installNativeKeyboard());
+  // The layout picker can consume Space and the Windows key release without
+  // blurring the page (#1830).
+  for (const side of ["MetaLeft", "MetaRight"]) {
+    await target.evaluate((node, code) => {
+      node.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Meta", code,
+        location: code === "MetaLeft" ? 1 : 2, metaKey: true }));
+    }, side);
+    const [win] = await keys();
+    assert.equal(win.down, 1);
+    await target.evaluate(node => {
+      for (const type of ["keydown", "keyup"])
+        node.dispatchEvent(new KeyboardEvent(type, { bubbles: true, key: "ArrowLeft", code: "ArrowLeft", metaKey: true }));
+    });
+    assert.deepEqual(await keys(), [
+      win, { sym: 0xff51, down: 1 }, { sym: 0xff51, down: 0 },
+    ], side + " must stay held for a real shortcut");
+    await clear();
+    await page.keyboard.press("Backspace");
+    assert.deepEqual(await keys(), [
+      { sym: win.sym, down: 0 }, { sym: 0xff08, down: 1 }, { sym: 0xff08, down: 0 },
+    ], side + " must be released before plain Backspace");
+    await clear();
+  }
+  await page.evaluate(() => probe.input.dispose());
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify(
@@ -480,6 +510,7 @@ try {
           "Command mapping",
           "inactive view",
           "reconnect and disposal",
+          "a lost Windows key release",
         ],
         limitation:
           "Covers the Chromium composition engine and simulated event sequences; native macOS IME and guest rendering require separate acceptance.",
