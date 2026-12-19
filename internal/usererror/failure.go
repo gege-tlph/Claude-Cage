@@ -102,11 +102,21 @@ type Failure struct {
 	Subject string `json:"subject,omitempty"`
 	// Target is what a tool acts on, such as the subscription to update.
 	Target string `json:"target,omitempty"`
+	// Account is whose browser a failure is about. The interface puts the name
+	// in the lead, under its privacy mask; the text here, which goes to the
+	// log too, has none.
+	Account *Account `json:"account,omitempty"`
 	// Route marks a failure of the route itself: traffic did not get through
 	// the selected node or chain (the exit probe, the terminal channel). Only
 	// such a failure is offered 「恢复 Ferry 代理链」 on a Ferry route.
 	Route bool `json:"-"`
 	cause error
+}
+
+// Account names an account as its row in the sidebar does: 「#02 Label」.
+type Account struct {
+	Number uint32 `json:"number,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // Fail builds an error-level failure of action: 「{action}失败，{reason}」.
@@ -166,6 +176,13 @@ func (f *Failure) AlsoCause(err error) *Failure {
 func (f *Failure) For(target string) *Failure {
 	c := *f
 	c.Target, c.cause = target, f
+	return &c
+}
+
+// Of is f about account, f in the chain as For leaves it.
+func (f *Failure) Of(account Account) *Failure {
+	c := *f
+	c.Account, c.cause = &account, f
 	return &c
 }
 

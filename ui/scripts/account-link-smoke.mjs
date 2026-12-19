@@ -7,8 +7,9 @@ import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs"
 // under 浏览器, and the 普通终端 account's name takes it over, on the same
 // display. With an exit that account has a second browser on it, the one its
 // card opens; a manual network's runs on that network. A page that cannot open
-// shows why on the browser page, in a failure card; one another window took
-// shows nothing. A stand-in for the backend; nothing here reaches a running
+// shows why on the browser page, in a failure card that names the account and
+// the node; one another window took shows nothing. Two windows hear of every
+// page: the one that gets it shows what became of it. A stand-in for the backend; nothing here reaches a running
 // Cage. CAGE_SHOTS: a folder for screenshots; CAGE_SHOTS_LANG: zh (default) or
 // en.
 const shots = process.env.CAGE_SHOTS || "";
@@ -37,14 +38,16 @@ const instances = () => [
   ...(accounts.includes(manual) ? [{ id: manualDesktop, account_id: manualID, number: 3, label: "实验室", browser_profile: Boolean(manual.browser_profile), browser_only: Boolean(manual.browser_profile), account_bound: true, dedicated: true }] : []),
 ].map((entry) => ({ ...entry, running: running.has(entry.id), browser_running: running.has(entry.id), generation: 1 }));
 
-const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 860 } });
+const { browser, context, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 860 } });
 const en = english ? JSON.parse(readFileSync(new URL("../src/locales/en.json", import.meta.url), "utf8")) : {};
-const tr = (text) => en[text] || text;
+const tr = (text, ...values) => values.reduce((out, value, i) => out.replace(`{${i}}`, value), en[text] || text);
 let step = 0;
-const shot = async (name) => {
+// variant: a letter for another look of the step before.
+const shot = async (name, variant = "") => {
+  if (!variant) step++;
   if (!shots) return;
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `${shots}/${String(++step).padStart(2, "0")}-${name}-${english ? "en" : "zh"}.png`, animations: "disabled" });
+  await page.screenshot({ path: `${shots}/${String(step).padStart(2, "0")}${variant}-${name}-${english ? "en" : "zh"}.png`, animations: "disabled" });
 };
 const eventually = async (check, message) => {
   for (let i = 0; i < 100; i++) {
@@ -59,33 +62,34 @@ const actions = [];
 const taken = [];
 // What the next 账号浏览器 actions fail with, one each.
 const refusals = [];
-// The events the next connection of the browser event stream sends.
-let events = [];
+// The events the next connection of each window's browser event stream sends.
+const events = new Map();
 const send = async (id) => {
-  events.push(`event: account-link\ndata: ${JSON.stringify({ id })}\n\n`);
-  await eventually(() => !events.length && taken.includes(id), `${id}: the page was not taken`);
+  for (const window of context.pages()) events.set(window, [...(events.get(window) || []), `event: account-link\ndata: ${JSON.stringify({ id })}\n\n`]);
+  await eventually(() => ![...events.values()].flat().length && taken.includes(id), `${id}: the page was not taken`);
 };
 const changed = () => { state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 }; };
-await page.route(/\/api\/browser\/events(\?|$)/, (route) => {
-  const body = "retry: 100\n\n" + events.join("");
-  events = [];
+await context.route(/\/api\/browser\/events(\?|$)/, (route) => {
+  const window = route.request().frame().page();
+  const body = "retry: 100\n\n" + (events.get(window) || []).join("");
+  events.delete(window);
   return route.fulfill({ contentType: "text/event-stream", body });
 });
-await page.route("**/api/proxy", (route) => route.request().method() === "GET"
+await context.route("**/api/proxy", (route) => route.request().method() === "GET"
   ? route.fulfill({ json: { selected: "", sources: [{ id: "s", name: "Nodes", nodes }] } }) : route.fallback());
-await page.route("**/api/claude-accounts*", (route) => route.fulfill({ json: {
+await context.route("**/api/claude-accounts*", (route) => route.fulfill({ json: {
   accounts, detection_status: accounts.length ? "ready" : "signed_out", scheduling: { mode: "balanced", switch_policy: "ask" },
 } }));
-await page.route("**/api/claude-account-browsers", (route) => {
+await context.route("**/api/claude-account-browsers", (route) => {
   const body = route.request().postDataJSON();
   created.push(body.account_id);
   if (body.account_id === defaultID && card.proxy_node_id) Object.assign(card, { browser_profile: true, browser_instance_id: defaultID });
   return route.fulfill({ json: instances().find((entry) => entry.account_id === body.account_id) });
 });
-await page.route("**/api/desktop-instances", (route) => route.fulfill({ json: {
+await context.route("**/api/desktop-instances", (route) => route.fulfill({ json: {
   supported: true, instances: instances(), accounts: [], redirects: {},
 } }));
-await page.route("**/api/desktop-instances/*/*", (route) => {
+await context.route("**/api/desktop-instances/*/*", (route) => {
   const [target, action] = new URL(route.request().url()).pathname.split("/").slice(-2);
   if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
   if (route.request().method() !== "POST") return route.fallback();
@@ -98,12 +102,21 @@ await page.route("**/api/desktop-instances/*/*", (route) => {
 });
 // The workbench takes a page: 普通终端's, the manual network's, one that
 // cannot open, and one another window took.
-const exitFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是账号出口没有通过出口检查",
-  next: "在「网络与代理」查看该节点，或在账号设置里换一个出口", tools: ["account-exit", "settings:network", "log"], target: defaultID };
-const startFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是浏览器窗口没有启动",
+const exitFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是所选节点没有通过出口检查：出口位于中国大陆", subject: "日本 01",
+  account: { number: 2, label: "home@example.test" }, next: "在「网络与代理」查看该节点，或在账号设置里换一个出口", tools: ["account-exit", "settings:network", "log"], target: defaultID };
+const startFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是浏览器窗口没有启动", account: { number: 2, label: "home@example.test" },
   next: "重新打开；仍失败时导出诊断包", tools: ["diagnostics", "log"] };
-await page.route("**/api/browser/account-link", (route) => {
+const busyFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是另一个操作仍在进行", account: { label: "普通终端" }, next: "等它结束后重新打开" };
+const refuse = (route, failure, status = 400) => route.fulfill({ status, contentType: "text/plain; charset=utf-8", body: "joined",
+  headers: { "X-Cage-Failure": Buffer.from(JSON.stringify(failure)).toString("base64").replace(/\+/g, "-").replace(/\//g, "_") } });
+// The window each page went to, and how many asked for it.
+const winner = new Map(), asked = new Map();
+await context.route("**/api/browser/account-link", async (route) => {
   const { id } = route.request().postDataJSON();
+  asked.set(id, (asked.get(id) || 0) + 1);
+  // The controller gives a page once.
+  if (id !== "elsewhere" && winner.has(id)) return route.fulfill({ status: 404, body: "404 page not found" });
+  winner.set(id, route.request().frame().page());
   taken.push(id);
   const opens = (display, account_id = "") => {
     running.add(display);
@@ -118,9 +131,11 @@ await page.route("**/api/browser/account-link", (route) => {
     Object.assign(manual, { browser_profile: true, browser_instance_id: manualDesktop });
     return opens(manualDesktop, manualID);
   }
-  if (id === "refused") {
-    const header = Buffer.from(JSON.stringify(exitFailure)).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
-    return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", headers: { "X-Cage-Failure": header }, body: "joined" });
+  if (id === "refused") return refuse(route, exitFailure);
+  if (id === "both-busy") {
+    // The operation that keeps this window waiting, then is given up on.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return refuse(route, busyFailure);
   }
   return route.fulfill({ status: 404, body: "404 page not found" });
 });
@@ -225,13 +240,30 @@ try {
   assert.equal(await nav.locator(".sidebar-browser-row.selected").count(), 1);
   assert.equal(await rows.locator("[aria-pressed=true]").count(), 0);
   assert.equal(await page.locator("[id^=desktop-pane-]").count(), 0);
-  const lead = await failed.locator(".failure-card-lead").textContent();
-  assert.equal(lead, tr("打开账号浏览器失败") + tr("，") + tr("原因是账号出口没有通过出口检查"));
+  // Its first line names the account, as its row does, and the node.
+  const lead = (window = page) => window.locator(".browser-failure .failure-card-lead").textContent();
+  const why = tr("，") + tr("原因是所选节点没有通过出口检查：{0}", tr("出口位于中国大陆")).replace(tr("所选节点"), tr("「{0}」", "日本 01"));
+  const opened = (name) => tr("打开「{0}」的账号浏览器失败", name);
+  assert.equal(await lead(), opened(cardName) + why);
   assert.equal(await failed.locator(".failure-card-next").textContent(),
     tr("解决建议") + tr("：") + tr("在「网络与代理」查看该节点，或在账号设置里换一个出口"));
   const tools = async () => failed.locator(".failure-card-tools button").evaluateAll((items) => items.map((item) => item.textContent.trim()));
-  assert.deepEqual(await tools(), ["账号出口", "网络与代理", "操作日志", "关闭"].map(tr));
+  assert.deepEqual(await tools(), ["账号出口", "网络与代理", "操作日志", "关闭"].map((text) => tr(text)));
+  // 关闭 is a button as the others beside it.
+  const alike = await failed.locator(".failure-card-tools button").evaluateAll((items) => items.map((item) => {
+    const style = getComputedStyle(item), box = item.getBoundingClientRect();
+    return [box.top, box.height, style.fontSize, style.fontWeight, style.borderRadius, style.paddingLeft].join(" ");
+  }));
+  assert.equal(new Set(alike).size, 1, "the card's buttons differ: " + JSON.stringify(alike));
   await shot("failure-card");
+  // The privacy mask hides the email there too, at once.
+  const mask = page.getByRole("button", { name: tr("隐私打码"), exact: true });
+  await mask.click();
+  await eventually(async () => await lead() === opened("#02 ••••••") + why, "the card names the account under the privacy mask");
+  assert.ok(!(await page.locator("body").innerHTML()).includes("home@example.test"));
+  await shot("failure-card-masked", "b");
+  await mask.click();
+  await eventually(async () => await lead() === opened(cardName) + why, "the card lost the account's name");
   // 账号出口 opens the account's settings on its card.
   await failed.getByRole("button", { name: tr("账号出口"), exact: true }).click();
   await profile("home@example.test").locator(".claude-profile-config").waitFor();
@@ -243,7 +275,8 @@ try {
   refusals.push(startFailure, startFailure);
   await button("home@example.test").click();
   await failed.waitFor();
-  assert.deepEqual(await tools(), ["重新打开", "导出诊断包", "操作日志", "关闭"].map(tr));
+  assert.deepEqual(await tools(), ["重新打开", "导出诊断包", "操作日志", "关闭"].map((text) => tr(text)));
+  assert.equal(await lead(), opened(cardName) + tr("，") + tr("原因是浏览器窗口没有启动"));
   await shot("failure-card-reopen");
   await failed.getByRole("button", { name: tr("关闭"), exact: true }).click();
   await failed.waitFor({ state: "detached" });
@@ -261,6 +294,39 @@ try {
   assert.equal(await failed.count(), 0);
   await page.locator("#desktop-pane-" + defaultID).waitFor();
   assert.deepEqual(taken, ["plain-1", "plain-2", "manual", "refused", "elsewhere"]);
+
+  // Two windows hear of the same page. The one that got it waits and says it
+  // was given up on; then one opens the next page. The other stays where it
+  // was, both times.
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await second.getByRole("navigation", { name: tr("主导航") }).waitFor();
+  await page.bringToFront();
+  const windows = [page, second];
+  const cards = () => Promise.all(windows.map((window) => window.locator(".browser-failure .failure-card").count()));
+  const panes = () => Promise.all(windows.map((window) => window.locator("#desktop-pane-" + plainDisplay).count()));
+  const at = (window) => windows.map((item) => Number(item === window));
+  for (const window of windows) {
+    await window.getByRole("navigation", { name: tr("主导航") }).getByRole("button", { name: tr("Claude 账号管理"), exact: true }).click();
+    await window.locator("article.claude-profile").first().waitFor();
+  }
+  await send("both-busy");
+  await eventually(async () => (await cards()).includes(1), "no window said why the page did not open");
+  await page.waitForTimeout(300);
+  assert.equal(asked.get("both-busy"), 2);
+  const busyWindow = winner.get("both-busy"), idleWindow = windows.find((window) => window !== busyWindow);
+  assert.deepEqual(await cards(), at(busyWindow));
+  assert.equal(await lead(busyWindow), opened(tr("普通终端")) + tr("，") + tr("原因是另一个操作仍在进行"));
+  assert.equal(await idleWindow.locator(".notice").count(), 0);
+  assert.equal(await idleWindow.locator("article.claude-profile").first().isVisible(), true);
+  await busyWindow.getByRole("button", { name: tr("关闭"), exact: true }).last().click();
+  await busyWindow.locator("article.claude-profile").first().waitFor();
+  await send("plain-both");
+  await eventually(async () => (await panes()).includes(1), "no window opened the page");
+  await page.waitForTimeout(300);
+  assert.equal(asked.get("plain-both"), 2);
+  assert.deepEqual(await panes(), at(winner.get("plain-both")));
+  assert.deepEqual(await cards(), [0, 0]);
   assert.deepEqual(errors, []);
   console.log("account link smoke: PASS");
 } catch (error) {

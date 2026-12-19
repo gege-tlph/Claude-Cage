@@ -329,7 +329,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       if (showing) focus(account.id);
       return true;
     } catch (e) {
-      if (action.startsWith("browser") && !e.canceled && onBrowserFailure) onBrowserFailure(e, () => act(account, action, beside, create, anchor));
+      if (action.startsWith("browser") && !e.canceled && onBrowserFailure) onBrowserFailure(e, () => act(account, action, beside, create, anchor), account);
       else notify(e.message, "error");
     } finally {
       lock.current = false;

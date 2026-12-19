@@ -221,7 +221,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if os.IsNotExist(err) {
 		return list, nil
 	}
-	if err != nil || json.Unmarshal(data, &list) != nil || list.Accounts == nil {
+	if err != nil || decodeClaudeAccounts(data, &list) != nil || list.Accounts == nil {
 		return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
 	}
 	list.Scheduling = list.Scheduling.defaults()
@@ -290,6 +290,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if err := list.validateDesktopBindings(); err != nil {
 		return list, err
 	}
+	list.recallDisplays(s.loadAccountDisplays())
 	// Assign legacy records in their saved order before a caller can reorder them.
 	err = list.prepareCLIAccounts()
 	return list, err
@@ -323,7 +324,11 @@ func (s *Server) saveClaudeAccounts(list claudeAccountList) error {
 	if err := list.prepareCLIAccounts(); err != nil {
 		return err
 	}
-	if err := writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list); err != nil {
+	err := s.saveAccountDisplays(list)
+	if err == nil {
+		err = writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list.stored())
+	}
+	if err != nil {
 		return errors.New("Claude 账号设置未保存，请检查配置目录权限和磁盘空间")
 	}
 	s.desktopCatalogRevision.Add(1)

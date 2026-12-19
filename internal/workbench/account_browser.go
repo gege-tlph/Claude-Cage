@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,7 +93,7 @@ func (s *Server) newAccountBrowser(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.op.TryLock() {
 		if input.AccountID != "" {
-			httpFailure(w, errAccountBrowserBusy, http.StatusConflict)
+			httpFailure(w, s.nameBrowserFailure(errAccountBrowserBusy, input.AccountID), http.StatusConflict)
 			return
 		}
 		http.Error(w, errTerminalBusy.Error(), http.StatusConflict)
@@ -111,6 +112,9 @@ func (s *Server) newAccountBrowser(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Cage-Recovery", accountRouteConfirm)
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
+		}
+		if input.AccountID != "" {
+			err = s.nameBrowserFailure(err, input.AccountID)
 		}
 		requestError(w, err)
 		return
@@ -213,18 +217,22 @@ func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountB
 		id = a.BrowserInstanceID
 	}
 	if !validClaudeID(id) {
+		// v0.3.3 takes a profile folder named after an account for its
+		// numbered Desktop (migrateDesktopInstances). One whose browser that
+		// version is not told of (browserApart) gets another name.
 		id = a.ID
-		if list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop {
-			if a.DesktopDedicatedNetwork {
-				return "", errAccountBrowserManualNetwork
-			}
-			id = randomToken()[:24]
+		taken := list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop
+		if taken && a.DesktopDedicatedNetwork {
+			return "", errAccountBrowserManualNetwork
+		}
+		if taken || !a.DesktopDedicatedNetwork && (a.Source == "default" || a.DefaultDirectory) {
+			id = list.newDisplay()
 		}
 	}
 	a.BrowserProfile, a.BrowserInstanceID = true, id
 	// The default login runs in the default directory anyway, and goes on
 	// there once it is archived into an account of its own.
-	a.DefaultDirectory = a.Source == "default"
+	a.DefaultDirectory = a.DefaultDirectory || a.Source == "default"
 	return id, nil
 }
 
@@ -327,15 +335,19 @@ func (s *Server) accountBrowserForLink(id string, desktop bool) (claudeAccount, 
 	if desktop && !a.ownNetwork() && sole {
 		return s.terminalBrowserFor(&list, list.terminalAccount())
 	}
+	a.DefaultDirectory = a.DefaultDirectory || sole
 	if _, err = s.configureAccountBrowser(&list, accountBrowserInput{AccountID: a.ID}); err != nil {
 		return empty, err
 	}
-	a.DefaultDirectory = a.DefaultDirectory || sole
 	if err = s.saveClaudeAccounts(list); err != nil {
 		return empty, err
 	}
 	return *list.find(a.ID), nil
 }
+
+// accountLinkLockWait bounds the wait of a page already taken for the
+// operation lock. A variable for tests.
+var accountLinkLockWait = 30 * time.Second
 
 // accountLinkID names a page a program in the environment opened, held by
 // the browser controller for the workbench to take (browser-agent.mjs).
@@ -347,6 +359,10 @@ var accountLinkID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // the page's ID crossed the event stream; its address comes from the
 // controller here and goes to the account's display on stdin. A page that
 // cannot open there opens nowhere else.
+//
+// Every window of the workbench asks for the page, and the controller gives it
+// to one. Only that one waits for the operation lock and answers with what
+// became of the page: the others get a 404, whatever runs meanwhile.
 func (s *Server) browserAccountLink(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		ID string `json:"id"`
@@ -365,15 +381,11 @@ func (s *Server) browserAccountLink(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ready, token := s.ready, s.credentials.Token
 	s.mu.Unlock()
+	// The page went with the environment.
 	if !ready {
-		httpFailure(w, errAccountBrowserStopped, http.StatusConflict)
+		http.NotFound(w, r)
 		return
 	}
-	if !s.op.TryLock() {
-		requestError(w, errAccountBrowserBusy)
-		return
-	}
-	defer s.op.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	body, _ := json.Marshal(map[string]string{"id": input.ID})
 	data, err := s.guestAPI(ctx, token, "POST", "/take-link", body)
@@ -397,12 +409,22 @@ func (s *Server) browserAccountLink(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The controller holds the page no more: a short operation, such as the
+	// start of another browser, must not lose it.
+	ctx, cancel = context.WithTimeout(r.Context(), accountLinkLockWait)
+	err = s.waitOpLock(ctx, false)
+	cancel()
+	if err != nil {
+		requestError(w, s.nameBrowserFailure(errAccountBrowserBusy, owner))
+		return
+	}
+	defer s.op.Unlock()
 	a, err := s.accountBrowserForLink(owner, link.Desktop)
 	if err == nil {
 		err = s.openAccountPage(r.Context(), a, link.URL, link.Desktop)
 	}
 	if err != nil {
-		requestError(w, accountBrowserFailure(err, a))
+		requestError(w, s.accountBrowserFailure(err, a, owner))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -428,6 +450,63 @@ func accountBrowserFailure(err error, a claudeAccount) error {
 		return f.Without(usererror.ToolAccountExit)
 	}
 	return f.For(a.ID)
+}
+
+// accountBrowserFailure is accountBrowserFailure with the name of the account
+// the browser is of: owner is that account, or its display, or empty for
+// 普通终端's, when a was not found.
+func (s *Server) accountBrowserFailure(err error, a claudeAccount, owner string) error {
+	return s.nameBrowserFailure(accountBrowserFailure(err, a), cmp.Or(a.BrowserInstanceID, owner))
+}
+
+// nameBrowserFailure adds to a failure the account whose browser did not
+// open, under the name of its row in the sidebar (desktopEntry). An account
+// without a display yet has its card's name.
+func (s *Server) nameBrowserFailure(err error, owner string) error {
+	f, ok := usererror.AsFailure(err)
+	if !ok || f.Account != nil || f.Lead != errAccountBrowserStart.Lead && f.Lead != errAccountBrowserResume.Lead {
+		return err
+	}
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	list, loadErr := s.loadClaudeAccounts()
+	m.mu.Unlock()
+	if loadErr != nil {
+		return err
+	}
+	account, ok := list.browserRow(owner)
+	if !ok {
+		return err
+	}
+	return f.Of(account)
+}
+
+// browserRow is the name of the row an account's browser has, or would have,
+// in the sidebar. owner is as in accountBrowserFailure.
+func (list *claudeAccountList) browserRow(owner string) (usererror.Account, bool) {
+	display := owner
+	if owner == "" {
+		display = list.TerminalBrowser
+	}
+	card := list.find(owner)
+	if owner == "" && display == "" {
+		a := list.terminalAccount()
+		card = &a
+		if a.ID == "" {
+			return usererror.Account{Label: "普通终端"}, true
+		}
+	}
+	if card != nil {
+		if display = card.BrowserInstanceID; display == "" || card.terminalLogin() {
+			row := usererror.Account{Number: card.Number, Label: cmp.Or(card.Label, card.Email)}
+			return row, row != usererror.Account{}
+		}
+	}
+	if display != list.TerminalBrowser && list.displayOwner(display) == nil {
+		return usererror.Account{}, false
+	}
+	entry := list.desktopEntry(display)
+	return usererror.Account{Number: entry.Number, Label: entry.Label}, true
 }
 
 // accountBrowserStepFailure names what stopped a step before the browser
@@ -463,10 +542,44 @@ func (s *Server) checkAccountBrowserRoute(parent context.Context, route string) 
 	if err == nil {
 		err = gate.CheckAccountNode(ctx, route)
 	}
-	if err != nil {
-		return errAccountBrowserExit
+	if err == nil || errors.Is(parent.Err(), context.Canceled) {
+		return parent.Err()
 	}
-	return nil
+	name := ""
+	if store, loadErr := managedproxy.Load(s.profile); loadErr == nil {
+		node, _ := store.Find(store.AccountExit(route))
+		name = node.Name
+	}
+	return accountExitFailure(name, err)
+}
+
+// accountExitFailure is errAccountBrowserExit with the node the account goes
+// out through and why its check did not pass, as far as both are known. An
+// exit that was not checked because the environment's network is closed is not
+// blamed.
+func accountExitFailure(node string, cause error) *usererror.Failure {
+	var refused *cage.AccountNodeError
+	errors.As(cause, &refused)
+	if refused != nil && refused.GateClosed {
+		return usererror.Fail(openAccountBrowser, "原因是环境的外网未放行", "检测通过后再打开", cause, usererror.ToolRecheck, usererror.ToolLog)
+	}
+	reason, next, why := "原因是账号出口没有通过出口检查", errAccountBrowserExit.Next, ""
+	if node != "" {
+		reason = "原因是所选节点没有通过出口检查"
+	}
+	if refused != nil && refused.Failure != nil {
+		why, next = refused.Failure.Reason, cmp.Or(refused.Failure.Next, next)
+	}
+	switch named := strings.Contains(why, usererror.SelectedNode); {
+	case named && node != "":
+		// It names the node itself.
+		reason = "原因是" + why
+	case why != "" && !named:
+		reason += "：" + why
+	}
+	f := usererror.Fail(openAccountBrowser, reason, next, errors.Join(errAccountBrowserExit, cause), errAccountBrowserExit.Tools...)
+	f.Subject = node
+	return f
 }
 
 // Start the registered profile and send the address under the same operation

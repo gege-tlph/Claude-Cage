@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -126,10 +127,13 @@ func TestTerminalBrowserOutlivesTheDefaultCard(t *testing.T) {
 	change(func(l *claudeAccountList) { l.Accounts[0].ProxyNodeID = node })
 	row("普通终端", "")
 	w = request(s, "POST", "/api/claude-account-browsers", s.origin, `{"account_id":"`+card+`"}`, true)
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &entry) != nil || entry.ID != card || entry.Label != "工作" || entry.ProxyNodeID != node {
+	// On a display not named after the account: v0.3.3 takes a profile
+	// folder of that name for the account's numbered Desktop.
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &entry) != nil || !validClaudeID(entry.ID) || entry.ID == card || entry.ID == id || entry.Label != "工作" || entry.ProxyNodeID != node {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := open(`{"url":"https://claude.ai/login","route":"` + card + `"}`); w.Code != http.StatusOK || (*sent)[len(*sent)-1] != card+" exit" {
+	display := entry.ID
+	if w := open(`{"url":"https://claude.ai/login","route":"` + card + `"}`); w.Code != http.StatusOK || (*sent)[len(*sent)-1] != display+" exit" {
 		t.Fatalf("a page of the card's terminal on its exit: %d %s in %v", w.Code, w.Body.String(), *sent)
 	}
 	row("普通终端", "")
@@ -137,10 +141,10 @@ func TestTerminalBrowserOutlivesTheDefaultCard(t *testing.T) {
 	// display for the next one.
 	change(func(l *claudeAccountList) { l.Accounts[0].ProxyNodeID = "" })
 	row("工作", card)
-	if list, _ = s.loadClaudeAccounts(); list.Accounts[0].BrowserProfile || list.Accounts[0].BrowserInstanceID != card {
+	if list, _ = s.loadClaudeAccounts(); list.Accounts[0].BrowserProfile || list.Accounts[0].BrowserInstanceID != display {
 		t.Fatalf("%+v", list.Accounts[0])
 	}
-	if list.migrateDesktopInstances(map[string]desktopObservation{card: {}}) {
+	if list.migrateDesktopInstances(map[string]desktopObservation{display: {}}) {
 		t.Fatal("the browser's profile was taken for a Desktop")
 	}
 	change(func(l *claudeAccountList) {
@@ -370,5 +374,139 @@ func TestAccountBrowserFailureNamesTheStep(t *testing.T) {
 	}
 	if errAccountBrowserExit.Target != "" || !slices.Contains(errAccountBrowserExit.Tools, usererror.ToolAccountExit) {
 		t.Fatal("the shared failure was changed")
+	}
+}
+
+// Every window of the workbench hears that a browser is wanted and asks for
+// it: they follow one start. Another browser, or another page, is another
+// operation.
+func TestWindowsShareTheStartOfABrowser(t *testing.T) {
+	s, _, _ := linkTestServer(t)
+	a, b := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
+		{ID: a, Number: 1, Source: "managed", Label: "一", Status: "ready", BrowserProfile: true, BrowserInstanceID: a},
+		{ID: b, Number: 2, Source: "managed", Label: "二", Status: "ready", BrowserProfile: true, BrowserInstanceID: b},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	release, starts := make(chan struct{}), 0
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error { starts++; <-release; return nil }
+	act := func(id, action string) (*httptest.ResponseRecorder, Job) {
+		w := request(s, "POST", "/api/desktop-instances/"+id+"/"+action, s.origin, "{}", true)
+		var job Job
+		_ = json.Unmarshal(w.Body.Bytes(), &job)
+		return w, job
+	}
+	first, job := act(a, "browser")
+	second, same := act(a, "browser")
+	if first.Code != http.StatusOK && first.Code != http.StatusAccepted || second.Code != first.Code || job.ID == "" || same.ID != job.ID || !same.Running {
+		t.Fatalf("%d %s, then %d %s", first.Code, first.Body.String(), second.Code, second.Body.String())
+	}
+	for _, other := range []struct {
+		id, action string
+		number     uint32
+	}{{b, "browser", 2}, {a, "browser-ip", 1}} {
+		w, _ := act(other.id, other.action)
+		if f := replyFailure(t, w); w.Code != http.StatusConflict || f.Reason != errAccountBrowserBusy.Reason || f.Account == nil || f.Account.Number != other.number {
+			t.Fatalf("%+v: %d %+v", other, w.Code, f)
+		}
+	}
+	close(release)
+	if done := awaitJobIdle(t, &s.jobs); done.Error != "" || starts != 1 {
+		t.Fatalf("%d starts: %s", starts, done.Error)
+	}
+}
+
+// A failure names the account as its row in the sidebar does, whichever way
+// the browser was asked for, and only in the fields the interface masks.
+func TestBrowserFailureNamesTheRow(t *testing.T) {
+	s, open, _ := linkTestServer(t)
+	work, home, plain, fresh := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24), strings.Repeat("d", 24)
+	terminal, node := strings.Repeat("f", 24), strings.Repeat("e", 24)
+	save := func(card bool) {
+		t.Helper()
+		list := claudeAccountList{TerminalBrowser: terminal, DesktopLabels: map[string]string{work: "办公"}, Accounts: []claudeAccount{
+			{ID: work, Number: 1, Source: "managed", Label: "work@example.test", Email: "work@example.test", Status: "ready", BrowserProfile: true, BrowserInstanceID: work, DesktopInstanceID: work},
+			{ID: home, Number: 2, Source: "managed", Label: "home@example.test", Email: "home@example.test", Status: "ready", BrowserProfile: true, BrowserInstanceID: home, ProxyNodeID: node},
+			{ID: fresh, Number: 4, Source: "managed", Email: "fresh@example.test", Status: "ready"},
+		}}
+		if card {
+			list.Accounts = append(list.Accounts, claudeAccount{ID: plain, Number: 3, Source: "default", Label: "终端账号", Email: "d@example.test", Status: "ready"})
+		}
+		if err := s.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(false)
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error { return errAccountBrowserStart }
+	for _, tc := range []struct {
+		name, link string
+		card       bool
+		want       usererror.Account
+	}{
+		{"an account", `,"route":"` + home + `"`, false, usererror.Account{Number: 2, Label: "home@example.test"}},
+		{"a renamed row", `,"account":"` + work + `"`, false, usererror.Account{Number: 1, Label: "办公"}},
+		{"普通终端", ``, false, usererror.Account{Label: "普通终端"}},
+		{"普通终端 under its card's name", ``, true, usererror.Account{Number: 3, Label: "终端账号"}},
+	} {
+		save(tc.card)
+		w := open(`{"url":"https://claude.ai/login"` + tc.link + `}`)
+		if f := replyFailure(t, w); f.Account == nil || *f.Account != tc.want || f.Lead != "打开账号浏览器失败" {
+			t.Errorf("%s: %+v", tc.name, f)
+		}
+		// The text goes to the log.
+		if strings.Contains(w.Body.String(), tc.want.Label) {
+			t.Errorf("%s: the text names the account: %s", tc.name, w.Body.String())
+		}
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for owner, want := range map[string]string{fresh: "fresh@example.test", home: "home@example.test", terminal: "终端账号", plain: "终端账号", "": "终端账号", node: ""} {
+		if got, ok := list.browserRow(owner); got.Label != want || ok != (want != "") {
+			t.Errorf("%q: %+v %v", owner, got, ok)
+		}
+	}
+	// The buttons of the sidebar and the card, and a busy workbench.
+	if f := replyFailure(t, request(s, "POST", "/api/desktop-instances/"+home+"/browser", s.origin, "{}", true)); f.Account == nil || f.Account.Number != 2 {
+		t.Fatalf("%+v", f)
+	}
+	s.op.Lock()
+	defer s.op.Unlock()
+	if f := replyFailure(t, request(s, "POST", "/api/claude-account-browsers", s.origin, `{"account_id":"`+fresh+`"}`, true)); f.Account == nil || f.Account.Number != 4 {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// An exit that did not pass its check is named, with the cause when the gate
+// knows it; one that was not checked is not blamed.
+func TestAccountExitFailureNamesTheNode(t *testing.T) {
+	refused := func(reason, next string) error {
+		return &cage.AccountNodeError{Failure: &cage.NodeFailure{Reason: reason, Next: next}}
+	}
+	const advice = "在「网络与代理」查看该节点，或在账号设置里换一个出口"
+	for _, tc := range []struct {
+		name, node          string
+		cause               error
+		reason, named, next string
+	}{
+		{"no cause", "日本 01", &cage.AccountNodeError{}, "原因是所选节点没有通过出口检查", "原因是「日本 01」没有通过出口检查", advice},
+		{"the controller is gone", "日本 01", errors.New("dial"), "原因是所选节点没有通过出口检查", "原因是「日本 01」没有通过出口检查", advice},
+		{"a policy", "日本 01", refused("出口位于中国大陆", ""), "原因是所选节点没有通过出口检查：出口位于中国大陆", "原因是「日本 01」没有通过出口检查：出口位于中国大陆", advice},
+		{"the node", "日本 01", refused("经所选节点访问 3 个出口检测服务都超时（每个 8 秒）", ""), "原因是经所选节点访问 3 个出口检测服务都超时（每个 8 秒）", "原因是经「日本 01」访问 3 个出口检测服务都超时（每个 8 秒）", advice},
+		{"this computer", "日本 01", refused("连不上本机代理核心", "重新应用节点"), "原因是所选节点没有通过出口检查：连不上本机代理核心", "原因是「日本 01」没有通过出口检查：连不上本机代理核心", "重新应用节点"},
+		{"a node removed meanwhile", "", refused("经所选节点访问 3 个出口检测服务都超时（每个 8 秒）", ""), "原因是账号出口没有通过出口检查", "原因是账号出口没有通过出口检查", advice},
+	} {
+		f := accountExitFailure(tc.node, tc.cause)
+		if f.Reason != tc.reason || f.NamedReason() != tc.named || f.Next != tc.next || !errors.Is(f, errAccountBrowserExit) || f.Tools[0] != usererror.ToolAccountExit {
+			t.Errorf("%s: %+v", tc.name, f)
+		}
+	}
+	if f := accountExitFailure("日本 01", &cage.AccountNodeError{GateClosed: true}); f.Reason != "原因是环境的外网未放行" || errors.Is(f, errAccountBrowserExit) {
+		t.Errorf("%+v", f)
 	}
 }

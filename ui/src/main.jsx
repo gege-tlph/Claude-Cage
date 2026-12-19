@@ -640,10 +640,11 @@ function App() {
   }, []);
   // An account browser, or a sign-in page for it, did not open: the browser
   // page says why (browser-failure.mjs). 关闭 goes back to where the user was.
-  const showBrowserFailure = (error, retry) => {
+  // account: whose browser it is, where the caller knows.
+  const showBrowserFailure = (error, retry, account) => {
     const view = notificationViewRef.current;
     setBrowserFailure(previous => ({
-      id: (previous?.id || 0) + 1, failure: browserFailureCard(error, Boolean(retry)), retry,
+      id: (previous?.id || 0) + 1, failure: browserFailureCard(error, Boolean(retry), account), retry,
       // Run again from the card: where the user was before it.
       back: view.browserFailed && previous?.back || { home: view.showHome, desktopOpen: view.desktopOpen, managementPage: view.managementPage },
     }));
@@ -1208,7 +1209,7 @@ function App() {
           ? { ...profile, id: profile.browser_instance_id || profile.desktop_instance_id, account_id: profile.id }
           : await api("/claude-account-browsers", { account_id: profile.id });
       } catch (error) {
-        showBrowserFailure(error, () => openAccountBrowser(profile));
+        showBrowserFailure(error, () => openAccountBrowser(profile), profile);
         return undefined;
       }
     }

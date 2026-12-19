@@ -80,7 +80,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.vmRunning() {
 		if browser {
-			httpFailure(w, errAccountBrowserStopped, http.StatusConflict)
+			httpFailure(w, s.nameBrowserFailure(errAccountBrowserStopped, id), http.StatusConflict)
 			return
 		}
 		http.Error(w, "请先启动环境", 409)
@@ -205,7 +205,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx := s.operationContext()
 		if action == "browser-resume" {
-			return s.resumeAccountBrowserLogin(ctx, owner)
+			return s.nameBrowserFailure(s.resumeAccountBrowserLogin(ctx, owner), id)
 		}
 		if browser {
 			page := ""
@@ -214,7 +214,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			} else if action == "browser-claude" {
 				page = accountBrowserClaudePage
 			}
-			return accountBrowserFailure(s.openAccountBrowserPage(ctx, owner, page), owner)
+			return s.accountBrowserFailure(s.openAccountBrowserPage(ctx, owner, page), owner, id)
 		}
 		return s.changeAccountDesktop(ctx, id, owner, action)
 	})
@@ -222,11 +222,18 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 
 // launchAccountBrowser is launchRequest for an account browser's page: a busy
 // workbench is a failure in three parts too, as any other that keeps the page
-// closed.
+// closed. The same page of the same browser already opening is no other
+// operation, as when every window of the workbench hears that the browser is
+// wanted (event account-browser): the request gets the job that opens it.
 func (s *Server) launchAccountBrowser(w http.ResponseWriter, r *http.Request, kind string, run func() error) {
-	job, err := s.submitJobWithTarget(requestInitiator(r), kind, "", run)
+	target := r.PathValue("id")
+	job, err := s.submitJobWithTarget(requestInitiator(r), kind, target, run)
 	if errors.Is(err, errJobBusy) {
-		httpFailure(w, errAccountBrowserBusy, http.StatusConflict)
+		if running := s.jobs.snapshot(); running.Running && running.Kind == kind && running.Target == target {
+			jsonReply(w, running)
+			return
+		}
+		httpFailure(w, s.nameBrowserFailure(errAccountBrowserBusy, target), http.StatusConflict)
 		return
 	}
 	s.launchReply(w, job, err)

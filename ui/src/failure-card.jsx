@@ -7,6 +7,8 @@ import { isRemoteClient } from "./client-context.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { SafetyChecklistContext } from "./safety-message";
+import { failureLead } from "./browser-failure.mjs";
+import { usePrivacyMask } from "./privacy-mask.mjs";
 import { TOOL_CANCELED } from "./failure-flows.mjs";
 import "./failure-card.css";
 
@@ -166,6 +168,7 @@ function Unbroken({ text }) {
 // install failure, which shows nowhere else) ends its tools with 关闭.
 export function FailureCard({ failure, onTool, hide = [], compact = false, labels = {}, busy = false, onClose }) {
   const tr = useTranslation();
+  const masked = usePrivacyMask();
   const [detoured, setDetoured] = useState(false);
   const level = ICON_STATE[failure.level] ? failure.level : "error";
   let tools = (failure.tools || []).filter((name) => TOOLS[name] && !hide.includes(name));
@@ -175,20 +178,21 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
     return onTool?.(name);
   };
   const reason = namedReason(failure, tr);
+  const lead = failure.lead && (failureLead(failure, masked, tr) || localizeBackendMessage(failure.lead, tr));
   return <section className={`failure-card${compact ? " compact" : ""}`} data-level={level} role="alert">
     <StatusIcon state={ICON_STATE[level]} size={compact ? 18 : 20} className="failure-card-icon" />
     <p className="failure-card-lead">
-      {failure.lead && <b>{localizeBackendMessage(failure.lead, tr)}</b>}
-      {reason && <>{failure.lead ? tr("，") : ""}<Unbroken text={reason} /></>}
+      {lead && <b>{lead}</b>}
+      {reason && <>{lead ? tr("，") : ""}<Unbroken text={reason} /></>}
       {failure.raw && <span className="failure-card-raw">{tr("（最后一条错误：{0}）", failure.raw)}</span>}
     </p>
-    {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), failure.lead && localizeBackendMessage(failure.lead, tr))}</p>}
+    {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), lead)}</p>}
     {failure.next && <p className="failure-card-next">
       <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
     </p>}
     {(tools.length > 0 || onClose) && <div className="failure-card-tools">
       {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
-      {onClose && <button type="button" onClick={onClose}>{tr("关闭")}</button>}
+      {onClose && <button type="button" className="failure-tool" onClick={onClose}>{tr("关闭")}</button>}
     </div>}
   </section>;
 }

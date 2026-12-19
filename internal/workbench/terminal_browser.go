@@ -26,11 +26,7 @@ func (list *claudeAccountList) ensureTerminalBrowser() bool {
 	if list.TerminalBrowser != "" {
 		return false
 	}
-	id := randomToken()[:24]
-	for list.find(id) != nil || list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop || id == list.PendingLogin {
-		id = randomToken()[:24]
-	}
-	list.TerminalBrowser = id
+	list.TerminalBrowser = list.newDisplay()
 	return true
 }
 

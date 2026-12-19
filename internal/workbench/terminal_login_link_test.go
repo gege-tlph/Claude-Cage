@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,7 +156,7 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), errAccountBrowserExit.Error()) || len(sent) != 4 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
-	if f := replyFailure(t, w); f.Target != other || !slices.Contains(f.Tools, usererror.ToolAccountExit) {
+	if f := replyFailure(t, w); f.Target != other || !slices.Contains(f.Tools, usererror.ToolAccountExit) || f.Account == nil || f.Account.Number == 0 {
 		t.Fatalf("%+v", f)
 	}
 	// Another operation runs: that is why, nothing else.
@@ -203,7 +204,11 @@ func TestBrowserAccountLinkOpensTheHeldPage(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w := request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"`+link+`"}`, true)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"desktop_instance_id":"`+id+`"`) {
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"desktop_instance_id":"`+list.Accounts[0].BrowserInstanceID+`"`) || !strings.Contains(w.Body.String(), id) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	// Another window took it first.
@@ -212,6 +217,78 @@ func TestBrowserAccountLinkOpensTheHeldPage(t *testing.T) {
 	}
 	if !slices.Equal(sent, []string{id + " " + page}) {
 		t.Fatal(sent)
+	}
+}
+
+// Every window of the workbench asks for the same page. The one that gets it
+// waits for a running operation and opens it; the others have nothing to say,
+// whatever runs.
+func TestBrowserAccountLinkGoesToOneWindow(t *testing.T) {
+	const page = `{"url":"https://claude.ai/login"}`
+	s, _, sent := linkTestServer(t)
+	var mu sync.Mutex
+	taken := 0
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if taken++; taken > 1 {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(page))
+	}))
+	defer guest.Close()
+	s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
+	defer s.browserControl.close()
+	ask := func() *httptest.ResponseRecorder {
+		return request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"0f0e0d0c-0b0a-4908-8706-050403020100"}`, true)
+	}
+	// An operation runs, such as the start of another browser.
+	s.op.Lock()
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- ask() }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		mu.Lock()
+		done := taken == 1
+		mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the page was not taken while an operation ran")
+		}
+	}
+	if w := ask(); w.Code != http.StatusNotFound || w.Header().Get("X-Cage-Failure") != "" {
+		t.Fatalf("the other window: %d %s", w.Code, w.Body.String())
+	}
+	select {
+	case w := <-first:
+		t.Fatalf("the page was given up while an operation ran: %d %s", w.Code, w.Body.String())
+	default:
+	}
+	s.op.Unlock()
+	if w := <-first; w.Code != http.StatusOK || len(*sent) != 1 {
+		t.Fatalf("the window that took the page: %d %s, sent %v", w.Code, w.Body.String(), *sent)
+	}
+	// An operation that does not end: that window says so.
+	wait := accountLinkLockWait
+	accountLinkLockWait = 50 * time.Millisecond
+	defer func() { accountLinkLockWait = wait }()
+	mu.Lock()
+	taken = 0
+	mu.Unlock()
+	s.op.Lock()
+	defer s.op.Unlock()
+	if f := replyFailure(t, ask()); f.Reason != errAccountBrowserBusy.Reason || f.Account == nil || f.Account.Label != "普通终端" {
+		t.Fatalf("%+v", f)
+	}
+	if w := ask(); w.Code != http.StatusNotFound {
+		t.Fatalf("the other window: %d %s", w.Code, w.Body.String())
+	}
+	// The page went with the environment.
+	s.ready = false
+	if w := ask(); w.Code != http.StatusNotFound {
+		t.Fatalf("without an environment: %d %s", w.Code, w.Body.String())
 	}
 }
 

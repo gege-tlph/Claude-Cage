@@ -51,6 +51,12 @@ type gateCommand struct {
 	ReportID      string        `json:"report_id,omitempty"`
 }
 
+// gateReply is the gate's status, with what account-node-failure asks for.
+type gateReply struct {
+	GateStatus
+	NodeFailure *NodeFailure `json:"node_failure,omitempty"`
+}
+
 // StartGateControl publishes an authenticated Unix endpoint in host-private
 // storage. It creates no TCP listener or guest-visible control credential.
 func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(), error) {
@@ -168,6 +174,9 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 			switch command.Action {
 			case "account-node":
 				operationError = nodes.prepare(command.Node)
+			case "account-node-failure":
+				_ = json.NewEncoder(w).Encode(gateReply{gate.Status(), nodes.failure(command.Node)})
+				return
 			case "proxy-revision":
 				operationError = gate.SyncProxyRevision(cfg)
 				if operationError == nil {
@@ -314,7 +323,12 @@ func OpenGateClient(instanceDir string) (*GateClient, error) {
 }
 
 func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateStatus, error) {
-	var state GateStatus
+	reply, err := c.exchange(ctx, command)
+	return reply.GateStatus, err
+}
+
+func (c *GateClient) exchange(ctx context.Context, command *gateCommand) (gateReply, error) {
+	var state gateReply
 	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", c.record.Socket)
 	}}
@@ -361,7 +375,7 @@ func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateSta
 		return state, errors.New(message.Error)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&state) != nil || state.RunID != c.record.RunID || state.Policy != SafetyPolicyVersion {
-		return GateStatus{}, errors.New("网络门槛状态不属于当前运行实例")
+		return gateReply{}, errors.New("网络门槛状态不属于当前运行实例")
 	}
 	return state, nil
 }

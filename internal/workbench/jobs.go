@@ -41,7 +41,7 @@ type Job struct {
 	SetupProgress      *SetupProgress `json:"setup_progress,omitempty"`
 	ID                 string         `json:"id"`
 	Kind               string         `json:"kind"`
-	Target             string         `json:"target,omitempty"` // a plugin desktop application's job: "<plugin>/<app>"
+	Target             string         `json:"target,omitempty"` // a plugin desktop application's job: "<plugin>/<app>"; an account browser's: its display
 	Initiator          string         `json:"initiator,omitempty"`
 	Running            bool           `json:"running"`
 	Message            string         `json:"message"`
