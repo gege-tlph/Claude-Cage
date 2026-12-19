@@ -105,6 +105,13 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	var err error
 	applyJob := ""
 	switch input.Action {
+	case "preview_rebind", "rebind":
+		var preview *claudeReplacement
+		preview, err = s.rebindClaudeAccount(r.Context(), input)
+		if err == nil && input.Action == "preview_rebind" {
+			jsonReply(w, preview)
+			return
+		}
 	case "login_exit":
 		applyJob, err = s.applyLoginExit(input)
 	case "join":
@@ -977,9 +984,13 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					return
 				}
 			}
-		} else if a := list.find(id); a != nil && a.BrowserProfile {
+		} else if a := list.find(id); a != nil && (a.BrowserProfile || a.Source == "managed" && a.Email != "" && (finished || a.Status == "changed" || a.Rebind != nil)) {
 			// The Code login in an account's own browser binds in place: its
 			// directory, Chromium data and route stay (upstream 3fef1ebc).
+			// A managed card signed in to another identity from its own
+			// card, or already waiting for 更换绑定账号 or changed that
+			// way before, stays one card (upstream 1374c0a0): the identity
+			// is not archived to a card of its own.
 			draft := a.Email == "" || a.CodeUnlinked
 			err = list.observe(id, reading, time.Now())
 			switch a.Status {
@@ -994,12 +1005,20 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					// Like a sign-in from 开始授权, the login the user just
 					// completed takes part in allocation.
 					a.Enabled = true
-					notice = "账号浏览器已绑定 Claude 账号"
+					if a.BrowserProfile {
+						notice = "账号浏览器已绑定 Claude 账号"
+					}
 				}
 			case "duplicate":
-				notice = errAccountBrowserTaken.Error()
+				notice = codeLoginTaken(a).Error()
 			case "changed":
-				notice = errAccountBrowserIdentity.Error()
+				// A verified Code login of another identity waits on the card
+				// for 更换绑定账号; until then the card takes no part in
+				// allocation. One that another card has says so at once.
+				a.CodeUnlinked = false
+				if _, previewErr := list.replacement(a, reading); finished && errors.Is(previewErr, errRebindDuplicate) {
+					notice = codeLoginTaken(a).Error()
+				}
 			}
 		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && claudeIdentityHash(a.Email, a.Organization) != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)

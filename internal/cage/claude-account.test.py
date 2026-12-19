@@ -98,6 +98,28 @@ printf '%s\\n' "$@"
         self.assertNotEqual(self.run_helper("run", FIRST, env=other_env, check=False).returncode, 0)
         self.assertNotEqual(self.run_helper("quotas", "../outside", check=False).returncode, 0)
 
+    def test_rebind_keeps_history_and_separates_private_grants(self):
+        _, base, credential, _ = self.recovery_profiles()
+        original = {"claudeAiOauth": {"accessToken": "new-login"}, "mcpOAuth": {"service": "private-grant"}}
+        credential.write_text(json.dumps(original))
+        history = credential.parent / "history.jsonl"
+        history.write_text("old session")
+        wrong = self.run_helper("rebind-login", SECOND, "0" * 64, check=False)
+        self.assertEqual(json.loads(credential.read_text()), original)
+        self.assertFalse(json.loads(wrong.stdout)["logged_in"])
+        for _ in range(2):
+            result = self.run_helper("rebind-login", SECOND, self.subject)
+            self.assertEqual(json.loads(result.stdout)["email"], self.email)
+            self.assertNotIn("private-grant", result.stdout + result.stderr)
+            self.assertNotIn("new-login", result.stdout + result.stderr)
+        self.assertEqual(json.loads(credential.read_text()), {"claudeAiOauth": original["claudeAiOauth"]})
+        self.assertEqual(history.read_text(), "old session")
+        backups = list(base.glob("private-grants-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text()), {"mcpOAuth": original["mcpOAuth"]})
+        # The default profile is never rebound.
+        self.assertNotEqual(self.run_helper("rebind-login", "default", self.subject, check=False).returncode, 0)
+
     def recovery_profiles(self):
         with patch.dict(os.environ, self.env):
             target, source = helper.profile(FIRST), helper.profile(SECOND)

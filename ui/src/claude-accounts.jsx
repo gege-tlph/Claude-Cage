@@ -350,7 +350,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -557,7 +557,13 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
       {profile.status === "changed" ? tr("普通终端已换号，此账号暂不参与分配。新身份将单独归档。") : tr("普通终端已退出。要继续使用此账号，请先重新登录原身份。")}
       {active > 0 && " " + tr("原工作终端仍保留首次分配的标签。请重新打开工作会话确认身份。")}
     </p>}
-    {!fromTerminal && !profile.code_unlinked && profile.status === "changed" && <p className="field-help">{tr("请用原账号重新登录。")}</p>}
+    {/* A Code login of another identity waits for 更换绑定账号 (upstream 1374c0a0). */}
+    {!fromTerminal && profile.status === "changed" && <div className="claude-rebind-pending">
+      <span role="status">{tr("登录身份已改变")}</span>
+      <button type="button" disabled={busy || !!environment || active > 0 || masked}
+        title={masked ? tr("关闭隐私打码后可更换") : active > 0 ? tr("请先关闭该账号的终端") : undefined}
+        onClick={event => perform(() => rebind(profile, event.currentTarget))}>{tr("更换绑定账号")}</button>
+    </div>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
     {conflict && <p className="account-error" role="alert">{desktopConflictText(tr, profile, accounts, masked)}</p>}
     <ProfileNotices notices={profile.notices} redact={accountRedactor({ accounts }, masked)} />
@@ -566,7 +572,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
         // The sign-in opens in the account's own browser where the
         // environment has them, made for it if needed (upstream b1b9c671).
         <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(() => login(profile.id))}>
-          <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
+          <TerminalSquare size={14} />{profile.status === "ready" || profile.status === "changed" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
       {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment} onClick={() => perform(() => openAccountBrowser(profile))}>
         <Globe2 size={14} />{tr("账号浏览器")}</button>}
       {/* The account's own Desktop (upstream baf4ff158), named as 打开 ▾ names it. */}
@@ -755,6 +761,30 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
       },
     });
   };
+  // 更换绑定账号 (upstream 1374c0a0): the login the card's directory has now,
+  // read again, confirmed under the button; the card keeps everything else.
+  const rebind = async (profile, anchor) => {
+    const next = await api("/claude-accounts", { action: "preview_rebind", id: profile.id });
+    const sameEmail = (next.email || "").toLowerCase() === (profile.email || "").toLowerCase();
+    const named = (email, organization) => sameEmail ? [email, organization].filter(Boolean).join(" · ") : email;
+    const before = named(profile.email, profile.organization), after = named(next.email, next.organization);
+    let changed = false;
+    await onConfirm({
+      title: translate("更换「{0}」的绑定账号？", accountNameOrNumber(profile, privacyMasked())),
+      privateTitle: translate("更换「{0}」的绑定账号？", accountNameOrNumber(profile, true)),
+      body: translate("此账号卡片将从 {0} 换到 {1}，继续旧会话时对话历史将发给 {1}。", before, after),
+      privateBody: translate("此账号卡片将换到新登录的账号，继续旧会话时对话历史将发给新账号。"),
+      confirm: translate("更换"),
+      pendingLabel: translate("正在更换…"),
+      anchor,
+      submit: async () => {
+        await load({ action: "rebind", id: profile.id, identity: next.identity });
+        changed = true;
+      },
+    });
+    // The new identity's quota, unless quotas are checked by hand only.
+    if (changed && !store.scheduling?.manual_usage_only) await load({ action: "refresh", id: profile.id }).catch(() => {});
+  };
   const joinDetected = async () => {
     try { await load({ action: "join", identity: detected.identity }); }
     catch (e) {
@@ -816,7 +846,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop}
+          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop} rebind={rebind}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>

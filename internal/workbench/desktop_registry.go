@@ -507,7 +507,13 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if subject == "" || observation.Organization == "" {
 		return false, id, false
 	}
+	// A card changed by 更换绑定账号 keeps its displays, the restored default
+	// one included: a Desktop still signed in to its earlier login does not
+	// move the display back to that login (upstream 1374c0a0).
 	if id == "default" && list.RestoredDefault != nil {
+		if a := list.find(list.RestoredDefault.AccountID); a != nil && a.Rebind != nil && a.subject() != subject {
+			return false, id, false
+		}
 		target := list.accountForDesktopLogin(list.bySubject(subject), observation)
 		if list.RestoredDefault.AccountID == target.ID {
 			return false, id, false
@@ -524,7 +530,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		}
 		return false, id, false
 	}
-	if owner != nil && owner.BrowserProfile && id != "default" {
+	if owner != nil && (owner.BrowserProfile && id != "default" || owner.Rebind != nil) {
 		other := list.bySubject(subject)
 		if owner.Email == "" && other == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)

@@ -559,6 +559,9 @@
 .claude-config-route { position: relative; }
 .claude-config-pending { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: flex; align-items: center; gap: 8px; height: 1.25rem; color: var(--muted); font-size: 0.8571rem; }
 .claude-config-pending button { min-height: 0; height: 1.25rem; padding: 0 8px; font-size: 0.8571rem; }
+/* A card's login waiting for 更换绑定账号: a state and its action, as 线路未应用. */
+.claude-rebind-pending { display: flex; align-items: center; gap: 8px; margin: 7px 0; color: var(--muted); font-size: 0.8571rem; }
+.claude-rebind-pending button { min-height: 0; height: 1.25rem; padding: 0 8px; font-size: 0.8571rem; }
 .claude-profile-config > .claude-account-setting-form { align-self: start; }
 
 /* A Desktop signed in as an identity that is not its account's (upstream
