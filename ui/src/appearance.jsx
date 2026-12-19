@@ -8,6 +8,7 @@ import React, {
 import { api, native, nativeAvailable } from "./api";
 import { useAccount } from "./account";
 import { isMac } from "./platform.mjs";
+import { holidayVariables, todaysHoliday } from "./holiday.mjs";
 import {
   appearanceSurface,
   defaultAppearance,
@@ -83,6 +84,11 @@ export function AppearanceProvider({ children }) {
   useEffect(() => {
     const root = document.documentElement;
     const variables = themeVariables(theme, variant);
+    // On a holiday the interface takes its colours (holiday.mjs).
+    const holiday = todaysHoliday();
+    Object.assign(variables, holidayVariables(variables, holiday, variant));
+    if (holiday) root.dataset.holiday = holiday;
+    else delete root.dataset.holiday;
     for (const [key, value] of Object.entries(variables))
       root.style.setProperty(key, value);
     root.style.setProperty("--ui-font-size", appearance.uiFontSize + "px");

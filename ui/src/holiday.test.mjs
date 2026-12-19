@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOLIDAY_LINES, SPRING_FESTIVAL, WEAR, burstFrames, holidayOn, holidayPreview, sprite } from "./holiday.mjs";
+import { HOLIDAY_COLORS, HOLIDAY_LINES, SPRING_FESTIVAL, WEAR, burstFrames, comingYear, holidayOn, holidayPreview, holidayProps, holidayVariables, sprite, yearFigures } from "./holiday.mjs";
+import { themeVariables, normalizeAppearance } from "./appearance-state.mjs";
 
 const day = (month, date, hour = 12) => new Date(2026, month - 1, date, hour);
 
@@ -87,4 +88,51 @@ test("a burst grows from one spark through rings of 4, 8 and 8", () => {
     const middle = frame.reduce((sum, rect) => [sum[0] + rect.x + 2.5, sum[1] + rect.y + 2.5], [0, 0]).map(total => total / frame.length);
     assert.deepEqual(middle, [10, 20]);
   }
+});
+
+// Contrast between two colours, as WCAG counts it.
+function contrast(a, b) {
+  const lum = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, at) => sum + v * [0.2126, 0.7152, 0.0722][at], 0);
+  const [high, low] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
+test("a holiday colours the interface over the theme, readably; an ordinary day changes nothing", () => {
+  const appearance = normalizeAppearance({});
+  for (const variant of ["light", "dark"]) {
+    const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
+    const variables = themeVariables(theme, variant);
+    assert.deepEqual(holidayVariables(variables, "", variant), {});
+    for (const holiday of Object.keys(HOLIDAY_COLORS)) {
+      const changed = holidayVariables(variables, holiday, variant);
+      assert.equal(changed["--accent"], HOLIDAY_COLORS[holiday][variant].accent);
+      assert.ok(contrast(changed["--accent"], variables["--paper"]) >= 4.5, `${holiday} ${variant} accent on paper`);
+      assert.ok(contrast(variables["--ink"], changed["--selected"]) >= 4.5, `${holiday} ${variant} text on a selected row`);
+      for (const value of Object.values(changed)) assert.match(value, /^#[0-9a-f]{6}$/);
+    }
+  }
+});
+
+test("the things beside the cage stand on its floor, clear of the cage and the crab once out", () => {
+  for (const holiday of ["christmas", "newyear", "springfestival"]) {
+    const { left, right } = holidayProps(holiday, new Date(2026, 11, 31));
+    // Out: the cage's left edge at -36.3 (7.3 - 40 - 3.6), the crab's right
+    // claw at 137.5 (87.5 + 50), the floor at 89.5.
+    assert.ok(Math.max(...left.map(([x, , width]) => x + width)) <= -40, holiday);
+    assert.ok(Math.min(...right.map(([x]) => x)) >= 140, holiday);
+    assert.ok(Math.max(...[...left, ...right].map(([, y, , height]) => y + height)) <= 89.5, holiday);
+  }
+  assert.equal(holidayProps(""), null);
+});
+
+test("New Year shows the year it welcomes", () => {
+  assert.equal(comingYear(new Date(2026, 11, 31)), 2027);
+  assert.equal(comingYear(new Date(2027, 0, 1)), 2027);
+  // Four figures, four cells apart, ending at the right edge given.
+  const rects = yearFigures(2027, 4, -42, 48);
+  assert.equal(Math.min(...rects.map(([x]) => x)), -42 - 16 * 4);
+  assert.ok(Math.max(...rects.map(([x, , width]) => x + width)) <= -42);
+  assert.ok(rects.some(([, , , , part]) => part === "gold") && rects.some(([, , , , part]) => part === "dark"));
 });

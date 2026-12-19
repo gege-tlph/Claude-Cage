@@ -5,13 +5,19 @@
 /* The hat may reach past the mark's box. */
 .cage-mark.holiday-mark { overflow: visible; }
 
-.holiday-follows .holiday-red { fill: #d4302c; }
-.holiday-follows .holiday-dark { fill: #9e1f1b; }
-.holiday-follows .holiday-gold { fill: #f2b632; }
-.holiday-follows .holiday-fur { fill: #ffffff; }
-.holiday-follows .holiday-shade { fill: #c8cdd3; }
-:root[data-theme="light"] .holiday-follows .holiday-fur { fill: #f6f3ee; }
-:root[data-theme="light"] .holiday-follows .holiday-shade { fill: #d3cbbf; }
+/* What the crab wears and the things beside it (holiday.mjs PARTS). */
+:is(.holiday-follows, .holiday-props) .holiday-red { fill: #d4302c; }
+:is(.holiday-follows, .holiday-props) .holiday-dark { fill: #9e1f1b; }
+:is(.holiday-follows, .holiday-props) .holiday-gold { fill: #f2b632; }
+:is(.holiday-follows, .holiday-props) .holiday-ochre { fill: #c98a12; }
+:is(.holiday-follows, .holiday-props) .holiday-fur { fill: #ffffff; }
+:is(.holiday-follows, .holiday-props) .holiday-shade { fill: #c8cdd3; }
+:is(.holiday-follows, .holiday-props) .holiday-pine { fill: #2f8f4e; }
+:is(.holiday-follows, .holiday-props) .holiday-pine-dark { fill: #1f6b38; }
+:is(.holiday-follows, .holiday-props) .holiday-bark { fill: #8a5a2b; }
+:is(.holiday-follows, .holiday-props) .holiday-teal { fill: #2bb3a3; }
+:root[data-theme="light"] :is(.holiday-follows, .holiday-props) .holiday-fur { fill: #f6f3ee; }
+:root[data-theme="light"] :is(.holiday-follows, .holiday-props) .holiday-shade { fill: #d3cbbf; }
 
 /* The hat is drawn apart from the crab, so it moves with the crab here: its
    moods (crab-motion.css) and, for what the right claw holds, the claw's. */
@@ -165,6 +171,21 @@
   46% { opacity: 1; translate: 4px -2px; }
   50% { opacity: 0.5; translate: 8px -4px; }
   54%, 100% { opacity: 0; translate: 8px -4px; }
+}
+
+/* The things beside the cage pop up as each show starts, the right one a
+   moment after the left. */
+.holiday-show .holiday-prop {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: holiday-prop-pop 0.4s steps(1, end) both;
+}
+.holiday-show .holiday-prop + .holiday-prop { animation-delay: 0.12s; }
+@keyframes holiday-prop-pop {
+  0% { scale: 1 0.5; }
+  25% { scale: 1 1.15; }
+  50% { scale: 1 0.92; }
+  75%, 100% { scale: 1; }
 }
 
 /* Snow: each flake falls past the scene in 3-unit steps, drifting a unit

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
-import { holidayOn } from "../src/holiday.mjs";
+import { HOLIDAY_COLORS, holidayOn } from "../src/holiday.mjs";
 
 // The holiday egg (holiday-logo.jsx): the development server takes the
 // holiday from the address, so this runs on any day. The crab waves, breaks
-// out, then snow falls or fireworks go off; the quip is a holiday one.
-// Without motion it is out at once. An ordinary day shows the plain mark.
+// out, then snow falls or fireworks go off; the quip is a holiday one; the
+// home page has its scene behind the content, lively during the show, and
+// the interface the holiday's accent. Without motion it is out at once. An
+// ordinary day shows the plain mark and none of it.
 const base = (process.env.CAGE_UI_URL || "http://127.0.0.1:5198/").replace(/\/?$/, "/");
 const lines = {
   christmas: ["圣诞特赦：小螃蟹放风一天", "笼门没锁，圣诞老人干的", "今年的 bug 都打包寄给圣诞老人了", "小螃蟹戴好帽子，横着去过节了", "平安夜，愿你的代码平平安安", "圣诞老人也在排队等编译"],
@@ -30,6 +32,13 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
   try {
     const mark = page.locator(`.home-greeting .holiday-mark.holiday-${holiday}`);
     await mark.waitFor();
+    // The page's scene behind the content, and the holiday's colours.
+    await page.locator(`.welcome > .holiday-scene.holiday-scene-${holiday} canvas`).waitFor();
+    const root = await page.evaluate(() => ({ holiday: document.documentElement.dataset.holiday,
+      dark: document.documentElement.dataset.theme === "dark",
+      accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() }));
+    assert.equal(root.holiday, holiday);
+    assert.equal(root.accent, HOLIDAY_COLORS[holiday][root.dark ? "dark" : "light"].accent, `${holiday}: accent`);
     // In the cage the hat is pressed, drawn behind the cage's frame.
     const behind = svg => {
       const wear = svg.querySelector(".holiday-wear-pressed");
@@ -42,6 +51,8 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
     assert.equal(await page.locator(".sidebar-brand [class*=holiday]").count(), 0, `${holiday}: sidebar plain`);
     await page.locator(`.home-greeting .holiday-mark.holiday-escape`).waitFor();
     await page.locator(`.home-greeting .holiday-mark.holiday-out.holiday-show`).waitFor({ timeout: 8000 });
+    await page.locator(".holiday-scene.holiday-scene-lively").waitFor({ timeout: 2000 });
+    assert.equal(await mark.locator(".holiday-props .holiday-prop").count(), 2, `${holiday}: props`);
     // Out of the cage the hat is worn, over the cage.
     assert.equal(await mark.locator(".holiday-wear-pressed").count(), 0, `${holiday}: pressed hat gone`);
     assert.ok(await mark.locator(".holiday-wear-worn .holiday-hat rect").count() > 0, `${holiday}: hat worn`);
@@ -60,6 +71,8 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
   try {
     await page.locator(".home-greeting .holiday-mark.holiday-out").waitFor();
     assert.equal(await page.locator(".holiday-escape").count(), 0);
+    await page.locator(".holiday-scene canvas").waitFor();
+    assert.equal(await page.locator(".holiday-scene-lively").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
@@ -70,7 +83,8 @@ if (!holidayOn(new Date())) {
   const { browser, page, errors } = await open("");
   try {
     await page.locator(".home-greeting .welcome-logo").waitFor();
-    assert.equal(await page.locator(".holiday-mark").count(), 0);
+    assert.equal(await page.locator(".holiday-mark, .holiday-scene").count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.holiday), undefined);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

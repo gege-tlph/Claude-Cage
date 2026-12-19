@@ -1,9 +1,12 @@
 // The holiday egg (holiday-logo.jsx): on Christmas Eve and Christmas Day,
 // on New Year's Eve and New Year's Day, and on the Spring Festival's eve and
 // first day, the home page's crab wears the holiday's hat, breaks out of its
-// cage for the day and the greeting's quip is a holiday one. The sidebar's
-// mark stays as it is. Every other day nothing of it shows.
+// cage for the day and the greeting's quip is a holiday one; the home page
+// is dressed for the holiday (holiday-scene.jsx) and the whole interface
+// takes the holiday's colours (HOLIDAY_COLORS). The sidebar's mark stays as
+// it is. Every other day nothing of it shows.
 // Days follow this computer's local date.
+import { mix } from "./appearance-state.mjs";
 
 // The Spring Festival's first day (正月初一) by year, month and day, from
 // the published calendar; the eve (除夕) is the day before. The Chinese
@@ -37,6 +40,50 @@ const HOLIDAYS = ["christmas", "newyear", "springfestival"];
 export function holidayPreview(search) {
   const asked = new URLSearchParams(search).get("holiday");
   return HOLIDAYS.includes(asked) ? asked : "";
+}
+
+// Today's holiday, if any; the development server also takes one from the
+// page address (holidayPreview).
+export function todaysHoliday() {
+  const preview = import.meta.env?.DEV && typeof location !== "undefined" && holidayPreview(location.search);
+  return preview || holidayOn(new Date());
+}
+
+// The interface's colours on a holiday (appearance.jsx), over the chosen
+// theme: the accent (links, focus, selected text) in the holiday's colour,
+// and selected rows, hover and the sidebar tinted with its second colour.
+// Christmas red and pine, New Year gold and night blue, Spring Festival red
+// and gold; each readable on its theme's paper.
+export const HOLIDAY_COLORS = {
+  christmas: { light: { accent: "#c62f2a", tint: "#2f8f5b" }, dark: { accent: "#ff7065", tint: "#3fae72" } },
+  newyear: { light: { accent: "#9a6b00", tint: "#2b4a8a" }, dark: { accent: "#f2c14e", tint: "#6d8fe0" } },
+  springfestival: { light: { accent: "#c8102e", tint: "#d99a1c" }, dark: { accent: "#ff5a5f", tint: "#e0a526" } },
+};
+const hex = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+const bright = color => {
+  const [r, g, b] = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16) / 255)
+    .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.4;
+};
+// The variables to change, given the theme's (appearance-state.mjs
+// themeVariables); none on an ordinary day.
+export function holidayVariables(variables, holiday, variant) {
+  const colors = HOLIDAY_COLORS[holiday]?.[variant === "dark" ? "dark" : "light"];
+  if (!colors) return {};
+  const { accent, tint } = colors;
+  const dark = variant === "dark";
+  const paper = hex(variables["--paper"]) ? variables["--paper"] : dark ? "#1e1e1e" : "#ffffff";
+  const changed = {
+    "--accent": accent,
+    "--focus": accent,
+    "--link": accent,
+    "--accent-ink": bright(accent) ? "#111111" : "#ffffff",
+    "--selection": mix(paper, accent, 0.28),
+    "--selected": mix(paper, tint, dark ? 0.2 : 0.14),
+    "--hover": mix(paper, tint, dark ? 0.1 : 0.07),
+  };
+  if (hex(variables["--sidebar"])) changed["--sidebar"] = mix(variables["--sidebar"], tint, dark ? 0.07 : 0.05);
+  return changed;
 }
 
 // The quips for each holiday, in place of the everyday ones
@@ -84,7 +131,10 @@ export const SHOW_MS = { christmas: 7000, newyear: 3200, springfestival: 3200 };
 // (holiday.css colours them), "." empty. Returns [x, y, width, height, part]
 // rectangles in units of the mark's grid, a run of one part per rectangle,
 // the art's top left at x, y.
-const PARTS = { R: "red", D: "dark", G: "gold", W: "fur", S: "shade" };
+const PARTS = {
+  R: "red", D: "dark", G: "gold", O: "ochre", W: "fur", S: "shade",
+  P: "pine", Q: "pine-dark", B: "bark", T: "teal",
+};
 export function sprite(art, cell, x, y) {
   const rects = [];
   art.trim().split("\n").forEach((row, line) => {
@@ -240,3 +290,104 @@ export function burstFrames(x, y, cell = 5) {
 // The dust where the bar breaks off: a puff of cells around its middle on
 // the side the crab pushes.
 export const DUST = [[74, 30, 4, 4], [80, 40, 5, 5], [76, 52, 4, 4], [84, 58, 3, 3], [86, 34, 3, 3]];
+
+// Beside the cage once the crab is out, standing on the floor (y 89, the
+// cage's bottom edge; holiday.mjs ESCAPE_MS for where the two stand): left
+// of the cage the holiday's piece, right of the crab its smaller one.
+// Christmas: a tree with a star and baubles; two presents. New Year: the
+// coming year in gold figures; two balloons on strings. Spring Festival:
+// 福 upside down on a red diamond (the luck that has "arrived"); a gold
+// ingot.
+const TREE = sprite(`
+....G....
+...GGG...
+....P....
+...PPQ...
+..PRPPQ..
+...PPQ...
+..PPPGQ..
+.PPRPPPQ.
+..PPPPQ..
+.PGPPPRQ.
+PPPPRPPPQ
+....B....
+....B....`, 4, -88, 37);
+const PRESENTS = sprite(`
+.G.G.......
+..G........
+RRGRRD.....
+RRGRRD.PRPP
+GGGGGG.RRRR
+RRGRRD.PRPP
+RRGRRD.PRPP`, 3.5, 143, 64.5);
+const BALLOONS = [
+  ...sprite(`
+.RRR.......
+RWRRR......
+RRRRR.GGG..
+RRRRRGWGGG.
+.RRR.GGGGG.
+..D..GGGGG.
+......GGG..
+.......O...`, 3.5, 141, 20),
+  [148.6, 41, 1.2, 48, "dark"],
+  [166.1, 48, 1.2, 41, "dark"],
+];
+// 福 from a 12-pixel bitmap font, turned upside down onto a diamond of 23
+// cells with a dark edge.
+const FU = `
+.#..#######
+..#........
+####.#####.
+...#.#...#.
+..#..#####.
+..##.......
+.##.#######
+#.#.#..#..#
+..#.#######
+..#.#..#..#
+..#.#######
+..#.#.....#`.trim().split("\n").reverse().map(row => [...row].reverse().join(""));
+const FU_DIAMOND = sprite(Array.from({ length: 23 }, (_, row) => Array.from({ length: 23 }, (_, col) => {
+  const edge = Math.abs(row - 11) + Math.abs(col - 11);
+  if (edge > 11) return ".";
+  if (edge === 11) return "D";
+  return FU[row - 5]?.[col - 6] === "#" ? "G" : "R";
+}).join("")).join("\n"), 2, -92, 38);
+const INGOT = sprite(`
+G.......G
+GG.GGG.GG
+GOGGGGGOG
+.GGGGGGG.
+..OOOOO..`, 3, 144, 74);
+
+// Figures three cells wide and five high, for the year.
+const FIGURES = {
+  0: ["###", "#.#", "#.#", "#.#", "###"], 1: [".#.", "##.", ".#.", ".#.", "###"],
+  2: ["###", "..#", "###", "#..", "###"], 3: ["###", "..#", "###", "..#", "###"],
+  4: ["#.#", "#.#", "###", "..#", "..#"], 5: ["###", "#..", "###", "..#", "###"],
+  6: ["###", "#..", "###", "#.#", "###"], 7: ["###", "..#", ".#.", ".#.", ".#."],
+  8: ["###", "#.#", "###", "#.#", "###"], 9: ["###", "#.#", "###", "..#", "###"],
+};
+// The year in gold figures a cell apart, each with a dark red shadow a cell
+// below and right; its right edge at x, its top at y.
+export function yearFigures(year, cell, right, y) {
+  const digits = String(year).split("");
+  const width = digits.length * 4;
+  const rows = Array.from({ length: 6 }, () => Array(width).fill("."));
+  digits.forEach((digit, at) => FIGURES[digit].forEach((line, row) => [...line].forEach((mark, col) => {
+    if (mark !== "#") return;
+    rows[row][at * 4 + col] = "G";
+    if (rows[row + 1][at * 4 + col + 1] === ".") rows[row + 1][at * 4 + col + 1] = "D";
+  })));
+  return sprite(rows.map(row => row.join("")).join("\n"), cell, right - width * cell, y);
+}
+// The year a New Year's Eve or Day welcomes.
+export const comingYear = date => date.getFullYear() + (date.getMonth() === 11 ? 1 : 0);
+
+export function holidayProps(holiday, date = new Date()) {
+  if (holiday === "christmas") return { left: TREE, right: PRESENTS };
+  if (holiday === "newyear") return { left: yearFigures(comingYear(date), 4, -42, 48), right: BALLOONS };
+  if (holiday === "springfestival") return { left: FU_DIAMOND, right: INGOT };
+  return null;
+}

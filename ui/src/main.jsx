@@ -15,6 +15,7 @@ import {
 } from "./sidebar-width.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
+import { HolidayScene } from "./holiday-scene.jsx";
 import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
 import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
@@ -3242,6 +3243,7 @@ function App() {
             )}
             {showHome && (
               <div className="welcome" data-environment={homeEnvironment}>
+                {greeting && <HolidayScene />}
                 <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
                   {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeMood(homeEnvironment)} hello={homeVisit} />}
                   {storageRecovery ? <>

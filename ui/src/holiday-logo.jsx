@@ -1,15 +1,19 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { CageLogo } from "./cage-logo.jsx";
 import { HELLO_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
-import { BURSTS, BURST_COLORS, DUST, ESCAPE_MS, FLAKES, SHOW_MS, SNOW_CAP, WEAR, burstFrames, holidayOn, holidayPreview } from "./holiday.mjs";
+import { BURSTS, BURST_COLORS, DUST, ESCAPE_MS, FLAKES, SHOW_MS, SNOW_CAP, WEAR, burstFrames, holidayProps } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import "./holiday.css";
 
-// Today's holiday, if any (holiday.mjs); the development server also takes
-// one from the page address (?holiday=christmas, newyear or springfestival).
-export function todaysHoliday() {
-  return (import.meta.env?.DEV && holidayPreview(location.search)) || holidayOn(new Date());
+// How many shows have started, for the page's scene (holiday-scene.jsx),
+// which livens up with each.
+let shows = 0;
+const showWatchers = new Set();
+export function subscribeShows(watcher) {
+  showWatchers.add(watcher);
+  return () => showWatchers.delete(watcher);
 }
+export const showCount = () => shows;
 
 // Whether the crab has escaped its cage in this session: it escapes once,
 // at the first arrival the splash no longer covers; after that it is
@@ -36,11 +40,21 @@ function Wear({ holiday, pressed = false }) {
   </g>;
 }
 
+// What stands beside the cage once the crab is out (holiday.mjs
+// holidayProps).
+function Props({ holiday }) {
+  const [props] = useState(() => holidayProps(holiday));
+  return <g className="holiday-props">
+    <g className="holiday-prop">{cells(props.left)}</g>
+    <g className="holiday-prop">{cells(props.right)}</g>
+  </g>;
+}
+
 // The home page's mark on a holiday (holiday.mjs): the crab in its hat,
 // pressed under the cage's roof. At the first arrival it waves
 // (cage-logo.jsx hello), then breaks out of the cage (holiday.mjs
 // ESCAPE_MS), its hat springing up as it clears the roof, and stands beside
-// it; then snow falls
+// it, the holiday's things set out beside them (holidayProps); then snow falls
 // (christmas) or fireworks go off (newyear, springfestival), at every
 // arrival. Without motion the crab is simply out and nothing falls or
 // bursts.
@@ -67,6 +81,8 @@ export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
   }, [phase]);
   useEffect(() => {
     if (!show) return undefined;
+    shows += 1;
+    showWatchers.forEach(watcher => watcher());
     const timer = setTimeout(() => setShow(false), SHOW_MS[holiday]);
     return () => clearTimeout(timer);
   }, [show, holiday]);
@@ -80,6 +96,7 @@ export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
       {holiday === "christmas" && <g className="holiday-on-cage holiday-snow-cap">
         {SNOW_CAP.map(([x, y, width, height], index) => <rect key={index} x={x} y={y} width={width} height={height} />)}
       </g>}
+      {phase === "out" && <Props holiday={holiday} />}
       {worn && <Wear holiday={holiday} />}
       {phase === "escape" && <g className="holiday-dust">
         {DUST.map(([x, y, width, height], index) => <rect key={index} x={x} y={y} width={width} height={height} />)}
