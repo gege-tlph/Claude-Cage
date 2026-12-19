@@ -2,7 +2,7 @@
 // Pure so it can be tested without React; status-activity.jsx and
 // operation-log.jsx use it.
 
-import { desktopInstallJob, desktopPageJob, windowPageJob } from "./desktop-install-job.mjs";
+import { openingJob } from "./desktop-install-job.mjs";
 import { desktopPercent, stepCount } from "./job-steps.mjs";
 
 // statusMessage picks the status bar's message: the running job's short
@@ -11,11 +11,12 @@ import { desktopPercent, stepCount } from "./job-steps.mjs";
 // (orange, a failure whose level is 警告) or "". A failure's sentence goes to
 // the log, not here. raw is the backend text the
 // message stands for, for the safety checklist link. Opening a Claude Desktop
-// or an account's browser says its step on its own page only
-// (desktop-install-job.mjs): here the resting text stays. Its install and update say theirs here too,
-// with the percent (also for 更新 started on 设置 › 关于).
+// or an account's browser says its step, and why it failed, on its own page
+// and its row in the sidebar (desktop-install-job.mjs openingJob): here the
+// resting text stays. Claude Desktop's install and update say theirs here
+// too, with the percent (also for 更新 started on 设置 › 关于).
 export function statusMessage({ job, running = false, ready = false, remote = false } = {}) {
-  if (job?.running && (!desktopPageJob(job) || desktopInstallJob(job)) && !windowPageJob(job)) {
+  if (job?.running && !openingJob(job)) {
     const text = job.stage || job.message || "";
     // How far it is: 更新环境工具 2/8, 更新 Claude Desktop 45% (job-steps.mjs).
     const count = stepCount(job);
@@ -23,7 +24,7 @@ export function statusMessage({ job, running = false, ready = false, remote = fa
     const tail = count ? `${count.at}/${count.total}` : percent != null ? `${percent}%` : "";
     return { text, tone: text ? "busy" : "", raw: "", ...(tail ? { count: tail } : {}) };
   }
-  if (job?.error && !job.canceled) {
+  if (job?.error && !job.canceled && !openingJob(job)) {
     const level = job.failure?.level;
     return { text: job.stage || "失败", tone: level === "warn" ? "warn" : level === "info" ? "" : "fail", raw: job.error };
   }
@@ -32,9 +33,10 @@ export function statusMessage({ job, running = false, ready = false, remote = fa
 }
 
 // unreadFailure is the failed job the log icon marks with a red dot until
-// the log has been opened after it ended.
+// the log has been opened after it ended. A window that did not open has its
+// mark on its row instead.
 export function unreadFailure(job, seen) {
-  return Boolean(job?.id && !job.running && job.error && !job.canceled && job.failure?.level !== "info" && job.id !== seen);
+  return Boolean(job?.id && !job.running && job.error && !job.canceled && job.failure?.level !== "info" && job.id !== seen && !openingJob(job));
 }
 
 // announcement is what a screen reader hears when the job changes: only the

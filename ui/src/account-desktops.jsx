@@ -60,7 +60,7 @@ import {
 } from "./desktop-opening.mjs";
 import { isReopen, windowFailure } from "./window-failure.mjs";
 import { FailureCard } from "./failure-card";
-import { StatusIcon } from "./status-icon";
+import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
@@ -153,14 +153,6 @@ function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick
       <Icon size={14} />
     </button>
   );
-}
-
-// A row's state at its end: … while it opens or closes, the failure's circle
-// once it did not open, ● while it runs (running, for a Desktop).
-function DesktopRowStatus({ working, failed, running = false }) {
-  if (working) return <span className="account-desktop-status" aria-hidden="true">…</span>;
-  if (failed) return <StatusIcon state="fail" size={14} className="account-desktop-failed" />;
-  return running ? <span className="account-desktop-status" aria-hidden="true">●</span> : null;
 }
 
 // onRestore: 恢复默认 Desktop on a row of its own under the form (upstream
@@ -591,7 +583,7 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
       const working = pending === a.id || openings[a.id]?.phase === "opening";
       return <div className={`account-desktop-row ${active ? "active" : ""}`} key={model.paneKey(a.id)}>
         <button type="button" className="sidebar-link" title={name}
-          aria-label={name + (working ? " " + tr("· 处理中") : failed ? " " + tr("· 打开失败") : "")} aria-pressed={active}
+          aria-label={name + rowState(tr, { working, failed })} aria-pressed={active}
           disabled={Boolean(pending) || !showable} onClick={() => model.act(a, "show")}
           onContextMenu={focusRowActions}
           onKeyDown={(event) => { if (event.key === "F10" && event.shiftKey) focusRowActions(event); }}>
@@ -608,7 +600,7 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
   </div>;
 }
 
-export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, defaultOpening = "", onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { shownCatalog: catalog, expanded, panes, pending, busy, openings } = model;
@@ -661,8 +653,9 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     const sole = soleDesktopInstance(catalog);
     const isDefaultSole = !sole || sole.id === "default";
     const isSoleRunning = isDefaultSole ? isDefaultRunning : Boolean(sole.running);
-    const soleOpening = openings[sole?.id];
-    const isSolePending = Boolean(pending && pending === (sole?.id || "default")) || soleOpening?.phase === "opening";
+    // The default Desktop opens in the workbench's job (defaultOpening).
+    const soleOpening = isDefaultSole ? defaultOpening : openings[sole.id]?.phase;
+    const isSolePending = Boolean(pending && pending === (sole?.id || "default")) || soleOpening === "opening";
     const flatSelected = Boolean(desktopShown);
     const hasCustomDefault = Boolean(
       isDefaultSole &&
@@ -693,11 +686,11 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             onKeyDown={(event) => {
               if (event.key === "F10" && event.shiftKey) focusRowActions(event);
             }}
-            aria-label={soleOpening?.phase === "failed" ? "Claude Desktop " + tr("· 打开失败") : undefined}
+            aria-label={soleOpening === "failed" ? "Claude Desktop" + rowState(tr, { failed: true }) : undefined}
           >
             <Monitor size={17} />
             Claude Desktop
-            <DesktopRowStatus working={isSolePending} failed={soleOpening?.phase === "failed"} running={isSoleRunning} />
+            <DesktopRowStatus working={isSolePending} failed={soleOpening === "failed"} running={isSoleRunning} />
           </button>
           {(showStop || canCreate) && (
             <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
@@ -741,6 +734,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     (showDefault && defaultSelected) ||
     otherInstances.some((a) => selected && panes.some((p) => p.id === a.id));
   const headerSelected = desktopShown && (!expanded || !anyChildActive);
+  const defaultState = { working: pending === "default" || defaultOpening === "opening", failed: defaultOpening === "failed", running: isDefaultRunning };
   return (
     <div className="account-desktop-nav">
       <button
@@ -753,7 +747,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
         Claude Desktop{" "}
         {expanded ? <ChevronDown size={14} className="sidebar-disclosure" /> : <ChevronRight size={14} className="sidebar-disclosure" />}
         {/* Folded, the list's header says that one of them did not open. */}
-        {!expanded && <DesktopRowStatus failed={otherInstances.some((a) => openings[a.id]?.phase === "failed")} />}
+        {!expanded && <DesktopRowStatus failed={showDefault && defaultOpening === "failed" || otherInstances.some((a) => openings[a.id]?.phase === "failed")} />}
       </button>
       {expanded && (
         <div className="account-desktop-list">
@@ -763,6 +757,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 type="button"
                 className="sidebar-link"
                 title={title(defaultEntry)}
+                aria-label={title(defaultEntry) + rowState(tr, { ...defaultState, running: false })}
                 aria-pressed={defaultSelected}
                 disabled={Boolean(pending) || (disabled && !openable)}
                 onClick={onDefault}
@@ -772,7 +767,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 }}
               >
                 <DesktopAccountLabel account={defaultEntry} />
-                {pending === "default" || isDefaultRunning ? <span className="account-desktop-status" aria-hidden="true">{pending === "default" ? "…" : "●"}</span> : null}
+                <DesktopRowStatus {...defaultState} />
               </button>
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>

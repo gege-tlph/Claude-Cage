@@ -224,11 +224,14 @@ export function useScreenWanted(screen, wanted, session = "") {
 // name: the application, Claude Desktop unless a plugin desktop application.
 // browser: an account's browser instead. card: the failure of the last
 // opening, in place of 未启动 and 打开; one veil throughout, so the crab stays.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "", browser = false, card = null }) {
+// wait: the page's own wait in its place, { title, detail, progress, control }
+// (installing, updating, 正在打开 while its job runs).
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "", browser = false, card = null, wait = null }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
+  if (wait) return <Veil waiting {...wait} icon={icon} />;
   return <Veil waiting={opening} title={name ? (opening ? tr("正在打开 {0}", name) : tr("{0} 未启动", name))
     : browser ? (opening ? tr("正在打开账号浏览器") : tr("账号浏览器未启动"))
     : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon} card={opening ? null : card}

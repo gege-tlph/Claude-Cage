@@ -40,6 +40,7 @@ import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
+import { DesktopRowStatus } from "./desktop-row-status";
 import {
   canAddProject, canDesktopAction, canManageTerminals, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
   canRefreshProjectFiles, canRenameDesktop, canShowDesktop, canUseBrowser, projectMenuItems,
@@ -314,6 +315,7 @@ export function WorkspaceSidebar({
   onClaudeWeb,
   onClaudeDesktop,
   defaultDesktopRunning,
+  defaultDesktopOpening = "",
   onDefaultDesktopStop,
   accountDesktops,
   onDesktopRename,
@@ -456,6 +458,7 @@ export function WorkspaceSidebar({
             renamable={canRenameDesktop(availability)}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
+            defaultOpening={defaultDesktopOpening}
             onDefault={onClaudeDesktop}
             onDefaultStop={onDefaultDesktopStop}
             onRename={onDesktopRename}
@@ -469,7 +472,7 @@ export function WorkspaceSidebar({
             >
               <Monitor size={17} />
               Claude Desktop
-              {defaultDesktopRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
+              <DesktopRowStatus working={defaultDesktopOpening === "opening"} failed={defaultDesktopOpening === "failed"} running={defaultDesktopRunning} />
             </button>
             {defaultDesktopRunning && onDefaultDesktopStop && (
               <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
@@ -497,7 +500,7 @@ export function WorkspaceSidebar({
             {plugins && <HostPluginsNav open={plugins.open} onOpen={plugins.onOpen} />}
             {onTailscale && <button className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`} aria-current={tailscaleOpen ? "page" : undefined} onClick={onTailscale} aria-label={tr("打开 Tailscale")}><Network size={17} />Tailscale</button>}
             {plugins?.pages?.length > 0 && <PluginPagesNav pages={plugins.pages} selected={plugins.pageOpen} floatingOpen={plugins.floatingOpen}
-              running={plugins.running} closing={plugins.closing} onOpen={plugins.onView} onStop={plugins.onStopApp} onData={plugins.onAppData} />}
+              running={plugins.running} openings={plugins.openings} closing={plugins.closing} onOpen={plugins.onView} onStop={plugins.onStopApp} onData={plugins.onAppData} />}
           </>
         )}
       </nav>

@@ -54,6 +54,14 @@ export function windowPageJob(job) {
   return job?.kind === "desktop-instance-start" || Boolean(job?.kind?.startsWith("desktop-instance-browser"));
 }
 
+// openingJob: opens one of the windows. How it goes and why it failed show on
+// the window's page and on its row in the sidebar, which stay for the user to
+// come back to: the status bar says neither (status-message.mjs). A plugin
+// application opens without a job and has never been there.
+export function openingJob(job) {
+  return job?.kind === "claude-desktop-start" || windowPageJob(job);
+}
+
 // pageJob: a job whose progress and failure one page owns.
 export function pageJob(job) {
   return desktopPageJob(job) || appPageJob(job) || windowPageJob(job);

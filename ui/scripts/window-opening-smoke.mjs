@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createWorkbench, revealDesktopTitleBar, splitDesktopRight } from "./workbench-fixture.mjs";
 
-// Opening a window: an account's browser and a numbered Desktop go the same
-// way. Its page and its row in the sidebar show at once, waiting under the
-// veil; the picture or the failure's card then takes the same place. 重新打开
-// waits there again, 关闭 goes back (a browser) or leaves 未启动 (a Desktop),
-// and a user who left meanwhile is not brought back: the row says what became
-// of it. A failure while the picture still runs stays at the top of the page.
+// Opening a window: an account's browser, a numbered Desktop, the default
+// Desktop and a plugin's application go the same way. Its page and its row in
+// the sidebar show at once, waiting under the veil; the picture or the
+// failure's card then takes the same place. 重新打开 waits there again, 关闭
+// goes back (a browser) or leaves 未启动 (the others), and a user who left
+// meanwhile is not brought back: the row of an account's window says what
+// became of it. A failure while the picture still runs stays at the top of the
+// page.
 // A stand-in for the backend; nothing here reaches a running Cage.
 // CAGE_SHOTS: a folder for screenshots; CAGE_SHOTS_LANG: zh (default) or en.
 const shots = process.env.CAGE_SHOTS || "";
@@ -27,13 +29,17 @@ const instances = () => [
   { id: browserID, account_id: browserID, number: 1, label: "工作", browser_profile: true, browser_standalone: true, browser_only: true, account_bound: true, dedicated: true, proxy_node_id: "jp" },
   { id: desktopID, account_id: desktopID, number: 2, label: "实验室" },
   ...made,
-].map((entry) => ({ ...entry, running: running.has(entry.id), browser_running: Boolean(entry.browser_profile) && running.has(entry.id), generation: 1 }));
+].map((entry) => ({ ...entry, running: entry.id === "default" ? desktop.running : running.has(entry.id), browser_running: Boolean(entry.browser_profile) && running.has(entry.id), generation: 1 }));
 
 const exitFailure = (lead) => ({ level: "error", lead, reason: "原因是所选节点没有通过出口检查：出口位于中国大陆", subject: "日本 01",
   account: { number: 1, label: "工作" }, next: "在「网络与代理」查看该节点，或在账号设置里换一个出口", tools: ["account-exit", "settings:network", "log"], target: browserID });
 const sessionFailure = { level: "error", lead: "打开 Claude Desktop 失败", reason: "原因是环境的桌面会话没有启动", account: { number: 2, label: "实验室" },
   next: "重启环境", tools: ["restart", "diagnostics"] };
 
+const plugin = {
+  name: "codex-app", display_name: "Codex", kind: "guest", icon: true, supported: true, enabled: true, permissions: [],
+  contributes: { views: [], uri_handlers: [], mcp_servers: [], desktop_apps: [{ id: "codex", title: "Codex", icon: false, source: "apt", schemes: ["codex"] }] },
+};
 const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 860 } });
 page.setDefaultTimeout(10000);
 const shot = async (name) => {
@@ -49,7 +55,12 @@ const eventually = async (check, message) => {
   assert.fail(message);
 };
 
-// The one job of the backend: it ends when the test says so.
+// The default Desktop and the plugin's application, as the backend reads them.
+const desktop = { installed: true, version: "1.0", running: false, failed: false, managed: true };
+const app = { id: "d".repeat(24), installed: true, version: "1.0", running: false, failed: false };
+
+// The one job of the backend, and the application's opening, which is none:
+// each ends when the test says so.
 let job = null;
 const asked = [];
 const begin = (kind, target) => {
@@ -59,8 +70,13 @@ const begin = (kind, target) => {
   return job;
 };
 const end = async (failure = null) => {
-  await eventually(() => job?.running, "no job to end");
-  if (!failure) running.add(job.target);
+  await eventually(() => job?.running || app.busy, "no job to end");
+  if (app.busy) {
+    Object.assign(app, { busy: false, running: !failure, error: failure ? "joined" : "", failure });
+    return;
+  }
+  if (!failure && job.target === "default") desktop.running = true;
+  else if (!failure) running.add(job.target);
   job = { ...job, running: false, ...(failure ? { error: "joined", failure, stage: "失败" } : {}) };
   state.status = { ...state.status, job, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
 };
@@ -90,6 +106,34 @@ await page.route("**/api/desktop-instances/*/*", (route) => {
   return route.fulfill({ json: begin("desktop-instance-" + action, target) });
 });
 
+await page.route("**/api/claude-desktop**", (route) => {
+  const action = new URL(route.request().url()).pathname.split("/").at(-1);
+  if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
+  if (action === "resize") return route.fulfill({ json: { ok: true } });
+  if (action === "data") return route.fulfill({ json: { data_bytes: 0, records_bytes: 0 } });
+  if (action === "update" && route.request().method() === "GET") return route.fulfill({ json: { version: "1.0" } });
+  if (route.request().method() === "POST") return route.fulfill({ json: begin("claude-desktop-" + action, "default") });
+  return route.fulfill({ json: desktop });
+});
+await page.route("**/api/host-tools**", (route) => route.fulfill({ json: { directory: "/tmp/plugins", enabled: true, available: true, plugins: [plugin], catalog: [], entries: [], drafts: [], grants: [] } }));
+await page.route("**/api/host-tools/icon**", (route) => route.fulfill({ contentType: "image/svg+xml",
+  body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f6feb"/><path d="M20 22l12 10-12 10M36 44h10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>' }));
+await page.route("**/api/desktop-apps/**", (route) => {
+  const action = new URL(route.request().url()).pathname.split("/").at(-1);
+  // As the backend: the opening under way, or the last one that failed.
+  if (action === "running") return route.fulfill({ json: { "codex-app/codex": app.running,
+    openings: app.action === "start" && (app.busy || app.error) ? { "codex-app/codex": { op: app.op, state: app.busy ? "opening" : "failed" } } : {} } });
+  if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
+  if (action === "resize") return route.fulfill({ json: { ok: true } });
+  if (action === "data") return route.fulfill({ json: { data_bytes: 0, records_bytes: 0 } });
+  if (action === "update" && route.request().method() === "GET") return route.fulfill({ json: { version: "1.0" } });
+  if (route.request().method() !== "POST") return route.fulfill({ json: app });
+  if (action !== "start") return route.fulfill({ json: begin("desktop-app-" + action, "codex-app/codex") });
+  asked.push("codex:start");
+  Object.assign(app, { busy: true, failed: false, op: "op-" + asked.length, action, error: "", failure: null });
+  return route.fulfill({ json: { id: app.op, kind: "desktop-app-start", target: "codex-app/codex", running: true, message: "", local: true } });
+});
+
 const nav = page.getByRole("navigation", { name: tr("主导航") });
 const veilIn = (pane) => pane.locator(".environment-veil");
 const heading = (pane, name) => pane.getByRole("heading", { name, exact: true });
@@ -104,6 +148,14 @@ const crab = (pane) => veilIn(pane).locator(".environment-veil-stage").boundingB
 const accountsPage = async () => {
   await nav.getByRole("button", { name: tr("Claude 账号管理"), exact: true }).click();
   await page.locator("article.claude-profile").first().waitFor();
+};
+// The failure is on the page and on the row, for every window alike: the
+// status bar, read after its next look at the job, has neither its words nor
+// the log's red dot.
+const quiet = async (what) => {
+  await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status", { timeout: 15000 });
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator(".status-message.is-fail, .status-message.is-warn, .status-log-dot").count(), 0, what + ": the status bar repeats the failure");
 };
 // The veil stays one element from the wait to the failure and back.
 const mark = (pane) => veilIn(pane).evaluate((node) => { node.dataset.smoke = "kept"; });
@@ -140,15 +192,38 @@ const windows = [{
     assert.equal(await this.row().getAttribute("aria-pressed"), "true");
   },
 }];
+// The default Desktop and an application: one page each, whose row has the
+// same marks.
+const single = (name, title, sends, request) => ({
+  name, waiting: tr("正在打开 {0}", title), stopped: tr("{0} 未启动", title), lead: tr("打开 {0} 失败", title), request,
+  pane: page.locator(name === "default" ? ".claude-desktop-view:not(.plugin-desktop-app)" : ".plugin-desktop-app"),
+  failure: { level: "error", lead: `打开 ${title} 失败`, reason: "原因未识别", raw: "exit status 1", next: "重新打开", tools: [sends, "diagnostics"] },
+  row: (value = "") => name === "default"
+    ? value === "running" ? nav.getByRole("button", { name: tr("默认 Desktop"), exact: true }).filter({ hasText: "●" })
+      : nav.getByRole("button", { name: tr("默认 Desktop") + (value && value !== "stopped" ? " " + tr(states[value]) : ""), exact: value !== "" })
+    : nav.getByRole("button", { name: tr("打开 {0}", title) + (value && value !== "stopped" ? " " + tr(states[value]) : ""), exact: value !== "" }),
+  async open() {
+    await this.row().click();
+    await heading(this.pane, this.stopped).waitFor();
+    await button(veilIn(this.pane), open).click();
+  },
+  async closed() {
+    await heading(this.pane, this.stopped).waitFor();
+    assert.equal(await button(veilIn(this.pane), open).isEnabled(), true);
+    assert.equal(await button(veilIn(this.pane), tr("管理")).count(), 1);
+  },
+});
 const states = { working: "· 处理中", failed: "· 打开失败", running: "· 运行中", stopped: "· 未启动" };
+windows.push(single("default", "Claude Desktop", "open-desktop", "default:claude-desktop-start"), single("app", "Codex", "open-app", "codex:start"));
 for (const window of windows) {
-  window.row = (value = "") => nav.locator(".account-desktop-row > .sidebar-link").filter({ hasText: window.label.slice(4) })
+  window.marked = !window.row;
+  window.row ||= (value = "") => nav.locator(".account-desktop-row > .sidebar-link").filter({ hasText: window.label.slice(4) })
     .and(value ? page.getByRole("button", { name: value === "running" && window.name === "browser" ? window.label : window.label + " " + tr(states[value]), exact: true }) : page.getByRole("button"));
 }
 
 try {
   if (english) state.language = { ...state.language, language: "en", active: "en" };
-  state.status = { ...state.status, ready: true, vm_running: true, account_desktops_supported: true, desktop_catalog_revision: 1 };
+  state.status = { ...state.status, local_vm_storage: true, ready: true, vm_running: true, account_desktops_supported: true, desktop_catalog_revision: 1 };
   await page.reload();
   await nav.waitFor();
   await nav.locator(".account-desktop-nav > .sidebar-link[aria-expanded=false]").click();
@@ -164,7 +239,8 @@ try {
     };
     const lit = async (value) => {
       await window.row(value).waitFor();
-      await eventually(async () => (await window.row(value).getAttribute("aria-pressed")) === "true", `${name}: its row is not lit while ${value}`);
+      await eventually(async () => window.marked ? (await window.row(value).getAttribute("aria-pressed")) === "true"
+        : window.row().evaluate((node) => node.parentElement.classList.contains("active")), `${name}: its row is not lit while ${value}`);
     };
 
     // At once: the page under its veil, and the row, lit.
@@ -198,6 +274,8 @@ try {
     // two a little lower: up to four lines stay near the middle.
     const middle = (now.y + card.y + card.height) / 2 - (screen.y + screen.height / 2);
     assert.ok(Math.abs(middle) < 45, `${name}: the crab and the card sit ${middle}px off the middle`);
+    await eventually(() => button(failed, tr("重新打开")).isEnabled(), `${name}: 重新打开 waits for nothing`);
+    await quiet(name);
     await shot(name + "-failed");
 
     // 重新打开: the card goes, the same page waits.
@@ -210,11 +288,12 @@ try {
     await goHome();
     await end(window.failure);
     await window.row("failed").waitFor();
+    await quiet(name + " from home");
     assert.equal(await onHome(), true, `${name}: the failure pulled the user back`);
     assert.equal(await page.locator(".failure-card").count(), 0, `${name}: home repeats the failure`);
-    if (name === "browser") await shot("row-failed");
+    if (name === "browser" || name === "app") await shot(name === "app" ? "app-row-failed" : "row-failed");
     // Its row leads to the card; a folded list says it on its header.
-    if (name === "desktop") {
+    if (name === "desktop" || name === "default") {
       const header = nav.locator(".account-desktop-nav > .sidebar-link");
       await header.click();
       await header.locator(".status-icon[data-state=fail]").waitFor();
@@ -225,6 +304,7 @@ try {
     await button(failed, tr("关闭")).click();
     await failed.waitFor({ state: "detached" });
     await window.closed();
+    assert.equal(await window.row("failed").count(), 0, `${name}: the mark outlives the card`);
 
     // Again, and back to the veil by its row while it waits.
     await window.open();
@@ -244,28 +324,38 @@ try {
 
   // In view, the picture follows the wait without a step by 未启动, and no
   // veil draws its cage again.
-  const [first, second] = windows;
-  running.delete(desktopID);
-  state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
-  await second.row("stopped").waitFor();
-  await second.open();
-  await heading(second.pane, second.waiting).waitFor();
+  const [first, second, main, plugged] = windows;
   await page.evaluate(() => {
     window.veils = [];
-    const look = () => document.querySelectorAll("[id^=desktop-pane-] .environment-veil").forEach((node) => {
+    const look = () => document.querySelectorAll(".environment-veil").forEach((node) => {
       const at = node.querySelector(".environment-veil-stage").getBoundingClientRect();
-      window.veils.push({ title: node.querySelector("h2")?.textContent || "", continued: node.classList.contains("continued"), first: node.dataset.first ||= String(window.veils.length), y: Math.round(at.y) });
+      if (at.height) window.veils.push({ title: node.querySelector("h2")?.textContent || "", continued: node.classList.contains("continued"), y: Math.round(at.y) });
     });
-    look();
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
   });
-  await end();
+  for (const window of [second, main, plugged]) {
+    await goHome();
+    running.delete(desktopID);
+    desktop.running = app.running = false;
+    state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
+    await second.row("stopped").waitFor();
+    await window.open();
+    await heading(window.pane, window.waiting).waitFor();
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { window.veils = []; });
+    await end();
+    await window.pane.locator(".remote-canvas").waitFor();
+    await page.waitForTimeout(600);
+    const veils = await page.evaluate(() => window.veils);
+    assert.ok(veils.length, window.name + ": no veil was seen");
+    assert.ok(!veils.some((veil) => veil.title === window.stopped), window.name + ": 未启动 flashed on the way to the picture");
+    assert.ok(veils.filter((veil) => veil.title !== window.waiting).every((veil) => veil.continued), `${window.name}: a veil drew its cage again: ${JSON.stringify(veils)}`);
+    assert.equal(new Set(veils.map((veil) => veil.y)).size, 1, `${window.name}: the crab moved: ${JSON.stringify(veils)}`);
+  }
+  running.add(desktopID);
+  desktop.running = true;
+  state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
   await second.row("running").waitFor();
-  await page.waitForTimeout(600);
-  const veils = await page.evaluate(() => window.veils);
-  assert.ok(!veils.some((veil) => veil.title === second.stopped), "未启动 flashed on the way to the picture");
-  assert.ok(veils.filter((veil) => veil.title !== second.waiting).every((veil) => veil.continued), "a veil drew its cage again: " + JSON.stringify(veils));
-  assert.equal(new Set(veils.map((veil) => veil.y)).size, 1, "the crab moved: " + JSON.stringify(veils));
 
   // A request fails while the picture runs: the card is at the top of the
   // page, off the picture, and 关闭 leaves the page as it is.
@@ -279,6 +369,7 @@ try {
   running.add(browserID);
   const top = first.pane.locator(".desktop-failure .failure-card.compact");
   await top.waitFor();
+  await page.waitForTimeout(350);
   const [cardBox, pictureBox] = [await top.boundingBox(), await first.pane.locator(".account-desktop-screen").boundingBox()];
   assert.ok(cardBox.y + cardBox.height <= pictureBox.y + 1, "the card covers the picture");
   await shot("browser-failed-while-running");
@@ -286,7 +377,73 @@ try {
   await top.waitFor({ state: "detached" });
   await first.row("running").waitFor();
 
+  // An update fails while the default Desktop, then the application, runs on.
+  const timedOut = (title, tool) => ({ level: "error", lead: `更新 ${title} 失败`, reason: `原因是下载并更新 ${title} 时连接超时`,
+    next: "换一个节点后重试", tools: ["settings:network", tool] });
+  for (const [window, kind, target, failure] of [[main, "claude-desktop-update", "default", timedOut("Claude Desktop", "update-desktop")],
+    [plugged, "desktop-app-update", "codex-app/codex", timedOut("Codex", "update-app")]]) {
+    await window.row().click();
+    await window.pane.locator(".remote-canvas").waitFor();
+    begin(kind, target);
+    await heading(window.pane, tr("正在更新 {0}", window === main ? "Claude Desktop" : "Codex")).waitFor();
+    await end(failure);
+    const above = window.pane.locator(".desktop-failure .failure-card.compact");
+    await above.waitFor();
+    await window.pane.locator(".remote-canvas").waitFor();
+    await page.waitForTimeout(350);
+    const [cardBox, screenBox] = [await above.boundingBox(), await window.pane.locator(".desktop-screen").boundingBox()];
+    assert.ok(cardBox.y + cardBox.height <= screenBox.y + 1, window.name + ": the card covers the picture");
+    assert.equal(await window.pane.locator(".with-card").count(), 0);
+    await shot(window.name + "-update-failed-while-running");
+    await button(above, tr("关闭")).click();
+    await above.waitFor({ state: "detached" });
+    await window.pane.locator(".remote-canvas").waitFor();
+  }
+
+  // A run that ends by itself: its page names the cause, and 关闭 leaves
+  // 未启动, also after leaving the page, until another run ends so.
+  for (const [window, own, reason, lead, why] of [[main, desktop, { failure_reason: "oom-kill", memory_mib: 4096 }, tr("{0} 已被系统关闭", "Claude Desktop"), tr("原因是环境内存不足（共 {0}）", "4.0 GB")],
+    [plugged, app, { failure_reason: "exit-code", failure_status: 133 }, tr("{0} 意外退出", "Codex"), tr("原因是程序以退出码 {0} 结束", 133)]]) {
+    Object.assign(own, { running: false, failed: true, failure_id: "run1", ...reason, ...(own === app ? { busy: false, error: "", failure: null } : {}) });
+    await goHome();
+    await window.row().click();
+    const ended = window.pane.locator(".environment-veil.with-card .failure-card");
+    await ended.waitFor();
+    const said = await ended.locator(".failure-card-lead").textContent();
+    assert.ok(said.startsWith(lead) && said.includes(why), said);
+    await shot(window.name + "-ended");
+    await button(ended, tr("关闭")).click();
+    await window.closed();
+    await goHome();
+    await window.row().click();
+    await window.closed();
+    assert.equal(await ended.count(), 0, window.name + ": a closed card came back");
+    own.failure_id = "run2";
+    await ended.waitFor();
+    await button(ended, tr("重新打开")).click();
+    await heading(window.pane, window.waiting).waitFor();
+    Object.assign(own, { failed: false });
+    await end();
+    await window.pane.locator(".remote-canvas").waitFor();
+    assert.equal(await window.pane.locator(".failure-card").count(), 0);
+  }
+
+  // An install that fails: the same place, over 下载并安装.
+  Object.assign(app, { running: false, installed: false });
+  await goHome();
+  await plugged.row().click();
+  await button(plugged.pane, tr("下载并安装")).click();
+  await page.getByRole("dialog").getByRole("button", { name: tr("下载并安装"), exact: true }).click();
+  await heading(plugged.pane, tr("正在安装 {0}", "Codex")).waitFor();
+  await end({ ...timedOut("Codex", "install-app"), lead: "安装 Codex 失败", reason: "原因是下载并安装 Codex 时连接超时" });
+  const install = plugged.pane.locator(".environment-veil.with-card .failure-card");
+  await install.waitFor();
+  await button(install, tr("安装 {0}", "Codex")).waitFor();
+  await button(install, tr("关闭")).click();
+  await button(plugged.pane, tr("下载并安装")).waitFor();
+
   // A split: the right half waits and fails on its own.
+  await first.row("running").click();
   running.delete(desktopID);
   state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
   await second.row("stopped").waitFor();
@@ -305,6 +462,7 @@ try {
   assert.equal(await first.pane.locator(".failure-card").count(), 0);
   const [halfCard, halfPane] = [await half.boundingBox(), await second.pane.boundingBox()];
   assert.ok(halfCard.x >= halfPane.x && halfCard.x + halfCard.width <= halfPane.x + halfPane.width, "the card leaves its half");
+  await eventually(() => button(half, tr("重新打开")).isEnabled(), "the half's 重新打开 waits for nothing");
   await shot("split-failed");
   await button(half, tr("重新打开")).click();
   await heading(second.pane, second.waiting).waitFor();

@@ -136,6 +136,8 @@ import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { catalogWindow } from "./desktop-opening.mjs";
 import { isBrowserFailure } from "./window-failure.mjs";
+import { desktopOpening } from "./app-page-failure.mjs";
+import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
@@ -314,6 +316,8 @@ function App() {
   const status = clientStatus && startRequest
     ? { ...clientStatus, job: { running: true, kind: "start", message: "正在启动环境…" } }
     : clientStatus;
+  // What became of opening the default Desktop, for its row in the sidebar.
+  const defaultDesktopOpening = desktopOpening(status?.job, closedFailure(useClosedFailures(), "default").job);
   const layoutScope = terminalLayoutScope(status, clientStorageKey("cage-terminal-splits"));
   const layoutScopeRef = useRef(layoutScope);
   layoutScopeRef.current = layoutScope;
@@ -398,10 +402,11 @@ function App() {
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
   const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
-  // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
-  // the red dot on 操作日志 as for any failure, and home stays quiet. So is
-  // a plugin desktop application's, on its page (plugin-desktop-app.jsx), and
-  // a numbered Desktop's and an account browser's, on theirs.
+  // own: it shows there (claude-desktop.jsx), and home stays quiet. So is a
+  // plugin desktop application's, on its page (plugin-desktop-app.jsx), and a
+  // numbered Desktop's and an account browser's, on theirs. An install or
+  // update also has 失败 in the status bar and the red dot on 操作日志; a
+  // window that did not open has its mark on its row (openingJob).
   const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && pageJob(status.job));
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
@@ -3088,7 +3093,7 @@ function App() {
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
-              running: appsRunning.running, closing: closingApps, onStopApp: stopAppFromSidebar,
+              running: appsRunning.running, openings: appsRunning.openings, closing: closingApps, onStopApp: stopAppFromSidebar,
               onAppData: status?.vm_running && status?.ready ? openAppData : undefined } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
@@ -3155,6 +3160,7 @@ function App() {
             desktopOpen={!managementPage && desktopOpen}
             onClaudeWeb={() => openBrowserPage("https://claude.ai/")}
             defaultDesktopRunning={defaultDesktopRunning}
+            defaultDesktopOpening={defaultDesktopOpening}
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
             onDesktopRename={(desktop) => setRename(renameUnderMask({ id: desktop.id, title: desktop.label ? desktopLabel(desktop) : "", desktop: true }, privacyMask))}

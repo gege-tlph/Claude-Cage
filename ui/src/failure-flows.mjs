@@ -50,8 +50,8 @@ export async function settleJob(api, interval) {
 // ended throws for a job that failed, so the tool shows 失败 and the job's
 // own failure card takes over.
 function ended(job) {
-  if (job?.error) throw Object.assign(new Error(job.error), { failure: job.failure, jobEnded: true });
-  if (job?.canceled) throw new Error(job.message || "已取消");
+  if (job?.error) throw Object.assign(new Error(job.error), { failure: job.failure, jobEnded: true, jobId: job.id });
+  if (job?.canceled) throw Object.assign(new Error(job.message || "已取消"), { canceled: true, jobId: job.id });
   return job;
 }
 
