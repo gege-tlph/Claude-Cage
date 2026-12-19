@@ -61,6 +61,17 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
     assert.ok(await mark.locator(show).count() > 0, `${holiday}: show`);
     const quip = await page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
     assert.ok(lines[holiday].includes(quip), `${holiday}: quip ${quip}`);
+    // Back on the home page the crab is out already and all is calm: a few
+    // things falling, no show.
+    await page.getByRole("button", { name: "Claude Desktop", exact: true }).first().click();
+    await page.locator(".holiday-scene").waitFor({ state: "detached" });
+    await page.locator(".sidebar-brand").first().click();
+    await page.locator(".home-greeting .holiday-mark.holiday-out").waitFor();
+    await page.locator(".holiday-scene canvas").waitFor();
+    for (let at = 0; at < 15; at += 1) {
+      assert.equal(await page.locator(".holiday-scene-lively, .holiday-show").count(), 0, `${holiday}: the show plays again`);
+      await page.waitForTimeout(100);
+    }
     assert.deepEqual(errors, [], holiday);
   } finally {
     await browser.close();

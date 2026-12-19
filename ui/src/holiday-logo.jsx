@@ -13,7 +13,7 @@ export function useHoliday() {
 }
 
 // How many shows have started, for the page's scene (holiday-scene.jsx),
-// which livens up with each.
+// which livens up with each: one in a session, as the crab gets out.
 let shows = 0;
 const showWatchers = new Set();
 export function subscribeShows(watcher) {
@@ -24,7 +24,7 @@ export const showCount = () => shows;
 
 // Whether the crab has escaped its cage in this session: it escapes once,
 // at the first arrival the splash no longer covers; after that it is
-// already out when the home page opens.
+// already out when the home page opens, and the page is calm.
 let escaped = false;
 // The arrival whose show last played, so a logo mounted again within the
 // same visit does not play it twice.
@@ -62,9 +62,9 @@ function Props({ holiday }) {
 // (cage-logo.jsx hello), then breaks out of the cage (holiday.mjs
 // ESCAPE_MS), its hat springing up as it clears the roof, and stands beside
 // it, the holiday's things set out beside them (holidayProps); then snow falls
-// (christmas) or fireworks go off (newyear, springfestival), at every
-// arrival. Without motion the crab is simply out and nothing falls or
-// bursts.
+// (christmas) or fireworks go off (newyear, springfestival). At later
+// arrivals the crab is out and there is no show. Without motion neither:
+// nothing falls or bursts.
 export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
   const covered = useSyncExternalStore(subscribeSplash, splashShown);
   const [phase, setPhase] = useState(() => escaped || reducedMotion() ? "out" : "in");
@@ -73,7 +73,7 @@ export function HolidayLogo({ holiday, className = "", label, mood, arrival }) {
     if (arrival === undefined || covered || arrival === shownArrival) return;
     shownArrival = arrival;
     if (reducedMotion()) { escaped = true; setPhase("out"); return; }
-    if (escaped) { setShow(true); return; }
+    if (escaped) return;
     escaped = true;
     setPhase("wave");
   }, [arrival, covered]);

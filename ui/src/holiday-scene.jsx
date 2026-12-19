@@ -6,9 +6,8 @@ import "./holiday-scene.css";
 
 // The home page dressed for today's holiday (holiday-scene.mjs), behind
 // the page's content; nothing on an ordinary day or with the holiday theme
-// off. Lively for LIVELY_MS
-// from each show of the mark (holiday-logo.jsx), calm otherwise; still
-// without motion.
+// off. Lively for LIVELY_MS from the mark's show (holiday-logo.jsx), calm
+// otherwise; still without motion.
 export function HolidayScene() {
   const holiday = useHoliday();
   return holiday ? <Scene holiday={holiday} /> : null;

@@ -8,9 +8,10 @@
 // confetti on the floor. Spring Festival: lanterns hanging, couplets on
 // the sides and their banner over the middle, fireworks and red paper bits
 // while lively, gold glints rising after, red bits on the floor.
-// Lively: for LIVELY_MS after each show of the mark (holiday-logo.jsx),
-// heavy snow, quick lights, fireworks; then it calms to light snow or a few
-// bits, lights twinkling now and then, the bunting and lanterns swaying.
+// Lively: for LIVELY_MS after the mark's show, as the crab gets out
+// (holiday-logo.jsx), heavy snow, quick lights, fireworks; then it calms to
+// light snow or a few bits, lights twinkling now and then, the bunting and
+// lanterns swaying. A home page opened again is calm from the start.
 
 export const LIVELY_MS = 6000;
 export const STEP_MS = 50;
