@@ -943,6 +943,33 @@ printf '%s\\n' "$@"
                 service.wait(8)
             self.assertFalse((runtime / "account-browser.sock").exists())
 
+    def test_account_browser_gets_webgl_on_a_display_without_a_3d_device(self):
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        has_gpu = opener["display_has_gpu"]
+        with tempfile.TemporaryDirectory() as tmp:
+            heads = Path(tmp, "heads.json")
+            session = Path(tmp, "claude-desktop-session")
+            session.write_text('/usr/local/libexec/display-server "$DISPLAY" -geometry 1600x1000\n')
+            heads.write_text('{"accelerated": false, "heads": [{"head": 0, "display": 77}, {"head": 1, "display": 78}]}')
+            self.assertFalse(has_gpu(":78", str(heads), str(session)))
+            heads.write_text('{"accelerated": true, "heads": [{"head": 0, "display": 77}, {"head": 1, "display": 78}]}')
+            self.assertTrue(has_gpu(":78.0", str(heads), str(session)))
+            # A display that is not a GPU output is a VNC server.
+            self.assertFalse(has_gpu(":91", str(heads), str(session)))
+            session.write_text('/usr/local/libexec/display-server "$DISPLAY" -rendernode /dev/dri/renderD128 -geometry 1600x1000\n')
+            self.assertTrue(has_gpu(":91", str(heads), str(session)))
+            self.assertFalse(has_gpu(":91", str(Path(tmp, "none.json")), str(Path(tmp, "none"))))
+        software = ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"]
+        # run_path returns a copy of the module's globals: patch the ones the
+        # function reads.
+        module = opener["browser_flags"].__globals__
+        module["display_has_gpu"] = lambda display: False
+        flags = opener["browser_flags"](Path("/profile"), "en-US")
+        self.assertEqual(flags[-3:], software)
+        self.assertNotIn("--remote-debugging-port", " ".join(flags))
+        module["display_has_gpu"] = lambda display: True
+        self.assertFalse(set(software) & set(opener["browser_flags"](Path("/profile"), "en-US")))
+
     def test_interactive_opener_preserves_project_file_handling(self):
         opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
         with patch.object(os, "execv", side_effect=SystemExit) as execute:

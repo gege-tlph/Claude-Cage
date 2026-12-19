@@ -43,6 +43,26 @@ export function outputFlags(query, accelerated = true) {
     : [];
 }
 
+// Chromium keeps WebGL off on Mesa's software driver (llvmpipe): pages on a
+// display without a 3D device had no WebGL at all. These switches allow it
+// there and keep compositing and raster in software.
+export const softwareGLFlags = ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"];
+
+// Whether the browser display draws with a 3D device: gpu-display's listing
+// when it runs the outputs, else the VNC display, which has one only when
+// started with a render node.
+export function displayHasGPU(heads, displayServer) {
+  if (String(heads ?? "").trim()) return outputsAccelerated(heads);
+  return /(^|\s)-rendernode\s/.test(String(displayServer ?? ""));
+}
+
+// A renderer chosen in the environment profile, or WebGL turned off there,
+// is left as chosen.
+export function webGLFlags(flags, hasGPU) {
+  if (hasGPU || flags.some(flag => /^--(?:use-gl=|use-angle=|disable-webgl$|disable-3d-apis$)/.test(flag))) return [];
+  return softwareGLFlags;
+}
+
 // A display's pixel density is an XSETTINGS value, and Chromium follows a
 // change without restarting. Each viewer can then have the density of its own
 // screen. Without xsettingsd the display keeps the density it started with.

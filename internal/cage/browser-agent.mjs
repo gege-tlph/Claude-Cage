@@ -18,7 +18,7 @@ import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOp
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { LoadingPoll } from "./browser-loading.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, displayHasGPU, outputFlags, outputsAccelerated, webGLFlags } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -127,6 +127,11 @@ const flags = [
   // written before this service starts.
   `--lang=${process.env.BROWSER_LANG || "en-US"}`,
 ];
+let displayServer = "";
+try {
+  displayServer = readFileSync("/etc/systemd/system/browser-display.service", "utf8");
+} catch {}
+flags.push(...webGLFlags(flags, displayHasGPU(gpuOutputs, displayServer)));
 const freshProfile = !existsSync("/home/cage-browser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
 const chrome = spawn(browserBinary, flags, {

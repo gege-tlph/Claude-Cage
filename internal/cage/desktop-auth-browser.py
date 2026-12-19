@@ -157,6 +157,32 @@ def clean_environment(env=None):
     return {k: v for k, v in source.items() if not k.upper().startswith("CAGE_")}
 
 
+# Chromium keeps WebGL off on Mesa's software driver (llvmpipe). On a display
+# without a 3D device these allow it, with compositing and raster in software
+# (display-density.mjs, the workbench browser).
+SOFTWARE_GL_FLAGS = ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"]
+
+
+def display_has_gpu(display, heads_file="/run/gpu-display/heads.json",
+                    session_file="/usr/local/libexec/claude-desktop-session"):
+    # A GPU output draws with the host's GPU when gpu-display's listing says
+    # so. Any other display is a VNC server, with a 3D device only when it
+    # was started with a render node.
+    number = re.fullmatch(r":(\d+)(?:\.\d+)?", display or "")
+    try:
+        with open(heads_file, encoding="utf-8") as f:
+            listing = json.load(f)
+        if number and any(str(head.get("display")) == number.group(1) for head in listing.get("heads", [])):
+            return listing.get("accelerated") is not False
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    try:
+        with open(session_file, encoding="utf-8") as f:
+            return re.search(r"\s-rendernode\s", f.read()) is not None
+    except OSError:
+        return False
+
+
 def browser_flags(profile_dir, lang):
     # This is an interactive browser without a debugging transport. Keep
     # Chromium's own Blink defaults and isolate the account and network.
@@ -164,9 +190,15 @@ def browser_flags(profile_dir, lang):
         "--user-data-dir=" + str(profile_dir),
         "--disable-quic",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        # CAGE_PROFILE_BROWSER_FLAGS
     ]
     if not native_language(lang):
         flags.append("--lang=" + lang)
+    # A renderer chosen in the environment profile, or WebGL turned off
+    # there, is left as chosen.
+    chosen = any(re.match(r"--(?:use-gl=|use-angle=|disable-webgl$|disable-3d-apis$)", flag) for flag in flags)
+    if not chosen and not display_has_gpu(os.environ.get("DISPLAY")):
+        flags += SOFTWARE_GL_FLAGS
     return flags
 
 
