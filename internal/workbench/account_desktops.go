@@ -98,6 +98,15 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		s.sharedDesktopClipboard(w, r, id)
 		return
 	case "vnc":
+		// The account's own browser is minimized while nobody views it.
+		if owner := list.displayOwner(id); owner != nil && owner.BrowserProfile && owner.BrowserInstanceID == id {
+			release, err := s.acquireAccountBrowser(id)
+			if err != nil {
+				http.Error(w, "无法恢复账号浏览器画面，请重新连接", http.StatusBadGateway)
+				return
+			}
+			defer release()
+		}
 		s.streamDesktopSocket(w, r, run+"/vnc.sock")
 		return
 	case "vnc-credentials":
@@ -106,7 +115,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		// A session with a settings manager renders at the density its viewer
 		// names. One started by an earlier version keeps 96 DPI: its viewer
 		// sizes the display in CSS pixels.
-		b, err := s.guest(ctx, "systemctl is-active --quiet desktop-"+id+".service && cat "+run+`/password && { if test -S "$HOME/.local/share/desktop-profiles/`+id+`/home/.cache/input-method/input.sock"; then printf 1; else printf 0; fi; } && if test -f `+run+`/xsettings.pid; then printf ' %s' "$(cat `+run+`/base-display-scale 2>/dev/null)"; fi`)
+		b, err := s.guestQuick(ctx, "systemctl is-active --quiet desktop-"+id+".service && cat "+run+`/password && { if test -S "$HOME/.local/share/desktop-profiles/`+id+`/home/.cache/input-method/input.sock"; then printf 1; else printf 0; fi; } && if test -f `+run+`/xsettings.pid; then printf ' %s' "$(cat `+run+`/base-display-scale 2>/dev/null)"; fi`)
 		reply, ok := accountDesktopCredentials(b)
 		if err != nil || !ok {
 			http.Error(w, "此 Desktop 尚未启动", 409)
@@ -339,6 +348,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	}
 	if action == "start" {
 		s.watchDesktopLogins()
+	}
+	if action == "delete" {
+		s.accountBrowserViews.Delete(instance)
 	}
 	return nil
 }

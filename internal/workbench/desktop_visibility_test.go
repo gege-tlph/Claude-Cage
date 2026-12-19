@@ -6,6 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +210,169 @@ func TestDesktopFailedRestoreReleasesItsViewer(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("viewer leaked after failure")
+	}
+}
+
+func TestAccountBrowserBackgroundWithTwoViewersAndOtherAccounts(t *testing.T) {
+	s := testServer(t)
+	firstID, secondID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	type change struct {
+		id    string
+		shown bool
+	}
+	changes := make(chan change, 16)
+	s.accountBrowserUpdate = func(id string, show bool) error {
+		changes <- change{id, show}
+		return nil
+	}
+	want := func(id string, show bool) {
+		t.Helper()
+		select {
+		case got := <-changes:
+			if got != (change{id, show}) {
+				t.Fatalf("unexpected visibility change %+v", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing visibility change for %s, show=%v", id, show)
+		}
+	}
+	view := func(id string) func() {
+		release, err := s.acquireAccountBrowser(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	one := view(firstID)
+	want(firstID, true)
+	two := view(firstID)
+	one()
+	s.observeAccountBrowser(secondID, 1)
+	want(secondID, false)
+	two()
+	again := view(firstID)
+	other := view(secondID)
+	want(secondID, true)
+	other()
+	want(secondID, false)
+	again()
+	want(firstID, false)
+}
+
+// The script only touches a display that runs the browser without Desktop,
+// restores only what it minimized, and reaches the display inside the unit.
+func TestAccountBrowserVisibilityScriptRunsInsideTheUnit(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	id := strings.Repeat("c", 24)
+	run := filepath.ToSlash(t.TempDir())
+	// Functions in place of the guest's programs: sudo prints what it runs.
+	stubs := "systemctl() { cat " + run + "/main-pid; }\nsudo() { cat >/dev/null; printf '%s\\n' \"$*\"; }\n"
+	visibility := func(show bool) string {
+		t.Helper()
+		script := strings.ReplaceAll(accountBrowserVisibilityScript(id, show), "/run/desktop-"+id, run)
+		out, err := exec.Command(bash, "--noprofile", "--norc", "-c", stubs+script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("show=%v: %v %s", show, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(run, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main-pid", "4242\n")
+	if got := visibility(false); got != "" {
+		t.Fatalf("a display with Desktop was changed: %s", got)
+	}
+	write("browser-only", "")
+	enter := "-n nsenter --target 4242 --mount --net --setuid "
+	if got := visibility(false); !strings.HasPrefix(got, enter) || !strings.HasSuffix(got, "/usr/bin/python3 -I - false "+run) {
+		t.Fatalf("hide: %s", got)
+	}
+	if got := visibility(true); got != "" {
+		t.Fatalf("restored with nothing minimized: %s", got)
+	}
+	write("hidden-windows.json", "{}")
+	if got := visibility(true); !strings.HasPrefix(got, enter) || !strings.HasSuffix(got, "/usr/bin/python3 -I - true "+run) {
+		t.Fatalf("show: %s", got)
+	}
+	write("main-pid", "0\n")
+	if got := visibility(true); got != "" {
+		t.Fatalf("ran without the unit: %s", got)
+	}
+}
+
+func TestAccountBrowserMemoryPressureSkipsActiveAndRecentlyHidden(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	s.accountBrowserUpdate = func(string, bool) error { return nil }
+	release, err := s.acquireAccountBrowser(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.accountBrowserView(id)
+	future := time.Now().Add(10 * time.Minute)
+	if v.takeIdle(future) {
+		t.Fatal("active display selected for reclaim")
+	}
+	release()
+	if err := v.apply(s.accountVisibility(id, v)); err != nil {
+		t.Fatal(err)
+	}
+	if v.takeIdle(time.Now()) {
+		t.Fatal("short switch evicted the warm working set")
+	}
+	if !v.takeIdle(future) || v.takeIdle(future.Add(time.Hour)) {
+		t.Fatal("an idle account should be trimmed once per hidden period")
+	}
+}
+
+// Only a minimized browser-only display with at least 32 MiB of file cache
+// beyond shared memory is asked to drop cache, and never to swap.
+func TestIdleBrowserReclaimAsksOnlyForColdCache(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	id := strings.Repeat("d", 24)
+	run, group := filepath.ToSlash(t.TempDir()), filepath.ToSlash(t.TempDir())
+	script := strings.NewReplacer("/run/desktop-"+id, run, "/sys/fs/cgroup/system.slice/desktop-"+id+".service", group).Replace(idleBrowserReclaim(id))
+	// sudo records what it would write.
+	written := filepath.Join(t.TempDir(), "written")
+	stubs := "sudo() { { printf '%s: ' \"$*\"; cat; } > '" + filepath.ToSlash(written) + "'; }\n"
+	reclaim := func() string {
+		t.Helper()
+		os.Remove(written)
+		out, err := exec.Command(bash, "--noprofile", "--norc", "-c", stubs+script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		data, _ := os.ReadFile(written)
+		return strings.TrimSpace(string(data))
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(group, "memory.reclaim", "")
+	write(group, "memory.stat", "anon 1000\nfile 50331648\nshmem 16777216\n")
+	write(run, "hidden-windows.json", "{}")
+	if got := reclaim(); got != "" {
+		t.Fatalf("a display with Desktop was trimmed: %s", got)
+	}
+	write(run, "browser-only", "")
+	if got := reclaim(); got != "-n /usr/bin/tee "+group+"/memory.reclaim: 32M swappiness=0" {
+		t.Fatalf("cold cache not trimmed: %q", got)
+	}
+	write(group, "memory.stat", "anon 1000\nfile 50331648\nshmem 16777217\n")
+	if got := reclaim(); got != "" {
+		t.Fatalf("trimmed under 32 MiB of cache: %s", got)
 	}
 }

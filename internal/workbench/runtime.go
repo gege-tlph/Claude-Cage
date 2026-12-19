@@ -305,6 +305,7 @@ func (s *Server) monitor(ctx context.Context) {
 
 func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	timing := s.startMonitorTiming()
+	healthy := false
 	if s.op.TryLock() {
 		*skipped = 0
 		if !s.busy() {
@@ -317,6 +318,7 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 				_ = s.attach()
 			} else {
 				s.monitorHealthTick(token, healthFailures)
+				healthy = *healthFailures == 0
 			}
 			timing.stage("environment_health")
 		} else {
@@ -329,6 +331,9 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	}
 	timing.stages = append(timing.stages, fmt.Sprintf("consecutive_lock_skips=%d", *skipped))
 	s.recordMonitorTiming("environment", timing)
+	if healthy {
+		s.trimIdleBrowser(s.lifetimeContext())
+	}
 }
 
 func (s *Server) runCage(args ...string) error {

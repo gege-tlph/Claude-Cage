@@ -128,6 +128,10 @@ type ResourceSample struct {
 	// /proc/meminfo name, and the programs using most of it.
 	parts    map[string]uint64
 	programs []memoryProgram
+	// reclaimIncomplete: the memory stall, swap or balloon figures are
+	// missing, so zero cannot be told from unknown. Such a sample is still
+	// shown and can restore memory, but never shrinks it.
+	reclaimIncomplete bool
 }
 
 // memoryProgram is every process with one comm: their anonymous memory with
@@ -270,6 +274,7 @@ func parseResources(data []byte) (ResourceSample, error) {
 			if err != nil || n > 1<<40 {
 				return s, errors.New("invalid balloon observation")
 			}
+			seen[key] = true
 			if key == "balloon_inflate" {
 				inflated = n
 			}
@@ -310,7 +315,11 @@ func parseResources(data []byte) (ResourceSample, error) {
 		case "some":
 			for _, value := range f[1:] {
 				if strings.HasPrefix(value, "avg10=") {
-					s.Stall, _ = strconv.ParseFloat(strings.TrimPrefix(value, "avg10="), 64)
+					var e error
+					s.Stall, e = strconv.ParseFloat(strings.TrimPrefix(value, "avg10="), 64)
+					if e == nil {
+						seen["memory_psi"] = true
+					}
 				}
 			}
 			s.MemoryStall300, _ = psiAverage(f[1:], "avg300")
@@ -357,8 +366,11 @@ func parseResources(data []byte) (ResourceSample, error) {
 	if !seen["MemAvailable"] || !seen["oom_kill"] || s.Total < 256<<20 || s.Available > s.Total || s.SwapFree > s.SwapTotal || len(s.Boot) != 36 || math.IsNaN(s.Stall) || s.Stall < 0 || s.Stall > 100 {
 		return s, errors.New("incomplete guest resource observation")
 	}
+	validPageSize := pageSize >= 4096 && pageSize <= 65536 && pageSize&(pageSize-1) == 0
+	s.reclaimIncomplete = !seen["memory_psi"] || !seen["SwapTotal"] || !seen["SwapFree"] ||
+		!seen["balloon_inflate"] || !seen["balloon_deflate"] || !validPageSize
 	if inflated != 0 || deflated != 0 {
-		if inflated < deflated || pageSize < 4096 || pageSize > 65536 || pageSize&(pageSize-1) != 0 {
+		if inflated < deflated || !validPageSize {
 			return s, errors.New("invalid balloon counters")
 		}
 		s.Balloon = (inflated - deflated) * pageSize
@@ -412,15 +424,24 @@ func (p *memoryPolicy) resetTimers() {
 	p.hostCalmSince = time.Time{}
 }
 
+// memoryBudget is the smallest balloon target that keeps the used memory and
+// its headroom, in whole 256 MiB steps rounded up to the byte. The target is
+// the whole VM less the balloon, so it also holds what the guest kernel set
+// aside at boot (maximum - (Total + Balloon)), which MemTotal leaves out.
+func (s ResourceSample) memoryBudget(maximum uint64) uint64 {
+	const unit = uint64(256 << 20)
+	reserved := maximum - min(maximum, s.Total+s.Balloon)
+	used := reserved + s.used()
+	reserve := max(uint64(1<<30), used/4)
+	return min(maximum, max(min(uint64(2<<30), maximum), (used+reserve+unit+unit-1)/unit*unit))
+}
+
 func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) uint64 {
 	if p.keep {
 		return p.maximum
 	}
 	const mib = uint64(1 << 20)
-	used := s.used()
-	reserve := max(uint64(1<<30), used/4)
-	// Kernel bookkeeping and balloon pages are absent from MemTotal.
-	desired := min(p.maximum, max(min(uint64(2<<30), p.maximum), ((used+reserve+256*mib+255*mib)/(256*mib))*(256*mib)))
+	desired := s.memoryBudget(p.maximum)
 	pressure := s.Available < max(uint64(512*mib), s.Total/8) || s.Stall >= 1
 	if !hostPressure {
 		p.hostPressureSince = time.Time{}
@@ -440,7 +461,7 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 		return p.target
 	}
 	p.hostCalmSince = time.Time{}
-	if pressure || desired+512*mib > p.target {
+	if s.reclaimIncomplete || pressure || desired+512*mib > p.target {
 		p.hostPressureSince = time.Time{}
 		return p.target
 	}
