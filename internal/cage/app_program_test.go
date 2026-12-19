@@ -65,3 +65,28 @@ func TestClaudeDesktopProgramFollowsThePackage(t *testing.T) {
 		}
 	}
 }
+
+// Every start refreshes, where Desktop is installed, the scripts that run the
+// program claude-desktop-program finds, after installing that helper: an
+// environment from an earlier version would otherwise keep a fixed path in
+// them until Desktop itself is installed again.
+func TestStartRefreshesTheDesktopScriptsAfterTheProgram(t *testing.T) {
+	script := browserServices()
+	helper := strings.Index(script, "sudo tee "+ClaudeDesktopProgram+" ")
+	if helper < 0 {
+		t.Fatal("start does not install " + ClaudeDesktopProgram)
+	}
+	for name, body := range map[string]string{"claude-desktop-session": claudeDesktopSession, "claude-desktop-open": claudeDesktopOpen} {
+		if !strings.Contains(body, ClaudeDesktopProgram) {
+			t.Fatalf("%s does not run %s", name, ClaudeDesktopProgram)
+		}
+		path := "/usr/local/libexec/" + name
+		refresh := strings.Index(script, "if [ -f "+path+" ]; then sudo tee "+path+" >/dev/null <<")
+		if refresh < 0 || !strings.Contains(script[refresh:], body+"\n") || !strings.Contains(script[refresh:], "sudo chmod 0755 "+path+"\nfi\n") {
+			t.Fatalf("start does not refresh %s", path)
+		}
+		if refresh < helper {
+			t.Fatalf("start refreshes %s before installing %s", path, ClaudeDesktopProgram)
+		}
+	}
+}
