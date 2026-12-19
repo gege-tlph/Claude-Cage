@@ -2,9 +2,8 @@
    things move in whole units of the mark's grid and in steps; the scene
    moves with `translate`, so the crab's own moods (transform) carry on. */
 
-/* The hat may reach past the mark's box, on the home page and in the
-   sidebar alike. */
-.cage-mark:is(.holiday-mark, .holiday-small) { overflow: visible; }
+/* The hat may reach past the mark's box. */
+.cage-mark.holiday-mark { overflow: visible; }
 
 .holiday-follows .holiday-red { fill: #d4302c; }
 .holiday-follows .holiday-dark { fill: #9e1f1b; }

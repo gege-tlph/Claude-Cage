@@ -1,8 +1,8 @@
 // The holiday egg (holiday-logo.jsx): on Christmas Eve and Christmas Day,
 // on New Year's Eve and New Year's Day, and on the Spring Festival's eve and
-// first day, the crab wears the holiday's hat. On the home page it breaks
-// out of its cage for the day and the greeting's quip is a holiday one; in
-// the sidebar it only wears the hat. Every other day nothing of it shows.
+// first day, the home page's crab wears the holiday's hat, breaks out of its
+// cage for the day and the greeting's quip is a holiday one. The sidebar's
+// mark stays as it is. Every other day nothing of it shows.
 // Days follow this computer's local date.
 
 // The Spring Festival's first day (正月初一) by year, month and day, from

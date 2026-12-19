@@ -37,10 +37,9 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
         && Boolean(wear.compareDocumentPosition(svg.querySelector(".cage-mark-frame")) & Node.DOCUMENT_POSITION_FOLLOWING);
     };
     assert.ok(await mark.evaluate(behind), `${holiday}: hat pressed in the cage`);
-    // The sidebar's mark wears the pressed hat too, and stays still.
-    const small = page.locator(`.sidebar-brand .holiday-small.holiday-${holiday}`);
-    assert.ok(await small.evaluate(behind), `${holiday}: sidebar hat`);
-    assert.equal(await small.evaluate(svg => [...svg.querySelectorAll("*")].some(node => getComputedStyle(node).animationName !== "none")), false, `${holiday}: sidebar still`);
+    // The sidebar's mark stays as it is.
+    assert.equal(await page.locator(".sidebar-brand .cage-mark").count(), 1, `${holiday}: sidebar mark`);
+    assert.equal(await page.locator(".sidebar-brand [class*=holiday]").count(), 0, `${holiday}: sidebar plain`);
     await page.locator(`.home-greeting .holiday-mark.holiday-escape`).waitFor();
     await page.locator(`.home-greeting .holiday-mark.holiday-out.holiday-show`).waitFor({ timeout: 8000 });
     // Out of the cage the hat is worn, over the cage.
@@ -71,7 +70,7 @@ if (!holidayOn(new Date())) {
   const { browser, page, errors } = await open("");
   try {
     await page.locator(".home-greeting .welcome-logo").waitFor();
-    assert.equal(await page.locator(".holiday-mark, .holiday-small").count(), 0);
+    assert.equal(await page.locator(".holiday-mark").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

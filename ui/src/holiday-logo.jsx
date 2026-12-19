@@ -36,14 +36,6 @@ function Wear({ holiday, pressed = false }) {
   </g>;
 }
 
-// The sidebar's mark on a holiday: the crab in its cage, its hat pressed
-// under the roof, still. Any other day, the plain mark.
-export function HolidayMark({ className = "" }) {
-  const holiday = todaysHoliday();
-  if (!holiday) return <CageLogo className={className} />;
-  return <CageLogo className={`${className} holiday-small holiday-${holiday}`} inside={<Wear holiday={holiday} pressed />} />;
-}
-
 // The home page's mark on a holiday (holiday.mjs): the crab in its hat,
 // pressed under the cage's roof. At the first arrival it waves
 // (cage-logo.jsx hello), then breaks out of the cage (holiday.mjs
