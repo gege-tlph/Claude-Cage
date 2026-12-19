@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { createWorkbench } from "./workbench-fixture.mjs";
+import { holidayOn } from "../src/holiday.mjs";
+
+// The holiday egg (holiday-logo.jsx): the development server takes the
+// holiday from the address, so this runs on any day. The crab waves, breaks
+// out, then snow falls or fireworks go off; the quip is a holiday one.
+// Without motion it is out at once. An ordinary day shows the plain mark.
+const base = (process.env.CAGE_UI_URL || "http://127.0.0.1:5198/").replace(/\/?$/, "/");
+const lines = {
+  christmas: ["圣诞特赦：小螃蟹放风一天", "笼门没锁，圣诞老人干的", "今年的 bug 都打包寄给圣诞老人了", "小螃蟹戴好帽子，横着去过节了", "平安夜，愿你的代码平平安安", "圣诞老人也在排队等编译"],
+  newyear: ["新年大赦：小螃蟹出笼一天", "新的一年，bug 少一点，头发多一点", "旧年的 TODO，就留在旧年吧", "跨年请远离生产环境", "新年第一个 commit，写点好的", "小螃蟹出去看烟花了，笼子替它值班"],
+};
+
+async function open(query, { reduced = false } = {}) {
+  return createWorkbench({
+    url: `${base}${query}`,
+    clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows" },
+    async beforeNavigate(page, state) {
+      if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+      Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 3600000).toISOString() } } });
+      await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: { fresh: false, available: false } }));
+    },
+  });
+}
+
+for (const holiday of ["christmas", "newyear"]) {
+  const { browser, page, errors } = await open(`?holiday=${holiday}`);
+  try {
+    const mark = page.locator(`.home-greeting .holiday-mark.holiday-${holiday}`);
+    await mark.waitFor();
+    assert.ok(await mark.locator(".holiday-hat rect").count() > 0, `${holiday}: hat`);
+    await page.locator(`.home-greeting .holiday-mark.holiday-escape`).waitFor();
+    await page.locator(`.home-greeting .holiday-mark.holiday-out.holiday-show`).waitFor({ timeout: 8000 });
+    const show = holiday === "christmas" ? ".holiday-flake" : ".holiday-burst";
+    assert.ok(await mark.locator(show).count() > 0, `${holiday}: show`);
+    const quip = await page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
+    assert.ok(lines[holiday].includes(quip), `${holiday}: quip ${quip}`);
+    assert.deepEqual(errors, [], holiday);
+  } finally {
+    await browser.close();
+  }
+}
+
+{
+  const { browser, page, errors } = await open("?holiday=christmas", { reduced: true });
+  try {
+    await page.locator(".home-greeting .holiday-mark.holiday-out").waitFor();
+    assert.equal(await page.locator(".holiday-escape").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+if (!holidayOn(new Date())) {
+  const { browser, page, errors } = await open("");
+  try {
+    await page.locator(".home-greeting .welcome-logo").waitFor();
+    assert.equal(await page.locator(".holiday-mark").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+console.log("holiday egg smoke passed");
