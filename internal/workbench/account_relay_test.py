@@ -5,6 +5,7 @@ import runpy
 import select
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,103 @@ class AccountDNSTest(unittest.IsolatedAsyncioTestCase):
                 udp.datagram_received(bytes(2) + question, expected[0][1])
                 self.assertEqual(await asyncio.wait_for(answers.get(), 2), expected[0])
                 self.assertCountEqual(received, [question, other, question])
+
+    async def test_datagrams_go_to_the_route_or_are_refused(self):
+        script = Path(__file__).with_name("account-relay.py")
+        requests = []
+
+        async def upstream(reader, writer):
+            # The host: 8.8.8.8 answers, every other address is refused.
+            try:
+                requests.append((await reader.readuntil(b"\r\n\r\n")).split(b"\r\n", 1)[0])
+                if len(requests) == 1:
+                    writer.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                    return
+                writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+                while True:
+                    size = int.from_bytes(await reader.readexactly(2), "big")
+                    body = await reader.readexactly(size)
+                    if body[3:7] == bytes([8, 8, 8, 8]):
+                        reply = size.to_bytes(2, "big") + body
+                        writer.write(reply[:5])
+                        await writer.drain()
+                        await asyncio.sleep(0.01)
+                        writer.write(reply[5:])
+                    else:
+                        writer.write(b"\x00\x09\x01" + body[1:9])
+            except asyncio.IncompleteReadError:
+                pass
+            finally:
+                writer.close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            endpoint = str(Path(directory) / "route.sock")
+            with patch.object(sys, "argv", [str(script), endpoint, "", "", "18962"]):
+                relay = runpy.run_path(str(script))
+            kernel, device = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            kernel.setblocking(False)
+            device.setblocking(False)
+            loop = asyncio.get_running_loop()
+            datagrams = relay["Datagrams"](device.fileno())
+            local = datagrams.LOCAL
+
+            def send(local_port, remote, port, payload, sender=local, fragment=0x4000):
+                size = 8 + len(payload)
+                head = relay["ipv4"](17, sender, socket.inet_aton(remote), size)
+                head = head[:6] + fragment.to_bytes(2, "big") + head[8:]
+                kernel.send(head + struct.pack("!HHHH", local_port, port, size, 0) + payload)
+
+            async def arrived():
+                packet = await asyncio.wait_for(loop.sock_recv(kernel, 65535), 3)
+                self.assertEqual(relay["checksum"](packet[:20]), 0)
+                self.assertEqual(packet[16:20], local)
+                self.assertEqual(int.from_bytes(packet[2:4], "big"), len(packet))
+                return packet
+
+            def refused(packet, local_port, remote, port):
+                self.assertEqual((packet[9], packet[20], packet[21]), (1, 3, 3))
+                self.assertEqual(relay["checksum"](packet[20:]), 0)
+                about = packet[28:]
+                self.assertEqual((about[9], about[12:16], about[16:20]), (17, local, socket.inet_aton(remote)))
+                self.assertEqual(struct.unpack("!HH", about[20:24]), (local_port, port))
+
+            async with await asyncio.start_unix_server(upstream, endpoint):
+                loop.add_reader(device, datagrams.readable)
+                try:
+                    # The route is closed: the program hears so, now and for
+                    # the next datagrams, without another request each time.
+                    send(4000, "8.8.8.8", 443, b"early")
+                    refused(await arrived(), 4000, "8.8.8.8", 443)
+                    send(4000, "8.8.8.8", 443, b"early")
+                    refused(await arrived(), 4000, "8.8.8.8", 443)
+                    self.assertEqual(requests, [b"GET /udp HTTP/1.1"])
+                    datagrams.closed_until = 0
+                    # What comes before the stream is up is held, in order.
+                    for payload in (b"one", b"", b"x" * 60000):
+                        send(4001, "8.8.8.8", 443, payload)
+                    for payload in (b"one", b"", b"x" * 60000):
+                        packet = await arrived()
+                        self.assertEqual(packet[12:16], socket.inet_aton("8.8.8.8"))
+                        self.assertEqual(struct.unpack("!HHHH", packet[20:28]), (443, 4001, 8 + len(payload), 0))
+                        self.assertEqual(packet[28:], payload)
+                    send(4002, "1.1.1.1", 443, b"no")
+                    refused(await arrived(), 4002, "1.1.1.1", 443)
+                    # Private, DNS, multicast, spoofed and partial ones stay.
+                    send(4003, "10.0.0.1", 443, b"no")
+                    send(4003, "8.8.8.8", 53, b"no")
+                    send(4003, "224.0.0.251", 5353, b"no")
+                    send(4003, "8.8.8.8", 443, b"no", sender=socket.inet_aton("10.0.0.2"))
+                    send(4003, "8.8.8.8", 443, b"no", fragment=0x2000)
+                    send(4003, "8.8.8.8", 443, b"last")
+                    self.assertEqual((await arrived())[28:], b"last")
+                    self.assertEqual(len(requests), 2)
+                finally:
+                    loop.remove_reader(device)
+                    if datagrams.writer:
+                        datagrams.writer.close()
+                    await asyncio.sleep(0.05)
+                    kernel.close()
+                    device.close()
 
     async def test_dns_survives_busy_connections_and_identifies_udp(self):
         script = Path(__file__).with_name("account-relay.py")

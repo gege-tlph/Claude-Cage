@@ -7944,6 +7944,7 @@
   "环境公网 UDP：经出口节点转发": "Environment public UDP: forwarded through the exit node",
   "环境公网 IPv6、ICMP：阻断": "Environment public IPv6 and ICMP: blocked",
   "UDP 已启用": "UDP enabled",
+  "UDP 的来源地址不是这条线路的出口地址": "UDP does not leave from this route's exit address",
   "1200 字节的 UDP 检测包没有收到有效回复": "No valid reply to the 1200-byte UDP test packets",
   "UDP 检测包没有收到有效回复": "No valid reply to the UDP test packets",
   "代理核心没有 UDP 入口": "The proxy core has no UDP entry",

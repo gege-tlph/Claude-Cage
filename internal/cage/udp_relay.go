@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/shadowudp"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 )
 
@@ -31,12 +32,15 @@ import (
 // socket to its first destination; with shared off, each destination gets a
 // socket of its own, which every route handles.
 type udpRelay struct {
-	entry  netip.AddrPort
-	key    []byte
-	shared bool
-	watch  *udpWatch // nil: nobody watches (a probe's own relay)
-	mu     sync.Mutex
-	assocs map[udpAssocKey]*udpAssoc
+	entry netip.AddrPort
+	key   []byte
+	// account is set instead of key for the entry of an account's route. It
+	// keeps sessions: one for each host socket.
+	account *managedproxy.AccountUDPEntry
+	shared  bool
+	watch   *udpWatch // nil: nobody watches (a probe's own relay)
+	mu      sync.Mutex
+	assocs  map[udpAssocKey]*udpAssoc
 }
 
 type udpAssocKey struct {
@@ -49,7 +53,9 @@ type udpAssoc struct {
 	relay *udpRelay
 	key   udpAssocKey
 	conn  *net.UDPConn
-	flows map[netip.AddrPort]*udpFlow // relay.mu
+	// session is nil for the environment's entry, which has none.
+	session *shadowudp.Session
+	flows   map[netip.AddrPort]*udpFlow // relay.mu
 }
 
 // udpFlow is one guest socket's exchange with one destination.
@@ -67,7 +73,7 @@ const (
 	udpTagSize  = 16
 	// udpAddressSize is the Shadowsocks address of an IPv4 destination.
 	udpAddressSize = 1 + 4 + 2
-	udpMaxPayload  = 65507 - udpSaltSize - udpAddressSize - udpTagSize
+	udpMaxPayload  = 65507 - shadowudp.Overhead // the larger of the two entries'
 	// udpFlowQueue holds received datagrams the guest has not taken yet;
 	// further ones are dropped, as a full socket buffer would.
 	udpFlowQueue = 256
@@ -78,6 +84,11 @@ const (
 
 func newUDPRelay(entry managedproxy.UDPEntry, shared bool) *udpRelay {
 	return &udpRelay{entry: entry.Address(), key: shadowsocksKey(entry.Password), shared: shared, assocs: map[udpAssocKey]*udpAssoc{}}
+}
+
+// newAccountUDPRelay sends to the core's entry for one account route.
+func newAccountUDPRelay(entry managedproxy.AccountUDPEntry, shared bool) *udpRelay {
+	return &udpRelay{entry: entry.Address(), account: &entry, shared: shared, assocs: map[udpAssocKey]*udpAssoc{}}
 }
 
 // shadowsocksKey is the key of a password (EVP_BytesToKey with MD5, as the
@@ -103,7 +114,11 @@ func (r *udpRelay) datagramCipher(salt []byte) (cipher.AEAD, error) {
 // zeroNonce: every datagram has its own salt, so its own key.
 var zeroNonce [12]byte
 
-func (r *udpRelay) seal(destination netip.AddrPort, payload []byte) ([]byte, error) {
+func (a *udpAssoc) seal(destination netip.AddrPort, payload []byte) ([]byte, error) {
+	if a.session != nil {
+		return a.session.Seal(destination, payload), nil
+	}
+	r := a.relay
 	packet := make([]byte, udpSaltSize, udpSaltSize+udpAddressSize+len(payload)+udpTagSize)
 	if _, err := rand.Read(packet); err != nil {
 		return nil, err
@@ -120,7 +135,11 @@ func (r *udpRelay) seal(destination netip.AddrPort, payload []byte) ([]byte, err
 }
 
 // open returns a received datagram and the address it came from.
-func (r *udpRelay) open(packet []byte) (from netip.AddrPort, payload []byte, ok bool) {
+func (a *udpAssoc) open(packet []byte) (from netip.AddrPort, payload []byte, ok bool) {
+	if a.session != nil {
+		return a.session.Open(packet)
+	}
+	r := a.relay
 	if len(packet) < udpSaltSize+udpAddressSize+udpTagSize {
 		return from, nil, false
 	}
@@ -157,6 +176,9 @@ func (r *udpRelay) dial(ctx context.Context, destination netip.AddrPort) (*udpFl
 		_ = conn.SetReadBuffer(udpSocketBuffer)
 		_ = conn.SetWriteBuffer(udpSocketBuffer)
 		a = &udpAssoc{relay: r, key: key, conn: conn, flows: map[netip.AddrPort]*udpFlow{}}
+		if r.account != nil {
+			a.session = shadowudp.NewSession(r.account.Server, r.account.Key)
+		}
 		r.assocs[key] = a
 		go a.read()
 	}
@@ -180,7 +202,7 @@ func (a *udpAssoc) read() {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		from, payload, ok := a.relay.open(buf[:n])
+		from, payload, ok := a.open(buf[:n])
 		if !ok || len(payload) == 0 {
 			continue
 		}
@@ -237,7 +259,7 @@ func (f *udpFlow) Write(b []byte) (int, error) {
 	if len(b) > udpMaxPayload {
 		return len(b), nil // too long for one datagram to the entry: lost
 	}
-	packet, err := f.assoc.relay.seal(f.destination, b)
+	packet, err := f.assoc.seal(f.destination, b)
 	if err != nil {
 		return 0, err
 	}

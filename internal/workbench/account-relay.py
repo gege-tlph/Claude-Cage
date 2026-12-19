@@ -1,6 +1,9 @@
 """Route account traffic to its assigned node and local MCP to the host tools socket."""
 
 import asyncio
+import errno
+import fcntl
+import functools
 import os
 import socket
 import struct
@@ -211,6 +214,155 @@ class UDP(asyncio.DatagramProtocol):
                 del self.pending[key]
 
 
+@functools.lru_cache(maxsize=4096)
+def public(address):
+    ip = ipaddress.IPv4Address(address)
+    return ip.is_global and not ip.is_multicast
+
+
+def checksum(data):
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    total = (total >> 16) + (total & 0xFFFF)
+    return ~(total + (total >> 16)) & 0xFFFF
+
+
+def ipv4(protocol, sender, receiver, size):
+    head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + size, 0, 0x4000, 64, protocol, 0, sender, receiver)
+    return head[:10] + struct.pack("!H", checksum(head)) + head[12:]
+
+
+class Datagrams:
+    """UDP between the namespace's uplink and the account's route.
+
+    The host decides: it sends a datagram out through the account's own exit,
+    or has the program told that the port is unreachable, so that it goes on
+    with TCP at once. Frames both ways are a length of what follows, a kind,
+    the local port, the remote IPv4 address and port, and the payload."""
+
+    LOCAL = socket.inet_aton("192.0.2.1")
+    HEAD = struct.Struct("!HBH4sH")
+    DATA, REFUSED = 0, 1
+    HELD = 256
+    UNSENT = 1 << 20
+
+    def __init__(self, device):
+        self.device = device
+        self.writer = None
+        self.opening = None
+        self.held = []
+        self.closed_until = 0
+
+    @classmethod
+    def attach(cls):
+        """The uplink, or None where it is not the relay's to read."""
+        device = -1
+        try:
+            device = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK)
+            # TUNSETIFF with IFF_TUN | IFF_NO_PI, on the existing device.
+            fcntl.ioctl(device, 0x400454CA, struct.pack("16sH22x", b"uplink", 0x1001))
+            return cls(device)
+        except OSError:
+            if device >= 0:
+                os.close(device)
+            return None
+
+    def readable(self):
+        for _ in range(64):
+            try:
+                packet = os.read(self.device, 65535)
+            except OSError as error:
+                if error.errno not in (errno.EAGAIN, errno.EINTR):
+                    asyncio.get_running_loop().remove_reader(self.device)
+                return
+            self.leave(packet)
+
+    def leave(self, packet):
+        if len(packet) < 28 or packet[0] >> 4 != 4 or packet[9] != 17 or packet[12:16] != self.LOCAL:
+            return
+        # The device takes whole datagrams: a fragment is none of them.
+        if int.from_bytes(packet[6:8], "big") & 0x3FFF:
+            return
+        start = (packet[0] & 15) * 4
+        remote = packet[16:20]
+        local, port, size = struct.unpack_from("!HHH", packet, start)
+        if not port or port == 53 or not public(remote) or size < 8 or start + size > len(packet):
+            return
+        head = self.HEAD.pack(size + 1, self.DATA, local, remote, port)
+        self.send(head + packet[start + 8 : start + size], (local, remote, port))
+
+    def send(self, frame, flow):
+        if self.writer is not None:
+            if self.writer.transport.get_write_buffer_size() < self.UNSENT:
+                self.writer.write(frame)
+            return
+        loop = asyncio.get_running_loop()
+        if self.opening is None and loop.time() < self.closed_until:
+            self.refuse(*flow)
+            return
+        if len(self.held) < self.HELD:
+            self.held.append((frame, flow))
+        if self.opening is None:
+            self.opening = loop.create_task(self.exchange())
+
+    async def exchange(self):
+        """One stream to the host. It ends when idle or with the route."""
+        writer = None
+        try:
+            reader, writer, _ = await upstream(b"GET /udp HTTP/1.1\r\nHost: datagrams\r\n\r\n")
+            for frame, _ in self.held:
+                writer.write(frame)
+            self.held = []
+            self.writer = writer
+            waiting = b""
+            while data := await reader.read(1 << 18):
+                waiting = self.arrive(waiting + data)
+        except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+            self.closed_until = asyncio.get_running_loop().time() + 2
+        finally:
+            for _, flow in self.held:
+                self.refuse(*flow)
+            self.held = []
+            self.writer = self.opening = None
+            if writer:
+                writer.close()
+
+    def arrive(self, data):
+        """Delivers the whole frames of data and returns the rest."""
+        at = 0
+        while len(data) - at >= self.HEAD.size:
+            size, kind, local, remote, port = self.HEAD.unpack_from(data, at)
+            end = at + 2 + size
+            if size < self.HEAD.size - 2:
+                raise ValueError("short frame")
+            if len(data) < end:
+                break
+            if kind == self.DATA:
+                self.deliver(local, remote, port, data[at + self.HEAD.size : end])
+            elif kind == self.REFUSED:
+                self.refuse(local, remote, port)
+            at = end
+        return data[at:]
+
+    def deliver(self, local, remote, port, payload):
+        size = 8 + len(payload)
+        if size > 65515:
+            return
+        # A UDP checksum of 0 is none, which IPv4 allows on this last step.
+        self.write(ipv4(17, remote, self.LOCAL, size) + struct.pack("!HHHH", port, local, size, 0) + payload)
+
+    def refuse(self, local, remote, port):
+        about = ipv4(17, self.LOCAL, remote, 8) + struct.pack("!HHHH", local, port, 8, 0)
+        message = struct.pack("!BBHI", 3, 3, 0, 0) + about
+        message = message[:2] + struct.pack("!H", checksum(message)) + message[4:]
+        self.write(ipv4(1, remote, self.LOCAL, len(message)) + message)
+
+    def write(self, packet):
+        try:
+            os.write(self.device, packet)
+        except OSError:
+            pass  # lost, as any datagram may be
+
+
 async def dns_tcp(reader, writer):
     try:
         size = int.from_bytes(await asyncio.wait_for(reader.readexactly(2), 5), "big")
@@ -239,6 +391,9 @@ async def main():
         await asyncio.start_server(host_tools, "127.0.0.1", TOOLS_PORT),
     ]
     os.chmod(LOGIN_SOCKET, 0o660)
+    datagrams = Datagrams.attach()
+    if datagrams:
+        loop.add_reader(datagrams.device, datagrams.readable)
     ended = asyncio.Event()
 
     def controller():

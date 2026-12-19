@@ -120,7 +120,12 @@ func (e *Egress) lookupIPv4(ctx context.Context, host string) []netip.Addr {
 	return found
 }
 
-func probeUDPEntry(ctx context.Context, entry managedproxy.UDPEntry, lookup func(context.Context, string) []netip.Addr) (result UDPProbeResult, err error) {
+func probeUDPEntry(ctx context.Context, entry managedproxy.UDPEntry, lookup func(context.Context, string) []netip.Addr) (UDPProbeResult, error) {
+	return probeUDP(ctx, entry.Port, func(shared bool) *udpRelay { return newUDPRelay(entry, shared) }, lookup)
+}
+
+// probeUDP probes the entry at port, which newRelay sends to.
+func probeUDP(ctx context.Context, port int, newRelay func(shared bool) *udpRelay, lookup func(context.Context, string) []netip.Addr) (result UDPProbeResult, err error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, UDPProbeBudget)
 	var readers sync.WaitGroup
@@ -187,7 +192,7 @@ func probeUDPEntry(ctx context.Context, entry managedproxy.UDPEntry, lookup func
 		}
 	}
 
-	shared := newUDPRelay(entry, true)
+	shared := newRelay(true)
 	for _, server := range udpProbeServers {
 		open(shared, server)
 	}
@@ -240,7 +245,7 @@ func probeUDPEntry(ctx context.Context, entry managedproxy.UDPEntry, lookup func
 				send(true)
 			}
 			if separate == nil && passedAt.IsZero() && elapsed >= udpProbeSeparateAfter {
-				separate = newUDPRelay(entry, false)
+				separate = newRelay(false)
 				for _, server := range udpProbeServers {
 					open(separate, server)
 				}
@@ -284,7 +289,7 @@ func probeUDPEntry(ctx context.Context, entry managedproxy.UDPEntry, lookup func
 		if !kept && !misdelivered && passed.shared && time.Since(passedAt) < udpProbeSharedGrace {
 			continue
 		}
-		result.Route = UDPRoute{IP: passed.ip.String(), Port: entry.Port, Shared: kept}
+		result.Route = UDPRoute{IP: passed.ip.String(), Port: port, Shared: kept}
 		return result, nil
 	}
 }
