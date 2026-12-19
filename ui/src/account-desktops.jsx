@@ -24,7 +24,7 @@ import { BrowserDownloads } from "./browser-downloads";
 import { ProjectDialog } from "./project-dialog";
 import { sendFiles } from "./file-transfer";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
-import { commitDesktopText } from "./desktop-text-input.mjs";
+import { accountTextInput } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { F11, guestKeys } from "./guest-keys.mjs";
@@ -976,17 +976,15 @@ export function DesktopPane({
                     return result;
                   }, value)
                 : undefined,
-              insertText: (text, { committed = false } = {}) => {
-                // A confirmed batch may finish after another pane gains focus.
-                // Both transports here belong to this account and connection.
-                const targetValid = committed ? () => live : valid;
-                if (!native_input) return client.cagePasteContent(Promise.resolve({ text }), undefined, targetValid);
-                return client.cageRunInput(async () => {
-                  if (!targetValid()) throw new Error("输入实例已切换，请重新点击输入框");
-                  const state = await connection.request({ mode: "status" });
-                  return commitDesktopText(connection.request, state, text, targetValid);
-                });
-              },
+              // A confirmed batch may finish after another pane gains focus.
+              // Both transports here belong to this account and connection.
+              // A display without an input relay (a plugin app, a session of
+              // an earlier version) types through its clipboard; text typed
+              // into an account's browser never does.
+              insertText: native_input || account.browser_profile || account.browser_only
+                ? accountTextInput(client, connection.request, committed => live && (committed || current.current.visible))
+                : (text, { committed = false } = {}) =>
+                    client.cagePasteContent(Promise.resolve({ text }), undefined, committed ? () => live : valid),
               pasteContent: (content) => client.cagePasteContent(
                 content,
                 (payload) => {
