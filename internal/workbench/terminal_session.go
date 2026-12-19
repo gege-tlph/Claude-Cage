@@ -50,6 +50,7 @@ type terminalSession struct {
 	cmd                   *exec.Cmd
 	file                  terminalPTY
 	history               []byte
+	historyStorage        []byte // the block a full history slides within (recordOutputLocked)
 	written               uint64 // output bytes read so far; history holds the last of them
 	loginNotice           string
 	loginPending          bool // a Code login may still launch its replacement
@@ -486,6 +487,19 @@ func (t *terminalSession) run() {
 func (t *terminalSession) recordOutputLocked(chunk []byte) {
 	if t.kind == "claude-login" {
 		return
+	}
+	// Once full, the kept output slides within one block with room for
+	// several more reads, instead of taking a new array each time the slid
+	// tail runs out of capacity. Every reader copies what it takes under the
+	// lock, so moving the tail back to the block's start changes nothing
+	// handed out.
+	const slack = terminalHistoryLimit / 4
+	size := len(t.history) + len(chunk)
+	if size > terminalHistoryLimit && size > cap(t.history) && len(chunk) <= slack {
+		if t.historyStorage == nil {
+			t.historyStorage = make([]byte, terminalHistoryLimit+slack)
+		}
+		t.history = t.historyStorage[:copy(t.historyStorage, t.history)]
 	}
 	t.history = append(t.history, chunk...)
 	t.written += uint64(len(chunk))
