@@ -93,23 +93,28 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 			token := s.credentials.Token
 			s.mu.Unlock()
 			data := map[string]string{"url": "https://claude.ai"}
-			if selection.ID != "" {
-				a, err := s.accountForRoute(selection.ID)
+			if selection.ID != "" && s.accountDesktopsSupported() {
+				// In the account's own browser, made for it if needed, on its
+				// route, never in another one (upstream 67548fdf).
+				if !s.op.TryLock() {
+					return errTerminalBusy
+				}
+				defer s.op.Unlock()
+				a, err := s.accountBrowserForLink(selection.ID)
+				if err == nil {
+					err = s.openAccountBrowserPage(ctx, a, "https://claude.ai")
+				}
 				if err != nil {
 					return err
 				}
-				if a.BrowserProfile {
-					// In the account's own browser, on its route, never in
-					// another one (upstream 67548fdf).
-					if !s.op.TryLock() {
-						return errTerminalBusy
-					}
-					defer s.op.Unlock()
-					if err = s.openAccountBrowserPage(ctx, a, "https://claude.ai"); err != nil {
-						return err
-					}
-					s.requestCLIBrowser(hostCLIFocus{Desktop: a.BrowserInstanceID})
-					return c.event(hostCLIEvent{Type: "exit", Message: "Claude 账号已登录，可使用 Claude Code。"})
+				s.requestCLIBrowser(hostCLIFocus{Desktop: a.BrowserInstanceID})
+				return c.event(hostCLIEvent{Type: "exit", Message: "Claude 账号已登录，可使用 Claude Code。"})
+			}
+			if selection.ID != "" {
+				// A server container has no account browsers.
+				a, err := s.accountForRoute(selection.ID)
+				if err != nil {
+					return err
 				}
 				if a.ProxyNodeID != "" {
 					if err = s.ensureAccountNetwork(ctx, a.ID, a.ProxyNodeID, a.ProxyViaID); err != nil {

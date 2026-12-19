@@ -18,6 +18,17 @@ export function isClaudeSignIn(address, explicitLogin = false) {
   } catch { return false; }
 }
 
+// accountKey is an account's ID as a program named it, "" for anything else.
+export const accountKey = value => typeof value === "string" && /^[a-f0-9]{24}$/.test(value) ? value : "";
+
+// accountLink: a page a program opened (guest-open.sh) that belongs in an
+// account browser: a sign-in page (a CLI login names its request), or any
+// page of a program on an account's route, or the account's claude.ai home.
+export function accountLink(input) {
+  return Boolean(input.login || accountKey(input.route) || isClaudeSignIn(input.url) ||
+    accountKey(input.account) && (input.url === "https://claude.ai" || input.url === "https://claude.ai/"));
+}
+
 // Page.navigate answers only once the server starts to respond (#791). A
 // sign-in page behind a slow route can take longer than a browser command
 // may wait, while the window it opened is fine. Wait briefly so an immediate

@@ -1976,6 +1976,8 @@ function App() {
     tabs,
     select,
     accountDesktops,
+    showLoginTab,
+    notify,
     tr,
   };
   useEffect(() => {
@@ -2071,6 +2073,21 @@ function App() {
       const catalog = await desktops?.refresh(true);
       const entry = catalog?.instances?.find(item => item.id === id && item.browser_profile);
       if (entry) await desktops.act(entry, entry.running ? "focus" : "browser");
+    });
+    // A sign-in page a program in the environment opened, or a page of a
+    // program on an account's route (browser-agent.mjs /open-link): only its
+    // ID comes here. It opens in the account's browser, which shows in
+    // front; one that cannot open there opens nowhere else.
+    stream.addEventListener("account-link", async (event) => {
+      let id = "";
+      try { ({ id } = JSON.parse(event.data)); } catch { return; }
+      const state = notificationViewRef.current;
+      try {
+        await state.showLoginTab(await api("/browser/account-link", { id }));
+      } catch (error) {
+        // Another window of the workbench took it.
+        if (error.status !== 404) state.notify(error.message, "error");
+      }
     });
     stream.addEventListener("desktop-update", () => {
       const state = notificationViewRef.current;

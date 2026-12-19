@@ -630,6 +630,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/browser/extensions/upload", s.browserExtensionUpload)
 	mux.HandleFunc("GET /api/client/browser-extensions", s.localBrowserExtensions)
 	mux.HandleFunc("POST /api/client/browser-extensions", s.localBrowserExtensions)
+	mux.HandleFunc("POST /api/browser/account-link", s.browserAccountLink)
 	mux.HandleFunc("POST /api/browser/{action}", s.browser)
 	mux.HandleFunc("POST /api/input/image", s.imageInput)
 	mux.HandleFunc("POST /api/input/text", s.textInput)

@@ -2,12 +2,15 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // The account browser (upstream 3fef1ebc, 67548fdf, b1b9c671): an account's
@@ -16,7 +19,9 @@ import (
 // that display. A first sign-in creates it, without a Desktop. It goes out
 // through the account's route, exit and 前置 as a pair; the route is checked
 // before it opens, and a route that can't be used keeps it closed rather than
-// letting it go out another way.
+// letting it go out another way. Every account has one, the environment's
+// default login and an account on a manual network included: every Claude
+// sign-in page opens in an account browser, never in the workbench browser.
 const (
 	accountBrowserOpener     = "/usr/local/lib/desktop-auth-browser.py"
 	accountBrowserIPPage     = "https://api.ip.sb/ip"
@@ -35,7 +40,6 @@ var (
 	errAccountBrowserPage      = errors.New("在账号浏览器中打开页面失败，原因是账号浏览器没有响应。解决建议：关闭账号浏览器后重新打开。")
 	errAccountBrowserMissing   = errors.New("打开账号浏览器失败，原因是此账号还没有账号浏览器。解决建议：在账号卡片点「账号浏览器」。")
 	errAccountBrowserStart     = errors.New("打开账号浏览器失败，原因是浏览器窗口没有启动。解决建议：重新打开；仍失败时导出诊断包。")
-	errAccountBrowserAccount   = errors.New("打开账号浏览器失败，原因是此账号是环境的默认登录或使用手动网络。解决建议：添加一个账号，再打开它的账号浏览器。")
 	errAccountBrowserLogin     = errors.New("打开账号浏览器失败，原因是此账号的授权还在进行。解决建议：完成或取消授权后再打开。")
 	errAccountBrowserDesktop   = errors.New("打开账号浏览器失败，原因是此账号的 Desktop 正在运行。解决建议：关闭此账号的 Desktop 后再打开。")
 	// The account's Desktop is the default one: a browser display is none.
@@ -44,6 +48,12 @@ var (
 	// (desktop-auth-browser.py keeps it that long).
 	errAccountBrowserResume = errors.New("返回授权页失败，原因是这次授权已结束，或授权页已打开超过 15 分钟。解决建议：在账号卡片重新授权。")
 	errAccountBrowserRecord = errors.New("准备账号浏览器失败，原因是账号记录已变化。解决建议：重新选择账号后再授权。")
+	// A sign-in page of the environment's default login, before it has an
+	// account to open in.
+	errAccountBrowserNoDefault = usererror.Fail("打开登录页", "原因是普通终端还没有账号", "在 Claude 账号管理点「添加账号」", nil)
+	// A manual network is the namespace named by the account's numbered
+	// Desktop; a display of another name has none.
+	errAccountBrowserManualNetwork = usererror.Fail("打开账号浏览器", manualNetworkReason, manualNetworkNext, nil)
 	// Deleting the Desktop would stop the browser the sign-in runs in, and
 	// its page with it (deleteAccountDesktop).
 	errAccountBrowserDeleteLogin = errors.New("删除 Desktop 失败，原因是此 Desktop 的账号正在账号浏览器里授权。解决建议：完成或取消授权后再删除。")
@@ -132,17 +142,21 @@ func (s *Server) addAccountBrowser(ctx context.Context, input accountBrowserInpu
 	return list.desktopEntry(id), restart, nil
 }
 
-// accountBrowserEligible: an account that can have its own browser. The
-// environment's default login and an account on a manual network keep the
-// browser they had.
+// accountBrowserEligible: an account that can have its own browser: every
+// registered one, the environment's default login (普通终端账号) and an
+// account on a manual network included.
 func (a claudeAccount) accountBrowserEligible() bool {
-	return a.Source == "managed" && !a.DesktopDedicatedNetwork
+	return a.Source == "managed" || a.Source == "default"
 }
 
 // configureAccountBrowser registers the account's browser display: its
-// numbered Desktop's, or one of its own (upstream b1b9c671). A Desktop that
-// runs without the browser keeps running; the browser fails to open there
-// until it is closed (linux-account-desktop.sh).
+// numbered Desktop's, or one of its own (upstream b1b9c671). The default
+// Desktop's display has none: an account signed in there, the environment's
+// default login among them, gets a display of its own, on the environment's
+// exit or on the account's own. An account on a manual network gets the
+// display its network is named after (desktop-<display>), never another one.
+// A Desktop that runs without the browser keeps running; the browser fails to
+// open there until it is closed (linux-account-desktop.sh).
 func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountBrowserInput) (string, error) {
 	accountID := input.AccountID
 	if accountID == "" {
@@ -158,7 +172,7 @@ func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountB
 	}
 	a := list.find(accountID)
 	if a == nil || !a.accountBrowserEligible() {
-		return "", errAccountBrowserAccount
+		return "", errAccountBrowserRecord
 	}
 	if a.BrowserProfile {
 		return a.BrowserInstanceID, nil
@@ -170,6 +184,9 @@ func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountB
 	if !validClaudeID(id) {
 		id = a.ID
 		if list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop {
+			if a.DesktopDedicatedNetwork {
+				return "", errAccountBrowserManualNetwork
+			}
 			id = randomToken()[:24]
 		}
 	}
@@ -216,6 +233,143 @@ func (s *Server) prepareAccountBrowser(id, guest string) (claudeAccount, error) 
 		return empty, err
 	}
 	return *list.find(a.ID), nil
+}
+
+// defaultLinkAccount is the account a sign-in page of the environment's
+// default login opens for (a plain terminal, or a program run without an
+// account): the account signed in there now, the 普通终端账号 card first, or
+// else the 普通终端账号 card. defaultSubject is the last reading of the
+// default login.
+func (list claudeAccountList) defaultLinkAccount(defaultSubject string) *claudeAccount {
+	var signedIn, card *claudeAccount
+	for i := range list.Accounts {
+		a := &list.Accounts[i]
+		if defaultSubject != "" && a.signedInByDefault(defaultSubject) && (signedIn == nil || a.Source == "default" && signedIn.Source != "default") {
+			signedIn = a
+		}
+		if a.Source == "default" && card == nil {
+			card = a
+		}
+	}
+	if signedIn != nil {
+		return signedIn
+	}
+	return card
+}
+
+// accountBrowserForLink is the account whose browser a sign-in page, or a
+// page a program on an account's route opened, goes to: the account named,
+// or with none the environment's default login (defaultLinkAccount). It gets
+// its browser here when it has none yet; an account that kept the default
+// directory for Code (keepsDefaultConfig) then signs in to Code in its own,
+// as after 账号浏览器. The caller holds the operation lock.
+func (s *Server) accountBrowserForLink(id string) (claudeAccount, error) {
+	var empty claudeAccount
+	// The pending sign-in of 开始授权 becomes its account here, as when its
+	// terminal starts (prepareAccountBrowser).
+	if pending, err := s.accountForRoute(id); err == nil && id != "" && pending.Source == "" {
+		return s.prepareAccountBrowser(id, id)
+	}
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return empty, err
+	}
+	var a *claudeAccount
+	if id != "" {
+		// A program names its account, or the account's display.
+		if a = list.find(id); a == nil {
+			a = list.displayOwner(id)
+		}
+		if a == nil {
+			return empty, errAccountBrowserRecord
+		}
+	} else if a = list.defaultLinkAccount(m.defaultReading.subject()); a == nil {
+		return empty, errAccountBrowserNoDefault
+	}
+	if a.BrowserProfile {
+		return *a, nil
+	}
+	if _, err = s.configureAccountBrowser(&list, accountBrowserInput{AccountID: a.ID}); err != nil {
+		return empty, err
+	}
+	if err = s.saveClaudeAccounts(list); err != nil {
+		return empty, err
+	}
+	return *list.find(a.ID), nil
+}
+
+// accountLinkID names a page a program in the environment opened, held by
+// the browser controller for the workbench to take (browser-agent.mjs).
+var accountLinkID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// browserAccountLink opens, in an account's browser, a page a program in the
+// environment opened that belongs there (browser-agent.mjs /open-link): a
+// Claude sign-in page, or any page of a program on an account's route. Only
+// the page's ID crossed the event stream; its address comes from the
+// controller here and goes to the account's display on stdin. A page that
+// cannot open there opens nowhere else.
+func (s *Server) browserAccountLink(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !accountLinkID.MatchString(input.ID) {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.accountDesktopsSupported() {
+		http.Error(w, "当前环境不支持账号浏览器", http.StatusNotImplemented)
+		return
+	}
+	s.mu.Lock()
+	ready, token := s.ready, s.credentials.Token
+	s.mu.Unlock()
+	if !ready {
+		http.Error(w, "请先启动工作环境", http.StatusConflict)
+		return
+	}
+	if !s.op.TryLock() {
+		requestError(w, errTerminalBusy)
+		return
+	}
+	defer s.op.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	body, _ := json.Marshal(map[string]string{"id": input.ID})
+	data, err := s.guestAPI(ctx, token, "POST", "/take-link", body)
+	cancel()
+	var link struct {
+		URL     string `json:"url"`
+		Route   string `json:"route"`
+		Account string `json:"account"`
+	}
+	// Taken by another window of the workbench, or expired: nothing to do.
+	if err != nil || json.Unmarshal(data, &link) != nil || link.URL == "" {
+		http.NotFound(w, r)
+		return
+	}
+	owner := link.Route
+	if owner == "" {
+		owner = link.Account
+	}
+	if owner != "" && !validClaudeID(owner) {
+		http.NotFound(w, r)
+		return
+	}
+	a, err := s.accountBrowserForLink(owner)
+	if err == nil {
+		err = s.openAccountBrowserPage(r.Context(), a, link.URL)
+	}
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
 }
 
 // checkAccountBrowserRoute runs, before the browser opens, the check the

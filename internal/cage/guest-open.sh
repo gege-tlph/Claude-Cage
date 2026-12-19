@@ -137,11 +137,9 @@ case "${1:-}" in
         exit $?
       fi
     fi
-    if [ -n "$login" ]; then
-      set -- /login-open "$1" "$login"
-    else
-      set -- /new "$1"
-    fi
+    # The controller sends a sign-in page, or a page of an account's route,
+    # to the account's browser, and opens any other page as a tab.
+    set -- /open-link "$1" "$login"
     ;;
   [a-z]*:*)
     # A plugin's desktop application takes the sign-in links of its schemes.

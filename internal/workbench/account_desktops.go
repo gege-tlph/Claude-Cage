@@ -157,9 +157,9 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 		// Desktop opens on the display it is started on, which then is the
 		// account's numbered Desktop. Its account's browser runs there too
-		// (upstream b1b9c671); a manual network keeps none, and neither does
-		// the only account while it can keep the default directory
-		// (soleCodeAccount).
+		// (upstream b1b9c671), on a manual network too; not for the only
+		// account while it can keep the default directory (soleCodeAccount),
+		// which gets it from its first sign-in.
 		if action == "start" && selected != nil {
 			if selected.DesktopInstanceID != "" && selected.DesktopInstanceID != id {
 				s.claudeAccounts.mu.Unlock()
@@ -339,6 +339,8 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			// The script says so for the 手动网络 (dedicated) and for the
 			// account's route network alike (review S1).
 			switch {
+			case scope == "dedicated" && action == "browser":
+				return errAccountBrowserManualNetwork
 			case scope == "dedicated":
 				return errManualNetworkMissing
 			case action == "browser":

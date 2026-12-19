@@ -237,7 +237,9 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.BrowserProfile && a.BrowserInstanceID == "" {
 			a.BrowserInstanceID = a.DesktopInstanceID
 		}
-		if a.BrowserProfile != (a.BrowserInstanceID != "") || a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) || a.Source != "managed" || a.DesktopDedicatedNetwork ||
+		// Every account may have one: the environment's default login and an
+		// account on a manual network too (account_browser.go).
+		if a.BrowserProfile != (a.BrowserInstanceID != "") || a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) ||
 			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) {
 			return list, errors.New("账号浏览器配置无效，请从备份恢复")
 		}

@@ -400,10 +400,10 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权")
     : conflict ? tr("Desktop 登录身份不符")
     : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
-  // The account browser (upstream 3fef1ebc): not for the 普通终端 account or
-  // one with a manual network. An account on the default Desktop has one in
-  // a display of its own (upstream b1b9c671).
-  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork && !fromTerminal && !profile.desktop_dedicated_network;
+  // The account browser (upstream 3fef1ebc), for every account: the
+  // 普通终端 account's and one on the default Desktop in a display of their
+  // own (upstream b1b9c671), a manual network's in its numbered Desktop's.
+  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork;
   const boundNode = nodeName(proxySources, profile.proxy_node_id) ? profile.proxy_node_id : "";
   const boundFerry = ferryNode(proxySources, boundNode);
   const savedVia = profile.proxy_via_id || "";

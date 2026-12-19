@@ -724,9 +724,9 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 			due = desktopImportDue(list.desktopOwner(id), id, v, changed)
 		}
 		// A numbered Desktop's account signs in to Code in that display's
-		// browser too (upstream b1b9c671). A manual network keeps none, and
-		// neither does the only account while it can keep the default
-		// directory (soleCodeAccount).
+		// browser too (upstream b1b9c671), on a manual network too; not the
+		// only account while it can keep the default directory
+		// (soleCodeAccount), which gets it from its first sign-in.
 		if owner := list.desktopOwner(dest); owner != nil && validClaudeID(dest) && !owner.BrowserProfile && owner.accountBrowserEligible() && !list.soleCodeAccount(owner.ID) {
 			owner.BrowserProfile, owner.BrowserInstanceID = true, dest
 			changed = true

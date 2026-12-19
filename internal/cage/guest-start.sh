@@ -58,7 +58,7 @@ if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install 
   cage_apt_get install -y --no-install-recommends --no-remove chromium-l10n
 fi
 # Publish per-VM control credentials for the browser process and SSH owner only.
-sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_WORKSPACE="$PWD" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
+sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_ACCOUNT_BROWSERS="${CAGE_ACCOUNT_BROWSERS:-}" CAGE_WORKSPACE="$PWD" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
 import json, os, secrets, grp, tempfile
 from pathlib import Path
 def atomic_write(target, text, mode, gid=None):
@@ -98,12 +98,18 @@ d['display_scale'] = scale
 d['dynamic_scale'] = os.path.exists('/usr/bin/xsettingsd')
 scale_file = Path('/etc/workbench/display-scale')
 atomic_write(scale_file, str(scale) + '\n', 0o644)
+# A virtual machine has account browsers: every Claude sign-in page a
+# program opens goes to one (browser-agent.mjs /open-link).
+d['account_browsers'] = os.environ.get('CAGE_ACCOUNT_BROWSERS') == '1'
 d['workspace']=os.environ['CAGE_WORKSPACE']
 yaml=Path(os.environ['CAGE_USER_HOME']) / '.config/workbench/code-server.yaml'
 d['editorPassword']=next(line.split(':',1)[1].strip() for line in yaml.read_text().splitlines() if line.startswith('password:'))
 atomic_write(p, json.dumps(d), 0o640, grp.getgrnam('cage-browser').gr_gid)
 atomic_write(p.with_name('desktop-downloads.json'), json.dumps({'workspace': d['workspace']}), 0o644)
 PYCONTROL
+# With account browsers the workbench browser signs in to no account: the
+# sign-in cookies it kept for accounts before go, at every start.
+if [ "${CAGE_ACCOUNT_BROWSERS:-}" = 1 ]; then sudo rm -rf /home/cage-browser/LoginProfiles; fi
 sudo -u cage-browser env BROWSER_LANG="$BROWSER_LANG" GUEST_THEME="${GUEST_THEME:-}" python3 - <<'PYCODE'
 import json, os
 from pathlib import Path

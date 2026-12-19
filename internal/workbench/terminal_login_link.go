@@ -59,33 +59,23 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a, err := s.accountForRoute(terminal.accountID())
-	if err != nil {
-		requestError(w, err)
-		return
-	}
-	if a.BrowserProfile {
-		// The account's browser starts under the operation lock that also
-		// guards a change of its route or its removal (upstream 67548fdf).
+	if s.accountDesktopsSupported() {
+		// The page opens in the browser of the terminal's account, or of the
+		// environment's default login for a terminal without one, made for it
+		// if needed. It starts under the operation lock that also guards a
+		// change of its route or its removal (upstream 67548fdf), and goes out
+		// through the account's route; there is no other browser to fall back
+		// to.
 		if !s.op.TryLock() {
 			requestError(w, errTerminalBusy)
 			return
 		}
 		defer s.op.Unlock()
-		if a, err = s.accountForRoute(terminal.accountID()); err != nil {
-			requestError(w, err)
-			return
+		a, err := s.accountBrowserForLink(terminal.accountID())
+		if err == nil {
+			err = s.openAccountBrowserPage(r.Context(), a, input.URL)
 		}
-	}
-	login := terminal.id
-	if terminal.loginGuestID != "" {
-		// Match the official CLI helper's login and cleanup key.
-		login = terminal.loginGuestID
-	}
-	if a.BrowserProfile {
-		// It opens the page in the account's browser, which goes out through
-		// the account's route; there is no other browser to fall back to.
-		if err := s.openAccountBrowserPage(r.Context(), a, input.URL); err != nil {
+		if err != nil {
 			requestError(w, err)
 			return
 		}
@@ -95,6 +85,18 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
 		return
+	}
+	// An environment without account browsers (a server container) signs in
+	// in the workbench browser.
+	a, err := s.accountForRoute(terminal.accountID())
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	login := terminal.id
+	if terminal.loginGuestID != "" {
+		// Match the official CLI helper's login and cleanup key.
+		login = terminal.loginGuestID
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()

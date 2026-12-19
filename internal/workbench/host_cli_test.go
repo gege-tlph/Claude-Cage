@@ -456,20 +456,27 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
 		return claudeGuestSnapshot{LoggedIn: true, Email: "fixture@example.test", Organization: "test"}, nil
 	}
-	type openTab struct{ URL, Account string }
+	// Claude opens in the account's own browser, made for it here; the
+	// workbench browser is not asked (no tab of its own).
+	type openTab struct{ URL, Account, Display string }
 	requested := make(chan openTab, 1)
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var opened openTab
-		if r.URL.Path != "/new" || r.Method != "POST" || json.NewDecoder(r.Body).Decode(&opened) != nil {
-			http.Error(w, "invalid guest browser request", 400)
-			return
-		}
-		requested <- opened
-		_, _ = w.Write([]byte(`{"id":"fixture-browser-tab"}`))
+		t.Errorf("the workbench browser opened %s", r.URL.Path)
+		http.Error(w, "unexpected", 400)
 	}))
 	defer guest.Close()
 	s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
 	defer s.browserControl.close()
+	s.desktopAction = func(_ context.Context, instance string, a claudeAccount, action string) error {
+		if action != "browser" || instance != a.BrowserInstanceID || !a.BrowserProfile {
+			t.Errorf("%s %s with %+v", action, instance, a)
+		}
+		return nil
+	}
+	s.accountBrowserSend = func(_ context.Context, a claudeAccount, address string) error {
+		requested <- openTab{URL: address, Account: a.ID, Display: a.BrowserInstanceID}
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	client, err := agentConnect(ctx, s.configPath)
@@ -492,7 +499,7 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 	s.mu.Unlock()
 	pin, err := s.cliPinnedAccount()
 	opened := <-requested
-	if err != nil || !validClaudeID(pin) || opened.URL != "https://claude.ai" || opened.Account != pin || focus.Tab != "fixture-browser-tab" {
+	if err != nil || !validClaudeID(pin) || opened.URL != "https://claude.ai" || opened.Account != pin || focus.Desktop == "" || focus.Desktop != opened.Display {
 		t.Fatalf("pin=%q err=%v tab=%+v guest=%+v", pin, err, focus, opened)
 	}
 	list, err := s.cliAccountRoster()
