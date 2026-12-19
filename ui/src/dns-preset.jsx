@@ -90,9 +90,13 @@ export function DNSCheckResults({ result, onTool }) {
 }
 
 // 设置 · 网络与代理 · 加密 DNS: the first run's check, on the settings draft.
-export function SettingsDNSCheck({ draft, update, disabled }) {
+// Each new request (the checklist's 检查加密 DNS) checks once, as the button.
+export function SettingsDNSCheck({ draft, update, disabled, request = 0 }) {
   const tr = useTranslation();
   const dns = useDNSCheck(draft);
+  useEffect(() => {
+    if (request && !disabled) void dns.check();
+  }, [request]);
   return <div className="dns-check">
     <button type="button" disabled={disabled || dns.checking} onClick={() => dns.check()} title={tr("经所选节点解析 {0}", "deb.debian.org")}>
       {dns.checking && <LoaderCircle size={15} className="spin" />}{tr("检查加密 DNS")}

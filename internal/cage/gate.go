@@ -57,6 +57,8 @@ type GateStatus struct {
 	Counters              GateCounters  `json:"counters"`
 	Connections           int           `json:"connections"`
 	Report                *SafetyReport `json:"report,omitempty"`
+	// The endpoints and reasons of the outage DNSUnavailable reports.
+	DNSFailures []DNSEndpointFailure `json:"dns_failures,omitempty"`
 }
 
 // EgressGate is owned by the hostagent, not by the guest or browser UI.
@@ -248,7 +250,7 @@ func (g *EgressGate) transitionLocked(mode string, fault bool, reason string) []
 	g.epochContext, g.cancel = context.WithCancel(context.Background())
 	g.state.ChangedAt = time.Now().UTC()
 	g.state.Mode, g.state.Fault, g.state.Reason = mode, fault, reason
-	g.state.DNSUnavailable = false
+	g.state.DNSUnavailable, g.state.DNSFailures = false, nil
 	g.leaseDeadline = time.Time{}
 	g.state.Until = time.Time{}
 	if mode == GateClosed {
@@ -503,6 +505,11 @@ func (g *EgressGate) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg,
 	if valid && upstream && ctx.Err() == nil && started.After(g.lastDNSStart) {
 		g.lastDNSStart = started
 		g.state.DNSUnavailable = err != nil
+		g.state.DNSFailures = nil
+		var outage *DNSUnavailableError
+		if errors.As(err, &outage) {
+			g.state.DNSFailures = outage.Endpoints
+		}
 	}
 	g.mu.Unlock()
 	if !valid {

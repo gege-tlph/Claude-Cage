@@ -150,23 +150,36 @@ export function SettingsPanel({
   // went back may be far above them.
   const failureView = useRef(null);
   useEffect(() => { if (reverted) failureView.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [reverted]);
-  // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
+  // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs);
+  // the checklist's 检查加密 DNS also checks it (dnsCheckRequest).
   const dnsSection = useRef(null), advancedSection = useRef(null);
+  const [dnsCheckRequest, setDNSCheckRequest] = useState(0);
   const sidebar = useRef(null);
   // Counts the ← clicks refused while changes wait; the submit bar flashes.
   const [attention, setAttention] = useState(0);
   useSidebarEdge(sidebar);
+  // While 网络与代理 is loading, the sections after the proxy block are
+  // hidden (proxy.css): the scroll waits for 加密 DNS to show, up to 5 s.
   const openDNS = () => {
     setSection("network");
     setTimeout(() => {
       if (!dnsSection.current) return;
       if (advancedSection.current) advancedSection.current.open = true;
       dnsSection.current.open = true;
-      dnsSection.current.scrollIntoView({ block: "nearest" });
+      const until = Date.now() + 5000;
+      const reveal = () => {
+        const shown = dnsSection.current;
+        if (shown?.getClientRects().length) shown.scrollIntoView({ block: "nearest" });
+        else if (shown && Date.now() < until) requestAnimationFrame(reveal);
+      };
+      reveal();
     }, 0);
   };
   useEffect(() => {
-    const show = (event) => { if (event.detail === "dns") openDNS(); };
+    const show = (event) => {
+      if (event.detail === "dns" || event.detail === "dns-check") openDNS();
+      if (event.detail === "dns-check") setDNSCheckRequest((request) => request + 1);
+    };
     window.addEventListener("cage-settings-section", show);
     return () => window.removeEventListener("cage-settings-section", show);
   }, []);
@@ -750,7 +763,7 @@ export function SettingsPanel({
                             placeholder="https://…/dns-query"
                           />
                         </DNSField>
-                        <SettingsDNSCheck draft={draft} update={update} disabled={busy} />
+                        <SettingsDNSCheck draft={draft} update={update} disabled={busy} request={dnsCheckRequest} />
                         <label>
                           {tr("节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）")}
                           <textarea
