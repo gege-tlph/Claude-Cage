@@ -97,6 +97,13 @@ Var PowerShell
 ; JSON spelling of $BusyImage. Both only ever hold one of the fixed relative
 ; images in ProbeApplicationStopped, never a user-chosen path or process name.
 Var BusyImageJson
+; The same for an image that could not be opened for another reason than a
+; sharing or lock violation, and the Win32 error of that probe (#488).
+Var DeniedImage
+Var DeniedImageJson
+Var ProbeError
+; This process's integrity level (RID, 8192 = Medium); see InstallerIntegrity.
+Var InstallerIntegrity
 
 !include "CageInstallerLanguages.nsh"
 !include "CageInstallerLanguageSelection.nsh"
@@ -411,9 +418,12 @@ Function SetDefaultInstallDirectory
   ${EndIf}
 FunctionEnd
 
-; Records the first busy image in $BusyImage and leaves the decision to the caller.
+; Records the first busy image in $BusyImage, or the first image that cannot
+; be opened for another reason in $DeniedImage, with the Win32 error of the
+; probe in $ProbeError, and leaves the decision to the caller.
 !macro ProbeStopped FILE
   ${If} $BusyImage == ""
+  ${AndIf} $DeniedImage == ""
   ${AndIf} ${FileExists} "$INSTDIR\${FILE}"
     ; Exclusive write access also detects images whose VM/controller has no window.
     ; Process exit can precede release of its executable's sharing lock.
@@ -437,17 +447,30 @@ FunctionEnd
       ${EndIf}
       Sleep 100
     ${Loop}
+    StrCpy $ProbeError $2
     Pop $2
     Pop $1
     ${If} $0 == -1
-      ; Only the known relative image is reported. A failed exclusive open
-      ; does not identify which process holds it, so none is named.
-      StrCpy $BusyImage "${FILE}"
-      ; JSON needs each Windows separator escaped; the fixed names contain no
-      ; quotes or control characters.
-      !searchreplace CAGE_BUSY_IMAGE_JSON "${FILE}" "\" "\\"
-      StrCpy $BusyImageJson "${CAGE_BUSY_IMAGE_JSON}"
-      !undef CAGE_BUSY_IMAGE_JSON
+      ; Only 32 (sharing violation) and 33 (lock violation) mean that another
+      ; program holds the image. Access denied (5) comes from the file's
+      ; permissions, its read-only attribute, security software or an
+      ; installer running at low integrity, and is reported as such (#488).
+      ${If} $ProbeError == 32
+      ${OrIf} $ProbeError == 33
+        ; Only the known relative image is reported. A failed exclusive open
+        ; does not identify which process holds it, so none is named.
+        StrCpy $BusyImage "${FILE}"
+        ; JSON needs each Windows separator escaped; the fixed names contain no
+        ; quotes or control characters.
+        !searchreplace CAGE_BUSY_IMAGE_JSON "${FILE}" "\" "\\"
+        StrCpy $BusyImageJson "${CAGE_BUSY_IMAGE_JSON}"
+        !undef CAGE_BUSY_IMAGE_JSON
+      ${Else}
+        StrCpy $DeniedImage "${FILE}"
+        !searchreplace CAGE_DENIED_IMAGE_JSON "${FILE}" "\" "\\"
+        StrCpy $DeniedImageJson "${CAGE_DENIED_IMAGE_JSON}"
+        !undef CAGE_DENIED_IMAGE_JSON
+      ${EndIf}
     ${Else}
       System::Call 'kernel32::CloseHandle(p r0)'
     ${EndIf}
@@ -457,6 +480,8 @@ FunctionEnd
 !macro CheckStopped FILE
   StrCpy $BusyImage ""
   StrCpy $BusyImageJson ""
+  StrCpy $DeniedImage ""
+  StrCpy $DeniedImageJson ""
   !insertmacro ProbeStopped "${FILE}"
   ${If} $BusyImage != ""
     StrCpy $HelperExit "application_file_in_use"
@@ -467,17 +492,75 @@ FunctionEnd
 !endif
     SetErrorLevel 2
     Abort "$(CageSetupStop)"
+  ${ElseIf} $DeniedImage != ""
+    StrCpy $HelperExit "application_file_not_writable/$DeniedImageJson:$ProbeError"
+!ifdef __UNINSTALL__
+    StrCpy $InstallOutcome "failed"
+    Call un.WriteInstallDiagnostic
+    MessageBox MB_ICONSTOP "$(CageUninstallWriteDenied)$\r$\n$(CageSetupWriteDeniedFix)" /SD IDOK
+    SetErrorLevel 2
+    Abort "$(CageUninstallWriteDenied)"
+!else
+    ; The status line shows one line; the message box shows both.
+    MessageBox MB_ICONSTOP "$(CageSetupWriteDenied)$\r$\n$(CageSetupWriteDeniedFix)" /SD IDOK
+    SetErrorLevel 2
+    Abort "$(CageSetupWriteDenied)"
+!endif
   ${EndIf}
 !macroend
 
 !macro ProbeApplicationStopped
   StrCpy $BusyImage ""
   StrCpy $BusyImageJson ""
+  StrCpy $DeniedImage ""
+  StrCpy $DeniedImageJson ""
   !insertmacro ProbeStopped "Cage.exe"
   !insertmacro ProbeStopped "resources\cage.exe"
   !insertmacro ProbeStopped "resources\mihomo.exe"
   !insertmacro ProbeStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
 !macroend
+
+; Sets $InstallerIntegrity to the RID of this process's integrity level
+; (4096 Low, 8192 Medium, 12288 High), or "" when Windows reports none.
+; A process runs at the lower of the user's level and the level its file is
+; labelled with: an installer written into a Low-labelled download folder and
+; then moved out keeps the label, runs at Low, and every write to the user's
+; folders fails with error 5 (#488).
+Function InstallerIntegrity
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $InstallerIntegrity ""
+  ; -4 is GetCurrentProcessToken(); 25 is TokenIntegrityLevel.
+  System::Call 'advapi32::GetTokenInformation(p -4, i 25, p 0, i 0, *i .r1) i .r0'
+  ${If} $1 > 0
+    System::Alloc $1
+    Pop $2
+    System::Call 'advapi32::GetTokenInformation(p -4, i 25, p r2, i r1, *i .r1) i .r0'
+    ${If} $0 != 0
+      ; TOKEN_MANDATORY_LABEL starts with the label SID (S-1-16-<RID>).
+      System::Call '*$2(p .r3)'
+      System::Call 'advapi32::GetSidSubAuthorityCount(p r3) p .r4'
+      System::Call '*$4(&i1 .r5)'
+      ${If} $5 > 0
+        IntOp $5 $5 - 1
+        System::Call 'advapi32::GetSidSubAuthority(p r3, i r5) p .r4'
+        System::Call '*$4(i .r5)'
+        StrCpy $InstallerIntegrity $5
+      ${EndIf}
+    ${EndIf}
+    System::Free $2
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 Function .onInit
   !insertmacro CageSelectInstallerLanguage
@@ -538,6 +621,20 @@ Function .onInit
   ${If} $2 != "supported"
     MessageBox MB_ICONSTOP "$(CageSetupWindows)" /SD IDOK
     SetErrorLevel 1633
+    Quit
+  ${EndIf}
+  ; Below Medium nothing in the user's profile can be written; stop before the
+  ; probes and the staging folder report that as a busy file or a folder
+  ; permission.
+  Call InstallerIntegrity
+  ${If} $InstallerIntegrity != ""
+  ${AndIf} $InstallerIntegrity < 8192
+    StrCpy $InstallPhase "checking_installer_integrity"
+    StrCpy $InstallOutcome "failed"
+    StrCpy $HelperExit "installer_low_integrity/$InstallerIntegrity"
+    Call WriteInstallDiagnostic
+    MessageBox MB_ICONSTOP "$(CageSetupLowIntegrity)$\r$\n$(CageSetupLowIntegrityFix)" /SD IDOK
+    SetErrorLevel 2
     Quit
   ${EndIf}
   Call SetDefaultInstallDirectory
@@ -903,6 +1000,14 @@ Section "Cage" Main
       Call FinishCancelledUpgrade
       SetErrorLevel 2
       Abort "$(CageSetupStop)"
+    ${EndIf}
+    ${If} $DeniedImage != ""
+      StrCpy $HelperExit "application_file_not_writable/$DeniedImageJson:$ProbeError"
+      Call WriteInstallDiagnostic
+      Call FinishCancelledUpgrade
+      MessageBox MB_ICONSTOP "$(CageSetupWriteDenied)$\r$\n$(CageSetupWriteDeniedFix)" /SD IDOK
+      SetErrorLevel 2
+      Abort "$(CageSetupWriteDenied)"
     ${EndIf}
     !insertmacro InstallPhase "moving_previous_application"
     ; The installation folder itself stays; only its program and personal

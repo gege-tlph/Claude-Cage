@@ -22,7 +22,8 @@ export function installRemoteInput(
   const listeners = [],
     handled = new Set(),
     physical = new Set(),
-    remote = new Map();
+    remote = new Map(),
+    suspended = new Map();
   let lastText = "",
     copyRequested = false,
     copyContext = "",
@@ -50,6 +51,8 @@ export function installRemoteInput(
     nativeFailed = false,
     focusHandoff = null,
     pendingAlt = null,
+    altGraph = false,
+    controlPressedAt = -Infinity,
     lateSymbolComposition = false,
     pendingText = "",
     pendingTarget = "",
@@ -65,7 +68,7 @@ export function installRemoteInput(
   target.className = "remote-text-input";
   target.style.cssText = "position:fixed;left:0;top:0";
   container.append(target);
-  transport.setKeyboardTarget(target);
+  const releaseKeyboardKey = transport.setKeyboardTarget(target);
   const on = (object, type, fn, options) => {
     object.addEventListener(type, fn, options);
     listeners.push(() => object.removeEventListener(type, fn, options));
@@ -484,13 +487,19 @@ export function installRemoteInput(
     }
   });
   // Alt+click and Alt+drag need the modifier in the guest before the button.
-  on(container, "pointerdown", () => sendPendingAlt(), true);
+  on(container, "pointerdown", event => {
+    sendPendingAlt();
+    if (event.altKey) restoreKeys();
+  }, true);
   on(container, "pointerup", () => {
     acted();
     setTimeout(() => void syncCaret(), 50);
   });
   // Scrolling moves the caret without moving focus.
-  on(container, "wheel", acted, { capture: true, passive: true });
+  on(container, "wheel", event => {
+    if (event.altKey) restoreKeys();
+    acted();
+  }, { capture: true, passive: true });
   const say = (text, tone) => {
     if (!disposed) onStatus(text, tone);
   };
@@ -667,8 +676,58 @@ export function installRemoteInput(
     transport.sendKey(sym, code, true);
     remote.set(code, sym);
   };
+  // A modifier can be held by noVNC, by this layer or still be pending. Keep
+  // it released across AltGr text, then restore it only for another gesture.
+  const suspendKeys = (codes) => {
+    for (const code of codes) {
+      if (!physical.has(code) || suspended.has(code)) continue;
+      let sym = remote.get(code);
+      if (sym !== undefined) {
+        transport.sendKey(sym, code, false);
+        remote.delete(code);
+      } else if (pendingAlt?.[1] === code) {
+        sym = pendingAlt[0];
+        pendingAlt = null;
+      } else sym = releaseKeyboardKey?.(code);
+      if (sym != null) suspended.set(code, sym);
+    }
+  };
+  const restoreKeys = () => {
+    for (const [code, sym] of suspended) {
+      transport.sendKey(sym, code, true);
+      remote.set(code, sym);
+    }
+    suspended.clear();
+  };
+  // The unshifted and shifted symbols of each key without a letter on a US
+  // layout. Without AltGr text, Chromium reports the key's own symbol for the
+  // current Shift state (Ctrl+Alt+. stays a shortcut). Anything else was
+  // produced by the layout: German AltGr+Q is @, Spanish AltGr+2 is @.
+  const keySymbols = {
+    Backquote: "`~", Digit1: "1!", Digit2: "2@", Digit3: "3#", Digit4: "4$", Digit5: "5%", Digit6: "6^",
+    Digit7: "7&", Digit8: "8*", Digit9: "9(", Digit0: "0)", Minus: "-_", Equal: "=+", BracketLeft: "[{",
+    BracketRight: "]}", Backslash: "\\|", Semicolon: ";:", Quote: "'\"", Comma: ",<", Period: ".>",
+    Slash: "/?", NumpadDivide: "/", NumpadMultiply: "*", NumpadSubtract: "-", NumpadAdd: "+", NumpadDecimal: ".",
+  };
+  // Windows reports AltGr text with ctrlKey and altKey, like a shortcut. It is
+  // text with AltGr evidence and a symbol the physical key does not produce by
+  // itself. The AltGraph modifier state counts in every host; WebView2 also
+  // counts an AltGraph key or the synthetic Control that Windows sends with
+  // right Alt.
+  const altGrText = (event, code) => {
+    if (composing || event.isComposing || event.keyCode === 229 ||
+        !event.ctrlKey || !event.altKey || event.metaKey || [...event.key].length !== 1) return false;
+    if (event.getModifierState?.("AltGraph") !== true && !(altGraph && webviewComposition())) return false;
+    const point = event.key.codePointAt(0);
+    if (point > 127) return true;
+    const own = keySymbols[code];
+    return point > 32 && point < 127 && !/[a-z0-9]/i.test(event.key) &&
+      event.key !== (own?.[event.shiftKey ? 1 : 0] ?? own?.[0]);
+  };
   const release = () => {
     pendingAlt = null;
+    altGraph = false;
+    suspended.clear();
     flushText();
     cancelCopy();
     cancelSymbols();
@@ -699,10 +758,41 @@ export function installRemoteInput(
       acted();
       if ((event.isTrusted || event.cageNativeInput) && (!copyContext || ["Enter", " ", "Tab"].includes(event.key) ||
           event.ctrlKey || event.metaKey || event.altKey)) prepareCopy();
+      // A system shortcut such as Win+Space can consume Meta keyup without
+      // a blur. Release only the stale key, before forwarding the next chord
+      // or AltGr text.
+      if (event.key !== "Meta" && !event.metaKey && mode() !== "mac") {
+        for (const code of ["MetaLeft", "MetaRight"]) {
+          if (physical.delete(code)) releaseKeyboardKey?.(code);
+        }
+      }
+      // Windows sends AltGr as a synthetic left Control followed at once by
+      // right Alt. That pair is only evidence: the keys keep their usual path.
+      const pressed = getKeycode(event);
+      if (mode() !== "mac" && !physical.has(pressed)) {
+        if (pressed === "ControlLeft") controlPressedAt = event.timeStamp;
+        else if (pressed === "AltRight" && ["Alt", "AltGraph"].includes(event.key))
+          altGraph = event.key === "AltGraph" || (event.ctrlKey && physical.has("ControlLeft") &&
+            event.timeStamp - controlPressedAt < 50);
+      }
       if (event.key === "Alt" && mode() !== "mac") {
         const code = getKeycode(event);
         physical.add(code);
-        if (!remote.has(code)) pendingAlt = [getKeysym(event), code];
+        if (!remote.has(code) && !suspended.has(code)) pendingAlt = [getKeysym(event), code];
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (altGrText(event, pressed)) {
+        // Send the text now, before Alt reaches the guest and with noVNC's
+        // Control released: an account types ASCII as keys, which a held
+        // modifier would turn into a shortcut. A later chord restores them.
+        suspendKeys(["ControlLeft", "ControlRight", "AltLeft", "AltRight"]);
+        if (webviewComposition()) {
+          flushText();
+          sendConfirmedText(event.key);
+        } else commit(event.key);
+        handled.add(pressed);
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
@@ -726,7 +816,8 @@ export function installRemoteInput(
           /^Key[A-Z]$/.test(code) &&
           !/^[a-z]$/i.test(event.key),
         key = malformedCommandLetter ? code[3].toLowerCase() : shortcutKey(event, code);
-      if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) physical.add(code);
+      if (event.altKey && !["Shift", "Alt", "AltGraph"].includes(event.key)) restoreKeys();
+      if (["Shift", "Control", "Alt", "AltGraph", "Meta"].includes(event.key)) physical.add(code);
       if (event.key === "Shift") {
         const sym = getKeysym(event);
         transport.sendKey(sym, code, true);
@@ -816,12 +907,9 @@ export function installRemoteInput(
       }
       if (mapping && event.key === "Meta") event.stopImmediatePropagation();
       const altGr = event.ctrlKey && event.altKey;
-      // AltGr reported as such types its character, ASCII ones too (AltGr+Q
-      // is @ on a German layout); a plain Ctrl+Alt+key stays a shortcut.
-      const altGraph = altGr && event.getModifierState?.("AltGraph") === true;
       const nonTextSurface = Boolean(caretRect && caretKnown && !caretState?.available);
       if (!event.metaKey && (!event.ctrlKey || altGr) && [...event.key].length === 1 &&
-          (event.key.codePointAt(0) > 127 || altGraph && event.key.codePointAt(0) >= 32 && event.key !== "\x7f")) {
+          event.key.codePointAt(0) > 127) {
         // Fullwidth punctuation and Windows AltGr symbols may arrive without a
         // composition session. Sending them as X11 keysyms can drop them in Xvnc.
         event.preventDefault();
@@ -858,6 +946,10 @@ export function installRemoteInput(
       // noVNC ignores releases for keys it never sent. Let keyup through so a
       // modifier pressed before composition can still be released normally.
       physical.delete(code);
+      // noVNC no longer holds a suspended Alt, or never saw a pending one.
+      // Control still reaches noVNC, which may hold it for AltGr detection.
+      const released = suspended.delete(code) && code.startsWith("Alt");
+      if (code === "AltRight") altGraph = false;
       if (pendingAlt?.[1] === code) {
         const [sym] = pendingAlt;
         pendingAlt = null;
@@ -876,7 +968,7 @@ export function installRemoteInput(
         return;
       }
       if (
-        handled.delete(code) ||
+        handled.delete(code) || released ||
         (focused() && mode() === "mac" && event.key === "Meta")
       )
         event.stopImmediatePropagation();

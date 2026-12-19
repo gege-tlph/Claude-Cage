@@ -1,8 +1,10 @@
 package workbench
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -208,4 +210,42 @@ func TestTerminalStreamSendsHeartbeatsAndExit(t *testing.T) {
 		}
 	}
 	session.close()
+}
+
+// A long session's history slides within one block: steady output allocates
+// nothing for it, and what a viewer already took, and the newest tail, stay
+// as they were (#1116).
+func TestTerminalLongOutputReusesHistoryWithoutChangingSnapshots(t *testing.T) {
+	session := newTerminalSession(nil)
+	produce := func(data []byte) {
+		for len(data) > 0 {
+			n := min(len(data), 16<<10)
+			session.mu.Lock()
+			session.recordOutputLocked(data[:n])
+			session.mu.Unlock()
+			data = data[n:]
+		}
+	}
+	first := bytes.Repeat([]byte("a"), 2*terminalHistoryLimit)
+	produce(first)
+	sub := session.subscribe()
+	sub.Close()
+	data := make([]byte, 2*terminalHistoryLimit+29)
+	_, _ = rand.New(rand.NewSource(83)).Read(data)
+	if allocs := testing.AllocsPerRun(5, func() { produce(data) }); allocs != 0 {
+		t.Errorf("sliding the terminal history allocated %.0f times per run", allocs)
+	}
+	next := session.subscribe()
+	defer next.Close()
+	if !bytes.Equal(first[:terminalHistoryLimit], sub.History) || !bytes.Equal(data[len(data)-terminalHistoryLimit:], next.History) {
+		t.Fatal("later output changed a reconnect snapshot or corrupted the latest tail")
+	}
+	if want := session.written - terminalHistoryLimit; next.HistoryOffset != want {
+		t.Fatalf("kept history starts at %d, want %d", next.HistoryOffset, want)
+	}
+	resumed := session.subscribeFrom(&next.HistoryOffset)
+	defer resumed.Close()
+	if resumed.HistoryReset || !bytes.Equal(resumed.History, next.History) {
+		t.Fatal("resuming from the oldest kept byte lost output")
+	}
 }

@@ -1,7 +1,9 @@
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace Cage.Windows;
@@ -31,32 +33,168 @@ internal static class SharedClipboard
     internal static void WithRetry(Action operation) =>
         WithRetry(() => { operation(); return true; });
 
-    internal static byte[]? ReadPngBytes()
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseClipboard();
+    [DllImport("user32.dll")]
+    private static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterClipboardFormat(string name);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GlobalLock(IntPtr memory);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(IntPtr memory);
+    [DllImport("kernel32.dll")]
+    private static extern UIntPtr GlobalSize(IntPtr memory);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? file, uint length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWindowEx(int extendedStyle, string className, string? name, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr window);
+
+    private static readonly IntPtr MessageOnly = new(-3);
+
+    private const uint BitmapFormat = 2, DibFormat = 8, UnicodeTextFormat = 13, DropFormat = 15;
+    private const int ClipboardBusy = unchecked((int)0x800401D0), ClipboardBadData = unchecked((int)0x800401D3);
+    private static readonly Dictionary<string, uint> registered = new();
+
+    // What a read finds, in this order: files, text from cells or rich text,
+    // PNG bytes, a bitmap that only WinForms converts, plain text. Text "" is
+    // a clipboard without anything that can be shared.
+    internal sealed record HostContent(string[]? Files = null, string? Text = null, byte[]? Png = null, bool Bitmap = false);
+
+    // Another program can hold the clipboard open for a moment while it reacts
+    // to a copy: a clipboard manager, Clipboard History, an input method. The
+    // WinForms clipboard then waits on the window's thread, a second for each
+    // call, and a read between two of its calls returns empty text. A read
+    // here opens the clipboard once, waits up to `wait` ms for it, and reports
+    // a clipboard that stays held as busy, never as empty. It runs on any
+    // thread. It opens with a window of its own: Windows lets a second
+    // opener without a window into a clipboard that was opened without one.
+    internal static T Opened<T>(Func<T> read, int wait = 1000)
     {
-        return WithRetry(() =>
+        var window = CreateWindowEx(0, "Message", null, 0, 0, 0, 0, 0, MessageOnly, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        try
         {
-            var data = Clipboard.GetDataObject();
-            if (data != null && data.GetDataPresent("PNG", autoConvert: false))
+            var clock = Stopwatch.StartNew();
+            for (var delay = 5; !OpenClipboard(window); delay = Math.Min(delay * 2, 50))
             {
-                var raw = data.GetData("PNG", autoConvert: false);
-                if (raw is MemoryStream stream)
-                {
-                    var bytes = stream.ToArray();
-                    if (bytes.Length > 0) return bytes;
-                }
-                else if (raw is byte[] buffer && buffer.Length > 0)
-                {
-                    return buffer;
-                }
+                if (clock.ElapsedMilliseconds >= wait) throw new ExternalException("剪贴板被其他程序占用", ClipboardBusy);
+                Thread.Sleep(delay);
             }
-            if (!Clipboard.ContainsImage()) return null;
-            using var image = Clipboard.GetImage();
-            if (image == null) return null;
-            if ((long)image.Width * image.Height > 40_000_000) throw new IOException("图片不能超过 4000 万像素");
-            using var output = new MemoryStream();
-            image.Save(output, ImageFormat.Png);
-            return output.ToArray();
-        });
+            try { return read(); }
+            finally { CloseClipboard(); }
+        }
+        finally { if (window != IntPtr.Zero) DestroyWindow(window); }
+    }
+
+    internal static HostContent ReadHost(int wait = 1000) => Opened(() =>
+    {
+        if (IsClipboardFormatAvailable(DropFormat)) return new HostContent(Files: DropFiles());
+        if (RichText(name => IsClipboardFormatAvailable(Registered(name)), UnicodeText) is { } rich) return new HostContent(Text: rich);
+        if (IsClipboardFormatAvailable(Registered("PNG")) && Bytes(GetClipboardData(Registered("PNG"))) is { Length: > 0 } png)
+            return new HostContent(Png: png);
+        if (IsClipboardFormatAvailable(DibFormat) || IsClipboardFormatAvailable(BitmapFormat)) return new HostContent(Bitmap: true);
+        return new HostContent(Text: PlainText());
+    }, wait);
+
+    // With the clipboard open: its owner may still fail to provide the text.
+    private static string PlainText() => !IsClipboardFormatAvailable(UnicodeTextFormat) ? ""
+        : UnicodeText() ?? throw new IOException("本机的新内容无法读取，请重新复制");
+
+    private static uint Registered(string name)
+    {
+        lock (registered)
+        {
+            if (!registered.TryGetValue(name, out var format)) registered[name] = format = RegisterClipboardFormat(name);
+            return format;
+        }
+    }
+
+    private static byte[]? Bytes(IntPtr memory)
+    {
+        if (memory == IntPtr.Zero) return null;
+        var start = GlobalLock(memory);
+        if (start == IntPtr.Zero) return null;
+        try
+        {
+            var bytes = new byte[checked((int)GlobalSize(memory))];
+            Marshal.Copy(start, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { GlobalUnlock(memory); }
+    }
+
+    // The text ends at its first NUL, and never past its memory.
+    private static string? UnicodeText()
+    {
+        if (Bytes(GetClipboardData(UnicodeTextFormat)) is not { } bytes) return null;
+        var text = Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1);
+        var end = text.IndexOf('\0');
+        return end < 0 ? text : text[..end];
+    }
+
+    private static string[] DropFiles()
+    {
+        var drop = GetClipboardData(DropFormat);
+        if (drop == IntPtr.Zero) throw new IOException("本机的新内容无法读取，请重新复制");
+        var files = new string[DragQueryFile(drop, uint.MaxValue, null, 0)];
+        for (var index = 0u; index < files.Length; index++)
+        {
+            var name = new StringBuilder((int)DragQueryFile(drop, index, null, 0) + 1);
+            DragQueryFile(drop, index, name, (uint)name.Capacity);
+            files[index] = name.ToString();
+        }
+        return files;
+    }
+
+    private static string[] SelectedFiles() => Opened(() => IsClipboardFormatAvailable(DropFormat) ? DropFiles() : []);
+
+    // A bitmap without PNG: WinForms converts it on the window's thread. It
+    // gives nothing when another program held the clipboard at that moment.
+    internal static byte[] BitmapPng()
+    {
+        using var image = Clipboard.GetImage();
+        if (image == null)
+        {
+            Opened(() => true, wait: 0);
+            throw new ExternalException("图片无法读取", ClipboardBadData);
+        }
+        if ((long)image.Width * image.Height > 40_000_000) throw new IOException("图片不能超过 4000 万像素");
+        using var output = new MemoryStream();
+        image.Save(output, ImageFormat.Png);
+        return output.ToArray();
+    }
+
+    // Paste without clipboard sharing: the window shows this message itself.
+    public static async Task<object> Paste(Func<string[], object> files)
+    {
+        try
+        {
+            var host = await Task.Run(() => ReadHost());
+            if (host.Files is { } selected) return files(selected);
+            if ((host.Png ?? (host.Bitmap ? BitmapPng() : null)) is { } pngBytes)
+            {
+                if (pngBytes.Length > 20 * 1024 * 1024) throw new InvalidDataException("图片不能超过 20 MB");
+                using var pngStream = new MemoryStream(pngBytes);
+                using var clipboardImage = Image.FromStream(pngStream);
+                if ((long)clipboardImage.Width * clipboardImage.Height > 40_000_000) throw new InvalidDataException("图片不能超过 4000 万像素");
+                return new { png = Convert.ToBase64String(pngBytes) };
+            }
+            return new { text = host.Text ?? "" };
+        }
+        catch (Exception error) when (Cause(error) == "剪贴板被其他程序占用") { throw new IOException("剪贴板被其他程序占用，请稍后重试", error); }
+        catch (Exception error) when (Cause(error) == "图片无法读取") { throw new IOException("图片无法读取，请重新复制或选择图片", error); }
+    }
+
+    public static async Task<string> PasteText()
+    {
+        try { return await Task.Run(() => Opened(PlainText)); }
+        catch (Exception error) when (Cause(error) == "剪贴板被其他程序占用") { throw new IOException("剪贴板被其他程序占用，请稍后重试", error); }
     }
 
     // Hash dimensions and RGB pixels so an external clipboard manager (e.g.
@@ -153,7 +291,7 @@ internal static class SharedClipboard
             }
             foreach (var copy in copies.ToArray())
             {
-                var selected = WithRetry(() => Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList().Cast<string>().ToArray() : []);
+                var selected = await Task.Run(SelectedFiles);
                 if (pending.Contains(copy.Key) || References(selected, copy.Value) || readers.Any(paths => References(paths, copy.Value))) continue;
                 await ReleaseLocal(copy.Key);
             }
@@ -184,15 +322,19 @@ internal static class SharedClipboard
 
     // A cell range can advertise a bitmap preview without advertising RTF.
     // Even an empty formatted cell should keep its native formats on the host.
+    private static string? RichText(Func<string, bool> has, Func<string?> text)
+    {
+        var cells = new[] { "Biff12", "Biff8", "Biff5", "XML Spreadsheet", DataFormats.CommaSeparatedValue }.Any(has);
+        if (!cells && !has(DataFormats.Rtf)) return null;
+        if (text() is { Length: > 0 } value) return value;
+        return cells ? "" : null;
+    }
+
     public static string? RichText(IDataObject? data)
     {
         if (data == null) return null;
         var formats = data.GetFormats(autoConvert: false);
-        var cells = formats.Any(format =>
-            format is "Biff12" or "Biff8" or "Biff5" or "XML Spreadsheet" || format == DataFormats.CommaSeparatedValue);
-        if (!cells && !formats.Contains(DataFormats.Rtf)) return null;
-        if (data.TryGetData<string>(DataFormats.UnicodeText, autoConvert: true, out var text) && text.Length > 0) return text;
-        return cells ? "" : null;
+        return RichText(format => formats.Contains(format), () => data.TryGetData<string>(DataFormats.UnicodeText, autoConvert: true, out var text) ? text : null);
     }
 
     // Write-side only: text that a guest echo must not replace. Besides RTF and
@@ -236,10 +378,10 @@ internal static class SharedClipboard
     {
         var revision = Revision;
         var capturedGeneration = generation;
-        if (WithRetry(Clipboard.ContainsFileDropList))
+        var host = await Task.Run(() => ReadHost());
+        if (host.Files is { } selected)
         {
             lastImageDigest = null;
-            var selected = WithRetry(() => Clipboard.GetFileDropList().Cast<string>().ToArray());
             if (request.TryGetProperty("defer_files", out var defer) && defer.ValueKind == JsonValueKind.True)
                 return new { revision, files_pending = true, count = selected.Length };
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, sends.Token);
@@ -261,12 +403,7 @@ internal static class SharedClipboard
             catch (OperationCanceledException) { throw new IOException("剪贴板文件传递已取消"); }
             finally { readers.Remove(selected); await Collect(); }
         }
-        if (RichText(WithRetry(Clipboard.GetDataObject)) is { } copied)
-        {
-            lastImageDigest = null;
-            return new { revision, text = copied };
-        }
-        if (ReadPngBytes() is { } pngBytes)
+        if ((host.Png ?? (host.Bitmap ? BitmapPng() : null)) is { } pngBytes)
         {
             if (pngBytes.Length > 20 * 1024 * 1024) throw new IOException("图片不能超过 20 MB");
             using var pngStream = new MemoryStream(pngBytes);
@@ -282,7 +419,7 @@ internal static class SharedClipboard
             return new { revision, png = Convert.ToBase64String(pngBytes) };
         }
         lastImageDigest = null;
-        return new { revision, text = WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : "") };
+        return new { revision, text = host.Text ?? "" };
     }
 
     private static async Task<object> WriteContent(JsonElement request, CancellationToken token)

@@ -212,6 +212,9 @@ type Settings struct {
 	// GPUDisplayHost: vm.GPUDisplayHost(), "" where the setting does not
 	// apply. Shown only, never saved.
 	GPUDisplayHost string `json:"gpu_display_host,omitempty"`
+	// LanguageExit: the exits whose country does not match the browser
+	// language (language_exit.go). Shown only, never saved.
+	LanguageExit []languageExit `json:"language_exit,omitempty"`
 }
 type Location struct {
 	IP                       string    `json:"ip"`
@@ -223,6 +226,7 @@ type Location struct {
 	SuggestedBrowserLanguage string    `json:"suggested_browser_language,omitempty"`
 	City                     string    `json:"city"`
 	Timezone                 string    `json:"timezone"`
+	Source                   string    `json:"source,omitempty"`
 	CheckedAt                time.Time `json:"checked_at"`
 }
 type savedProfile struct {
@@ -423,12 +427,12 @@ func probeLocation(ctx context.Context, c cage.Config, options exitpolicy.Lookup
 
 // All exit modes need country evidence. Manual locale settings only control
 // whether the observed timezone/language is applied to the environment.
-var probeEnvironmentLocation = func(ctx context.Context, c cage.Config, p Preferences) (Location, error) {
-	return probeLocation(ctx, c, p.locationOptions())
+var probeEnvironmentLocation = func(ctx context.Context, c cage.Config, options exitpolicy.LookupOptions) (Location, error) {
+	return probeLocation(ctx, c, options)
 }
 
 func (l Location) exitLocation() cage.ExitLocation {
-	return cage.ExitLocation{IP: l.IP, CountryCode: l.CountryCode, Region: l.Region, City: l.City}
+	return cage.ExitLocation{IP: l.IP, CountryCode: l.CountryCode, Region: l.Region, City: l.City, Source: l.Source, CheckedAt: l.CheckedAt}
 }
 
 func probeLocationForIP(ctx context.Context, c cage.Config, ip string, options exitpolicy.LookupOptions) (Location, error) {

@@ -172,6 +172,10 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	if !list.hasDesktop(id) || list.desktopCount() <= 1 {
 		return false
 	}
+	// Its sessions' import goes with it.
+	if a := list.desktopOwner(id); a != nil && a.Rebind != nil {
+		a.Rebind.clearDesktop()
+	}
 	if id == "default" {
 		list.DefaultDesktopRemoved = true
 		list.RestoredDefault = nil
@@ -507,7 +511,13 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if subject == "" || observation.Organization == "" {
 		return false, id, false
 	}
+	// A card changed by 更换绑定账号 keeps its displays, the restored default
+	// one included: a Desktop still signed in to its earlier login does not
+	// move the display back to that login (upstream 1374c0a0).
 	if id == "default" && list.RestoredDefault != nil {
+		if a := list.find(list.RestoredDefault.AccountID); a != nil && a.Rebind != nil && a.subject() != subject {
+			return false, id, false
+		}
 		target := list.accountForDesktopLogin(list.bySubject(subject), observation)
 		if list.RestoredDefault.AccountID == target.ID {
 			return false, id, false
@@ -524,7 +534,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		}
 		return false, id, false
 	}
-	if owner != nil && owner.BrowserProfile && id != "default" {
+	if owner != nil && (owner.BrowserProfile && id != "default" || owner.Rebind != nil) {
 		other := list.bySubject(subject)
 		if owner.Email == "" && other == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
@@ -617,6 +627,54 @@ func (s *Server) inspectDesktops(ctx context.Context) (map[string]desktopObserva
 	return observations, nil
 }
 
+// desktopCatalogCheck bounds each guest round trip of a catalog refresh: the
+// inspection, and the reconciliation that follows it.
+const desktopCatalogCheck = 90 * time.Second
+
+// refreshDesktopCatalog reads the instances over SSH without the operation
+// lock, so the list refresh that follows every account change keeps no
+// sign-out or new terminal waiting for its round trip. It reconciles only an
+// observation made under the account registry still current
+// (desktopCatalogRevision). A poll (loginEvent false) that cannot take the
+// lock at once, or whose registry changed meanwhile, returns what it observed
+// unreconciled. A login notification may be the only one: it waits for the
+// lock until ctx ends (waitOpLock) and reads again when the registry changed.
+func (s *Server) refreshDesktopCatalog(ctx context.Context, loginEvent bool) (map[string]desktopObservation, error) {
+	for {
+		revision := s.desktopCatalogRevision.Load()
+		check, cancel := context.WithTimeout(ctx, desktopCatalogCheck)
+		observed, err := s.inspectDesktops(check)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if loginEvent {
+			if err := s.waitOpLock(ctx, false); err != nil {
+				return observed, err
+			}
+		} else if !s.op.TryLock() {
+			return observed, nil
+		}
+		if revision != s.desktopCatalogRevision.Load() {
+			s.op.Unlock()
+			if loginEvent && ctx.Err() == nil {
+				continue
+			}
+			return observed, ctx.Err()
+		}
+		defer s.op.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if loginEvent {
+			defer s.desktopCatalogRevision.Add(1)
+		}
+		check, cancel = context.WithTimeout(ctx, desktopCatalogCheck)
+		defer cancel()
+		return observed, s.reconcileDesktops(check, observed)
+	}
+}
+
 // Called with the operation lock. Persist the new owner before using its route
 // or Code configuration, and close the old execution scope before rebinding it.
 func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desktopObservation) error {
@@ -659,6 +717,12 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 			continue
 		}
 		changed, dest, restart := list.bindDesktop(id, *v.Identity)
+		// The import chosen with 更换绑定账号 runs once the Desktop is
+		// signed in to the new identity, after the lock is let go.
+		var due *desktopImportRun
+		if !restart && dest == id {
+			due = desktopImportDue(list.desktopOwner(id), id, v, changed)
+		}
 		// A numbered Desktop's account signs in to Code in that display's
 		// browser too (upstream b1b9c671). A manual network keeps none, and
 		// neither does the only account while it can keep the default
@@ -669,6 +733,11 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		}
 		if !changed {
 			m.mu.Unlock()
+			if due != nil {
+				if err := s.importDesktopHistory(ctx, *due, v.Generation); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if restart {
@@ -688,19 +757,28 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		if err != nil {
 			return err
 		}
-		if restart && !observed[dest].Running && dest != "default" {
-			if err := s.changeAccountDesktop(ctx, dest, target, "start"); err != nil {
+		if due != nil {
+			if err := s.importDesktopHistory(ctx, *due, v.Generation); err != nil {
 				return err
 			}
-			observed[dest] = desktopObservation{Running: true}
-		} else if restart && dest == "default" && !observed[dest].Running {
-			if err := s.startClaudeDesktop(); err != nil {
+		}
+		if restart && !observed[dest].Running {
+			if err := s.startBoundDesktop(ctx, dest, target); err != nil {
 				return err
 			}
 			observed[dest] = desktopObservation{Running: true}
 		}
 	}
 	return nil
+}
+
+// startBoundDesktop starts the Desktop id of the account a: the default one,
+// or a numbered one on its account's route.
+func (s *Server) startBoundDesktop(ctx context.Context, id string, a claudeAccount) error {
+	if id == "default" {
+		return s.startClaudeDesktop()
+	}
+	return s.changeAccountDesktop(ctx, id, a, "start")
 }
 
 func (s *Server) stopDesktopInstance(ctx context.Context, id string) error {
@@ -717,14 +795,10 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if supported && s.vmRunning() {
 		// A list request during startup still returns the observed state. Only
 		// the lock holder may change an instance's owner or service.
-		canReconcile := s.op.TryLock()
-		if canReconcile {
-			defer s.op.Unlock()
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), desktopCatalogCheck)
 		defer cancel()
 		var err error
-		observed, err = s.inspectDesktops(ctx)
+		observed, err = s.refreshDesktopCatalog(ctx, false)
 		if err != nil && !s.environmentSettled() {
 			// Starting, stopping or restarting: the guest's SSH is expected
 			// to be away. 409 keeps the last catalog on the page without a
@@ -732,9 +806,6 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 			// running environment that cannot be read.
 			http.Error(w, "环境尚未就绪", http.StatusConflict)
 			return
-		}
-		if err == nil && canReconcile {
-			err = s.reconcileDesktops(ctx, observed)
 		}
 		if err != nil {
 			http.Error(w, err.Error(), 502)
@@ -760,8 +831,14 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		e := list.desktopEntry(id)
 		e.Running = observed[id].Running
 		e.Generation = observed[id].Generation
+		if owner := list.desktopOwner(id); owner != nil && owner.needsHistoryReload(observed[id]) {
+			e.ImportedSessions = owner.Rebind.Imported
+		}
 		e.BrowserOnly = observed[id].BrowserOnly
 		e.BrowserRunning = observed[id].BrowserRunning
+		if e.Running && e.BrowserOnly && validClaudeID(id) {
+			s.observeAccountBrowser(id, e.Generation)
+		}
 		instances = append(instances, e)
 	}
 	if list.hasDefaultDesktop() {

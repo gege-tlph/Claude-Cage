@@ -25,6 +25,7 @@ import {
 import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
+import { sameState } from "./workspace-state.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
@@ -133,11 +134,14 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
         const value = await api("/input/files/desktop/requests");
         failures = 0;
         running = value.running !== false;
-        if (!disposed)
-          setFiles({
-            uploads: value.uploads || [],
-            downloads: value.downloads || [],
-          });
+        if (!disposed) {
+          const next = { uploads: value.uploads || [], downloads: value.downloads || [] };
+          // An unchanged answer keeps the same state, so an idle poll draws
+          // nothing. Pending web choosers take each fresh answer, which
+          // retries a cancel that failed, even when the broker still lists
+          // exactly the same requests.
+          setFiles((previous) => (!next.uploads.length && sameState(previous, next) ? previous : next));
+        }
         for (const request of value.uploads || []) {
           if (disposed || !viewVisible.current || !nativeAvailable()) break;
           if (request.directory || (request.kind && request.kind !== "chooser") || handled.get(request.id) === "done") continue;
@@ -171,7 +175,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
       } catch (error) {
         // Closing Desktop invalidates its outstanding file choosers.
         if (!disposed) {
-          setFiles((previous) => ({ ...previous, uploads: [] }));
+          setFiles((previous) => (previous.uploads.length ? { ...previous, uploads: [] } : previous));
           if (failures === 0 && error.status !== 409)
             status.current?.(error.message);
           failures++;

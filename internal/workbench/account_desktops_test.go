@@ -461,6 +461,10 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		"export TZ=$account_tz",
 		"client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py)",
 		`${client_runtime[@]+"${client_runtime[@]}"} "$desktop_program"`,
+		// Its OpenGL version, as the default Desktop's session passes it
+		// (cage.TestClaudeDesktopSessionReadsItsGLVersion).
+		`mapfile -t gl_version < <(grep -sxE 'MESA_(GL|GLSL)_VERSION_OVERRIDE=[0-9.]+' /run/gpu-display/browser-gl.env)`,
+		`DEBUG='*current-account*' ${gl_version[@]+env "${gl_version[@]}"} ${client_runtime[@]+`,
 		"browser-language",
 		"unset language",
 		"dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LANG LC_ALL",

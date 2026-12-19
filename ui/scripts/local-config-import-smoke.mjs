@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 for (const platform of ["darwin", "windows", "linux"]) {
   let imports = 0, applies = 0, scans = 0, stale = true;
@@ -112,5 +112,35 @@ for (const platform of ["darwin", "windows", "linux"]) {
     }
     assert.deepEqual(f.errors, []);
     console.log(`PASS ${platform}: discovery, stale import recovery, duplicate-click protection, independent node import and explicit application${platform === "darwin" ? ", Vortex shared cache with guide and 添加订阅" : ""}`);
+  } finally { await f.browser.close(); }
+}
+
+// #806: a legacy loopback route links the guide in place of a sentence, even
+// when discovery finds nothing. Opening the guide leaves the route untouched.
+{
+  const opened = [];
+  const proxy = {
+    active: false, selected: "old", route: ["old"], port: 17896, core_available: true,
+    sources: [{ id: "legacy", name: "Legacy", nodes: [{ id: "old", name: "Local", type: "socks5", blocked_reason: "本机代理端口不能用作节点" }] }],
+  };
+  const f = await createWorkbench({
+    nativeRequest: async body => { if (body.action === "appReference") opened.push(body.kind); return true; },
+  });
+  try {
+    const { page } = f;
+    await page.route("**/api/proxy", route => route.fulfill({ json: proxy }));
+    await page.route("**/api/proxy/local-configs", route => route.fulfill({ json: { configs: [] } }));
+    await openSettings(page);
+    await page.getByRole("button", { name: "网络与代理", exact: true }).click();
+    const summary = page.locator(".proxy-summary").filter({ hasText: "代理链需要迁移" });
+    await summary.waitFor({ timeout: 5000 });
+    const guide = summary.getByRole("link", { name: "使用文档", exact: true });
+    assert.ok(await guide.isVisible());
+    await guide.click();
+    await page.waitForFunction(() => document.activeElement?.tagName === "A");
+    assert.deepEqual(opened, ["proxy-migration"]);
+    assert.ok(await summary.getByRole("button", { name: "导入节点", exact: true }).isEnabled());
+    assert.deepEqual(f.errors, []);
+    console.log("PASS legacy route: 代理链需要迁移 links the guide");
   } finally { await f.browser.close(); }
 }

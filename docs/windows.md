@@ -67,6 +67,8 @@ Cage 支持含中文的安装目录。启动时优先读取随附 QEMU 的 UEFI 
 - 安装、更新或卸载提示 PowerShell 受限语言模式（ConstrainedLanguage）：WDAC 或 AppLocker 策略限制了 Windows PowerShell，安装器所需的脚本无法运行，与文件夹权限无关。可在 PowerShell 运行 `$ExecutionContext.SessionState.LanguageMode` 核对，请由设备管理员调整策略后重试。
 - 提示缺少 WebView2：重新运行完整安装程序。不要从第三方站点下载同名 DLL。
 - 提示无法在上级文件夹中创建暂存文件夹：括号里是失败的系统调用和 Windows 错误码，例如 `gettempfilename:5`（5 = 拒绝访问）。所选文件夹对其他程序可写时，多半是安全软件拦截了安装程序写盘，把安装包加入安全软件的信任列表后重试，或改选其他磁盘上的文件夹。静默安装的诊断 JSON 里 `helperExit` 记为 `cannot_create_staging_directory/<步骤>:<错误码>`，步骤是 `gettempfilename`、`deletefile` 或 `createdirectory`。
+- 提示安装程序以低完整性级别运行：安装包先存进带低完整性标记（Low Mandatory Level）的下载或临时文件夹、再移动出来时，会带着这个标记，运行时写不了用户目录里的任何文件。把安装包复制到桌面，在资源管理器里双击复制出来的那份；复制出的新文件不带这个标记。可在 PowerShell 运行 `icacls 安装包路径` 核对，输出里有 `Mandatory Label\Low Mandatory Level` 即是。诊断 JSON 的 `helperExit` 记为 `installer_low_integrity/<级别>`（4096 = Low）。
+- 安装、更新或卸载提示无法写入安装目录中的某个程序文件：括号里是 Windows 错误码，5 = 拒绝访问，常见于这个文件被设为只读、权限被改过，或安全软件拦截了安装程序。它和“正在使用”不同：文件被其他程序占用时，提示仍是“正在使用”。诊断 JSON 的 `helperExit` 记为 `application_file_not_writable/<文件>:<错误码>`，占用时是 `application_file_in_use`。
 - 提示 Windows 应用程序控制或签名校验阻止了 QEMU：检查 Windows 安全中心和 CodeIntegrity/Operational 事件。使用带可信签名的完整发布包，保留原来的环境存储位置和虚拟磁盘。
 - 工作台能打开，环境不能联网：检查 Cage 内是否已选择节点及网络检查结果。Windows 浏览器能联网不表示 Cage 节点已配置。
 - 提示权限或路径不可用：使用当前用户有权限访问的本地目录，不把 Cage 安装目录、私有配置或磁盘根目录作为共享项目。更新器拒绝含符号链接或目录联接的安装路径。

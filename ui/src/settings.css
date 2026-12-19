@@ -823,6 +823,14 @@
 .settings-page .settings-row-copy > small.account-row-error {
   color: var(--danger);
 }
+/* A state under a setting's name, its StatusIcon first (网页首选语言 ·
+   与出口国家不一致); the hover list covers the state only. */
+.settings-page .settings-row-copy > small.settings-row-state {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+}
 /* Account forms space their children with flex gap, so field margins reset.
    As many :not()s as the label rule above, or that one wins (the 修改密码
    dialog had 28px between a label and its field). */

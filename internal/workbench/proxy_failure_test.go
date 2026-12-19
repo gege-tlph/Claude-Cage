@@ -131,6 +131,11 @@ func TestImportFailureCountsNodes(t *testing.T) {
 	if importFailure("import", errors.New("配置为空")) != nil {
 		t.Fatal("an unrelated error matched")
 	}
+	// The parser's own failure gets the step before the source records it.
+	outbounds := usererror.Because("原因是内容是 Xray/v2rayN 原生 JSON（outbounds），不是 Clash/Mihomo 节点，原配置已保留", "在 v2rayN 里导出节点分享链接，每行一个粘贴，或导入 Clash/Mihomo YAML", nil)
+	if f := importFailure("refresh", outbounds); f == nil || !strings.HasPrefix(f.Error(), "更新订阅失败，原因是内容是 Xray/v2rayN 原生 JSON") {
+		t.Fatalf("%+v", f)
+	}
 }
 
 // A missing or unapplied node is a step to take, not a fault (P12); a core

@@ -387,8 +387,9 @@ try {
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Claude 账号管理", exact: true }).click();
   await card.getByText("Desktop 登录身份不符", { exact: true }).waitFor();
   assert.equal(await card.locator('.claude-status-pill[data-conflict="true"]').count(), 1);
-  assert.equal(await card.getByRole("alert").textContent(),
-    "绑定 Desktop 登录失败，原因是登录身份已属于「#01 工作」。解决建议：在账号浏览器中登录另一个账号后重新授权。");
+  const conflictCard = card.getByRole("alert");
+  assert.equal(await conflictCard.locator(".failure-card-lead").textContent(), "绑定 Desktop 登录失败，原因是登录身份已属于「#01 工作」");
+  assert.equal(await conflictCard.locator(".failure-card-next").textContent(), "解决建议：在账号浏览器中登录另一个账号后重新授权");
   await shot("card-conflict");
 
   // 账号浏览器 on a draft opens it at once.

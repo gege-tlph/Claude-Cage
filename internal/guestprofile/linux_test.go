@@ -36,7 +36,15 @@ set-default-source fifo_input
 const flags = ["--no-first-run", "--window-size=1440,900"];
 const directory = "/usr/local/lib/cage-split";
 {"name": "Cage browser panes"}
+    flags = [
+        "--disable-quic",
+        # CAGE_PROFILE_BROWSER_FLAGS
+    ]
 `)
+	// The account browser's list takes the same switches at its marker.
+	if !strings.Contains(s, `"--disable-3d-apis", "--disable-webgl", "--disable-reading-from-canvas", # CAGE_PROFILE_BROWSER_FLAGS`) {
+		t.Fatalf("account browser flags missing:\n%s", s)
+	}
 	for _, want := range []string{"sink_name=speakers", "device.description='My Audio'", "source_name=speakers_input", `source_properties="device.description='My Audio'"`, "set-default-source speakers_input", "--disable-webgl", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q", want)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
@@ -133,7 +134,7 @@ func TestStartChecksRestartedProxyOnlyAfterAttach(t *testing.T) {
 	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
 	checked := 0
 	safetyCheckAfterApply = func(*Server) error { checked++; return errors.New("checked before attach") }
-	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+	probeEnvironmentLocation = func(context.Context, cage.Config, exitpolicy.LookupOptions) (Location, error) {
 		return Location{}, errors.New("exit not reachable")
 	}
 	s.exe = filepath.Join(t.TempDir(), "missing-controller")
@@ -521,7 +522,7 @@ func TestSettingsProbeRebindsActiveCoreOnlyWithoutBootstrapPreflight(t *testing.
 		preflights++
 		return &managedproxy.PreflightProxy{Endpoint: preflightEndpoint}, nil
 	}
-	probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+	probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 		if c.ProxyURL == preflightEndpoint {
 			return Location{IP: "8.8.8.8", CountryCode: "US", CheckedAt: time.Now()}, nil
 		}
@@ -760,7 +761,7 @@ func TestSettingsProbeHTTPReportsTimeoutWithoutClosingGrant(t *testing.T) {
 	prevPhysical, prevProbe := physicalProxyInterface, probeEnvironmentLocation
 	t.Cleanup(func() { physicalProxyInterface, probeEnvironmentLocation = prevPhysical, prevProbe })
 	physicalProxyInterface = func(context.Context) (string, error) { return "en0", nil }
-	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+	probeEnvironmentLocation = func(context.Context, cage.Config, exitpolicy.LookupOptions) (Location, error) {
 		return Location{}, cage.ErrExitProbeTimeout
 	}
 	body, err := json.Marshal(settingsView(cfg, s.preferences))

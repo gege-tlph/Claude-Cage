@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
-import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, displayHasGPU, outputFlags, outputsAccelerated, softwareGLFlags, webGLFlags } from "./display-density.mjs";
 
 function fakeManager() {
   const child = new EventEmitter();
@@ -148,4 +148,20 @@ test("xsettingsd publishes each density on a real display", { skip: !tools && "n
   assert.equal(await published(196608), true);
   settings.set(1.25);
   assert.equal(await published(122880), true);
+});
+
+test("a display without a 3D device gets WebGL on the software driver, compositing stays in software", () => {
+  // gpu-display's listing decides for its outputs.
+  assert.equal(displayHasGPU('{"accelerated":true,"heads":[]}', ""), true);
+  assert.equal(displayHasGPU('{"accelerated":false,"heads":[]}', "ExecStart=x -rendernode /dev/dri/renderD128 -geometry"), false);
+  // A VNC display has one only when started with a render node.
+  assert.equal(displayHasGPU("", "ExecStart=/usr/local/libexec/display-server :77 -geometry 2880x1800"), false);
+  assert.equal(displayHasGPU("", "ExecStart=/usr/local/libexec/display-server :77 -rendernode /dev/dri/renderD128 -geometry 2880x1800"), true);
+  assert.equal(displayHasGPU(undefined, undefined), false);
+  assert.deepEqual(softwareGLFlags, ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"]);
+  assert.deepEqual(webGLFlags(["--no-first-run"], false), softwareGLFlags);
+  assert.deepEqual(webGLFlags(["--no-first-run"], true), []);
+  // A renderer or WebGL setting from the environment profile is kept.
+  for (const chosen of [["--use-gl=angle", "--use-angle=swiftshader"], ["--use-gl=angle", "--enable-zero-copy"], ["--disable-3d-apis", "--disable-webgl"]])
+    assert.deepEqual(webGLFlags(["--no-first-run", ...chosen], false), []);
 });

@@ -106,13 +106,16 @@ export class UploadManager {
       if (request.kind === "chooser") {
         await this.cdp("DOM.setFileInputFiles", { backendNodeId: request.node, files: request.files }, request.sessionId);
       } else {
+        // Read in an isolated world: the page never sees the call.
+        const { frameTree } = await this.cdp("Page.getFrameTree", {}, request.sessionId);
+        const { executionContextId } = await this.cdp("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "" }, request.sessionId);
         const { result, exceptionDetails } = await this.cdp("Runtime.evaluate", {
           expression: `(() => {
             const e = document.activeElement, r = e?.getBoundingClientRect();
             return { width: innerWidth, height: innerHeight,
               x: r?.width ? Math.max(0, Math.min(innerWidth - 1, r.left + r.width / 2)) : innerWidth / 2,
               y: r?.height ? Math.max(0, Math.min(innerHeight - 1, r.top + r.height / 2)) : innerHeight / 2 };
-          })()`, returnByValue: true,
+          })()`, contextId: executionContextId, returnByValue: true,
         }, request.sessionId);
         if (exceptionDetails || !result?.value) throw new Error("无法确定文件接收位置");
         const viewport = result.value;

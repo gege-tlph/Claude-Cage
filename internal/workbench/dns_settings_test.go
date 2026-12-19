@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
@@ -133,7 +134,7 @@ func TestBootstrapDNSReplacementPreflightsCandidateCoreAndPreservesIsolation(t *
 			// instead track probe endpoint and close via wrapper test below.
 			return &managedproxy.PreflightProxy{Endpoint: candidateEndpoint}, nil
 		}
-		probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+		probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 			if c.ProxyURL == baseCfg.ProxyURL {
 				return Location{}, errors.New("old bootstrap DNS failed TLS handshake")
 			}
@@ -218,7 +219,7 @@ func TestBootstrapDNSReplacementPreflightsCandidateCoreAndPreservesIsolation(t *
 				startPreflightProxy = func(_ context.Context, _ string, _ managedproxy.Store, _ string) (*managedproxy.PreflightProxy, error) {
 					return &managedproxy.PreflightProxy{Endpoint: candidateEndpoint}, nil
 				}
-				probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+				probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 					if c.ProxyURL != candidateEndpoint {
 						t.Fatalf("probe used active proxy %q instead of preflight", c.ProxyURL)
 					}
@@ -256,7 +257,7 @@ func TestBootstrapDNSReplacementPreflightsCandidateCoreAndPreservesIsolation(t *
 			preflightCalls.Add(1)
 			return &managedproxy.PreflightProxy{Endpoint: candidateEndpoint}, nil
 		}
-		probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+		probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 			if c.ProxyURL == candidateEndpoint {
 				return Location{IP: "8.8.8.8", CountryCode: "US", Country: "United States", Timezone: "America/Los_Angeles", CheckedAt: time.Now()}, nil
 			}

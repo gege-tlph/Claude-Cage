@@ -12,7 +12,9 @@
  	info.Flags = flags
 --- /dev/null
 +++ b/pkg/reversesshfs/rooted_windows_rename_test.go
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
++//go:build windows
++
 +package reversesshfs
 +
 +import (

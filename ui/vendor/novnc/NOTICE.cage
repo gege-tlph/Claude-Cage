@@ -4,6 +4,6 @@ The Cage workbench includes local changes for clipboard transfer, native input
 method composition, frame retention during resize, pixel-exact presentation,
 a local cursor fallback, a cursor shown as tall as the host's, the pointer position
 repeated on a new connection, pixel wheel distances, mouse button transitions,
-decoder cleanup, and display release on disconnect.
+decoder cleanup, per-rectangle image release, and display release on disconnect.
 The modified source is included in the application under licenses/novnc-source.
 Other component licenses are included under docs/ and vendor/pako/LICENSE.

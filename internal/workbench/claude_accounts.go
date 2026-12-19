@@ -64,6 +64,9 @@ type claudeAccount struct {
 	HistoryIsolated bool  `json:"history_isolated,omitempty"`
 	UsageCheckedAt  int64 `json:"usage_checked_at,omitempty"`
 	UsageChecking   bool  `json:"usage_checking,omitempty"`
+	// Rebind: the card's confirmed in-place changes of its Code login
+	// (更换绑定账号). Never sent to the panel.
+	Rebind *claudeRebindHistory `json:"rebind,omitempty"`
 }
 
 type claudeQuota struct {
@@ -155,6 +158,7 @@ type claudeAccountManager struct {
 	defaultReading  claudeGuestSnapshot
 	defaultError    error
 	probe           func(context.Context, string) (claudeGuestSnapshot, error)
+	rebindLogin     func(context.Context, string, string) (claudeGuestSnapshot, error)
 	recoverLogin    func(context.Context, string, string, string) (claudeGuestSnapshot, error)
 	discardProfile  func(context.Context, string) error
 	mu              sync.Mutex

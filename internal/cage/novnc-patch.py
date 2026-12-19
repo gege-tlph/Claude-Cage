@@ -43,6 +43,15 @@ replace_once('''    focus(options) {
         if (this._rfbConnectionState === 'connected' && !this._viewOnly) {
             this._keyboard.grab();
         }
+        // Releases a key noVNC still holds for this target, with the keysym
+        // it pressed, once; a key it does not hold sends nothing.
+        const keyboard = this._keyboard;
+        return code => {
+            const sym = keyboard._keyDownList[code];
+            if (sym == null) return;
+            keyboard._sendKeyEvent(sym, code, false);
+            return sym;
+        };
     }
 
     focus(options) {

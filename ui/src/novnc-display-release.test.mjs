@@ -52,14 +52,13 @@ class FakeCanvas extends FakeElement {
   }
 }
 
-// An image the test finishes decoding, like a JPEG data URL still in flight.
-class FakeImage {
-  constructor() { this.complete = false; this.width = 0; this.height = 0; this.listeners = new Set(); images.push(this); }
-  addEventListener(type, listener) { if (type === "load") this.listeners.add(listener); }
-  removeEventListener(type, listener) { if (type === "load") this.listeners.delete(listener); }
+// An image the test finishes decoding, like a compressed frame still in
+// flight. A width of 0 is an image that failed to decode.
+class FakeImage extends EventTarget {
+  constructor() { super(); this.complete = false; this.width = 0; this.height = 0; images.push(this); }
   decoded(width, height) {
     Object.assign(this, { complete: true, width, height });
-    for (const listener of [...this.listeners]) listener.call(this);
+    this.dispatchEvent(new Event(width ? "load" : "error"));
   }
 }
 
@@ -281,4 +280,60 @@ test("a canvas the page takes as the frozen frame keeps its picture; the rest is
   assert.deepEqual(retained([visible]), [`${WIDTH}x${HEIGHT}`]);
   frozen.removeChild(visible);
   body.removeChild(frozen);
+});
+
+test("compressed frames release their image URLs after painting and on disconnect", async t => {
+  const active = new Set();
+  t.mock.method(URL, "createObjectURL", blob => {
+    assert.equal(blob.type, "image/jpeg");
+    const url = "blob:frame-" + images.length;
+    active.add(url);
+    return url;
+  });
+  t.mock.method(URL, "revokeObjectURL", url => assert.ok(active.delete(url), "URL released twice"));
+  const viewer = connect(new FakeElement());
+  const first = sendJpeg(viewer.channel);
+  assert.ok(active.has(first.src), "a live frame should use a disposable image URL");
+  first.decoded(WIDTH, HEIGHT);
+  assert.equal(viewer.frames, 1);
+  assert.equal(active.size, 0, "a painted frame kept its image URL");
+  const pending = sendJpeg(viewer.channel);
+  assert.equal(active.size, 1);
+  const done = closed(viewer.client);
+  viewer.client.disconnect();
+  await done;
+  assert.equal(active.size, 0, "a frame still decoding kept its image URL after the disconnect");
+  pending.decoded(WIDTH, HEIGHT);
+  assert.equal(active.size, 0);
+});
+
+test("a frame that fails to decode or has the wrong size ends the connection unpainted (clean: false)", async t => {
+  const active = new Set();
+  t.mock.method(URL, "createObjectURL", () => {
+    const url = "blob:frame-" + images.length;
+    active.add(url);
+    return url;
+  });
+  t.mock.method(URL, "revokeObjectURL", url => assert.ok(active.delete(url), "URL released twice"));
+  for (const cageBrowserDisplay of [false, true]) {
+    for (const width of [0, WIDTH - 1]) {
+      const label = `${cageBrowserDisplay ? "browser" : "desktop"} display, decoded width ${width}`;
+      const broken = connect(new FakeElement(), { cageBrowserDisplay });
+      const owned = broken.canvases();
+      const bad = sendJpeg(broken.channel);
+      const flushed = broken.client._display.flush().then(() => true);
+      const disconnected = closed(broken.client);
+      const mark = draws.length;
+      bad.decoded(width, HEIGHT);
+      assert.equal(active.size, 0, `${label}: a failed decode retained the frame`);
+      const event = await disconnected;
+      // An unclean disconnect is what the workbench reconnects after; the
+      // new connection starts with a full frame.
+      assert.equal(event.detail.clean, false, label);
+      assert.equal(await Promise.race([flushed, settle()]), true, `${label}: the flush never ended`);
+      assert.equal(broken.frames, 0, `${label}: a corrupt frame was presented`);
+      assert.equal(draws.length, mark, `${label}: a corrupt frame was drawn`);
+      assert.deepEqual(retained(owned), [], label);
+    }
+  }
 });

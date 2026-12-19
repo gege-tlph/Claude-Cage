@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { desktopTextInput } from "./desktop-text-input.mjs";
+import { accountTextInput, desktopTextInput } from "./desktop-text-input.mjs";
 
 function fixture({ active = true, shared = false, available = true } = {}) {
   const keys = [], pastes = [], requests = [];
@@ -46,6 +46,22 @@ test("unavailable bridge never bypasses shared clipboard policy", async () => {
   const f = fixture({ available: false, shared: true });
   await assert.rejects(f.input.insert("я"));
   assert.deepEqual(f.pastes, []);
+});
+
+test("account typing never becomes a clipboard transfer, even before the first field is available", async () => {
+  const keys = [], pastes = [];
+  const client = {
+    sendKey: key => keys.push(key),
+    cageRunInput: action => action(null, text => pastes.push(text)),
+    cagePasteContent: async value => pastes.push(await value),
+  };
+  const insert = accountTextInput(client, async () => ({ available: false }), () => true);
+  await insert("@");
+  await insert(".");
+  await insert("@.pp", { committed: true });
+  assert.equal(String.fromCharCode(...keys), "@.@.pp");
+  await assert.rejects(insert("测试@"), /失去焦点/);
+  assert.deepEqual(pastes, []);
 });
 
 test("IME commit retains context and session validation", async () => {

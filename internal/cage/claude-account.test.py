@@ -98,6 +98,28 @@ printf '%s\\n' "$@"
         self.assertNotEqual(self.run_helper("run", FIRST, env=other_env, check=False).returncode, 0)
         self.assertNotEqual(self.run_helper("quotas", "../outside", check=False).returncode, 0)
 
+    def test_rebind_keeps_history_and_separates_private_grants(self):
+        _, base, credential, _ = self.recovery_profiles()
+        original = {"claudeAiOauth": {"accessToken": "new-login"}, "mcpOAuth": {"service": "private-grant"}}
+        credential.write_text(json.dumps(original))
+        history = credential.parent / "history.jsonl"
+        history.write_text("old session")
+        wrong = self.run_helper("rebind-login", SECOND, "0" * 64, check=False)
+        self.assertEqual(json.loads(credential.read_text()), original)
+        self.assertFalse(json.loads(wrong.stdout)["logged_in"])
+        for _ in range(2):
+            result = self.run_helper("rebind-login", SECOND, self.subject)
+            self.assertEqual(json.loads(result.stdout)["email"], self.email)
+            self.assertNotIn("private-grant", result.stdout + result.stderr)
+            self.assertNotIn("new-login", result.stdout + result.stderr)
+        self.assertEqual(json.loads(credential.read_text()), {"claudeAiOauth": original["claudeAiOauth"]})
+        self.assertEqual(history.read_text(), "old session")
+        backups = list(base.glob("private-grants-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text()), {"mcpOAuth": original["mcpOAuth"]})
+        # The default profile is never rebound.
+        self.assertNotEqual(self.run_helper("rebind-login", "default", self.subject, check=False).returncode, 0)
+
     def recovery_profiles(self):
         with patch.dict(os.environ, self.env):
             target, source = helper.profile(FIRST), helper.profile(SECOND)
@@ -943,12 +965,82 @@ printf '%s\\n' "$@"
                 service.wait(8)
             self.assertFalse((runtime / "account-browser.sock").exists())
 
+    def test_account_browser_gets_webgl_on_a_display_without_a_3d_device(self):
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        has_gpu = opener["display_has_gpu"]
+        with tempfile.TemporaryDirectory() as tmp:
+            heads = Path(tmp, "heads.json")
+            session = Path(tmp, "claude-desktop-session")
+            session.write_text('/usr/local/libexec/display-server "$DISPLAY" -geometry 1600x1000\n')
+            heads.write_text('{"accelerated": false, "heads": [{"head": 0, "display": 77}, {"head": 1, "display": 78}]}')
+            self.assertFalse(has_gpu(":78", str(heads), str(session)))
+            heads.write_text('{"accelerated": true, "heads": [{"head": 0, "display": 77}, {"head": 1, "display": 78}]}')
+            self.assertTrue(has_gpu(":78.0", str(heads), str(session)))
+            # A display that is not a GPU output is a VNC server.
+            self.assertFalse(has_gpu(":91", str(heads), str(session)))
+            session.write_text('/usr/local/libexec/display-server "$DISPLAY" -rendernode /dev/dri/renderD128 -geometry 1600x1000\n')
+            self.assertTrue(has_gpu(":91", str(heads), str(session)))
+            self.assertFalse(has_gpu(":91", str(Path(tmp, "none.json")), str(Path(tmp, "none"))))
+        software = ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"]
+        # run_path returns a copy of the module's globals: patch the ones the
+        # function reads.
+        module = opener["browser_flags"].__globals__
+        module["display_has_gpu"] = lambda display: False
+        flags = opener["browser_flags"](Path("/profile"), "en-US")
+        self.assertEqual(flags[-3:], software)
+        self.assertNotIn("--remote-debugging-port", " ".join(flags))
+        module["display_has_gpu"] = lambda display: True
+        self.assertFalse(set(software) & set(opener["browser_flags"](Path("/profile"), "en-US")))
+
     def test_interactive_opener_preserves_project_file_handling(self):
         opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
         with patch.object(os, "execv", side_effect=SystemExit) as execute:
             with self.assertRaises(SystemExit):
                 opener["account_opener"]([FIRST, "/project/example.txt"])
             execute.assert_called_once_with("/usr/local/bin/xdg-open", ["/usr/local/bin/xdg-open", "/project/example.txt"])
+
+    @unittest.skipIf(os.name == "nt", "The Debian launcher uses bash and POSIX paths")
+    def test_interactive_login_stops_waiting_when_this_browser_fails_to_start(self):
+        from types import SimpleNamespace
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        fn = opener["account_opener"]
+        launcher = (source.parent.parent / "workbench/linux-account-desktop.sh").read_text()
+        # The actual launcher and its exit handling: only system services are
+        # replaced, and the unit does not start.
+        launcher = launcher.replace(". /usr/local/lib/desktop-start.sh", "desktop_start() { return 1; }")
+        launcher = "systemctl() { return 1; }; sudo() { :; }; flock() { :; }\n" + launcher
+
+        def fail_start(account):
+            result = subprocess.run(["bash", "-c", launcher, "--", account, "default", "shared", "persistent", "browser"],
+                                    env=self.env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+
+        with patch.dict(os.environ, self.env):
+            fail_start(FIRST)  # An earlier failure does not end a retry.
+            waits = []
+
+            def wait(_):
+                waits.append(True)
+                if len(waits) == 1:
+                    fail_start(SECOND)  # Nor does another account's.
+                elif len(waits) == 2:
+                    fail_start(FIRST)
+                else:
+                    self.fail("the login kept waiting after its browser failed to start")
+
+            clock = SimpleNamespace(monotonic=time.monotonic, sleep=wait)
+            with patch.dict(fn.__globals__, {"request_workbench": lambda *args: True, "time": clock}):
+                self.assertEqual(fn([FIRST, "https://claude.ai/login?state=private"]), opener["BROWSER_START_FAILED"])
+            self.assertEqual(len(waits), 2)
+        # A start that succeeds clears the mark.
+        marker = self.home / ".local/share/desktop-profiles" / FIRST / "browser-start.failed"
+        self.assertTrue(marker.exists())
+        succeed = launcher.replace("desktop_start() { return 1; }", "desktop_start() { :; }").replace(
+            "until [[ -S $runtime/account-browser.sock ]]", "until true")
+        result = subprocess.run(["bash", "-c", succeed, "--", FIRST, "default", "shared", "persistent", "browser"],
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
 
     def test_interactive_login_requests_only_the_matching_display_when_closed(self):
         opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))

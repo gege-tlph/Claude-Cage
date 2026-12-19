@@ -391,3 +391,170 @@ func TestSubscriptionNodeDNSAdoptsDirectSuffix(t *testing.T) {
 		t.Fatalf("stripped duplicate was kept twice: %v", got)
 	}
 }
+
+func TestNodeHostsRefreshAndIsolation(t *testing.T) {
+	profile := t.TempDir()
+	s, _ := Load(profile)
+	const node = "relay.example.test"
+	input := sourceDNSInput(node)
+	if err := s.Import("unmapped", "", []byte(input), "unmapped", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, addr := range []string{"fast.example.test", "203.0.113.80", ""} {
+		data := input
+		if addr != "" {
+			data += "hosts: {relay.example.test: " + addr + ", business.example: wrong.example}\n"
+		}
+		if err := s.Import("mapped", "", []byte(data), "mapped", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			s.Selected = s.Sources[1].Nodes[0].ID
+		}
+		if err := s.Save(profile); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		s, err = Load(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := s.Runtime(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Proxies []map[string]any `yaml:"proxies"`
+			Hosts   map[string]any   `yaml:"hosts"`
+		}
+		if err = yaml.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if addr == "" {
+			addr = node
+		}
+		if len(cfg.Hosts) != 0 || len(cfg.Proxies) != 2 {
+			t.Fatal("source mapping escaped node scope")
+		}
+		if cfg.Proxies[0]["server"] != node || cfg.Proxies[1]["server"] != addr || cfg.Proxies[1]["name"] != s.Selected {
+			t.Errorf("unexpected dial targets after refresh %d: %v, %v", i, cfg.Proxies[0]["server"], cfg.Proxies[1]["server"])
+		}
+	}
+}
+
+func TestNodeHostsPreserveTransportAndRejectUnsafeTargets(t *testing.T) {
+	s, _ := Load(t.TempDir())
+	err := s.Import("source", "", []byte(`hosts:
+  '+.test': fallback.example
+  '*.relay.test': edge.example
+  exact.relay.test: [2001:db8::1, 192.0.2.8]
+  bad.test: intermediate.example
+  intermediate.example: 127.1
+  private.test: 10.0.0.1
+  loop.test: other.test
+  other.test: loop.test
+proxies:
+  - {name: exact, type: http, server: EXACT.relay.test., tls: true, port: 443}
+  - {name: wildcard, type: trojan, server: a.relay.test, sni: cert.example, port: 443}
+  - {name: suffix, type: http, server: a.b.relay.test, port: 80}
+  - {name: unsafe, type: http, server: bad.test, port: 80}
+  - {name: private, type: http, server: private.test, port: 80}
+  - {name: cycle, type: http, server: loop.test, port: 80}
+  - {name: dependent, type: http, server: exit.example, port: 80, dialer-proxy: cycle}
+`), "source", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := s.Sources[0].Nodes
+	if len(nodes) != 5 || len(s.Sources[0].Skipped) != 2 {
+		t.Fatalf("cycle must exclude only the loop and its dependent: %+v", s.Sources[0].Skipped)
+	}
+	for i, want := range []string{"192.0.2.8", "edge.example", "fallback.example", "bad.test", "private.test"} {
+		if got := nodes[i].Config["server"]; got != want {
+			t.Errorf("node %s dials %v, want %s", nodes[i].Name, got, want)
+		}
+	}
+	if nodes[0].Config["sni"] != "EXACT.relay.test." || nodes[1].Config["sni"] != "cert.example" {
+		t.Fatal("mapping changed TLS certificate names")
+	}
+}
+
+// Names a node derives from its server stay the original name, and a node
+// chained through another node keeps its server for that hop to resolve.
+func TestNodeHostsKeepDerivedNamesAndSkipTransitNodes(t *testing.T) {
+	nodes, skipped, err := parseNodes([]byte(`hosts:
+  alias.example.test: 203.0.113.7
+  Upper.Example.Test: [203.0.113.8, 203.0.113.9]
+  cname.example.test: entry.example.test
+  entry.example.test: 203.0.113.10
+  '+.wild.example.test': 203.0.113.11
+  '*.one.example.test': 203.0.113.12
+  alias.example.test: 203.0.113.99
+  odd.example.test: {nested: map}
+proxies:
+  - {name: trojan, type: trojan, server: alias.example.test, port: 443, password: p}
+  - {name: trojan-sni, type: trojan, server: alias.example.test, port: 443, password: p, sni: cert.example.test}
+  - {name: vmess-ws, type: vmess, server: upper.example.test, port: 443, uuid: 00000000-0000-4000-8000-000000000000, alterId: 0, cipher: auto, tls: true, network: ws, ws-opts: {path: /ws}}
+  - {name: vmess-plain, type: vmess, server: alias.example.test, port: 80, uuid: 00000000-0000-4000-8000-000000000000, alterId: 0, cipher: auto}
+  - {name: vmess-plain-ws, type: vmess, server: alias.example.test, port: 80, uuid: 00000000-0000-4000-8000-000000000000, alterId: 0, cipher: auto, network: ws}
+  - {name: vless-host, type: vless, server: alias.example.test, port: 443, uuid: 00000000-0000-4000-8000-000000000000, tls: true, network: ws, ws-opts: {headers: {host: cdn.example.test}}}
+  - {name: vless-blank, type: vless, server: alias.example.test, port: 443, uuid: 00000000-0000-4000-8000-000000000000, tls: true, network: ws, ws-opts: {headers: {host: ""}}}
+  - {name: cname, type: hysteria2, server: cname.example.test, port: 443, password: p}
+  - {name: wild-self, type: ss, server: wild.example.test, port: 443, cipher: aes-128-gcm, password: p}
+  - {name: wild-deep, type: ss, server: a.b.wild.example.test, port: 443, cipher: aes-128-gcm, password: p}
+  - {name: one-level, type: ss, server: a.one.example.test, port: 443, cipher: aes-128-gcm, password: p}
+  - {name: two-levels, type: ss, server: a.b.one.example.test, port: 443, cipher: aes-128-gcm, password: p}
+  - {name: chained, type: trojan, server: alias.example.test, port: 443, password: p, dialer-proxy: trojan}
+  - {name: address, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: p}
+  - {name: unlisted, type: ss, server: odd.example.test, port: 443, cipher: aes-128-gcm, password: p}
+`), "source")
+	if err != nil || len(skipped) != 0 {
+		t.Fatalf("import: %v, skipped %+v", err, skipped)
+	}
+	got := map[string]map[string]any{}
+	for _, n := range nodes {
+		got[n.Name] = n.Config
+	}
+	check := func(name, key string, want any) {
+		t.Helper()
+		if got[name][key] != want {
+			t.Errorf("%s %s = %v, want %v", name, key, got[name][key], want)
+		}
+	}
+	headers := func(name string) map[string]any {
+		t.Helper()
+		opts, _ := got[name]["ws-opts"].(map[string]any)
+		h, _ := opts["headers"].(map[string]any)
+		return h
+	}
+	check("trojan", "server", "203.0.113.7") // The first of two entries for one name.
+	check("trojan", "sni", "alias.example.test")
+	check("trojan-sni", "sni", "cert.example.test")
+	check("vmess-ws", "server", "203.0.113.8")
+	check("vmess-ws", "servername", "upper.example.test")
+	if h := headers("vmess-ws"); h["Host"] != "upper.example.test" {
+		t.Errorf("vmess-ws headers = %v", h)
+	}
+	check("vmess-plain", "server", "203.0.113.7")
+	if _, ok := got["vmess-plain"]["servername"]; ok {
+		t.Error("a plain node gained a TLS name")
+	}
+	if h := headers("vmess-plain-ws"); len(h) != 1 || h["Host"] != "alias.example.test" {
+		t.Errorf("plain WebSocket Host = %v", h)
+	}
+	if h := headers("vless-host"); len(h) != 1 || h["host"] != "cdn.example.test" {
+		t.Errorf("explicit Host changed: %v", h)
+	}
+	if h := headers("vless-blank"); len(h) != 1 || h["host"] != "alias.example.test" {
+		t.Errorf("blank Host = %v", h)
+	}
+	check("cname", "server", "203.0.113.10")
+	check("cname", "sni", "cname.example.test")
+	check("wild-self", "server", "203.0.113.11")
+	check("wild-deep", "server", "203.0.113.11")
+	check("one-level", "server", "203.0.113.12")
+	check("two-levels", "server", "a.b.one.example.test")
+	check("chained", "server", "alias.example.test")
+	check("address", "server", "198.51.100.1")
+	check("unlisted", "server", "odd.example.test")
+}

@@ -35,6 +35,7 @@ import { WorkspaceTabs } from "./workspace-tabs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
+import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
@@ -391,7 +392,7 @@ export function WorkspaceSidebar({
       setCollapsed((previous) => ({ ...previous, [activeWorkspace]: false }));
   }, [active, activeWorkspace]);
   if (ssh?.expanded) return null;
-  const healthy = ready && network.mode === "open";
+  const healthy = networkHealthy(network, ready);
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
   const mainSidebar = (
@@ -788,7 +789,7 @@ export function WorkspaceSidebar({
       <div className="sidebar-bottom">
         <div className="sidebar-footer-actions">
           <AccountMenu onSettings={onSettings} onStatus={onAccountStatus}
-            environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
+            environment={{ mode: networkDot(network), label: healthy ? tr("环境运行正常") : ready && network.warning ? tr(network.label) : runtimeLabel }} />
           {updateAction}
         </div>
       </div>

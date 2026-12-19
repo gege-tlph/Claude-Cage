@@ -39,6 +39,11 @@ LangString CageSetupDetail13 ${LANG_SIMPCHINESE} "安装回执未能完成，记
 LangString CageSetupDetail14 ${LANG_SIMPCHINESE} "存在待恢复的安装事务，请先处理 $INSTDIR.cage-installation.json 中记录的目录。"
 LangString CageSetupDetail15 ${LANG_SIMPCHINESE} "部分程序文件正在使用或无法读取，卸载未完成。个人文件已保留，请关闭占用程序后重试。"
 LangString CageSetupPowerShellPolicy ${LANG_SIMPCHINESE} "Windows PowerShell 被 WDAC 或 AppLocker 策略限制为受限语言模式（ConstrainedLanguage），Cage lite 的安装脚本无法运行。请设备管理员调整策略后重试。"
+LangString CageSetupWriteDenied ${LANG_SIMPCHINESE} "安装失败，原因是无法写入安装目录中的 $DeniedImage（错误码 $ProbeError）。"
+LangString CageUninstallWriteDenied ${LANG_SIMPCHINESE} "卸载失败，原因是无法写入安装目录中的 $DeniedImage（错误码 $ProbeError）。"
+LangString CageSetupWriteDeniedFix ${LANG_SIMPCHINESE} "解决建议：检查这个文件的属性和权限，以及安全软件的拦截记录。"
+LangString CageSetupLowIntegrity ${LANG_SIMPCHINESE} "安装失败，原因是安装程序以低完整性级别运行（$InstallerIntegrity）。"
+LangString CageSetupLowIntegrityFix ${LANG_SIMPCHINESE} "解决建议：把安装包复制到桌面，在资源管理器里双击复制出来的那份。"
 
 LangString CageDirectoryHelp ${LANG_ENGLISH} "Choose where to install Cage lite."
 LangString CageShortcutsTitle ${LANG_ENGLISH} "Install options"
@@ -76,6 +81,11 @@ LangString CageSetupDetail13 ${LANG_ENGLISH} "The install record couldn't be com
 LangString CageSetupDetail14 ${LANG_ENGLISH} "An install transaction is pending recovery. First handle the folders recorded in $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_ENGLISH} "Some program files are in use or unreadable; uninstall didn't finish. Personal files are kept. Close the programs using them and try again."
 LangString CageSetupPowerShellPolicy ${LANG_ENGLISH} "A WDAC or AppLocker policy limits Windows PowerShell to ConstrainedLanguage mode, so the Cage lite setup script can't run. Ask your device administrator to change the policy, then try again."
+LangString CageSetupWriteDenied ${LANG_ENGLISH} "Couldn't install: $DeniedImage in the installation folder can't be written (error $ProbeError)."
+LangString CageUninstallWriteDenied ${LANG_ENGLISH} "Couldn't uninstall: $DeniedImage in the installation folder can't be written (error $ProbeError)."
+LangString CageSetupWriteDeniedFix ${LANG_ENGLISH} "Suggestion: check the file's attributes and permissions, and what security software has blocked."
+LangString CageSetupLowIntegrity ${LANG_ENGLISH} "Couldn't install: the installer runs at a low integrity level ($InstallerIntegrity)."
+LangString CageSetupLowIntegrityFix ${LANG_ENGLISH} "Suggestion: copy the installer to the desktop and double-click the copy in File Explorer."
 
 LangString CageInstallerLanguage ${LANG_SIMPCHINESE} "安装语言"
 LangString CageInstallerLanguage ${LANG_ENGLISH} "Installer language"

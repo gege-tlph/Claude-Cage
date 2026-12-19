@@ -465,6 +465,14 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 				}
 				switch contentType {
 				case "application/json", "text/plain", "text/event-stream", "application/octet-stream", "application/zip", "image/png", "image/jpeg", "image/webp":
+				case "application/x-tar":
+					// The files copied in the environment, for the Windows
+					// shell's clipboard (cage clipboard-files receive); no
+					// other answer may be an archive.
+					id, ok := strings.CutPrefix(r.URL.Path, "/api/clipboard/files/")
+					if !ok || !browserFileID.MatchString(id) || r.Method != http.MethodGet || response.StatusCode != http.StatusOK {
+						return gatewayRefusal("remote archive is only allowed for clipboard file downloads")
+					}
 				case "image/svg+xml":
 					if r.Method != http.MethodGet || r.URL.Path != hostPluginIconPath || response.StatusCode != http.StatusOK {
 						return gatewayRefusal("remote SVG is only allowed for plugin icons")

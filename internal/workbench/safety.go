@@ -249,7 +249,7 @@ func (s *Server) finishLocationProbe(ctx context.Context, observed *cage.GateSta
 	measured := loc.exitLocation()
 	state, reason := exitpolicy.CheckExitCountry(loc.IP, &measured)
 	if loc.IP != "" && !current.ExitPolicy.NeedsBinding() {
-		state, reason = current.ExitPolicy.Evaluate(loc.IP, &measured)
+		state, reason = s.checkExitLocation(current.ExitPolicy, loc.IP, loc)
 	}
 	if probeErr != nil && loc.IP == "" {
 		reason = diagnostics.Redact(usererror.Display("读取代理出口", probeErr, "请重新检测。").Error())
@@ -959,18 +959,22 @@ func (s *Server) managementRequiresSession(ctx context.Context) bool {
 
 // A location is cached by its measured address, never borrowed from the last
 // proxy request. The provider's free quota makes per-heartbeat lookups wasteful.
+// An answer that disagrees with the provider whose location passed before
+// serves only the samples of one check (disagreeingAnswerReuse); after that
+// the lookup asks that provider first again.
 func (s *Server) locationForIP(ctx context.Context, cfg cage.Config, ip string) (Location, error) {
 	s.mu.Lock()
 	loc, ok := s.locations[ip]
 	if !ok && s.location != nil && s.location.IP == ip {
 		loc, ok = *s.location, true
 	}
-	options := s.preferences.locationOptions()
+	prefs := s.preferences
 	s.mu.Unlock()
-	if ok && time.Since(loc.CheckedAt) < time.Hour && loc.CountryCode != "" {
+	age := time.Since(loc.CheckedAt)
+	if ok && age < time.Hour && loc.CountryCode != "" && (age < disagreeingAnswerReuse || !s.placementDisagrees(cfg.ExitPolicy, ip, loc)) {
 		return loc, nil
 	}
-	loc, err := probeLocationForIP(ctx, cfg, ip, options)
+	loc, err := probeLocationForIP(ctx, cfg, ip, s.locationOptions(prefs, cfg.ExitPolicy))
 	if err != nil {
 		return Location{}, err
 	}
@@ -1005,8 +1009,7 @@ func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string
 	if err != nil {
 		return cage.CheckUnknown, "出口定位暂时不可用，无法确认非中国大陆出口"
 	}
-	observed := loc.exitLocation()
-	state, message := policy.Evaluate(ip, &observed)
+	state, message := s.checkExitLocation(policy, ip, loc)
 	s.mu.Lock()
 	s.recordLocationProbeLocked(loc, nil)
 	s.mu.Unlock()
@@ -1153,15 +1156,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if cfg.ExitPolicy.NeedsBinding() {
 		s.setMessage("正在首次绑定此出口节点的 IP 或地区…")
 		s.mu.Lock()
-		options := s.preferences.locationOptions()
+		prefs := s.preferences
 		s.mu.Unlock()
-		loc, err := probeLocation(ctx, cfg, options)
+		loc, err := probeLocation(ctx, cfg, s.locationOptions(prefs, cfg.ExitPolicy))
 		if err != nil {
 			return err
 		}
 		cfg.ExitPolicy = cfg.ExitPolicy.BindMissing(loc.exitLocation())
-		observed := loc.exitLocation()
-		if result, message := cfg.ExitPolicy.Evaluate(loc.IP, &observed); result != cage.CheckPassed {
+		if result, message := s.checkExitLocation(cfg.ExitPolicy, loc.IP, loc); result != cage.CheckPassed {
 			return errors.New(message)
 		}
 		if err := s.saveExitPolicyConfig(cfg); err != nil {
@@ -1427,6 +1429,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.mu.Unlock()
 	if autoLanguage && (location == nil || location.SuggestedLocale == "") {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: "language_suggestion", Title: "地区语言建议", State: cage.CheckUnknown, CheckedAt: time.Now(), Evidence: "当前地区没有可用的自动语言建议，已保留配置中的语言。", Remedy: "可在时区与语言设置中关闭自动，并手动选择"})
+	}
+	if check, ok := browserLanguageCheck(cfg, autoLanguage, location); ok {
+		check.CheckedAt = time.Now()
+		report.Checks = append(report.Checks, check)
 	}
 	s.publishReport(report)
 	s.mu.Lock()

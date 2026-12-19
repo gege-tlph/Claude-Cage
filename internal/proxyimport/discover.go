@@ -851,26 +851,6 @@ func providerPath(root, providers, path string) (string, bool) {
 	return rel, err == nil && filepath.IsLocal(rel)
 }
 
-// lenientHosts reads a hosts mapping entry by entry; entries that do not
-// decode, and repeated names after the first, are left out.
-func lenientHosts(n yaml.Node) map[string]any {
-	if n.Kind != yaml.MappingNode {
-		return nil
-	}
-	out := map[string]any{}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		var name string
-		var value any
-		if n.Content[i].Decode(&name) != nil || n.Content[i+1].Decode(&value) != nil {
-			continue
-		}
-		if _, seen := out[name]; !seen {
-			out[name] = value
-		}
-	}
-	return out
-}
-
 // lenientGroups reads proxy-groups entry by entry, leaving out entries that
 // are not mappings or do not decode.
 func lenientGroups(n yaml.Node) []map[string]any {
@@ -894,10 +874,10 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 		DNS yaml.Node `yaml:"dns"`
 		// Only used to fill in nodes: an entry that does not decode is
 		// skipped rather than failing the whole import.
-		Hosts     yaml.Node        `yaml:"hosts"`
-		Groups    yaml.Node        `yaml:"proxy-groups"`
-		Proxies   []map[string]any `yaml:"proxies"`
-		Payload   []map[string]any `yaml:"payload"`
+		Hosts     managedproxy.NodeHosts `yaml:"hosts"`
+		Groups    yaml.Node              `yaml:"proxy-groups"`
+		Proxies   []map[string]any       `yaml:"proxies"`
+		Payload   []map[string]any       `yaml:"payload"`
 		Providers map[string]struct {
 			Path    string         `yaml:"path"`
 			Type    string         `yaml:"type"`
@@ -978,7 +958,6 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 			return nil, "", err
 		}
 	}
-	expandNodeHosts(lenientHosts(input.Hosts), input.Proxies)
 	notes := resolveDialerGroups(input.Proxies, lenientGroups(input.Groups), selected)
 	// Keep identical nodes found in both the runtime and provider cache once.
 	seen := map[string]bool{}
@@ -994,6 +973,22 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 		}
 	}
 	output := map[string]any{"proxies": unique}
+	if len(input.Hosts) != 0 {
+		used := managedproxy.NodeHosts{}
+		for _, node := range unique {
+			input.Hosts.Collect(node, used)
+		}
+		for _, provider := range inline {
+			payload, _ := provider["payload"].([]any)
+			for _, item := range payload {
+				node, _ := item.(map[string]any)
+				input.Hosts.Collect(node, used)
+			}
+		}
+		if len(used) > 0 {
+			output["hosts"] = used
+		}
+	}
 	if len(inline) > 0 {
 		output["proxy-providers"] = inline
 	}
