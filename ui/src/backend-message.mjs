@@ -126,6 +126,10 @@ export const backendMessageKeys = [
   "Clash Neo 专用协议，无法导入，请改用标准 Mihomo 节点",
   "MASQUE 协议，无法导入，请改用其他协议的节点",
   "节点服务器缺失或过长",
+  "节点的 hosts 域名映射存在循环",
+  "节点的 hosts 域名映射超过 32 层",
+  "SOCKS5 TLS 节点无法在更换地址时保留证书域名",
+  "WebSocket 参数无效，无法保留原节点域名",
   "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件",
   "WireGuard 节点的 peers 必须为列表",
   // WireGuard/AmneziaWG configuration files (internal/managedproxy wireguard_conf.go).
