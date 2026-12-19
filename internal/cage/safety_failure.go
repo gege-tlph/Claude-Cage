@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -21,7 +22,7 @@ const evidenceLimit = 60
 
 // causeEvidence is evidence that already names the cause, so it is the
 // reason itself: 「原因是出口位于中国大陆」, not 「原因是出口 IP 与地区未通过（出口位于中国大陆）」.
-var causeEvidence = []string{"出口位于", "出口命中", "出口超出", "出口已偏离", "经所选节点"}
+var causeEvidence = []string{"出口位于", "出口命中", "出口超出", "出口已偏离", "经所选节点", exitpolicy.SourceConflictLead}
 
 func checkFailure(check SafetyCheck) *usererror.Failure {
 	state := "未通过"
@@ -33,6 +34,12 @@ func checkFailure(check SafetyCheck) *usererror.Failure {
 		// Built from the configured DoH endpoints, public resolvers the
 		// redaction would turn into [ip].
 		evidence = firstClause(check.Evidence)
+	}
+	// Two location providers that placed one exit differently, named as the
+	// services call themselves: the route itself works.
+	conflict := check.ID == "exit_consistency" && strings.HasPrefix(check.Evidence, exitpolicy.SourceConflictLead)
+	if conflict {
+		evidence = firstClause(diagnostics.RedactWithPublicNames(check.Evidence, exitpolicy.ProviderNames()))
 	}
 	direct := false
 	for _, prefix := range causeEvidence {
@@ -53,7 +60,7 @@ func checkFailure(check SafetyCheck) *usererror.Failure {
 	// The checks that go through the route: the terminal channel, DNS over
 	// it, and an exit that could not be read. The others (time zone, shared
 	// folders, the IP rule, …) do not depend on which relay or exit is used.
-	route := check.ID == "proxy_transport" || check.ID == "dns_transport" || check.ID == "exit_consistency" && check.State == CheckUnknown
+	route := check.ID == "proxy_transport" || check.ID == "dns_transport" || check.ID == "exit_consistency" && check.State == CheckUnknown && !conflict
 	switch {
 	case check.ID == "proxy_transport":
 		next, tools = "重新应用节点", []string{usererror.ToolReapply, usererror.ToolChecklist, usererror.ToolDiagnostics}

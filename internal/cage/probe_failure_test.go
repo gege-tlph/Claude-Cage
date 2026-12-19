@@ -116,3 +116,20 @@ func TestCheckFailureNamesTheItem(t *testing.T) {
 		t.Fatalf("%q", f.Error())
 	}
 }
+
+// #1424: two location providers that placed one exit differently are the
+// reason itself, named as the services call themselves; the route works.
+func TestCheckFailureNamesDisagreeingLocationProviders(t *testing.T) {
+	f := checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "出口定位源不一致（上次 ipwho.is：SG，本次 IP.SB：US）", Remedy: "x"})
+	if f.Error() != "联网检查未通过，原因是出口定位源不一致（上次 ipwho.is：SG，本次 IP.SB：US）。解决建议：重新检测。" ||
+		!reflect.DeepEqual(f.Tools, []string{"recheck", "checklist", "diagnostics"}) || f.Route {
+		t.Fatalf("%q tools=%v route=%t", f.Error(), f.Tools, f.Route)
+	}
+	f = checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "出口定位源不一致（上次 ipapi.co：Washington，本次 ipwhois.app：1.2.3.4）", Remedy: "x"})
+	if f.Reason != "原因是出口定位源不一致（上次 ipapi.co：Washington，本次 ipwhois.app：[ip]）" {
+		t.Fatalf("%q", f.Reason)
+	}
+	if f := checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "电脑本机和浏览器没有取到出口", Remedy: "x"}); !f.Route {
+		t.Fatal("an exit that could not be read is a failure of the route")
+	}
+}

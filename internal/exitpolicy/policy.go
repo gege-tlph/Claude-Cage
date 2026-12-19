@@ -22,7 +22,9 @@ type Policy struct {
 type Location struct {
 	IP, CountryCode, Region, City string
 	Country, RegionCode, Timezone string
-	CheckedAt                     time.Time
+	// Source is the provider that answered, as LookupWithOptions names it.
+	Source    string
+	CheckedAt time.Time
 }
 
 type State string

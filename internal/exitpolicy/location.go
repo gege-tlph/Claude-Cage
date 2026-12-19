@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,29 @@ type LookupOptions struct {
 	// used only at country level: region and city are left empty, so it can
 	// never bind or fail a state, province or city rule.
 	IPInfoFallback bool
+	// First, when set, names the provider asked first for an address; the
+	// others follow in their usual order. A name outside this lookup's
+	// providers (ipinfo.io with its fallback off) changes nothing, so the
+	// opt-in still decides who receives the address.
+	First func(address string) string
 }
 
 // IPInfoFallbackHost is the third party contacted when the opt-in fallback is on.
 const IPInfoFallbackHost = "ipinfo.io"
+
+// providerNames are the names Location.Source takes.
+var providerNames = []string{"ipwho.is", "IP.SB", "ipwhois.app", "GeoJS", "ipapi.co", IPInfoFallbackHost}
+
+// ProviderNames are the location providers' own names. Text that names them
+// (SourceConflict) keeps them when it is redacted
+// (diagnostics.RedactWithPublicNames).
+func ProviderNames() map[string]bool {
+	names := make(map[string]bool, len(providerNames))
+	for _, name := range providerNames {
+		names[name] = true
+	}
+	return names
+}
 
 // Lookup queries the default providers as needed for the measured address.
 // The caller supplies the shared proxy-only client, including for fallback.
@@ -67,6 +87,14 @@ func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP,
 	if options.IPInfoFallback {
 		providers = append(providers, provider{IPInfoFallbackHost, "https://" + IPInfoFallbackHost + "/" + address.String() + "/json", false, true, true})
 	}
+	if options.First != nil {
+		first := options.First(address.String())
+		if i := slices.IndexFunc(providers, func(p provider) bool { return p.name == first }); i > 0 {
+			moved := providers[i]
+			copy(providers[1:i+1], providers[:i])
+			providers[0] = moved
+		}
+	}
 	failures := make([]string, 0, len(providers))
 	var code string
 	for _, provider := range providers {
@@ -80,6 +108,7 @@ func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP,
 				// country-level fallback must not bind or fail finer rules.
 				loc.Region, loc.RegionCode, loc.City = "", "", ""
 			}
+			loc.Source = provider.name
 			return loc, nil
 		}
 		// Do not blame a single cause when providers failed in different ways.

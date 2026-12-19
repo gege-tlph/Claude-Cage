@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -70,7 +71,7 @@ func TestFirstStartChecksEncryptedDNSBeforeImageSetup(t *testing.T) {
 	s := firstStartWithIsolatedProxy(t)
 	old := probeEnvironmentLocation
 	t.Cleanup(func() { probeEnvironmentLocation = old })
-	probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+	probeEnvironmentLocation = func(context.Context, cage.Config, exitpolicy.LookupOptions) (Location, error) {
 		return Location{IP: "8.8.8.8", CountryCode: "US"}, nil
 	}
 	if _, err := s.submitJob("start", func() error { return s.startEnvironment(false) }); err != nil {
