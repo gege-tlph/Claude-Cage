@@ -55,6 +55,107 @@ class XvncArgumentsTest(unittest.TestCase):
         self.assertEqual((args['listen'], args['password']), ('tcp:0.0.0.0:5901', None))
 
 
+class BlobWindowTest(unittest.TestCase):
+    FIRMWARE = ('reg00: base=0x080000000 ( 2048MB), size= 2048MB, count=1: uncachable\n'
+                'reg01: base=0xc000000000 (786432MB), size=131072MB, count=1: uncachable\n')
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.pci = self.root / 'devices'
+        self.pci.mkdir()
+        self.mtrr = self.root / 'mtrr'
+        self.logged = []
+
+    def device(self, slot, ids=(0x1af4, 0x1050), start=0xc000000000, window=1 << 30, region=1):
+        """A PCI device with a common configuration capability and, with
+        WINDOW, the shared memory one for REGION in BAR 2."""
+        config = bytearray(256)
+        config[0:4] = struct.pack('<2H', *ids)
+        config[0x34] = 0x84
+        config[0x84:0x94] = struct.pack('<6B2x2I', 9, 0x98 if window else 0, 16, 1, 4, 0, 0, 0x1000)
+        if window:
+            config[0x98:0xb0] = struct.pack('<6B2x4I', 9, 0, 24, 8, 2, region, 0, window & 0xffffffff, 0, window >> 32)
+        directory = self.pci / slot
+        directory.mkdir()
+        (directory / 'config').write_bytes(config)
+        (directory / 'resource').write_text(''.join(f'0x{v:016x} 0x{v + 0xfff if v else 0:016x} 0x0\n' for v in (0, 0, start, 0, 0x381000000000, 0)))
+
+    def run_on(self, text, keeps=False):
+        """Runs on registers TEXT; the fake clears what is asked unless KEEPS.
+        Returns (result, what was written)."""
+        self.mtrr.write_text(text)
+        written = []
+        real = open
+        def opened(path, mode='r', *rest, **kw):
+            if str(path) == str(self.mtrr) and mode == 'w':
+                class Control:
+                    def __enter__(control): return control
+                    def __exit__(control, *_): return False
+                    def write(control, value):
+                        written.append(value)
+                        number = int(value.split('=')[1])
+                        if not keeps:
+                            self.mtrr.write_text(''.join(l for l in text.splitlines(True) if not l.startswith(f'reg{number:02d}:')))
+                return Control()
+            return real(path, mode, *rest, **kw)
+        with mock.patch.object(gd, 'open', opened, create=True):
+            return gd.cache_blob_window(str(self.pci), str(self.mtrr), self.logged.append), written
+
+    def test_the_register_over_the_window_goes_and_no_other(self):
+        self.device('slot3', ids=(0x1af4, 0x1042), window=0)
+        self.device('slot4')
+        self.assertEqual(self.run_on(self.FIRMWARE), (True, ['disable=1\n']))
+        self.assertEqual(self.mtrr.read_text(), self.FIRMWARE.splitlines(True)[0])
+        self.assertIn('register 1 (0xc000000000, 131072 MiB) cleared', self.logged[0])
+
+    def test_a_device_without_a_window_changes_nothing(self):
+        self.device('slot4', window=0)
+        self.assertEqual(self.run_on(self.FIRMWARE), (False, []))
+        self.assertEqual(self.logged, [])
+
+    def test_another_shared_region_or_device_is_no_window(self):
+        self.device('slot4', region=2)
+        self.device('slot5', ids=(0x1af4, 0x105a))
+        self.assertEqual(self.run_on(self.FIRMWARE), (False, []))
+
+    def test_no_device_changes_nothing(self):
+        self.assertEqual(self.run_on(self.FIRMWARE), (False, []))
+        self.assertEqual(gd.cache_blob_window(str(self.root / 'none'), str(self.mtrr), self.logged.append), False)
+        self.assertEqual(self.logged, [])
+
+    def test_a_window_that_is_cached_already_stays(self):
+        self.device('slot4')
+        self.assertEqual(self.run_on(self.FIRMWARE.splitlines(True)[0]), (False, []))
+        self.assertEqual(self.logged, [])
+
+    def test_registers_laid_out_otherwise_stay(self):
+        self.device('slot4')
+        low = self.FIRMWARE.splitlines(True)[0]
+        for text in (low + 'reg01: base=0xc020000000 (786944MB), size=  512MB, count=1: uncachable\n',
+                     self.FIRMWARE + 'reg02: base=0xc000000000 (786432MB), size= 1024MB, count=1: uncachable\n',
+                     self.FIRMWARE + 'something else\n'):
+            self.logged.clear()
+            self.assertEqual(self.run_on(text), (False, []), text)
+            self.assertIn('left as they are', self.logged[0])
+
+    def test_a_window_below_4_gib_stays(self):
+        self.device('slot4', start=0x80000000, window=1 << 28)
+        self.assertEqual(self.run_on(self.FIRMWARE), (False, []))
+        self.assertIn('left as they are', self.logged[0])
+
+    def test_a_register_that_stays_is_said(self):
+        self.device('slot4')
+        self.assertEqual(self.run_on(self.FIRMWARE, keeps=True), (False, ['disable=1\n']))
+        self.assertIn('still set', self.logged[0])
+
+    def test_without_memory_type_registers(self):
+        self.device('slot4')
+        self.assertFalse(gd.cache_blob_window(str(self.pci), str(self.root / 'none'), self.logged.append))
+        self.assertIn('not read', self.logged[0])
+
+
 class XauthorityTest(unittest.TestCase):
     def test_cookies_round_trip(self):
         one, two = bytes(range(16)), bytes(range(16, 32))
