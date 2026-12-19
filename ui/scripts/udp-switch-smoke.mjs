@@ -88,7 +88,13 @@ for (const theme of ["light", "dark"]) {
       if (shown) {
         const [ip, box] = [await menu.getByText(EXIT.ip, { exact: true }).boundingBox(), await mark.boundingBox()];
         assert.ok(box.x >= ip.x + ip.width && box.x - ip.x - ip.width < 12, "right of the address");
-        assert.ok(Math.abs(box.y + box.height / 2 - ip.y - ip.height / 2) <= 1, "centred on the address");
+        // The size and line of the address's digits: one cap height, on the baseline.
+        const digits = await menu.locator(".status-exit-address").evaluate(row => {
+          const probe = row.appendChild(Object.assign(document.createElement("i"), { style: "display:inline-block;width:1px;height:1cap" }));
+          const { top, height } = probe.getBoundingClientRect(); probe.remove(); return { top, height };
+        });
+        assert.ok(digits.height > 6 && Math.abs(box.height - digits.height) < 0.1 && Math.abs(box.width - digits.height) < 0.1
+          && Math.abs(box.y - digits.top) < 0.1, `as tall as the digits: ${JSON.stringify({ digits, box })}`);
       }
       if (shots) await page.screenshot({ path: `${shots}/mark-${name}-${theme}.png`, clip: await menu.boundingBox() });
       assert.deepEqual(f.errors, []);

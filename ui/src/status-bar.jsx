@@ -41,9 +41,9 @@ function UDPMark() {
   const tr = useTranslation();
   const name = tr("UDP 已启用");
   return <span className="status-udp-mark" role="img" aria-label={name} title={name}>
-    <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
-      <rect x="0.6" y="0.6" width="11.8" height="11.8" rx="2.4" />
-      <path d="M4.2 3.6v3.3a2.3 2.3 0 0 0 4.6 0V3.6" />
+    <svg viewBox="0 0 10 10" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="9" height="9" rx="1.8" />
+      <path d="M3.3 2.8v2.6a1.7 1.7 0 0 0 3.4 0V2.8" />
     </svg>
   </span>;
 }
