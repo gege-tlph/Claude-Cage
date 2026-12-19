@@ -115,6 +115,25 @@ test("a holiday colours the interface over the theme, readably; an ordinary day 
   }
 });
 
+test("the status bar takes the sidebar's colour on a holiday, its own where its text would not read there", () => {
+  for (const variant of ["light", "dark"]) {
+    const appearance = normalizeAppearance({});
+    const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
+    const variables = themeVariables(theme, variant);
+    const opposite = themeVariables({ ...theme, colors: { sidebar: variant === "dark" ? "#f4f4f4" : "#101418" } }, variant);
+    for (const holiday of Object.keys(HOLIDAY_COLORS)) {
+      const changed = holidayVariables(variables, holiday, variant);
+      assert.equal(changed["--holiday-bar"], changed["--sidebar"], `${holiday} ${variant}`);
+      for (const ink of ["--toolbar-ink", "--muted"]) {
+        assert.ok(contrast(variables[ink], changed["--holiday-bar"]) >= 4.5, `${holiday} ${variant} ${ink} on the bar`);
+      }
+      const own = holidayVariables(opposite, holiday, variant);
+      assert.notEqual(own["--holiday-bar"], own["--sidebar"], `${holiday} ${variant}`);
+      assert.ok(contrast(opposite["--toolbar-ink"], own["--holiday-bar"]) >= 4.5, `${holiday} ${variant} beside an opposite sidebar`);
+    }
+  }
+});
+
 test("the things beside the cage stand on its floor, clear of the cage and the crab once out", () => {
   for (const holiday of ["christmas", "newyear", "springfestival"]) {
     const { left, right } = holidayProps(holiday, new Date(2026, 11, 31));

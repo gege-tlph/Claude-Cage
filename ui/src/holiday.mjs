@@ -60,10 +60,15 @@ export const HOLIDAY_COLORS = {
   springfestival: { light: { accent: "#c8102e", tint: "#d99a1c" }, dark: { accent: "#ff5a5f", tint: "#e0a526" } },
 };
 const hex = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
-const bright = color => {
+const luminance = color => {
   const [r, g, b] = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16) / 255)
     .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.4;
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+};
+const bright = color => luminance(color) > 0.4;
+const contrast = (one, other) => {
+  const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+  return (high + 0.05) / (low + 0.05);
 };
 // The variables to change, given the theme's (appearance-state.mjs
 // themeVariables); none on an ordinary day.
@@ -83,6 +88,16 @@ export function holidayVariables(variables, holiday, variant) {
     "--hover": mix(paper, tint, dark ? 0.1 : 0.07),
   };
   if (hex(variables["--sidebar"])) changed["--sidebar"] = mix(variables["--sidebar"], tint, dark ? 0.07 : 0.05);
+  // The status bar (holiday.css) takes the sidebar's colour, so the title
+  // bar, the sidebar and the bar make one frame around the page; its own
+  // colour, tinted alike, where its text would not read on the sidebar's (a
+  // custom theme with a dark sidebar beside a light page). Used on a holiday
+  // only, so an ordinary day does not have to put it back.
+  const { "--toolbar": toolbar, "--toolbar-ink": ink } = variables;
+  const side = changed["--sidebar"];
+  if (side && hex(toolbar) && hex(ink)) {
+    changed["--holiday-bar"] = contrast(ink, side) >= 3 ? side : mix(toolbar, tint, dark ? 0.07 : 0.05);
+  }
   return changed;
 }
 

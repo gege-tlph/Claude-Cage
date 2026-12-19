@@ -80,6 +80,33 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
   }
 }
 
+// The status bar has the sidebar's colour on every page, and its trim only
+// under the home page's scene: not on another page, not under settings.
+for (const holiday of ["christmas", "newyear", "springfestival"]) {
+  const { browser, page, errors } = await open(`?holiday=${holiday}`);
+  const bar = () => page.evaluate(() => {
+    const style = getComputedStyle(document.querySelector("footer.status-bar"));
+    return { same: style.backgroundColor === getComputedStyle(document.querySelector(".workspace-sidebar")).backgroundColor,
+      trim: style.backgroundImage !== "none" };
+  });
+  try {
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.deepEqual(await bar(), { same: true, trim: true }, `${holiday}: home`);
+    await page.keyboard.press("Control+,");
+    await page.locator(".status-bar-host.is-overlay > .status-bar").waitFor();
+    assert.deepEqual(await bar(), { same: true, trim: false }, `${holiday}: settings`);
+    await page.locator(".back-to-workspace").click();
+    await page.locator(".status-bar-host:not(.is-overlay) > .status-bar").waitFor();
+    assert.deepEqual(await bar(), { same: true, trim: true }, `${holiday}: home again`);
+    await page.getByRole("button", { name: "Claude Desktop", exact: true }).first().click();
+    await page.locator(".holiday-scene").waitFor({ state: "detached" });
+    assert.deepEqual(await bar(), { same: true, trim: false }, `${holiday}: another page`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 // With the holiday theme off (外观 › 节日主题), a holiday looks like any
 // other day.
 {

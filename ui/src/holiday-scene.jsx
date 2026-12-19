@@ -22,6 +22,13 @@ function Scene({ holiday }) {
   const [seen] = useState(showCount);
   const lively = useRef(false);
   const [livelyNow, setLivelyNow] = useState(false);
+  // While the scene is up the status bar below it wears its trim
+  // (holiday.css).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.holidayScene = holiday;
+    return () => { delete root.dataset.holidayScene; };
+  }, [holiday]);
   useEffect(() => {
     if (count <= seen) return undefined;
     lively.current = true;
