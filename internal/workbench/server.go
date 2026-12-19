@@ -72,7 +72,7 @@ type Server struct {
 	desktopAppOps          desktopAppOpManager
 	desktopAppExports      desktopAppExports
 	desktopAppUpdates      desktopAppUpdates
-	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	accountBrowserSend     func(context.Context, claudeAccount, string, bool) error
 	accountBrowserResume   func(context.Context, claudeAccount) error // reopens a pending sign-in page, in tests
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks

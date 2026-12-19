@@ -595,6 +595,23 @@ func (s *Server) claudeLoginActive(id string) bool {
 	return false
 }
 
+// claudeLoginGuest is the login directory of the account's running sign-in,
+// empty without one.
+func (s *Server) claudeLoginGuest(id string) string {
+	s.terminals.mu.Lock()
+	defer s.terminals.mu.Unlock()
+	for _, t := range s.terminals.sessions {
+		t.mu.Lock()
+		closed, _ := t.activityLocked()
+		kind, account, guest := t.kind, t.claudeAccountID, t.loginGuestID
+		t.mu.Unlock()
+		if kind == "claude-login" && account == id && !closed && guest != "" {
+			return guest
+		}
+	}
+	return ""
+}
+
 func (s *Server) recoverClaudePending(ctx context.Context, id string, force bool) error {
 	m := &s.claudeAccounts
 	m.mu.Lock()

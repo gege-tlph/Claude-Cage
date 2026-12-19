@@ -202,7 +202,7 @@ function isAccountBrowser(a, opening = "") {
   return a.running ? Boolean(a.browser_only) : a.id === opening;
 }
 
-export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false) {
+export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false, onBrowserFailure) {
   const [expanded, setExpanded] = useState(false);
   const [catalog, setCatalog] = useState(null);
   const [panes, setPanes] = useState([]);
@@ -262,7 +262,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   // showing 未启动 and 打开; "start" (打开, 打开 Desktop, 打开 ▾ ›
   // Claude Desktop) starts it, then shows it; "stop"; "focus" shows a running
   // one after a refresh; "browser", "browser-ip", "browser-claude" open the
-  // account browser.
+  // account browser; one that does not open goes to onBrowserFailure, which
+  // can run it again.
   async function act(account, action, beside = false, create = false, anchor = null) {
     if (lock.current) return;
     lock.current = true;
@@ -316,7 +317,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
           await new Promise((resolve) => setTimeout(resolve, 500));
           job = await api("/agent/jobs/" + job.id);
         }
-        if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
+        if (job.error || job.canceled) throw Object.assign(new Error(job.error || "操作已取消"), { failure: job.failure, canceled: !job.error });
       }
       // 关闭实例 keeps the panel where it is, under 未启动 and 打开, as the
       // default Desktop's 关闭 keeps its page (#2 used to jump home).
@@ -328,7 +329,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       if (showing) focus(account.id);
       return true;
     } catch (e) {
-      notify(e.message, "error");
+      if (action.startsWith("browser") && !e.canceled && onBrowserFailure) onBrowserFailure(e, () => act(account, action, beside, create, anchor));
+      else notify(e.message, "error");
     } finally {
       lock.current = false;
       setPending("");
@@ -533,7 +535,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     const isDefaultSole = !sole || sole.id === "default";
     const isSoleRunning = isDefaultSole ? isDefaultRunning : Boolean(sole.running);
     const isSolePending = Boolean(pending && (pending === (sole?.id || "default") || pending === "create"));
-    const flatSelected = Boolean(selected);
+    const flatSelected = Boolean(desktopShown);
     const hasCustomDefault = Boolean(
       isDefaultSole &&
         sole &&
@@ -1159,21 +1161,22 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const viaID = ferry ? "" : a.proxy_via_id || "";
     const viaOK = !viaID || viaUsable(proxySources, a.proxy_node_id, viaID);
     const via = ferry ? ferryVia : viaID ? (viaOK ? nodeName(proxySources, viaID) : tr("前置节点不可用")) : "";
-    const route = !a.proxy_node_id ? tr("跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
+    const route = !a.proxy_node_id ? tr(a.dedicated ? "已有手动网络" : "跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
     // A route that cannot be used opens nothing on another one.
     const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
     const run = Boolean(model.pending) || !ready || !canDesktopAction(availability);
-    const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
+    const enrolling = Boolean(enrollmentID && a.account_id) && enrollmentAccountID === a.account_id;
     // A sign-in runs in this browser: from the accounts page, or a terminal's
     // (upstream b1b9c671). 返回授权页 opens its page again.
     const authorizing = enrolling || loginBrowsers.includes(a.id);
-    const fail = (error) => onStatus?.(error.message, "error");
     const items = [
       ["browser", tr("浏览器窗口"), Globe2],
       ["browser-ip", tr("查询出口 IP"), ExternalLink],
       ["browser-claude", "claude.ai", ExternalLink],
       ...(authorizing ? [["browser-resume", tr("返回授权页"), Undo2]] : []),
-      ...(a.browser_only ? [["start", "Claude Desktop", Monitor]] : []),
+      // 普通终端's browser has no Desktop and no Code sign-in of its own: the
+      // terminals sign in, and their pages open here.
+      ...(a.browser_only && !a.terminal_browser ? [["start", "Claude Desktop", Monitor]] : []),
     ];
     const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ");
     // Not tr("打开"): the Chinese key 「打开」 is already a switch's 「Turn on」
@@ -1205,11 +1208,11 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             <Icon size={14} aria-hidden="true" /><span>{label}</span>
           </button>)}
         </PopupMenu>}
-        {!a.account_bound && (enrolling
+        {!a.account_bound && !a.terminal_browser && (enrolling
           ? <button type="button" disabled={Boolean(model.pending) || !canCloseTerminal(availability, { kind: "terminal" })}
-            onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
+            onClick={() => cancelLogin?.().catch((error) => onStatus?.(error.message, "error"))}>{tr("取消授权")}</button>
           : <button type="button" disabled={run || blocked || Boolean(enrollmentID) || authorizing}
-            onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch(fail)}>{tr("授权 Code")}</button>)}
+            onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch((error) => onStatus?.(error.message, "error"))}>{tr("授权 Code")}</button>)}
       </span>,
     };
   };

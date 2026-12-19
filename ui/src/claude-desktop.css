@@ -180,6 +180,9 @@
 
 /* A failure of opening or installing, in three lines (failure-card.jsx). */
 .desktop-failure { padding: 0 16px; }
+/* The same of an account browser, on the browser page. */
+.browser-failure { padding: 0 16px; overflow: auto; }
+.browser-failure > .failure-card { max-width: 720px; margin-inline: auto; }
 
 /* The account browser's pane (upstream 3fef1ebc, version B of the mock-up):
    title, the route as a chip, then 打开 ▾, 授权 Code; 关闭 stays last. */

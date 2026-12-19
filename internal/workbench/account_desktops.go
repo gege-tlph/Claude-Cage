@@ -33,9 +33,12 @@ type desktopEntry struct {
 	BrowserProfile bool   `json:"browser_profile,omitempty"`
 	// BrowserStandalone: the account's browser display, without a numbered
 	// Desktop of the account on it. It is no Desktop instance.
-	BrowserStandalone bool   `json:"browser_standalone,omitempty"`
-	AccountBound      bool   `json:"account_bound,omitempty"`
-	ProxyNodeID       string `json:"proxy_node_id,omitempty"`
+	BrowserStandalone bool `json:"browser_standalone,omitempty"`
+	// TerminalBrowser: 普通终端's browser (terminal_browser.go). No Desktop
+	// opens on its display.
+	TerminalBrowser bool   `json:"terminal_browser,omitempty"`
+	AccountBound    bool   `json:"account_bound,omitempty"`
+	ProxyNodeID     string `json:"proxy_node_id,omitempty"`
 	// ProxyViaID: the 前置 of ProxyNodeID; the pane shows the route.
 	ProxyViaID  string `json:"proxy_via_id,omitempty"`
 	BrowserOnly bool   `json:"browser_only,omitempty"`
@@ -76,6 +79,10 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.vmRunning() {
+		if browser {
+			httpFailure(w, errAccountBrowserStopped, http.StatusConflict)
+			return
+		}
 		http.Error(w, "请先启动环境", 409)
 		return
 	}
@@ -86,7 +93,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	if list.displayOwner(id) == nil && list.PendingDesktop != id && (list.find(id) == nil || list.DesktopRedirects[id] != "") {
+	if list.displayOwner(id) == nil && list.PendingDesktop != id && list.TerminalBrowser != id && (list.find(id) == nil || list.DesktopRedirects[id] != "") {
 		http.NotFound(w, r)
 		return
 	}
@@ -102,7 +109,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	case "vnc":
 		// The account's own browser is minimized while nobody views it.
-		if owner := list.displayOwner(id); owner != nil && owner.BrowserProfile && owner.BrowserInstanceID == id {
+		if list.browserAccount(id) != nil {
 			release, err := s.acquireAccountBrowser(id)
 			if err != nil {
 				http.Error(w, "无法恢复账号浏览器画面，请重新连接", http.StatusBadGateway)
@@ -138,7 +145,11 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		displayResizeReply(w, size, scale, output)
 		return
 	}
-	s.launchRequest(w, r, "desktop-instance-"+action, func() error {
+	launch := s.launchRequest
+	if browser {
+		launch = s.launchAccountBrowser
+	}
+	launch(w, r, "desktop-instance-"+action, func() error {
 		// Reload inside the job's operation lock. A draft can be removed or
 		// its dedicated-network selection can change between admission and execution.
 		s.claudeAccounts.mu.Lock()
@@ -148,6 +159,13 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		selected := current.displayOwner(id)
+		if id == current.TerminalBrowser {
+			if action == "start" {
+				s.claudeAccounts.mu.Unlock()
+				return errAccountDesktopElsewhere
+			}
+			selected = current.browserAccount(id)
+		}
 		// Older callers can launch an existing account by its registry ID,
 		// while that ID names no display of the account's browser.
 		if action == "start" && selected == nil && current.PendingDesktop != id && current.DesktopRedirects[id] == "" {
@@ -196,10 +214,22 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			} else if action == "browser-claude" {
 				page = accountBrowserClaudePage
 			}
-			return s.openAccountBrowserPage(ctx, owner, page)
+			return accountBrowserFailure(s.openAccountBrowserPage(ctx, owner, page), owner)
 		}
 		return s.changeAccountDesktop(ctx, id, owner, action)
 	})
+}
+
+// launchAccountBrowser is launchRequest for an account browser's page: a busy
+// workbench is a failure in three parts too, as any other that keeps the page
+// closed.
+func (s *Server) launchAccountBrowser(w http.ResponseWriter, r *http.Request, kind string, run func() error) {
+	job, err := s.submitJobWithTarget(requestInitiator(r), kind, "", run)
+	if errors.Is(err, errJobBusy) {
+		httpFailure(w, errAccountBrowserBusy, http.StatusConflict)
+		return
+	}
+	s.launchReply(w, job, err)
 }
 
 // accountDesktopCredentials reads the password, whether native input is
@@ -269,6 +299,10 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		defer clear(key)
 		support := cage.DesktopFileSupportScript() + cage.AccountBrowserSupportScript()
 		if err = s.runDesktopScript("set -euo pipefail\n"+support, 20*time.Second); err != nil {
+			if action == "browser" && !errors.Is(err, context.Canceled) {
+				diagnostics.Log("warn", "account-browser", "support files failed: "+usererror.Causes(err))
+				return errAccountBrowserStart
+			}
 			return err
 		}
 	}
@@ -330,10 +364,8 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		if bytes.Contains(output, []byte("desktop-without-browser")) {
 			return errAccountBrowserDesktop
 		}
-		msg := "Desktop 操作失败，请确认已安装 Claude Desktop 并检查环境服务"
 		if action == "browser" {
 			diagnostics.Log("warn", "account-browser", "start failed: "+lastErrorLine(string(output)))
-			msg = errAccountBrowserStart.Error()
 		}
 		if bytes.Contains(output, []byte("专属网络尚未就绪")) {
 			// The script says so for the 手动网络 (dedicated) and for the
@@ -344,12 +376,14 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			case scope == "dedicated":
 				return errManualNetworkMissing
 			case action == "browser":
-				msg = "打开账号浏览器失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。"
-			default:
-				msg = "打开 Claude Desktop 失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。"
+				return errAccountBrowserRoute
 			}
+			return errors.New("打开 Claude Desktop 失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。")
 		}
-		return errors.New(msg)
+		if action == "browser" {
+			return errAccountBrowserStart
+		}
+		return errors.New("Desktop 操作失败，请确认已安装 Claude Desktop 并检查环境服务")
 	}
 	if action == "start" {
 		s.watchDesktopLogins()

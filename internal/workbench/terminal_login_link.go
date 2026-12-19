@@ -60,23 +60,26 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.accountDesktopsSupported() {
-		// The page opens in the browser of the terminal's account, or of the
-		// environment's default login for a terminal without one, made for it
-		// if needed. It starts under the operation lock that also guards a
-		// change of its route or its removal (upstream 67548fdf), and goes out
-		// through the account's route; there is no other browser to fall back
-		// to.
+		// The page opens in the browser on the terminal's network: its
+		// account's, or 普通终端's for a plain terminal (accountBrowserForLink),
+		// made for it if needed. It starts under the operation lock that also
+		// guards a change of its route or its removal (upstream 67548fdf);
+		// there is no other browser to fall back to.
 		if !s.op.TryLock() {
-			requestError(w, errTerminalBusy)
+			requestError(w, errAccountBrowserBusy)
 			return
 		}
 		defer s.op.Unlock()
-		a, err := s.accountBrowserForLink(terminal.accountID())
+		owner := terminal.accountID()
+		if s.plainLaunch(owner, terminal.physicalProfile) {
+			owner = ""
+		}
+		a, err := s.accountBrowserForLink(owner, false)
 		if err == nil {
 			err = s.openAccountBrowserPage(r.Context(), a, input.URL)
 		}
 		if err != nil {
-			requestError(w, err)
+			requestError(w, accountBrowserFailure(err, a))
 			return
 		}
 		terminal.mu.Lock()

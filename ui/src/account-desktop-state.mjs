@@ -3,7 +3,7 @@ import { translate } from "./message-catalog.mjs";
 
 // The controller names instances nobody named in Chinese; they are shown in
 // the interface language. Names the user gave stay as they are.
-const generatedLabels = new Set(["默认 Desktop", "待登录 Desktop"]);
+const generatedLabels = new Set(["默认 Desktop", "待登录 Desktop", "普通终端"]);
 
 // masked: the privacy mask (#836) hides a label that is an email.
 export function desktopLabel(a, masked = false) {

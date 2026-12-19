@@ -37,6 +37,8 @@ const TOOLS = {
   "update-tools": { label: "更新环境工具", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   "settings:network": { label: "网络与代理", icon: <Globe2 size={15} />, settings: true },
   "settings:dns": { label: "加密 DNS", icon: <SlidersHorizontal size={15} />, settings: true },
+  // The account's card in Claude 账号管理, its 设置 open (main.jsx).
+  "account-exit": { label: "账号出口", icon: <SlidersHorizontal size={15} />, settings: true },
   "settings:project": { label: "环境与恢复", icon: <RotateCcw size={15} />, settings: true },
   "settings:resources": { label: "计算资源", icon: <Cpu size={15} />, settings: true },
   reapply: { label: "重新应用", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
@@ -51,6 +53,8 @@ const TOOLS = {
   "interface-auto": { label: "改回自动", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
   "open-desktop": { label: "打开 Claude Desktop", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "reopen-desktop": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
+  // The account browser or the sign-in that did not open (main.jsx).
+  "reopen-browser": { label: "重新打开", icon: <Globe2 size={15} />, busy: "打开中", waits: true },
   "install-desktop": { label: "安装 Claude Desktop", icon: <Download size={15} />, busy: "安装中", waits: true },
   "update-desktop": { label: "更新 Claude Desktop", icon: <Download size={15} />, busy: "更新中", waits: true },
   "repair-desktop": { label: "修复 Claude Desktop", icon: <Wrench size={15} />, busy: "修复中", waits: true },

@@ -57,17 +57,17 @@ func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
 		t.Fatalf("unbound Code authentication did not select the permanent browser: %q %v", command, err)
 	}
 	// The environment's default login and an account on a manual network
-	// have one too: the default login's in a display of its own, the manual
-	// network's in its numbered Desktop's display, whose network it is.
-	desktop := strings.Repeat("e", 24)
-	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
+	// have one too: the default login's is 普通终端's, the manual network's
+	// runs in its numbered Desktop's display, whose network it is.
+	desktop, terminal := strings.Repeat("e", 24), strings.Repeat("f", 24)
+	if err := s.saveClaudeAccounts(claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{
 		{ID: strings.Repeat("d", 24), Source: "default", Email: "d@example.org", Enabled: true, Status: "ready"},
 		{ID: strings.Repeat("c", 24), Source: "managed", ProfileID: strings.Repeat("c", 24), Email: "c@example.org", Enabled: true, Status: "ready",
 			DesktopDedicatedNetwork: true, DesktopInstanceID: desktop},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []struct{ account, display string }{{strings.Repeat("d", 24), strings.Repeat("d", 24)}, {strings.Repeat("c", 24), desktop}} {
+	for _, want := range []struct{ account, display string }{{strings.Repeat("d", 24), terminal}, {strings.Repeat("c", 24), desktop}} {
 		response := request(s, "POST", endpoint, s.origin, `{"account_id":"`+want.account+`"}`, true)
 		var entry desktopEntry
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &entry) != nil || entry.ID != want.display || !entry.BrowserProfile {
@@ -78,7 +78,7 @@ func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal("an account browser of the default login or a manual network does not load again:", err)
 	}
-	if a := list.find(strings.Repeat("d", 24)); a == nil || a.Source != "default" || a.BrowserInstanceID != a.ID {
+	if a := list.find(strings.Repeat("d", 24)); a == nil || a.Source != "default" || a.BrowserProfile || list.TerminalBrowser != terminal {
 		t.Fatalf("the default login's browser: %+v", a)
 	}
 	if a := list.find(strings.Repeat("c", 24)); a == nil || !a.DesktopDedicatedNetwork || a.BrowserInstanceID != desktop {
@@ -480,7 +480,7 @@ func TestAccountBrowserRecordsFromBeforeTheirOwnInstanceMigrate(t *testing.T) {
 	}
 	// Records that no account can hold are refused, not repaired.
 	for _, bad := range []string{
-		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_instance_id":"` + instance + `"}`,
+		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_instance_id":"default"}`,
 		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"` + instance + `","desktop_instance_id":"` + plain + `"}`,
 		`{"id":"` + plain + `","source":"managed","status":"signed_out","browser_profile":true,"browser_instance_id":"default"}`,
 	} {
@@ -694,7 +694,7 @@ func TestAccountBrowserResumeNeedsAnActiveLogin(t *testing.T) {
 		t.Fatal("resumed without a sign-in", err)
 	}
 	login := newTerminalSession(nil)
-	login.id, login.kind, login.claudeAccountID = "1234567890abcdef", "claude-login", id
+	login.id, login.kind, login.claudeAccountID, login.loginGuestID = "1234567890abcdef", "claude-login", id, id
 	s.terminals.sessions = map[string]*terminalSession{login.id: login}
 	if err := s.resumeAccountBrowserLogin(t.Context(), a); err != nil || len(resumed) != 1 || resumed[0] != id {
 		t.Fatal("the active sign-in was not resumed", err)

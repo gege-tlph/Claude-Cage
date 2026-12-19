@@ -3,9 +3,11 @@ set -eu
 login="${LOGIN_ID:-}"
 route=""
 account=""
+# The default Desktop opened the page: its owner, or "environment".
+desktop=""
 while [ "$#" -ge 3 ]; do
   case "$1" in
-    --login-id|--account-id|--route-id) ;;
+    --login-id|--account-id|--route-id|--desktop-id) ;;
     *) exit 2 ;;
   esac
   case "$2" in ''|*[!a-f0-9]*) exit 2 ;; esac
@@ -14,6 +16,7 @@ while [ "$#" -ge 3 ]; do
     --login-id) login="$2";;
     --account-id) account="$2";;
     --route-id) route="$2";;
+    --desktop-id) desktop="$2";;
   esac
   shift 2
 done
@@ -34,9 +37,9 @@ send_browser_request() {
   printf '%s' "${2:-}" | browser_request --input-type=module -e '
 import {readFileSync} from "node:fs";
 const {token}=JSON.parse(readFileSync("/etc/workbench/browser-control.json","utf8"));
-const response=await fetch("http://127.0.0.1:18500"+process.argv[1],{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({url:readFileSync(0,"utf8"),login:process.argv[2],route:process.argv[3] || undefined,account:process.argv[4] || undefined})});
+const response=await fetch("http://127.0.0.1:18500"+process.argv[1],{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({url:readFileSync(0,"utf8"),login:process.argv[2],route:process.argv[3] || undefined,account:process.argv[4] || undefined,desktop:process.argv[5] ? true : undefined})});
 if(!response.ok){console.error(await response.text().catch(()=>""));process.exit(1);}
-' "$1" "${3:-}" "${4:-}" "${5:-}"
+' "$1" "${3:-}" "${4:-}" "${5:-}" "${6:-}"
 }
 
 is_claude_desktop_update_url() {
@@ -127,13 +130,17 @@ case "${1:-}" in
         exit 0
       fi
     fi
+    if [ -z "$route$account$login" ] && [ "${XDG_RUNTIME_DIR:-}" = /run/desktop-session ]; then
+      desktop=environment
+    fi
     if [ -z "$route$account$login" ] && [ -s "${XDG_RUNTIME_DIR:-/nonexistent}/account-scope" ]; then
       read -r owner mode _ < "$XDG_RUNTIME_DIR/account-scope"
       case "$owner" in ''|*[!a-f0-9]*) exit 2 ;; esac
       [ "${#owner}" = 24 ] || exit 2
       account=$owner
+      desktop=$owner
       if [ "$mode" = node ]; then
-        printf '%s' "$1" | "/usr/local/lib/account-routes/$owner/open" --account-id "$owner" --stdin
+        printf '%s' "$1" | "/usr/local/lib/account-routes/$owner/open" --account-id "$owner" --desktop-id "$owner" --stdin
         exit $?
       fi
     fi
@@ -170,4 +177,4 @@ case "${1:-}" in
     exec /usr/local/libexec/desktop-files --open "${1:-}"
     ;;
 esac
-send_browser_request "$1" "${2:-}" "${3:-}" "$route" "$account"
+send_browser_request "$1" "${2:-}" "${3:-}" "$route" "$account" "$desktop"

@@ -3,6 +3,7 @@ package usererror
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -67,6 +68,9 @@ const (
 	ToolRepairApp  = "repair-app"
 	// ToolUpdateTools runs 更新环境工具 (设置 › 关于) after its confirmation.
 	ToolUpdateTools = "update-tools"
+	// ToolAccountExit opens Claude 账号管理 with the settings of the account
+	// in Target, where its 账号出口 is.
+	ToolAccountExit = "account-exit"
 )
 
 // SelectedNode stands for the node a reason went through until the
@@ -155,6 +159,21 @@ func (f *Failure) OnRoute() *Failure {
 func (f *Failure) AlsoCause(err error) *Failure {
 	f.cause = errors.Join(f.cause, err)
 	return f
+}
+
+// For is f with target as what its tools act on (Target). f itself stays as
+// it is and in the chain, so errors.Is still matches it.
+func (f *Failure) For(target string) *Failure {
+	c := *f
+	c.Target, c.cause = target, f
+	return &c
+}
+
+// Without is f without tool, f in the chain as For leaves it.
+func (f *Failure) Without(tool string) *Failure {
+	c := *f
+	c.Tools, c.cause = slices.DeleteFunc(slices.Clone(f.Tools), func(name string) bool { return name == tool }), f
+	return &c
 }
 
 // WithLevel sets the level and returns f.

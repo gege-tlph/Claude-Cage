@@ -456,8 +456,9 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
 		return claudeGuestSnapshot{LoggedIn: true, Email: "fixture@example.test", Organization: "test"}, nil
 	}
-	// Claude opens in the account's own browser, made for it here; the
-	// workbench browser is not asked (no tab of its own).
+	// The login is the default directory's: Claude opens in 普通终端's browser,
+	// and the account gets none. The workbench browser is not asked (no tab of
+	// its own).
 	type openTab struct{ URL, Account, Display string }
 	requested := make(chan openTab, 1)
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -473,7 +474,7 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 		}
 		return nil
 	}
-	s.accountBrowserSend = func(_ context.Context, a claudeAccount, address string) error {
+	s.accountBrowserSend = func(_ context.Context, a claudeAccount, address string, _ bool) error {
 		requested <- openTab{URL: address, Account: a.ID, Display: a.BrowserInstanceID}
 		return nil
 	}
@@ -506,6 +507,9 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 	// A completed login takes part in allocation (2026-11-30).
 	if err != nil || len(list.Accounts) != 1 || !list.Accounts[0].Enabled {
 		t.Fatalf("login did not join allocation: %+v %v", list, err)
+	}
+	if list.TerminalBrowser != focus.Desktop || list.Accounts[0].BrowserProfile {
+		t.Fatalf("cage login registered a browser for the account: %+v", list)
 	}
 	if got := call("accounts", ""); !strings.Contains(got, "#1") || !strings.Contains(got, "[CLI]") {
 		t.Fatal(got)

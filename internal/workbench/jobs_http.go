@@ -39,6 +39,11 @@ func (s *Server) launchFrom(w http.ResponseWriter, initiator, kind string, run f
 // launchTarget is launchFrom for a job that names its subject (Job.Target).
 func (s *Server) launchTarget(w http.ResponseWriter, initiator, kind, target string, run func() error) {
 	job, err := s.submitJobWithTarget(initiator, kind, target, run)
+	s.launchReply(w, job, err)
+}
+
+// launchReply answers with the submitted job, or with why it was refused.
+func (s *Server) launchReply(w http.ResponseWriter, job Job, err error) {
 	switch {
 	case errors.Is(err, errJobsClosed):
 		http.Error(w, "后台正在更新，请重新打开 Cage lite。", http.StatusServiceUnavailable)

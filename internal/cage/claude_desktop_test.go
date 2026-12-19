@@ -432,14 +432,18 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			type request struct{ Path, Auth, URL string }
+			type request struct {
+				Path, Auth, URL string
+				Desktop         bool
+			}
 			var got []request
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
-					URL string `json:"url"`
+					URL     string `json:"url"`
+					Desktop bool   `json:"desktop"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
-				got = append(got, request{r.URL.Path, r.Header.Get("Authorization"), body.URL})
+				got = append(got, request{r.URL.Path, r.Header.Get("Authorization"), body.URL, body.Desktop})
 				if r.URL.Path == "/desktop-update" && tc.updateCode != http.StatusOK {
 					w.WriteHeader(tc.updateCode)
 					w.Write([]byte(`{"error":"unavailable"}`))
@@ -476,6 +480,10 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 				}
 				if wantPath == "/open-link" && got[i].URL != tc.wantNewURL {
 					t.Fatalf("fallback /new url=%q, want %q", got[i].URL, tc.wantNewURL)
+				}
+				// A sign-in the default Desktop starts returns to it.
+				if wantPath == "/open-link" && got[i].Desktop != (tc.runtimeDir == "/run/desktop-session") {
+					t.Fatalf("request[%d] desktop=%v from %s", i, got[i].Desktop, tc.runtimeDir)
 				}
 			}
 		})

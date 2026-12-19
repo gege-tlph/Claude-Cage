@@ -33,6 +33,10 @@ type claudeAccount struct {
 	// it. When the account has a numbered Desktop, both share that display.
 	BrowserProfile    bool   `json:"browser_profile,omitempty"`
 	BrowserInstanceID string `json:"browser_instance_id,omitempty"`
+	// DefaultDirectory: a page the account's terminal opened made its browser,
+	// not a sign-in or a button of the card. Its launches without an explicit
+	// account still keep the default directory (keepsDefaultConfig).
+	DefaultDirectory  bool   `json:"default_directory,omitempty"`
 	DesktopInstanceID string `json:"desktop_instance_id,omitempty"`
 	DesktopStatus     string `json:"desktop_status,omitempty"`
 	// DesktopConflict: with DesktopStatus identity_conflict, the account
@@ -117,6 +121,8 @@ type claudeAccountList struct {
 	Accounts              []claudeAccount         `json:"accounts"`
 	PendingLogin          string                  `json:"pending_login,omitempty"`
 	Scheduling            claudeScheduling        `json:"scheduling"`
+	// TerminalBrowser is the display of 普通终端's browser (terminal_browser.go).
+	TerminalBrowser string `json:"terminal_browser,omitempty"`
 }
 
 type claudeScheduling struct {
@@ -237,11 +243,20 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.BrowserProfile && a.BrowserInstanceID == "" {
 			a.BrowserInstanceID = a.DesktopInstanceID
 		}
-		// Every account may have one: the environment's default login and an
-		// account on a manual network too (account_browser.go).
-		if a.BrowserProfile != (a.BrowserInstanceID != "") || a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) ||
-			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) {
+		if a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) ||
+			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) ||
+			a.BrowserInstanceID != "" && !validClaudeID(a.BrowserInstanceID) {
 			return list, errors.New("账号浏览器配置无效，请从备份恢复")
+		}
+		// The default login has a browser of its own only on a network of its
+		// own (accountBrowserEligible). Back on the environment's it keeps
+		// the display's ID, for the sign-ins there if it gets an exit again,
+		// as long as no Desktop of it runs on another display.
+		if a.Source == "default" && !a.ownNetwork() {
+			a.BrowserProfile = false
+		}
+		if !a.BrowserProfile && validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID {
+			a.BrowserInstanceID = ""
 		}
 		// Older quota probes could mark a Desktop-only identity as changed.
 		// Keep any historical readings, but discard the unbound probe status.

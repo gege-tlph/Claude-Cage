@@ -49,6 +49,13 @@ export function appSessionAllowed(job, target) {
   return APP_SESSION_JOBS.includes(job.kind);
 }
 
+// Opening an account browser: the workbench waits for it as for a numbered
+// Desktop, but its failure is the browser page's (browser-failure.mjs) and
+// home does not repeat it.
+export function browserPageJob(job) {
+  return Boolean(job?.kind?.startsWith("desktop-instance-browser"));
+}
+
 // pageJob: a job whose progress and failure one page owns.
 export function pageJob(job) {
   return desktopPageJob(job) || appPageJob(job);

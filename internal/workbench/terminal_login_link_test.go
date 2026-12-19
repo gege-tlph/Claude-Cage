@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // A server container has no account browsers: the sign-in keeps its cookies
@@ -66,10 +68,10 @@ func TestTerminalLoginLinkUsesRegularGuestBrowser(t *testing.T) {
 	}
 }
 
-// With account browsers every sign-in page opens in one: the terminal's
-// account's, or for a terminal without one the environment's default login's,
-// made for it if needed. The workbench browser is never asked, and a page
-// that cannot open there opens nowhere else.
+// With account browsers every sign-in page opens in the one on its terminal's
+// network: 普通终端's for a plain terminal, with no account at all too, and
+// the account's own for a terminal of an account. The workbench browser is
+// never asked, and a page that cannot open there opens nowhere else.
 func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	const address = "https://claude.com/cai/oauth/authorize?state=fixture&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
 	s := testServer(t)
@@ -90,11 +92,11 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 		return nil
 	}
 	var sent []string
-	s.accountBrowserSend = func(_ context.Context, a claudeAccount, page string) error {
+	s.accountBrowserSend = func(_ context.Context, a claudeAccount, page string, _ bool) error {
 		if page != address {
 			t.Errorf("lost authorization parameters: %s", page)
 		}
-		sent = append(sent, a.ID)
+		sent = append(sent, a.BrowserInstanceID)
 		return nil
 	}
 	terminal := newTerminalSession(nil)
@@ -104,42 +106,64 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 		return request(s, "POST", "/api/terminals/"+terminal.id+"/login-link", s.origin, `{"url":"`+address+`"}`, true)
 	}
 
-	// No account yet: nothing opens.
-	if w := link(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), errAccountBrowserNoDefault.Error()) || len(sent) != 0 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	other, def := strings.Repeat("a", 24), strings.Repeat("d", 24)
-	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
-		{ID: other, Source: "managed", ProfileID: other, Email: "a@example.org", Status: "ready"},
-		{ID: def, Source: "default", Email: "d@example.org", Status: "ready"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 	var reply struct {
 		Desktop string `json:"desktop_instance_id"`
 		Account string `json:"account_id"`
 	}
-	w := link()
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != def || reply.Desktop != def {
+	// No account yet.
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != "" || !validClaudeID(reply.Desktop) {
+		t.Fatalf("a terminal without any account: %d %s", w.Code, w.Body.String())
+	}
+	plain := reply.Desktop
+	list, err := s.loadClaudeAccounts()
+	if err != nil || list.TerminalBrowser != plain || len(list.Accounts) != 0 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	// Accounts appear: a plain terminal keeps its browser, and none of them
+	// gets one for its page.
+	other, def := strings.Repeat("a", 24), strings.Repeat("d", 24)
+	list.Accounts = []claudeAccount{
+		{ID: other, Source: "managed", ProfileID: other, Email: "a@example.org", Status: "ready"},
+		{ID: def, Source: "default", Email: "d@example.org", Status: "ready"},
+	}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != def || reply.Desktop != plain {
 		t.Fatalf("a terminal without an account: %d %s", w.Code, w.Body.String())
 	}
-	list, err := s.loadClaudeAccounts()
-	if err != nil || !list.find(def).BrowserProfile || list.find(def).Source != "default" || list.find(other).BrowserProfile {
-		t.Fatalf("the default login's browser was not recorded: %+v %v", list.Accounts, err)
+	// So does a terminal that runs an account in the default directory.
+	terminal.claudeAccountID, terminal.physicalProfile = other, "default"
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Desktop != plain {
+		t.Fatalf("a launch in the default directory: %d %s", w.Code, w.Body.String())
 	}
-	// The terminal's own account, on its own exit.
-	terminal.claudeAccountID = other
-	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != other {
+	if list, err = s.loadClaudeAccounts(); err != nil || list.find(def).BrowserProfile || list.find(other).BrowserProfile {
+		t.Fatalf("a plain terminal's page registered a browser: %+v %v", list.Accounts, err)
+	}
+	// A terminal of the account, in its own directory.
+	terminal.physicalProfile = other
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != other || reply.Desktop != other {
 		t.Fatalf("the terminal's account: %d %s", w.Code, w.Body.String())
 	}
-	if !slices.Equal(sent, []string{def, other}) || len(started) != 2 {
+	if !slices.Equal(sent, []string{plain, plain, plain, other}) || !slices.Equal(started, sent) {
 		t.Fatalf("opened %v in %v", sent, started)
 	}
-	// It does not open: the failure is the account browser's, nothing else
-	// opens it.
-	s.desktopAction = func(context.Context, string, claudeAccount, string) error { return errAccountBrowserStart }
-	if w := link(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), errAccountBrowserStart.Error()) || len(sent) != 2 {
+	// It does not open: the failure is the account browser's, in three parts,
+	// and nothing else opens it.
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error { return errAccountBrowserExit }
+	w := link()
+	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), errAccountBrowserExit.Error()) || len(sent) != 4 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if f := replyFailure(t, w); f.Target != other || !slices.Contains(f.Tools, usererror.ToolAccountExit) {
+		t.Fatalf("%+v", f)
+	}
+	// Another operation runs: that is why, nothing else.
+	s.op.Lock()
+	w = link()
+	s.op.Unlock()
+	if f := replyFailure(t, w); f.Reason != errAccountBrowserBusy.Reason {
+		t.Fatalf("%+v", f)
 	}
 }
 
@@ -171,7 +195,7 @@ func TestBrowserAccountLinkOpensTheHeldPage(t *testing.T) {
 	defer s.browserControl.close()
 	s.desktopAction = func(context.Context, string, claudeAccount, string) error { return nil }
 	var sent []string
-	s.accountBrowserSend = func(_ context.Context, a claudeAccount, address string) error {
+	s.accountBrowserSend = func(_ context.Context, a claudeAccount, address string, _ bool) error {
 		sent = append(sent, a.ID+" "+address)
 		return nil
 	}

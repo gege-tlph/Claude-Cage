@@ -1152,7 +1152,7 @@ const server = http.createServer(async (req, res) => {
       const url = checkedURL(input.url);
       const timer = setTimeout(() => accountLinks.delete(id), 30_000);
       timer.unref();
-      accountLinks.set(id, { url, route: accountKey(input.route), account: accountKey(input.account), timer });
+      accountLinks.set(id, { url, route: accountKey(input.route), account: accountKey(input.account), desktop: input.desktop === true, timer });
       for (const stream of events) stream.write("event: account-link\ndata: " + JSON.stringify({ id }) + "\n\n");
       res.end('{"ok":true}');
       return;
@@ -1167,7 +1167,7 @@ const server = http.createServer(async (req, res) => {
       }
       accountLinks.delete(input.id);
       clearTimeout(link.timer);
-      res.end(JSON.stringify({ url: link.url, route: link.route, account: link.account }));
+      res.end(JSON.stringify({ url: link.url, route: link.route, account: link.account, desktop: link.desktop }));
       return;
     }
     // An account's browser asked to open (desktop-auth-browser.py): only

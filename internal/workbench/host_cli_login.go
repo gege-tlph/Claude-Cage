@@ -27,6 +27,8 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 	go func() { _, _, _ = c.ReadMessage(); cancel() }()
 	selection, selectErr := s.cliDefaultAccount(ctx, "")
 	var loginID string
+	// defaultLogin: the login read below is the default directory's.
+	defaultLogin := false
 	if errors.Is(selectErr, errClaudeNeedsLogin) {
 		id, err := s.cliPinnedAccount()
 		if err != nil {
@@ -58,6 +60,7 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 			if selectErr != nil {
 				return selectErr
 			}
+			defaultLogin = true
 			if selection.ID != "" {
 				if err = s.bindCLILogin(ctx, selection.Subject); err != nil {
 					return err
@@ -73,6 +76,7 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 		if guest == "" {
 			guest = "default"
 		}
+		defaultLogin = defaultLogin || guest == "default"
 		reading, err := s.probeCodeLogin(ctx, guest, selection.ID)
 		if err != nil {
 			return err
@@ -93,14 +97,20 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 			token := s.credentials.Token
 			s.mu.Unlock()
 			data := map[string]string{"url": "https://claude.ai"}
-			if selection.ID != "" && s.accountDesktopsSupported() {
-				// In the account's own browser, made for it if needed, on its
-				// route, never in another one (upstream 67548fdf).
+			if s.accountDesktopsSupported() {
+				// The default directory's login opens in 普通终端's browser and
+				// registers none for the account; another one, or one whose
+				// account has an exit, in the account's own, on its route
+				// (upstream 67548fdf).
 				if !s.op.TryLock() {
 					return errTerminalBusy
 				}
 				defer s.op.Unlock()
-				a, err := s.accountBrowserForLink(selection.ID)
+				owner := selection.ID
+				if defaultLogin && s.plainLaunch(owner, "default") {
+					owner = ""
+				}
+				a, err := s.accountBrowserForLink(owner, false)
 				if err == nil {
 					err = s.openAccountBrowserPage(ctx, a, "https://claude.ai")
 				}
