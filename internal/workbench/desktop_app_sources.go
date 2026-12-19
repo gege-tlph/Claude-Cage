@@ -74,7 +74,13 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			File:  ".config/Antigravity/app_storage.json",
 			Key:   "jetski.developer.customFlagOverrides",
 			Flags: map[string]bool{"enable-custom-window-controls": false},
-			Marks: []string{"jetski.developer.customFlagOverrides.migrated"},
+			// ide-install-wizard-shown: from 2.42.0, a start in a home with
+			// .gemini/antigravity and no .gemini/antigravity-ide waits on a
+			// fixed-size window offering the separate editor, its download
+			// preselected (to .local/share/antigravity-ide, outside what the
+			// plugin installs), and copies .gemini/antigravity twice while
+			// it shows. Marked shown, the application starts at once.
+			Marks: []string{"jetski.developer.customFlagOverrides.migrated", "ide-install-wizard-shown"},
 		},
 		data: []string{".config/Antigravity", ".config/antigravity", ".gemini/config"},
 		// Its conversations; the rest of .gemini is the Gemini command line's.

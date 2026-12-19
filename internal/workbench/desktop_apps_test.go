@@ -799,6 +799,11 @@ func TestDesktopAppFlagsArgument(t *testing.T) {
 	if v, ok := flags.Flags["enable-custom-window-controls"]; !ok || v {
 		t.Fatalf("window buttons flag not off: %s", data)
 	}
+	// The editor offer of 2.42.0 never opens: the application reads the
+	// string "true" under this key as already shown.
+	if !slices.Contains(flags.Marks, "ide-install-wizard-shown") {
+		t.Fatalf("editor offer not marked shown: %s", data)
+	}
 	for _, other := range []desktopAppTarget{
 		{plugin: "codex-app", app: hostbridge.DesktopApp{ID: "codex"}},
 		{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "other"}},
@@ -945,5 +950,52 @@ func TestDesktopAppExport(t *testing.T) {
 	}
 	if w := request(s, "POST", "/api/desktop-apps/workshop/repo-app/export", s.origin, `{"data":true}`, true); w.Code != http.StatusConflict {
 		t.Fatalf("export with the environment down: %d", w.Code)
+	}
+}
+
+// The session's flag writer keeps what the application stored, sets
+// Antigravity's overrides beside its own and marks the editor offer shown.
+func TestDesktopAppFlagsWriterMarksTheEditorOfferShown(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	start := strings.Index(linuxAppDesktop, "<<'PYFLAGS'")
+	end := strings.Index(linuxAppDesktop, "\nPYFLAGS\n")
+	if start < 0 || end < start {
+		t.Fatal("flag writer not found")
+	}
+	writer := filepath.Join(t.TempDir(), "flags.py")
+	if err := os.WriteFile(writer, []byte(linuxAppDesktop[strings.Index(linuxAppDesktop[start:], "\n")+start+1:end+1]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	arg, err := desktopAppTarget{plugin: "antigravity-app", app: hostbridge.DesktopApp{ID: "antigravity"}}.flagsArgument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	storage := filepath.Join(home, ".config", "Antigravity", "app_storage.json")
+	if err := os.MkdirAll(filepath.Dir(storage), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storage, []byte(`{"projectsGroupBy":"status","jetski.developer.customFlagOverrides":"{\"other\":true}"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(python, "-I", writer, arg)
+	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	data, err := os.ReadFile(storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]string
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatalf("%v %s", err, data)
+	}
+	if stored["ide-install-wizard-shown"] != "true" || stored["jetski.developer.customFlagOverrides.migrated"] != "true" || stored["projectsGroupBy"] != "status" ||
+		stored["jetski.developer.customFlagOverrides"] != `{"other":true,"enable-custom-window-controls":false}` {
+		t.Fatalf("stored %s", data)
 	}
 }
