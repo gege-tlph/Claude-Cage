@@ -2,6 +2,10 @@
 // The debugger permission maps CDP target IDs to Chrome tab IDs. We never
 // attach a debugger through the extension or accept messages from webpages.
 const targetsByTab = new Map();
+// The browser starts with WebRTC kept off UDP. Tabs of the regular profile have
+// no proxy of their own, so theirs may use it, showing the exit's address alone.
+// Every other context (an account's exit, private tabs) keeps the restriction.
+chrome.privacy.network.webRTCIPHandlingPolicy.set({ value: 'default_public_interface_only', scope: 'regular_only' });
 globalThis.manageExtensions = async function (input) {
   const items = (await chrome.management.getAll()).filter(item => item.id !== chrome.runtime.id && item.type === 'extension');
   if (input.mode === 'list') return { items: items.map(({ id, name, description, version, enabled, mayDisable, optionsUrl, permissions, hostPermissions, installType }) =>
