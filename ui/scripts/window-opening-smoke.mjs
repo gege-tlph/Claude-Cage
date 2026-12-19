@@ -477,12 +477,39 @@ try {
   const [halfCard, halfPane] = [await half.boundingBox(), await second.pane.boundingBox()];
   assert.ok(halfCard.x >= halfPane.x && halfCard.x + halfCard.width <= halfPane.x + halfPane.width, "the card leaves its half");
   await eventually(() => button(half, tr("重新打开")).isEnabled(), "the half's 重新打开 waits for nothing");
+  // Its buttons are on one line, 关闭 at the end; where they take two, 关闭 is
+  // on the first.
+  const lines = async (card) => {
+    const tops = await card.locator(".failure-card-tools button").evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().top)));
+    assert.equal(tops.at(-1), tops[0], "关闭 is not on the first line");
+    const box = await card.boundingBox(), last = await button(card, tr("关闭")).boundingBox();
+    assert.ok(last.x + last.width <= box.x + box.width, "关闭 leaves the card");
+    return new Set(tops).size;
+  };
+  const count = await lines(half);
+  if (!english) assert.equal(count, 1, "the buttons take two lines");
   await quiet("split");
   await shot("split-failed");
+  // The same with one button more, on the veil and over a picture.
   await button(half, tr("重新打开")).click();
   await heading(second.pane, second.waiting).waitFor();
-  await end(sessionFailure);
+  await end({ ...exitFailure("打开 Claude Desktop 失败"), account: sessionFailure.account });
   await half.waitFor();
+  assert.equal(await half.locator(".failure-card-tools button").count(), 5);
+  const five = await lines(half);
+  if (!english) assert.equal(five, 1, "five buttons take two lines");
+  await revealDesktopTitleBar(page, first.pane);
+  await first.pane.locator(".account-browser-actions > button").first().click();
+  await page.locator(".account-browser-menu").getByRole("menuitem", { name: tr("查询出口 IP"), exact: true }).click();
+  await eventually(() => asked.at(-1) === browserID + ":desktop-instance-browser-ip", "the exit's page was not asked for");
+  await end(exitFailure("打开账号浏览器失败"));
+  const over = first.pane.locator(".desktop-failure .failure-card.compact");
+  await over.waitFor();
+  const above = await lines(over);
+  if (!english) assert.equal(above, 1, "five buttons over a picture take two lines");
+  await shot("split-failed-both");
+  await button(over, tr("关闭")).click();
+  await over.waitFor({ state: "detached" });
   await button(half, tr("关闭")).click();
   await heading(second.pane, second.stopped).waitFor();
   assert.equal(await page.locator("[id^=desktop-pane-]").count(), 2, "关闭 left the split");

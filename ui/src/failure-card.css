@@ -24,7 +24,10 @@
 .failure-nowrap { white-space: nowrap; }
 .failure-card-next { grid-column: 2; margin: 0; font-size: 0.9643rem; line-height: 1.55; color: var(--ink); }
 .failure-card-next > span { color: var(--muted); }
-.failure-card-tools { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* The tools wrap among themselves; 关闭 stays at the end of their first line. */
+.failure-card-tools { --failure-gap: 8px; grid-column: 2; display: flex; align-items: flex-start; gap: var(--failure-gap); margin-top: 8px; }
+.failure-card-steps { display: flex; flex-wrap: wrap; gap: var(--failure-gap); min-width: 0; }
+.failure-card-tools > .failure-tool { flex: none; }
 .failure-card button.failure-tool { min-height: 32px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: 0.9286rem; font-weight: 600; gap: 0; }
 .failure-tool-icon { display: inline-flex; margin-right: 7px; }
 /* The tools under a one-line failure (FailureTools): the card's buttons, smaller. */
@@ -42,6 +45,17 @@
 .failure-card.compact .failure-card-lead { font-size: 0.9643rem; }
 .failure-card.compact .failure-card-next { font-size: 0.9286rem; }
 .failure-card.compact .failure-card-tools { margin-top: 6px; }
+
+/* On a narrow page of a window, such as half of a split, the buttons stand
+   closer, and four tools go without their icons, so that one line holds them
+   with 关闭. */
+.environment-veil.with-card, .desktop-failure { container: failure-place / inline-size; }
+@container failure-place (max-width: 640px) {
+  .failure-card-tools { --failure-gap: 6px; }
+  .failure-card button.failure-tool { padding: 0 10px; }
+  .failure-card-steps:has(> :nth-child(4)) .failure-tool-icon { display: none; }
+  .failure-card-steps:has(> :nth-child(4)) .action-button:not([aria-busy]) .action-button-slot { width: 0; margin-right: 0; }
+}
 
 /* The update button's short notice holds the card itself: no second frame. */
 .app-update-error.card { padding: 0; border: 0; background: transparent; box-shadow: none; }

@@ -167,7 +167,8 @@ function Unbroken({ text }) {
 // send a request wait (the backend would refuse them); 诊断包, the log, the
 // checklist and the settings stay (button audit A4).
 // onClose: a card the page lets the user put away (the Desktop page's
-// install failure, which shows nowhere else) ends its tools with 关闭.
+// install failure, which shows nowhere else) ends its tools with 关闭, on
+// their first line also where they take two.
 export function FailureCard({ failure, onTool, hide = [], compact = false, labels = {}, busy = false, onClose }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
@@ -193,7 +194,9 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
       <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
     </p>}
     {(tools.length > 0 || onClose) && <div className="failure-card-tools">
-      {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
+      {tools.length > 0 && <div className="failure-card-steps">
+        {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
+      </div>}
       {onClose && <button type="button" className="failure-tool" onClick={onClose}>{tr("关闭")}</button>}
     </div>}
   </section>;
