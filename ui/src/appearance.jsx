@@ -84,8 +84,9 @@ export function AppearanceProvider({ children }) {
   useEffect(() => {
     const root = document.documentElement;
     const variables = themeVariables(theme, variant);
-    // On a holiday the interface takes its colours (holiday.mjs).
-    const holiday = todaysHoliday();
+    // On a holiday the interface takes its colours (holiday.mjs), unless the
+    // holiday theme is off.
+    const holiday = appearance.holidayTheme === false ? "" : todaysHoliday();
     Object.assign(variables, holidayVariables(variables, holiday, variant));
     if (holiday) root.dataset.holiday = holiday;
     else delete root.dataset.holiday;

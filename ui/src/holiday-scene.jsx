@@ -1,16 +1,16 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { showCount, subscribeShows } from "./holiday-logo.jsx";
-import { todaysHoliday } from "./holiday.mjs";
+import { showCount, subscribeShows, useHoliday } from "./holiday-logo.jsx";
 import { LIVELY_MS, PIXEL, STEP_MS, createScene, drawScene, palette, resizeScene, stepScene } from "./holiday-scene.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import "./holiday-scene.css";
 
 // The home page dressed for today's holiday (holiday-scene.mjs), behind
-// the page's content; nothing on an ordinary day. Lively for LIVELY_MS
+// the page's content; nothing on an ordinary day or with the holiday theme
+// off. Lively for LIVELY_MS
 // from each show of the mark (holiday-logo.jsx), calm otherwise; still
 // without motion.
 export function HolidayScene() {
-  const [holiday] = useState(todaysHoliday);
+  const holiday = useHoliday();
   return holiday ? <Scene holiday={holiday} /> : null;
 }
 

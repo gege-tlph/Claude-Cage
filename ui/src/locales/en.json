@@ -352,6 +352,7 @@
   "内置代理": "Built-in proxy",
   "写入剪贴板": "Write to clipboard",
   "准备继续原安装，已有文件和磁盘会保留。": "Ready to resume the original installation; existing files and disks are kept.",
+  "节日主题": "Holiday theme",
   "减少动态效果": "Reduce motion",
   "减少读取项目文件时与本机的往返。在本机上所做的改动最多 20 秒后在环境中可见，也可以在项目栏点“刷新项目文件”立即同步。": "Fewer round trips to this computer when reading project files. Changes made on this computer appear in the environment within 20 seconds, or right away with \"Refresh project files\" in the project bar.",
   "出口待确认": "Exit unconfirmed",

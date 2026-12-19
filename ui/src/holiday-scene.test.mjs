@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createScene, drawScene, palette, resizeScene, stepScene, wireY } from "./holiday-scene.mjs";
+import { COUPLETS, GLYPHS, coupletPlaces, createScene, drawScene, palette, resizeScene, stepScene, wireY } from "./holiday-scene.mjs";
 
 // A repeatable stand-in for Math.random.
 function seeded(seed = 7) {
@@ -67,4 +67,31 @@ test("a new size keeps what is still on the page and lays the floor again", () =
   const smaller = resizeScene(scene, 300, 200, rand);
   assert.equal(smaller.floor.snow.length, 300);
   assert.ok(smaller.things.every(thing => thing.x < 300 && thing.y < 200));
+});
+
+test("the couplets: a pair of seven characters and a banner of four, every character drawn", () => {
+  assert.equal([...COUPLETS.first].length, 7);
+  assert.equal([...COUPLETS.second].length, 7);
+  assert.equal([...COUPLETS.banner].length, 4);
+  for (const char of COUPLETS.first + COUPLETS.second + COUPLETS.banner) {
+    assert.match(GLYPHS[char] || "", /^[0-9a-f]{36}$/, char);
+    assert.notEqual(GLYPHS[char], "0".repeat(36), char);
+  }
+  const colors = palette(false);
+  const drawn = recorder();
+  drawScene(drawn, createScene("springfestival", 600, 400, seeded()), 1, colors, "still");
+  assert.ok(drawn.rects.filter(rect => rect.color === colors.coupletInk).length > 100);
+});
+
+test("the couplets keep clear of the content in the middle, and go where the page is too small", () => {
+  for (const width of [330, 500, 900]) {
+    const { first, second, banner } = coupletPlaces(width, 400);
+    // The content: 460 CSS pixels, 230 scene pixels, in the middle.
+    const content = [(width - 230) / 2, (width + 230) / 2];
+    assert.ok(first.x + 18 <= content[0] && second.x >= content[1], `${width}`);
+    assert.equal(banner.x + 30, Math.round(width / 2));
+  }
+  assert.equal(coupletPlaces(300, 400).first, null);
+  assert.equal(coupletPlaces(600, 150).second, null);
+  assert.equal(coupletPlaces(180, 400).banner, null);
 });

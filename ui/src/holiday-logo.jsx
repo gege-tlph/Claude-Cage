@@ -1,9 +1,17 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { CageLogo } from "./cage-logo.jsx";
 import { HELLO_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
-import { BURSTS, BURST_COLORS, DUST, ESCAPE_MS, FLAKES, SHOW_MS, SNOW_CAP, WEAR, burstFrames, holidayProps } from "./holiday.mjs";
+import { BURSTS, BURST_COLORS, DUST, ESCAPE_MS, FLAKES, SHOW_MS, SNOW_CAP, WEAR, burstFrames, holidayProps, todaysHoliday } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
+import { useAppearance } from "./appearance";
 import "./holiday.css";
+
+// Today's holiday (holiday.mjs todaysHoliday) as the page opened, or none
+// while the holiday theme is off (外观 › 节日主题).
+export function useHoliday() {
+  const [today] = useState(todaysHoliday);
+  return useAppearance()?.appearance?.holidayTheme === false ? "" : today;
+}
 
 // How many shows have started, for the page's scene (holiday-scene.jsx),
 // which livens up with each.

@@ -15,12 +15,13 @@ const lines = {
   springfestival: ["新春特赦：小螃蟹出笼拜年", "小螃蟹给你发红包了，里面装的是 bug", "恭喜发财，编译通过", "今年的 bug 留给年兽吧", "过年不加班，代码也回家过年", "财神螃蟹到，横着走进来"],
 };
 
-async function open(query, { reduced = false } = {}) {
+async function open(query, { reduced = false, holidayTheme = true } = {}) {
   return createWorkbench({
     url: `${base}${query}`,
     clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows" },
     async beforeNavigate(page, state) {
       if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+      state.appearance.holidayTheme = holidayTheme;
       Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 3600000).toISOString() } } });
       await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: { fresh: false, available: false } }));
     },
@@ -73,6 +74,22 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
     assert.equal(await page.locator(".holiday-escape").count(), 0);
     await page.locator(".holiday-scene canvas").waitFor();
     assert.equal(await page.locator(".holiday-scene-lively").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// With the holiday theme off (外观 › 节日主题), a holiday looks like any
+// other day.
+{
+  const { browser, page, errors } = await open("?holiday=springfestival", { holidayTheme: false });
+  try {
+    await page.locator(".home-greeting .welcome-logo").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".holiday-mark, .holiday-scene").count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.holiday), undefined);
+    assert.ok(!lines.springfestival.includes(await page.locator(".home-greeting-sub .typed").getAttribute("aria-label")));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

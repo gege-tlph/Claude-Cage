@@ -188,3 +188,42 @@ func TestAppearanceLegacyFileKeepsDerivedDefaults(t *testing.T) {
 		t.Fatalf("legacy appearance lost: %s", w.Body.String())
 	}
 }
+
+// The holiday theme is on for a file saved before it existed and for a save
+// that leaves it out, and stays off once turned off.
+func TestAppearanceHolidayThemeDefaultsOnAndKeepsOff(t *testing.T) {
+	s := &Server{profile: t.TempDir()}
+	legacy := `{"mode":"system","lightTheme":{"preset":"codex","accent":"#339cff","surface":"#ffffff","ink":"#1a1c1f","contrast":45},"darkTheme":{"preset":"codex","accent":"#339cff","surface":"#181818","ink":"#ffffff","contrast":60},"uiFontSize":14,"codeFontSize":13,"reducedMotion":"system"}`
+	if err := os.WriteFile(filepath.Join(s.profile, "appearance.json"), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() Appearance {
+		w := httptest.NewRecorder()
+		s.getAppearance(w, httptest.NewRequest("GET", "/api/appearance", nil))
+		var a Appearance
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
+			t.Fatal(w.Body.String())
+		}
+		return a
+	}
+	save := func(body string) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/appearance", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		s.saveAppearance(w, req)
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	if !load().HolidayTheme {
+		t.Fatal("holiday theme off for a file saved before it existed")
+	}
+	save(legacy)
+	if !load().HolidayTheme {
+		t.Fatal("holiday theme off for a save that left it out")
+	}
+	save(strings.Replace(legacy, `"reducedMotion":"system"`, `"reducedMotion":"system","holidayTheme":false`, 1))
+	if load().HolidayTheme {
+		t.Fatal("holiday theme turned off did not stay off")
+	}
+}

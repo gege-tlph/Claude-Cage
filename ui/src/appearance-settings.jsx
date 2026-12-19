@@ -968,6 +968,17 @@ export function AppearanceSettings() {
               </label>
             </SettingRow>
           )}
+          <SettingRow label={tr("节日主题")}>
+            <label className="appearance-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={tr("节日主题")}
+                checked={appearance.holidayTheme !== false}
+                onChange={(e) => patch({ holidayTheme: e.target.checked })}
+              />
+            </label>
+          </SettingRow>
           <SettingRow label={tr("减少动态效果")}>
             <InlineSelect
               aria-label={tr("减少动态效果")}
