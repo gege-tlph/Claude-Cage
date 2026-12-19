@@ -47,7 +47,7 @@ type Request struct {
 	// Software asks for the 2D device: no 3D for the guest, no Mesa on
 	// the host.
 	Software bool `json:"software,omitempty"`
-	// Blob gives the zink device host-visible blob memory (BlobHostMem)
+	// Blob gives the zink device host-visible blob memory (BlobHostMemMiB)
 	// and has virglrenderer measure how the host maps it, so that the
 	// guest gets persistent buffer maps and OpenGL 4.6. Without
 	// RendererZink, or with Software, it does nothing.
@@ -64,11 +64,10 @@ type Crash struct {
 	Time    time.Time `json:"time"`
 }
 
-// BlobHostMem is the size of the guest's window onto host blob memory. What
-// the guest allocates in it is host memory. The window itself counts as
-// committed memory of QEMU (patches/qemu/0009) and takes none until a guest
-// writes where no blob is.
-const BlobHostMem = "1G"
+// BlobHostMemMiB is the size of the guest's window onto host blob memory,
+// and so the most host memory that guest programs take through it. The
+// window itself takes next to none (patches/qemu/0009).
+const BlobHostMemMiB = 1024
 
 // MeasureMapCacheEnv set to 1 has virglrenderer take the caching type of
 // persistent buffer maps from their pages (patches/virglrenderer).
@@ -198,7 +197,7 @@ func Device(r Request) string {
 	}
 	value := fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
 	if r.blob() {
-		value += ",blob=on,hostmem=" + BlobHostMem
+		value += fmt.Sprintf(",blob=on,hostmem=%dM", BlobHostMemMiB)
 	}
 	return value
 }

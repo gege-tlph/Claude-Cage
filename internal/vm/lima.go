@@ -946,7 +946,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			}
 			return started, end, err
 		}
-		display, err := prepareGPUDisplay(inst.Dir)
+		display, err := prepareGPUDisplay(inst.Dir, inst.Memory)
 		if err != nil {
 			return err
 		}
@@ -968,7 +968,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				return vmStartError(errors.Join(err, recordErr), inst, started)
 			}
 			var prepareErr error
-			if display, prepareErr = prepareGPUDisplay(dir); prepareErr != nil {
+			if display, prepareErr = prepareGPUDisplay(dir, inst.Memory); prepareErr != nil {
 				return vmStartError(errors.Join(err, prepareErr), inst, started)
 			}
 			if inst, err = l.inspect(ctx, name); err != nil {

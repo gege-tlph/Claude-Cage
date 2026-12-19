@@ -4,14 +4,26 @@ is gone leaves WHPX as MMIO: the guest powers off or resets the device
 while programs run, and the device drops its blobs. QEMU's instruction
 emulator does not know AVX-512 (EVEX) copies, which the guest's C library
 uses, and aborts ("failed to decode instruction 62"). Other hosts have
-plain memory behind the window; Windows gets the same, without the fixed
-mappings into it that other hosts make. It costs the size of the window in
-committed memory, used only where a guest writes to it. Without hostmem
+plain memory behind the window, as large as it; Windows gets one block of
+16 MiB that repeats through the whole window, without the fixed mappings
+into it that other hosts make. Windows counts memory as committed when it
+is allocated: a block as large as the window would take that much from the
+host for good, while nothing reads what is written there. Without hostmem
 nothing changes.
 
 --- a/hw/display/virtio-gpu-gl.c
 +++ b/hw/display/virtio-gpu-gl.c
-@@ -109,10 +109,8 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
+@@ -26,6 +26,9 @@
+ 
+ #include <virglrenderer.h>
+ 
++/* The block of memory behind the host-visible window on Windows hosts. */
++#define WIN32_HOSTMEM_BACKGROUND (16 * 1024 * 1024)
++
+ static void virtio_gpu_gl_update_cursor_data(VirtIOGPU *g,
+                                              struct virtio_gpu_scanout *s,
+                                              uint32_t resource_id)
+@@ -109,10 +112,8 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
      ERRP_GUARD();
      VirtIOGPUBase *b = VIRTIO_GPU_BASE(qdev);
      VirtIOGPU *g = VIRTIO_GPU(b);
@@ -22,7 +34,7 @@ nothing changes.
  
  #if HOST_BIG_ENDIAN
      error_setg(errp, "virgl is not supported on bigendian platforms");
-@@ -158,6 +156,24 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
+@@ -158,6 +159,37 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
                                     gl->hostmem_mmap);
          memory_region_add_subregion(&b->hostmem, 0, &gl->hostmem_background);
      }
@@ -33,16 +45,29 @@ nothing changes.
 +         * program can still write to a blob that is gone, such as while
 +         * the guest powers off and resets the device: without this that
 +         * access leaves WHPX as MMIO, and QEMU aborts on an instruction
-+         * its emulator does not know (AVX-512 copies).
++         * its emulator does not know (AVX-512 copies). Nothing reads what
++         * is written here, so one small block stands behind the whole
++         * window, many times over: Windows counts memory as used once it
++         * is allocated, not once it is written to.
 +         */
-+        map = qemu_anon_ram_alloc(b->conf.hostmem, NULL, false, false);
++        uint64_t size = b->conf.hostmem;
++        uint64_t part = MIN(size, WIN32_HOSTMEM_BACKGROUND);
++
++        map = qemu_anon_ram_alloc(part, NULL, false, false);
 +        if (!map) {
 +            error_setg(errp, "virgl hostmem region could not be initialized");
 +            return;
 +        }
 +        memory_region_init_ram_ptr(&gl->hostmem_background, NULL,
-+                                   "hostmem-background", b->conf.hostmem, map);
-+        memory_region_add_subregion(&b->hostmem, 0, &gl->hostmem_background);
++                                   "hostmem-background", part, map);
++        for (uint64_t offset = 0; offset < size; offset += part) {
++            MemoryRegion *alias = g_new0(MemoryRegion, 1);
++
++            memory_region_init_alias(alias, NULL, "hostmem-background-part",
++                                     &gl->hostmem_background, 0,
++                                     MIN(part, size - offset));
++            memory_region_add_subregion(&b->hostmem, offset, alias);
++        }
 +    }
  #endif
  

@@ -14,7 +14,9 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
@@ -96,10 +98,17 @@ func (c gpuChoice) name() string {
 }
 
 // prepareGPUDisplay sets or clears the display request of the next start of
-// the instance in dir, and returns what it chose.
-func prepareGPUDisplay(dir string) (gpuChoice, error) {
+// the instance in dir, whose guest has guestMemory bytes, and returns what it
+// chose.
+func prepareGPUDisplay(dir string, guestMemory int64) (gpuChoice, error) {
 	countBlobCrash(dir)
 	request, choice, reason := gpuDisplayFor(dir)
+	if choice.mode == gpuModeZinkBlob {
+		if shortage := blobMemoryShortage(guestMemory); shortage != "" {
+			diagnostics.Log("info", "vm/gpu", "start without "+choice.name()+": "+shortage)
+			request, choice, reason = gpuDisplayFor(dir, gpuModeZinkBlob)
+		}
+	}
 	if reason != "" {
 		if reason != "off" {
 			diagnostics.Log("info", "vm/gpu", "start without a direct display: "+reason)
@@ -108,6 +117,21 @@ func prepareGPUDisplay(dir string) (gpuChoice, error) {
 	}
 	request.Host = choice.fingerprint
 	return choice, gpuchoice.Set(dir, request)
+}
+
+// blobMemoryShortage: why Windows has too little commit headroom for a start
+// with blob memory, "" when it has enough or cannot tell. QEMU takes the
+// guest's memory at once and a start leaves HostMemoryReserveBytes to the
+// host; with blob memory guest programs can have QEMU take as much more as
+// their window is large. A shortage passes: it is no failure of the display
+// and the next start looks again.
+func blobMemoryShortage(guestMemory int64) string {
+	headroom, known := host.WindowsCommitAvailable()
+	need := uint64(max(guestMemory, 0)) + cage.HostMemoryReserveBytes + gpuchoice.BlobHostMemMiB<<20
+	if !known || headroom >= need {
+		return ""
+	}
+	return fmt.Sprintf("Windows can commit %d MiB more, the guest with blob memory needs %d MiB", headroom>>20, need>>20)
 }
 
 // countBlobCrash keeps gpuModeZinkBlob off the host where QEMU crashed in a
@@ -183,9 +207,9 @@ func gpuDisplayHost() (HostGPU, string) {
 // gpuDisplayFor: the first mode that has not failed on this host among
 // those that are on: the GPU display's when it is on and this host can give
 // it (zink where the host has Vulkan, then d3d12), then the software
-// display's unless it is turned off. Else the reason for none ("off" when
-// none is on).
-func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
+// display's unless it is turned off. Modes in skip are left out. Else the
+// reason for none ("off" when none is on).
+func gpuDisplayFor(dir string, skip ...string) (gpuchoice.Request, gpuChoice, string) {
 	if runtime.GOOS != "windows" {
 		return gpuchoice.Request{}, gpuChoice{}, "off"
 	}
@@ -214,7 +238,7 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	fingerprint := gpuFingerprint(gpu)
 	failed := failedGPUModes(dir, fingerprint)
 	for _, mode := range candidates {
-		if slices.Contains(failed, mode) {
+		if slices.Contains(failed, mode) || slices.Contains(skip, mode) {
 			continue
 		}
 		request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}

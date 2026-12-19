@@ -206,7 +206,7 @@ func TestBlobOff(t *testing.T) {
 
 func TestBlob(t *testing.T) {
 	r := Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink, Blob: true}
-	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800,blob=on,hostmem=1G" {
+	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800,blob=on,hostmem=1024M" {
 		t.Fatal(got)
 	}
 	if got := Display(r); got != "sdl,gl=core,window-close=off" {

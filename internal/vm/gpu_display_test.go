@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 func TestGPURetry(t *testing.T) {
@@ -85,7 +88,7 @@ func TestGPUDisplayOffClearsRequest(t *testing.T) {
 	}
 	t.Setenv(GPUDisplayEnv, "")
 	t.Setenv(SoftwareDisplayEnv, "0")
-	choice, err := prepareGPUDisplay(dir)
+	choice, err := prepareGPUDisplay(dir, 4<<30)
 	if err != nil || choice != (gpuChoice{}) {
 		t.Fatalf("prepareGPUDisplay = %+v, %v", choice, err)
 	}
@@ -182,7 +185,7 @@ func TestSoftwareDisplay(t *testing.T) {
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("software display chosen despite this host's fallback")
 	}
-	choice, err := prepareGPUDisplay(dir)
+	choice, err := prepareGPUDisplay(dir, 4<<30)
 	if err != nil || choice != (gpuChoice{}) {
 		t.Fatalf("prepareGPUDisplay = %+v, %v", choice, err)
 	}
@@ -320,6 +323,23 @@ func TestBlobCrash(t *testing.T) {
 	}
 }
 
+// Blob memory needs commit headroom for the guest's memory, the host's
+// reserve and the whole window; what cannot be read asks for nothing.
+func TestBlobMemoryShortage(t *testing.T) {
+	defer func(read func() (uint64, bool)) { host.WindowsCommitAvailable = read }(host.WindowsCommitAvailable)
+	const need = 4<<30 + cage.HostMemoryReserveBytes + gpuchoice.BlobHostMemMiB<<20
+	for _, c := range []struct {
+		headroom uint64
+		known    bool
+		short    bool
+	}{{need, true, false}, {need - 1, true, true}, {0, true, true}, {0, false, false}} {
+		host.WindowsCommitAvailable = func() (uint64, bool) { return c.headroom, c.known }
+		if got := blobMemoryShortage(4 << 30); (got != "") != c.short {
+			t.Errorf("headroom %d (known %v): %q", c.headroom, c.known, got)
+		}
+	}
+}
+
 // With GPUBlobEnv=1 a start tries zink with blob memory, and after that
 // failed, zink without it; D3D12 and the software display never get it.
 func TestGPUBlob(t *testing.T) {
@@ -372,7 +392,18 @@ func TestGPUBlob(t *testing.T) {
 	if err := forgetGPUFallback(dir); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := prepareGPUDisplay(dir)
+	headroom := uint64(0)
+	defer func(read func() (uint64, bool)) { host.WindowsCommitAvailable = read }(host.WindowsCommitAvailable)
+	host.WindowsCommitAvailable = func() (uint64, bool) { return headroom, true }
+	short, err := prepareGPUDisplay(dir, 4<<30)
+	if next, _ := gpuchoice.Get(dir); err != nil || short.mode != gpuModeZink || next.Blob || next.Renderer != gpuchoice.RendererZink {
+		t.Fatalf("with little commit headroom: %+v, %+v, %v", short, next, err)
+	}
+	if _, ok := readGPUFallback(dir); ok {
+		t.Fatal("little commit headroom was kept as a failure")
+	}
+	headroom = 64 << 30
+	prepared, err := prepareGPUDisplay(dir, 4<<30)
 	if err != nil || prepared.mode != gpuModeZinkBlob {
 		t.Fatalf("prepared = %+v, %v", prepared, err)
 	}
@@ -380,7 +411,7 @@ func TestGPUBlob(t *testing.T) {
 	if err := gpuchoice.RecordCrash(dir, ran, 0xc0000005, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err = prepareGPUDisplay(dir)
+	prepared, err = prepareGPUDisplay(dir, 4<<30)
 	if next, _ := gpuchoice.Get(dir); err != nil || prepared.mode != gpuModeZink || next.Blob {
 		t.Fatalf("after a crash: %+v, %+v, %v", prepared, next, err)
 	}
