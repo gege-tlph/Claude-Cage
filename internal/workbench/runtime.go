@@ -646,7 +646,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err != nil {
 		return err
 	}
-	loc, probeErr := probeEnvironmentLocation(ctx, cfg, preferences)
+	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg.ExitPolicy))
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
 	}
@@ -666,8 +666,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		}
 	}
 	if auto && syncTimezone && !s.vmRunning() && probeErr == nil {
-		observed := loc.exitLocation()
-		within, _ := cfg.ExitPolicy.Evaluate(loc.IP, &observed)
+		within, _ := s.checkExitLocation(cfg.ExitPolicy, loc.IP, loc)
 		updated := cfg
 		if within == cage.CheckPassed {
 			updated = autoRegionSettings(cfg, preferences, loc)
@@ -948,7 +947,7 @@ func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage
 			return Location{}, nil, err
 		}
 	}
-	loc, err := probeEnvironmentLocation(ctx, probeCfg, prefs)
+	loc, err := probeEnvironmentLocation(ctx, probeCfg, s.locationOptions(prefs, candidate.ExitPolicy))
 	return loc, observed, err
 }
 
@@ -1037,8 +1036,7 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 		}
 		if pendingStaticDraftErr == nil {
 			v.Config.ExitPolicy = v.Config.ExitPolicy.BindMissing(loc.exitLocation())
-			observed := loc.exitLocation()
-			if result, message := v.Config.ExitPolicy.Evaluate(loc.IP, &observed); result != cage.CheckPassed {
+			if result, message := s.checkExitLocation(v.Config.ExitPolicy, loc.IP, loc); result != cage.CheckPassed {
 				if result == cage.CheckUnknown && e != nil && !v.Preferences.AutoTimezone && !v.Preferences.AutoLanguage {
 					return errors.New("时区和语言已选择手动设置，但所有出口仍须确认国家或地区。请重试位置检测或切换节点；静态 IP 和不限地区不能跳过大陆出口检查，原配置保持不变")
 				}

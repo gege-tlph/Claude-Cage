@@ -6146,6 +6146,8 @@
   "出口命中": "the exit matches",
   "出口命中中国大陆 IP 网段": "the exit is in a mainland China IP range",
   "出口定位暂时不可用，无法确认非中国大陆出口": "Exit location is unavailable for now; a non-mainland exit can't be confirmed",
+  "出口定位源不一致": "the exit's location sources disagree",
+  "出口定位源不一致（上次 {0}：{1}，本次 {2}：{3}）": "the exit's location sources disagree (last time {0}: {1}, this time {2}: {3})",
   "出口已偏离": "the exit has moved off",
   "出口已偏离绑定的静态 IP": "the exit has moved off the bound static IP",
   "出口超出": "the exit is outside",

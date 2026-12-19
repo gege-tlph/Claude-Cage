@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -257,7 +258,7 @@ func TestDraftCardIsCheckedOnItsOwnCoreAndSavedBehindAClosedGate(t *testing.T) {
 		cards = append(cards, card)
 		return &managedproxy.PreflightProxy{Endpoint: candidate}, nil
 	}
-	probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ Preferences) (Location, error) {
+	probeEnvironmentLocation = func(_ context.Context, c cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 		if c.ProxyURL != candidate {
 			return Location{}, errors.New("probed through the running core")
 		}

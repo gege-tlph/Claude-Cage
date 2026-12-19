@@ -239,7 +239,7 @@ func TestLocationProvidersLiveIntegration(t *testing.T) {
 			manual := cfg
 			manual.ExitPolicy = policy
 			manual.Timezone, manual.Locale, manual.BrowserLanguage = "Asia/Shanghai", "zh_CN.UTF-8", "zh-CN"
-			loc, err := probeEnvironmentLocation(context.Background(), manual, Preferences{})
+			loc, err := probeEnvironmentLocation(context.Background(), manual, exitpolicy.LookupOptions{})
 			if err != nil || loc.IP == "" || loc.Timezone == "" || loc.CountryCode == "" {
 				t.Fatal("manual settings skipped mandatory country evidence", err)
 			}
@@ -251,7 +251,7 @@ func TestLocationProvidersLiveIntegration(t *testing.T) {
 	t.Run("manual settings retain country verification", func(t *testing.T) {
 		restricted := cfg
 		restricted.ExitPolicy = cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "US"}
-		loc, err := probeEnvironmentLocation(context.Background(), restricted, Preferences{})
+		loc, err := probeEnvironmentLocation(context.Background(), restricted, exitpolicy.LookupOptions{})
 		if err != nil || loc.CountryCode == "" || loc.Timezone == "" {
 			t.Fatal("manual settings skipped required country lookup", err)
 		}

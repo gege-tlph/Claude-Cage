@@ -192,6 +192,7 @@ type Server struct {
 	safety                  safetyState
 	recovery                networkRecovery
 	locations               map[string]Location
+	exitPlacements          exitpolicy.Placements
 	monitorCancel           context.CancelFunc
 	networkMonitorDone      chan struct{}
 	projectOperationWaiters int
