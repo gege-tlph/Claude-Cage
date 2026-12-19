@@ -390,12 +390,11 @@ export function WorkspaceSidebar({
     if (activeWorkspace)
       setCollapsed((previous) => ({ ...previous, [activeWorkspace]: false }));
   }, [active, activeWorkspace]);
-  if (ssh?.expanded) return null;
   const healthy = ready && network.mode === "open";
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
   const mainSidebar = (
-    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open}>
+    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open || ssh?.expanded}>
       <div className="sidebar-top">
         <button
           type="button"
@@ -829,6 +828,7 @@ export function WorkspaceSidebar({
       )}
       {plugins && <HostPluginsSidebar visible={plugins.open} model={plugins.model} page={plugins.page} onPage={plugins.onPage}
         onBack={plugins.onBack} onConfirm={plugins.onConfirm} />}
+      {ssh && <div ref={ssh.setSlot} className="sidebar-submenu-slot" />}
     </div>
   );
 }
