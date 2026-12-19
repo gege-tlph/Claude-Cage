@@ -212,7 +212,7 @@ func TestGPURenderers(t *testing.T) {
 	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeZink, gpuModeD3D12}) {
 		t.Fatalf("gpuRenderers = %v, want zink then d3d12", got)
 	}
-	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
+	if len(gpuModes) != 4 || !slices.Contains(gpuModes, gpuModeZink) || !slices.Contains(gpuModes, gpuModeZinkBlob) {
 		t.Fatalf("gpuModes = %v", gpuModes)
 	}
 }
@@ -246,7 +246,8 @@ func TestGPUDisplayInUse(t *testing.T) {
 	}
 }
 
-// Blob memory goes to zink starts with GPUBlobEnv=1 only.
+// With GPUBlobEnv=1 a start tries zink with blob memory, and after that
+// failed, zink without it; D3D12 and the software display never get it.
 func TestGPUBlob(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows hosts only")
@@ -279,6 +280,24 @@ func TestGPUBlob(t *testing.T) {
 			t.Fatalf("%s with %s=%q: %+v, %q", c.renderer, GPUBlobEnv, c.blob, request, reason)
 		}
 	}
+	t.Setenv(GPURendererEnv, "")
+	t.Setenv(GPUBlobEnv, "1")
+	dir := t.TempDir()
+	request, choice, _ := gpuDisplayFor(dir)
+	if !request.Blob || choice.mode != gpuModeZinkBlob {
+		t.Fatalf("first try: %+v, %+v", request, choice)
+	}
+	if err := recordGPUFallback(dir, choice); err != nil {
+		t.Fatal(err)
+	}
+	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || request.Renderer != gpuchoice.RendererZink || next.mode != gpuModeZink {
+		t.Fatalf("after blob failed: %+v, %+v, %q", request, next, reason)
+	}
+	t.Setenv(GPUBlobEnv, "")
+	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || next.mode != gpuModeZink {
+		t.Fatalf("switch off after blob failed: %+v, %+v, %q", request, next, reason)
+	}
+	t.Setenv(GPUBlobEnv, "1")
 	t.Setenv(GPUDisplayEnv, "")
 	t.Setenv(SoftwareDisplayEnv, "")
 	if request, _, reason := gpuDisplayFor(t.TempDir()); reason != "" || !request.Software || request.Blob {

@@ -44,8 +44,9 @@ const (
 // renderer.
 const GPURendererEnv = "CAGE_GPU_RENDERER"
 
-// GPUBlobEnv set to 1 gives a start with the zink renderer blob memory
-// (gpuchoice.Request.Blob): OpenGL 4.6 in the guest. Off by default.
+// GPUBlobEnv set to 1 tries the zink renderer with blob memory
+// (gpuchoice.Request.Blob: OpenGL 4.6 in the guest) before the zink
+// renderer. Off by default.
 const GPUBlobEnv = "CAGE_GPU_BLOB"
 
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
@@ -58,6 +59,10 @@ const (
 	// gpuModeZink: virtio-gpu-gl, rendered by Mesa's zink driver on the
 	// first Vulkan device.
 	gpuModeZink = "zink"
+	// gpuModeZinkBlob: gpuModeZink with blob memory, tried before it with
+	// GPUBlobEnv=1. A mode of its own, so that a failure of it leaves the
+	// zink display as it was.
+	gpuModeZinkBlob = "zink-blob"
 	// gpuModeD3D12: virtio-gpu-gl, rendered by Mesa's D3D12 driver.
 	gpuModeD3D12 = "d3d12"
 	// gpuModeSoftware: the 2D device, the software display.
@@ -65,7 +70,7 @@ const (
 )
 
 // gpuModes lists every mode; a start tries at most this many.
-var gpuModes = []string{gpuModeZink, gpuModeD3D12, gpuModeSoftware}
+var gpuModes = []string{gpuModeZinkBlob, gpuModeZink, gpuModeD3D12, gpuModeSoftware}
 
 // gpuFallback names the modes that failed on the host of Fingerprint.
 type gpuFallback struct {
@@ -166,7 +171,12 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 		if unavailable != "" {
 			reason = unavailable
 		} else {
-			candidates = append(candidates, gpuRenderers()...)
+			for _, renderer := range gpuRenderers() {
+				if renderer == gpuModeZink && os.Getenv(GPUBlobEnv) == "1" {
+					candidates = append(candidates, gpuModeZinkBlob)
+				}
+				candidates = append(candidates, renderer)
+			}
 		}
 	}
 	if os.Getenv(SoftwareDisplayEnv) != "0" {
@@ -191,9 +201,9 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 		switch mode {
 		case gpuModeSoftware:
 			request.Software = true
-		case gpuModeZink:
+		case gpuModeZink, gpuModeZinkBlob:
 			request.Adapter, request.Renderer = gpu.Name, gpuchoice.RendererZink
-			request.Blob = os.Getenv(GPUBlobEnv) == "1"
+			request.Blob = mode == gpuModeZinkBlob
 		default:
 			request.Adapter = gpu.Name
 		}
