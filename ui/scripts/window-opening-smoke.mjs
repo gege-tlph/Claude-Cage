@@ -149,12 +149,22 @@ const accountsPage = async () => {
   await nav.getByRole("button", { name: tr("Claude 账号管理"), exact: true }).click();
   await page.locator("article.claude-profile").first().waitFor();
 };
+// The status bar's next look at the job.
+const readAgain = async () => {
+  await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status", { timeout: 15000 });
+  await page.waitForTimeout(200);
+};
+// The failed job of an earlier step is followed by one that ends well.
+const settled = async () => {
+  job = { id: "job-done-" + asked.length, kind: "settings", running: false, stage: "", message: "" };
+  state.status = { ...state.status, job };
+  await readAgain();
+};
 // The failure is on the page and on the row, for every window alike: the
 // status bar, read after its next look at the job, has neither its words nor
 // the log's red dot.
 const quiet = async (what) => {
-  await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status", { timeout: 15000 });
-  await page.waitForTimeout(200);
+  await readAgain();
   assert.equal(await page.locator(".status-message.is-fail, .status-message.is-warn, .status-log-dot").count(), 0, what + ": the status bar repeats the failure");
 };
 // The veil stays one element from the wait to the failure and back.
@@ -400,6 +410,8 @@ try {
     await window.pane.locator(".remote-canvas").waitFor();
   }
 
+  await settled();
+
   // A run that ends by itself: its page names the cause, and 关闭 leaves
   // 未启动, also after leaving the page, until another run ends so.
   for (const [window, own, reason, lead, why] of [[main, desktop, { failure_reason: "oom-kill", memory_mib: 4096 }, tr("{0} 已被系统关闭", "Claude Desktop"), tr("原因是环境内存不足（共 {0}）", "4.0 GB")],
@@ -442,6 +454,8 @@ try {
   await button(install, tr("关闭")).click();
   await button(plugged.pane, tr("下载并安装")).waitFor();
 
+  await settled();
+
   // A split: the right half waits and fails on its own.
   await first.row("running").click();
   running.delete(desktopID);
@@ -463,6 +477,7 @@ try {
   const [halfCard, halfPane] = [await half.boundingBox(), await second.pane.boundingBox()];
   assert.ok(halfCard.x >= halfPane.x && halfCard.x + halfCard.width <= halfPane.x + halfPane.width, "the card leaves its half");
   await eventually(() => button(half, tr("重新打开")).isEnabled(), "the half's 重新打开 waits for nothing");
+  await quiet("split");
   await shot("split-failed");
   await button(half, tr("重新打开")).click();
   await heading(second.pane, second.waiting).waitFor();
