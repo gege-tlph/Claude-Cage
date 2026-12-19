@@ -40,13 +40,15 @@ const (
 	gpuFallbackFile    = "cage-gpu-fallback.json"
 )
 
+const intelVendorID = 0x8086
+
 // GPURendererEnv set to zink or d3d12 keeps the GPU display to that
 // renderer.
 const GPURendererEnv = "CAGE_GPU_RENDERER"
 
 // GPUBlobEnv set to 1 tries the zink renderer with blob memory
 // (gpuchoice.Request.Blob: OpenGL 4.6 in the guest) before the zink
-// renderer. Off by default.
+// renderer, except on Intel GPUs (withZinkBlob). Off by default.
 const GPUBlobEnv = "CAGE_GPU_BLOB"
 
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
@@ -171,12 +173,7 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 		if unavailable != "" {
 			reason = unavailable
 		} else {
-			for _, renderer := range gpuRenderers() {
-				if renderer == gpuModeZink && os.Getenv(GPUBlobEnv) == "1" {
-					candidates = append(candidates, gpuModeZinkBlob)
-				}
-				candidates = append(candidates, renderer)
-			}
+			candidates = append(candidates, withZinkBlob(gpuRenderers(), gpu)...)
 		}
 	}
 	if os.Getenv(SoftwareDisplayEnv) != "0" {
@@ -228,6 +225,17 @@ func gpuRenderers() []string {
 	default:
 		return []string{gpuModeZink, gpuModeD3D12}
 	}
+}
+
+// withZinkBlob puts gpuModeZinkBlob before gpuModeZink where it is on and
+// gpu may have it. Intel GPUs never do, wherever zink stands in their order
+// and also with GPURendererEnv=zink: they keep OpenGL 4.3.
+func withZinkBlob(renderers []string, gpu HostGPU) []string {
+	at := slices.Index(renderers, gpuModeZink)
+	if at < 0 || os.Getenv(GPUBlobEnv) != "1" || gpu.VendorID == intelVendorID {
+		return renderers
+	}
+	return slices.Insert(slices.Clone(renderers), at, gpuModeZinkBlob)
 }
 
 // failedGPUModes: the modes that failed on the host of fingerprint. A

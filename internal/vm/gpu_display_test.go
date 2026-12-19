@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
@@ -246,14 +247,48 @@ func TestGPUDisplayInUse(t *testing.T) {
 	}
 }
 
+// The blob display goes right before zink wherever that stands, never on an
+// Intel GPU and never without zink.
+func TestZinkBlobByGPU(t *testing.T) {
+	intel, amd, nvidia := HostGPU{VendorID: 0x8086}, HostGPU{VendorID: 0x1002}, HostGPU{VendorID: 0x10de}
+	for _, c := range []struct {
+		name      string
+		gpu       HostGPU
+		blob      string
+		renderers string
+		want      string
+	}{
+		{"NVIDIA", nvidia, "1", "zink d3d12", "zink-blob zink d3d12"},
+		{"AMD", amd, "1", "zink d3d12", "zink-blob zink d3d12"},
+		{"NVIDIA, D3D12 first", nvidia, "1", "d3d12 zink", "d3d12 zink-blob zink"},
+		{"NVIDIA, kept to zink", nvidia, "1", "zink", "zink-blob zink"},
+		{"NVIDIA, kept to D3D12", nvidia, "1", "d3d12", "d3d12"},
+		{"NVIDIA, blob off", nvidia, "0", "zink d3d12", "zink d3d12"},
+		{"Intel, zink first", intel, "1", "zink d3d12", "zink d3d12"},
+		{"Intel, D3D12 first", intel, "1", "d3d12 zink", "d3d12 zink"},
+		{"Intel, kept to zink", intel, "1", "zink", "zink"},
+	} {
+		t.Setenv(GPUBlobEnv, c.blob)
+		renderers := strings.Fields(c.renderers)
+		if got := strings.Join(withZinkBlob(renderers, c.gpu), " "); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+		if got := strings.Join(renderers, " "); got != c.renderers {
+			t.Errorf("%s: the given order became %s", c.name, got)
+		}
+	}
+}
+
 // With GPUBlobEnv=1 a start tries zink with blob memory, and after that
 // failed, zink without it; D3D12 and the software display never get it.
 func TestGPUBlob(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows hosts only")
 	}
-	if _, err := ProbeHostGPU(); err != nil {
+	if gpu, err := ProbeHostGPU(); err != nil {
 		t.Skip("no host GPU: ", err)
+	} else if gpu.VendorID == intelVendorID {
+		t.Skip("an Intel GPU has no blob display")
 	}
 	qemu := t.TempDir()
 	for _, name := range mesaRuntime {
