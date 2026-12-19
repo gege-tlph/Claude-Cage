@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/net/http/httpguts"
 )
@@ -63,6 +64,7 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		Payload   []map[string]any `yaml:"payload"`
 		Groups    []map[string]any `yaml:"proxy-groups"`
 		Providers yaml.Node        `yaml:"proxy-providers"`
+		Outbounds yaml.Node        `yaml:"outbounds"`
 	}
 	yamlErr := UnmarshalClashConfig(data, &input)
 	var proxies []map[string]any
@@ -78,6 +80,13 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		presetReasons = append(presetReasons, inlineReasons...)
 	}
 	if len(proxies) == 0 {
+		// Xray/v2rayN describe their nodes as outbounds, which the bundled
+		// core does not read; v2rayN exports them as share links (#1198).
+		// The failure names neither the outbounds nor their settings.
+		if yamlErr == nil && input.Outbounds.Kind == yaml.SequenceNode {
+			return nil, nil, usererror.Because("原因是内容是 Xray/v2rayN 原生 JSON（outbounds），不是 Clash/Mihomo 节点，原配置已保留",
+				"在 v2rayN 里导出节点分享链接，每行一个粘贴，或导入 Clash/Mihomo YAML", nil)
+		}
 		// WireGuard/AmneziaWG configuration files and share-link lists, plain
 		// or Base64, are a YAML scalar or an error.
 		if conf, reasons, ok := wireGuardConfNodes(data); ok {

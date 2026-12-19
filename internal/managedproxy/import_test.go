@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -581,5 +582,19 @@ func TestImportCloudflareSubscriptionNotices(t *testing.T) {
 				t.Fatalf("%s: incorrect notice %d", stage, i)
 			}
 		}
+	}
+}
+
+func TestNativeOutboundImportGuidance(t *testing.T) {
+	const out = `"outbounds":[{"protocol":"hysteria","settings":{"auth":"private-value"}}]`
+	var s Store
+	err := s.Import("sample", "", []byte("{"+out+"}"), "", 0, "")
+	f, ok := usererror.AsFailure(err)
+	if !ok || f.Lead != "" || !strings.Contains(f.Reason, "outbounds") || !strings.Contains(f.Next, "分享链接") || strings.Contains(err.Error(), "private-value") {
+		t.Fatalf("missing safe migration advice: %v", err)
+	}
+	// Existing Clash JSON is still importable even with unrelated metadata.
+	if err := s.Import("sample", "", []byte(`{"proxies":[{"name":"ok","type":"http","server":"edge.example","port":80}],`+out+"}"), "", 0, ""); err != nil {
+		t.Fatal(err)
 	}
 }
