@@ -2423,7 +2423,6 @@
   "这里需要节点服务器地址。本机代理端口无法用作节点。": "A node server address is needed here. A local proxy port can't be used as a node.",
   "粘贴 v2rayN 导出的节点分享链接（每行一个），或导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf。": "Paste node share links exported from v2rayN (one per line), or import Clash/Mihomo YAML or a WireGuard/AmneziaWG .conf.",
   "{0}（需迁移）": "{0} (needs migration)",
-  "旧配置使用本机代理端口。请导入原代理链中的节点，再按原顺序应用。": "The old config uses a local proxy port. Import the nodes from the original chain, then apply them in the same order.",
   "节点配置": "Node config",
   "跟随来源": "Follow source",
   "始终开启": "Always on",

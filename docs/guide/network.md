@@ -12,6 +12,14 @@ keywords: Clash Mihomo YAML VLESS REALITY ML-KEM SOCKS5 SSH 私钥 住宅 IP DNS
 
 ## 从本机代理软件导入
 
+**看到“代理链需要迁移”时**，保留原配置和环境，无需重装。旧的本机端口（例如 `127.0.0.1:1080`）只指向原客户端，Cage 无法从中确认实际出口。按手头的资料选下一步：
+
+| 手头的资料 | 下一步 |
+| --- | --- |
+| 下面的本机列表已显示可导入节点 | 点击“导入此配置”，再[按原顺序设置代理链](#把原客户端的代理链迁到-cage)。 |
+| 只有专用客户端的私有配置或系统 VPN | 向服务商索取 Clash/Mihomo 订阅、YAML、节点分享链接，或远程代理的地址、端口和认证信息，再通过“添加来源”导入，见[只有 VPN 或加速器客户端时](#只有-vpn-或加速器客户端时)。文件名以 `.json` 结尾也可能是私有格式。 |
+| 只能用客户端或本机端口，服务商不提供节点参数 | 这条线路暂时无法迁移。旧端口保持停用，请改用能提供兼容节点的服务。 |
+
 首次安装的代理页，以及本机“设置 → 网络与代理”，会自动查找当前用户配置目录里的 Clash Verge Rev、Clash Neo、Clash Party（原 Mihomo Party）、Clash Nyanpasu、Clash Verge、Clash/ClashX、Mihomo、FlClash、SS/SSR 配置，Windows 上的 Clash Mi（`%APPDATA%\clashmi\clashmi`），以及 macOS 上的 ClashX Meta（`~/.config/clash.meta`）与 Surge 配置。找到后会显示软件名称、配置名称和可导入节点数。点击“导入此配置”，再在下方选出口、点击“应用代理”。无需启动原软件，也无需填写它的本地端口。
 
 Cage 会复制节点及认证参数，由内置核心独立连接；原软件的配置、分组、分流规则、系统代理和监听端口保持原样。Clash Verge 的订阅记录如果带有 HTTPS 链接，也会保留，可在 Cage 的“订阅”页手动更新；导入本身读取本地副本，不下载订阅。当前生效配置会包含已缓存的 provider 节点；未缓存或不兼容的节点会提示，Cage 不执行原软件的配置脚本。Clash Neo 的 `nexo` 和 Clash Verge Ninja 的 `ninja` 是这些客户端专用核心的私有协议，随附的标准 Mihomo 核心无法解析，这类节点会在预览和导入结果中列为跳过；请向服务商获取同一出口的标准 Mihomo 节点后再导入。
