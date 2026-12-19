@@ -17,17 +17,15 @@ import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canAppSession, canDesktopAction } from "./action-availability.mjs";
 import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
 import {
-  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appDataSize, appFailureCause, appHasData, appOpFailure, appPollInterval, appToolLabels, appWait,
+  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appHasData, appOpFailure, appPollInterval, appToolLabels, appWait,
   desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
+import { APP_PAGE_TOOLS, failurePlace, jobAction, requestFailure, runFailed, runFailure, runID, windowOpening } from "./app-page-failure.mjs";
+import { closeFailures, closedFailure, useClosedFailures } from "./closed-failures.js";
 import { iconAccent } from "./icon-accent.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
 import "./claude-desktop.css";
-
-// The job or opening whose failure the user closed, per application, for this
-// window.
-const closedFailures = new Map();
 
 // PluginDesktopApp is a vendor's application that a plugin installs in the
 // environment from the vendor's own source and shows in a display of its
@@ -56,8 +54,8 @@ export function PluginDesktopApp({
   // onControl(control): the display's edit and paste controls, null once it
   // is gone.
   onControl,
-  // onRunning(key, running): the application's state as this page reads it,
-  // for its entry in the sidebar.
+  // onRunning(key, running, opening): the application's state as this page
+  // reads it, for its entry in the sidebar.
   onRunning,
   // closing: a close sent from the sidebar is under way.
   closing: closingElsewhere = false,
@@ -76,9 +74,16 @@ export function PluginDesktopApp({
   const [statusError, setStatusError] = useState("");
   const [error, setError] = useState("");
   const [failure, setFailure] = useState(null);
+  // What the failed request or job was to do (app-page-failure.mjs).
+  const [failedAction, setFailedAction] = useState("start");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
-  const [startSent, setStartSent] = useState(false);
+  // The action the page sent last, and the one a failure's tool is at: the
+  // page waits under its name at once, until the status shows it.
+  const [sent, setSent] = useState("");
+  const [flow, setFlow] = useState("");
+  // The job of a failed flow, which the status may still show running.
+  const [endedJob, setEndedJob] = useState("");
   // A close sent ("sent") and then seen in the status ("seen"), until it ends.
   const [stopSent, setStopSent] = useState("");
   // What of the application's data the environment keeps (desktop_apps.go
@@ -97,35 +102,37 @@ export function PluginDesktopApp({
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
   const [accent, setAccent] = useState("");
-  const [closedFailure, setClosedFailureState] = useState(() => closedFailures.get(key) || "");
-  const setClosedFailure = (id) => {
-    closedFailures.set(key, id);
-    setClosedFailureState(id);
-  };
+  const closed = closedFailure(useClosedFailures(), key);
   const priorJob = useRef("");
   const settling = useRef("");
   const revision = useRef(0);
   const job = status.job;
   const ownJob = appPageJob(job, key);
   const sessionBusy = Boolean(state?.busy);
-  const busy = submitting || Boolean(job?.running) || Boolean(jobID) || sessionBusy;
+  const busy = submitting || Boolean(job?.running) || Boolean(jobID) || Boolean(flow) || sessionBusy;
   const held = busy || offline;
   const canRun = !held && canDesktopAction(availability);
-  const canSession = !submitting && !jobID && !sessionBusy && !offline && canAppSession(availability, key);
-  const jobFailed = !jobID && !error && ownJob && !job.running && Boolean(job.error) && !job.canceled && job.id !== closedFailure;
-  const opFailure = !error && !jobFailed ? appOpFailure(state, closedFailure) : null;
-  const shownError = error || (jobFailed ? job.error : opFailure?.error || "");
-  const shownFailure = error ? failure : jobFailed ? job.failure || null : opFailure?.failure || null;
+  const canSession = !submitting && !jobID && !flow && !sessionBusy && !offline && canAppSession(availability, key);
+  const jobFailed = !jobID && !flow && !error && ownJob && !job.running && Boolean(job.error) && !job.canceled && job.id !== closed.job;
+  const opFailure = !error && !flow && !jobFailed ? appOpFailure(state, closed.op) : null;
   const closing = closingElsewhere || Boolean(stopSent) || Boolean(state?.busy && state.action === "stop");
-  const wait = appWait(job, key, state, closing);
-  const waitMessage = ownJob && job.running ? job.message : state?.message;
+  const shownJob = job?.running && job.id === endedJob ? null : job;
+  const wait = appWait(shownJob, key, state, closing, submitting || jobID ? sent : flow);
+  const waitMessage = ownJob && shownJob?.running ? job.message : state?.message;
   // An install or update shows its bar, the step under the title.
-  const installBar = appInstallProgress(job, key);
-  const waitTitle = wait ? tr(wait, title) : !state && !statusError && status.vm_running ? title : "";
+  const installBar = appInstallProgress(shownJob, key);
+  const reading = !state && !statusError && Boolean(status.vm_running);
+  const waitTitle = wait ? tr(wait, title) : reading ? title : "";
   const environmentUp = Boolean(status.vm_running && status.ready);
   const running = Boolean(state?.running && environmentUp);
   const notStarted = Boolean(state?.installed && !state.running && environmentUp && !waitTitle);
-  const opening = startSent && (submitting || Boolean(jobID) || sessionBusy);
+  // What went wrong, in one card: a request or job of the page, its opening
+  // or closing, or the application, ended by itself (app-page-failure.mjs).
+  const card = error ? requestFailure({ error, failure, action: failedAction }, title, APP_PAGE_TOOLS)
+    : jobFailed ? requestFailure({ error: job.error, failure: job.failure, action: jobAction(job) }, title, APP_PAGE_TOOLS)
+    : opFailure ? requestFailure({ ...opFailure, action: state.action || "start" }, title, APP_PAGE_TOOLS)
+    : runFailed(state, closed.run) && !wait ? runFailure(state, title, APP_PAGE_TOOLS) : null;
+  const place = failurePlace(card, { running, working: Boolean(wait), reading });
   const instance = state?.id || "";
   const ownUploads = instance ? uploads.filter((item) => item.desktop === instance) : [];
   const directoryRequest = ownUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -143,6 +150,18 @@ export function PluginDesktopApp({
       return null;
     }
   };
+  // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
+  // an application that does not run.
+  const closeFailure = () => {
+    setError("");
+    setFailure(null);
+    closeFailures(key, { job: status.job?.id || "", op: state?.op || "", run: state?.failed ? runID(state) : closed.run });
+  };
+  const fail = (error, action) => {
+    setError(error.message);
+    setFailure(error.failure || null);
+    setFailedAction(action);
+  };
   const run = async (action, anchor = null) => {
     const question = action === "start" ? null : appConfirm(action, title, Boolean(state?.running));
     // 卸载 and 清除数据 ask what of the data goes, with its sizes.
@@ -153,11 +172,10 @@ export function PluginDesktopApp({
     if (action === "clear" && !body.data && !body.records) return;
     revision.current++;
     setSubmitting(true);
-    setStartSent(action === "start");
+    setSent(action);
     setStopSent(action === "stop" ? "sent" : "");
     settling.current = "";
-    setError("");
-    setFailure(null);
+    closeFailure();
     priorJob.current = status.job?.id || "";
     try {
       const accepted = await api(`${path}/${action}`, body);
@@ -167,33 +185,45 @@ export function PluginDesktopApp({
         setPollRevision((n) => n + 1);
       } else setJobID(accepted.id);
     } catch (e) {
-      setError(e.message);
-      setFailure(e.failure || null);
+      fail(e, action);
       if (action === "stop") setStopSent("");
     } finally {
       setSubmitting(false);
     }
   };
   // The failure card's tools: each ends with the application open (the
-  // restart and settings tools belong to the workbench, onTool).
+  // restart and settings tools belong to the workbench, onTool). The card
+  // goes and the page waits; a failure brings it back once the application's
+  // state is read.
   const appTool = async (name) => {
-    const flow = APP_TOOL_FLOWS[name];
-    if (!flow) return onTool?.(name);
+    const actions = APP_TOOL_FLOWS[name];
+    if (!actions) return onTool?.(name);
     const question = name === "install-app" ? appConfirm("install", title)
       : name === "update-app" ? appConfirm("update", title, Boolean(state?.running)) : null;
     if (question && onConfirm && !(await onConfirm(question))) return TOOL_CANCELED;
-    setError("");
-    setFailure(null);
+    closeFailure();
+    let at = "", failed = null;
     try {
-      await appFlow(api, path, ...flow);
-    } finally {
-      await refresh();
+      for (const action of actions) {
+        at = action;
+        setFlow(action);
+        await appFlow(api, path, action);
+      }
+    } catch (e) {
+      failed = e;
     }
+    revision.current++;
+    await refresh();
+    setFlow("");
+    if (!failed) return;
+    setEndedJob(failed.jobId || "");
+    if (!failed.canceled) fail(failed, at);
+    throw failed;
   };
 
   useEffect(() => {
-    if (state) onRunning?.(key, running);
-  }, [key, Boolean(state), running]);
+    if (state) onRunning?.(key, running, windowOpening(state));
+  }, [key, Boolean(state), running, state?.busy, state?.action, state?.op, Boolean(state?.error)]);
   const dataKey = `${environmentUp}:${state?.installed}:${state?.running}:${Boolean(job?.running && ownJob)}`;
   useEffect(() => {
     if (!environmentUp || !state || state.running || (job?.running && ownJob)) return undefined;
@@ -258,7 +288,6 @@ export function PluginDesktopApp({
     setError("");
     setFailure(null);
     setJobID("");
-    setClosedFailureState(closedFailures.get(key) || "");
   }, [key, environmentUp]);
   // Read while no job runs, or one the application opens and closes beside;
   // often while it opens or closes.
@@ -295,10 +324,21 @@ export function PluginDesktopApp({
       return;
     }
     if (status.job.running) return;
+    const done = status.job.id;
+    // The wait stays until the state the job left is read: a failure's card
+    // is put where that state wants it.
+    const settle = (then) => {
+      if (settling.current === done) return;
+      settling.current = done;
+      revision.current++;
+      refresh().finally(() => {
+        then?.();
+        setJobID((current) => current === done ? "" : current);
+      });
+    };
     if (status.job.error) {
-      setJobID("");
-      setError(status.job.error);
-      setFailure(status.job.failure || null);
+      const { error: message, failure: parts } = status.job;
+      settle(() => fail({ message, failure: parts }, jobAction(status.job)));
       return;
     }
     if (afterJob(status.job) === "start") {
@@ -306,23 +346,9 @@ export function PluginDesktopApp({
       run("start");
       return;
     }
-    const done = status.job.id;
-    if (settling.current === done) return;
-    settling.current = done;
-    revision.current++;
-    refresh().finally(() => setJobID((current) => current === done ? "" : current));
+    settle();
   }, [status.job, jobID]);
 
-  const closeFailure = () => {
-    setError("");
-    setFailure(null);
-    setClosedFailure(opFailure ? opFailure.op : status.job?.id || "");
-  };
-  const banner = !shownFailure && (shownError || statusError || state?.failed)
-    ? shownError || statusError || (state?.failure_reason === "oom-kill"
-      ? tr("{0} 因内存不足被关闭 · 环境内存 {1}", title, appDataSize((state.memory_mib || 0) * 1024 * 1024))
-      : tr("{0} 未能启动 · {1}", title, appFailureCause(state, tr)))
-    : "";
   const appActions = (
     <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
       onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
@@ -331,6 +357,7 @@ export function PluginDesktopApp({
   );
   const updateBadge = updateInfo?.update && updateInfo.latest ? <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
     onUpdate={(anchor) => run("update", anchor)} /> : null;
+  const failureCard = place && <FailureCard compact={place === "top"} failure={card} labels={appToolLabels(title)} onTool={appTool} busy={held} onClose={closeFailure} />;
   return (
     <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
       style={accent ? { "--veil-accent": accent } : undefined}>
@@ -355,19 +382,20 @@ export function PluginDesktopApp({
           await onProjectOpened?.(workspace);
         }}
       />}
-      {shownError && shownFailure && <div className="desktop-failure">
-        <FailureCard compact failure={shownFailure} labels={appToolLabels(title)} onTool={appTool} busy={held} onClose={closeFailure} />
-      </div>}
-      {banner && (
-        <div className="connection-banner" role="alert">
-          <SafetyMessage message={banner} />
-          {shownError && <button onClick={closeFailure}>{tr("关闭")}</button>}
-        </div>
-      )}
+      {/* A failure while the screen runs, or beside a step under way, is
+          above it; any other takes the place of 未启动 below. */}
+      {place === "top" && <div className="desktop-failure">{failureCard}</div>}
+      {statusError && !place && <div className="connection-banner" role="alert"><SafetyMessage message={statusError} /></div>}
       <div className="desktop-screen">
-        {waitTitle && <Veil waiting title={waitTitle} icon={icon}
-          detail={installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""}
-          progress={installBar} />}
+        {/* One veil from 未启动 over the wait to the card, so its picture stays. */}
+        {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted name={title} icon={icon}
+          wait={waitTitle ? {
+            title: waitTitle,
+            detail: installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : "",
+            progress: installBar,
+          } : null}
+          card={place === "veil" ? failureCard : null}
+          disabled={!canSession} onOpen={() => run("start")} control={appActions} note={updateBadge} />}
         {/* Closing takes the screen away first, before its connection ends. */}
         {running && !closing ? (
           <div className="account-desktop-panes">
@@ -397,10 +425,7 @@ export function PluginDesktopApp({
               close={(anchor) => run("stop", anchor)}
             />
           </div>
-        ) : notStarted ? (
-          <DesktopNotStarted name={title} icon={icon} opening={opening} disabled={!canSession} onOpen={() => run("start")}
-            control={appActions} note={updateBadge} />
-        ) : !state?.installed && !waitTitle && (
+        ) : !state?.installed && !waitTitle && place !== "veil" && (
           // Not installed, or its status unread: the same veil as 未启动.
           <Veil title={state ? tr("{0} 未安装", title) : title} icon={icon}
             action={state ? (

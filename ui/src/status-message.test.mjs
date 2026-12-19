@@ -31,11 +31,25 @@ test("opening Claude Desktop says its step on the Desktop page only; its install
     const job = { id: "d", kind, running: true, stage, message: "正在下载并安装 Claude Desktop…", setup_progress: { phase: "desktop", received: 455, total: 1000 } };
     assert.deepEqual(statusMessage({ job, running: true, ready: true }), { text: stage, tone: "busy", raw: "", count: "45%" }, kind);
   }
-  // Its failure stays, as any job's does.
+  // The failure of an install stays, as any job's does.
   assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop 失败" }, running: true, ready: true }),
     { text: "安装 Claude Desktop 失败", tone: "fail", raw: "x" });
-  // Closing it, and opening a numbered Desktop, are not part of it.
-  for (const [kind, stage] of [["claude-desktop-stop", "关闭 Claude Desktop"], ["desktop-instance-start", "打开 Desktop"]])
+  // Neither the step nor the failure of a window that opens: its page and its
+  // row have both, for every kind of window alike.
+  for (const [kind, stage] of [["claude-desktop-start", "打开 Claude Desktop"], ["desktop-instance-start", "打开 Claude Desktop"],
+    ["desktop-instance-browser", "打开账号浏览器"], ["desktop-instance-browser-exit", "打开账号浏览器"]]) {
+    assert.deepEqual(statusMessage({ job: { id: "o", kind, running: true, stage }, running: true, ready: true }), { text: "", tone: "", raw: "" }, kind);
+    const failed = { id: "o", kind, error: "x", stage: stage + "失败" };
+    assert.deepEqual(statusMessage({ job: failed, running: true, ready: true }), { text: "", tone: "", raw: "" }, kind);
+    assert.equal(unreadFailure(failed, ""), false, kind);
+  }
+  // Those of closing or reopening one stay.
+  for (const kind of ["claude-desktop-stop", "desktop-instance-stop", "desktop-instance-reopen"]) {
+    assert.equal(statusMessage({ job: { id: "o", kind, error: "x", stage: "失败" }, running: true, ready: true }).tone, "fail", kind);
+    assert.equal(unreadFailure({ id: "o", kind, error: "x" }, ""), true, kind);
+  }
+  // Closing one is not part of it.
+  for (const [kind, stage] of [["claude-desktop-stop", "关闭 Claude Desktop"], ["desktop-instance-stop", "关闭 Desktop"]])
     assert.equal(statusMessage({ job: { id: "o", kind, running: true, stage } }).text, stage, kind);
 });
 

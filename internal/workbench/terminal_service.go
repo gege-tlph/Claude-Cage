@@ -701,6 +701,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 					// here for a new sign-in (upstream b1b9c671).
 					a, err = s.prepareAccountBrowser(selection.ID, selection.GuestID)
 					if err != nil {
+						err = accountBrowserFailure(err, claudeAccount{ID: selection.ID})
+						if selection.ID != "" {
+							err = s.nameBrowserFailure(err, selection.ID)
+						}
 						return nil, err
 					}
 					selection.ID = a.ID
@@ -718,7 +722,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 					}
 					input.browserInstanceID = a.BrowserInstanceID
 					if err := s.changeAccountDesktop(s.operationContext(), a.BrowserInstanceID, a, "browser"); err != nil {
-						return nil, err
+						return nil, s.accountBrowserFailure(err, a, a.ID)
 					}
 				}
 				if input.loginDraft == nil {
@@ -742,7 +746,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		return nil, errTerminalWorktreeLauncher
 	}
 	if selection.ID != "" {
-		script, err = s.routeAccountCommand(s.lifetimeContext(), selection.ID, script)
+		script, err = s.routeLaunchCommand(s.lifetimeContext(), selection, script)
 		if err != nil {
 			return nil, err
 		}

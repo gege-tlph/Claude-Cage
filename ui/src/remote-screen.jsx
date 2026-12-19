@@ -222,13 +222,19 @@ export function useScreenWanted(screen, wanted, session = "") {
 // second button beside 打开 (the page's 管理). note: a button under the
 // title (the page's 有新版本); like control, gone while it opens.
 // name: the application, Claude Desktop unless a plugin desktop application.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "" }) {
+// browser: an account's browser instead. card: the failure of the last
+// opening, in place of 未启动 and 打开; one veil throughout, so the crab stays.
+// wait: the page's own wait in its place, { title, detail, progress, control }
+// (installing, updating, 正在打开 while its job runs).
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "", browser = false, card = null, wait = null }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
+  if (wait) return <Veil waiting {...wait} icon={icon} />;
   return <Veil waiting={opening} title={name ? (opening ? tr("正在打开 {0}", name) : tr("{0} 未启动", name))
-    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon}
+    : browser ? (opening ? tr("正在打开账号浏览器") : tr("账号浏览器未启动"))
+    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon} card={opening ? null : card}
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}

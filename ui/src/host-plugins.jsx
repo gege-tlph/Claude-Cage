@@ -16,6 +16,9 @@ import { activeInterfaceLanguage, translate, useTranslation } from "./interface-
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
+import { appOpening } from "./app-page-failure.mjs";
+import { closedFailure, useClosedFailures } from "./closed-failures.js";
+import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -514,21 +517,24 @@ function PluginPageIcon({ src }) {
 // button as the confirmation's anchor). running: by plugin/app key.
 // onData(page, button): 数据管理 on an application's entry, before 关闭.
 // closing: the keys of applications closed from here, until they end.
-export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, closing = [], onOpen, onStop, onData }) {
+export function PluginPagesNav({ pages, selected, floatingOpen = [], running = {}, openings = {}, closing = [], onOpen, onStop, onData }) {
   const tr = useTranslation();
+  const closed = useClosedFailures();
   return pages.map(page => {
     const isSelected = !page.floating && selected === page.key;
     const isFloatingOpen = page.floating && floatingOpen.includes(page.key);
     if (page.kind === "desktop-app") {
       const key = `${page.plugin}/${page.app.id}`;
       const runs = Boolean(running[key]) && !closing.includes(key);
+      const opening = appOpening(openings[key], closedFailure(closed, key).op);
+      const state = { working: opening === "opening", failed: opening === "failed", running: runs };
       return (
         <div key={page.key} className={`account-desktop-row plugin-app-row ${isSelected ? "active" : ""}`.trim()}>
           <button className="sidebar-link" aria-current={isSelected ? "page" : undefined}
-            onClick={() => onOpen(page)} aria-label={tr("打开 {0}", page.title) + (runs ? " " + tr("· 运行中") : "")}>
+            onClick={() => onOpen(page)} aria-label={tr("打开 {0}", page.title) + rowState(tr, state)}>
             <PluginPageIcon key={page.icon} src={page.icon} />
             {page.title}
-            {runs && <span className="account-desktop-status" aria-hidden="true">●</span>}
+            <DesktopRowStatus {...state} />
           </button>
           {(onData || runs && onStop) && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
             {onData && <button type="button" className="icon-button" aria-label={tr("数据管理")} title={tr("数据管理")}

@@ -379,11 +379,19 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, importedDesktop, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, reopenDesktop, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop }) {
+function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, importedDesktop, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, reopenDesktop, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop, showSettings = false, onSettingsShown }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  // A failure's 账号出口 button opens 设置 here, in view.
+  const card = useRef(null);
+  useEffect(() => {
+    if (!showSettings) return;
+    setConfigOpen(true);
+    requestAnimationFrame(() => card.current?.scrollIntoView({ block: "nearest" }));
+    onSettingsShown?.();
+  }, [showSettings, onSettingsShown]);
   const [label, setLabel] = useState("");
   // The mask closes an open note editor and drops its draft.
   useEffect(() => { if (masked) { setRenaming(false); setLabel(""); } }, [masked]);
@@ -402,10 +410,10 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权")
     : conflict ? tr("Desktop 登录身份不符")
     : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
-  // The account browser (upstream 3fef1ebc): not for the 普通终端 account or
-  // one with a manual network. An account on the default Desktop has one in
-  // a display of its own (upstream b1b9c671).
-  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork && !fromTerminal && !profile.desktop_dedicated_network;
+  // The account browser (upstream 3fef1ebc), for every account: the
+  // 普通终端 account's and one on the default Desktop in a display of their
+  // own (upstream b1b9c671), a manual network's in its numbered Desktop's.
+  const canOpenBrowser = Boolean(openAccountBrowser) && desktopNetwork;
   const boundNode = nodeName(proxySources, profile.proxy_node_id) ? profile.proxy_node_id : "";
   const boundFerry = ferryNode(proxySources, boundNode);
   const savedVia = profile.proxy_via_id || "";
@@ -457,7 +465,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     return profile.route_pending ? tr("{0}（未应用）", route) : route;
   }, [profile.proxy_node_id, savedVia, profile.desktop_dedicated_network, profile.route_pending, profile.ferry_exit_off, proxySources, boundFerry, ferryVia, viaName, tr]);
   const hasRoutingConfig = Boolean((desktopNetwork && boundNodeName) || profile.handoff_group);
-  return <article className="claude-profile" aria-label={caption} data-enabled={profile.enabled}>
+  return <article ref={card} className="claude-profile" aria-label={caption} data-enabled={profile.enabled}>
     <div className="claude-profile-heading">
       <span className="claude-profile-avatar" aria-hidden="true"><img src={crabIcon} alt="" /></span>
       <div className="claude-profile-identity">
@@ -652,7 +660,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, reopenImportedDesktop, runningDesktops, onLoginTab, onStatus, terminalVisible, onFerrySignIn }) {
+export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, reopenImportedDesktop, runningDesktops, onLoginTab, onLoginFailure, onStatus, terminalVisible, onFerrySignIn, settingsOf = "", onSettingsShown }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -685,6 +693,11 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     detectionStatus === "update_required" ? "update_required" : "";
   const usageEnvironment = environment || (usageUnavailable ? "blocked" : "");
   const checking = !usageEnvironment && (usageRunning || visibleProfiles?.some((profile) => profile.usage_checking));
+  // The running display of an account's browser; the 普通终端 account without
+  // a network of its own has 普通终端's.
+  const browserOf = (profile) => profile.browser_profile
+    ? runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)
+    : [...(runningDesktops?.values() || [])].find((item) => item.terminal_browser && item.account_id === profile.id);
   const activeCounts = useMemo(() => {
     const counts = new Map();
     for (const tab of tabs) {
@@ -890,7 +903,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     {enrollmentID && openLoginTerminal === enrollmentID && <Modal title="Claude 账号登录" wide onClose={() => setOpenLoginTerminal("")}>
       <div className="claude-login-terminal">
         <TerminalView key={enrollmentID} session={{id: enrollmentID, kind: "claude-login"}}
-          visible={terminalVisible} onStatus={onStatus} onLoginTab={onLoginTab} />
+          visible={terminalVisible} onStatus={onStatus} onLoginTab={onLoginTab} onLoginFailure={onLoginFailure} />
       </div>
     </Modal>}
     {(actionError || error) && <p className="account-error" role="alert">{redact(actionError || error)}</p>}
@@ -910,9 +923,10 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
-          accounts={accounts} browserRunning={Boolean(profile.browser_profile && runningDesktops?.get(profile.browser_instance_id || profile.desktop_instance_id)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop} rebind={rebind}
+          accounts={accounts} browserRunning={Boolean(browserOf(profile)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop} rebind={rebind}
           reopenDesktop={reopenImportedDesktop && reopenDesktop} importedDesktop={profile.desktop_instance_id && runningDesktops?.get(profile.desktop_instance_id)?.imported_sessions > 0 && runningDesktops.get(profile.desktop_instance_id).account_id === profile.id ? runningDesktops.get(profile.desktop_instance_id) : null}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}
+          showSettings={settingsOf === profile.id} onSettingsShown={onSettingsShown}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>
     </div>

@@ -8,7 +8,7 @@ import http from "node:http";
 import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isAccountLogin, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
+import { LoginBrowser, accountKey, accountLink, formatCDPDiagnostic, isAccountLogin, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
@@ -148,6 +148,13 @@ let navigation = { id: "", back: false, forward: false }, navigationSequence = 0
 const auditExclusions = new Set();
 const auditCreations = new Set(), deferredTargetInfo = new Map();
 let openingTargets = 0;
+// With account browsers (a virtual machine environment) every Claude sign-in
+// page opens in one; the workbench writes this setting at each start.
+const accountBrowsers = config.account_browsers === true;
+// Pages held for the workbench to open in an account browser (/open-link).
+const accountLinks = new Map();
+// Without account browsers a sign-in opens in a login context of this browser,
+// which keeps each account's cookies here between sign-ins.
 const loginBrowser = new LoginBrowser(cdp, new AccountLoginCookies("/home/cage-browser/LoginProfiles"));
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
 const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });
@@ -1129,6 +1136,40 @@ const server = http.createServer(async (req, res) => {
       res.end('{"ok":true}');
       return;
     }
+    // A page a program opened (guest-open.sh) that belongs in an account
+    // browser: every Claude sign-in page, and every page of a program on an
+    // account's route. With account browsers it is held here for the
+    // workbench, which opens it in the account's browser; only its ID
+    // crosses the event stream. Without a workbench to take it, it opens
+    // nowhere.
+    if (req.url === "/open-link" && accountBrowsers && accountLink(input)) {
+      if (!events.size || accountLinks.size >= 32) {
+        res.writeHead(409);
+        res.end("{}");
+        return;
+      }
+      const id = randomUUID();
+      const url = checkedURL(input.url);
+      const timer = setTimeout(() => accountLinks.delete(id), 30_000);
+      timer.unref();
+      accountLinks.set(id, { url, route: accountKey(input.route), account: accountKey(input.account), desktop: input.desktop === true, timer });
+      for (const stream of events) stream.write("event: account-link\ndata: " + JSON.stringify({ id }) + "\n\n");
+      res.end('{"ok":true}');
+      return;
+    }
+    // The workbench takes a held page once.
+    if (req.url === "/take-link") {
+      const link = accountLinks.get(input.id);
+      if (!link) {
+        res.writeHead(404);
+        res.end("{}");
+        return;
+      }
+      accountLinks.delete(input.id);
+      clearTimeout(link.timer);
+      res.end(JSON.stringify({ url: link.url, route: link.route, account: link.account, desktop: link.desktop }));
+      return;
+    }
     // An account's browser asked to open (desktop-auth-browser.py): only
     // the display's ID crosses the event stream; sign-in links stay in the
     // account's display (b1b9c671).
@@ -1210,9 +1251,15 @@ const server = http.createServer(async (req, res) => {
         try { return await vault.request(input); }
         catch (error) { return { vaultError: error.message }; }
       }
+      // Without account browsers (a server container) a program's sign-in
+      // page, and an account's page, open in a login context here. A page
+      // the user opens from the workbench (/new without an account) is an
+      // ordinary tab, a sign-in page too.
       const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
-      if (req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
-        const external = req.url === "/new" && !isClaudeSignIn(input.url);
+      const program = req.url === "/open-link";
+      const loginOpen = req.url === "/login-open" || program && Boolean(input.login);
+      if (loginOpen || (req.url === "/new" || program) && (input.route || accountHome) || program && isClaudeSignIn(input.url)) {
+        const external = !loginOpen && !isClaudeSignIn(input.url);
         openingTargets++;
         try {
           return await loginBrowser.open(input.login || randomUUID(), input.url, async tab => {
@@ -1301,6 +1348,7 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/resize")
         return resizeDisplay(input.width, input.height, input.scale);
       if (req.url === "/new") return newTab(input.url || undefined, input.incognito === true);
+      if (program) return newTab(input.url || undefined);
       if (req.url === "/editor") return editor(input.workspace || config.workspace);
       if (req.url === "/editor-restart") return restartEditor(input.workspace);
       if (req.url === "/ime") {

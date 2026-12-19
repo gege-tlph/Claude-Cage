@@ -59,3 +59,20 @@ func TestDurationReadsLikeTheInterface(t *testing.T) {
 		}
 	}
 }
+
+// A shared failure is a value many requests return: the account and the
+// buttons one of them needs go on a copy, which is still that failure to
+// errors.Is and reads the same.
+func TestForAndWithoutLeaveTheFailureAlone(t *testing.T) {
+	shared := Fail("打开账号浏览器", "原因是账号出口没有通过出口检查", "在账号设置里换一个出口", nil, ToolAccountExit, ToolDiagnostics)
+	got := shared.For("a1").Without(ToolDiagnostics)
+	if got.Target != "a1" || len(got.Tools) != 1 || got.Tools[0] != ToolAccountExit {
+		t.Fatalf("copy: %+v", got)
+	}
+	if shared.Target != "" || len(shared.Tools) != 2 {
+		t.Fatalf("the shared failure changed: %+v", shared)
+	}
+	if !errors.Is(got, shared) || got.Error() != shared.Error() {
+		t.Fatalf("the copy is another failure: %q", got.Error())
+	}
+}

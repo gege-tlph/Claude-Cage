@@ -494,7 +494,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 		script = "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, "/", "/bin/sh", "-c", script})
 	}
 	if account.ID != "" {
-		script, err = s.routeAccountCommand(ctx, account.ID, script)
+		script, err = s.routeLaunchCommand(ctx, account, script)
 		if err != nil {
 			return nil, err
 		}

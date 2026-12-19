@@ -24,23 +24,29 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 	dir := t.TempDir()
 	for name, script := range map[string]string{
 		"dpkg-query": "#!/bin/sh\nprintf 'install ok installed\\n4.4212.0\\n'\n",
-		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then printf '%s\\n' \"$TEST_ACTIVE\"; else printf '%s\\n' \"$TEST_RESULT\"; fi\n",
+		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then printf '%s\\n' \"$TEST_ACTIVE\"; else printf 'Result=%s\\nExecMainStatus=%s\\nInvocationID=run1\\n' \"$TEST_RESULT\" \"$TEST_STATUS\"; fi\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, tc := range []struct{ active, result, want string }{
-		{"failed", "oom-kill", "oom-kill"}, {"failed", "exit-code", ""}, {"active", "oom-kill", ""},
+	for _, tc := range []struct {
+		active, result, status, want string
+		code                         int
+	}{
+		{"failed", "oom-kill", "9", "oom-kill", 9}, {"failed", "exit-code", "133", "exit-code", 133}, {"failed", "success", "0", "", 0},
+		{"active", "oom-kill", "9", "", 0},
 	} {
 		cmd := exec.Command("sh", "-c", claudeDesktopSnapshot)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+tc.active, "TEST_RESULT="+tc.result)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+tc.active, "TEST_RESULT="+tc.result, "TEST_STATUS="+tc.status)
 		out, err := cmd.CombinedOutput()
 		var state claudeDesktopState
 		if err != nil || json.Unmarshal(out, &state) != nil {
 			t.Fatalf("snapshot: %v %s", err, out)
 		}
-		if state.FailureReason != tc.want || state.Failed != (tc.active == "failed") || state.Running != (tc.active == "active") {
+		failed := tc.active == "failed"
+		if state.FailureReason != tc.want || state.FailureStatus != tc.code || state.Failed != failed || state.Running == failed ||
+			(state.FailureID == "run1") != failed || (state.MemoryMiB > 0) != (failed && tc.result == "oom-kill") {
 			t.Fatalf("%+v: %+v", tc, state)
 		}
 	}

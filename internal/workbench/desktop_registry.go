@@ -36,6 +36,12 @@ func (list claudeAccountList) validateDesktopBindings() error {
 		}
 		used[list.PendingDesktop] = true
 	}
+	if id := list.TerminalBrowser; id != "" {
+		if used[id] || !validClaudeID(id) || list.find(id) != nil {
+			return errors.New("普通终端浏览器记录无效")
+		}
+		used[id] = true
+	}
 	for _, a := range list.Accounts {
 		// A browser shares the display of its account's numbered Desktop, or
 		// has one no other account or Desktop uses.
@@ -135,6 +141,16 @@ func (list *claudeAccountList) displayOwner(id string) *claudeAccount {
 
 func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 	var entry desktopEntry
+	if id != "" && id == list.TerminalBrowser {
+		// Under the 普通终端账号 card's name once there is one.
+		a := list.terminalAccount()
+		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label,
+			BrowserProfile: true, BrowserStandalone: true, TerminalBrowser: true, AccountBound: a.Email != ""}
+		if a.ID == "" {
+			entry.Label = "普通终端"
+		}
+		return entry
+	}
 	if a := list.displayOwner(id); a != nil {
 		// The default Desktop's display never runs the account's browser.
 		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "",
@@ -229,7 +245,7 @@ func (list *claudeAccountList) createDesktop(account string) (desktopEntry, erro
 	if a.DesktopInstanceID == "" {
 		id := a.ID
 		// The account's browser and its Desktop share one display.
-		if a.BrowserProfile {
+		if a.BrowserInstanceID != "" {
 			id = a.BrowserInstanceID
 		} else if list.displayOwner(id) != nil || list.DesktopRedirects[id] != "" || id == list.PendingDesktop {
 			id = randomToken()[:24]
@@ -574,7 +590,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	target := list.accountForDesktopLogin(existing, observation)
 	// An account with a browser and no Desktop already owns a display and
 	// its sign-ins: Desktop opens there instead of taking this window's.
-	if target.BrowserProfile && target.DesktopInstanceID == "" && id != "default" {
+	if target.BrowserInstanceID != "" && target.DesktopInstanceID == "" && id != "default" {
 		target.DesktopInstanceID = target.BrowserInstanceID
 	}
 	dest := target.DesktopInstanceID
@@ -724,9 +740,9 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 			due = desktopImportDue(list.desktopOwner(id), id, v, changed)
 		}
 		// A numbered Desktop's account signs in to Code in that display's
-		// browser too (upstream b1b9c671). A manual network keeps none, and
-		// neither does the only account while it can keep the default
-		// directory (soleCodeAccount).
+		// browser too (upstream b1b9c671), on a manual network too; not the
+		// only account while it can keep the default directory
+		// (soleCodeAccount), which gets it from its first sign-in.
 		if owner := list.desktopOwner(dest); owner != nil && validClaudeID(dest) && !owner.BrowserProfile && owner.accountBrowserEligible() && !list.soleCodeAccount(owner.ID) {
 			owner.BrowserProfile, owner.BrowserInstanceID = true, dest
 			changed = true
@@ -844,6 +860,9 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if list.hasDefaultDesktop() {
 		add("default")
 	}
+	if list.TerminalBrowser != "" {
+		add(list.TerminalBrowser)
+	}
 	for _, a := range list.Accounts {
 		e := desktopEntry{ID: a.ID, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "", Running: observed[a.DesktopInstanceID].Running}
 		accounts = append(accounts, e)
@@ -907,7 +926,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		check = "test -e /run/netns/" + ns + " && test -s /etc/netns/" + ns + "/resolv.conf || { echo '" + manualNetworkMissing + "'; exit 1; }\n"
 		config += "NetworkNamespacePath=/run/netns/" + ns + "\nBindReadOnlyPaths=/etc/netns/" + ns + "/resolv.conf:/etc/resolv.conf\nInaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket\n"
 	} else if account.DesktopDedicatedNetwork && list.RestoredDefault != nil {
-		return "", errManualNetworkMissing
+		return "", errManualNetworkMissing.For(account.ID)
 	}
 	subject := claudeIdentityHash(account.Email, account.Organization)
 	return check + "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
