@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -970,24 +971,25 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, state)
 		return
 	}
-	projects, err := s.projectPaths()
+	projects, groups, err := s.projectList()
 	if err != nil {
 		requestError(w, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
-	groups, err := s.projectGroups()
-	if err != nil {
-		requestError(w, err)
-		return
-	}
-	running := s.vmRunning()
+	directory := s.environmentDir()
+	running := vmAlive(s.profile, directory)
 	orphaned := !running && s.vmOrphaned()
 	saved := s.savedRestartSettings()
 	gpuUse, gpuInUse := s.runningGPUDisplay(running)
 	untrackedBuild := untrackedBaseBuild(s.profile)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
+	desktopsSupported := s.accountDesktopsSupported()
+	localStorage := s.localVMStorage()
+	identity := cage.EnvironmentIdentityDir(s.profile)
+	// Only in-memory state is copied under the server lock. The disk reads,
+	// and the reply a slow window may take long to read, hold up no other
+	// request.
+	s.mu.Lock()
 	projectError := ""
 	if len(s.projectErrors) > 0 {
 		projectError = "部分项目文件夹尚未连接，环境和浏览器可继续使用。"
@@ -996,20 +998,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		projectError = "当前本机项目已断开，请重新共享或选择其他项目。"
 	}
 	view := map[string]any{
-		"account_desktops_supported": s.accountDesktopsSupported(),
+		"account_desktops_supported": desktopsSupported,
 		"desktop_catalog_revision":   s.desktopCatalogRevision.Load(),
 		"versions_revision":          s.versionsRevision.Load(),
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
-		"workspace": s.workspaceLocked(), "environment_directory": s.environmentDir(),
-		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),
-		"local_vm_storage":               s.localVMStorage(), "project_error": projectError, "project_errors": s.projectErrors,
+		"workspace": s.workspaceLocked(), "environment_directory": directory,
+		"environment_identity_directory": identity,
+		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
 		"storage_recovery": s.storageRecoveryStatusLocked(),
 		"storage_missing":  s.deletedStorageMissing, "storage_directory": s.deletedStorageDirectory, "storage_error": s.deletedStorageError,
 		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
-		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 		"restart_pending":  s.restartPendingLocked(running, saved),
 		"gpu_acceleration": s.gpuAccelerationLocked(gpuUse, gpuInUse),
 		// When Ferry signed this computer out while Cage ran (ferry_revoke.go):
@@ -1027,6 +1028,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
+	s.mu.Unlock()
+	view["abandoned_guests"] = s.abandonedGuestList()
+	view["abandoned_environment"] = s.abandonedEnvironmentSystem()
 	if system, err := s.installedLinuxSystem(); err != nil {
 		view["guest_system_error"] = err.Error()
 	} else if system != guestos.Debian13 {

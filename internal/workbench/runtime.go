@@ -483,6 +483,65 @@ func (s *Server) startEnvironment(syncTimezone bool) error {
 	return s.startEnvironmentDisk(syncTimezone, false)
 }
 
+// prepareEnvironmentProxy brings the applied built-in proxy back behind the
+// closed gate, for a start and for a component update (synchronizeEnvironment):
+// both can follow a controller handoff, which the environment survives but
+// which stops the old controller's proxy core. The gate stays closed: the
+// caller checks the network once the environment's services answer. It
+// returns the configuration in force afterwards.
+func (s *Server) prepareEnvironmentProxy(reconnectContainer bool) (cage.Config, error) {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return cfg, err
+	}
+	if err = cfg.RequireManagedProxy(s.profile); err != nil {
+		_ = s.closeProxyGate(err.Error())
+		return cfg, err
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return cfg, err
+	}
+	if p.Selected == "" || p.Endpoint() != cfg.ProxyURL || p.Revision != cfg.ProxyRevision {
+		return cfg, errProxyNotApplied
+	}
+	name, err := physicalProxyInterface(s.operationContext())
+	if err != nil {
+		_ = s.closeProxyGate(err.Error())
+		return cfg, err
+	}
+	// The container runs, but its network worker exited before the file
+	// share came up: no gate answers. Proxy recovery and the checks both
+	// need one. Start only the worker again, with a new closed gate, then
+	// go on through the normal start: attach, then the check.
+	if reconnectContainer {
+		if err := cfg.CheckRunning(filepath.Join(s.profile, "state")); err != nil {
+			return cfg, err
+		}
+		s.setMessage("正在恢复容器连接…")
+		if err := s.runCage("container-runtime", "start"); err != nil {
+			return cfg, err
+		}
+	}
+	configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
+	// DNS settings saved since the core started reach it here: the save
+	// already restarts the environment, so reloading the core now adds no
+	// further outage and its resolvers match guest DNS and the check.
+	if s.bindingMatches(s.operationContext(), configPath, name, nil) && !proxyDNSOutdated(p, cfg) && proxyCoreRunning(s.operationContext(), s.profile, p) {
+		return cfg, nil
+	}
+	// Every core start changes the report generation, including recovery.
+	// The environment may still need its services installed or its
+	// components repaired (an interrupted update, a second try), so the gate
+	// stays closed here: every way a start succeeds (attach,
+	// synchronizeEnvironment, a full boot), and a component update, check
+	// the network once the environment's services answer.
+	if err := s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); err != nil {
+		return cfg, err
+	}
+	return loadConfig(s.configPath)
+}
+
 func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	s.desktopViews.reset()
 	s.browserViews.reset()
@@ -544,59 +603,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	} else if err := s.requireLimaPathFits(); err != nil {
 		return err
 	}
-	cfg, err := loadConfig(s.configPath)
+	cfg, err := s.prepareEnvironmentProxy(reconnectContainer)
 	if err != nil {
 		return err
-	}
-	if err = cfg.RequireManagedProxy(s.profile); err != nil {
-		_ = s.closeProxyGate(err.Error())
-		return err
-	}
-	{
-		p, e := managedproxy.Load(s.profile)
-		if e != nil {
-			return e
-		}
-		if p.Selected == "" || p.Endpoint() != cfg.ProxyURL || p.Revision != cfg.ProxyRevision {
-			return errProxyNotApplied
-		}
-		name, e := physicalProxyInterface(s.operationContext())
-		if e != nil {
-			_ = s.closeProxyGate(e.Error())
-			return e
-		}
-		// The container runs, but its network worker exited before the file
-		// share came up: no gate answers. Proxy recovery and the checks both
-		// need one. Start only the worker again, with a new closed gate, then
-		// go on through the normal start below: attach, then the check.
-		if reconnectContainer {
-			if err := cfg.CheckRunning(filepath.Join(s.profile, "state")); err != nil {
-				return err
-			}
-			s.setMessage("正在恢复容器连接…")
-			if err := s.runCage("container-runtime", "start"); err != nil {
-				return err
-			}
-		}
-		configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
-		// DNS settings saved since the core started reach it here: the save
-		// already restarts the environment, so reloading the core now adds no
-		// further outage and its resolvers match guest DNS and the check.
-		if !s.bindingMatches(s.operationContext(), configPath, name, nil) || proxyDNSOutdated(p, cfg) || !managedproxy.Running(s.operationContext(), s.profile, p) {
-			// Every core start changes the report generation, including recovery.
-			// The environment may still need its services installed or its
-			// components repaired (an interrupted update, a second try), so the
-			// gate stays closed here: every way the start below succeeds
-			// (attach, synchronizeEnvironment, a full boot) checks the network
-			// once the environment's services answer.
-			if e = s.applyProxy(p, cfg, proxyApplyOptions{checkAfterAttach: true}); e != nil {
-				return e
-			}
-			cfg, e = loadConfig(s.configPath)
-			if e != nil {
-				return e
-			}
-		}
 	}
 
 	if !rebuild {

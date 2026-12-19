@@ -333,3 +333,41 @@ func TestObservedLoginDoesNotActOnAReassignedTerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopRefreshDiscardsOutdatedLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event bool
+	}{{"poll", false}, {"notification", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			id := strings.Repeat("b", 24)
+			var first atomic.Bool
+			mobileTestSSHRewrite(t, s, t.TempDir(), []string{"PATH=/usr/bin:/bin"}, func(command string) string {
+				email := "current@example.org"
+				if first.CompareAndSwap(false, true) {
+					// The desktop was reassigned while inspection was in flight.
+					if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{}, PendingDesktop: id}); err != nil {
+						t.Error(err)
+					}
+					email = "old@example.org"
+				}
+				return `echo '{"` + id + `":{"running":true,"identity":{"logged_in":true,"email":"` + email + `","organization":"org"}}}'`
+			})
+			if _, err := s.refreshDesktopCatalog(t.Context(), tc.event); err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.loadClaudeAccounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.event {
+				if len(list.Accounts) != 1 || list.Accounts[0].Email != "current@example.org" || list.Accounts[0].DesktopInstanceID != id {
+					t.Fatal("lost current login", list)
+				}
+			} else if len(list.Accounts) != 0 || list.PendingDesktop != id {
+				t.Fatal("stale desktop identity was enrolled", list)
+			}
+		})
+	}
+}

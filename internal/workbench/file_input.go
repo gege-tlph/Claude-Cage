@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -18,6 +20,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/transfermeta"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
@@ -93,33 +96,40 @@ func (s *Server) desktopFileOwner(id string) string {
 
 // desktopFilesPollAllScript polls the default Desktop broker (when active) and
 // any active independent account desktop brokers in a single guest command.
-func desktopFilesPollAllScript(asWorkUser string) string {
-	return `state=$(systemctl is-active desktop-session.service 2>/dev/null) || true
-default_active=0
+// It asks systemd once for every desktop service, so the desktops are polled
+// from one snapshot of their states; a missing unit is inactive, while a
+// query that fails keeps the pending transfers (exit 1). The brokers are read
+// as workUser, switching user once for all of them when the connection runs
+// as another.
+func desktopFilesPollAllScript(workUser string) string {
+	const discover = `units=$(systemctl show --property=Id,ActiveState 'desktop-*.service') || exit 1
+sources=()
+state=inactive
+unit=
+active=
+while IFS='=' read -r field value; do
+  case "$field" in
+    Id) unit=$value ;;
+    ActiveState) active=$value ;;
+    "")
+      if [ "$unit" = desktop-session.service ]; then
+        state=$active
+      elif [[ "$active" = active && "$unit" =~ ^desktop-([0-9a-f]{24})\.service$ ]]; then
+        id=${BASH_REMATCH[1]}
+        sock=/run/desktop-$id/files.sock
+        if [ -S "$sock" ]; then sources+=("$id:$sock"); fi
+      fi
+      unit=
+      active= ;;
+  esac
+done <<< "$units"$'\n'
 default_failed=0
 case "$state" in
   inactive|activating|deactivating|unknown) ;;
-  active) default_active=1 ;;
+  active) sources=("default:/run/desktop-session/files.sock" "${sources[@]}") ;;
   # A failed default Desktop does not stop the account Desktops' transfers.
   *) default_failed=1 ;;
 esac
-sources=()
-if [ "$default_active" -eq 1 ]; then
-  sources+=("default:/run/desktop-session/files.sock")
-fi
-for sock in /run/desktop-*/files.sock; do
-  [ -S "$sock" ] || continue
-  dir=${sock%/files.sock}
-  id=${dir#/run/desktop-}
-  case "$id" in
-    *[!a-f0-9]*) continue ;;
-  esac
-  [ "${#id}" -eq 24 ] || continue
-  astate=$(systemctl is-active "desktop-${id}.service" 2>/dev/null) || true
-  if [ "$astate" = active ]; then
-    sources+=("${id}:${sock}")
-  fi
-done
 if [ "${#sources[@]}" -eq 0 ]; then
   if [ "$default_failed" -eq 1 ]; then
     printf 'desktop file service state=%s\n' "$state" >&2
@@ -128,11 +138,13 @@ if [ "${#sources[@]}" -eq 0 ]; then
   printf '%s\n' '{"available":false,"sources":{}}'
   exit 0
 fi
-out=""
-for entry in "${sources[@]}"; do
+`
+	// The socket paths are arguments of the poll, never part of its code.
+	const poll = `out=""
+for entry in "$@"; do
   key=${entry%%:*}
   sock=${entry#*:}
-  if ! body=$(` + asWorkUser + `curl --silent --show-error --max-time 5 --write-out '\nCAGE_FILE_HTTP:%{http_code}' --unix-socket "$sock" -X GET http://localhost/requests); then
+  if ! body=$(curl -q --silent --show-error --max-time 5 --write-out '\nCAGE_FILE_HTTP:%{http_code}' --unix-socket "$sock" -X GET http://localhost/requests); then
     if [ "$key" = default ]; then
       exit 1
     fi
@@ -163,6 +175,10 @@ for entry in "${sources[@]}"; do
 done
 printf '{"available":true,"sources":{%s}}\n' "$out"
 `
+	return discover + `work_user=` + shellescape.Quote(workUser) + `
+as_user=()
+if [ "$(id -un)" != "$work_user" ]; then as_user=(sudo -H -u "$work_user"); fi
+exec "${as_user[@]}" /bin/bash --noprofile --norc -c ` + shellescape.Quote(poll) + ` -- "${sources[@]}"`
 }
 
 func (s *Server) mergeDesktopFilePoll(raw map[string]any) map[string]any {
@@ -274,54 +290,41 @@ func (s *Server) mergeDesktopFilePoll(raw map[string]any) map[string]any {
 }
 
 func (s *Server) pollAllDesktopFiles(ctx context.Context) (map[string]any, error) {
-	asWorkUser, err := s.linuxTemplate("sudo -H -u cage ")
+	profile, err := guestprofile.Load(s.profile)
 	if err != nil {
 		return nil, err
 	}
-	script := desktopFilesPollAllScript(asWorkUser)
-	var stderr fileControlStderr
-	var data []byte
-	var readErr error
-	const limit = 262144
-	shared := false
-	var reply guestSessionReply
-	if reply, shared, err = s.guestShared(ctx, script); shared {
-		data, stderr.data = reply.stdout, reply.stderr
-		if err == nil && reply.code != 0 {
-			err = fmt.Errorf("exit status %d", reply.code)
-		}
-	}
-	if !shared {
-		command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
-		cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
-		cmd.Stderr = &stderr
-		pipe, pipeErr := cmd.StdoutPipe()
-		if pipeErr != nil {
-			return nil, pipeErr
-		}
-		if err = cmd.Start(); err != nil {
-			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 Cage lite 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
-		}
-		data, readErr = io.ReadAll(io.LimitReader(pipe, limit+64))
-		if readErr != nil || len(data) > limit+64 {
-			_ = cmd.Process.Kill()
-		}
-		err = cmd.Wait()
-	}
+	return s.readDesktopFilePoll(ctx, desktopFilesPollAllScript(profile.WorkUser()))
+}
+
+// connectionNotStarted: the program of a connection of its own could not be
+// started at all (missing or not executable).
+func connectionNotStarted(err error) bool {
+	var lookup *exec.Error
+	var start *fs.PathError
+	return errors.As(err, &lookup) || errors.As(err, &start) && start.Op == "fork/exec"
+}
+
+// readDesktopFilePoll runs the combined poll on the shared connection, or on
+// one of its own. The shared channel's 64 KiB default is too small for the
+// combined list with its pending choosers: both ways allow 256 KiB.
+func (s *Server) readDesktopFilePoll(ctx context.Context, script string) (map[string]any, error) {
+	const limit = 256 << 10
+	data, stderr, err := s.guestSharedInput(ctx, script, nil, limit+1)
 	var raw map[string]any
 	decodeErr := json.Unmarshal(data, &raw)
-	if err != nil || readErr != nil || len(data) > limit || decodeErr != nil || raw == nil {
-		_ = diagnostics.New(s.profile).Record("error", "desktop-files", fmt.Sprintf("target=desktop method=GET route=/requests exit=%v read=%v invalid_json=%t oversized=%t context=%v stderr=%s", err, readErr, decodeErr != nil || raw == nil, len(data) > limit, ctx.Err(), stderr.data))
+	if err != nil || len(data) > limit || decodeErr != nil || raw == nil {
+		_ = diagnostics.New(s.profile).Record("error", "desktop-files", fmt.Sprintf("target=desktop method=GET route=/requests exit=%v invalid_json=%t oversized=%t context=%v stderr=%s", err, decodeErr != nil || raw == nil, len(data) > limit, ctx.Err(), stderr))
 		switch {
 		case ctx.Err() != nil:
 			return nil, usererror.Wrap("传递文件", ctx.Err(), "请确认环境仍在运行；恢复连接后重新选择文件，并核对目标是否已收到文件。")
+		case connectionNotStarted(err):
+			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 Cage lite 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
 		case err != nil:
-			if f := desktopFilesStopped(string(stderr.data)); f != nil {
+			if f := desktopFilesStopped(stderr); f != nil {
 				return nil, f
 			}
-			return nil, executionFailure("连接文件传递服务", err, string(stderr.data))
-		case readErr != nil:
-			return nil, usererror.Wrap("读取文件传递结果", readErr, "结果没有完整返回，请恢复连接后核对文件是否已收到。")
+			return nil, executionFailure("连接文件传递服务", err, stderr)
 		case len(data) > limit:
 			return nil, errors.New("读取文件传递结果失败：服务返回的数据超过限制。请分批处理文件；持续出现时导出诊断包。")
 		default:
