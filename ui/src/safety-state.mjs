@@ -138,6 +138,11 @@ export function canonicalExitPolicy(value = {}) {
   };
 }
 
+// A check outside 关键检查 with a result (浏览器语言): shown as its state,
+// the evidence (与出口国家不一致), never as 未通过. One without a result
+// (地区语言建议, 第三方 IP 信誉) is advice.
+export const stateCheck = (check) => !check.critical && (check.state === "passed" || check.state === "failed");
+
 export function reportForSharing(report) {
   return {
     policy: report.policy,

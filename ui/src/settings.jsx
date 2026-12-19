@@ -52,8 +52,10 @@ import { EnvironmentDeviceReset } from "./environment-device-reset";
 import { ResourceSettings } from "./resources";
 import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
-import { useTranslation } from "./interface-language.mjs";
+import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
+import { StatusIcon } from "./status-icon";
+import { languageExitList } from "./language-exit.mjs";
 const sectionGroups = [
   [
     ["account", "账户", UserRound],
@@ -529,6 +531,9 @@ export function SettingsPanel({
   const currentLoc = probe || status.location;
   // The privacy mask (#804) also covers the exit shown here.
   const masked = usePrivacyMask();
+  // 与出口国家不一致 is about the saved language: not shown while it or
+  // 自动语言 waits to be applied.
+  const languageExits = settingChanged("auto_language", draft, current) || settingChanged("browser_language", draft, current) ? [] : current.language_exit || [];
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -948,6 +953,14 @@ export function SettingsPanel({
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>{tr("网页首选语言")}</strong>
+                      {/* Judged by the backend on the saved language; the hover
+                          list names each exit it does not match. */}
+                      {languageExits.length > 0 && (
+                        <small className="settings-row-state" title={languageExitList(languageExits, tr, masked, activeInterfaceLanguage())}>
+                          <StatusIcon state="warn" size={14} />
+                          {tr("与出口国家不一致")}
+                        </small>
+                      )}
                     </div>
                     <div className="settings-row-control">
                       <InlineSelect

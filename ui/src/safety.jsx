@@ -3,6 +3,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Check,
+  CircleAlert,
   CircleHelp,
   X,
   LoaderCircle,
@@ -15,7 +16,7 @@ import {
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
-import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing } from "./safety-state.mjs";
+import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -43,6 +44,8 @@ const diagnostics = [
     ],
   },
 ];
+
+const adviceCheck = (check) => !check.critical && !stateCheck(check);
 
 function InterruptionDetails({ interruption, status, tr }) {
   const formatTime = value => new Date(value).toLocaleString(activeInterfaceLanguage());
@@ -258,13 +261,32 @@ export function SafetyPanel({
                   );
                 })}
             </div>
+            {/* Checks outside 关键检查 that have a result: the row with its
+                state only (浏览器语言 · 与出口国家不一致), a warning when it
+                does not pass. */}
+            {report.checks.some(stateCheck) && (
+              <div className="safety-checks">
+                {report.checks.filter(stateCheck).map((check) => {
+                  const Icon = check.state === "passed" ? Check : CircleAlert;
+                  return (
+                    <div className={`safety-check ${check.state === "passed" ? "passed" : "warning"}`} key={check.id}>
+                      <div className="safety-check-line">
+                        <Icon size={16} />
+                        <strong>{localizeBackendMessage(check.title, tr)}</strong>
+                        <span>{localizeBackendMessage(check.evidence, tr)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         ) : null}
         <DeviceChecks disabled={busy || !status.vm_running} />
-        {report?.checks?.some((check) => !check.critical) && (
+        {report?.checks?.some(adviceCheck) && (
           <div className="safety-advisories">
             {report.checks
-              .filter((check) => !check.critical)
+              .filter(adviceCheck)
               .map((check) => (
                 <p key={check.id}>
                   <CircleHelp size={15} />
