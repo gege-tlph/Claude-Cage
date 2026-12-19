@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 
@@ -97,6 +98,7 @@ func (c gpuChoice) name() string {
 // prepareGPUDisplay sets or clears the display request of the next start of
 // the instance in dir, and returns what it chose.
 func prepareGPUDisplay(dir string) (gpuChoice, error) {
+	countBlobCrash(dir)
 	request, choice, reason := gpuDisplayFor(dir)
 	if reason != "" {
 		if reason != "off" {
@@ -104,7 +106,28 @@ func prepareGPUDisplay(dir string) (gpuChoice, error) {
 		}
 		return gpuChoice{}, gpuchoice.Clear(dir)
 	}
+	request.Host = choice.fingerprint
 	return choice, gpuchoice.Set(dir, request)
+}
+
+// countBlobCrash keeps gpuModeZinkBlob off the host where QEMU crashed in a
+// run with it (gpuchoice.RecordCrash), as after a start that failed with it:
+// such a crash can come hours after the start, which went well.
+func countBlobCrash(dir string) {
+	crash, ok := gpuchoice.LastCrash(dir)
+	if !ok {
+		return
+	}
+	choice := gpuChoice{fingerprint: crash.Request.Host, mode: gpuModeZinkBlob}
+	diagnostics.Log("warn", "vm/gpu", fmt.Sprintf("QEMU crashed with code 0x%08x at %s in a run with %s; not used again on this host (%s)",
+		crash.Code, crash.Time.UTC().Format(time.RFC3339), choice.name(), choice.fingerprint))
+	err := recordGPUFallback(dir, choice)
+	if err == nil {
+		err = gpuchoice.ForgetCrash(dir)
+	}
+	if err != nil {
+		diagnostics.Log("warn", "vm/gpu", "the crash could not be kept: "+err.Error())
+	}
 }
 
 // GPUDisplayUse is the GPU display a start was given: the host GPU's name

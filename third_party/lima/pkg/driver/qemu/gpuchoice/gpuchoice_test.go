@@ -36,6 +36,49 @@ func TestRequestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCrashes(t *testing.T) {
+	blob := Request{Heads: 8, Width: 1280, Height: 800, Renderer: RendererZink, Blob: true, Host: "GPU A|windows 1"}
+	plain, software, d3d12 := blob, blob, blob
+	plain.Blob, software.Software, d3d12.Renderer = false, true, RendererD3D12
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		request Request
+		code    uint32
+		want    bool
+	}{
+		{"failed assertion or abort()", blob, 0xc0000409, true},
+		{"access violation", blob, 0xc0000005, true},
+		{"breakpoint", blob, 0x80000003, true},
+		{"abort() of the older C runtime", blob, 3, true},
+		{"the guest powered off", blob, 0, false},
+		{"an error QEMU names, or a forced stop", blob, 1, false},
+		{"a forced stop from PowerShell", blob, 0xffffffff, false},
+		{"the Windows session ends", blob, 0xc000013a, false},
+		{"the Windows session has ended", blob, 0xc0000142, false},
+		{"crash without blob memory", plain, 0xc0000409, false},
+		{"crash of the software display", software, 0xc0000409, false},
+		{"crash of the D3D12 display", d3d12, 0xc0000409, false},
+	} {
+		dir := t.TempDir()
+		if err := RecordCrash(dir, c.request, c.code, at); err != nil {
+			t.Fatal(err)
+		}
+		crash, ok := LastCrash(dir)
+		if ok != c.want || ok && crash != (Crash{Request: blob, Code: c.code, Time: at}) {
+			t.Errorf("%s: %+v, %v", c.name, crash, ok)
+		}
+		for range 2 {
+			if err := ForgetCrash(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, ok := LastCrash(dir); ok {
+			t.Errorf("%s: kept after ForgetCrash", c.name)
+		}
+	}
+}
+
 func TestInvalidRequests(t *testing.T) {
 	dir := t.TempDir()
 	for _, r := range []Request{{Heads: 0, Width: 800, Height: 600}, {Heads: 17, Width: 800, Height: 600}, {Heads: 1, Width: 100, Height: 600}, {Heads: 1, Width: 800, Height: 9000}} {

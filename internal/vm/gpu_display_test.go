@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 )
@@ -279,6 +280,46 @@ func TestZinkBlobByGPU(t *testing.T) {
 	}
 }
 
+// A crash in a run with blob memory keeps that display, and only it, off the
+// host it crashed on; what else ended such a run does not.
+func TestBlobCrash(t *testing.T) {
+	const host = "GPU A|windows 1|cage 1"
+	request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Renderer: gpuchoice.RendererZink, Blob: true, Host: host}
+	dir := t.TempDir()
+	for _, code := range []uint32{0, 1, 0xffffffff, 0xc000013a} {
+		if err := gpuchoice.RecordCrash(dir, request, code, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		countBlobCrash(dir)
+		if failed := failedGPUModes(dir, host); len(failed) != 0 {
+			t.Fatalf("after exit code 0x%x: %v", code, failed)
+		}
+	}
+	if err := recordGPUFallback(dir, gpuChoice{fingerprint: host, mode: gpuModeD3D12}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := gpuchoice.RecordCrash(dir, request, 0xc0000409, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		countBlobCrash(dir)
+		if failed := failedGPUModes(dir, host); !slices.Equal(failed, []string{gpuModeD3D12, gpuModeZinkBlob}) {
+			t.Fatalf("after a crash: %v", failed)
+		}
+		if _, ok := gpuchoice.LastCrash(dir); ok {
+			t.Fatal("the crash was not counted once")
+		}
+	}
+	// A crash before an update says nothing of the new version.
+	if err := gpuchoice.RecordCrash(dir, request, 0xc0000409, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	countBlobCrash(dir)
+	if failed := failedGPUModes(dir, "GPU A|windows 1|cage 2"); len(failed) != 0 {
+		t.Fatalf("on the next version: %v", failed)
+	}
+}
+
 // With GPUBlobEnv=1 a start tries zink with blob memory, and after that
 // failed, zink without it; D3D12 and the software display never get it.
 func TestGPUBlob(t *testing.T) {
@@ -327,6 +368,21 @@ func TestGPUBlob(t *testing.T) {
 	}
 	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || request.Renderer != gpuchoice.RendererZink || next.mode != gpuModeZink {
 		t.Fatalf("after blob failed: %+v, %+v, %q", request, next, reason)
+	}
+	if err := forgetGPUFallback(dir); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareGPUDisplay(dir)
+	if err != nil || prepared.mode != gpuModeZinkBlob {
+		t.Fatalf("prepared = %+v, %v", prepared, err)
+	}
+	ran, _ := gpuchoice.Get(dir)
+	if err := gpuchoice.RecordCrash(dir, ran, 0xc0000005, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err = prepareGPUDisplay(dir)
+	if next, _ := gpuchoice.Get(dir); err != nil || prepared.mode != gpuModeZink || next.Blob {
+		t.Fatalf("after a crash: %+v, %+v, %v", prepared, next, err)
 	}
 	t.Setenv(GPUBlobEnv, "")
 	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || next.mode != gpuModeZink {
