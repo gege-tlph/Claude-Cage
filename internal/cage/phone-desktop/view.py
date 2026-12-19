@@ -21,6 +21,24 @@ from Xlib import X, XK, Xutil, display, error
 from Xlib.ext import composite, xtest
 
 
+def desktop_program(exe):
+    """Whether exe is a file of the claude-desktop package: its program,
+    wherever a release of the package puts it."""
+    if exe == '/usr/lib/claude-desktop/claude-desktop':
+        return True
+    info = Path('/var/lib/dpkg/info')
+    for listing in [info / 'claude-desktop.list', *info.glob('claude-desktop:*.list')]:
+        try:
+            with listing.open(encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    line = line.rstrip('\n')
+                    if line == exe or (os.path.basename(line) == os.path.basename(exe) and os.path.realpath(line) == exe):
+                        return True
+        except OSError:
+            continue
+    return False
+
+
 class Failure(Exception):
     def __init__(self, status):
         self.status = status
@@ -275,7 +293,7 @@ class View:
             return ''
         klass = {s.lower() for s in (win.get_wm_class() or ())}
         if klass & {'com.anthropic.claude','claude','claude-desktop'}:
-            if exe == '/usr/lib/claude-desktop/claude-desktop':
+            if desktop_program(exe):
                 return 'desktop'
         return ''
 

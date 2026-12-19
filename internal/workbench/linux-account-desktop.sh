@@ -99,8 +99,14 @@ if [[ $scope == stop ]]; then
   fi
   exit 0
 fi
+# The program Claude Desktop runs now (cage.ClaudeDesktopProgram); an
+# environment whose components predate it has the package's own name only.
+desktop_program=/usr/bin/claude-desktop
+if [[ -x /usr/local/libexec/claude-desktop-program ]] && found=$(/usr/local/libexec/claude-desktop-program); then
+  desktop_program=$found
+fi
 if [[ $action != browser ]]; then
-  test -x /usr/bin/claude-desktop
+  test -x "$desktop_program"
 else
   [[ $profile == persistent ]]
 fi
@@ -142,7 +148,8 @@ if [[ "${CAGE_ACCOUNT_LANGUAGE:-}" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; th
 fi
 program=$(mktemp "$base/session.XXXXXX")
 trap 'rm -f -- "$program"' EXIT
-cat >"$program" <<'SESSION'
+printf 'desktop_program=%q\n' "$desktop_program" >"$program"
+cat >>"$program" <<'SESSION'
 set -euo pipefail
 umask 077
 base=$1
@@ -194,7 +201,7 @@ export PATH=/usr/bin:/bin XDG_CURRENT_DESKTOP=Openbox
 mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
 # Give the login browser the same profile, network namespace and callback
 # handler as its originating Desktop. gio reads these defaults in this HOME.
-python3 - "$base" <<'PY'
+python3 - "$base" "$desktop_program" <<'PY'
 from pathlib import Path
 import sys
 from configparser import ConfigParser
@@ -217,7 +224,7 @@ cache.read(apps/'mimeinfo.cache')
 if 'MIME Cache' not in cache:
     cache.add_section('MIME Cache')
 for name,mimes,line in [
- ('com.anthropic.Claude',['claude'],'/usr/bin/claude-desktop '+arg('--user-data-dir='+str(base/'data'))+' %u'),
+ ('com.anthropic.Claude',['claude'],arg(sys.argv[2])+' '+arg('--user-data-dir='+str(base/'data'))+' %u'),
  ('web',['http','https'],'/usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py %u')]:
     (apps/(name+'.desktop')).write_text('[Desktop Entry]\nType=Application\nName='+name+'\nExec='+line+'\nMimeType='+''.join('x-scheme-handler/'+m+';' for m in mimes)+'\n')
     for mime in mimes:
@@ -407,7 +414,7 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 if [[ $action == browser ]]; then
   app=$browser_pid
 else
-  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
+  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "$desktop_program" "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
   app=$!
 fi
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"

@@ -37,7 +37,7 @@ if systemctl is-active --quiet "$unit.service"; then exit 0; fi
 test -s "$record" || { echo desktop-app-not-installed >&2; exit 1; }
 # A package can move its program after the install that wrote the record (an
 # upgrade it did not make): the record turns to the one the package has now
-# (app_program, linux-app-program.sh), as the next install would.
+# (app_program, app-program.sh in internal/cage), as the next install would.
 mapfile -t recorded < <(python3 -I -c 'import json,sys
 record = json.load(open(sys.argv[1]))
 print(record["command"][0]); print(record.get("package", "") if record.get("source") in ("apt", "deb") else "")' "$record")

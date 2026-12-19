@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"bytes"
-	"compress/zlib"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -16,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
@@ -44,22 +42,6 @@ var linuxAppResolve string
 
 //go:embed linux-app-place.sh
 var linuxAppPlace string
-
-//go:embed linux-app-program.sh
-var linuxAppProgram string
-
-//go:embed linux-app-program.py
-var linuxAppProgramPython string
-
-// desktopAppProgramScript defines app_program (linux-app-program.sh) with
-// its finder packed beside it, for the installer and the opener.
-var desktopAppProgramScript = sync.OnceValue(func() string {
-	var packed bytes.Buffer
-	w, _ := zlib.NewWriterLevel(&packed, zlib.BestCompression)
-	_, _ = w.Write([]byte(linuxAppProgramPython))
-	_ = w.Close()
-	return "app_program_packed=" + base64.StdEncoding.EncodeToString(packed.Bytes()) + "\n" + linuxAppProgram
-})
 
 //go:embed linux-app-check.sh
 var linuxAppCheck string
@@ -309,7 +291,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + desktopAppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + cage.AppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
 }
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
@@ -880,7 +862,7 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	if err != nil {
 		return err
 	}
-	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s %s", shellescape.Quote(desktopAppProgramScript()+linuxAppDesktop), t.id, action, mode, flags)
+	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s %s", shellescape.Quote(cage.AppProgramScript()+linuxAppDesktop), t.id, action, mode, flags)
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	var output bytes.Buffer

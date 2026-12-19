@@ -40,7 +40,8 @@ def stop():
 
 
 def launch(request, record):
-    if not Path('/usr/bin/claude-desktop').is_file():
+    # Claude Desktop has a program to run (claude-desktop-program).
+    if subprocess.run(['/usr/local/libexec/claude-desktop-program'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         raise Failure(501)
     ident = request['id']
     w, h = request['width'], request['height']

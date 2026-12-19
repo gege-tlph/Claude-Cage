@@ -5,6 +5,24 @@ import sys
 import tempfile
 from pathlib import Path
 
+def desktop_program(exe):
+    """Whether exe is a file of the claude-desktop package: its program,
+    wherever a release of the package puts it."""
+    if exe == '/usr/lib/claude-desktop/claude-desktop':
+        return True
+    info = Path('/var/lib/dpkg/info')
+    for listing in [info / 'claude-desktop.list', *info.glob('claude-desktop:*.list')]:
+        try:
+            with listing.open(encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    line = line.rstrip('\n')
+                    if line == exe or (os.path.basename(line) == os.path.basename(exe) and os.path.realpath(line) == exe):
+                        return True
+        except OSError:
+            continue
+    return False
+
+
 def owner(window, pid_atom):
     from Xlib import X
     prop = window.get_full_property(pid_atom, X.AnyPropertyType)
@@ -12,7 +30,7 @@ def owner(window, pid_atom):
         return None
     pid = int(prop.value[0])
     try:
-        if Path(f'/proc/{pid}/exe').resolve() != Path('/usr/lib/claude-desktop/claude-desktop'):
+        if not desktop_program(str(Path(f'/proc/{pid}/exe').resolve())):
             return None
         fields = Path(f'/proc/{pid}/stat').read_text().split(') ', 1)[1].split()
         return [pid, fields[19]]

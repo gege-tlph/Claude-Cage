@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 // writeReleaseArchive writes a release as a vendor ships it: its files in
@@ -82,7 +84,7 @@ func placeDriver(t *testing.T) (place func(root, version string, files map[strin
 	// The stubs go first inside bash too: Git for Windows' bin\bash.exe
 	// launcher puts /usr/bin ahead of the PATH it was given, where the real
 	// ln would copy the release instead of the stub's link text.
-	driver := "set -euo pipefail\nstop_with() { printf '%s\\n' \"$1\" >&2; exit 1; }\n" + desktopAppProgramScript() + linuxAppPlace +
+	driver := "set -euo pipefail\nstop_with() { printf '%s\\n' \"$1\" >&2; exit 1; }\n" + cage.AppProgramScript() + linuxAppPlace +
 		"root=$1 archive=$2 stubs=$4\nif command -v cygpath >/dev/null; then root=$(cygpath -u \"$root\"); archive=$(cygpath -u \"$archive\"); stubs=$(cygpath -u \"$stubs\"); fi\n" +
 		"PATH=$stubs:$PATH\nplace_release \"$root\" \"$archive\" \"$3\" bin/run\nprintf 'placed=%s\\n' \"$placed_program\"\n"
 	place = func(root, version string, files map[string]string, env ...string) (string, error) {
@@ -338,7 +340,7 @@ func TestDesktopAppProgramFromPackage(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := func(env ...string) (string, error) {
-			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+desktopAppProgramScript()+"stubs=$1\nif command -v cygpath >/dev/null; then stubs=$(cygpath -u \"$stubs\"); fi\nPATH=$stubs:$PATH\napp_program package chatgpt /usr/bin/chatgpt\n", "program", stubs)
+			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+cage.AppProgramScript()+"stubs=$1\nif command -v cygpath >/dev/null; then stubs=$(cygpath -u \"$stubs\"); fi\nPATH=$stubs:$PATH\napp_program package chatgpt /usr/bin/chatgpt\n", "program", stubs)
 			cmd.Env = append(append(os.Environ(), "TEST_PYTHON="+python, "DPKG_ROOT="+root), env...)
 			out, err := cmd.CombinedOutput()
 			return string(out), err
@@ -377,7 +379,7 @@ func TestDesktopAppProgramFromPackage(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "var", "lib", "dpkg", "info", "chatgpt.list"), []byte(list.String()), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+desktopAppProgramScript()+"stubs=$1\nif command -v cygpath >/dev/null; then stubs=$(cygpath -u \"$stubs\"); fi\nPATH=$stubs:$PATH\napp_program package chatgpt /usr/bin/chatgpt\n", "program", stubs)
+		cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+cage.AppProgramScript()+"stubs=$1\nif command -v cygpath >/dev/null; then stubs=$(cygpath -u \"$stubs\"); fi\nPATH=$stubs:$PATH\napp_program package chatgpt /usr/bin/chatgpt\n", "program", stubs)
 		cmd.Env = append(os.Environ(), "TEST_PYTHON="+python, "DPKG_ROOT="+root)
 		out, err := cmd.CombinedOutput()
 		if err == nil || string(out) != tc.want {

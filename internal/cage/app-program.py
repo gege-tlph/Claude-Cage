@@ -1,11 +1,12 @@
-# The program a plugin desktop application runs: linux-app-program.sh
-# app_program MODE WHERE PROGRAM, for linux-app-install.sh and
-# linux-app-desktop.sh. Vendors rename or move their program between
+# The program a desktop application runs: app_program MODE WHERE PROGRAM
+# (app-program.sh) for plugin applications, and claude-desktop-program
+# (app_program.go) for Claude Desktop. Vendors rename or move their program between
 # releases (Antigravity 2.42.0 ships antigravity-app where 2.41.3 shipped
-# antigravity), and the plugin, whose reviewed digest the installer's
-# download hosts depend on, cannot follow at once; nothing lets the program
-# be named by hand. So the plugin's program is used when it is there, and
-# otherwise the one the release or package shows as its own.
+# antigravity); a plugin, whose reviewed digest the installer's download
+# hosts depend on, cannot follow at once, and the product names Claude
+# Desktop's program itself. Nothing lets the program be named by hand. So
+# the named program is used when it is there, and otherwise the one the
+# release or package shows as its own.
 #
 # release DIR PROGRAM: PROGRAM is relative to the release in DIR. Without
 #   it, the one program in PROGRAM's folder.

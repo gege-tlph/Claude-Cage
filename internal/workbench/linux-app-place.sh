@@ -2,7 +2,7 @@
 # an archive release of one plugin desktop application in ROOT
 # (/opt/desktop-apps/<id>) and turns ROOT/current to it. PROGRAM is the
 # command's program, relative to the release; the one the release has
-# (app_program release, linux-app-program.sh) is left in placed_program.
+# (app_program release, app-program.sh in internal/cage) is left in placed_program.
 #
 # A release lives in releases/<version>. One put in place again while that
 # folder is in use goes beside it, in releases/<version>@r (@ is never in a

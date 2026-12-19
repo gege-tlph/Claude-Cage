@@ -460,7 +460,7 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		"--property=Environment=account_language=${CAGE_ACCOUNT_LANGUAGE}",
 		"export TZ=$account_tz",
 		"client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py)",
-		`${client_runtime[@]+"${client_runtime[@]}"} claude-desktop`,
+		`${client_runtime[@]+"${client_runtime[@]}"} "$desktop_program"`,
 		"browser-language",
 		"unset language",
 		"dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LANG LC_ALL",

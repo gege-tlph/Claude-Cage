@@ -123,7 +123,7 @@ func TestGuestAPTInstallStepsRefreshIndexesAndPreserveStdin(t *testing.T) {
 		},
 		{
 			name:     "phone-desktop",
-			raw:      extractIf(PhoneDesktopProvisionScript(), "if [ -x /usr/bin/claude-desktop ]"),
+			raw:      extractIf(PhoneDesktopProvisionScript(), "if /usr/local/libexec/claude-desktop-program"),
 			wantPkg:  "python3-pil",
 			softFail: "手机 Desktop 组件暂未就绪，可在电脑上修复 Desktop 安装。",
 		},
@@ -268,7 +268,7 @@ esac`,
 				step = strings.ReplaceAll(step, "/var/lib/apt/lists", `"$FIXTURE/lists"`)
 				step = strings.ReplaceAll(step, "/usr/sbin/iptables", `"$FIXTURE/bin/iptables"`)
 				step = strings.ReplaceAll(step, "/usr/bin/python3", `"$FIXTURE/bin/python3"`)
-				step = strings.ReplaceAll(step, "/usr/bin/claude-desktop", `"$FIXTURE/bin/claude-desktop"`)
+				step = strings.ReplaceAll(step, "/usr/local/libexec/claude-desktop-program", `"$FIXTURE/bin/claude-desktop"`)
 
 				wantAptConfig := filepath.Join(dir, "apt.conf")
 				envVars := []string{"PATH=" + bin, "FIXTURE=" + dir, "MODE=" + mode}

@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import os
 from pathlib import Path
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -12,7 +13,11 @@ def launch():
         return 1
     parsed = urlsplit(value)
     if parsed.scheme == 'claude':
-        os.execv('/usr/bin/claude-desktop', ['claude-desktop', '--user-data-dir=' + str(Path.home() / 'DesktopProfile'), value])
+        found = subprocess.run(['/usr/local/libexec/claude-desktop-program'], capture_output=True, text=True)
+        if found.returncode != 0:
+            return 1
+        program = found.stdout.strip()
+        os.execv(program, [program, '--user-data-dir=' + str(Path.home() / 'DesktopProfile'), value])
     host = parsed.hostname or ''
     if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in (443, None):
         return 1

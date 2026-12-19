@@ -14,9 +14,10 @@ var phoneDesktopFiles embed.FS
 // desktop window. The desktop service owns the app and its login data.
 func PhoneDesktopProvisionScript() string {
 	var s strings.Builder
+	s.WriteString(claudeDesktopProgramScript())
 	s.WriteString(`
 sudo install -d -m 0755 /usr/local/lib/phone-desktop
-if [ -x /usr/bin/claude-desktop ] && { ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'from PIL import Image; from Xlib.ext import composite,xtest' 2>/dev/null; }; then
+if /usr/local/libexec/claude-desktop-program >/dev/null 2>&1 && { ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'from PIL import Image; from Xlib.ext import composite,xtest' 2>/dev/null; }; then
   {
     cage_apt_get update &&
     cage_apt_get install -y --no-install-recommends python3-pil python3-xlib xsettingsd

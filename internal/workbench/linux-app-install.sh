@@ -137,7 +137,7 @@ download() {
 
 package=
 declared=$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])[0])' "$app_command")
-# program: the program the record names (app_program, linux-app-program.sh).
+# program: the program the record names (app_program, app-program.sh in internal/cage).
 program=
 case "$app_source" in
   apt)
