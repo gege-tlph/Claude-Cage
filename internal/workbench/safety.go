@@ -1471,7 +1471,6 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if udpLate {
 		s.openLateUDP(client, cfg, state, udpProbe, exits)
 	}
-	s.syncBrowserUDP()
 	return nil
 }
 

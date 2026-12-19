@@ -62,19 +62,16 @@ type udpView struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 }
 
-// udpRouteState is the workbench's side of it, under Server.mu except the two
-// locks.
+// udpRouteState is the workbench's side of it, under Server.mu except op.
 type udpRouteState struct {
 	op        sync.Mutex // orders the gate's UDP changes with the switch
 	probing   int
 	reason    string
 	checkedAt time.Time
 	failures  int
-	revision  string       // the applied route they count for
-	openedAt  time.Time    // since when UDP is open, zero while it is not
-	next      time.Time    // when a route without UDP is probed again
-	policyOp  sync.Mutex   // one write of the browser's policy at a time
-	policy    webRTCPolicy // the one last written
+	revision  string    // the applied route they count for
+	openedAt  time.Time // since when UDP is open, zero while it is not
+	next      time.Time // when a route without UDP is probed again
 	hops      udpHopAddresses
 }
 
@@ -317,7 +314,6 @@ func (s *Server) watchLostUDP() {
 	if gate.UDP {
 		if !state.UDP {
 			s.publishGate(state)
-			s.syncBrowserUDP()
 			_ = diagnostics.New(s.profile).Record("info", "safety-probe", "stage=udp during=use verdict="+udpNoReply)
 		}
 		return
@@ -433,7 +429,6 @@ func (s *Server) applyUDPVerdict(ctx context.Context, client *cage.GateClient, c
 			}
 		} else {
 			s.publishGate(state)
-			s.syncBrowserUDP()
 		}
 	}
 	s.udpProbed(run, stage, reason)
@@ -444,7 +439,6 @@ func (s *Server) applyUDPVerdict(ctx context.Context, client *cage.GateClient, c
 // round. One lost round is measured again at once before UDP ends; datagrams
 // not proven to leave from the exit end it on the first.
 func (s *Server) followUDPRoute(ctx context.Context, client *cage.GateClient, cfg cage.Config, exit string, now bool) {
-	s.syncBrowserUDP()
 	s.mu.Lock()
 	gate := s.safety.Gate
 	due := gate != nil && gate.Mode == cage.GateOpen && gate.SupportsUDP && exit != "" && s.udpWantedLocked() &&
@@ -514,7 +508,6 @@ func (s *Server) udpSwitched(old, next Preferences) {
 			return
 		}
 		s.publishGate(state)
-		s.syncBrowserUDP()
 		return
 	}
 }

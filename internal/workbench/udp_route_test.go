@@ -27,12 +27,11 @@ type udpFixture struct {
 	client *cage.GateClient
 	cfg    cage.Config
 
-	mu       sync.Mutex
-	result   cage.UDPProbeResult
-	err      error
-	delay    time.Duration
-	probes   int
-	policies []string
+	mu     sync.Mutex
+	result cage.UDPProbeResult
+	err    error
+	delay  time.Duration
+	probes int
 }
 
 // newUDPFixture is a window on an environment whose gate is checking, on a
@@ -75,12 +74,6 @@ func newUDPFixture(t *testing.T) *udpFixture {
 		case <-time.After(delay):
 			return result, err
 		}
-	}
-	s.writeBrowserWebRTC = func(_ context.Context, handling string) error {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.policies = append(f.policies, handling)
-		return nil
 	}
 	s.mu.Lock()
 	s.safety.ExitIP = udpTestExit
@@ -126,7 +119,6 @@ func (f *udpFixture) check(exits ...string) (late bool, open cage.GateStatus) {
 	if late {
 		f.openLateUDP(f.client, f.cfg, open, run, exits)
 	}
-	f.syncBrowserUDP()
 	return late, open
 }
 
@@ -151,24 +143,6 @@ func (f *udpFixture) waitUDP(want bool) {
 	}
 }
 
-func (f *udpFixture) waitPolicy(want string) {
-	f.t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		f.mu.Lock()
-		last := ""
-		if n := len(f.policies); n > 0 {
-			last = f.policies[n-1]
-		}
-		f.mu.Unlock()
-		if last == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatalf("browser policy %q, want %q", last, want)
-		}
-	}
-}
-
 func (f *udpFixture) monitor(exit string) {
 	f.t.Helper()
 	before := f.gate.Status()
@@ -186,7 +160,7 @@ func TestCheckOpensUDPTogetherWithTCP(t *testing.T) {
 	if got := f.view(); got != "open:" {
 		t.Fatal(got)
 	}
-	f.waitPolicy(webRTCUDP)
+	f.waitUDP(true)
 	// The next check proves it again: nothing is carried over.
 	f.fails(cage.ErrUDPNoReply)
 	if late, open := f.check(udpTestExit); late || open.UDP || open.Mode != cage.GateOpen {
@@ -195,7 +169,7 @@ func TestCheckOpensUDPTogetherWithTCP(t *testing.T) {
 	if got := f.view(); got != "tcp_only:"+udpNoReply {
 		t.Fatal(got)
 	}
-	f.waitPolicy(webRTCNoUDP)
+	f.waitUDP(false)
 }
 
 func TestRouteWithoutUDPKeepsTCP(t *testing.T) {
@@ -316,7 +290,7 @@ func TestMonitorFollowsTheRoutesUDP(t *testing.T) {
 	if f.gate.Status().UDP || f.count() != before+2 || f.view() != "tcp_only:"+udpNoReply {
 		t.Fatalf("UDP=%v after %d probes, %s", f.gate.Status().UDP, f.count()-before, f.view())
 	}
-	f.waitPolicy(webRTCNoUDP)
+	f.waitUDP(false)
 	// Without UDP the route is probed less and less often.
 	f.monitor(udpTestExit)
 	if f.count() != before+2 {
@@ -342,7 +316,7 @@ func TestMonitorFollowsTheRoutesUDP(t *testing.T) {
 	if !f.gate.Status().UDP || f.view() != "open:" {
 		t.Fatal(f.view())
 	}
-	f.waitPolicy(webRTCUDP)
+	f.waitUDP(true)
 	// TCP now leaves from elsewhere: one round is enough, with no address
 	// rule that allows it.
 	f.cfg.ExitPolicy = cage.ExitPolicy{Mode: "static", IP: udpTestOther, CountryCode: "US"}
@@ -384,7 +358,7 @@ func TestLostUDPComesBack(t *testing.T) {
 		if f.view() != "tcp_only:"+udpNoReply {
 			t.Fatal(f.view())
 		}
-		f.waitPolicy(webRTCNoUDP)
+		f.waitUDP(false)
 	}
 	lose()
 	if got := wait(); got != udpRetryFirst {
@@ -407,7 +381,7 @@ func TestLostUDPComesBack(t *testing.T) {
 		if s := f.gate.Status(); !s.UDP || s.Mode != cage.GateOpen || s.Epoch != epoch || f.view() != "open:" {
 			t.Fatalf("%s %+v", f.view(), s)
 		}
-		f.waitPolicy(webRTCUDP)
+		f.waitUDP(true)
 	}
 	back()
 	// Lost again soon: the delays go on from where they were.
@@ -439,7 +413,7 @@ func TestUDPSwitch(t *testing.T) {
 	if s := f.gate.Status(); s.UDP || s.Mode != cage.GateOpen || s.Epoch != epoch || f.view() != "off:" {
 		t.Fatalf("%s %+v", f.view(), s)
 	}
-	f.waitPolicy(webRTCNoUDP)
+	f.waitUDP(false)
 	before := f.count()
 	f.monitor(udpTestExit)
 	if _, open := f.check(udpTestExit); open.UDP || f.count() != before {

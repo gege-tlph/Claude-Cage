@@ -7948,6 +7948,5 @@
   "UDP 检测包没有收到有效回复": "No valid reply to the UDP test packets",
   "代理核心没有 UDP 入口": "The proxy core has no UDP entry",
   "本机没有可用端口": "No free port on this computer",
-  "浏览器 WebRTC 策略没有写入，保留原来的：{0}": "The browser's WebRTC policy wasn't written; the previous one is kept: {0}",
   "自动前置当前使用的节点未知": "The node the automatic first hop uses now is unknown"
 }

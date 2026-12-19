@@ -285,13 +285,12 @@ func TestDesktopAuthBrowserHardeningAndNoIncognito(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Sign-in URL uses the same persistent profile as other pages, never
-	// --incognito, keeps the WebRTC/QUIC restrictions and Chromium's own Blink
+	// --incognito, keeps local addresses from WebRTC and Chromium's own Blink
 	// defaults, and strips CAGE_* env vars.
 	args, prefs, cageKeys, tz := runCase("https://claude.ai/oauth/authorize?state=test")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
-		"--disable-quic",
-		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+		"--webrtc-ip-handling-policy=default_public_interface_only",
 		"--lang=ja-JP",
 		"--user-data-dir=" + filepath.Join(home, ".config/chromium"),
 	} {

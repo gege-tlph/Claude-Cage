@@ -30,11 +30,6 @@ sudo chmod 0644 "$cage_browser_policy_dir/cage-command-line-flags.json"
 # fullscreen page (with --disable-features in browser-agent.mjs).
 printf '%s\n' '{"DownloadBubbleEnabled":false}' | sudo tee "$cage_browser_policy_dir/cage-download-bubble.json" >/dev/null
 sudo chmod 0644 "$cage_browser_policy_dir/cage-download-bubble.json"
-# WebRTC sends no UDP of its own until the workbench finds that the network
-# carries it and rewrites this file (udp_browser.go); Chromium reads it again
-# by itself.
-printf '%s\n' '{"WebRtcIPHandling":"disable_non_proxied_udp"}' | sudo tee "$cage_browser_policy_dir/cage-webrtc.json" >/dev/null
-sudo chmod 0644 "$cage_browser_policy_dir/cage-webrtc.json"
 # Resolve Tailscale application links in the workbench browser's user session.
 if ! command -v xdg-mime >/dev/null; then
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi

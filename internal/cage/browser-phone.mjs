@@ -325,6 +325,9 @@ export class PhoneBrowser {
       "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
       "--disable-sync", "--disable-dev-shm-usage", "--remote-debugging-pipe",
       "--disable-blink-features=AutomationControlled",
+      // WebRTC must not go around the proxy below. Chromium 156 knows the
+      // first name only, earlier ones the second.
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--proxy-server=socks5://127.0.0.1:" + proxy.port, "--proxy-bypass-list=<-loopback>",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",

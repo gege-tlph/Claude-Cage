@@ -110,9 +110,9 @@ const flags = [
   "--no-first-run",
   "--restore-last-session",
   "--no-default-browser-check",
-  "--disable-quic",
-  // WebRTC's use of UDP is a managed policy (cage-webrtc.json): the switch
-  // would hold for the whole run, and the network can change under it.
+  // Pages see the exit's address alone, none of the environment's own. UDP
+  // itself (QUIC, WebRTC) is the network gate's to allow, not the browser's.
+  "--webrtc-ip-handling-policy=default_public_interface_only",
   "--disable-session-crashed-bubble",
   // The workbench lists downloads itself. Chromium's download bubble has no
   // toolbar to hang from in fullscreen and showed over the page's top left

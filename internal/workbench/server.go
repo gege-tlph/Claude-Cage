@@ -182,8 +182,6 @@ type Server struct {
 	// probeUDPRoute stands in for cage.ProbeUDPRoute in tests.
 	probeUDPRoute func(context.Context, cage.Config, string) (cage.UDPProbeResult, error)
 	udpRoute      udpRouteState
-	// writeBrowserWebRTC stands in for the guest's policy file in tests.
-	writeBrowserWebRTC func(context.Context, string) error
 	// tailnetTool stands in for the running Tailscale plugin in tests.
 	tailnetTool             func(context.Context, string, json.RawMessage) (*mcp.CallToolResult, error)
 	hostViewMu              sync.Mutex

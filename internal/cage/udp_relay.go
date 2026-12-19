@@ -71,6 +71,9 @@ const (
 	// udpFlowQueue holds received datagrams the guest has not taken yet;
 	// further ones are dropped, as a full socket buffer would.
 	udpFlowQueue = 256
+	// udpSocketBuffer is asked for on the sockets to the entry: the system's
+	// own (64 KiB on Windows) loses part of the bursts a QUIC server sends.
+	udpSocketBuffer = 4 << 20
 )
 
 func newUDPRelay(entry managedproxy.UDPEntry, shared bool) *udpRelay {
@@ -151,6 +154,8 @@ func (r *udpRelay) dial(ctx context.Context, destination netip.AddrPort) (*udpFl
 		if err != nil {
 			return nil, err
 		}
+		_ = conn.SetReadBuffer(udpSocketBuffer)
+		_ = conn.SetWriteBuffer(udpSocketBuffer)
 		a = &udpAssoc{relay: r, key: key, conn: conn, flows: map[netip.AddrPort]*udpFlow{}}
 		r.assocs[key] = a
 		go a.read()
