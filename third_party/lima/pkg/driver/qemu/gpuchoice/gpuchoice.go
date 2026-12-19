@@ -53,9 +53,10 @@ type Request struct {
 	Blob bool `json:"blob,omitempty"`
 }
 
-// BlobHostMem is the size of the guest's window onto host blob memory. On
-// a Windows host the window is only an address range: what the guest
-// allocates in it is host memory, the window itself is not.
+// BlobHostMem is the size of the guest's window onto host blob memory. What
+// the guest allocates in it is host memory. The window itself counts as
+// committed memory of QEMU (patches/qemu/0009) and takes none until a guest
+// writes where no blob is.
 const BlobHostMem = "1G"
 
 // MeasureMapCacheEnv set to 1 has virglrenderer take the caching type of

@@ -1,0 +1,49 @@
+On Windows hosts the host-visible window of virtio-gpu-gl (hostmem) has no
+memory behind the blobs. A guest program that still writes to a blob that
+is gone leaves WHPX as MMIO: the guest powers off or resets the device
+while programs run, and the device drops its blobs. QEMU's instruction
+emulator does not know AVX-512 (EVEX) copies, which the guest's C library
+uses, and aborts ("failed to decode instruction 62"). Other hosts have
+plain memory behind the window; Windows gets the same, without the fixed
+mappings into it that other hosts make. It costs the size of the window in
+committed memory, used only where a guest writes to it. Without hostmem
+nothing changes.
+
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -109,10 +109,8 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
+     ERRP_GUARD();
+     VirtIOGPUBase *b = VIRTIO_GPU_BASE(qdev);
+     VirtIOGPU *g = VIRTIO_GPU(b);
+-#if !defined(CONFIG_WIN32)
+     VirtIOGPUGL *gl = VIRTIO_GPU_GL(g);
+     void *map;
+-#endif
+ 
+ #if HOST_BIG_ENDIAN
+     error_setg(errp, "virgl is not supported on bigendian platforms");
+@@ -158,6 +156,24 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
+                                    gl->hostmem_mmap);
+         memory_region_add_subregion(&b->hostmem, 0, &gl->hostmem_background);
+     }
++#else
++    if (virtio_gpu_hostmem_enabled(b->conf)) {
++        /*
++         * Plain memory behind the blobs, as on other hosts. A guest
++         * program can still write to a blob that is gone, such as while
++         * the guest powers off and resets the device: without this that
++         * access leaves WHPX as MMIO, and QEMU aborts on an instruction
++         * its emulator does not know (AVX-512 copies).
++         */
++        map = qemu_anon_ram_alloc(b->conf.hostmem, NULL, false, false);
++        if (!map) {
++            error_setg(errp, "virgl hostmem region could not be initialized");
++            return;
++        }
++        memory_region_init_ram_ptr(&gl->hostmem_background, NULL,
++                                   "hostmem-background", b->conf.hostmem, map);
++        memory_region_add_subregion(&b->hostmem, 0, &gl->hostmem_background);
++    }
+ #endif
+ 
+     virtio_gpu_device_realize(qdev, errp);
