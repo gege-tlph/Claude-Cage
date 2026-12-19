@@ -948,9 +948,10 @@ func desktopAppInstallFailure(title, action string, cause error, output string) 
 }
 
 // desktopAppProgramMissing is the reason for a release without a program
-// to run, from place_release's marker (linux-app-place.sh): how many
-// programs the folder of the plugin's program has when none of them is the
-// one to use, and whether a release stays in use.
+// to run, from the marker of linux-app-place.sh and linux-app-install.sh:
+// how many programs could stand in for the plugin's (in its folder, or in
+// its package) when none of them is the one to use, and whether a release
+// stays in use. Each reason is one whole text, as the interface translates.
 func desktopAppProgramMissing(output string) string {
 	programs, kept := -1, false
 	for _, line := range strings.Split(output, "\n") {
@@ -969,17 +970,19 @@ func desktopAppProgramMissing(output string) string {
 			}
 		}
 	}
-	reason := "原因是新版本里没有插件声明的启动程序"
 	switch {
+	case programs == 0 && kept:
+		return "原因是新版本里没有插件声明的启动程序，也没有可以替代的程序（已保留原版本）"
 	case programs == 0:
-		reason += "，同一目录里也没有别的程序"
+		return "原因是新版本里没有插件声明的启动程序，也没有可以替代的程序"
+	case programs > 1 && kept:
+		return fmt.Sprintf("原因是新版本里没有插件声明的启动程序，可以替代的程序有 %d 个，无法确定用哪个（已保留原版本）", programs)
 	case programs > 1:
-		reason += fmt.Sprintf("，同一目录里有 %d 个程序，无法确定用哪个", programs)
+		return fmt.Sprintf("原因是新版本里没有插件声明的启动程序，可以替代的程序有 %d 个，无法确定用哪个", programs)
+	case kept:
+		return "原因是新版本里没有插件声明的启动程序（已保留原版本）"
 	}
-	if kept {
-		reason += "（已保留原版本）"
-	}
-	return reason
+	return "原因是新版本里没有插件声明的启动程序"
 }
 
 // desktopAppScriptFailure reads the markers linux-app-install.sh prints for

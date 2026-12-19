@@ -393,8 +393,10 @@ func TestDesktopAppProgramFromPackage(t *testing.T) {
 // count.
 func TestDesktopAppProgramMissingReason(t *testing.T) {
 	for _, tc := range []struct{ output, reason string }{
-		{"desktop-app-program-missing programs=0 kept=0\n", "原因是新版本里没有插件声明的启动程序，同一目录里也没有别的程序"},
-		{"x\ndesktop-app-program-missing programs=3 kept=1\n", "原因是新版本里没有插件声明的启动程序，同一目录里有 3 个程序，无法确定用哪个（已保留原版本）"},
+		{"desktop-app-program-missing programs=0 kept=0\n", "原因是新版本里没有插件声明的启动程序，也没有可以替代的程序"},
+		{"desktop-app-program-missing programs=0 kept=1\n", "原因是新版本里没有插件声明的启动程序，也没有可以替代的程序（已保留原版本）"},
+		{"x\ndesktop-app-program-missing programs=3 kept=1\n", "原因是新版本里没有插件声明的启动程序，可以替代的程序有 3 个，无法确定用哪个（已保留原版本）"},
+		{"desktop-app-program-missing programs=2 kept=0\n", "原因是新版本里没有插件声明的启动程序，可以替代的程序有 2 个，无法确定用哪个"},
 		{"desktop-app-program-missing programs=1 kept=1\n", "原因是新版本里没有插件声明的启动程序（已保留原版本）"},
 		{"desktop-app-program-missing\n", "原因是新版本里没有插件声明的启动程序"},
 	} {
