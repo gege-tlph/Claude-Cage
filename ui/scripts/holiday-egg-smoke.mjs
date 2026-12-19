@@ -86,21 +86,49 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
   const { browser, page, errors } = await open(`?holiday=${holiday}`);
   const bar = () => page.evaluate(() => {
     const style = getComputedStyle(document.querySelector("footer.status-bar"));
-    return { same: style.backgroundColor === getComputedStyle(document.querySelector(".workspace-sidebar")).backgroundColor,
+    // The pages' paper is tinted too: not the plain white or grey.
+    const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+    return { tinted: paper.slice(1, 3) !== paper.slice(3, 5), same: style.backgroundColor === getComputedStyle(document.querySelector(".workspace-sidebar")).backgroundColor,
       trim: style.backgroundImage !== "none" };
   });
   try {
     await page.locator(".welcome > .holiday-scene canvas").waitFor();
-    assert.deepEqual(await bar(), { same: true, trim: true }, `${holiday}: home`);
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: true }, `${holiday}: home`);
     await page.keyboard.press("Control+,");
     await page.locator(".status-bar-host.is-overlay > .status-bar").waitFor();
-    assert.deepEqual(await bar(), { same: true, trim: false }, `${holiday}: settings`);
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: false }, `${holiday}: settings`);
     await page.locator(".back-to-workspace").click();
     await page.locator(".status-bar-host:not(.is-overlay) > .status-bar").waitFor();
-    assert.deepEqual(await bar(), { same: true, trim: true }, `${holiday}: home again`);
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: true }, `${holiday}: home again`);
     await page.getByRole("button", { name: "Claude Desktop", exact: true }).first().click();
     await page.locator(".holiday-scene").waitFor({ state: "detached" });
-    assert.deepEqual(await bar(), { same: true, trim: false }, `${holiday}: another page`);
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: false }, `${holiday}: another page`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Turned off in settings over the home page, the page drops all of it at
+// once, the quip too; turned on again, it is back.
+{
+  const { browser, page, errors } = await open("?holiday=christmas");
+  const quip = () => page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
+  const turn = async () => {
+    await page.keyboard.press("Control+,");
+    await page.getByRole("button", { name: "外观" }).first().click();
+    await page.getByRole("switch", { name: "节日主题" }).click();
+    await page.locator(".back-to-workspace").click();
+  };
+  try {
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.ok(lines.christmas.includes(await quip()));
+    await turn();
+    await page.locator(".holiday-mark, .holiday-scene").first().waitFor({ state: "detached" });
+    assert.ok(!lines.christmas.includes(await quip()), `off: ${await quip()}`);
+    await turn();
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.ok(lines.christmas.includes(await quip()), `on again: ${await quip()}`);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

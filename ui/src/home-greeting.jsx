@@ -7,7 +7,7 @@ import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
 import { HolidayLogo, useHoliday } from "./holiday-logo.jsx";
-import { HOLIDAY_LINES } from "./holiday.mjs";
+import { holidayLines } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { JobBar, useJobClock } from "./job-steps.jsx";
 import { clock } from "./job-steps.mjs";
@@ -150,11 +150,12 @@ function Typed({ text }) {
 export function HomeGreeting({ name, status, mood, arrival }) {
   const tr = useTranslation();
   const holiday = useHoliday();
-  const [line] = useState(() => {
+  // Chosen again when the holiday theme is turned off or on over the page.
+  const line = useMemo(() => {
     // Never the same quip twice in a row, or a return reads as no change.
-    const choices = (HOLIDAY_LINES[holiday] || LINES).filter(item => item !== lastLine);
+    const choices = (holiday ? holidayLines(holiday, new Date()) : LINES).filter(item => item !== lastLine);
     return choices[Math.floor(Math.random() * choices.length)];
-  });
+  }, [holiday]);
   // Noted once shown: React may run the initialiser twice in development.
   useEffect(() => { lastLine = line; }, [line]);
   const hello = tr(timeGreeting(new Date().getHours())) + (name ? tr("，") + name : "");

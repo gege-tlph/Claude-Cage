@@ -51,12 +51,14 @@ export function todaysHoliday() {
 
 // The interface's colours on a holiday (appearance.jsx), over the chosen
 // theme: the accent (links, focus, selected text) in the holiday's colour,
-// and selected rows, hover and the sidebar tinted with its second colour.
+// and every surface tinted with its second colour: the page, panels, fields
+// and terminals lightly (holidayTheme), the sidebar, selected rows and hover
+// a little more (holidayVariables).
 // Christmas red and pine, New Year gold and night blue, Spring Festival red
 // and gold; each readable on its theme's paper.
 export const HOLIDAY_COLORS = {
   christmas: { light: { accent: "#c62f2a", tint: "#2f8f5b" }, dark: { accent: "#ff7065", tint: "#3fae72" } },
-  newyear: { light: { accent: "#9a6b00", tint: "#2b4a8a" }, dark: { accent: "#f2c14e", tint: "#6d8fe0" } },
+  newyear: { light: { accent: "#8c6100", tint: "#2b4a8a" }, dark: { accent: "#f2c14e", tint: "#6d8fe0" } },
   springfestival: { light: { accent: "#c8102e", tint: "#d99a1c" }, dark: { accent: "#ff5a5f", tint: "#e0a526" } },
 };
 const hex = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
@@ -70,8 +72,25 @@ const contrast = (one, other) => {
   const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
   return (high + 0.05) / (low + 0.05);
 };
-// The variables to change, given the theme's (appearance-state.mjs
-// themeVariables); none on an ordinary day.
+// The theme with its surfaces tinted, so that all that is worked out from
+// them (appearance-state.mjs themeVariables, terminalTheme) goes along; the
+// theme itself on an ordinary day. Only for showing: settings edit and save
+// the theme as chosen.
+const SURFACES = ["sidebar", "toolbar", "chrome", "chromeDark", "input"];
+const TERMINAL_SURFACES = ["background", "cursorAccent"];
+export function holidayTheme(theme, holiday, variant) {
+  const dark = variant === "dark";
+  const tint = HOLIDAY_COLORS[holiday]?.[dark ? "dark" : "light"].tint;
+  if (!tint || !theme) return theme;
+  const wash = color => (hex(color) ? mix(color, tint, dark ? 0.06 : 0.05) : color);
+  const washed = (colors, keys) => Object.fromEntries(Object.entries(colors || {})
+    .map(([key, color]) => [key, keys.includes(key) ? wash(color) : color]));
+  return { ...theme, surface: wash(theme.surface),
+    colors: washed(theme.colors, SURFACES), terminal: washed(theme.terminal, TERMINAL_SURFACES) };
+}
+
+// The variables to change, given those of the tinted theme (holidayTheme);
+// none on an ordinary day.
 export function holidayVariables(variables, holiday, variant) {
   const colors = HOLIDAY_COLORS[holiday]?.[variant === "dark" ? "dark" : "light"];
   if (!colors) return {};
@@ -87,7 +106,7 @@ export function holidayVariables(variables, holiday, variant) {
     "--selected": mix(paper, tint, dark ? 0.2 : 0.14),
     "--hover": mix(paper, tint, dark ? 0.1 : 0.07),
   };
-  if (hex(variables["--sidebar"])) changed["--sidebar"] = mix(variables["--sidebar"], tint, dark ? 0.07 : 0.05);
+  if (hex(variables["--sidebar"])) changed["--sidebar"] = mix(variables["--sidebar"], tint, dark ? 0.04 : 0.03);
   // The status bar (holiday.css) takes the sidebar's colour, so the title
   // bar, the sidebar and the bar make one frame around the page; its own
   // colour, tinted alike, where its text would not read on the sidebar's (a
@@ -96,7 +115,7 @@ export function holidayVariables(variables, holiday, variant) {
   const { "--toolbar": toolbar, "--toolbar-ink": ink } = variables;
   const side = changed["--sidebar"];
   if (side && hex(toolbar) && hex(ink)) {
-    changed["--holiday-bar"] = contrast(ink, side) >= 3 ? side : mix(toolbar, tint, dark ? 0.07 : 0.05);
+    changed["--holiday-bar"] = contrast(ink, side) >= 3 ? side : mix(toolbar, tint, dark ? 0.04 : 0.03);
   }
   return changed;
 }
@@ -130,6 +149,18 @@ export const HOLIDAY_LINES = {
     "财神螃蟹到，横着走进来",
   ],
 };
+// Quips true on one day only: month and day.
+const LINE_DAYS = {
+  "平安夜，愿你的代码平平安安": [12, 24],
+  "新年第一个 commit，写点好的": [1, 1],
+};
+// The quips to choose from on a date; none on an ordinary day.
+export function holidayLines(holiday, date) {
+  return (HOLIDAY_LINES[holiday] || []).filter(line => {
+    const day = LINE_DAYS[line];
+    return !day || (date.getMonth() + 1 === day[0] && date.getDate() === day[1]);
+  });
+}
 
 // How long the escape lasts, once a session, after the crab's wave
 // (crab-motion.mjs HELLO_MS), and then the snow or the fireworks

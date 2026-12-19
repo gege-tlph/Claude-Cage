@@ -2,13 +2,14 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { api, native, nativeAvailable } from "./api";
 import { useAccount } from "./account";
 import { isMac } from "./platform.mjs";
-import { holidayVariables, todaysHoliday } from "./holiday.mjs";
+import { holidayTheme, holidayVariables, todaysHoliday } from "./holiday.mjs";
 import {
   appearanceSurface,
   defaultAppearance,
@@ -47,7 +48,16 @@ export function AppearanceProvider({ children }) {
         ? "dark"
         : "light"
       : appearance.mode;
-  const theme = appearance[variant + "Theme"];
+  // Today's holiday, or none while the holiday theme is off; looked at again
+  // every minute, so an app left open changes when the day does.
+  const [today, setToday] = useState(todaysHoliday);
+  useEffect(() => {
+    const timer = setInterval(() => setToday(todaysHoliday()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const holiday = appearance.holidayTheme === false ? "" : today;
+  const chosen = appearance[variant + "Theme"];
+  const theme = useMemo(() => holidayTheme(chosen, holiday, variant), [chosen, holiday, variant]);
   current.current = appearance;
   useEffect(() => {
     let live = true;
@@ -84,9 +94,7 @@ export function AppearanceProvider({ children }) {
   useEffect(() => {
     const root = document.documentElement;
     const variables = themeVariables(theme, variant);
-    // On a holiday the interface takes its colours (holiday.mjs), unless the
-    // holiday theme is off.
-    const holiday = appearance.holidayTheme === false ? "" : todaysHoliday();
+    // On a holiday the interface takes its colours (holiday.mjs).
     Object.assign(variables, holidayVariables(variables, holiday, variant));
     if (holiday) root.dataset.holiday = holiday;
     else delete root.dataset.holiday;
@@ -129,7 +137,7 @@ export function AppearanceProvider({ children }) {
       }).catch(() =>
         setError("外观已应用到工作台，原生窗口未能同步，请重新打开 Cage lite。"),
       );
-  }, [appearance, variant, systemReduced]);
+  }, [appearance, theme, holiday, variant, systemReduced]);
   // A start under the lock: the backend refuses the sync (423) until the
   // account is open, so it goes again at each unlock (test build, 12-13: the
   // environment stayed light under a dark workbench).
@@ -178,6 +186,7 @@ export function AppearanceProvider({ children }) {
       value={{
         appearance,
         theme,
+        holiday,
         variant,
         loading,
         saving,
