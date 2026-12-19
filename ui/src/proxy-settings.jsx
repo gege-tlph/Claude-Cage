@@ -29,7 +29,7 @@ import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
 import { measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
 import { ProxyYAMLInput } from "./proxy-yaml-input";
-import { LocalConfigImport } from "./local-config-import";
+import { LocalConfigImport, ProxyMigrationGuide } from "./local-config-import";
 import { FerryImport } from "./ferry-import.jsx";
 import { ferryStoppedPartWay } from "./ferry-chain.mjs";
 import { getClientContext } from "./client-context.mjs";
@@ -866,7 +866,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
           )}
           <span>
             {needsMigration
-              ? tr("旧配置使用本机代理端口。请导入原代理链中的节点，再按原顺序应用。")
+              ? <ProxyMigrationGuide onError={setError} />
               : active
               ? proxy.running
                 ? tr("核心运行中")

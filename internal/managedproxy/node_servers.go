@@ -146,7 +146,7 @@ func wireGuardPeers(p map[string]any) ([]map[string]any, error) {
 // share its one dialer (dialer-proxy, interface-name). Malformed peers give
 // no endpoint.
 func dialEndpoints(p map[string]any) []map[string]any {
-	if p["type"] == "wireguard" {
+	if endpointOption(p, "type") == "wireguard" {
 		if peers, err := wireGuardPeers(p); err != nil || len(peers) > 0 {
 			return peers
 		}

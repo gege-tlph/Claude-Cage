@@ -126,6 +126,10 @@ export const backendMessageKeys = [
   "Clash Neo 专用协议，无法导入，请改用标准 Mihomo 节点",
   "MASQUE 协议，无法导入，请改用其他协议的节点",
   "节点服务器缺失或过长",
+  "节点的 hosts 域名映射存在循环",
+  "节点的 hosts 域名映射超过 32 层",
+  "SOCKS5 TLS 节点无法在更换地址时保留证书域名",
+  "WebSocket 参数无效，无法保留原节点域名",
   "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件",
   "WireGuard 节点的 peers 必须为列表",
   // WireGuard/AmneziaWG configuration files (internal/managedproxy wireguard_conf.go).
@@ -178,6 +182,7 @@ export const backendMessageKeys = [
   "VLESS 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
   "VMess 分享链接不是 v2rayN 格式；请改用 Clash/Mihomo YAML",
   "VMess 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
+  "Quantumult X 节点参数无效或暂不支持，请改用 Clash/Mihomo YAML",
   "Shadowrocket 分享链接含有暂不支持的参数；请改用 Clash/Mihomo YAML",
   "Shadowsocks 分享链接的 obfs 模式无效",
   "Shadowsocks 分享链接的插件暂不支持；请改用 Clash/Mihomo YAML",
