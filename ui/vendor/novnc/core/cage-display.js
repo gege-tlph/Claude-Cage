@@ -43,8 +43,7 @@ export default class CageDisplay extends Display {
     dispose() {
         for (const action of this._renderQ) {
             if (action.type === 'img') {
-                action.img.removeEventListener('load', this._resumeRenderQ);
-                action.img._noVNCDisplay = null;
+                this._releaseImage(action.img);
             } else if (action.type === 'frame') {
                 // Close each undrawn video frame once, a late one on arrival.
                 // The callback holds the pending frame only, not this display.
