@@ -138,7 +138,7 @@ import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { NetworkLatency, useLatencySampler } from "./network-latency";
-import { NetworkSpeed, SpeedRates, useSpeedSampler } from "./network-speed";
+import { NetworkSpeed, useSpeedSampler } from "./network-speed";
 import { GpuAccelerationButton, HostModeButton, NetworkChip, PrivacyMaskButton, RestartButton, StatusBarMenu, statusMenuX, useFold, useStatusItems } from "./status-bar";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
 import {
@@ -3776,7 +3776,7 @@ function StatusBar(p) {
       {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} canRestart={canRestartNow(p.availability)} onRestart={p.restartEnvironment} />}
     </span>
     {menuAt !== null && <StatusBarMenu at={menuAt} folded={folded} items={items} setItem={setItem}
-      rows={{ latency, speed: <SpeedRates enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}
+      rows={{ latency, speed: <NetworkSpeed enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}
     {items.audio && <span className="status-slot" data-fold="3" data-fold-key="audio">{audio}</span>}
     {items.clock && <span className="status-slot" data-fold="0" data-fold-key="clock">{clock}</span>}
     {/* One rule with the tray's 停止环境 (action-availability.mjs canStop). */}

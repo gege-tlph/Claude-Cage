@@ -11,7 +11,7 @@ import { gpuStalled, subscribeGpuStall } from "./gpu-stall.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
-import { SpeedRates } from "./network-speed";
+import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
 import "./status-parts.css";
 
@@ -69,7 +69,7 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, timezo
         </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
-          <span className="status-menu-value"><SpeedRates enabled={speedEnabled} rates={rates} /></span>
+          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} rates={rates} /></span>
         </div>
       </MenuGroup>
       <div className="status-menu-sep" />
