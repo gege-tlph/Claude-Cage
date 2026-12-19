@@ -329,6 +329,8 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 	start := e.dnsStart()
 	attempts := max(3, len(endpoints))
 	excluded := make([]bool, len(endpoints))
+	// Each endpoint's last failed attempt, for the error naming them.
+	reasons := make([]string, len(endpoints))
 	var fallbackReply *dns.Msg
 	var lastReason string
 	var err, lastErr error
@@ -344,7 +346,7 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 	cursor := start
 	for attempt := 0; attempt < attempts; attempt++ {
 		if ctx.Err() != nil {
-			err = e.dnsUnavailable(ctx.Err())
+			err = e.dnsUnavailable(reasons, ctx.Err())
 			e.logDNSFailure("canceled", err)
 			return nil, err
 		}
@@ -372,6 +374,7 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 				fallbackReply = answer
 				excluded[index] = true
 				lastReason = "dns_rcode_" + dns.RcodeToString[answer.Rcode]
+				reasons[index] = lastReason
 				if nextEndpoint(cursor) < 0 {
 					return fallbackReply, nil
 				}
@@ -382,13 +385,14 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 		}
 		lastErr = attemptErr
 		lastReason = reason
+		reasons[index] = reason
 		if !retry {
 			excluded[index] = true
 			if nextEndpoint(cursor) < 0 {
 				if fallbackReply != nil {
 					return fallbackReply, nil
 				}
-				err = e.dnsUnavailable(lastErr)
+				err = e.dnsUnavailable(reasons, lastErr)
 				e.logDNSFailure(lastReason, err)
 				return nil, err
 			}
@@ -397,7 +401,7 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 		if attempt < 2 && attempt+1 < attempts && !failover && !timedOut {
 			select {
 			case <-ctx.Done():
-				err = e.dnsUnavailable(ctx.Err())
+				err = e.dnsUnavailable(reasons, ctx.Err())
 				e.logDNSFailure("canceled", err)
 				return nil, err
 			case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
@@ -407,7 +411,7 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 	if fallbackReply != nil {
 		return fallbackReply, nil
 	}
-	err = e.dnsUnavailable(lastErr)
+	err = e.dnsUnavailable(reasons, lastErr)
 	e.logDNSFailure(lastReason, err)
 	return nil, err
 }
@@ -442,13 +446,49 @@ func classifyDNSTransportError(err error) string {
 	return "transport"
 }
 
-// dnsUnavailable names the endpoints (hosts only) and where to change them.
-func (e *Egress) dnsUnavailable(cause error) error {
-	hosts := make([]string, 0, len(e.dnsURLs))
-	for _, endpoint := range e.dnsURLs {
-		hosts = append(hosts, DNSHost(endpoint))
+// DNSEndpointFailure is one endpoint's last failed attempt in a query no
+// endpoint answered. Reason: timeout, tls_handshake, eof, transport,
+// http_<status>, dns_rcode_<rcode>, incomplete_body, invalid_wire,
+// mismatched_reply; empty when the endpoint was not tried and the query did
+// not run out of time.
+type DNSEndpointFailure struct {
+	Host   string `json:"host"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// DNSUnavailableError is a DNS query that no endpoint answered through the
+// selected node: every endpoint (host only) with its own last reason.
+type DNSUnavailableError struct {
+	Endpoints []DNSEndpointFailure
+	cause     error
+}
+
+func (e *DNSUnavailableError) Error() string {
+	hosts := make([]string, 0, len(e.Endpoints))
+	for _, endpoint := range e.Endpoints {
+		hosts = append(hosts, endpoint.Host)
 	}
-	return fmt.Errorf("经所选节点用不了加密 DNS（%s）：%w", strings.Join(hosts, "、"), cause)
+	return fmt.Sprintf("经所选节点用不了加密 DNS（%s）：%v", strings.Join(hosts, "、"), e.cause)
+}
+
+func (e *DNSUnavailableError) Unwrap() error { return e.cause }
+
+// dnsUnavailable names the endpoints (hosts only) and where to change them,
+// each with its last attempt's reason (reasons, by endpoint index). An
+// endpoint the deadline kept from being tried counts as timed out.
+func (e *Egress) dnsUnavailable(reasons []string, cause error) error {
+	failure := &DNSUnavailableError{Endpoints: make([]DNSEndpointFailure, 0, len(e.dnsURLs)), cause: cause}
+	for index, endpoint := range e.dnsURLs {
+		reason := ""
+		if index < len(reasons) {
+			reason = reasons[index]
+		}
+		if reason == "" && errors.Is(cause, context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+		failure.Endpoints = append(failure.Endpoints, DNSEndpointFailure{Host: DNSHost(endpoint), Reason: reason})
+	}
+	return failure
 }
 
 func exchangeDNSOnce(ctx context.Context, client *http.Client, endpoint string, origID uint16, wire []byte) (*dns.Msg, bool, string, error) {

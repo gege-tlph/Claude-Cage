@@ -104,6 +104,8 @@ var (
 	displayInput string
 	//go:embed gpu-names.py
 	gpuNames string
+	//go:embed chromium-gl.sh
+	chromiumGL string
 )
 
 // gpuNamesScript has the guest's programs read the name of the card that
@@ -124,6 +126,28 @@ func gpuNamesScript() string {
   fi
 fi
 unset gpu_names
+` + browserGLScript()
+}
+
+// browserGLScript settles the OpenGL version the guest's Chromium-based
+// programs report (gpu-names.py browser-gl, the only place that decides) and
+// leaves it in /run for this boot. Chromium's own launcher reads it through
+// /etc/chromium.d, for the workbench's browser, the account browsers and any
+// other start of Chromium; Claude Desktop's sessions read it where they start
+// the program (claude-desktop-session.sh, linux-account-desktop.sh). When the
+// card cannot be asked there is no file, and the programs report the version
+// they have.
+func browserGLScript() string {
+	return "sudo install -d -m 0755 /etc/chromium.d\n" +
+		"sudo tee /etc/chromium.d/gl-version >/dev/null <<'CAGE_CHROMIUM_GL'\n" + strings.TrimRight(chromiumGL, "\n") + "\nCAGE_CHROMIUM_GL\n" + `if browser_gl=$(sudo /usr/local/libexec/gpu-names browser-gl) && [ -n "$browser_gl" ]; then
+  if ! { sudo install -d -m 0755 /run/gpu-display && printf '%s\n' "$browser_gl" | sudo tee /run/gpu-display/browser-gl.env.new >/dev/null && sudo mv -f /run/gpu-display/browser-gl.env.new /run/gpu-display/browser-gl.env; }; then
+    sudo rm -f /run/gpu-display/browser-gl.env /run/gpu-display/browser-gl.env.new
+    echo 'Chromium-based programs report the OpenGL version they have: /run/gpu-display/browser-gl.env could not be written.' >&2
+  fi
+else
+  sudo rm -f /run/gpu-display/browser-gl.env
+fi
+unset browser_gl
 `
 }
 

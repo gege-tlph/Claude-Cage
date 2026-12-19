@@ -13,6 +13,8 @@ import "./claude-accounts.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { accountEmail, accountName, accountNameOrNumber, accountRedactor, noteDraft, privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { StatusIcon } from "./status-icon";
+import { languageExitRoute } from "./language-exit.mjs";
 
 // Ordinary reads never start an upstream usage query.
 export function useClaudeAccounts() {
@@ -576,9 +578,15 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
               <span role="status">{tr("未保存")}</span>
               <button type="button" disabled={busy} onClick={() => setChoosing(null)}>{tr("放弃修改")}</button>
             </div>
-            : profile.route_pending && choosing === null && <div className="claude-config-pending">
+            : profile.route_pending && choosing === null ? <div className="claude-config-pending">
               <span role="status">{tr("线路未应用")}</span>
               <button type="button" disabled={busy} onClick={() => setRoute({ proxy_node_id: profile.proxy_node_id, proxy_via_id: savedVia })}>{tr("应用")}</button>
+            </div>
+            // The backend's judgment for the exit the account's browser goes
+            // out through: its own, or the environment's.
+            : profile.language_mismatch && choosing === null && <div className="claude-config-pending" title={languageExitRoute(profile.language_mismatch, tr, activeInterfaceLanguage())}>
+              <StatusIcon state="warn" size={14} />
+              <span role="status">{tr("与出口国家不一致")}</span>
             </div>}
         </div>}
         <form className="claude-account-setting-form" onSubmit={event => { event.preventDefault(); perform(() => change({action:"update",id:profile.id,handoff_group:group})); }}>

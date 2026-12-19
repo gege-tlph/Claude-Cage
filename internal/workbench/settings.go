@@ -212,6 +212,9 @@ type Settings struct {
 	// GPUDisplayHost: vm.GPUDisplayHost(), "" where the setting does not
 	// apply. Shown only, never saved.
 	GPUDisplayHost string `json:"gpu_display_host,omitempty"`
+	// LanguageExit: the exits whose country does not match the browser
+	// language (language_exit.go). Shown only, never saved.
+	LanguageExit []languageExit `json:"language_exit,omitempty"`
 }
 type Location struct {
 	IP                       string    `json:"ip"`

@@ -1053,6 +1053,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	view := settingsView(c, p)
 	view.BindRelayActive = !p.BindRelayOff && s.bindRelayActive()
 	view.GPUDisplayHost = gpuDisplayHost()
+	view.LanguageExit = s.languageExits(c)
 	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {

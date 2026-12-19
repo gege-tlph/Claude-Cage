@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -79,6 +80,29 @@ func TestDNSFailsOverToBackupEndpointThroughProxy(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "/dns-query") || strings.Contains(err.Error(), primary.URL) {
 		t.Fatalf("error leaked an endpoint path: %v", err)
+	}
+	var outage *DNSUnavailableError
+	if !errors.As(err, &outage) || len(outage.Endpoints) != 2 || outage.Endpoints[0] != (DNSEndpointFailure{Host: "127.0.0.1", Reason: "http_503"}) || outage.Endpoints[1] != outage.Endpoints[0] {
+		t.Fatalf("each endpoint must carry its own reason: %#v", outage)
+	}
+}
+
+// An endpoint the deadline kept from being tried counts as timed out; with
+// no deadline its reason stays unknown.
+func TestDNSUnavailableNamesEachEndpointReason(t *testing.T) {
+	e := &Egress{dnsURLs: []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query", "https://9.9.9.9/dns-query"}}
+	var outage *DNSUnavailableError
+	err := e.dnsUnavailable([]string{"tls_handshake", "http_403"}, context.DeadlineExceeded)
+	want := []DNSEndpointFailure{{"1.1.1.1", "tls_handshake"}, {"dns.google", "http_403"}, {"9.9.9.9", "timeout"}}
+	if !errors.As(err, &outage) || !reflect.DeepEqual(outage.Endpoints, want) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %#v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "经所选节点用不了加密 DNS（1.1.1.1、dns.google、9.9.9.9）：") {
+		t.Fatalf("message: %v", err)
+	}
+	err = e.dnsUnavailable([]string{"eof"}, io.EOF)
+	if !errors.As(err, &outage) || outage.Endpoints[0].Reason != "eof" || outage.Endpoints[1].Reason != "" || outage.Endpoints[2].Reason != "" {
+		t.Fatalf("untried without a deadline: %#v", err)
 	}
 }
 
@@ -607,15 +631,26 @@ func TestGateReportsGuestDNSOutageUntilRealRecovery(t *testing.T) {
 	fixtureGrant(t, g)
 	g.raw.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: resolver.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
 	query := new(dns.Msg).SetQuestion("example.org.", dns.TypeA)
+	host := DNSHost(resolver.URL)
 	check := func(wantFailure bool) {
 		t.Helper()
 		raw, _ := json.Marshal(g.Status())
 		var status struct {
-			Mode   string `json:"mode"`
-			Failed bool   `json:"dns_unavailable"`
+			Mode     string `json:"mode"`
+			Failed   bool   `json:"dns_unavailable"`
+			Failures []struct {
+				Host   string `json:"host"`
+				Reason string `json:"reason"`
+			} `json:"dns_failures"`
 		}
 		if json.Unmarshal(raw, &status) != nil || status.Mode != GateOpen || status.Failed != wantFailure {
 			t.Fatalf("unexpected gate status: %+v, want DNS failure=%t", status, wantFailure)
+		}
+		// The failure names each endpoint with its own reason, and goes with
+		// the recovery.
+		if wantFailure && (len(status.Failures) != 1 || status.Failures[0].Host != host || status.Failures[0].Reason != "http_403") ||
+			!wantFailure && len(status.Failures) != 0 {
+			t.Fatalf("unexpected DNS failures: %s", raw)
 		}
 	}
 	down.Store(true)

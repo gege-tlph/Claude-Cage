@@ -74,13 +74,57 @@ export function networkState(status, now = Date.now()) {
   const gate = status.safety?.gate;
   if (!gate) return { mode: "unknown", label: "外网状态待确认" };
   const until = Date.parse(gate.until);
+  // Guest DNS failing leaves the exit open, with a warning. The gate keeps
+  // the outcome of the newest query that reached an endpoint (internal/cage
+  // gate.go ExchangeDNS), so the warning goes once one is answered.
   if (gate.mode === "open" && Number.isFinite(until) && until > now)
-    return { mode: "open", label: "外网已放行" };
+    return gate.dns_unavailable ? { mode: "open", label: "加密 DNS 不可用", warning: true } : { mode: "open", label: "外网已放行" };
   if (gate.mode === "checking" && Number.isFinite(until) && until > now)
     return { mode: "checking", label: "正在检查" };
   if (gate.mode === "closed" || (Number.isFinite(until) && until <= now))
     return { mode: "closed", label: "外网已关闭" };
   return { mode: "unknown", label: "外网状态待确认" };
+}
+
+// The status dot's class (style.css .status-dot) for a network state.
+export const networkDot = (network) => (network.warning ? "warning" : network.mode);
+
+// The shield's check: the environment is ready and the network open and well.
+export const networkHealthy = (network, ready) => Boolean(ready && network.mode === "open" && !network.warning);
+
+// Each endpoint's reason under 加密 DNS 不可用 (gate dns_failures,
+// internal/cage egress.go DNSEndpointFailure), with the endpoints in {0}.
+const DNS_FAILURE_FACTS = {
+  timeout: "查询超时（{0}）",
+  tls_handshake: "TLS 握手失败（{0}）",
+  eof: "连接被中断（{0}）",
+  transport: "连接失败（{0}）",
+  incomplete_body: "响应不完整（{0}）",
+  invalid_wire: "响应无法解析（{0}）",
+  mismatched_reply: "响应无法解析（{0}）",
+};
+
+function dnsFact(reason, hosts, tr) {
+  const http = /^http_(\d+)$/.exec(reason);
+  if (http) return tr("返回 HTTP {0}（{1}）", http[1], hosts);
+  const rcode = /^dns_rcode_(\w+)$/.exec(reason);
+  if (rcode) return tr("返回 {0}（{1}）", rcode[1], hosts);
+  if (!reason) return tr("未查询（{0}）", hosts);
+  return tr(DNS_FAILURE_FACTS[reason] || "查询失败（{0}）", hosts);
+}
+
+// dnsFailure is the checklist's failure under 加密 DNS 不可用: the endpoints
+// grouped by reason in their order (「原因是查询超时（1.1.1.1、8.8.8.8）」)
+// and the suggestion, both translated. reason is "" when the gate names no
+// endpoints (an older host agent).
+export function dnsFailure(gate, tr) {
+  const groups = new Map();
+  for (const { host, reason = "" } of gate?.dns_failures || []) groups.set(reason, [...(groups.get(reason) || []), host]);
+  const facts = [...groups].map(([reason, hosts]) => dnsFact(reason, hosts.join(tr("、")), tr)).join(tr("，"));
+  return {
+    reason: facts ? tr(/^[A-Za-z0-9]/.test(facts) ? "原因是 {0}" : "原因是{0}", facts) : "",
+    next: tr("检查加密 DNS 后改用可用的端点"),
+  };
 }
 
 export function canonicalExitPolicy(value = {}) {
@@ -93,6 +137,11 @@ export function canonicalExitPolicy(value = {}) {
     city: (value.city || "").trim().replace(/\s+/g, " "),
   };
 }
+
+// A check outside 关键检查 with a result (浏览器语言): shown as its state,
+// the evidence (与出口国家不一致), never as 未通过. One without a result
+// (地区语言建议, 第三方 IP 信誉) is advice.
+export const stateCheck = (check) => !check.critical && (check.state === "passed" || check.state === "failed");
 
 export function reportForSharing(report) {
   return {

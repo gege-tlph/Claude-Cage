@@ -1430,6 +1430,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if autoLanguage && (location == nil || location.SuggestedLocale == "") {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: "language_suggestion", Title: "地区语言建议", State: cage.CheckUnknown, CheckedAt: time.Now(), Evidence: "当前地区没有可用的自动语言建议，已保留配置中的语言。", Remedy: "可在时区与语言设置中关闭自动，并手动选择"})
 	}
+	if check, ok := browserLanguageCheck(cfg, autoLanguage, location); ok {
+		check.CheckedAt = time.Now()
+		report.Checks = append(report.Checks, check)
+	}
 	s.publishReport(report)
 	s.mu.Lock()
 	s.safety.ExitIP = hostIP

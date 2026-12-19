@@ -113,13 +113,15 @@ import {
   tabName,
   sameState,
   liveBrowserSnapshot,
+  precedesTabChoice,
+  TAB_CHOICE_SETTLE,
   mergeTabs,
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
+import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
 import { browserPageJob, desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
@@ -357,6 +359,9 @@ function App() {
     initialized = useRef(false),
     browserStreamReady = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
+    // The page chosen last here, until a browser state names it: states sent
+    // before that still name the page shown earlier (precedesTabChoice).
+    tabChoice = useRef(null),
     refreshStatus = useRef(null),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
@@ -946,6 +951,23 @@ function App() {
     window.addEventListener("cage-open-about", show);
     return () => window.removeEventListener("cage-open-about", show);
   }, []);
+  // Every state read from the browser, by event or by poll, comes through here.
+  const readBrowserState = (state) => {
+    const snapshot = liveBrowserSnapshot(state, browserSnapshot.current.active);
+    const choice = tabChoice.current;
+    if (precedesTabChoice(snapshot, choice, browserIds.current)) {
+      choice.held = snapshot.active;
+      return { ...snapshot, active: choice.id };
+    }
+    tabChoice.current = null;
+    return snapshot;
+  };
+  // A page this window just opened is its choice too, unless the browser's
+  // state named it before the answer came.
+  const chooseOpened = (id) => {
+    browserIds.current.add(id);
+    tabChoice.current = browserSnapshot.current.active === id ? null : { id, until: Date.now() + TAB_CHOICE_SETTLE, held: "" };
+  };
   const select = async (id, focusContent = true) => {
     setTailnetLogin(null);
     setManagementPage("");
@@ -959,15 +981,29 @@ function App() {
     if (tab?.kind === "browser-settings") setLayout({ active: id });
     else setActive(id);
     if (tab?.kind === "terminal") setSelectedProject(tab.workspace);
+    tabChoice.current = null;
     if (tab && tab.kind !== "terminal") {
+      const choice = tabChoice.current = { id, until: Infinity, held: "" };
+      browserIds.current.add(id);
       try {
         await api("/browser/activate", { id });
+        choice.until = Date.now() + TAB_CHOICE_SETTLE;
         setBrowserError("");
         if (activeRef.current === id) {
           setBrowser(previous => ({ ...previous, active: id }));
           if (focusContent) remote.current?.focus();
         }
       } catch (e) {
+        // Not shown by the browser: back to the page it named meanwhile.
+        if (tabChoice.current === choice) {
+          tabChoice.current = null;
+          if (choice.held && activeRef.current === id && !closingHidden(choice.held) &&
+              browserSnapshot.current.tabs.some(item => item.id === choice.held)) {
+            browserSnapshot.current = { ...browserSnapshot.current, active: choice.held };
+            setBrowser(previous => ({ ...previous, active: choice.held }));
+            setActive(choice.held);
+          }
+        }
         // 409: the browser answered, e.g. the tab closed meanwhile. Only a
         // failure to reach it means the browser view is disconnected (#948).
         if (e.status !== 409) setBrowserError(e.message);
@@ -1108,6 +1144,7 @@ function App() {
               },
             ],
       );
+      chooseOpened(result.id);
       setActive(result.id);
     }
     return result;
@@ -1121,6 +1158,7 @@ function App() {
     setTabs(previous => previous.some(tab => tab.id === result.id)
       ? previous.map(tab => tab.id === result.id ? { ...tab, ...result } : tab)
       : [...previous, result]);
+    chooseOpened(result.id);
     setLayout({ active: result.id });
   };
   const openBrowserSettings = async (section = "general") => {
@@ -1414,6 +1452,7 @@ function App() {
               },
             ],
       );
+      chooseOpened(result.id);
       setActive(result.id);
     }
   };
@@ -1846,7 +1885,7 @@ function App() {
             api("/terminals"),
           ]);
           if (!live) return;
-          const b = browserResult ? liveBrowserSnapshot(browserResult, browserSnapshot.current.active) : browserSnapshot.current;
+          const b = browserResult ? readBrowserState(browserResult) : browserSnapshot.current;
           const legacyMetadata = readLocal(clientStorageKey("cage-tab-layout"), {})[next.environment_identity_directory || next.environment_directory || next.workspace] || {};
           for (const item of t) {
             const saved = legacyMetadata["terminal:" + item.id];
@@ -2181,7 +2220,7 @@ function App() {
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
     stream.onmessage = (event) => {
-      const b = liveBrowserSnapshot(JSON.parse(event.data), browserSnapshot.current.active);
+      const b = readBrowserState(JSON.parse(event.data));
       setBrowserError("");
       if (b.desktopFocus === true) {
         const currentDesktops = notificationViewRef.current.accountDesktops;
@@ -3442,14 +3481,15 @@ function App() {
                       <div className="environment-summary">
                         <span className="environment-shield-badge" aria-hidden="true">
                           <EnvironmentShield
-                            healthy={status.ready && network.mode === "open"}
+                            healthy={networkHealthy(network, status.ready)}
+                            warning={network.warning}
                             size={20}
                           />
                         </span>
                         <span className="environment-summary-copy">
                           <strong>{tr("隔离环境")}</strong>
                           <small className="environment-status-line">
-                            <i className={`status-dot ${network.mode}`} />
+                            <i className={`status-dot ${networkDot(network)}`} />
                             {environmentBusy
                               ? homeDetails && status.job.steps?.length ? <span>{localizeBackendMessage(status.job.message, tr)}<StepCount job={status.job} /></span> : runtimeLabel
                               : running
@@ -3874,7 +3914,7 @@ function StatusBar(p) {
       <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
     )}
-    <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={p.status.ready && p.network.mode === "open"}
+    <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
       speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}

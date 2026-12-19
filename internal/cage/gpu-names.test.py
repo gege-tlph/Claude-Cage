@@ -1,6 +1,9 @@
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location('gpu_names', Path(__file__).with_name('gpu-names.py'))
@@ -103,6 +106,95 @@ class ConfigurationTest(unittest.TestCase):
         text = gn.configuration('Mesa', 'virgl (D3D12 (A&B "Fast" <1>))')
         self.assertEqual(self.names(text)['force_gl_renderer'], 'A&B "Fast" <1>')
         self.assertEqual(self.names(text, 'sway')['force_gl_renderer'], 'virgl (D3D12 (A&B "Fast" <1>))')
+
+
+ZINK = 'virgl (zink (NVIDIA GeForce RTX 4070 Laptop GPU))'
+SETTLED = {'MESA_GL_VERSION_OVERRIDE': '4.5', 'MESA_GLSL_VERSION_OVERRIDE': '450'}
+
+
+class BrowserGLTest(unittest.TestCase):
+    def test_the_virtual_gpu_from_4_3_on(self):
+        for core in ((4, 3), (4, 4), (4, 5), (4, 6)):
+            self.assertEqual(gn.browser_gl(ZINK, core), SETTLED, core)
+        self.assertEqual(gn.browser_gl('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))', (4, 3)), SETTLED)
+
+    def test_below_4_3_the_programs_keep_theirs(self):
+        self.assertEqual(gn.browser_gl('virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))', (4, 2)), {})
+        self.assertEqual(gn.browser_gl('virgl (ANGLE (Apple, Apple M1 Pro, OpenGL 4.1 Metal))', (4, 1)), {})
+        self.assertEqual(gn.browser_gl(ZINK, (3, 3)), {})
+
+    def test_a_software_display_keeps_its_own(self):
+        for core in ((4, 5), (4, 6)):
+            self.assertEqual(gn.browser_gl('llvmpipe (LLVM 19.1.7, 256 bits)', core), {})
+
+    def test_no_answer_changes_nothing(self):
+        self.assertEqual(gn.browser_gl(ZINK, None), {})
+        self.assertEqual(gn.browser_gl('', (4, 3)), {})
+
+
+class CoreProfileTest(unittest.TestCase):
+    class EGL:
+        """Makes core contexts up to NEWEST."""
+        def __init__(self, newest, desktop=True):
+            self.newest, self.desktop, self.api, self.made, self.asked = newest, desktop, 0x30A0, 0, []
+
+        def eglBindAPI(self, api):
+            if api == 0x30A2 and not self.desktop:
+                return 0
+            self.api = api
+            return 1
+
+        def eglCreateContext(self, display, config, share, attributes):
+            asked = dict(zip(attributes[0:6:2], attributes[1:6:2]))
+            assert self.api == 0x30A2 and asked[0x30FD] == 1 and attributes[6] == 0x3038
+            self.asked.append((asked[0x3098], asked[0x30FB]))
+            if self.newest and self.asked[-1] <= self.newest:
+                self.made += 1
+                return 1
+            return None
+
+        def eglDestroyContext(self, display, context):
+            self.made -= 1
+
+    def test_the_newest_the_driver_makes(self):
+        for newest in ((4, 6), (4, 3), (4, 2), None):
+            egl = self.EGL(newest)
+            self.assertEqual(gn.core_profile(egl, None), newest)
+            self.assertEqual((egl.api, egl.made, egl.asked[0]), (0x30A0, 0, (4, 6)))
+
+    def test_a_driver_without_desktop_opengl(self):
+        self.assertIsNone(gn.core_profile(self.EGL((4, 6), desktop=False), None))
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, arguments, answer):
+        asked = []
+
+        def driver(core=False):
+            asked.append(core)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(gn, 'driver', driver), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = gn.main(arguments)
+        return status, out.getvalue(), err.getvalue(), asked
+
+    def test_the_variables_one_a_line(self):
+        self.assertEqual(self.run_main(['browser-gl'], ('Mesa', ZINK, (4, 3))),
+                         (0, 'MESA_GL_VERSION_OVERRIDE=4.5\nMESA_GLSL_VERSION_OVERRIDE=450\n', '', [True]))
+
+    def test_nothing_to_write(self):
+        for answer in (None, ('Mesa', ZINK, None), ('Mesa', ZINK, (4, 2)), ('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)', (4, 5))):
+            self.assertEqual(self.run_main(['browser-gl'], answer), (0, '', '', [True]), answer)
+
+    def test_the_card_cannot_be_asked(self):
+        for arguments in ([], ['browser-gl']):
+            status, out, err, _ = self.run_main(arguments, RuntimeError('EGL has no display'))
+            self.assertEqual((status, out, err), (1, '', 'gpu-names: EGL has no display\n'))
+
+    def test_the_names_do_not_ask_for_the_profile(self):
+        self.assertEqual(self.run_main([], ('Mesa', ZINK, None)), (0, gn.configuration('Mesa', ZINK), '', [False]))
 
 
 if __name__ == '__main__':
