@@ -950,6 +950,49 @@ printf '%s\\n' "$@"
                 opener["account_opener"]([FIRST, "/project/example.txt"])
             execute.assert_called_once_with("/usr/local/bin/xdg-open", ["/usr/local/bin/xdg-open", "/project/example.txt"])
 
+    @unittest.skipIf(os.name == "nt", "The Debian launcher uses bash and POSIX paths")
+    def test_interactive_login_stops_waiting_when_this_browser_fails_to_start(self):
+        from types import SimpleNamespace
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        fn = opener["account_opener"]
+        launcher = (source.parent.parent / "workbench/linux-account-desktop.sh").read_text()
+        # The actual launcher and its exit handling: only system services are
+        # replaced, and the unit does not start.
+        launcher = launcher.replace(". /usr/local/lib/desktop-start.sh", "desktop_start() { return 1; }")
+        launcher = "systemctl() { return 1; }; sudo() { :; }; flock() { :; }\n" + launcher
+
+        def fail_start(account):
+            result = subprocess.run(["bash", "-c", launcher, "--", account, "default", "shared", "persistent", "browser"],
+                                    env=self.env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+
+        with patch.dict(os.environ, self.env):
+            fail_start(FIRST)  # An earlier failure does not end a retry.
+            waits = []
+
+            def wait(_):
+                waits.append(True)
+                if len(waits) == 1:
+                    fail_start(SECOND)  # Nor does another account's.
+                elif len(waits) == 2:
+                    fail_start(FIRST)
+                else:
+                    self.fail("the login kept waiting after its browser failed to start")
+
+            clock = SimpleNamespace(monotonic=time.monotonic, sleep=wait)
+            with patch.dict(fn.__globals__, {"request_workbench": lambda *args: True, "time": clock}):
+                self.assertEqual(fn([FIRST, "https://claude.ai/login?state=private"]), opener["BROWSER_START_FAILED"])
+            self.assertEqual(len(waits), 2)
+        # A start that succeeds clears the mark.
+        marker = self.home / ".local/share/desktop-profiles" / FIRST / "browser-start.failed"
+        self.assertTrue(marker.exists())
+        succeed = launcher.replace("desktop_start() { return 1; }", "desktop_start() { :; }").replace(
+            "until [[ -S $runtime/account-browser.sock ]]", "until true")
+        result = subprocess.run(["bash", "-c", succeed, "--", FIRST, "default", "shared", "persistent", "browser"],
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
     def test_interactive_login_requests_only_the_matching_display_when_closed(self):
         opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
         fn = opener["account_opener"]

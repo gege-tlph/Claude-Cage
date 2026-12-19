@@ -7185,6 +7185,7 @@
   "Vortex (蓝天云 / SakuraCat)": "Vortex (Lantianyun / SakuraCat)",
   "删除账号失败，原因是该账号的浏览器或 Desktop 仍在运行。解决建议：关闭账号浏览器后重试。": "Couldn't delete the account: its browser or Desktop is still running. Suggestion: close the account browser and try again.",
   "在账号浏览器中打开页面失败，原因是账号浏览器没有响应。解决建议：关闭账号浏览器后重新打开。": "Couldn't open the page in the account browser: the account browser isn't responding. Suggestion: close the account browser and open it again.",
+  "在账号浏览器中打开页面失败，原因是账号浏览器没能启动。解决建议：在账号卡片点「账号浏览器」，按提示处理后重新授权。": "Couldn't open the page in the account browser: the account browser failed to start. Suggestion: click \"Account browser\" on the account card, follow its message, then authorize again.",
   "应用账号线路失败，原因是该账号的浏览器和 Desktop 没能关闭。解决建议：关闭账号浏览器后重新应用。": "Couldn't apply the account route: the account's browser and Desktop didn't close. Suggestion: close the account browser and apply again.",
   "应用账号线路失败，原因是还没有确认（代理核心会重启，所有连接会断开；该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。": "Couldn't apply the account route: it isn't confirmed yet (the proxy core restarts and all connections drop; the account's browser and Desktop close). Suggestion: try again and confirm in the prompt.",
   "应用账号线路失败，原因是还没有确认（该账号的浏览器和 Desktop 会关闭）。解决建议：重新操作，并在提示中确认。": "Couldn't apply the account route: it isn't confirmed yet (the account's browser and Desktop close). Suggestion: try again and confirm in the prompt.",

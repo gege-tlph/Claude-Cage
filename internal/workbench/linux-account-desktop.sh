@@ -99,6 +99,28 @@ if [[ $scope == stop ]]; then
   fi
   exit 0
 fi
+# A login waiting for this account's browser (desktop-auth-browser.py) ends
+# as soon as this start fails. A failed unit takes its runtime directory, so
+# the result is kept in the profile; a start that succeeds clears it.
+program=
+starting=
+finish_launch() {
+  local status=$?
+  if [[ $action == browser ]]; then
+    if [[ $status != 0 || -n $starting ]]; then
+      touch "$base/browser-start.failed" 2>/dev/null || :
+    else
+      rm -f -- "$base/browser-start.failed" || :
+    fi
+  fi
+  if [[ -n $starting ]]; then
+    sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :
+  fi
+  if [[ -n $program ]]; then
+    rm -f -- "$program"
+  fi
+}
+trap finish_launch EXIT
 # The program Claude Desktop runs now (cage.ClaudeDesktopProgram); an
 # environment whose components predate it has the package's own name only.
 desktop_program=/usr/bin/claude-desktop
@@ -147,7 +169,6 @@ if [[ "${CAGE_ACCOUNT_LANGUAGE:-}" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; th
   props+=("--property=Environment=account_language=${CAGE_ACCOUNT_LANGUAGE}")
 fi
 program=$(mktemp "$base/session.XXXXXX")
-trap 'rm -f -- "$program"' EXIT
 printf 'desktop_program=%q\n' "$desktop_program" >"$program"
 cat >>"$program" <<'SESSION'
 set -euo pipefail
@@ -443,8 +464,8 @@ if [[ $code != default ]]; then
   /usr/local/libexec/claude-account history-share "$code" >/dev/null 2>&1 || :
 fi
 user=$(id -un)
-ok=
-trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
+# Until the unit is ready (and its browser listens), leaving stops it.
+starting=1
 # No limit of its own: waits while the unit starts or runs (see desktop_start
 # in /usr/local/lib/desktop-start.sh). TimeoutStartSec is the default
 # Desktop's (cage.ClaudeDesktopStartTimeout): a slow computer starts both
@@ -468,4 +489,4 @@ if [[ $profile == persistent ]]; then
     sleep .1
   done
 fi
-ok=1
+starting=
