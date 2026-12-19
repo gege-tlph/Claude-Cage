@@ -7,7 +7,7 @@ import { isRemoteClient } from "./client-context.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { SafetyChecklistContext } from "./safety-message";
-import { failureLead } from "./browser-failure.mjs";
+import { failureLead } from "./window-failure.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
 import { TOOL_CANCELED } from "./failure-flows.mjs";
 import "./failure-card.css";
@@ -55,8 +55,10 @@ const TOOLS = {
   "interface-auto": { label: "改回自动", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
   "open-desktop": { label: "打开 Claude Desktop", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "reopen-desktop": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
-  // The account browser or the sign-in that did not open (main.jsx).
+  // The account browser or the numbered Desktop that did not open, on its
+  // own page (window-failure.mjs).
   "reopen-browser": { label: "重新打开", icon: <Globe2 size={15} />, busy: "打开中", waits: true },
+  "reopen-instance": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "install-desktop": { label: "安装 Claude Desktop", icon: <Download size={15} />, busy: "安装中", waits: true },
   "update-desktop": { label: "更新 Claude Desktop", icon: <Download size={15} />, busy: "更新中", waits: true },
   "repair-desktop": { label: "修复 Claude Desktop", icon: <Wrench size={15} />, busy: "修复中", waits: true },

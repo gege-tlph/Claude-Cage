@@ -6,9 +6,10 @@ import { createWorkbench, revealDesktopTitleBar } from "./workbench-fixture.mjs"
 // terminal that started it. 普通终端 has one before any account: its row is
 // under 浏览器, and the 普通终端 account's name takes it over, on the same
 // display. With an exit that account has a second browser on it, the one its
-// card opens; a manual network's runs on that network. A page that cannot open
-// shows why on the browser page, in a failure card that names the account and
-// the node; one another window took shows nothing. Two windows hear of every
+// card opens; a manual network's runs on that network. The browser's own page
+// shows at once and waits for the job that opens it; one that cannot open
+// shows why there, on the veil, in a failure card that names the account and
+// the node. A page another window took shows nothing. Two windows hear of every
 // page: the one that gets it shows what became of it. A stand-in for the backend; nothing here reaches a running
 // Cage. CAGE_SHOTS: a folder for screenshots; CAGE_SHOTS_LANG: zh (default) or
 // en.
@@ -109,6 +110,21 @@ const startFailure = { level: "error", lead: "打开账号浏览器失败", reas
 const busyFailure = { level: "error", lead: "打开账号浏览器失败", reason: "原因是另一个操作仍在进行", account: { label: "普通终端" }, next: "等它结束后重新打开" };
 const refuse = (route, failure, status = 400) => route.fulfill({ status, contentType: "text/plain; charset=utf-8", body: "joined",
   headers: { "X-Cage-Failure": Buffer.from(JSON.stringify(failure)).toString("base64").replace(/\+/g, "-").replace(/\//g, "_") } });
+// The jobs that open a page: held ones end when the test says so.
+const jobs = new Map(), held = new Set();
+const end = (id) => {
+  const job = jobs.get("job-" + id);
+  job.ended = true;
+  if (!job.failure) running.add(job.display);
+  changed();
+};
+await context.route("**/api/agent/jobs/*", (route) => {
+  const id = new URL(route.request().url()).pathname.split("/").at(-1);
+  const job = jobs.get(id);
+  if (!job) return route.fallback();
+  return route.fulfill({ json: { id, kind: "desktop-instance-browser", target: job.display, running: !job.ended,
+    ...(job.ended && job.failure ? { error: "joined", failure: job.failure } : {}) } });
+});
 // The window each page went to, and how many asked for it.
 const winner = new Map(), asked = new Map();
 await context.route("**/api/browser/account-link", async (route) => {
@@ -118,10 +134,14 @@ await context.route("**/api/browser/account-link", async (route) => {
   if (id !== "elsewhere" && winner.has(id)) return route.fulfill({ status: 404, body: "404 page not found" });
   winner.set(id, route.request().frame().page());
   taken.push(id);
-  const opens = (display, account_id = "") => {
-    running.add(display);
+  // The reply names the browser and the job that opens it there; the browser
+  // runs, or does not, only once that job has ended (end).
+  const opens = (display, account_id = "", failure = null) => {
+    const job = { id: "job-" + id, kind: "desktop-instance-browser", target: display, running: true };
+    jobs.set(job.id, { display, failure });
     changed();
-    return route.fulfill({ json: { desktop_instance_id: display, account_id } });
+    if (!held.has(id)) setTimeout(() => end(id), 300);
+    return route.fulfill({ json: { desktop_instance_id: display, account_id, job } });
   };
   if (id.startsWith("plain")) {
     plain = true;
@@ -131,7 +151,7 @@ await context.route("**/api/browser/account-link", async (route) => {
     Object.assign(manual, { browser_profile: true, browser_instance_id: manualDesktop });
     return opens(manualDesktop, manualID);
   }
-  if (id === "refused") return refuse(route, exitFailure);
+  if (id === "refused") return opens(defaultID, defaultID, exitFailure);
   if (id === "both-busy") {
     // The operation that keeps this window waiting, then is given up on.
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -153,11 +173,18 @@ try {
   await nav.waitFor();
 
   // No account at all: a plain terminal's sign-in page has its browser.
+  // Its page and row show before it runs, with the wait on the veil.
+  held.add("plain-1");
   await send("plain-1");
+  const pane = page.locator("#desktop-pane-" + plainDisplay);
+  await pane.getByRole("heading", { name: tr("正在打开账号浏览器"), exact: true }).waitFor();
+  const working = rows.getByRole("button", { name: plainName + " " + tr("· 处理中"), exact: true });
+  await eventually(async () => (await working.getAttribute("aria-pressed")) === "true", "the row of the browser being opened is not lit");
+  await shot("plain-terminal-waits");
+  end("plain-1");
   await row(plainName).waitFor();
   await eventually(() => pressed(plainName), "普通终端's browser is not in front");
-  const pane = page.locator("#desktop-pane-" + plainDisplay);
-  await pane.waitFor();
+  await pane.locator(".desktop-not-started").waitFor({ state: "detached" });
   // Its row alone is lit, not Claude Desktop's.
   assert.equal(await nav.locator(".account-desktop-row.active").count(), 1);
   await revealDesktopTitleBar(page, pane);
@@ -197,6 +224,7 @@ try {
   await shot("cards");
   await button("home@example.test").click();
   await pane.waitFor();
+  await eventually(() => actions.length === 1, "the card did not open the browser");
   assert.deepEqual(created, [defaultID]);
   assert.deepEqual(actions, [plainDisplay + ":browser"]);
   assert.equal(await rows.locator(".account-desktop-row").count(), 1);
@@ -213,7 +241,7 @@ try {
   await page.locator("#desktop-pane-" + defaultID).waitFor();
   await revealDesktopTitleBar(page, page.locator("#desktop-pane-" + defaultID));
   await page.locator("#desktop-pane-" + defaultID).getByText("日本 01", { exact: true }).waitFor();
-  assert.equal(actions.at(-1), defaultID + ":browser");
+  await eventually(() => actions.at(-1) === defaultID + ":browser", "the card's browser was not opened");
   await eventually(() => pressed(cardName), "the card's browser is not in front");
   assert.equal(await pressed(plainName, "false"), true);
   await shot("two-rows-with-exit");
@@ -228,20 +256,25 @@ try {
   await page.locator("#desktop-pane-" + manualDesktop).getByText(tr("已有手动网络"), { exact: true }).waitFor();
   await shot("manual-network");
 
-  // One that cannot open: the browser page says why, in a failure card with
-  // its tools, and nowhere else.
-  const before = await rows.locator("[aria-pressed=true]").count();
-  assert.equal(before, 1);
+  // One that cannot open: its own page says why, on the veil, in a failure
+  // card with its tools, and nowhere else; its row is marked.
+  running.delete(defaultID);
+  changed();
+  await row(cardName).waitFor({ state: "detached" });
   await send("refused");
-  const failed = page.locator(".browser-failure .failure-card");
+  const onVeil = "[id^=desktop-pane-] .environment-veil.with-card .failure-card";
+  const failed = page.locator(onVeil);
+  const ownPage = page.locator("#desktop-pane-" + defaultID);
+  const failedRow = rows.getByRole("button", { name: cardName + " " + tr("· 打开失败"), exact: true });
   await failed.waitFor();
   assert.equal(await page.locator(".notice").count(), 0);
-  assert.equal(await page.getByRole("heading", { name: tr("浏览器"), exact: true }).isVisible(), true);
-  assert.equal(await nav.locator(".sidebar-browser-row.selected").count(), 1);
-  assert.equal(await rows.locator("[aria-pressed=true]").count(), 0);
-  assert.equal(await page.locator("[id^=desktop-pane-]").count(), 0);
+  assert.equal(await ownPage.locator(".failure-card").count(), 1);
+  assert.equal(await failedRow.getAttribute("aria-pressed"), "true");
+  assert.equal(await failedRow.locator(".status-icon[data-state=fail]").count(), 1);
+  assert.equal(await rows.locator("[aria-pressed=true]").count(), 1);
+  assert.equal(await ownPage.getByRole("heading", { name: tr("账号浏览器未启动"), exact: true }).count(), 0);
   // Its first line names the account, as its row does, and the node.
-  const lead = (window = page) => window.locator(".browser-failure .failure-card-lead").textContent();
+  const lead = (window = page) => window.locator(onVeil + " .failure-card-lead").textContent();
   const why = tr("，") + tr("原因是所选节点没有通过出口检查：{0}", tr("出口位于中国大陆")).replace(tr("所选节点"), tr("「{0}」", "日本 01"));
   const opened = (name) => tr("打开「{0}」的账号浏览器失败", name);
   assert.equal(await lead(), opened(cardName) + why);
@@ -269,10 +302,18 @@ try {
   await profile("home@example.test").locator(".claude-profile-config").waitFor();
   assert.equal(await page.locator(".claude-profile-config").count(), 1);
   await shot("failure-account-exit");
+  // Its row still says it, and leads back to the card; 关闭 there goes back to
+  // the page that was in front when the page came, and the row goes.
+  await failedRow.click();
+  await failed.waitFor();
+  await failed.getByRole("button", { name: tr("关闭"), exact: true }).click();
+  await failedRow.waitFor({ state: "detached" });
+  await page.locator("#desktop-pane-" + manualDesktop).waitFor();
 
   // The card's own button fails: 重新打开 carries it through, and 关闭 goes
   // back to the accounts page.
   refusals.push(startFailure, startFailure);
+  await accountsPage();
   await button("home@example.test").click();
   await failed.waitFor();
   assert.deepEqual(await tools(), ["重新打开", "导出诊断包", "操作日志", "关闭"].map((text) => tr(text)));
@@ -280,12 +321,14 @@ try {
   await shot("failure-card-reopen");
   await failed.getByRole("button", { name: tr("关闭"), exact: true }).click();
   await failed.waitFor({ state: "detached" });
+  assert.equal(await failedRow.count(), 0);
   await button("home@example.test").click();
   await failed.waitFor();
   await failed.getByRole("button", { name: tr("重新打开"), exact: true }).click();
-  await page.locator("#desktop-pane-" + defaultID).waitFor();
-  assert.equal(await failed.count(), 0);
+  await failed.waitFor({ state: "detached" });
+  await row(cardName).waitFor();
   assert.deepEqual(actions.slice(-3), Array(3).fill(defaultID + ":browser"));
+  assert.equal(await ownPage.locator(".desktop-not-started").count(), 0);
 
   // Another window took it: nothing shows.
   await send("elsewhere");
@@ -303,8 +346,10 @@ try {
   await second.getByRole("navigation", { name: tr("主导航") }).waitFor();
   await page.bringToFront();
   const windows = [page, second];
-  const cards = () => Promise.all(windows.map((window) => window.locator(".browser-failure .failure-card").count()));
+  const cards = () => Promise.all(windows.map((window) => window.locator(onVeil).count()));
   const panes = () => Promise.all(windows.map((window) => window.locator("#desktop-pane-" + plainDisplay).count()));
+  // Both windows know that its browser stopped; the next page opens it.
+  running.delete(plainDisplay);
   const at = (window) => windows.map((item) => Number(item === window));
   for (const window of windows) {
     await window.getByRole("navigation", { name: tr("主导航") }).getByRole("button", { name: tr("Claude 账号管理"), exact: true }).click();

@@ -104,18 +104,19 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	terminal.id = "1234567890abcdef"
 	s.terminals.sessions = map[string]*terminalSession{terminal.id: terminal}
 	link := func() *httptest.ResponseRecorder {
-		return request(s, "POST", "/api/terminals/"+terminal.id+"/login-link", s.origin, `{"url":"`+address+`"}`, true)
+		w := request(s, "POST", "/api/terminals/"+terminal.id+"/login-link", s.origin, `{"url":"`+address+`"}`, true)
+		// The page opens in a job, which the reply names and does not wait for.
+		awaitJobIdle(t, &s.jobs)
+		return w
 	}
 
-	var reply struct {
-		Desktop string `json:"desktop_instance_id"`
-		Account string `json:"account_id"`
-	}
+	var reply accountPageReply
 	// No account yet.
-	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != "" || !validClaudeID(reply.Desktop) {
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.AccountID != "" || !validClaudeID(reply.DesktopInstanceID) ||
+		reply.Job.ID == "" || reply.Job.Target != reply.DesktopInstanceID || strings.Contains(w.Body.String(), "oauth") {
 		t.Fatalf("a terminal without any account: %d %s", w.Code, w.Body.String())
 	}
-	plain := reply.Desktop
+	plain := reply.DesktopInstanceID
 	list, err := s.loadClaudeAccounts()
 	if err != nil || list.TerminalBrowser != plain || len(list.Accounts) != 0 {
 		t.Fatalf("%+v %v", list, err)
@@ -130,12 +131,12 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
-	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != def || reply.Desktop != plain {
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.AccountID != def || reply.DesktopInstanceID != plain {
 		t.Fatalf("a terminal without an account: %d %s", w.Code, w.Body.String())
 	}
 	// So does a terminal that runs an account in the default directory.
 	terminal.claudeAccountID, terminal.physicalProfile = other, "default"
-	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Desktop != plain {
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.DesktopInstanceID != plain {
 		t.Fatalf("a launch in the default directory: %d %s", w.Code, w.Body.String())
 	}
 	if list, err = s.loadClaudeAccounts(); err != nil || list.find(def).BrowserProfile || list.find(other).BrowserProfile {
@@ -143,7 +144,7 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	}
 	// A terminal of the account, in its own directory.
 	terminal.physicalProfile = other
-	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Account != other || reply.Desktop != other {
+	if w := link(); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.AccountID != other || reply.DesktopInstanceID != other {
 		t.Fatalf("the terminal's account: %d %s", w.Code, w.Body.String())
 	}
 	if !slices.Equal(sent, []string{plain, plain, plain, other}) || !slices.Equal(started, sent) {
@@ -153,11 +154,8 @@ func TestTerminalLoginLinkOpensInTheAccountBrowser(t *testing.T) {
 	// and nothing else opens it.
 	s.desktopAction = func(context.Context, string, claudeAccount, string) error { return errAccountBrowserExit }
 	w := link()
-	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), errAccountBrowserExit.Error()) || len(sent) != 4 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	if f := replyFailure(t, w); f.Target != other || !slices.Contains(f.Tools, usererror.ToolAccountExit) || f.Account == nil || f.Account.Number == 0 {
-		t.Fatalf("%+v", f)
+	if f := openFailure(t, s, w); f.Reason != errAccountBrowserExit.Reason || len(sent) != 4 || f.Target != other || !slices.Contains(f.Tools, usererror.ToolAccountExit) || f.Account == nil || f.Account.Number == 0 {
+		t.Fatalf("%+v, sent %v", f, sent)
 	}
 	// Another operation runs: that is why, nothing else.
 	s.op.Lock()
@@ -215,8 +213,8 @@ func TestBrowserAccountLinkOpensTheHeldPage(t *testing.T) {
 	if w := request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"`+link+`"}`, true); w.Code != http.StatusNotFound {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if !slices.Equal(sent, []string{id + " " + page}) {
-		t.Fatal(sent)
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" || !slices.Equal(sent, []string{id + " " + page}) {
+		t.Fatal(job.Error, sent)
 	}
 }
 
@@ -267,8 +265,11 @@ func TestBrowserAccountLinkGoesToOneWindow(t *testing.T) {
 	default:
 	}
 	s.op.Unlock()
-	if w := <-first; w.Code != http.StatusOK || len(*sent) != 1 {
-		t.Fatalf("the window that took the page: %d %s, sent %v", w.Code, w.Body.String(), *sent)
+	if w := <-first; w.Code != http.StatusOK {
+		t.Fatalf("the window that took the page: %d %s", w.Code, w.Body.String())
+	}
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" || len(*sent) != 1 {
+		t.Fatalf("%s, sent %v", job.Error, *sent)
 	}
 	// An operation that does not end: that window says so.
 	wait := accountLinkLockWait
@@ -289,6 +290,29 @@ func TestBrowserAccountLinkGoesToOneWindow(t *testing.T) {
 	s.ready = false
 	if w := ask(); w.Code != http.StatusNotFound {
 		t.Fatalf("without an environment: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// The reply says in whose browser the page opens before that browser runs, so
+// the workbench can show its page and wait there.
+func TestAccountPageAnswersBeforeItsBrowserRuns(t *testing.T) {
+	s, _, sent := linkTestServer(t)
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"url":"https://claude.ai/login"}`))
+	}))
+	defer guest.Close()
+	s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
+	defer s.browserControl.close()
+	release := make(chan struct{})
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error { <-release; return nil }
+	w := request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"0f0e0d0c-0b0a-4908-8706-050403020100"}`, true)
+	var reply accountPageReply
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || !validClaudeID(reply.DesktopInstanceID) || !reply.Job.Running || len(*sent) != 0 {
+		t.Fatalf("%d %s, sent %v", w.Code, w.Body.String(), *sent)
+	}
+	close(release)
+	if job := awaitJobIdle(t, &s.jobs); job.ID != reply.Job.ID || job.Error != "" || len(*sent) != 1 {
+		t.Fatalf("%+v, sent %v", job, *sent)
 	}
 }
 

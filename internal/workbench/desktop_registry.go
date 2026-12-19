@@ -926,7 +926,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		check = "test -e /run/netns/" + ns + " && test -s /etc/netns/" + ns + "/resolv.conf || { echo '" + manualNetworkMissing + "'; exit 1; }\n"
 		config += "NetworkNamespacePath=/run/netns/" + ns + "\nBindReadOnlyPaths=/etc/netns/" + ns + "/resolv.conf:/etc/resolv.conf\nInaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket\n"
 	} else if account.DesktopDedicatedNetwork && list.RestoredDefault != nil {
-		return "", errManualNetworkMissing
+		return "", errManualNetworkMissing.For(account.ID)
 	}
 	subject := claudeIdentityHash(account.Email, account.Organization)
 	return check + "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil

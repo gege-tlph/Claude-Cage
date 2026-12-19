@@ -186,6 +186,14 @@ func (f *Failure) Of(account Account) *Failure {
 	return &c
 }
 
+// Doing is f as a failure of action, f in the chain as For leaves it: a step
+// two operations share names the one it stopped.
+func (f *Failure) Doing(action string) *Failure {
+	c := *f
+	c.Lead, c.cause = LeadOf(action), f
+	return &c
+}
+
 // Without is f without tool, f in the chain as For leaves it.
 func (f *Failure) Without(tool string) *Failure {
 	c := *f

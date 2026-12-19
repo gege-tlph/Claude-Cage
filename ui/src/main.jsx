@@ -123,7 +123,7 @@ import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
-import { browserPageJob, desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
+import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
@@ -134,7 +134,8 @@ import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
 import { Notice } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
-import { browserFailure as browserFailureCard, isBrowserFailure } from "./browser-failure.mjs";
+import { catalogWindow } from "./desktop-opening.mjs";
+import { isBrowserFailure } from "./window-failure.mjs";
 import { desktopInstallConfirm } from "./desktop-install-confirm.mjs";
 import { TOOL_CANCELED, desktopFlow, autoInterface, enableClientHelloSplit, enableInstallTLS12, openSettingsSection, reapplyNode, recheckNetwork, refreshSource, restoreFerry, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 import { accountName, accountRedactor, dialogBody, dialogTitle, renameUnderMask, setPrivacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
@@ -234,7 +235,7 @@ function App() {
     [startRequest, setStartRequest] = useState(null),
     [settingsSection, setSettingsSection] = useState("keyboard"),
     [settingsRequest, setSettingsRequest] = useState(0),
-    [home, setHomePage] = useState(true),
+    [home, setHome] = useState(true),
     [sidebarCollapsed, setSidebarCollapsed] = useState(
       readLocal(clientStorageKey("cage-sidebar-collapsed"), false),
     ),
@@ -276,10 +277,6 @@ function App() {
     [transfer, setTransfer] = useState(null),
     [safetyOpen, setSafetyOpen] = useState(false),
     [quitting, setQuitting] = useState(null);
-  // Why an account browser did not open, on the browser page: { id, failure,
-  // retry, back }. Going to any page puts it away.
-  const [browserFailure, setBrowserFailure] = useState(null);
-  const setHome = useCallback((value) => { setBrowserFailure(null); setHomePage(value); }, []);
   // The account whose settings Claude 账号管理 opens (账号出口 on a failure).
   const [accountSettings, setAccountSettings] = useState("");
   const clearAccountSettings = useCallback(() => setAccountSettings(""), []);
@@ -373,12 +370,8 @@ function App() {
   lockedRef.current = locked;
   const liveReady = Boolean(status?.ready) && !locked;
   const storageRecovery = status?.storage_recovery?.required;
-  // The browser page shows why an account browser did not open, in place of
-  // the tabs, until the user goes to a page (setHome).
-  const browserFailed = Boolean(browserFailure) && !storageRecovery && !home && !desktopOpen;
-  const tabsAway = desktopOpen || browserFailed;
   const current = tabs.find((t) => t.id === active),
-    terminal = !tabsAway && current?.kind === "terminal",
+    terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running);
   // busy: a job holds the backend's one slot. Whether an action is offered
   // is its rule in action-availability.mjs (availability, below), which also
@@ -399,19 +392,17 @@ function App() {
   const veilNetwork = connectionError ? { mode: "unknown" } : networkState(status);
   const browserVeil = environmentVeil(status, veilNetwork, { browser: true, disconnected: Boolean(connectionError) });
   const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError) });
-  const browserFailedRef = useRef(false);
-  browserFailedRef.current = browserFailed;
   const browserPageRef = useRef(false);
-  const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !tabsAway &&
+  const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
-  const showHome = storageRecovery || !tabsAway && !browserPage && (home || !status?.vm_running || !current);
+  const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
   const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), the status bar says 失败 with
   // the red dot on 操作日志 as for any failure, and home stays quiet. So is
   // a plugin desktop application's, on its page (plugin-desktop-app.jsx), and
-  // an account browser's, on the browser page.
-  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && (pageJob(status.job) || browserPageJob(status.job)));
+  // a numbered Desktop's and an account browser's, on theirs.
+  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && pageJob(status.job));
   const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -422,14 +413,14 @@ function App() {
     }
   }, [storageRecovery]);
   const other = tabs.find(tab => tab.id === layout.other);
-  const split = Boolean(other && current && !showHome && !tabsAway);
+  const split = Boolean(other && current && !showHome && !desktopOpen);
   const panes = !split ? [current].filter(Boolean)
     : layout.side === "left" ? [current, other] : [other, current];
   const visibleTerminalTree = !split && terminal && !showHome
     ? terminalGroups.find(tree => containsPane(tree, active)) : null;
   // Terminals the main area shows; the sidebar marks a collapsed project
   // holding one of them.
-  const screenTerminals = showHome || tabsAway || managementPage ? []
+  const screenTerminals = showHome || desktopOpen || managementPage ? []
     : visibleTerminalTree ? treePanes(visibleTerminalTree)
       : panes.filter(tab => tab.kind === "terminal").map(tab => tab.id);
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
@@ -442,11 +433,11 @@ function App() {
     ? nativeSplit?.left === leftId && nativeSplit?.right === rightId
     : !nativeSplit;
   const liveBrowser = webPanes.find(tab => tab.id === browser.active) || webPanes[0];
-  const liveBrowserVisible = !managementPage && !tabsAway && !showHome && status?.ready &&
+  const liveBrowserVisible = !managementPage && !desktopOpen && !showHome && status?.ready &&
     liveBrowser && splitReady && (!split || browser.active === liveBrowser.id);
   const viewBeforeBrowser = useRef(null);
   const browserDismissed = useRef(false);
-  const browserVisible = !tabsAway && !showHome && webPanes.length > 0;
+  const browserVisible = !desktopOpen && !showHome && webPanes.length > 0;
   const browserWasVisible = useRef(false);
   useEffect(() => {
     // Preserve the return destination until the last tab's removal is handled,
@@ -643,23 +634,27 @@ function App() {
     setDefaultDesktopRunning(false);
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
-  // An account browser, or a sign-in page for it, did not open: the browser
-  // page says why (browser-failure.mjs). 关闭 goes back to where the user was.
-  // account: whose browser it is, where the caller knows.
-  const showBrowserFailure = (error, retry, account) => {
-    const view = notificationViewRef.current;
-    setBrowserFailure(previous => ({
-      id: (previous?.id || 0) + 1, failure: browserFailureCard(error, Boolean(retry), account), retry,
-      // Run again from the card: where the user was before it.
-      back: view.browserFailed && previous?.back || { home: view.showHome, desktopOpen: view.desktopOpen, managementPage: view.managementPage },
-    }));
-    setManagementPage(""); setDesktopOpen(false); setHomePage(false);
+  // Where the user is, for what ends later: it goes to its own page only while
+  // they are still there.
+  const standing = () => {
+    const at = () => {
+      const view = notificationViewRef.current;
+      return JSON.stringify([view.showHome, view.desktopOpen, view.managementPage, view.settingsOpen, view.activeDesktopID, view.layout]);
+    };
+    const from = at();
+    return () => at() === from;
   };
-  const closeBrowserFailure = () => {
-    const back = browserFailure?.back;
-    setManagementPage(back?.managementPage || "");
-    setDesktopOpen(Boolean(back?.desktopOpen));
-    setHome(Boolean(back?.home));
+  // An account's browser that was refused, or that a sign-in opens on its way
+  // and could not: its own page says why (desktop-opening.mjs). account: whose
+  // it is, where the caller knows; else the failure says. retry: opens it
+  // again. show: false leaves the user where they are.
+  const showBrowserFailure = (error, { account, retry, show = true } = {}) => {
+    const { accountDesktops: model } = notificationViewRef.current;
+    const named = error.failure?.account;
+    const display = model.catalog?.instances?.find(item => item.browser_profile && account && item.account_id === account.id && !item.terminal_browser)
+      || catalogWindow(model.catalog, named)
+      || { account_id: account?.id, number: named?.number || account?.number, label: named?.label || account?.label || account?.email || "", browser_standalone: true };
+    model.failed(display, "browser", error, { retry, show });
   };
   const accountDesktops = useAccountDesktops(
     () => {setManagementPage(""); setHome(false); setDesktopOpen(true);},
@@ -670,7 +665,16 @@ function App() {
     status?.desktop_catalog_revision,
     handleDefaultDesktopRemoved,
     Boolean(status?.account_desktops_supported && (!running || status?.ready)),
-    showBrowserFailure,
+    {
+      read: () => ({ home, desktopOpen, managementPage }),
+      // Under another page only what lies beneath it changes.
+      restore: (back, shown) => {
+        if (shown) setManagementPage(back?.managementPage || "");
+        setDesktopOpen(open => open && Boolean(back?.desktopOpen));
+        if (shown || desktopOpen) setHome(Boolean(back?.home));
+      },
+    },
+    running,
   );
   useEffect(() => {
     if (!running) setDefaultDesktopRunning(false);
@@ -1169,12 +1173,17 @@ function App() {
     const result = await action("/browser/internal-page", { mode, id });
     if (result) showBrowserResult(result);
   };
-  // The account's own browser shows its sign-in (upstream 3fef1ebc).
-  const showLoginTab = async (result) => {
-    if (result.desktop_instance_id) {
-      const catalog = await accountDesktops.refresh(true);
-      const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
-      if (entry) await accountDesktops.act(entry, "focus");
+  // The account's own browser shows its sign-in (upstream 3fef1ebc): its page
+  // at once, waiting for the job that opens it. The link opens once, so a
+  // failure there has no 重新打开. shown: false leaves the user where they are.
+  const showLoginTab = async (result, shown = true) => {
+    const id = result.desktop_instance_id;
+    if (id) {
+      const desktops = notificationViewRef.current.accountDesktops;
+      const listed = catalog => catalog?.instances?.find(item => item.id === id);
+      const entry = listed(desktops.catalog) || listed(await desktops.refresh(true)) || { id, account_id: result.account_id, browser_standalone: true };
+      if (result.job) await desktops.openWindow(entry, "browser", async () => result.job, { show: shown, once: true });
+      else await desktops.act(entry, "focus");
       return;
     }
     showBrowserResult({
@@ -1229,29 +1238,29 @@ function App() {
   };
   // The account browser (upstream 3fef1ebc): an account's own Chromium in
   // the environment, on its route. A card without one gets it here.
-  // A sign-in's account browser shows in front.
-  const showAccountLogin = async (result, origin) => {
+  // A sign-in's account browser shows in front, for a user who still waits
+  // where the sign-in was asked for (here).
+  const showAccountLogin = async (result, origin, here = () => true) => {
     const id = result.browser_instance_id;
     const pending = { id, session: result.id, origin };
     loginReturn.current = pending;
     const catalog = await accountDesktops.refresh(true);
-    if (loginReturn.current !== pending) return;
+    if (loginReturn.current !== pending || !here()) return;
     const entry = catalog?.instances?.find(item => item.id === id);
     if (entry) await accountDesktops.act(entry, "focus");
   };
-  const openAccountBrowser = async (profile) => {
-    let entry = profile;
-    if (!profile.account_id) {
-      try {
-        entry = profile.browser_profile
-          ? { ...profile, id: profile.browser_instance_id || profile.desktop_instance_id, account_id: profile.id }
-          : await api("/claude-account-browsers", { account_id: profile.id });
-      } catch (error) {
-        showBrowserFailure(error, () => openAccountBrowser(profile), profile);
-        return undefined;
+  const openAccountBrowser = (profile) => {
+    const display = profile.account_id ? profile.id : profile.browser_profile ? profile.browser_instance_id || profile.desktop_instance_id : "";
+    if (display) return accountDesktops.act({ ...profile, id: display, account_id: profile.account_id || profile.id }, "browser");
+    // A card without one gets it here.
+    let made = null;
+    return accountDesktops.openWindow({ account_id: profile.id, number: profile.number, label: profile.label || profile.email, browser_standalone: true }, "browser", async (named) => {
+      if (!made) {
+        made = await api("/claude-account-browsers", { account_id: profile.id });
+        named(made);
       }
-    }
-    return accountDesktops.act(entry, "browser");
+      return api("/desktop-instances/" + made.id + "/browser", {});
+    });
   };
   // An account card's Claude Desktop: a running one shows; a stopped one, or
   // none yet, starts on the account's display, as 新建 Desktop does (the
@@ -1264,8 +1273,8 @@ function App() {
       return;
     }
     const entry = accountDesktops.catalog?.instances?.find(item => item.id === profile.desktop_instance_id);
-    if (entry?.running && !entry.browser_only) return accountDesktops.act(entry, "show");
-    return accountDesktops.act({ id: profile.id }, "start", false, true);
+    if (entry) return accountDesktops.act(entry, entry.running && !entry.browser_only ? "show" : "start");
+    return accountDesktops.act({ id: profile.id, number: profile.number, label: profile.label || profile.email }, "start", false, true);
   };
   // A Desktop window that listed its local sessions before 更换绑定账号
   // imported more restarts, that window only (upstream d9349f03).
@@ -1281,26 +1290,33 @@ function App() {
   };
   const cancelAccountLogin =() => api("/terminals/" + enrollmentID, undefined, "DELETE");
   // browserProfile: the sign-in opens in the account's own browser; no
-  // browser tab of Cage's is shown for it.
+  // browser tab of Cage's is shown for it. The browser is one step of it, after
+  // the route and the terminal: the page the sign-in was asked for on waits,
+  // and the browser's shows once it opened or could not.
   const authorizeAccount = async (id, proxyNode, proxyVia, browserProfile = false) => {
+    const here = standing();
+    try {
+      return await signInAccount(here, id, proxyNode, proxyVia, browserProfile);
+    } catch (error) {
+      if (!isBrowserFailure(error)) throw error;
+      showBrowserFailure(error, { account: claudeProfiles.accounts?.find(account => account.id === id), show: here(),
+        // Again on the browser's own page, which then is where the user waits.
+        retry: async () => void await signInAccount(standing(), id, proxyNode, proxyVia, browserProfile) });
+      return null;
+    }
+  };
+  const signInAccount = async (here, id, proxyNode, proxyVia, browserProfile) => {
     browserDismissed.current = false;
     const start = () => api("/terminals", {
       kind: "claude-login", background_login: true,
       ...(id ? { claude_account_id: id } : { login_proxy_node: proxyNode || "", ...(proxyNode ? { login_proxy_via: proxyVia || "" } : {}) }),
     });
-    let result;
-    try {
-      result = id ? await start() : await startLoginOnRoute({
-        start,
-        send: (input) => api("/claude-accounts", { action: "login_exit", proxy_node_id: proxyNode, proxy_via_id: proxyVia || "", ...input }),
-        confirm: (recovery) => confirm(accountRouteDialog(recovery)),
-        waitJob: (job) => waitForJob(api, job),
-      });
-    } catch (error) {
-      if (!isBrowserFailure(error)) throw error;
-      showBrowserFailure(error, () => authorizeAccount(id, proxyNode, proxyVia, browserProfile));
-      return null;
-    }
+    const result = id ? await start() : await startLoginOnRoute({
+      start,
+      send: (input) => api("/claude-accounts", { action: "login_exit", proxy_node_id: proxyNode, proxy_via_id: proxyVia || "", ...input }),
+      confirm: (recovery) => confirm(accountRouteDialog(recovery)),
+      waitJob: (job) => waitForJob(api, job),
+    });
     if (!result) return null;
     terminalListRevision.current++;
     accountLogin.current = result.id;
@@ -1311,7 +1327,7 @@ function App() {
     accountBrowserLogin.current = inAccountBrowser ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || id || "");
-    if (result.browser_instance_id) await showAccountLogin(result, browserProfile ? "browser" : "accounts");
+    if (result.browser_instance_id) await showAccountLogin(result, browserProfile ? "browser" : "accounts", here);
     if (inAccountBrowser) return result.id;
     const tab = browserSnapshot.current?.tabs?.find(t => t.id === browserSnapshot.current.active && t.login);
     if (tab) showBrowserResult(tab);
@@ -1421,12 +1437,13 @@ function App() {
       onClose={() => setTerminalChoice(null)}
       onSelect={(kind, accountId, autoHandoff, worktree) => {
         const { path, split: beside } = terminalChoice;
-        const create = () => createTerminal(path, kind, accountId, autoHandoff, beside, worktree).catch((e) => {
+        const create = () => createTerminal(path, kind, accountId, autoHandoff, beside, worktree);
+        const here = standing();
+        create().catch((e) => {
           // The account signs in first, and its browser did not open.
-          if (isBrowserFailure(e)) showBrowserFailure(e, create);
+          if (isBrowserFailure(e)) showBrowserFailure(e, { account: claudeProfiles.accounts?.find(account => account.id === accountId), retry: create, show: here() });
           else notify(e.message, "error");
         });
-        void create();
       }} />
   );
   const openEditor = async (path = workspace) => {
@@ -1744,7 +1761,9 @@ function App() {
   // The tool buttons of a failure card (failure-card.jsx). Each carries the
   // whole flow through: a start runs every stage to a ready environment, and
   // 重启环境 stops, waits for the stop to end, then starts.
-  const failureTool = async (name, failure = status.job?.failure) => {
+  // reopen: opens the window the card is about again, where that is not the
+  // default Desktop.
+  const failureTool = async (name, failure = status.job?.failure, { reopen } = {}) => {
     if (name === "account-exit") {
       setAccountSettings(failure?.target || "");
       setManagementPage("claude-accounts");
@@ -1800,7 +1819,9 @@ function App() {
       // cannot be read.
       const installed = await api("/claude-desktop").then(value => Boolean(value?.installed), () => undefined);
       if (!(await confirm(desktopInstallConfirm(installed)))) return TOOL_CANCELED;
-      return desktopFlow(api, "install", "start");
+      if (!reopen) return desktopFlow(api, "install", "start");
+      await desktopFlow(api, "install");
+      return reopen();
     }
     if (name === "update-desktop") return desktopFlow(api, "update", "start");
     if (name === "repair-desktop") return desktopFlow(api, "repair", "start");
@@ -1974,7 +1995,7 @@ function App() {
             const splitGroup = terminalGroupsRef.current.find(tree => containsPane(tree, activeRef.current));
             const waitForNeighbor = splitGroup && adjacentTerminal(splitGroup, activeRef.current,
               new Set(t.map(item => "terminal:" + item.id)));
-            if (browserDismissed.current && !activeExists && !waitForNeighbor && !browserFailedRef.current) setHome(true);
+            if (browserDismissed.current && !activeExists && !waitForNeighbor) setHome(true);
             if (activeExists || (!layoutRef.current.other && !waitForNeighbor))
               setActive(b.active || all[0]?.id || "");
           }
@@ -2070,7 +2091,6 @@ function App() {
     desktopOpen,
     viewingAccountDesktop,
     showHome,
-    browserFailed: browserFailed && !managementPage,
     safetyOpen,
     dialog: dialog || quitDialog,
     job: status?.job,
@@ -2368,7 +2388,7 @@ function App() {
         inTerminal,
         hasProjectDialog: Boolean(projectDialog),
         hasRename: Boolean(rename),
-        hasCurrentTab: Boolean(current) && !browserFailed,
+        hasCurrentTab: Boolean(current),
         desktopOpen,
         switchTabCount: switchTabs.length,
       });
@@ -2535,8 +2555,8 @@ function App() {
           rename
         )
           document.dispatchEvent(new Event("cage-close-modal"));
+        else if (desktopOpen && accountDesktops.openings[activeDesktopID]?.phase === "failed") accountDesktops.dismiss(activeDesktopID);
         else if (desktopOpen) setDesktopOpen(false);
-        else if (browserFailed) closeBrowserFailure();
         else if (current && tabActions(availability, current).close) await closeTab(current);
       }
       if (command === "quit") {
@@ -2588,8 +2608,8 @@ function App() {
     tabs,
     busy,
     active,
-    browserFailure,
-    browserFailed,
+    accountDesktops.openings,
+    activeDesktopID,
     connectionError,
     fatal,
     projectDialog,
@@ -3094,8 +3114,7 @@ function App() {
             onSessionPin={pinSession}
             onSessionRename={session => setRename({id:session.id, title:session.title, session:true})}
             saved={metadata}
-            active={managementPage || browserFailed ? "" : active}
-            browserFailed={!managementPage && browserFailed}
+            active={managementPage ? "" : active}
             home={!managementPage && showHome}
             availability={availability}
             ready={status.ready}
@@ -3286,6 +3305,7 @@ function App() {
               enrollmentAccountID={enrollmentAccountID}
               loginBrowsers={loginBrowsers}
               cancelLogin={cancelAccountLogin}
+              onTool={failureTool}
               ready={Boolean(status.ready)}
               availability={availability}
               visible={!settingsOpen && !managementPage}
@@ -3318,15 +3338,6 @@ function App() {
               <section className="pane-lane browser-lane browser-held">
                 <header className="chrome management-header">{sidebarButton()}<h1>{tr("浏览器")}</h1></header>
                 <div className="pane-body">{environmentVeilFor("browser")}</div>
-              </section>
-            )}
-            {browserFailed && (
-              <section className="pane-lane browser-lane">
-                <header className="chrome management-header">{sidebarButton()}<h1>{tr("浏览器")}</h1></header>
-                <div className="pane-body browser-failure">
-                  <FailureCard key={browserFailure.id} failure={browserFailure.failure} busy={Boolean(connectionError)} onClose={closeBrowserFailure}
-                    onTool={name => name === "reopen-browser" ? browserFailure.retry() : failureTool(name, browserFailure.failure)} />
-                </div>
               </section>
             )}
             {!storageRecovery && desktopOpen && desktopVeil && environmentVeilFor("desktop")}
@@ -3373,11 +3384,11 @@ function App() {
                   </section>
                 )}
                 <TerminalSplitView tree={visibleTerminalTree} active={active}
-                  visible={!tabsAway && !showHome && (terminal || panes.some(pane => pane.kind === "terminal"))}
+                  visible={!desktopOpen && !showHome && (terminal || panes.some(pane => pane.kind === "terminal"))}
                   onResize={(id, ratio) => setTerminalGroups(previous => resizeTerminalSplit(previous, id, ratio))}>
                   {positions => tabs.filter(t => t.kind === "terminal").map(tab => {
                     const bounds = positions?.get(tab.id);
-                    const visible = !tabsAway && !showHome && (positions ? Boolean(bounds) : panes.some(pane => pane.id === tab.id));
+                    const visible = !desktopOpen && !showHome && (positions ? Boolean(bounds) : panes.some(pane => pane.id === tab.id));
                     return <section key={tab.id} className={`pane-lane terminal-lane split-${paneSide(tab.id)}`}
                       style={bounds && { ...bounds, right: "auto", bottom: "auto" }}
                       data-terminal-pane={tab.id} data-focused={active === tab.id} hidden={!visible}

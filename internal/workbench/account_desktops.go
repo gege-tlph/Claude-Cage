@@ -83,6 +83,10 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			httpFailure(w, s.nameBrowserFailure(errAccountBrowserStopped, id), http.StatusConflict)
 			return
 		}
+		if action == "start" {
+			httpFailure(w, s.nameDesktopFailure(errAccountDesktopStopped, id), http.StatusConflict)
+			return
+		}
 		http.Error(w, "请先启动环境", 409)
 		return
 	}
@@ -146,8 +150,11 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	launch := s.launchRequest
-	if browser {
+	switch {
+	case browser:
 		launch = s.launchAccountBrowser
+	case action == "start":
+		launch = s.launchAccountDesktop
 	}
 	launch(w, r, "desktop-instance-"+action, func() error {
 		// Reload inside the job's operation lock. A draft can be removed or
@@ -216,7 +223,11 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.accountBrowserFailure(s.openAccountBrowserPage(ctx, owner, page), owner, id)
 		}
-		return s.changeAccountDesktop(ctx, id, owner, action)
+		err = s.changeAccountDesktop(ctx, id, owner, action)
+		if action == "start" {
+			return s.accountDesktopFailure(err, owner, id)
+		}
+		return err
 	})
 }
 
@@ -226,6 +237,16 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 // operation, as when every window of the workbench hears that the browser is
 // wanted (event account-browser): the request gets the job that opens it.
 func (s *Server) launchAccountBrowser(w http.ResponseWriter, r *http.Request, kind string, run func() error) {
+	s.launchAccountWindow(w, r, kind, run, func(display string) error { return s.nameBrowserFailure(errAccountBrowserBusy, display) })
+}
+
+// launchAccountDesktop is launchAccountBrowser for the start of a numbered
+// Desktop.
+func (s *Server) launchAccountDesktop(w http.ResponseWriter, r *http.Request, kind string, run func() error) {
+	s.launchAccountWindow(w, r, kind, run, func(display string) error { return s.nameDesktopFailure(errAccountDesktopBusy, display) })
+}
+
+func (s *Server) launchAccountWindow(w http.ResponseWriter, r *http.Request, kind string, run func() error, busy func(display string) error) {
 	target := r.PathValue("id")
 	job, err := s.submitJobWithTarget(requestInitiator(r), kind, target, run)
 	if errors.Is(err, errJobBusy) {
@@ -233,7 +254,7 @@ func (s *Server) launchAccountBrowser(w http.ResponseWriter, r *http.Request, ki
 			jsonReply(w, running)
 			return
 		}
-		httpFailure(w, s.nameBrowserFailure(errAccountBrowserBusy, target), http.StatusConflict)
+		httpFailure(w, busy(target), http.StatusConflict)
 		return
 	}
 	s.launchReply(w, job, err)
@@ -385,10 +406,13 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			case action == "browser":
 				return errAccountBrowserRoute
 			}
-			return errors.New("打开 Claude Desktop 失败，原因是此账号的线路网络还没有准备好。解决建议：重新打开；仍失败时导出诊断包。")
+			return errAccountDesktopRoute
 		}
 		if action == "browser" {
 			return errAccountBrowserStart
+		}
+		if action == "start" {
+			return accountDesktopStartFailure(err, string(output))
 		}
 		return errors.New("Desktop 操作失败，请确认已安装 Claude Desktop 并检查环境服务")
 	}

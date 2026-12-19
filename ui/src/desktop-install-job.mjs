@@ -13,9 +13,7 @@ export function desktopInstallJob(job) {
 }
 
 // Opening the default Desktop waits on the same page under the same veil,
-// without a bar, and is the page's own in the same way. A
-// numbered Desktop's pane appears only once it has started, so its opening
-// stays the workbench's.
+// without a bar, and is the page's own in the same way.
 export const DESKTOP_PAGE_JOBS = [...DESKTOP_INSTALL_JOBS, "claude-desktop-start"];
 
 export function desktopPageJob(job) {
@@ -49,16 +47,16 @@ export function appSessionAllowed(job, target) {
   return APP_SESSION_JOBS.includes(job.kind);
 }
 
-// Opening an account browser: the workbench waits for it as for a numbered
-// Desktop, but its failure is the browser page's (browser-failure.mjs) and
-// home does not repeat it.
-export function browserPageJob(job) {
-  return Boolean(job?.kind?.startsWith("desktop-instance-browser"));
+// Opening a numbered Desktop or an account's browser: its own page waits
+// under the veil and shows the failure, and its row in the sidebar says both
+// (desktop-opening.mjs). Closing one stays the workbench's.
+export function windowPageJob(job) {
+  return job?.kind === "desktop-instance-start" || Boolean(job?.kind?.startsWith("desktop-instance-browser"));
 }
 
 // pageJob: a job whose progress and failure one page owns.
 export function pageJob(job) {
-  return desktopPageJob(job) || appPageJob(job);
+  return desktopPageJob(job) || appPageJob(job) || windowPageJob(job);
 }
 
 // The install (下载并安装, 修复) holds the backend's operation lock

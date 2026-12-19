@@ -74,19 +74,11 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.op.Unlock()
-		a, err := s.accountBrowserForLink(owner, false)
-		if err == nil {
-			err = s.openAccountBrowserPage(r.Context(), a, input.URL)
+		if s.openLinkPage(w, r, owner, input.URL, false) {
+			terminal.mu.Lock()
+			terminal.loginRequested = time.Now()
+			terminal.mu.Unlock()
 		}
-		if err != nil {
-			requestError(w, s.accountBrowserFailure(err, a, owner))
-			return
-		}
-		terminal.mu.Lock()
-		terminal.loginRequested = time.Now()
-		terminal.mu.Unlock()
-		w.Header().Set("Cache-Control", "no-store")
-		jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
 		return
 	}
 	// An environment without account browsers (a server container) signs in

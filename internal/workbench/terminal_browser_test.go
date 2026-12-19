@@ -29,6 +29,20 @@ func replyFailure(t *testing.T, w *httptest.ResponseRecorder) usererror.Failure 
 	return f
 }
 
+// openFailure is why a sign-in page did not open: the request was refused, or
+// the job it started failed.
+func openFailure(t *testing.T, s *Server, w *httptest.ResponseRecorder) usererror.Failure {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		return replyFailure(t, w)
+	}
+	job := awaitJobIdle(t, &s.jobs)
+	if job.Kind != "desktop-instance-browser" || job.Failure == nil || job.Failure.Lead == "" || job.Failure.Reason == "" || job.Failure.Next == "" {
+		t.Fatalf("no failure in three parts: %+v", job)
+	}
+	return *job.Failure
+}
+
 // linkTestServer answers /take-link with the pages in links, each once, and
 // records the display every page opens in.
 func linkTestServer(t *testing.T) (s *Server, open func(link string) *httptest.ResponseRecorder, sent *[]string) {
@@ -68,7 +82,10 @@ func linkTestServer(t *testing.T) (s *Server, open func(link string) *httptest.R
 	}
 	return s, func(page string) *httptest.ResponseRecorder {
 		link = page
-		return request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"0f0e0d0c-0b0a-4908-8706-050403020100"}`, true)
+		w := request(s, "POST", "/api/browser/account-link", s.origin, `{"id":"0f0e0d0c-0b0a-4908-8706-050403020100"}`, true)
+		// The page opens in a job, which the reply does not wait for.
+		awaitJobIdle(t, &s.jobs)
+		return w
 	}, sent
 }
 
@@ -454,12 +471,12 @@ func TestBrowserFailureNamesTheRow(t *testing.T) {
 	} {
 		save(tc.card)
 		w := open(`{"url":"https://claude.ai/login"` + tc.link + `}`)
-		if f := replyFailure(t, w); f.Account == nil || *f.Account != tc.want || f.Lead != "打开账号浏览器失败" {
+		if f := openFailure(t, s, w); f.Account == nil || *f.Account != tc.want || f.Lead != "打开账号浏览器失败" {
 			t.Errorf("%s: %+v", tc.name, f)
 		}
 		// The text goes to the log.
-		if strings.Contains(w.Body.String(), tc.want.Label) {
-			t.Errorf("%s: the text names the account: %s", tc.name, w.Body.String())
+		if text := s.jobs.snapshot().Error; text == "" || strings.Contains(text, tc.want.Label) {
+			t.Errorf("%s: the text names the account: %s", tc.name, text)
 		}
 	}
 	list, err := s.loadClaudeAccounts()

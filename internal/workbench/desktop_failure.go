@@ -26,7 +26,7 @@ const (
 
 // errManualNetworkMissing: the account's 手动网络 is not there; its Desktop
 // does not open on the shared network instead (review S1, 2026-12-03).
-var errManualNetworkMissing = errors.New("打开 Claude Desktop 失败，原因是此账号的手动网络不存在。解决建议：在账号出口里选择代理节点或「跟随环境出口」。")
+var errManualNetworkMissing = usererror.Fail(openAccountDesktop, manualNetworkReason, manualNetworkNext, nil, usererror.ToolAccountExit)
 
 // desktopStartFailure reads what the guest's start script printed
 // (internal/cage claude-desktop-start.sh) before it failed (F1).

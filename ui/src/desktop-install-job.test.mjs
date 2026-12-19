@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { desktopInstallJob, desktopPageJob, lockBusy, sharedLockJob } from "./desktop-install-job.mjs";
+import { desktopInstallJob, desktopPageJob, lockBusy, pageJob, sharedLockJob, windowPageJob } from "./desktop-install-job.mjs";
 
 test("the Claude Desktop install, update and repair are the Desktop page's own", () => {
   for (const kind of ["claude-desktop-install", "claude-desktop-update", "claude-desktop-repair"]) {
@@ -27,6 +27,16 @@ test("opening the default Desktop is the Desktop page's too; closing it and numb
   assert.equal(desktopPageJob(null), false);
   // The bar is the install's alone.
   assert.equal(desktopInstallJob({ kind: "claude-desktop-start", running: true }), false);
+});
+
+test("opening a numbered Desktop or an account's browser is its own page's; closing one is not", () => {
+  for (const kind of ["desktop-instance-start", "desktop-instance-browser", "desktop-instance-browser-ip", "desktop-instance-browser-claude", "desktop-instance-browser-resume"]) {
+    assert.equal(windowPageJob({ kind, running: true }), true, kind);
+    assert.equal(pageJob({ kind, error: "x" }), true, kind + " failed");
+  }
+  for (const kind of ["desktop-instance-stop", "desktop-instance-reopen", "claude-desktop-start", "start", ""])
+    assert.equal(windowPageJob({ kind, running: true }), false, kind);
+  assert.equal(windowPageJob(null), false);
 });
 
 test("only the running install lets terminals, projects and the editor run (lockBusy)", () => {

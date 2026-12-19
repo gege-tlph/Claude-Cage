@@ -120,7 +120,7 @@ test("the project menu opens always: 置顶 and 外观 stay, the rest by their r
   row(canOpenEditor,    "✓·····✓·······✓✓··");
   row(canAddProject,    "✓✓··✓·✓·······✓✓··");
   row(canOpenProject,   "✓···✓·✓·······✓✓··");
-  row(canRefreshProjectFiles, "✓·····✓✓✓·····✓✓··");
+  row(canRefreshProjectFiles, "✓·····✓✓✓·✓···✓✓··");
 });
 
 test("Claude Desktop: the page, its actions, and a rename while stopped (B4)", () => {

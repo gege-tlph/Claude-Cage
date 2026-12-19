@@ -128,7 +128,7 @@ if [[ -x /usr/local/libexec/claude-desktop-program ]] && found=$(/usr/local/libe
   desktop_program=$found
 fi
 if [[ $action != browser ]]; then
-  test -x "$desktop_program"
+  test -x "$desktop_program" || { echo '请先安装 Claude Desktop'; exit 1; }
 else
   [[ $profile == persistent ]]
 fi

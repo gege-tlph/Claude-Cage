@@ -104,7 +104,8 @@ export function fallbackDesktopInstance(catalog) {
   return others.find((item) => item.running) || others[0] || null;
 }
 
-export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault = false) {
+// keeps(id): a window being opened that the catalog does not have yet stays.
+export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault = false, keeps = () => false) {
   if (!catalog?.instances) return oldPanes;
   if (!oldPanes.length) {
     if (!viewingDefault) return oldPanes;
@@ -118,7 +119,7 @@ export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault =
     const id = catalog.redirects?.[pane.id] || pane.id;
     // A removed default Desktop leaves the split (upstream #1585).
     if (id === "default" && !hasDefaultDesktop(catalog)) continue;
-    const item = catalog.instances.find((a) => a.id === id) || (pane.id === id && id === "default" ? pane : null);
+    const item = catalog.instances.find((a) => a.id === id) || (pane.id === id && (id === "default" || keeps(id)) ? pane : null);
     if (!item || seen.has(id)) continue;
     seen.add(id);
     updated.push(item);

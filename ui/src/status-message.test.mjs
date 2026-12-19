@@ -34,8 +34,13 @@ test("opening Claude Desktop says its step on the Desktop page only; its install
   // Its failure stays, as any job's does.
   assert.deepEqual(statusMessage({ job: { id: "d", kind: "claude-desktop-install", error: "x", stage: "安装 Claude Desktop 失败" }, running: true, ready: true }),
     { text: "安装 Claude Desktop 失败", tone: "fail", raw: "x" });
-  // Closing it, and opening a numbered Desktop, are not part of it.
-  for (const [kind, stage] of [["claude-desktop-stop", "关闭 Claude Desktop"], ["desktop-instance-start", "打开 Desktop"]])
+  // So are a numbered Desktop's and an account browser's, on their pages.
+  for (const [kind, stage] of [["desktop-instance-start", "打开 Claude Desktop"], ["desktop-instance-browser", "打开账号浏览器"]]) {
+    assert.deepEqual(statusMessage({ job: { id: "o", kind, running: true, stage }, running: true, ready: true }), { text: "", tone: "", raw: "" }, kind);
+    assert.equal(statusMessage({ job: { id: "o", kind, error: "x", stage: stage + "失败" }, running: true, ready: true }).tone, "fail", kind);
+  }
+  // Closing one is not part of it.
+  for (const [kind, stage] of [["claude-desktop-stop", "关闭 Claude Desktop"], ["desktop-instance-stop", "关闭 Desktop"]])
     assert.equal(statusMessage({ job: { id: "o", kind, running: true, stage } }).text, stage, kind);
 });
 

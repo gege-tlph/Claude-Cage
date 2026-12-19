@@ -43,8 +43,8 @@ var (
 	errAccountBrowserTaken = errors.New("授权 Code 失败，原因是登录身份已属于另一张账号卡片。解决建议：在账号浏览器中登录另一个账号后重新授权。")
 	// A Code login elsewhere is for an account that signs in in its browser.
 	errAccountBrowserElsewhere = errors.New("授权 Code 失败，原因是这个登录身份的账号使用账号浏览器。解决建议：在该账号卡片点「授权 Code」。")
-	// What opens the browser fails in three parts, drawn on the browser page
-	// (ui browser-failure.mjs); the tools name the buttons there.
+	// What opens the browser fails in three parts, drawn on the browser's page
+	// (ui window-failure.mjs); the tools name the buttons there.
 	errAccountBrowserExit    = usererror.Fail(openAccountBrowser, "原因是账号出口没有通过出口检查", "在「网络与代理」查看该节点，或在账号设置里换一个出口", nil, usererror.ToolAccountExit, usererror.ToolSettingsNetwork, usererror.ToolLog)
 	errAccountBrowserPage    = usererror.Fail(openAccountBrowser, "原因是账号浏览器没有响应", "关闭账号浏览器后重新打开", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserMissing = usererror.Fail(openAccountBrowser, "原因是此账号还没有账号浏览器", "在账号卡片点「账号浏览器」", nil)
@@ -54,8 +54,6 @@ var (
 	errAccountBrowserDesktop = usererror.Fail(openAccountBrowser, "原因是此账号的 Desktop 正在运行", "关闭此账号的 Desktop 后再打开", nil)
 	errAccountBrowserBusy    = usererror.Fail(openAccountBrowser, "原因是另一个操作仍在进行", "等它结束后重新打开", nil)
 	errAccountBrowserStopped = usererror.Fail(openAccountBrowser, "原因是环境没有运行", "启动环境后重新打开", nil, usererror.ToolStart)
-	// The account's Desktop is the default one: a browser display is none.
-	errAccountDesktopElsewhere = errors.New("打开 Claude Desktop 失败，原因是此账号的 Desktop 是默认 Desktop。解决建议：从默认 Desktop 打开。")
 	// The sign-in ended, or its page was opened over 15 minutes ago
 	// (desktop-auth-browser.py keeps it that long).
 	errAccountBrowserResume = usererror.Fail("返回授权页", "原因是这次授权已结束，或授权页已打开超过 15 分钟", "在账号卡片重新授权", nil)
@@ -419,30 +417,72 @@ func (s *Server) browserAccountLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.op.Unlock()
-	a, err := s.accountBrowserForLink(owner, link.Desktop)
-	if err == nil {
-		err = s.openAccountPage(r.Context(), a, link.URL, link.Desktop)
-	}
+	s.openLinkPage(w, r, owner, link.URL, link.Desktop)
+}
+
+// accountPageReply says in whose browser a sign-in page opens, and by which
+// job: the workbench shows that browser's page at once and waits there.
+type accountPageReply struct {
+	DesktopInstanceID string `json:"desktop_instance_id"`
+	AccountID         string `json:"account_id"`
+	Job               Job    `json:"job"`
+}
+
+// openLinkPage opens address in the browser of owner (accountBrowserForLink)
+// and replies before it has: the browser starts in a job of its own, which
+// waits for the operation lock the caller holds. It reports whether the job
+// was admitted.
+func (s *Server) openLinkPage(w http.ResponseWriter, r *http.Request, owner, address string, desktop bool) bool {
+	a, err := s.accountBrowserForLink(owner, desktop)
 	if err != nil {
 		requestError(w, s.accountBrowserFailure(err, a, owner))
-		return
+		return false
+	}
+	display := a.BrowserInstanceID
+	job, err := s.submitJobWithTarget(requestInitiator(r), "desktop-instance-browser", display, func() error {
+		// As accountDesktop reloads its account: the caller's lock was let go
+		// in between.
+		s.claudeAccounts.mu.Lock()
+		list, err := s.loadClaudeAccounts()
+		s.claudeAccounts.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		current := list.browserAccount(display)
+		if current == nil {
+			return s.accountBrowserFailure(errAccountBrowserRecord, a, owner)
+		}
+		return s.accountBrowserFailure(s.openAccountPage(s.operationContext(), *current, address, desktop), *current, owner)
+	})
+	if errors.Is(err, errJobBusy) {
+		err = s.nameBrowserFailure(errAccountBrowserBusy, owner)
+	}
+	if err != nil {
+		requestError(w, err)
+		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
+	jsonReply(w, accountPageReply{DesktopInstanceID: display, AccountID: a.ID, Job: job})
+	return true
 }
 
 // accountBrowserFailure is why the browser of a did not open, in three parts
-// for the browser page: an error from the steps before it (the route, the
-// display's files) too. The 账号出口 button opens the card of a, and goes
-// without one.
+// for the browser's page: an error from the steps before it (the route, the
+// display's files) too.
 func accountBrowserFailure(err error, a claudeAccount) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
 	f, ok := usererror.AsFailure(err)
 	if !ok || f.Lead == "" {
-		f = accountBrowserStepFailure(err)
+		f = accountStepFailure(openAccountBrowser, err)
 	}
+	return accountToolFailure(f, a)
+}
+
+// accountToolFailure gives the 账号出口 button of f the card of a to open, and
+// takes the button away without one.
+func accountToolFailure(f *usererror.Failure, a claudeAccount) *usererror.Failure {
 	if !slices.Contains(f.Tools, usererror.ToolAccountExit) {
 		return f
 	}
@@ -509,15 +549,16 @@ func (list *claudeAccountList) browserRow(owner string) (usererror.Account, bool
 	return usererror.Account{Number: entry.Number, Label: entry.Label}, true
 }
 
-// accountBrowserStepFailure names what stopped a step before the browser
-// opened, from an error that is a sentence of another operation.
-func accountBrowserStepFailure(err error) *usererror.Failure {
+// accountStepFailure names what stopped a step before an account's browser or
+// Desktop opened (action), from an error that is a sentence of another
+// operation.
+func accountStepFailure(action string, err error) *usererror.Failure {
 	exit := func(reason, next string) *usererror.Failure {
-		return usererror.Fail(openAccountBrowser, reason, next, err, usererror.ToolAccountExit, usererror.ToolSettingsNetwork)
+		return usererror.Fail(action, reason, next, err, usererror.ToolAccountExit, usererror.ToolSettingsNetwork)
 	}
 	switch {
 	case errors.Is(err, errAccountBrowserRecord):
-		return usererror.Fail(openAccountBrowser, "原因是账号记录已变化", "重新选择账号后再授权", err)
+		return usererror.Fail(action, "原因是账号记录已变化", "重新选择账号后再授权", err)
 	case errors.Is(err, managedproxy.ErrAccountViaNotApplied):
 		return exit("原因是此账号的线路还没有应用", "稍后再试，或在账号设置里点「应用」")
 	case errors.Is(err, managedproxy.ErrAccountExitGone):
@@ -529,7 +570,7 @@ func accountBrowserStepFailure(err error) *usererror.Failure {
 	case errors.Is(err, errAccountRouteFailed):
 		return exit("原因是此账号的线路网络还没有准备好", "重新打开；仍失败时导出诊断包")
 	}
-	return usererror.Unrecognized(openAccountBrowser, err.Error(), "重新打开；仍失败时导出诊断包", err, usererror.ToolDiagnostics, usererror.ToolLog)
+	return usererror.Unrecognized(action, err.Error(), "重新打开；仍失败时导出诊断包", err, usererror.ToolDiagnostics, usererror.ToolLog)
 }
 
 // checkAccountBrowserRoute runs, before the browser opens, the check the
