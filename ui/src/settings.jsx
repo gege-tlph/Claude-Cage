@@ -9,9 +9,6 @@ import { LanguageSettings } from "./language-settings";
 import { clientKeyboard, getClientContext, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
 import { shortcut, usesControl } from "./platform.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { CageLogo } from "./cage-logo.jsx";
-import { ProductName } from "./product-name.jsx";
 import {
   Bell,
   ChevronDown,
@@ -20,7 +17,6 @@ import {
   Check,
   RotateCcw,
   ChevronLeft,
-  House,
   Settings,
   SlidersHorizontal,
   Palette,
@@ -91,7 +87,6 @@ export function SettingsPanel({
   status,
   workspace = "",
   onClose,
-  onHome,
   onSaved,
   onConfirm,
   initialSection = "keyboard",
@@ -226,16 +221,11 @@ export function SettingsPanel({
     setError("");
     setFailure(null);
   };
-  // home: the Cage lite logo in the title bar leaves for 首页, as it does on
-  // the workbench; ‹ leaves for the page settings was opened from.
-  const close = async (home = false) => {
-    const leave = () => {
-      onClose();
-      if (home === true) onHome?.();
-    };
+  // ‹ leaves for the page settings was opened from.
+  const close = async () => {
     if (submitting) return;
     if (status.job?.running && jobId) {
-      leave();
+      onClose();
       return;
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
@@ -252,7 +242,7 @@ export function SettingsPanel({
         confirm: "放弃修改",
       }))
     )
-      leave();
+      onClose();
   };
   // carryOnAfter starts the environment when a failed start sent the user
   // here and it is still stopped; the settings page then closes.
@@ -555,40 +545,19 @@ export function SettingsPanel({
       previous?.focus?.();
     };
   }, []);
-  // With the Windows App's own title bar, the title bar keeps the workbench's
-  // logo row and the logo is the way out (to 首页), so settings needs no ‹ of
-  // its own there; 设置 stays at the top of the sidebar.
-  const titleSlot = document.documentElement.dataset.windowFrame === "custom" ? document.getElementById("titlebar-slot") : null;
-  const settingsHeading = titleSlot ? <>
-    {createPortal(<div className="titlebar-start">
-      <button id="settings-back" type="button" className="sidebar-brand titlebar-brand"
-        aria-label={tr("首页")} title={tr("首页")} onClick={() => close(true)}>
-        <CageLogo className="brand-logo" />
-        <ProductName />
-      </button>
-      {/* Where the workbench has its sidebar toggle: the way back, in sight. */}
-      <button type="button" className="icon-button titlebar-sidebar-toggle titlebar-home"
-        aria-label={tr("返回")} title={tr("返回")} onClick={() => close(true)}>
-        <House size={16} />
-      </button>
-    </div>, titleSlot)}
-    <h2>{tr("设置")}</h2>
-  </> : <>
-    <button
-      id="settings-back"
-      className="back-to-workspace"
-      aria-label={tr("返回")}
-      title={tr("返回")}
-      onClick={() => close()}
-    >
-      <ChevronLeft size={20} />
-    </button>
-    <h2>{tr("设置")}</h2>
-  </>;
   return (
     <section className="settings-page" aria-label={tr("设置")}>
       <aside ref={sidebar} className="settings-sidebar">
-        {settingsHeading}
+        <button
+          id="settings-back"
+          className="back-to-workspace"
+          aria-label={tr("返回")}
+          title={tr("返回")}
+          onClick={() => close()}
+        >
+          <ChevronLeft size={20} />
+        </button>
+        <h2>{tr("设置")}</h2>
         <nav aria-label={tr("设置分组")}>
           {sectionGroups.map((group, groupIndex) => (
             <div className="settings-nav-group" key={groupIndex}>
