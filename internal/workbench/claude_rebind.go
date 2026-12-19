@@ -137,7 +137,12 @@ func (s *Server) rebindClaudeAccount(parent context.Context, input claudeAccount
 		return nil, errClaudeAccessLost
 	}
 	if err != nil {
-		return nil, &accountProbeError{cause: err}
+		// A read the probe classified keeps its reason; route failures say theirs.
+		var probe *accountProbeError
+		if errors.As(err, &probe) || errors.Is(err, errAccountRouteFailed) || errors.Is(err, errUnsupportedAccountNetwork) {
+			return nil, err
+		}
+		return nil, &accountProbeError{cause: err, exitCode: -1}
 	}
 	m := &s.claudeAccounts
 	same := func(a *claudeAccount) bool {
