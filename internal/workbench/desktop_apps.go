@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
@@ -42,6 +44,22 @@ var linuxAppResolve string
 
 //go:embed linux-app-place.sh
 var linuxAppPlace string
+
+//go:embed linux-app-program.sh
+var linuxAppProgram string
+
+//go:embed linux-app-program.py
+var linuxAppProgramPython string
+
+// desktopAppProgramScript defines app_program (linux-app-program.sh) with
+// its finder packed beside it, for the installer and the opener.
+var desktopAppProgramScript = sync.OnceValue(func() string {
+	var packed bytes.Buffer
+	w, _ := zlib.NewWriterLevel(&packed, zlib.BestCompression)
+	_, _ = w.Write([]byte(linuxAppProgramPython))
+	_ = w.Close()
+	return "app_program_packed=" + base64.StdEncoding.EncodeToString(packed.Bytes()) + "\n" + linuxAppProgram
+})
 
 //go:embed linux-app-check.sh
 var linuxAppCheck string
@@ -291,7 +309,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + desktopAppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
 }
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
@@ -862,7 +880,7 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	if err != nil {
 		return err
 	}
-	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s %s", shellescape.Quote(linuxAppDesktop), t.id, action, mode, flags)
+	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s %s %s", shellescape.Quote(desktopAppProgramScript()+linuxAppDesktop), t.id, action, mode, flags)
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	var output bytes.Buffer
@@ -947,6 +965,41 @@ func desktopAppInstallFailure(title, action string, cause error, output string) 
 	return f.AlsoCause(cause)
 }
 
+// desktopAppProgramMissing is the reason for a release without a program
+// to run, from place_release's marker (linux-app-place.sh): how many
+// programs the folder of the plugin's program has when none of them is the
+// one to use, and whether a release stays in use.
+func desktopAppProgramMissing(output string) string {
+	programs, kept := -1, false
+	for _, line := range strings.Split(output, "\n") {
+		_, fields, ok := strings.Cut(line, "desktop-app-program-missing")
+		if !ok {
+			continue
+		}
+		for _, field := range strings.Fields(fields) {
+			if value, ok := strings.CutPrefix(field, "programs="); ok {
+				if n, err := strconv.Atoi(value); err == nil && n >= 0 {
+					programs = n
+				}
+			}
+			if field == "kept=1" {
+				kept = true
+			}
+		}
+	}
+	reason := "原因是新版本里没有插件声明的启动程序"
+	switch {
+	case programs == 0:
+		reason += "，同一目录里也没有别的程序"
+	case programs > 1:
+		reason += fmt.Sprintf("，同一目录里有 %d 个程序，无法确定用哪个", programs)
+	}
+	if kept {
+		reason += "（已保留原版本）"
+	}
+	return reason
+}
+
 // desktopAppScriptFailure reads the markers linux-app-install.sh prints for
 // the stops it makes itself.
 func desktopAppScriptFailure(stage string, cause error, output string) *usererror.Failure {
@@ -963,7 +1016,7 @@ func desktopAppScriptFailure(stage string, cause error, output string) *usererro
 		{"desktop-app-release-invalid", "原因是插件的版本解析程序给出的版本或地址无效", "在插件市场更新这个插件后重试"},
 		{"desktop-app-release-host", "原因是插件给出的下载地址不在它声明的下载站点内", "在插件市场更新这个插件后重试"},
 		{"desktop-app-package-invalid", "原因是下载的安装包无效", "重试"},
-		{"desktop-app-program-missing", "原因是新版本里没有插件声明的启动程序（已保留原版本）", "在插件市场更新这个插件后重试"},
+		{"desktop-app-program-missing", desktopAppProgramMissing(output), "在插件市场更新这个插件后重试"},
 	}
 	for _, m := range markers {
 		if strings.Contains(output, m.marker) {

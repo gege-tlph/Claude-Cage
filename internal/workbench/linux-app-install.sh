@@ -136,7 +136,9 @@ download() {
 }
 
 package=
-command_json=$app_command
+declared=$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])[0])' "$app_command")
+# program: the program the record names (app_program, linux-app-program.sh).
+program=
 case "$app_source" in
   apt)
     package=$app_package
@@ -180,6 +182,7 @@ case "$app_source" in
       fi
     fi
     version=$(dpkg-query -W -f='${Version}' "$package")
+    program=$(app_program package "$package" "$declared") || stop_with "desktop-app-program-missing programs=$program kept=0"
     ;;
   deb)
     step release
@@ -191,6 +194,7 @@ case "$app_source" in
     printf '正在安装 %s…\n' "$release_version"
     apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$temporary/app.deb"
     version=$(dpkg-query -W -f='${Version}' "$package")
+    program=$(app_program package "$package" "$declared") || stop_with "desktop-app-program-missing programs=$program kept=0"
     ;;
   archive)
     step release
@@ -199,9 +203,11 @@ case "$app_source" in
     root="/opt/desktop-apps/$app_id"
     current=$(sudo readlink "$root/current" 2>/dev/null || :)
     # The release in use is already the latest (in either of its folders,
-    # place_release): nothing to download, unless it is put in place again.
+    # place_release) and has its program: nothing to download, unless it is
+    # put in place again. The program may be one other than the plugin's.
     release_in_use=
-    if [[ $current == "releases/$release_version" || $current == "releases/$release_version@r" ]] && sudo test -d "$root/$current"; then
+    if [[ $current == "releases/$release_version" || $current == "releases/$release_version@r" ]] && sudo test -d "$root/$current" &&
+      program=$(app_program release "$root/$current" "$declared"); then
       release_in_use=1
     fi
     if [[ -z ${app_reinstall:-} && -n $release_in_use ]]; then
@@ -211,18 +217,24 @@ case "$app_source" in
       step unpack
       printf '正在解压 %s…\n' "$release_version"
       sudo install -d -m 0755 /opt/desktop-apps
-      program=$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])[0])' "$app_command")
       # place_release: linux-app-place.sh, before this script.
-      place_release "$root" "$temporary/app.archive" "$release_version" "$program"
+      place_release "$root" "$temporary/app.archive" "$release_version" "$declared"
+      program=$placed_program
     fi
-    command_json=$(python3 -I -c 'import json,sys
-command = json.loads(sys.argv[1])
-command[0] = sys.argv[2] + "/current/" + command[0]
-print(json.dumps(command))' "$app_command" "$root")
     version=$release_version
     ;;
   *) exit 2 ;;
 esac
+if [[ $program != "$declared" ]]; then
+  printf '启动程序：%s（插件声明 %s）\n' "$program" "$declared"
+fi
+if [[ $app_source == archive ]]; then
+  program="$root/current/$program"
+fi
+command_json=$(python3 -I -c 'import json,sys
+command = json.loads(sys.argv[1])
+command[0] = sys.argv[2]
+print(json.dumps(command))' "$app_command" "$program")
 step setup
 apt_files > "$temporary/apt-after"
 added=$(comm -13 "$temporary/apt-before" "$temporary/apt-after" | grep -vxF "/etc/apt/sources.list.d/desktop-app-$app_id.list" | grep -vxF "/usr/share/keyrings/desktop-app-$app_id.gpg" || :)

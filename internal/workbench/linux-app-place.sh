@@ -1,18 +1,20 @@
 # place_release ROOT ARCHIVE VERSION PROGRAM, for linux-app-install.sh: puts
 # an archive release of one plugin desktop application in ROOT
 # (/opt/desktop-apps/<id>) and turns ROOT/current to it. PROGRAM is the
-# command's program, relative to the release.
+# command's program, relative to the release; the one the release has
+# (app_program release, linux-app-program.sh) is left in placed_program.
 #
 # A release lives in releases/<version>. One put in place again while that
 # folder is in use goes beside it, in releases/<version>@r (@ is never in a
 # version, linux-app-resolve.sh), and back the next time. It is unpacked and
 # checked under names of its own first: until current turns, in one rename,
 # the release in use and current stay as they are, also when this stops
-# halfway. A release without PROGRAM stops with desktop-app-program-missing
+# halfway. A release without a program stops with desktop-app-program-missing
+# (programs: how many its folder has; kept: 1 when a release stays in use)
 # and changes nothing.
 place_release() {
   local root=$1 archive=$2 version=$3 program=$4
-  local current slot staging incoming source old same=
+  local current slot staging incoming source old same= found kept=0
   local -a entries
   current=$(sudo readlink "$root/current" 2>/dev/null || :)
   if [[ $current == "releases/$version" || $current == "releases/$version@r" ]]; then
@@ -42,10 +44,15 @@ place_release() {
   sudo chmod -R u+rwX,go+rX,go-w "$incoming"
   # Chromium-based applications need their sandbox helper set up as root.
   sudo find "$incoming" -maxdepth 3 -type f -name chrome-sandbox -exec chmod 4755 {} +
-  if ! sudo test -x "$incoming/$program"; then
+  if ! found=$(app_program release "$incoming" "$program"); then
     sudo rm -rf -- "$incoming"
-    stop_with desktop-app-program-missing
+    if [[ -n $current ]] && sudo test -d "$root/$current"; then
+      kept=1
+    fi
+    stop_with "desktop-app-program-missing programs=${found:-0} kept=$kept"
   fi
+  # shellcheck disable=SC2034 # read by linux-app-install.sh
+  placed_program=$found
   # Checked: the release takes its folder, never the one in use, and
   # current turns to it in one rename.
   sudo rm -rf -- "${root:?}/releases/$slot"

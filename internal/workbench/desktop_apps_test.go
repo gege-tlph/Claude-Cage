@@ -37,7 +37,7 @@ func TestDesktopAppInstanceIsNeutralAndStable(t *testing.T) {
 	if strings.Contains(id, "codex") {
 		t.Fatalf("instance %q names the plugin", id)
 	}
-	for name, script := range map[string]string{"session": linuxAppDesktop, "install": linuxAppResolve + linuxAppPlace + linuxAppInstall, "remove": linuxAppRemove, "check": linuxAppResolve + linuxAppCheck} {
+	for name, script := range map[string]string{"session": desktopAppProgramScript() + linuxAppDesktop, "install": desktopAppProgramScript() + linuxAppResolve + linuxAppPlace + linuxAppInstall, "remove": linuxAppRemove, "check": linuxAppResolve + linuxAppCheck} {
 		if regexp.MustCompile(`desktop-app-\$app_id|desktop-\$id|desktop-\$app_id`).FindString(script) == "" && name != "session" && name != "check" {
 			t.Fatalf("%s does not use the instance name", name)
 		}
@@ -143,7 +143,7 @@ func runInstaller(t *testing.T, target desktopAppTarget) (string, error) {
 	cmd := exec.Command("bash", "-s")
 	// The parts desktopAppInstallScript sends, without the privileged
 	// support setup: the resolver (linux-app-resolve.sh) precedes the install.
-	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + linuxAppResolve + linuxAppPlace + linuxAppInstall)
+	cmd.Stdin = strings.NewReader(cage.ToolInstallPrelude() + "\ncage_curl_download() { : > \"$1\"; }\n" + variables + desktopAppProgramScript() + linuxAppResolve + linuxAppPlace + linuxAppInstall)
 	cmd.Env = append(os.Environ(), "HOME="+stubs, "PATH="+stubs+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
