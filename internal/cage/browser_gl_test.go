@@ -55,9 +55,9 @@ func TestBrowserGLStep(t *testing.T) {
 	root := t.TempDir()
 	settled := `printf 'MESA_GL_VERSION_OVERRIDE=4.5\nMESA_GLSL_VERSION_OVERRIDE=450\n'`
 	for _, step := range []struct{ name, answer, want string }{
-		{"a driver that reaches 4.3", settled, browserGLVariables},
+		{"a driver that reaches 4.3 to 4.5", settled, browserGLVariables},
 		{"the same again", settled, browserGLVariables},
-		{"no answer", ":", ""},
+		{"no answer, as from a driver that reaches 4.6", ":", ""},
 		{"settled once more", settled, browserGLVariables},
 		{"the card cannot be asked", "return 1", ""},
 		{"still not", "return 1", ""},

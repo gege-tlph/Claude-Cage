@@ -113,10 +113,14 @@ SETTLED = {'MESA_GL_VERSION_OVERRIDE': '4.5', 'MESA_GLSL_VERSION_OVERRIDE': '450
 
 
 class BrowserGLTest(unittest.TestCase):
-    def test_the_virtual_gpu_from_4_3_on(self):
-        for core in ((4, 3), (4, 4), (4, 5), (4, 6)):
+    def test_the_virtual_gpu_from_4_3_to_4_5(self):
+        for core in ((4, 3), (4, 4), (4, 5)):
             self.assertEqual(gn.browser_gl(ZINK, core), SETTLED, core)
         self.assertEqual(gn.browser_gl('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))', (4, 3)), SETTLED)
+
+    def test_from_4_6_on_the_programs_report_the_drivers(self):
+        for core in ((4, 6), (4, 7), (5, 0)):
+            self.assertEqual(gn.browser_gl(ZINK, core), {}, core)
 
     def test_below_4_3_the_programs_keep_theirs(self):
         self.assertEqual(gn.browser_gl('virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))', (4, 2)), {})
@@ -185,7 +189,7 @@ class MainTest(unittest.TestCase):
                          (0, 'MESA_GL_VERSION_OVERRIDE=4.5\nMESA_GLSL_VERSION_OVERRIDE=450\n', '', [True]))
 
     def test_nothing_to_write(self):
-        for answer in (None, ('Mesa', ZINK, None), ('Mesa', ZINK, (4, 2)), ('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)', (4, 5))):
+        for answer in (None, ('Mesa', ZINK, None), ('Mesa', ZINK, (4, 2)), ('Mesa', ZINK, (4, 6)), ('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)', (4, 5))):
             self.assertEqual(self.run_main(['browser-gl'], answer), (0, '', '', [True]), answer)
 
     def test_the_card_cannot_be_asked(self):

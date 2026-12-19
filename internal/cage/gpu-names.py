@@ -15,8 +15,8 @@ them, as Chromium does, stays near 55 frames a second whatever the display's
 refresh rate. Without them it paces by the display's mode.
 
 The guest's Chromium-based programs (its browsers and Claude Desktop) report
-OpenGL 4.5 on such a card where its driver makes a core profile of 4.3 or
-newer (browser_gl). Mesa's version variables do it, in the environment of
+OpenGL 4.5 on such a card where its driver makes a core profile of 4.3 to 4.5,
+and its own version where it makes 4.6 (browser_gl). Mesa's version variables do it, in the environment of
 those programs only; every start asks the card again and writes them down for
 the places that start the programs (/run/gpu-display/browser-gl.env).
 
@@ -127,12 +127,14 @@ def configuration(driver_vendor, driver_renderer):
 
 # The OpenGL version the Chromium-based programs report on the virtual GPU,
 # and the core profile its driver must reach without help for them to. At 4.3
-# all the driver lacks for 4.5 is GL_ARB_buffer_storage; a driver that goes
-# past 4.5 reports 4.5 as well. Below 4.3 (a host that draws through
-# Direct3D 12 gives 4.2) more than that is missing, and the programs report
-# the version they have.
+# all the driver lacks for 4.5 is GL_ARB_buffer_storage. Below 4.3 (a host
+# that draws through Direct3D 12 gives 4.2) more than that is missing, and the
+# programs report the version they have.
 BROWSER_GL = (4, 5)
 BROWSER_GL_FROM = (4, 3)
+# A driver that makes this profile gives the programs what real cards do: they
+# report it as it is.
+BROWSER_GL_OWN = (4, 6)
 
 # The core profiles asked for, newest first.
 CORE_PROFILES = ((4, 6), (4, 5), (4, 4), (4, 3), (4, 2), (4, 1), (4, 0), (3, 3), (3, 2))
@@ -144,10 +146,10 @@ MESA_VERSION_VARIABLES = ('MESA_GL_VERSION_OVERRIDE', 'MESA_GLSL_VERSION_OVERRID
 def browser_gl(driver_renderer, core):
     """Mesa's variables for the Chromium-based programs, as {name: value}: on
     the virtual GPU whose driver, under the renderer name it gives itself,
-    makes the core profile CORE ((major, minor)) of BROWSER_GL_FROM or newer,
-    BROWSER_GL with its shading language; {} for another driver, an older
-    profile or none known."""
-    if card(driver_renderer) is None or not core or tuple(core) < BROWSER_GL_FROM:
+    makes the core profile CORE ((major, minor)) of BROWSER_GL_FROM or newer
+    but below BROWSER_GL_OWN, BROWSER_GL with its shading language; {} for
+    another driver, an older or a newer profile or none known."""
+    if card(driver_renderer) is None or not core or not BROWSER_GL_FROM <= tuple(core) < BROWSER_GL_OWN:
         return {}
     major, minor = BROWSER_GL
     return {'MESA_GL_VERSION_OVERRIDE': f'{major}.{minor}', 'MESA_GLSL_VERSION_OVERRIDE': f'{major}{minor}0'}
