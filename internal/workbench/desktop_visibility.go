@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
@@ -121,7 +122,8 @@ func (s *Server) changeBrowserVisibility(show bool) error {
 // from the catalog and use the same last-viewer rule as the main display.
 type accountBrowserView struct {
 	displayViewDemand
-	generation int // guarded by mu
+	generation  int       // guarded by mu
+	hiddenSince time.Time // guarded by op
 }
 
 func (s *Server) accountBrowserView(id string) *accountBrowserView {
@@ -137,12 +139,23 @@ func (s *Server) observeAccountBrowser(id string, generation int) {
 	v.mu.Unlock()
 	if changed {
 		v.reset()
-		v.background(func(show bool) error { return s.changeAccountBrowserVisibility(id, show) })
+		v.background(s.accountVisibility(id, v))
 	}
 }
 
 func (s *Server) acquireAccountBrowser(id string) (func(), error) {
-	return s.accountBrowserView(id).acquire(func(show bool) error { return s.changeAccountBrowserVisibility(id, show) })
+	v := s.accountBrowserView(id)
+	return v.acquire(s.accountVisibility(id, v))
+}
+
+func (s *Server) accountVisibility(id string, v *accountBrowserView) func(bool) error {
+	return func(show bool) error {
+		err := s.changeAccountBrowserVisibility(id, show)
+		if err == nil && !show {
+			v.hiddenSince = time.Now()
+		}
+		return err
+	}
 }
 
 func (s *Server) changeAccountBrowserVisibility(id string, show bool) error {
@@ -172,4 +185,55 @@ func accountBrowserVisibilityScript(id string, show bool) string {
 	return script + `pid=$(systemctl show --property=MainPID --value desktop-` + id + `.service)
 test "${pid:-0}" -gt 1 || exit 0
 sudo -n nsenter --target "$pid" --mount --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/python3 -I - ` + strconv.FormatBool(show) + " " + run + " <<'PY'\n" + linuxDesktopVisibility + "\nPY\n"
+}
+
+// Claim one opportunity per idle period. Never wait for a transition or
+// hold either lock across the guest command.
+func (v *accountBrowserView) takeIdle(now time.Time) bool {
+	if !v.op.TryLock() {
+		return false
+	}
+	defer v.op.Unlock()
+	if !v.known || v.shown || v.hiddenSince.IsZero() || now.Sub(v.hiddenSince) < 2*time.Minute {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.viewers != 0 {
+		return false
+	}
+	v.hiddenSince = time.Time{}
+	return true
+}
+
+// Use the existing resource observation, at most one account per round.
+// The optional cgroup v2 hint targets cold cache without requesting swap.
+// Containers without delegated reclaim and older kernels can decline it.
+func (s *Server) trimIdleBrowser(parent context.Context) {
+	var checked bool
+	s.accountBrowserViews.Range(func(key, value any) bool {
+		if !checked {
+			status, err := cage.ReadResourceStatus(s.instanceDir())
+			if err != nil || !(status.HostPressure || (status.Pressure && time.Since(status.ObservedAt) <= 10*time.Second)) {
+				return false
+			}
+			checked = true
+		}
+		id := key.(string)
+		if !validClaudeID(id) || !value.(*accountBrowserView).takeIdle(time.Now()) {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		_, _ = s.guestQuick(ctx, idleBrowserReclaim(id))
+		return false
+	})
+}
+
+func idleBrowserReclaim(id string) string {
+	return `run=/run/desktop-` + id + `
+group=/sys/fs/cgroup/system.slice/desktop-` + id + `.service
+test -f "$run/browser-only" && test -f "$run/hidden-windows.json" && test -f "$group/memory.reclaim" || exit 0
+awk '$1=="file" {f=$2} $1=="shmem" {s=$2} END {exit !(f-s >= 33554432)}' "$group/memory.stat" || exit 0
+printf '32M swappiness=0\n' | sudo -n /usr/bin/tee "$group/memory.reclaim" >/dev/null`
 }

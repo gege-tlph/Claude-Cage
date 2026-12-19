@@ -306,3 +306,73 @@ func TestAccountBrowserVisibilityScriptRunsInsideTheUnit(t *testing.T) {
 		t.Fatalf("ran without the unit: %s", got)
 	}
 }
+
+func TestAccountBrowserMemoryPressureSkipsActiveAndRecentlyHidden(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	s.accountBrowserUpdate = func(string, bool) error { return nil }
+	release, err := s.acquireAccountBrowser(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.accountBrowserView(id)
+	future := time.Now().Add(10 * time.Minute)
+	if v.takeIdle(future) {
+		t.Fatal("active display selected for reclaim")
+	}
+	release()
+	if err := v.apply(s.accountVisibility(id, v)); err != nil {
+		t.Fatal(err)
+	}
+	if v.takeIdle(time.Now()) {
+		t.Fatal("short switch evicted the warm working set")
+	}
+	if !v.takeIdle(future) || v.takeIdle(future.Add(time.Hour)) {
+		t.Fatal("an idle account should be trimmed once per hidden period")
+	}
+}
+
+// Only a minimized browser-only display with at least 32 MiB of file cache
+// beyond shared memory is asked to drop cache, and never to swap.
+func TestIdleBrowserReclaimAsksOnlyForColdCache(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	id := strings.Repeat("d", 24)
+	run, group := filepath.ToSlash(t.TempDir()), filepath.ToSlash(t.TempDir())
+	script := strings.NewReplacer("/run/desktop-"+id, run, "/sys/fs/cgroup/system.slice/desktop-"+id+".service", group).Replace(idleBrowserReclaim(id))
+	// sudo records what it would write.
+	written := filepath.Join(t.TempDir(), "written")
+	stubs := "sudo() { { printf '%s: ' \"$*\"; cat; } > '" + filepath.ToSlash(written) + "'; }\n"
+	reclaim := func() string {
+		t.Helper()
+		os.Remove(written)
+		out, err := exec.Command(bash, "--noprofile", "--norc", "-c", stubs+script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		data, _ := os.ReadFile(written)
+		return strings.TrimSpace(string(data))
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(group, "memory.reclaim", "")
+	write(group, "memory.stat", "anon 1000\nfile 50331648\nshmem 16777216\n")
+	write(run, "hidden-windows.json", "{}")
+	if got := reclaim(); got != "" {
+		t.Fatalf("a display with Desktop was trimmed: %s", got)
+	}
+	write(run, "browser-only", "")
+	if got := reclaim(); got != "-n /usr/bin/tee "+group+"/memory.reclaim: 32M swappiness=0" {
+		t.Fatalf("cold cache not trimmed: %q", got)
+	}
+	write(group, "memory.stat", "anon 1000\nfile 50331648\nshmem 16777217\n")
+	if got := reclaim(); got != "" {
+		t.Fatalf("trimmed under 32 MiB of cache: %s", got)
+	}
+}
