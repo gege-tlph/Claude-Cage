@@ -106,6 +106,25 @@ try {
         this.input = install();
         rfb.focus();
       },
+      // A Windows WebView2 shell: text records what the guest held when it
+      // was handed on, as an account types ASCII text as keys.
+      installWebView() {
+        this.input.dispose();
+        window.chrome = { webview: {} };
+        options.mode = () => "native";
+        this.inserted = [];
+        options.insertText = (text) => {
+          const count = new Map();
+          for (const p of packets.filter(p => p[0] === 4)) {
+            const sym = ((p[4] << 24) | (p[5] << 16) | (p[6] << 8) | p[7]) >>> 0;
+            count.set(sym, (count.get(sym) || 0) + (p[1] ? 1 : -1));
+          }
+          this.inserted.push({ text, held: [...count].filter(([, n]) => n > 0).map(([sym]) => sym) });
+          return Promise.resolve();
+        };
+        this.input = install();
+        rfb.focus();
+      },
       installComposition() {
         this.input.dispose();
         options.tabId = () => "tab-1";
@@ -478,6 +497,63 @@ try {
     ], side + " must be released before plain Backspace");
     await clear();
   }
+  // Windows AltGr through Chromium's trusted key events and the real noVNC
+  // keyboard: a synthetic ControlLeft and AltRight at the same time, then the
+  // key with ctrlKey and altKey.
+  await page.evaluate(() => probe.installWebView());
+  const altGrCDP = await page.context().newCDPSession(page);
+  const sendKey = (type, key, code, modifiers, extra) =>
+    altGrCDP.send("Input.dispatchKeyEvent", { type, key, code, modifiers, ...extra });
+  const Alt = 1, Ctrl = 2;
+  const vk = { KeyQ: 81, KeyE: 69, Digit2: 50, Digit7: 55, Period: 190, ArrowLeft: 37 };
+  const altGrChord = async ({ key, code, text, hold = 0, alt = "Alt" }) => {
+    const now = Date.now() / 1000;
+    await sendKey("rawKeyDown", "Control", "ControlLeft", Ctrl, { windowsVirtualKeyCode: 17, location: 1, timestamp: now });
+    await sendKey("rawKeyDown", alt, "AltRight", Ctrl | Alt, { windowsVirtualKeyCode: 18, location: 2, timestamp: now });
+    if (hold) await page.waitForTimeout(hold);
+    await sendKey(text ? "keyDown" : "rawKeyDown", key, code, Ctrl | Alt,
+      { windowsVirtualKeyCode: vk[code], ...(text && { text, unmodifiedText: text }) });
+    await sendKey("keyUp", key, code, Ctrl | Alt, { windowsVirtualKeyCode: vk[code] });
+    await sendKey("keyUp", alt, "AltRight", Ctrl, { windowsVirtualKeyCode: 18, location: 2 });
+    await sendKey("keyUp", "Control", "ControlLeft", 0, { windowsVirtualKeyCode: 17, location: 1 });
+    // noVNC sends a Control it held back for AltGr detection after 100 ms.
+    await page.waitForTimeout(200);
+  };
+  const balanced = list => {
+    const count = new Map();
+    for (const { sym, down } of list) count.set(sym, (count.get(sym) || 0) + (down ? 1 : -1));
+    return [...count.values()].every(value => value === 0);
+  };
+  // Typed quickly and with AltGr held past noVNC's Control timer.
+  for (const [alt, hold, key, code] of [
+    ["Alt", 0, "@", "KeyQ"], ["Alt", 150, "@", "KeyQ"], ["AltGraph", 0, "@", "KeyQ"],
+    ["AltGraph", 150, "@", "KeyQ"], ["Alt", 150, "{", "Digit7"], ["Alt", 0, "@", "Digit2"], ["Alt", 0, "€", "KeyE"],
+  ]) {
+    const label = `AltGr(${alt}, ${hold} ms)+${code}`;
+    await clear();
+    await page.evaluate(() => { probe.inserted.length = 0; });
+    await altGrChord({ alt, hold, key, code, text: key });
+    assert.deepEqual(await page.evaluate(() => probe.inserted), [{ text: key, held: [] }], label + " must be one text with no key held");
+    const wire = await keys();
+    // AltGraph reaches noVNC as ISO_Level3_Shift, released before the text.
+    assert.ok(!wire.some(({ sym }) => [0xffe9, 0xffea, key.codePointAt(0)].includes(sym)), label + " sent Alt or the symbol as a key");
+    assert.ok(balanced(wire), label + " left a key held");
+  }
+  assert.equal(await target.inputValue(), "", "the textarea must not keep a second symbol");
+  // Ctrl+right Alt with keys that produce no layout text stays a shortcut.
+  for (const [key, code, symbol, text] of [["ArrowLeft", "ArrowLeft", 0xff51], ["q", "KeyQ", 0x71, "q"], [".", "Period", 0x2e, "."]]) {
+    await clear();
+    await page.evaluate(() => { probe.inserted.length = 0; });
+    await altGrChord({ key, code, text });
+    const wire = await keys();
+    const pressed = wire.filter(({ down }) => down).map(({ sym }) => sym);
+    assert.deepEqual(pressed.slice(0, 2).sort((a, b) => a - b), [0xffe3, 0xffea], `Ctrl+Alt+${key} lost a modifier`);
+    assert.deepEqual(pressed.slice(2), [symbol], `Ctrl+Alt+${key}`);
+    assert.ok(balanced(wire), `Ctrl+Alt+${key} left a key held`);
+    assert.deepEqual(await page.evaluate(() => probe.inserted), [], `Ctrl+Alt+${key} must not insert text`);
+  }
+  await altGrCDP.detach();
+  await clear();
   await page.evaluate(() => probe.input.dispose());
   assert.deepEqual(errors, []);
   console.log(
@@ -511,6 +587,8 @@ try {
           "inactive view",
           "reconnect and disposal",
           "a lost Windows key release",
+          "WebView2 AltGr @ { € typed once with no modifier held, quick or held past noVNC's Control timer",
+          "Ctrl+right Alt+ArrowLeft, q and . keep Control, Alt and the key",
         ],
         limitation:
           "Covers the Chromium composition engine and simulated event sequences; native macOS IME and guest rendering require separate acceptance.",
