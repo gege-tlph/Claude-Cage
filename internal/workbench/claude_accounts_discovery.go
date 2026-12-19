@@ -41,6 +41,9 @@ type claudePanelAccount struct {
 	// DesktopImportFailure: why the import of its Desktop's local Code
 	// sessions chosen then did not run (desktopImportLogin, …).
 	DesktopImportFailure string `json:"desktop_import_failure,omitempty"`
+	// LanguageMismatch: the exit the account's browser goes out through,
+	// when its country does not match the browser language (language_exit.go).
+	LanguageMismatch *languageExit `json:"language_mismatch,omitempty"`
 }
 
 type claudePanel struct {
@@ -229,6 +232,10 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	}
 	pending := s.pendingAccountRoutes(list.Accounts) // asks the core: not under the lock
 	store, storeErr := managedproxy.Load(s.profile)
+	var language languageJudge
+	if cfg, cfgErr := loadConfig(s.configPath); cfgErr == nil {
+		language = s.languageJudge(cfg)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list, err = s.loadClaudeAccounts()
@@ -249,6 +256,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		a.Notices = notices[a.guestID()]
 		a.RoutePending = a.ProxyNodeID != "" && pending[a.route()]
 		a.FerryExitOff = storeErr == nil && s.ferryExitStopped(store, a.ProxyNodeID)
+		a.LanguageMismatch = language.account(a.claudeAccount)
 	}
 	return view, list, nil
 }

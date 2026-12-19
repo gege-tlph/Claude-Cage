@@ -2,12 +2,10 @@ package workbench
 
 import (
 	"regexp"
-	"strings"
 	"time"
 	_ "time/tzdata"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
-	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 var accountLanguagePattern = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
@@ -45,18 +43,7 @@ func accountRegionOverrides(profile, nodeID string, preferences Preferences) (tz
 	if nodeID == "" || (!preferences.AutoTimezone && !preferences.AutoLanguage) {
 		return "", ""
 	}
-	var country, timezone string
-	if loc, ok := cage.LoadNodeLocation(profile, nodeID); ok {
-		country, timezone = loc.CountryCode, loc.Timezone
-	}
-	if country == "" {
-		if store, err := managedproxy.Load(profile); err == nil {
-			// A route through a chosen 前置 has its exit's policy.
-			if policy, ok := store.ExitPolicies[store.AccountExit(nodeID)]; ok {
-				country = strings.ToUpper(strings.TrimSpace(policy.CountryCode))
-			}
-		}
-	}
+	country, timezone := accountExitRegion(profile, nodeID)
 	if preferences.AutoTimezone && timezone != "" && timezone != "Local" {
 		if _, err := time.LoadLocation(timezone); err == nil {
 			tz = timezone
