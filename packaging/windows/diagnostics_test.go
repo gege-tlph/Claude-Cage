@@ -326,3 +326,154 @@ func probedImages(t *testing.T, body string) []string {
 	}
 	return images
 }
+
+// Issue #488 (report of 12-03): an installer moved out of a Low-labelled
+// download folder runs at low integrity. Every exclusive-write probe then
+// fails with 5 (access denied), and the installer said the program file was
+// in use; with no installation the staging step failed with
+// gettempfilename:5. Only 32 and 33 mean another program holds an image; any
+// other error is reported with its code, and a low-integrity installer stops
+// in .onInit before either step.
+func TestProbeTellsBusyFromNotWritable(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	languagesAt := strings.Index(text, `!include "CageInstallerLanguages.nsh"`)
+	for _, name := range []string{"DeniedImage", "DeniedImageJson", "ProbeError", "InstallerIntegrity"} {
+		at := strings.Index(text, "\nVar "+name+"\n")
+		if at < 0 || at > languagesAt {
+			t.Fatalf("Var %s must be declared before the language strings that use it", name)
+		}
+	}
+
+	probe := macroBody(t, text, "ProbeStopped FILE")
+	loopEnd := strings.Index(probe, "${Loop}")
+	keep := strings.Index(probe, "StrCpy $ProbeError $2")
+	restore := strings.Index(probe[max(keep, 0):], "Pop $2\n    Pop $1")
+	if loopEnd < 0 || keep < loopEnd || restore < 0 {
+		t.Fatal("the probe's Win32 error must be kept before $2 is restored")
+	}
+	sharing := strings.Index(probe, "${If} $ProbeError == 32\n      ${OrIf} $ProbeError == 33")
+	busy := strings.Index(probe, `StrCpy $BusyImage "${FILE}"`)
+	other := strings.Index(probe, "${Else}\n        StrCpy $DeniedImage \"${FILE}\"")
+	if sharing < 0 || busy < sharing || other < busy {
+		t.Fatal("only sharing and lock violations may report an image as in use")
+	}
+	if !strings.Contains(probe, `!searchreplace CAGE_DENIED_IMAGE_JSON "${FILE}" "\" "\\"`) ||
+		!strings.Contains(probe, `StrCpy $DeniedImageJson "${CAGE_DENIED_IMAGE_JSON}"`) {
+		t.Fatal("the image that cannot be written needs a JSON-escaped copy")
+	}
+	if !strings.Contains(probe, "${If} $BusyImage == \"\"\n  ${AndIf} $DeniedImage == \"\"") {
+		t.Fatal("probing must stop at the first busy or unwritable image")
+	}
+	for _, name := range []string{"CheckStopped FILE", "ProbeApplicationStopped"} {
+		body := macroBody(t, text, name)
+		reset := strings.Index(body, `StrCpy $DeniedImageJson ""`)
+		first := strings.Index(body, "!insertmacro ProbeStopped")
+		if reset < 0 || first < 0 || reset > first {
+			t.Fatalf("%s must clear the previous unwritable image before probing", name)
+		}
+	}
+
+	const notWritable = `StrCpy $HelperExit "application_file_not_writable/$DeniedImageJson:$ProbeError"`
+	check := macroBody(t, text, "CheckStopped FILE")
+	denied := strings.Index(check, "${ElseIf} $DeniedImage != \"\"")
+	if denied < 0 || !strings.Contains(check[denied:], notWritable) {
+		t.Fatal("CheckStopped does not report an unwritable image apart from a busy one")
+	}
+	uninstall := check[denied:]
+	for _, want := range []string{"Call un.WriteInstallDiagnostic", `Abort "$(CageUninstallWriteDenied)"`, `Abort "$(CageSetupWriteDenied)"`, "$(CageSetupWriteDeniedFix)\" /SD IDOK"} {
+		if !strings.Contains(uninstall, want) {
+			t.Fatalf("CheckStopped's unwritable branch lacks %s", want)
+		}
+	}
+
+	section := sectionBody(t, text, `Section "Cage" Main`)
+	recheck := strings.Index(section, "!insertmacro ProbeApplicationStopped")
+	again := strings.Index(section, "${If} $DeniedImage != \"\"")
+	if recheck < 0 || again < recheck {
+		t.Fatal("rechecking_running_application ignores an unwritable image")
+	}
+	rest := section[again:]
+	record := strings.Index(rest, notWritable)
+	written := strings.Index(rest, "Call WriteInstallDiagnostic")
+	finish := strings.Index(rest, "Call FinishCancelledUpgrade")
+	abort := strings.Index(rest, `Abort "$(CageSetupWriteDenied)"`)
+	if record < 0 || written < record || finish < written || abort < finish {
+		t.Fatal("an unwritable image at rechecking_running_application must be recorded before the upgrade is cancelled")
+	}
+
+	// The record stays JSON with the escaped image and the error code.
+	plain := `{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"$UnpackReport}`
+	for _, image := range []string{"Cage.exe", `resources\runtime\qemu\qemu-system-x86_64.exe`} {
+		helperExit := strings.NewReplacer("$DeniedImageJson", strings.ReplaceAll(image, `\`, `\\`), "$ProbeError", "5").
+			Replace("application_file_not_writable/$DeniedImageJson:$ProbeError")
+		line := strings.NewReplacer("$InstallPhase", "checking_destination", "$InstallOutcome", "failed",
+			"$HelperExit", helperExit, "$UnpackReport", "").Replace(plain)
+		var decoded map[string]string
+		if err := json.Unmarshal([]byte(line), &decoded); err != nil {
+			t.Fatalf("record for %q is not JSON: %v", image, err)
+		}
+		if decoded["helperExit"] != "application_file_not_writable/"+image+":5" {
+			t.Fatalf("record for %q decoded as %v", image, decoded)
+		}
+	}
+
+	integrity := functionBody(t, text, "InstallerIntegrity")
+	if !strings.Contains(integrity, "advapi32::GetTokenInformation(p -4, i 25,") || !strings.Contains(integrity, "advapi32::GetSidSubAuthority(") {
+		t.Fatal("InstallerIntegrity must read TokenIntegrityLevel of this process")
+	}
+	onInit := functionBody(t, text, ".onInit")
+	call := strings.Index(onInit, "Call InstallerIntegrity")
+	low := strings.Index(onInit, "${AndIf} $InstallerIntegrity < 8192")
+	exit := strings.Index(onInit, `StrCpy $HelperExit "installer_low_integrity/$InstallerIntegrity"`)
+	box := strings.Index(onInit, `MessageBox MB_ICONSTOP "$(CageSetupLowIntegrity)$\r$\n$(CageSetupLowIntegrityFix)" /SD IDOK`)
+	quit := strings.Index(onInit[max(box, 0):], "Quit")
+	directory := strings.Index(onInit, "Call SetDefaultInstallDirectory")
+	if call < 0 || low < call || exit < low || box < exit || quit < 0 || directory < box {
+		t.Fatal("a low-integrity installer must record and stop in .onInit before choosing a directory")
+	}
+	if !strings.Contains(onInit[low-60:low], `${If} $InstallerIntegrity != ""`) {
+		t.Fatal("an unknown integrity level must not stop the installer")
+	}
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]string{
+		"CageSetupWriteDenied":     {"安装失败，原因是", "Couldn't install: "},
+		"CageUninstallWriteDenied": {"卸载失败，原因是", "Couldn't uninstall: "},
+		"CageSetupWriteDeniedFix":  {"解决建议：", "Suggestion: "},
+		"CageSetupLowIntegrity":    {"安装失败，原因是", "Couldn't install: "},
+		"CageSetupLowIntegrityFix": {"解决建议：", "Suggestion: "},
+	}
+	seen := map[string]int{}
+	for _, line := range strings.Split(string(languages), "\n") {
+		for name, prefix := range want {
+			for i, lang := range []string{"${LANG_SIMPCHINESE}", "${LANG_ENGLISH}"} {
+				head := "LangString " + name + " " + lang + ` "`
+				if rest, ok := strings.CutPrefix(line, head); ok {
+					seen[name]++
+					if !strings.HasPrefix(rest, prefix[i]) {
+						t.Fatalf("%s does not start with %q: %s", name, prefix[i], line)
+					}
+					if strings.Contains(name, "WriteDenied") && !strings.HasSuffix(name, "Fix") &&
+						(!strings.Contains(line, "$DeniedImage") || !strings.Contains(line, "$ProbeError")) {
+						t.Fatalf("%s must name the image and the error code: %s", name, line)
+					}
+					if name == "CageSetupLowIntegrity" && !strings.Contains(line, "$InstallerIntegrity") {
+						t.Fatalf("%s must show the integrity level: %s", name, line)
+					}
+				}
+			}
+		}
+	}
+	for name := range want {
+		if seen[name] != 2 {
+			t.Fatalf("%s needs exactly a Chinese and an English string, found %d", name, seen[name])
+		}
+	}
+}
