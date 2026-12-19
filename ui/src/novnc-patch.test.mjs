@@ -340,3 +340,27 @@ test("relay commit waits behind earlier input and completes before Enter", async
   await p.rfb._cageInputChain;
   assert.deepEqual(p.keys, [[0xff0d, true]]);
 });
+
+test("the keyboard target releases a key noVNC still holds with the keysym it pressed, once (#1830)", async (t) => {
+  const RFB = await loadRFB(t);
+  if (!RFB) return;
+  const sent = [];
+  const rfb = Object.create(RFB.prototype);
+  Object.assign(rfb, {
+    _keyboard: { ungrab() {} }, _canvas: new EventTarget(), _rfbConnectionState: "connected", _viewOnly: false,
+    _handleKeyEvent: (sym, code, down) => sent.push([sym, code, down]),
+  });
+  const target = new EventTarget();
+  const release = rfb.cageSetKeyboardTarget(target);
+  t.after(() => rfb._keyboard.ungrab());
+  const key = (type, value, code, location) =>
+    target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }),
+      { key: value, code, location, getModifierState: () => false }));
+  key("keydown", "Meta", "MetaLeft", 1);
+  assert.equal(release("MetaRight"), undefined, "a key noVNC does not hold sends nothing");
+  assert.equal(release("MetaLeft"), 0xffeb);
+  assert.equal(release("MetaLeft"), undefined);
+  // The system's late release, if it comes, is not repeated either.
+  key("keyup", "Meta", "MetaLeft", 1);
+  assert.deepEqual(sent, [[0xffeb, "MetaLeft", true], [0xffeb, "MetaLeft", false]]);
+});

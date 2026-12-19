@@ -99,6 +99,28 @@ if [[ $scope == stop ]]; then
   fi
   exit 0
 fi
+# A login waiting for this account's browser (desktop-auth-browser.py) ends
+# as soon as this start fails. A failed unit takes its runtime directory, so
+# the result is kept in the profile; a start that succeeds clears it.
+program=
+starting=
+finish_launch() {
+  local status=$?
+  if [[ $action == browser ]]; then
+    if [[ $status != 0 || -n $starting ]]; then
+      touch "$base/browser-start.failed" 2>/dev/null || :
+    else
+      rm -f -- "$base/browser-start.failed" || :
+    fi
+  fi
+  if [[ -n $starting ]]; then
+    sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :
+  fi
+  if [[ -n $program ]]; then
+    rm -f -- "$program"
+  fi
+}
+trap finish_launch EXIT
 # The program Claude Desktop runs now (cage.ClaudeDesktopProgram); an
 # environment whose components predate it has the package's own name only.
 desktop_program=/usr/bin/claude-desktop
@@ -147,11 +169,14 @@ if [[ "${CAGE_ACCOUNT_LANGUAGE:-}" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; th
   props+=("--property=Environment=account_language=${CAGE_ACCOUNT_LANGUAGE}")
 fi
 program=$(mktemp "$base/session.XXXXXX")
-trap 'rm -f -- "$program"' EXIT
 printf 'desktop_program=%q\n' "$desktop_program" >"$program"
 cat >>"$program" <<'SESSION'
 set -euo pipefail
 umask 077
+# The session prepares the display, then runs this program again with --apps
+# under the display's input bridge (see below).
+stage=session
+if [[ ${1:-} == --apps ]]; then stage=apps; shift; fi
 base=$1
 code=$2
 profile=${3:-legacy}
@@ -159,6 +184,9 @@ action=${4:-start}
 # The unit's notification socket, kept from every process before the
 # application's window (see the unit's command below).
 ready_socket=${5:-}
+# The applications' language, found while preparing the display.
+desktop_lang=${6:-}
+prepare_display() {
 if [[ $code == default ]]; then
   config="$base/code"
 else
@@ -183,20 +211,6 @@ work_home=$HOME
 export HOME="$base/home" XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID
 rm -f "$XDG_RUNTIME_DIR/stopping"
-app=
-# shellcheck disable=SC2329
-on_term() {
-  if [[ -n "$app" ]]; then
-    kill -TERM "$app" 2>/dev/null || :
-  fi
-  if [[ -f "$XDG_RUNTIME_DIR/stopping" ]]; then
-    rm -f "$XDG_RUNTIME_DIR/stopping"
-    exit 0
-  fi
-  trap - TERM
-  kill -TERM "$$"
-}
-trap on_term TERM
 export PATH=/usr/bin:/bin XDG_CURRENT_DESKTOP=Openbox
 mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
 # Give the login browser the same profile, network namespace and callback
@@ -376,8 +390,32 @@ if [[ -x /usr/local/libexec/desktop-files ]]; then
   test -S "$XDG_RUNTIME_DIR/files.sock"
   export GTK_USE_PORTAL=1
 fi
-notify=$ready_socket
 cd "$HOME"
+}
+# One input bridge per display, started once X is ready and before either
+# application: the account browser and Desktop both type through it. The
+# applications inherit the prepared environment and this account's bus.
+if [[ $stage == session ]]; then
+  prepare_display
+  if [[ -x /usr/local/libexec/input-session ]]; then
+    exec /usr/local/libexec/input-session /bin/bash "$0" --apps "$base" "$code" "$profile" "$action" "$ready_socket" "$desktop_lang"
+  fi
+fi
+notify=$ready_socket
+app=
+# shellcheck disable=SC2329
+on_term() {
+  if [[ -n "$app" ]]; then
+    kill -TERM "$app" 2>/dev/null || :
+  fi
+  if [[ -f "$XDG_RUNTIME_DIR/stopping" ]]; then
+    rm -f "$XDG_RUNTIME_DIR/stopping"
+    exit 0
+  fi
+  trap - TERM
+  kill -TERM "$$"
+}
+trap on_term TERM
 if [[ $profile == persistent ]]; then
   touch "$XDG_RUNTIME_DIR/account-browser"
   if [[ $action == browser ]]; then touch "$XDG_RUNTIME_DIR/browser-only"; fi
@@ -403,8 +441,6 @@ fi
 # Desktop emits the active identity from its native account provider after
 # the renderer confirms the login. Keep the filtered stream in the unit's
 # private, ephemeral runtime directory; no callback or cookie is inspected.
-input_session=()
-if [[ -x /usr/local/libexec/input-session ]]; then input_session=(/usr/local/libexec/input-session); fi
 lang_args=()
 if [[ -n "${desktop_lang:-}" ]]; then lang_args=("--lang=${desktop_lang}"); fi
 # The neutral launcher renames the audio and input socket paths the client
@@ -414,7 +450,7 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 if [[ $action == browser ]]; then
   app=$browser_pid
 else
-  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "$desktop_program" "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
+  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${client_runtime[@]+"${client_runtime[@]}"} "$desktop_program" "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
   app=$!
 fi
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
@@ -428,8 +464,8 @@ if [[ $code != default ]]; then
   /usr/local/libexec/claude-account history-share "$code" >/dev/null 2>&1 || :
 fi
 user=$(id -un)
-ok=
-trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
+# Until the unit is ready (and its browser listens), leaving stops it.
+starting=1
 # No limit of its own: waits while the unit starts or runs (see desktop_start
 # in /usr/local/lib/desktop-start.sh). TimeoutStartSec is the default
 # Desktop's (cage.ClaudeDesktopStartTimeout): a slow computer starts both
@@ -453,4 +489,4 @@ if [[ $profile == persistent ]]; then
     sleep .1
   done
 fi
-ok=1
+starting=

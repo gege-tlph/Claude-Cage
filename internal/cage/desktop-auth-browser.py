@@ -197,6 +197,10 @@ MAX_ADDRESS = 8192
 # Shown in the terminal when a page for an account cannot open: there is no
 # other browser it may use, as that would leave the account's route.
 ACCOUNT_BROWSER_CLOSED = "在账号浏览器中打开页面失败，原因是账号浏览器没有运行。解决建议：在账号卡片点「账号浏览器」后重试。"
+# Shown when the account's browser, started for the waiting page, failed.
+ACCOUNT_BROWSER_START_FAILED = "在账号浏览器中打开页面失败，原因是账号浏览器没能启动。解决建议：在账号卡片点「账号浏览器」，按提示处理后重新授权。"
+# account_opener's result for ACCOUNT_BROWSER_START_FAILED; the process exits 1.
+BROWSER_START_FAILED = 3
 
 
 def browser_address(address):
@@ -220,6 +224,17 @@ def send_account_address(path, address, login_id="", action="open"):
         connection.sendall(data)
         connection.shutdown(socket.SHUT_WR)
         return 0 if connection.recv(1) == b"1" else 1
+
+
+def browser_failure_time(account):
+    # linux-account-desktop.sh marks a failed start of this account's browser
+    # in its profile (a failed unit loses its runtime directory). Only a new
+    # mark counts, even one made while request_workbench was running.
+    marker = Path.home() / ".local/share/desktop-profiles" / account / "browser-start.failed"
+    try:
+        return marker.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def account_opener(args):
@@ -250,10 +265,14 @@ def account_opener(args):
     # opens. An interactive /login can outlive that browser by hours.
     if args[0] != "--stdin" and (not path.exists() or not login_id and sign_in(urlsplit(data))):
         browser_address(data)
+        previous_failure = browser_failure_time(account)
         requested = request_workbench("--account-id", account, "--account-browser")
         if requested and not path.exists():
             deadline = time.monotonic() + 45
             while not path.exists() and time.monotonic() < deadline:
+                failure = browser_failure_time(account)
+                if failure is not None and failure != previous_failure:
+                    return BROWSER_START_FAILED
                 time.sleep(0.1)
     return send_account_address(path, data, login_id)
 
@@ -456,6 +475,9 @@ if __name__ == "__main__":
             result = account_opener(args[1:])
             if result == 1:
                 print(ACCOUNT_BROWSER_CLOSED, file=sys.stderr)
+            elif result == BROWSER_START_FAILED:
+                print(ACCOUNT_BROWSER_START_FAILED, file=sys.stderr)
+                result = 1
             sys.exit(result)
         sys.exit(main(args[0]) if len(args) == 1 else 2)
     except (OSError, ValueError):
