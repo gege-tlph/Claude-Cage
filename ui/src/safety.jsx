@@ -9,12 +9,14 @@ import {
   ArrowUpRight,
   Copy,
   Settings,
+  SlidersHorizontal,
   ChevronDown,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
-import { interruptionReason, networkState, reportForSharing } from "./safety-state.mjs";
+import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing } from "./safety-state.mjs";
+import { openSettingsSection } from "./failure-flows.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -73,6 +75,13 @@ export function SafetyPanel({
     report = safety.report;
   const busy = Boolean(status.job?.running),
     online = network.mode === "open";
+  // 加密 DNS 不可用: under its name the failed endpoints with their reasons
+  // and the suggestion; the button opens 加密 DNS in 网络与代理 and checks it.
+  const dns = network.warning ? dnsFailure(safety.gate, tr) : null;
+  const checkDNS = () => {
+    onSettings("network");
+    openSettingsSection("dns-check");
+  };
   const passed =
     report?.checks?.filter((c) => c.critical && c.state === "passed").length ||
     0;
@@ -159,8 +168,8 @@ export function SafetyPanel({
       }
     >
       <div className="modal-body safety-body">
-        <div className={`safety-summary ${network.mode}`}>
-          {online ? (
+        <div className={`safety-summary ${networkDot(network)}`}>
+          {online && !dns ? (
             <ShieldCheck size={27} />
           ) : network.mode === "checking" ? (
             <LoaderCircle size={27} className="spin" />
@@ -171,12 +180,20 @@ export function SafetyPanel({
             <h3>{tr(network.label)}</h3>
             {status.network_interruption && (network.mode === "closed" || network.mode === "checking") && !status.network_paused
               ? <InterruptionDetails interruption={status.network_interruption} status={status} tr={tr} />
-              : summaryMessage && <p>{summaryMessage}</p>}
+              : dns ? <>
+                {/* The reason stands on its own line: capitalized in English. */}
+                {dns.reason && <p>{dns.reason.charAt(0).toUpperCase() + dns.reason.slice(1)}</p>}
+                <p className="safety-next"><span>{tr("解决建议")}{tr("：")}</span>{dns.next}</p>
+              </>
+                : summaryMessage && <p>{summaryMessage}</p>}
           </div>
-          <button className="text-button" onClick={() => onSettings("network")}>
+          {dns ? <button className="text-button" onClick={checkDNS}>
+            <SlidersHorizontal size={15} />
+            {tr("检查加密 DNS")}
+          </button> : <button className="text-button" onClick={() => onSettings("network")}>
             <Settings size={15} />
             {tr("出口规则")}
-          </button>
+          </button>}
         </div>
         {(error || notice) && (
           <div

@@ -146,6 +146,17 @@ code, pre, kbd, samp {
 .safety-summary.open > svg {
   color: var(--success);
 }
+/* Open but unwell (加密 DNS 不可用): the warning's color, still. */
+.safety-summary.warning {
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
+  background: color-mix(in srgb, var(--warning) 5%, var(--chrome));
+}
+.safety-summary.warning > svg {
+  color: var(--warning);
+}
+.safety-summary .safety-next > span {
+  color: var(--muted);
+}
 .safety-summary > div {
   flex: 1;
 }
@@ -2644,6 +2655,10 @@ svg {
   background: var(--success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
+.status-dot.warning {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
+}
 .status-dot.checking {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
@@ -3496,6 +3511,9 @@ svg {
 /* Status uses a check shape and text as well as the existing success token. */
 .environment-shield.healthy {
   color: var(--success);
+}
+.environment-shield.warning {
+  color: var(--warning);
 }
 .environment-summary {
   display: flex;
