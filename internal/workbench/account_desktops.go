@@ -45,6 +45,8 @@ type desktopEntry struct {
 	// BrowserRunning: a window of the account's own browser is open, apart
 	// from its Desktop; the card shows 浏览器运行中 only then.
 	BrowserRunning bool `json:"browser_running,omitempty"`
+	// Crash: the window ended by itself and was not opened since.
+	Crash *desktopCrash `json:"crash,omitempty"`
 	// ImportedSessions: the local Code sessions imported after this window
 	// listed its sessions (更换绑定账号); it shows them once reopened.
 	ImportedSessions int `json:"imported_sessions,omitempty"`

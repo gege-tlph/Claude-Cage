@@ -8,6 +8,8 @@
 // "failed", account, failure, work, back }. work sends the request that opens
 // it, again for 重新打开; null where it cannot be sent twice. back is where the
 // user was before it opened: { home, desktopOpen, managementPage, panes }.
+// crash: the window had opened and ended by itself, and the run that was it
+// (window-failure.mjs withCrashes).
 
 // A window whose display is not known yet (a new Desktop, an account's first
 // browser) has an id of the workbench's until the controller names it.

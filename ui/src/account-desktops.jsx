@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useRef, useState, useEffect, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -58,7 +58,8 @@ import {
   anyOpening, beginOpening, catalogWithOpenings, endOpening, failOpening, isAccountBrowser, isProvisional, keepsPane,
   moveOpening, openingAttempt, panesAfterClose, provisionalID, windowState,
 } from "./desktop-opening.mjs";
-import { isReopen, windowFailure } from "./window-failure.mjs";
+import { isReopen, windowFailure, withCrashes } from "./window-failure.mjs";
+import { closedFailure, closeFailures, useClosedFailures } from "./closed-failures";
 import { FailureCard } from "./failure-card";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
@@ -125,7 +126,7 @@ function DesktopAccountLabel({ account, close }) {
   </Monitor>;
   return <>
     {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
-    <span className="account-desktop-label">{desktopLabel(account, masked)}</span>
+    <span className="account-desktop-label">{desktopLabel(account, masked) || desktopTitle(account, masked)}</span>
   </>;
 }
 
@@ -209,12 +210,16 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const [panes, setPanes] = useState([]);
   const [pending, setPending] = useState("");
   // The windows being opened and those that did not open (desktop-opening.mjs).
-  const [openings, setOpeningsState] = useState({});
-  const openingsRef = useRef(openings);
+  const [opened, setOpeningsState] = useState({});
+  const openingsRef = useRef(opened);
   const setOpenings = useCallback((change) => {
     openingsRef.current = change(openingsRef.current);
     setOpeningsState(openingsRef.current);
   }, []);
+  // With them, those that ended by themselves and have no card closed for it.
+  const closedCards = useClosedFailures();
+  const openings = useMemo(() => running ? withCrashes(opened, catalog, (id) => closedFailure(closedCards, id).run) : opened,
+    [opened, catalog, closedCards, running]);
   const provisional = useRef(0);
   // A window's first id, kept as its pane's key once the controller names its
   // display, so the pane stays mounted.
@@ -287,10 +292,13 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const showing = (id) => Boolean(visibleRef.current) && panesRef.current.some((pane) => pane.id === id);
   // 关闭 on a window that did not open. A browser's goes back to the page it
   // came from, and its row goes; a Desktop's page stays, with 未启动. Over a
-  // picture that still runs only the card goes.
+  // picture that still runs only the card goes, as on one that ended by itself.
   function dismiss(id) {
     const opening = openingsRef.current[id];
-    if (!opening) return;
+    if (!opening) {
+      if (openings[id]?.crash) closeFailures(id, { run: openings[id].crash });
+      return;
+    }
     const account = catalogRef.current?.instances?.find((item) => item.id === id);
     setOpenings((old) => endOpening(old, id));
     if (account?.running || opening.kind !== "browser" && !isProvisional(id)) return;
@@ -353,6 +361,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }
   // 重新打开 on a failure's card: the same page waits again.
   async function reopen(id) {
+    const ended = openings[id];
+    if (ended?.crash && !openingsRef.current[id]) return void await act(ended.account, ended.kind === "browser" ? "browser" : "start");
     const { account, kind, work } = openingsRef.current[id] || {};
     if (!work || lock.current) return;
     lock.current = true;
@@ -579,11 +589,11 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
     {browsers.map((a) => {
       const active = Boolean(selected) && panes.some((p) => p.id === a.id);
       const name = title(a) || tr("账号浏览器");
-      const failed = openings[a.id]?.phase === "failed";
+      const failed = openings[a.id]?.phase === "failed", crashed = Boolean(openings[a.id]?.crash);
       const working = pending === a.id || openings[a.id]?.phase === "opening";
       return <div className={`account-desktop-row ${active ? "active" : ""}`} key={model.paneKey(a.id)}>
         <button type="button" className="sidebar-link" title={name}
-          aria-label={name + rowState(tr, { working, failed })} aria-pressed={active}
+          aria-label={name + rowState(tr, { working, failed, crashed })} aria-pressed={active}
           disabled={Boolean(pending) || !showable} onClick={() => model.act(a, "show")}
           onContextMenu={focusRowActions}
           onKeyDown={(event) => { if (event.key === "F10" && event.shiftKey) focusRowActions(event); }}>
@@ -655,6 +665,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     const isSoleRunning = isDefaultSole ? isDefaultRunning : Boolean(sole.running);
     // The default Desktop opens in the workbench's job (defaultOpening).
     const soleOpening = isDefaultSole ? defaultOpening : openings[sole.id]?.phase;
+    const soleCrashed = !isDefaultSole && Boolean(openings[sole.id]?.crash);
     const isSolePending = Boolean(pending && pending === (sole?.id || "default")) || soleOpening === "opening";
     const flatSelected = Boolean(desktopShown);
     const hasCustomDefault = Boolean(
@@ -686,7 +697,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             onKeyDown={(event) => {
               if (event.key === "F10" && event.shiftKey) focusRowActions(event);
             }}
-            aria-label={soleOpening === "failed" ? "Claude Desktop" + rowState(tr, { failed: true }) : undefined}
+            aria-label={soleOpening === "failed" ? "Claude Desktop" + rowState(tr, { failed: true, crashed: soleCrashed }) : undefined}
           >
             <Monitor size={17} />
             Claude Desktop
@@ -804,7 +815,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
               const active = selected && panes.some((p) => p.id === a.id);
               const failed = openings[a.id]?.phase === "failed";
               const working = pending === a.id || openings[a.id]?.phase === "opening";
-              const state = " " + tr(working ? "· 处理中" : failed ? "· 打开失败" : a.running ? "· 运行中" : "· 未启动");
+              const state = " " + tr(working ? "· 处理中" : failed ? openings[a.id].crash ? "· 意外退出" : "· 打开失败" : a.running ? "· 运行中" : "· 未启动");
               return (
                 <div className={`account-desktop-row ${active ? "active" : ""}`} key={model.paneKey(a.id)}>
                   <button

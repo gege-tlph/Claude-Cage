@@ -5,7 +5,8 @@ import { useSyncExternalStore } from "react";
 // that ended by itself (run). Kept outside the page, so closed stays closed
 // when the page is opened again, and the application's row in the sidebar
 // drops its mark with the card. key: "default" for Claude Desktop,
-// "<plugin>/<app>" for a plugin's application.
+// "<plugin>/<app>" for a plugin's application, the instance's id for an
+// account's browser and a numbered Desktop.
 const NONE = Object.freeze({ job: "", op: "", run: "" });
 let closed = {};
 const listeners = new Set();

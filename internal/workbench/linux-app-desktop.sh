@@ -453,8 +453,10 @@ trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&
 # in /usr/local/lib/desktop-start.sh). TimeoutStartSec is the default
 # Desktop's (cage.ClaudeDesktopStartTimeout): a slow computer starts both
 # alike.
+# A unit that failed stays loaded, so the workbench can read how it ended;
+# the next start clears it (reset-failed above).
 . /usr/local/lib/desktop-start.sh
-desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --unit="$unit" --service-type=notify \
+desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --unit="$unit" --service-type=notify \
   --property="User=$user" --property="RuntimeDirectory=$unit" --property=RuntimeDirectoryMode=0700 \
   --property=NotifyAccess=all --property=TimeoutStartSec=180 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \

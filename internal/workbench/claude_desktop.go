@@ -62,7 +62,11 @@ installed=bool(package and package[0]=='install ok installed')
 state=run('systemctl','is-active','desktop-session.service')
 shown,memory={},0
 if state=='failed':
-    shown=dict(line.split('=',1) for line in run('systemctl','show','--property=Result,ExecMainStatus,InvocationID','desktop-session.service').splitlines() if '=' in line)
+    shown=dict(line.split('=',1) for line in run('systemctl','show','--property=Result,ExecMainStatus,InvocationID,ActiveEnterTimestampMonotonic','desktop-session.service').splitlines() if '=' in line)
+    # It had opened, then took too long to close: it was closed.
+    if shown.get('Result')=='timeout' and shown.get('ActiveEnterTimestampMonotonic','0')!='0':
+        state,shown='inactive',{}
+if state=='failed':
     try:
         memory=int(next(line.split()[1] for line in open('/proc/meminfo') if line.startswith('MemTotal:')))//1024
     except (OSError,StopIteration,ValueError,IndexError):
