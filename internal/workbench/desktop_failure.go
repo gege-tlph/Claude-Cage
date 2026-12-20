@@ -119,14 +119,6 @@ func desktopReopenFailure(cause error) error {
 	return usererror.Unrecognized("重新打开 Claude Desktop", lastErrorLine(cause.Error()), "重新打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
 }
 
-// desktopFilesStopped: Claude Desktop's file transfer has quit (F5).
-func desktopFilesStopped(output string) *usererror.Failure {
-	if !strings.Contains(output, "desktop file service state=failed") {
-		return nil
-	}
-	return usererror.Fail("传递文件", "原因是 Claude Desktop 的文件传递已停止", "重新打开 Claude Desktop", nil, usererror.ToolReopenDesktop)
-}
-
 // fileRefusals are what the guest's file transfer answers when the user has
 // a step to take (F3): the reason, then the step.
 var fileRefusals = map[string][2]string{
