@@ -113,6 +113,9 @@ const (
 	exitProbeStagger = time.Second
 	// diagnosticProbeTimeout bounds one synthetic guest/browser diagnostic probe.
 	diagnosticProbeTimeout = 14 * time.Second
+	// diagnosticDNSTimeout ends the DNS query before the probe itself: an
+	// endpoint that never answers still gets its 503 and its reason.
+	diagnosticDNSTimeout = diagnosticProbeTimeout - time.Second
 )
 
 // An empty reachability URL skips the follow-up request after a timeout.
@@ -735,11 +738,21 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 		e = g.failedDiagnostic
 	}
 	if req.URL.Path == "/dns" {
-		err = probeDNS(ctx, e)
+		dnsCtx, stopDNS := context.WithTimeout(ctx, diagnosticDNSTimeout)
+		err = probeDNS(dnsCtx, e)
+		stopDNS()
+		var outage *DNSUnavailableError
+		failed := errors.As(err, &outage)
 		g.mu.Lock()
 		g.state.Counters.ProbeDNS++
 		if fault && err != nil {
 			g.state.Counters.FaultDNS++
+		}
+		if !fault {
+			g.state.ProbeDNSFailures = nil
+			if failed {
+				g.state.ProbeDNSFailures = outage.Endpoints
+			}
 		}
 		g.mu.Unlock()
 		if err != nil {

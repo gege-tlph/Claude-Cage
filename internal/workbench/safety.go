@@ -43,6 +43,8 @@ type safetyState struct {
 	VerifiedAt   time.Time          `json:"verified_at,omitempty"`
 	// UDP is set only on the copy a status carries (safetyViewLocked).
 	UDP *udpView `json:"udp,omitempty"`
+	// Anthropic likewise.
+	Anthropic *anthropicView `json:"anthropic,omitempty"`
 }
 
 type networkObservation struct {
@@ -118,6 +120,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 	event := s.observeInterruptionLocked(old, state)
 	s.safety.Gate = &state
 	s.noteLostUDPLocked(state)
+	s.anthropicLine.leave(&state)
 	// However the network opened again, the recheck of an earlier closure has
 	// nothing left to do, nor one left from an earlier run of the
 	// environment. One scheduled for a later closure stays.
@@ -623,6 +626,7 @@ type terminalNetworkSample struct {
 	guestObservation
 	err           error // exit observation error used by the independent exit-policy check
 	dnsErr        error
+	dnsFailures   []cage.DNSEndpointFailure // how each DoH endpoint failed the fixed query
 	proxyVerified bool
 	dnsObserved   bool
 }
@@ -647,7 +651,7 @@ func (s *Server) terminalNetworkObservation(ctx context.Context, before cage.Gat
 		if stage == "terminal-egress" {
 			return sample, ctx.Err()
 		}
-		sample.DNS, sample.dnsErr = network.DNS, probeErr
+		sample.DNS, sample.dnsErr, sample.dnsFailures = network.DNS, probeErr, after.ProbeDNSFailures
 		sample.dnsObserved = probeErr == nil && network.DNS.Status == 200 && after.Counters.ProbeDNS > before.Counters.ProbeDNS
 		if probeErr != nil || !network.Egress.retryableExitSample() || !exitRetryFits(ctx, guestDiagnosticReadBudget) {
 			return sample, ctx.Err()
@@ -1366,10 +1370,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 		set("dns_transport", cage.CheckPassed, "检查期间公共解析被拒绝；固定 DNS 查询经指定 DoH 与代理完成；环境解析器仅指向环境内地址，到公共 DNS 的 UDP/53、TCP/53 与 DoT/853 直连均未绕过网关", "")
 	} else {
 		result, evidence := cage.CheckUnknown, network.dnsFailureEvidence()
-		if network.dnsErr == nil && network.DNS.Status != 0 && network.DNS.Status != 200 {
+		if network.dnsErr == nil && network.DNS.Status != 200 && (network.DNS.Status != 0 || len(network.dnsFailures) > 0) {
 			// The fixed DNS query through the node failed: the DoH endpoints
 			// are unusable through it (failure-text-audit P7).
-			evidence = dohUnavailableEvidence(cfg, network.DNS)
+			evidence = dohUnavailableEvidence(cfg, network)
 		}
 		if boundaryErr == nil && dnsBypass != "" {
 			evidence = dnsBypass
@@ -1477,6 +1481,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if udpLate {
 		s.openLateUDP(client, cfg, state, udpProbe, exits)
 	}
+	s.followAnthropicLine(cfg)
 	return nil
 }
 
@@ -1667,6 +1672,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		s.followUDPRoute(ctx, client, cfg, ip, false)
 		timing.stage("udp_route")
+		s.followAnthropicLine(cfg)
 	}
 }
 

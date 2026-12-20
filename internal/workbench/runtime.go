@@ -464,7 +464,12 @@ func setupDNSFailure(cfg cage.Config, cause error) error {
 	for _, endpoint := range cfg.DNSEndpoints() {
 		hosts = append(hosts, cage.DNSHost(endpoint))
 	}
-	return usererror.Fail("启动环境", "原因是经所选节点用不了加密 DNS（"+strings.Join(hosts, "、")+"）",
+	named := strings.Join(hosts, "、")
+	var outage *cage.DNSUnavailableError
+	if errors.As(cause, &outage) && len(outage.Endpoints) > 0 {
+		named = cage.DNSOutage(outage.Endpoints)
+	}
+	return usererror.Fail("启动环境", "原因是经所选节点用不了加密 DNS（"+named+"）",
 		"节点测速或出口检查正常时，改用 Quad9 等其他加密 DNS 后重试", cause, usererror.ToolSettingsDNS)
 }
 

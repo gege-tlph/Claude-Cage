@@ -23,7 +23,19 @@ type desktopObservation struct {
 	Identity    *claudeGuestSnapshot `json:"identity"`
 	BrowserOnly bool                 `json:"browser_only,omitempty"`
 	// BrowserRunning: a window of the account's own browser is open.
-	BrowserRunning bool `json:"browser_running,omitempty"`
+	BrowserRunning bool          `json:"browser_running,omitempty"`
+	Crash          *desktopCrash `json:"crash,omitempty"`
+}
+
+// desktopCrash is how a numbered Desktop or an account's browser that had
+// opened ended by itself, until its next start. The fields are those of
+// desktopAppState; Browser: it ran the account's browser alone.
+type desktopCrash struct {
+	FailureID     string `json:"failure_id"`
+	FailureReason string `json:"failure_reason"`
+	FailureStatus int    `json:"failure_status,omitempty"`
+	MemoryMiB     int    `json:"memory_mib,omitempty"`
+	Browser       bool   `json:"browser,omitempty"`
 }
 
 func validDesktopInstance(id string) bool { return id == "default" || validClaudeID(id) }
@@ -805,6 +817,21 @@ func (s *Server) stopDesktopInstance(ctx context.Context, id string) error {
 	return s.changeAccountDesktop(ctx, id, claudeAccount{}, "stop")
 }
 
+// observedDesktop is an instance's entry with what the environment says of it.
+func observedDesktop(list claudeAccountList, id string, seen desktopObservation) desktopEntry {
+	e := list.desktopEntry(id)
+	e.Running, e.Generation = seen.Running, seen.Generation
+	if owner := list.desktopOwner(id); owner != nil && owner.needsHistoryReload(seen) {
+		e.ImportedSessions = owner.Rebind.Imported
+	}
+	e.BrowserOnly, e.BrowserRunning = seen.BrowserOnly, seen.BrowserRunning
+	// The default Desktop's page reads how it ended itself (claude_desktop.go).
+	if validClaudeID(id) {
+		e.Crash = seen.Crash
+	}
+	return e
+}
+
 func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	supported := s.accountDesktopsSupported()
 	observed := map[string]desktopObservation{}
@@ -844,14 +871,7 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	accounts := make([]desktopEntry, 0, len(list.Accounts))
 	instances := make([]desktopEntry, 0, len(list.Accounts)+1)
 	add := func(id string) {
-		e := list.desktopEntry(id)
-		e.Running = observed[id].Running
-		e.Generation = observed[id].Generation
-		if owner := list.desktopOwner(id); owner != nil && owner.needsHistoryReload(observed[id]) {
-			e.ImportedSessions = owner.Rebind.Imported
-		}
-		e.BrowserOnly = observed[id].BrowserOnly
-		e.BrowserRunning = observed[id].BrowserRunning
+		e := observedDesktop(list, id, observed[id])
 		if e.Running && e.BrowserOnly && validClaudeID(id) {
 			s.observeAccountBrowser(id, e.Generation)
 		}

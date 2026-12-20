@@ -49,9 +49,12 @@ export function requestFailure({ error, failure = null, action = "start" }, titl
 
 // runFailure: the application ended by itself, from systemd's Result and the
 // main process's status (desktop_apps.go desktopAppSnapshot, claude_desktop.go
-// claudeDesktopSnapshot).
+// claudeDesktopSnapshot). The session's shell reports an application a signal
+// ended as 128 and the signal (desktop-start.sh desktop_follow).
 export function runFailure(state, title, tools) {
-  const status = Number(state?.failure_status) || 0;
+  const code = Number(state?.failure_status) || 0;
+  const signaled = state?.failure_reason === "exit-code" && code > 128 && code <= 192;
+  const status = signaled ? code - 128 : code;
   if (state?.failure_reason === "oom-kill") {
     const memory = (Number(state.memory_mib) || 0) * 1024 * 1024;
     return { level: "error", lead: `${title} 已被系统关闭`, reason: memory ? `原因是环境内存不足（共 ${appDataSize(memory)}）` : "原因是环境内存不足",
@@ -63,7 +66,7 @@ export function runFailure(state, title, tools) {
     "core-dump": ["意外退出", `原因是程序被信号 ${status} 结束`],
     timeout: ["未能启动", "原因是启动超时"],
     "start-limit-hit": ["未能启动", "原因是短时间内反复退出"],
-  }[state?.failure_reason] || ["未能启动", "原因未识别", state?.failure_reason || ""];
+  }[signaled ? "signal" : state?.failure_reason] || ["未能启动", "原因未识别", state?.failure_reason || ""];
   return { level: "error", lead: `${title} ${lead}`, reason, raw, next: "重新打开；仍失败时修复安装", tools: [tools.start, tools.repair, "diagnostics"] };
 }
 

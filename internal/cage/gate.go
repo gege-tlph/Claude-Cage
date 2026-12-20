@@ -61,6 +61,8 @@ type GateStatus struct {
 	Report                *SafetyReport `json:"report,omitempty"`
 	// The endpoints and reasons of the outage DNSUnavailable reports.
 	DNSFailures []DNSEndpointFailure `json:"dns_failures,omitempty"`
+	// ProbeDNSFailures: the same of this check's own DNS query.
+	ProbeDNSFailures []DNSEndpointFailure `json:"probe_dns_failures,omitempty"`
 	// SupportsUDP: this gate takes a UDP route (GateClient.SetUDP). UDP:
 	// guest datagrams go out through one now. UDPLost: they did, until the
 	// route stopped answering them (udp_watch.go).
@@ -323,7 +325,7 @@ func (g *EgressGate) BeginCheck() error {
 	connections := g.transitionLocked(GateChecking, false, "关键检查进行中")
 	g.state.CheckID = hex.EncodeToString(id[:])
 	g.state.CheckStartedAt = time.Now()
-	g.probeRequests = 0
+	g.probeRequests, g.state.ProbeDNSFailures = 0, nil
 	g.armLocked(3 * time.Minute)
 	g.mu.Unlock()
 	closeGateConnections(connections)

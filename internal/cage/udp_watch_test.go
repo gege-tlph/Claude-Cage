@@ -161,7 +161,7 @@ func TestUDPUnreachableOnlyOnAnOpenNetwork(t *testing.T) {
 	if !g.UDPUnreachable(testUDP) || g.Status().Counters.UDPDenied != denied+1 {
 		t.Fatal("TCP only: no answer, or not counted")
 	}
-	for _, address := range []string{"8.8.8.8:53", "192.168.1.1:3478", "239.255.255.250:1900", "169.254.169.254:80"} {
+	for _, address := range []string{"8.8.8.8:53", "8.8.8.8:123", "192.168.1.1:3478", "239.255.255.250:1900", "169.254.169.254:80"} {
 		if g.UDPUnreachable(netip.MustParseAddrPort(address)) {
 			t.Errorf("%s was answered", address)
 		}

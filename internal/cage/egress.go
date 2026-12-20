@@ -456,6 +456,44 @@ type DNSEndpointFailure struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// dnsReasonNames say a DNSEndpointFailure's reason.
+var dnsReasonNames = map[string]string{
+	"timeout": "查询超时", "tls_handshake": "TLS 握手失败", "eof": "连接被中断", "transport": "连接失败",
+	"incomplete_body": "响应不完整", "invalid_wire": "响应无法解析", "mismatched_reply": "响应无法解析",
+}
+
+func (f DNSEndpointFailure) reasonName() string {
+	if status, ok := strings.CutPrefix(f.Reason, "http_"); ok {
+		return "返回 HTTP " + status
+	}
+	if code, ok := strings.CutPrefix(f.Reason, "dns_rcode_"); ok {
+		return "返回 " + code
+	}
+	if name := dnsReasonNames[f.Reason]; name != "" {
+		return name
+	}
+	return "查询失败"
+}
+
+// DNSOutage names the endpoints of a query none of them answered, each with
+// its reason: 「1.1.1.1、8.8.8.8 查询超时，9.9.9.9 TLS 握手失败」. Endpoints that
+// failed alike stand together.
+func DNSOutage(endpoints []DNSEndpointFailure) string {
+	var reasons []string
+	hosts := map[string][]string{}
+	for _, endpoint := range endpoints {
+		reason := endpoint.reasonName()
+		if hosts[reason] == nil {
+			reasons = append(reasons, reason)
+		}
+		hosts[reason] = append(hosts[reason], endpoint.Host)
+	}
+	for i, reason := range reasons {
+		reasons[i] = strings.Join(hosts[reason], "、") + " " + reason
+	}
+	return strings.Join(reasons, "，")
+}
+
 // DNSUnavailableError is a DNS query that no endpoint answered through the
 // selected node: every endpoint (host only) with its own last reason.
 type DNSUnavailableError struct {

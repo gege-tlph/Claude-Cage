@@ -348,8 +348,12 @@ unit = 'desktop-' + instance + '.service'
 state = run('systemctl', 'is-active', unit)
 result, status, memory, failed_run = '', 0, 0, ''
 if state == 'failed':
-    shown = dict(line.split('=', 1) for line in run('systemctl', 'show', '--property=Result,ExecMainStatus,InvocationID', unit).splitlines() if '=' in line)
+    shown = dict(line.split('=', 1) for line in run('systemctl', 'show', '--property=Result,ExecMainStatus,InvocationID,ActiveEnterTimestampMonotonic', unit).splitlines() if '=' in line)
     result = shown.get('Result', '')
+    # It had opened, then took too long to close: it was closed.
+    if result == 'timeout' and shown.get('ActiveEnterTimestampMonotonic', '0') != '0':
+        state = 'inactive'
+if state == 'failed':
     failed_run = shown.get('InvocationID', '')
     status = int(shown.get('ExecMainStatus') or 0) if (shown.get('ExecMainStatus') or '0').isdigit() else 0
     try:

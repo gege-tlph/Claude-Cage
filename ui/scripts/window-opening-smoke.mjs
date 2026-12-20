@@ -29,7 +29,9 @@ const instances = () => [
   { id: browserID, account_id: browserID, number: 1, label: "工作", browser_profile: true, browser_standalone: true, browser_only: true, account_bound: true, dedicated: true, proxy_node_id: "jp" },
   { id: desktopID, account_id: desktopID, number: 2, label: "实验室" },
   ...made,
-].map((entry) => ({ ...entry, running: entry.id === "default" ? desktop.running : running.has(entry.id), browser_running: Boolean(entry.browser_profile) && running.has(entry.id), generation: 1 }));
+].map((entry) => ({ ...entry, running: entry.id === "default" ? desktop.running : running.has(entry.id), browser_running: Boolean(entry.browser_profile) && running.has(entry.id), generation: 1, crash: running.has(entry.id) ? undefined : crashes[entry.id] }));
+// How an account's window ended by itself, until it opens again.
+const crashes = {};
 
 const exitFailure = (lead) => ({ level: "error", lead, reason: "原因是所选节点没有通过出口检查：出口位于中国大陆", subject: "日本 01",
   account: { number: 1, label: "工作" }, next: "在「网络与代理」查看该节点，或在账号设置里换一个出口", tools: ["account-exit", "settings:network", "log"], target: browserID });
@@ -415,7 +417,7 @@ try {
   // A run that ends by itself: its page names the cause, and 关闭 leaves
   // 未启动, also after leaving the page, until another run ends so.
   for (const [window, own, reason, lead, why] of [[main, desktop, { failure_reason: "oom-kill", memory_mib: 4096 }, tr("{0} 已被系统关闭", "Claude Desktop"), tr("原因是环境内存不足（共 {0}）", "4.0 GB")],
-    [plugged, app, { failure_reason: "exit-code", failure_status: 133 }, tr("{0} 意外退出", "Codex"), tr("原因是程序以退出码 {0} 结束", 133)]]) {
+    [plugged, app, { failure_reason: "exit-code", failure_status: 133 }, tr("{0} 意外退出", "Codex"), tr("原因是程序被信号 {0} 结束", 5)]]) {
     Object.assign(own, { running: false, failed: true, failure_id: "run1", ...reason, ...(own === app ? { busy: false, error: "", failure: null } : {}) });
     await goHome();
     await window.row().click();
@@ -435,6 +437,48 @@ try {
     await button(ended, tr("重新打开")).click();
     await heading(window.pane, window.waiting).waitFor();
     Object.assign(own, { failed: false });
+    await end();
+    await window.pane.locator(".remote-canvas").waitFor();
+    assert.equal(await window.pane.locator(".failure-card").count(), 0);
+  }
+
+  // The same of an account's browser and a numbered Desktop, which the list
+  // of the windows names: their rows are marked too, also while the user is
+  // elsewhere.
+  states.ended = "· 意外退出";
+  const changed = () => { state.status = { ...state.status, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 }; };
+  const endsItself = (id, crash) => { running.delete(id); crashes[id] = crash; changed(); };
+  for (const [window, id, crash, lead, why, tools] of [
+    [first, browserID, { failure_reason: "signal", failure_status: 11, browser: true }, tr("「{0}」的账号浏览器意外退出", first.label), tr("原因是程序被信号 {0} 结束", 11), ["重新打开", "导出诊断包", "操作日志"]],
+    [second, desktopID, { failure_reason: "exit-code", failure_status: 137 }, tr("「{0}」的 Claude Desktop 意外退出", second.label), tr("原因是程序被信号 {0} 结束", 9), ["重新打开", "导出诊断包", "操作日志"]],
+    [second, desktopID, { failure_reason: "oom-kill", memory_mib: 4096 }, tr("「{0}」的 Claude Desktop 已被系统关闭", second.label), tr("原因是环境内存不足（共 {0}）", "4.0 GB"), ["计算资源", "重新打开"]],
+  ]) {
+    const ended = window.pane.locator(".environment-veil.with-card .failure-card");
+    await window.row("running").click();
+    await window.pane.locator(".remote-canvas").waitFor();
+    endsItself(id, { ...crash, failure_id: crash.failure_reason + "-1" });
+    await ended.waitFor();
+    await window.row("ended").locator(".status-icon[data-state=fail]").waitFor();
+    const said = await ended.locator(".failure-card-lead").textContent();
+    assert.ok(said.startsWith(lead) && said.includes(why), said);
+    assert.deepEqual(await ended.locator(".failure-card-tools button").allTextContents(), [...tools, "关闭"].map((name) => tr(name)));
+    await shot(`${window.name}-ended-${crash.failure_reason}`);
+    // 关闭 leaves its page with 未启动, also after leaving it, until another
+    // run ends so.
+    await button(ended, tr("关闭")).click();
+    await heading(window.pane, window.stopped).waitFor();
+    assert.equal(await window.row("ended").count(), 0, window.name + ": the mark outlives the card");
+    await goHome();
+    endsItself(id, { ...crash, failure_id: crash.failure_reason + "-2" });
+    await window.row("ended").waitFor();
+    assert.equal(await onHome(), true, window.name + ": the end of a run pulled the user away");
+    await window.row("ended").click();
+    await ended.waitFor();
+    await eventually(() => button(ended, tr("重新打开")).isEnabled(), window.name + ": 重新打开 waits for nothing");
+    await button(ended, tr("重新打开")).click();
+    await heading(window.pane, window.waiting).waitFor();
+    await eventually(() => asked.at(-1) === window.request, `${window.name}: ${asked}`);
+    delete crashes[id];
     await end();
     await window.pane.locator(".remote-canvas").waitFor();
     assert.equal(await window.pane.locator(".failure-card").count(), 0);

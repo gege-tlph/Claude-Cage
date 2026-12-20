@@ -32,8 +32,9 @@ func checkFailure(check SafetyCheck) *usererror.Failure {
 	evidence := firstClause(diagnostics.Redact(check.Evidence))
 	if check.ID == "dns_transport" && strings.HasPrefix(check.Evidence, "经所选节点用不了加密 DNS") {
 		// Built from the configured DoH endpoints, public resolvers the
-		// redaction would turn into [ip].
-		evidence = firstClause(check.Evidence)
+		// redaction would turn into [ip], and named whole, each with its
+		// reason.
+		evidence = check.Evidence
 	}
 	// Two location providers that placed one exit differently, named as the
 	// services call themselves: the route itself works.

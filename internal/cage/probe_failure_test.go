@@ -94,6 +94,10 @@ func TestCheckFailureNamesTheItem(t *testing.T) {
 			"原因是代理连接未能确认（检测通道 HTTP 503）", "重新应用节点", []string{"reapply", "checklist", "diagnostics"}},
 		{SafetyCheck{ID: "dns_transport", State: CheckUnknown, Evidence: "经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）", Remedy: "检查 DNS 配置"},
 			"原因是经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）", "在加密 DNS 中添加备用端点", []string{"settings:dns", "recheck"}},
+		// Every endpoint is named, however many failed and however they did.
+		{SafetyCheck{ID: "dns_transport", State: CheckUnknown, Remedy: "检查 DNS 配置", Evidence: "经所选节点用不了加密 DNS（" + DNSOutage([]DNSEndpointFailure{
+			{Host: "1.1.1.1", Reason: "timeout"}, {Host: "9.9.9.9", Reason: "tls_handshake"}, {Host: "first.resolver.example", Reason: "timeout"}, {Host: "second.resolver.example", Reason: "dns_rcode_SERVFAIL"}}) + "）"},
+			"原因是经所选节点用不了加密 DNS（1.1.1.1、first.resolver.example 查询超时，9.9.9.9 TLS 握手失败，second.resolver.example 返回 SERVFAIL）", "在加密 DNS 中添加备用端点", []string{"settings:dns", "recheck"}},
 		{SafetyCheck{ID: "exit_consistency", State: CheckFailed, Evidence: "出口位于中国大陆", Remedy: "x"},
 			"原因是出口位于中国大陆", "换一个境外节点", []string{"settings:network"}},
 		{SafetyCheck{ID: "exit_consistency", State: CheckFailed, Evidence: "出口超出 IP 变化规则允许的国家或地区", Remedy: "x"},

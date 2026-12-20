@@ -185,6 +185,10 @@ type Server struct {
 	// probeUDPRoute stands in for cage.ProbeUDPRoute in tests.
 	probeUDPRoute func(context.Context, cage.Config, string) (cage.UDPProbeResult, error)
 	udpRoute      udpRouteState
+	// probeAnthropic is cage.ProbeAnthropic on the server a window runs;
+	// without it the line is not probed.
+	probeAnthropic func(context.Context, cage.Config) (cage.AnthropicFailure, error)
+	anthropicLine  anthropicLineState
 	// tailnetTool stands in for the running Tailscale plugin in tests.
 	tailnetTool             func(context.Context, string, json.RawMessage) (*mcp.CallToolResult, error)
 	hostViewMu              sync.Mutex
@@ -303,6 +307,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	}
 	defer listener.Close()
 	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true, GPUDisplay: defaultGPUDisplay()}}
+	s.probeAnthropic = cage.ProbeAnthropic
 	s.jobs.decorate = s.ferryFailureTools
 	if !clientOnly && fullConfigPath == "" {
 		suspected := s.bindRelaySuspected

@@ -74,7 +74,11 @@ test("a run that ended by itself names the cause with its number", () => {
   assert.deepEqual(oom.tools, ["settings:resources", "open-app"]);
   assert.equal(say({ failure_reason: "oom-kill" }).reason, "原因是环境内存不足");
   const line = (state) => { const f = say(state); return f.lead + "，" + f.reason + (f.raw ? ` ${f.raw}` : ""); };
-  assert.equal(line({ failure_reason: "exit-code", failure_status: 133 }), "Codex 意外退出，原因是程序以退出码 133 结束");
+  assert.equal(line({ failure_reason: "exit-code", failure_status: 1 }), "Codex 意外退出，原因是程序以退出码 1 结束");
+  assert.equal(line({ failure_reason: "exit-code", failure_status: 255 }), "Codex 意外退出，原因是程序以退出码 255 结束");
+  // The shell's 128 and the signal.
+  assert.equal(line({ failure_reason: "exit-code", failure_status: 133 }), "Codex 意外退出，原因是程序被信号 5 结束");
+  assert.equal(line({ failure_reason: "exit-code", failure_status: 137 }), "Codex 意外退出，原因是程序被信号 9 结束");
   assert.equal(line({ failure_reason: "signal", failure_status: 11 }), "Codex 意外退出，原因是程序被信号 11 结束");
   assert.equal(line({ failure_reason: "timeout" }), "Codex 未能启动，原因是启动超时");
   assert.equal(line({ failure_reason: "start-limit-hit" }), "Codex 未能启动，原因是短时间内反复退出");
