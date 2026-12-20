@@ -360,6 +360,7 @@ function App() {
     browserIds = useRef(new Set()),
     initialized = useRef(false),
     browserStreamReady = useRef(false),
+    browserRecheck = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
     // The page chosen last here, until a browser state names it: states sent
     // before that still name the page shown earlier (precedesTabChoice).
@@ -1903,7 +1904,8 @@ function App() {
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
           const listRevision = terminalListRevision.current;
-          const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current);
+          const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current || browserRecheck.current);
+          browserRecheck.current = false;
           const [browserResult, t] = await Promise.all([
             fetchBrowser ? api("/browser/tabs").then(result => {
               if (live) setBrowserError("");
@@ -3380,7 +3382,7 @@ function App() {
                         onFallback={(text, message) => setTransfer({ text, message })} />}
                       {browserVeil ? environmentVeilFor("browser")
                         : browserLost ? <Veil key="browser-lost" trouble title={tr(VEIL_TITLES.lost)} detail={browserError}
-                          action={<button className="primary" onClick={() => refreshStatus.current?.()}>
+                          action={<button className="primary" onClick={() => { browserRecheck.current = true; refreshStatus.current?.(); }}>
                             <RefreshCw size={16} aria-hidden="true" />{tr("重试")}
                           </button>} />
                         : status.ready && !splitReady && <div className="view-overlay">{tr("正在调整浏览器布局…")}</div>}
