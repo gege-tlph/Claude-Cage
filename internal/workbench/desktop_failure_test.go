@@ -52,8 +52,8 @@ func TestDesktopInstallFailureRetriesItself(t *testing.T) {
 	}
 }
 
-// File transfer: the user's steps are notices; a stopped transfer and HTTP
-// errors are failures (F3–F5).
+// File transfer: the user's steps are notices; HTTP errors are failures
+// (F3, F4).
 func TestFileTransferFailures(t *testing.T) {
 	f, _ := usererror.AsFailure(fileServiceFailure(400, []byte("上传窗口已关闭，请重新选择文件")))
 	if f.Error() != "传递文件失败，原因是上传窗口已关闭。下一步：在应用里重新点上传，再选择文件。" || f.Level != usererror.LevelInfo {
@@ -62,12 +62,6 @@ func TestFileTransferFailures(t *testing.T) {
 	f, _ = usererror.AsFailure(serviceHTTPFailure("打开网页", 503))
 	if f.Error() != "打开网页失败，原因是环境里的服务没有响应（HTTP 503）。解决建议：重启环境。" || f.Tools[0] != "restart" {
 		t.Fatalf("%q", f.Error())
-	}
-	if f := desktopFilesStopped("stderr: desktop file service state=failed\n"); f == nil || f.Reason != "原因是 Claude Desktop 的文件传递已停止" || f.Tools[0] != "reopen-desktop" {
-		t.Fatalf("%+v", f)
-	}
-	if desktopFilesStopped("other") != nil {
-		t.Fatal("matched other output")
 	}
 }
 

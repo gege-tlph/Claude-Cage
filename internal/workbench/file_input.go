@@ -25,11 +25,12 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
-// The broker belongs to Claude Desktop, not to the VM. An unopened desktop
-// is an ordinary empty poll; a failed service must still surface as an error.
+// The broker belongs to Claude Desktop, not to the VM. A desktop that is not
+// running, crashed ones included, is an ordinary empty poll: its own page says
+// why it ended. A state that cannot be read must still surface as an error.
 const desktopFilesPoll = `state=$(systemctl is-active desktop-session.service 2>/dev/null) || true
 case "$state" in
-  inactive|activating|deactivating|unknown)
+  inactive|activating|deactivating|failed|unknown)
     printf '%s\n' '{"available":false,"uploads":[],"downloads":[],"opens":[]}'
     exit 0 ;;
   active) ;;
@@ -123,15 +124,15 @@ while IFS='=' read -r field value; do
       active= ;;
   esac
 done <<< "$units"$'\n'
-default_failed=0
+unreadable=0
 case "$state" in
-  inactive|activating|deactivating|unknown) ;;
+  # A crashed Desktop has no transfers; its own page says why it ended.
+  inactive|activating|deactivating|failed|unknown) ;;
   active) sources=("default:/run/desktop-session/files.sock" "${sources[@]}") ;;
-  # A failed default Desktop does not stop the account Desktops' transfers.
-  *) default_failed=1 ;;
+  *) unreadable=1 ;;
 esac
 if [ "${#sources[@]}" -eq 0 ]; then
-  if [ "$default_failed" -eq 1 ]; then
+  if [ "$unreadable" -eq 1 ]; then
     printf 'desktop file service state=%s\n' "$state" >&2
     exit 1
   fi
@@ -321,9 +322,6 @@ func (s *Server) readDesktopFilePoll(ctx context.Context, script string) (map[st
 		case connectionNotStarted(err):
 			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 Cage lite 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
 		case err != nil:
-			if f := desktopFilesStopped(stderr); f != nil {
-				return nil, f
-			}
 			return nil, executionFailure("连接文件传递服务", err, stderr)
 		case len(data) > limit:
 			return nil, errors.New("读取文件传递结果失败：服务返回的数据超过限制。请分批处理文件；持续出现时导出诊断包。")
@@ -409,9 +407,6 @@ func (s *Server) guestFilesForDesktop(ctx context.Context, desktopID, target, me
 		case httpStatus >= 400:
 			return nil, fileServiceFailure(httpStatus, data)
 		case err != nil:
-			if f := desktopFilesStopped(string(stderr.data)); f != nil {
-				return nil, f
-			}
 			return nil, executionFailure("连接文件传递服务", err, string(stderr.data))
 		case readErr != nil:
 			return nil, usererror.Wrap("读取文件传递结果", readErr, "结果没有完整返回，请恢复连接后核对文件是否已收到。")

@@ -1,6 +1,6 @@
 // Isolated browser fixture. No request from this page reaches the running Cage service.
 import { createRequire } from "node:module";
-import { defaultAppearance, presets } from "../src/appearance-state.mjs";
+import { defaultAppearance } from "../src/appearance-state.mjs";
 const require = createRequire(import.meta.url);
 // What GET /api/audio and the socket's first message carry (internal/workbench/audio.go).
 const audioFormat = { format: "s16le", sample_rate: 48000, channels: 2 };
@@ -36,21 +36,6 @@ export async function createWorkbench({
   const page = await context.newPage();
   const state = {
     appearance: structuredClone(defaultAppearance),
-    codexAppearance: {
-      ...structuredClone(defaultAppearance),
-      uiFontSize: 16,
-      codeFontSize: 13,
-      lightTheme: {
-        ...structuredClone(defaultAppearance.lightTheme),
-        ...presets.light.solarized,
-        preset: "solarized",
-      },
-      darkTheme: {
-        ...structuredClone(defaultAppearance.darkTheme),
-        ...presets.dark.ayu,
-        preset: "ayu",
-      },
-    },
     failAppearance: false,
     language: { language: "system", active: "zh-CN", system: "zh-CN" },
     chosenFolder: "/Users/shihao/Projects/design-lab",
@@ -222,8 +207,6 @@ export async function createWorkbench({
       if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
       return route.fulfill({ json: { items: [], folders: [] } });
     }
-    if (path === "/appearance/codex")
-      return route.fulfill({ json: state.codexAppearance });
     if (path === "/appearance") {
       if (request.method() === "POST") {
         if (state.failAppearance)

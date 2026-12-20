@@ -38,16 +38,17 @@ func TestDesktopFilePollDistinguishesUnopenedAndBrokenDesktop(t *testing.T) {
   [ "$DESKTOP_STATE" = active ]
 }
 `
-	for _, state := range []string{"inactive", "activating", "active", "failed", ""} {
+	for _, state := range []string{"inactive", "activating", "active", "failed", "", "garbled"} {
 		t.Run(state, func(t *testing.T) {
 			// The final command stands for contacting the broker. It must only
-			// run for an active service; a failed service cannot become empty success.
+			// run for an active service. A crashed one is like one never opened,
+			// but a state that cannot be read must not become empty success.
 			script := "DESKTOP_STATE='" + state + "'\n" + fixture + desktopFilesPoll + "printf broker-contacted"
 			cmd := exec.Command(bash, "--noprofile", "--norc", "-s")
 			cmd.Stdin = strings.NewReader(script)
 			out, err := cmd.CombinedOutput()
 			switch state {
-			case "inactive", "activating":
+			case "inactive", "activating", "failed":
 				var result map[string]any
 				if err != nil || json.Unmarshal(out, &result) != nil || result["available"] != false {
 					t.Fatalf("unopened desktop became error: %s %v", out, err)
@@ -182,8 +183,8 @@ curl() {
 		t.Fatalf("expected default owner empty, got %q", got)
 	}
 
-	// Case 3: a failed default Desktop does not stop an account Desktop's
-	// transfers; with no other source the failure is reported.
+	// Case 3: a crashed default Desktop has no transfers: an account Desktop's
+	// go on, and alone it is an empty poll. An unreadable state is an error.
 	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
 	cmd.Stdin = strings.NewReader("DEFAULT_STATE=failed\nACCOUNT_STATE=active\n" + fixture + script)
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), accountID) || strings.Contains(string(out), `"default"`) {
@@ -191,8 +192,13 @@ curl() {
 	}
 	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
 	cmd.Stdin = strings.NewReader("DEFAULT_STATE=failed\nACCOUNT_STATE=inactive\n" + fixture + script)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != `{"available":false,"sources":{}}` {
+		t.Fatalf("expected a crashed default Desktop alone to be an empty poll, got: %s (%v)", out, err)
+	}
+	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
+	cmd.Stdin = strings.NewReader("DEFAULT_STATE=garbled\nACCOUNT_STATE=inactive\n" + fixture + script)
 	if out, err := cmd.CombinedOutput(); err == nil {
-		t.Fatalf("expected a failed default service alone to error, got: %s", out)
+		t.Fatalf("expected an unreadable state to error, got: %s", out)
 	}
 }
 

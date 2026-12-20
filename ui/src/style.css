@@ -777,8 +777,8 @@ button.large {
    avatar, in the ink colour, at the end of the account row; no text, its
    state is in the hint over it. */
 .app-update-button {
-  position: relative; flex: 0 0 24px; width: 24px; height: 24px; min-height: 24px; padding: 0;
-  margin-inline: 4px 8px; align-self: center;
+  position: relative; flex: 0 0 18px; width: 18px; height: 18px; min-height: 18px; padding: 0;
+  margin-inline: 2px 10px; align-self: center;
   display: grid; place-items: center; border: 0; border-radius: 50%;
   background: var(--strong); color: var(--paper); cursor: pointer;
   transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out);
@@ -792,21 +792,20 @@ button.large {
 .app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .app-update-button[aria-disabled="true"] { cursor: progress; }
 /* The hover belongs to the button: its hint carries the percent. */
-.app-update-ring { width: 20px; height: 20px; transform: rotate(-90deg); pointer-events: none; }
+.app-update-button > svg { width: 11px; height: 11px; }
+.app-update-button > .app-update-ring { width: 15px; height: 15px; transform: rotate(-90deg); pointer-events: none; }
 .app-update-ring circle { fill: none; stroke-width: 2.4; }
 .app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
 .app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
-/* In the status bar (sidebar collapsed): the same disc a size smaller,
+/* In the status bar (sidebar collapsed): the same disc,
    above the bar's plain-button rules that would take its colour away. */
 .status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button:hover:not(:disabled) { background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button.failed,
 .status-bar button.app-update-button.failed:hover:not(:disabled) { background: var(--warning); color: #fff; }
-.status-bar .app-update-ring { width: 15px; height: 15px; }
-.status-bar .app-update-button > svg:not(.app-update-ring) { width: 11px; height: 11px; }
 .app-update-error {
-  position: fixed; left: 18px; bottom: 82px; z-index: 50;
+  position: fixed; left: 18px; bottom: 60px; z-index: 50;
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); color: var(--ink);
   box-shadow: var(--shadow-md); font-size: 13px; line-height: 1.6;
@@ -2635,9 +2634,10 @@ svg {
   white-space: normal;
 }
 .sidebar-bottom {
-  padding: 8px 0 10px;
+  padding: 6px 0;
   border-top: 1px solid var(--line-subtle);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 .sidebar-status {

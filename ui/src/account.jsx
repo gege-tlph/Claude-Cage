@@ -11,7 +11,6 @@ import {
   ArrowRight,
   Pencil,
   Check,
-  ChevronDown,
   Eye,
   EyeOff,
   Blocks,
@@ -1169,7 +1168,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const language = useLanguageChoice();
   useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
   const go = (section) => { setOpen(false); onSettings(section); };
-  // 本地账户 said nothing most of the time: the line under the name names
+  // 本地账户 said nothing most of the time: the words after the name are
   // only a state to mind.
   const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";
   useEffect(() => {
@@ -1221,7 +1220,6 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <strong>{account.username}</strong>
           {subtitle && <small>{subtitle}</small>}
         </span>
-        <ChevronDown size={15} />
       </button>
       {open && (
         <div className="account-menu" role="menu" aria-label={isRemoteClient() ? tr("云端账户菜单") : tr("本地账户菜单")}
