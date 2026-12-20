@@ -845,6 +845,10 @@ func TestDiagnosticDNSNamesTheEndpointThatFailed(t *testing.T) {
 	}
 	failures := gate.Status().ProbeDNSFailures
 	// The public fallback is on by default (DefaultDNSOptions).
+	// tcp://8.8.8.8 with the public fallback https://8.8.8.8: one server.
+	if got := DNSOutage([]DNSEndpointFailure{{Host: "8.8.8.8", Reason: "timeout"}, {Host: "8.8.8.8", Reason: "timeout"}}); got != "8.8.8.8 查询超时" {
+		t.Fatalf("one server with two endpoints: %q", got)
+	}
 	if got := DNSOutage(failures); got != "203.0.113.1、8.8.8.8 连接失败" {
 		t.Fatalf("%s: %+v", got, failures)
 	}

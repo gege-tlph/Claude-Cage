@@ -14,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -486,7 +487,10 @@ func DNSOutage(endpoints []DNSEndpointFailure) string {
 		if hosts[reason] == nil {
 			reasons = append(reasons, reason)
 		}
-		hosts[reason] = append(hosts[reason], endpoint.Host)
+		// Two endpoints of one server (tcp and https) are one name.
+		if !slices.Contains(hosts[reason], endpoint.Host) {
+			hosts[reason] = append(hosts[reason], endpoint.Host)
+		}
 	}
 	for i, reason := range reasons {
 		reasons[i] = strings.Join(hosts[reason], "、") + " " + reason
@@ -504,7 +508,9 @@ type DNSUnavailableError struct {
 func (e *DNSUnavailableError) Error() string {
 	hosts := make([]string, 0, len(e.Endpoints))
 	for _, endpoint := range e.Endpoints {
-		hosts = append(hosts, endpoint.Host)
+		if !slices.Contains(hosts, endpoint.Host) {
+			hosts = append(hosts, endpoint.Host)
+		}
 	}
 	return fmt.Sprintf("经所选节点用不了加密 DNS（%s）：%v", strings.Join(hosts, "、"), e.cause)
 }
