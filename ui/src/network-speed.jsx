@@ -104,33 +104,15 @@ export function useSpeedSampler(enabled, key) {
   return rates;
 }
 
+// The proxy's rates, the same on the bar and in the popups: the up/down icon,
+// then both on one line at their own width, 「1.3 KiB/s / 62 B/s」, upload
+// first as the icon's arrows; without a rate the icon and 暂无数据 greyed out,
+// as the latency item.
 export function NetworkSpeed({ enabled, rates, watch = true }) {
   const tr = useTranslation();
   useSpeedViewer(watch);
-
-  // One drawn up/down icon, lined up with the latency icon above it, then
-  // upload and download side by side; without a rate the same icon and one
-  // muted state (12-08), greyed on the bar as the latency item (12-10).
   const empty = !(enabled && rates);
-  return (
-    <span className={`status-network-speed${empty ? " is-empty" : ""}`} role="group" aria-label={tr("代理实时速度")}>
-      <SpeedIcon />
-      {enabled && rates ? <>
-        <span className="status-network-speed-up" title={tr("上行速度")} aria-label={`${tr("上行速度")} ${speedLabel(rates.up)}`}>{speedLabel(rates.up)}</span>
-        <span className="status-network-speed-down" title={tr("下行速度")} aria-label={`${tr("下行速度")} ${speedLabel(rates.down)}`}>{speedLabel(rates.down)}</span>
-      </> : <span className="status-network-speed-empty">{tr("暂无数据")}</span>}
-    </span>
-  );
-}
-
-// Both rates in a popup's 速度 row, after the up/down icon, on one line at
-// their own width: 「1.3 KiB/s / 62 B/s」, upload first as the icon's arrows;
-// without a rate the icon and 暂无数据 greyed out, as the latency row.
-export function SpeedRates({ enabled, rates }) {
-  const tr = useTranslation();
-  useSpeedViewer(true);
-  const empty = !(enabled && rates);
-  return <span className={`status-network-speed status-speed-rates${empty ? " is-empty" : ""}`} role="group" aria-label={tr("代理实时速度")}>
+  return <span className={`status-network-speed${empty ? " is-empty" : ""}`} role="group" aria-label={tr("代理实时速度")}>
     <SpeedIcon />
     {empty ? <span>{tr("暂无数据")}</span> : <span>
       <span title={tr("上行速度")}>{speedLabel(rates.up)}</span>

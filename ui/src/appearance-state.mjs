@@ -47,6 +47,8 @@ export const defaultAppearance = {
   fontSmoothing: true,
   reducedMotion: "system",
   syncGuestTheme: true,
+  // On a holiday's days the interface dresses for it (holiday.mjs).
+  holidayTheme: true,
 };
 export function normalizeAppearance(value = {}) {
   value = value && typeof value === "object" ? value : {};
@@ -54,6 +56,7 @@ export function normalizeAppearance(value = {}) {
     ...defaultAppearance,
     ...value,
     syncGuestTheme: value.syncGuestTheme !== false,
+    holidayTheme: value.holidayTheme !== false,
     customThemes: Array.isArray(value.customThemes) ? value.customThemes : [],
     lightTheme: {
       ...defaultAppearance.lightTheme,

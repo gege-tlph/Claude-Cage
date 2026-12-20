@@ -72,6 +72,9 @@ func (proxy *UDPProxy) replyLoop(proxyConn net.Conn, clientAddr net.Addr, client
 		delete(proxy.connTrackTable, *clientKey)
 		proxy.connTrackLock.Unlock()
 		proxyConn.Close()
+		// The guest's next datagram is a new request, decided by the policy
+		// of that moment; this endpoint would only swallow it.
+		proxy.listener.Close()
 	}()
 
 	readBuf := make([]byte, UDPBufSize)
@@ -107,6 +110,7 @@ func (proxy *UDPProxy) replyLoop(proxyConn net.Conn, clientAddr net.Addr, client
 // Run starts forwarding the traffic using UDP.
 func (proxy *UDPProxy) Run() {
 	readBuf := make([]byte, UDPBufSize)
+	refused := false // the last datagram could not be sent; logged once
 	for {
 		read, from, err := proxy.listener.ReadFrom(readBuf)
 		if err != nil {
@@ -125,9 +129,9 @@ func (proxy *UDPProxy) Run() {
 		if !hit {
 			proxyConn, err = proxy.dialer()
 			if err != nil {
-				log.Errorf("Can't proxy a datagram to udp: %s\n", err)
+				logRefusedDatagram(&refused, err)
 				proxy.connTrackLock.Unlock()
-				continue
+				return
 			}
 			proxy.connTrackTable[*fromKey] = proxyConn
 			go proxy.replyLoop(proxyConn, from, fromKey)
@@ -137,12 +141,23 @@ func (proxy *UDPProxy) Run() {
 			_ = proxyConn.SetReadDeadline(time.Now().Add(UDPConnTrackTimeout))
 			written, err := proxyConn.Write(readBuf[i:read])
 			if err != nil {
-				log.Errorf("Can't proxy a datagram to udp: %s\n", err)
+				logRefusedDatagram(&refused, err)
 				break
 			}
+			refused = false
 			i += written
 		}
 	}
+}
+
+// logRefusedDatagram reports the first of a run of refused datagrams: a guest
+// keeps sending after its flow is refused, and each one would be a line.
+func logRefusedDatagram(refused *bool, err error) {
+	if *refused {
+		return
+	}
+	*refused = true
+	log.Warnf("Can't proxy a datagram to udp: %s", err)
 }
 
 // Close stops forwarding the traffic.

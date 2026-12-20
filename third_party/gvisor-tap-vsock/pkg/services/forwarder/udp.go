@@ -1,6 +1,7 @@
 package forwarder
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"sync"
@@ -15,7 +16,24 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 )
 
-func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, outbound types.Outbound) *udp.Forwarder {
+// UDPHandler hands datagrams to f, except those to an address unreachable
+// names: the stack answers them with an ICMP port unreachable.
+func UDPHandler(f *udp.Forwarder, unreachable func(netip.AddrPort) bool) func(stack.TransportEndpointID, *stack.PacketBuffer) bool {
+	return func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
+		if unreachable != nil {
+			if dst, ok := netip.AddrFromSlice(id.LocalAddress.AsSlice()); ok && unreachable(netip.AddrPortFrom(dst, id.LocalPort)) {
+				return false
+			}
+		}
+		return f.HandlePacket(id, pkt)
+	}
+}
+
+func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, outbound types.Outbound, dialers ...types.DialContext) *udp.Forwarder {
+	dial := (&net.Dialer{}).DialContext
+	if len(dialers) > 0 && dialers[0] != nil {
+		dial = dialers[0]
+	}
 	return udp.NewForwarder(s, func(r *udp.ForwarderRequest) {
 		localAddress := r.ID().LocalAddress
 
@@ -46,8 +64,13 @@ func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 			return
 		}
 
+		remote := r.ID().RemoteAddress
+		from, _ := netip.AddrFromSlice(remote.AsSlice())
+		source := netip.AddrPortFrom(from, r.ID().RemotePort)
 		p, _ := NewUDPProxy(&autoStoppingListener{underlying: gonet.NewUDPConn(&wq, ep)}, func() (net.Conn, error) {
-			return dialAllowed(outbound, "udp", target, (&net.Dialer{}).DialContext)
+			return dialAllowed(outbound, "udp", target, func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dial(types.WithGuestSource(ctx, source), network, addr)
+			})
 		})
 		go func() {
 			p.Run()

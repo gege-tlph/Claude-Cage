@@ -33,13 +33,18 @@
 .status-menu-key { flex: none; width: 72px; color: var(--muted); white-space: nowrap; }
 .status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
 .status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
-/* 速度 in a popup: 「⇅ 1.3 KiB/s / 62 B/s」 on one line at its own width. */
+/* 「⇅ 1.3 KiB/s / 62 B/s」 on one line at its own width. */
 .status-speed-sep { color: var(--muted); white-space: pre; }
 /* Latency in the popup reads like the rows around it; a click still measures again. */
 .status-menu-value button.status-latency { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
 .status-menu-value button.status-latency:hover:not(:disabled) { background: none; color: var(--strong); text-decoration: underline; text-underline-offset: 3px; }
 .status-exit-lines { display: grid; }
 .status-exit-lines > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-exit-lines > .status-exit-address { display: flex; align-items: baseline; gap: 6px; }
+.status-exit-address > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* As tall as the address's digits, and on their line. */
+.status-udp-mark { display: inline-flex; flex: none; }
+.status-udp-mark svg { display: block; width: 1cap; height: 1cap; fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
 /* The place under the address: smaller and muted (12-08). */
 .status-exit-lines > span + span { font-size: 0.7857rem; color: var(--muted); }
 .status-menu-strong { color: var(--strong); }

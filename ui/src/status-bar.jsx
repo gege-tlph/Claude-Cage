@@ -11,7 +11,7 @@ import { gpuStalled, subscribeGpuStall } from "./gpu-stall.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
-import { SpeedRates } from "./network-speed";
+import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
 import "./status-parts.css";
 
@@ -35,12 +35,25 @@ export function useStatusItems() {
   return [items, set];
 }
 
+// UDPMark: a U in a box beside the exit's address while the environment's
+// UDP leaves from that exit too. Nothing shows on TCP alone.
+function UDPMark() {
+  const tr = useTranslation();
+  const name = tr("UDP 已启用");
+  return <span className="status-udp-mark" role="img" aria-label={name} title={name}>
+    <svg viewBox="0 0 10 10" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="9" height="9" rx="1.8" />
+      <path d="M3.3 2.8v2.6a1.7 1.7 0 0 0 3.4 0V2.8" />
+    </svg>
+  </span>;
+}
+
 // NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」, its shield warning while
 // the network is open but unwell (加密 DNS 不可用). The place drops when it does
 // not fit; the privacy mask leaves it (it hides addresses only). The popup
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton).
-export function NetworkChip({ label, healthy, warning, place, exitLines, timezone, timezoneAuto, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+export function NetworkChip({ label, healthy, warning, place, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -57,7 +70,9 @@ export function NetworkChip({ label, healthy, warning, place, exitLines, timezon
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
           <span className="status-menu-value status-exit-lines" title={exitLines.join(" · ")}>
-            {exitLines.map((line, index) => <span key={index}>{line}</span>)}
+            {exitLines.map((line, index) => index || !udpOpen
+              ? <span key={index}>{line}</span>
+              : <span key={index} className="status-exit-address"><span>{line}</span><UDPMark /></span>)}
           </span>
         </div>
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
@@ -70,7 +85,7 @@ export function NetworkChip({ label, healthy, warning, place, exitLines, timezon
         </div>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("速度")}</span>
-          <span className="status-menu-value"><SpeedRates enabled={speedEnabled} rates={rates} /></span>
+          <span className="status-menu-value"><NetworkSpeed enabled={speedEnabled} rates={rates} /></span>
         </div>
       </MenuGroup>
       <div className="status-menu-sep" />

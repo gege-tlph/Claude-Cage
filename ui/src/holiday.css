@@ -238,3 +238,32 @@
   .holiday-flakes, .holiday-fireworks, .holiday-dust { display: none; }
 }
 :root[data-reduced-motion="true"] :is(.holiday-flakes, .holiday-fireworks, .holiday-dust) { display: none; }
+
+/* The status bar on a holiday: the sidebar's colour (holiday.mjs
+   --holiday-bar) on every page. Under the home page's scene it also wears a
+   trim of 2 px pixels along its top edge, behind the items, which the snow
+   and the paper bits lie on; not while settings cover the home page. The
+   trim does not move: the bar's icons move only to report something.
+   Christmas: candy cane stripes. New Year: pennants. Spring Festival: a
+   gold fret on red. */
+:root[data-holiday] .status-bar { background: var(--holiday-bar, var(--toolbar)); }
+:root[data-holiday] .status-bar .status-log-dot { box-shadow: 0 0 0 1.5px var(--holiday-bar, var(--paper)); }
+:root[data-holiday-scene] .status-bar-host:not(.is-overlay) > .status-bar {
+  border-top-color: var(--holiday-trim-line);
+  background: var(--holiday-trim) 0 0 / var(--holiday-trim-size) repeat-x var(--holiday-bar, var(--toolbar));
+}
+:root[data-holiday-scene="christmas"] {
+  --holiday-trim-line: #9e1f1b;
+  --holiday-trim-size: 12px 4px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 2' shape-rendering='crispEdges'%3E%3Cpath fill='%23f6f3ee' d='M0 0h6v2H0z'/%3E%3Cpath fill='%23d4302c' d='M0 0h3v1H0zM1 1h3v1H1z'/%3E%3C/svg%3E");
+}
+:root[data-holiday-scene="newyear"] {
+  --holiday-trim-line: #c98a12;
+  --holiday-trim-size: 48px 6px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 3' shape-rendering='crispEdges'%3E%3Cpath fill='%23d9342b' d='M0 0h5v1H0zM1 1h3v1H1zM2 2h1v1H2z'/%3E%3Cpath fill='%23e3a51f' d='M6 0h5v1H6zM7 1h3v1H7zM8 2h1v1H8z'/%3E%3Cpath fill='%231f9e8f' d='M12 0h5v1h-5zM13 1h3v1h-3zM14 2h1v1h-1z'/%3E%3Cpath fill='%233567c9' d='M18 0h5v1h-5zM19 1h3v1h-3zM20 2h1v1h-1z'/%3E%3C/svg%3E");
+}
+:root[data-holiday-scene="springfestival"] {
+  --holiday-trim-line: #9e1f1b;
+  --holiday-trim-size: 12px 6px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 3' shape-rendering='crispEdges'%3E%3Cpath fill='%23c8102e' d='M0 0h6v3H0z'/%3E%3Cpath fill='%23f2b632' d='M0 0h4v1H0zM0 1h1v2H0zM3 1h1v1H3zM3 2h3v1H3z'/%3E%3C/svg%3E");
+}

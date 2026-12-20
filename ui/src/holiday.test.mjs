@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOLIDAY_COLORS, HOLIDAY_LINES, SPRING_FESTIVAL, WEAR, burstFrames, comingYear, holidayOn, holidayPreview, holidayProps, holidayVariables, sprite, yearFigures } from "./holiday.mjs";
-import { themeVariables, normalizeAppearance } from "./appearance-state.mjs";
+import { HOLIDAY_COLORS, HOLIDAY_LINES, SPRING_FESTIVAL, WEAR, burstFrames, comingYear, holidayLines, holidayOn, holidayPreview, holidayProps, holidayTheme, holidayVariables, sprite, yearFigures } from "./holiday.mjs";
+import { mix, normalizeAppearance, terminalTheme, themeVariables } from "./appearance-state.mjs";
 
 const day = (month, date, hour = 12) => new Date(2026, month - 1, date, hour);
 
@@ -79,6 +79,19 @@ test("every holiday has a hat and quips, each quip in English", () => {
   }
 });
 
+test("a quip about one day is only offered on that day", () => {
+  const offered = (holiday, month, day) => holidayLines(holiday, new Date(2026, month - 1, day, 12)).join("\n");
+  assert.match(offered("christmas", 12, 24), /平安夜/);
+  assert.doesNotMatch(offered("christmas", 12, 25), /平安夜/);
+  assert.match(offered("newyear", 1, 1), /新年第一个 commit/);
+  assert.doesNotMatch(offered("newyear", 12, 31), /新年第一个 commit/);
+  // Every day keeps enough quips not to repeat one at once.
+  for (const [holiday, month, day] of [["christmas", 12, 25], ["newyear", 12, 31], ["springfestival", 2, 6]]) {
+    assert.ok(holidayLines(holiday, new Date(2027, month - 1, day)).length > 1, holiday);
+  }
+  assert.deepEqual(holidayLines("", new Date(2026, 5, 1)), []);
+});
+
 test("a burst grows from one spark through rings of 4, 8 and 8", () => {
   const frames = burstFrames(10, 20);
   assert.deepEqual(frames.map(frame => frame.length), [1, 4, 8, 8]);
@@ -103,14 +116,61 @@ test("a holiday colours the interface over the theme, readably; an ordinary day 
   const appearance = normalizeAppearance({});
   for (const variant of ["light", "dark"]) {
     const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
-    const variables = themeVariables(theme, variant);
-    assert.deepEqual(holidayVariables(variables, "", variant), {});
+    assert.deepEqual(holidayVariables(themeVariables(theme, variant), "", variant), {});
+    assert.equal(holidayTheme(theme, "", variant), theme);
     for (const holiday of Object.keys(HOLIDAY_COLORS)) {
+      const variables = themeVariables(holidayTheme(theme, holiday, variant), variant);
       const changed = holidayVariables(variables, holiday, variant);
       assert.equal(changed["--accent"], HOLIDAY_COLORS[holiday][variant].accent);
       assert.ok(contrast(changed["--accent"], variables["--paper"]) >= 4.5, `${holiday} ${variant} accent on paper`);
       assert.ok(contrast(variables["--ink"], changed["--selected"]) >= 4.5, `${holiday} ${variant} text on a selected row`);
       for (const value of Object.values(changed)) assert.match(value, /^#[0-9a-f]{6}$/);
+    }
+  }
+});
+
+test("the page, panels and terminals are tinted alike on a holiday, the theme as chosen left alone", () => {
+  for (const variant of ["light", "dark"]) {
+    const appearance = normalizeAppearance({});
+    const theme = { ...(variant === "dark" ? appearance.darkTheme : appearance.lightTheme),
+      colors: { input: "#808080", danger: "#bb3535" }, terminal: { background: "#202020", red: "#c43d3d" } };
+    const before = structuredClone(theme);
+    for (const holiday of Object.keys(HOLIDAY_COLORS)) {
+      const { tint } = HOLIDAY_COLORS[holiday][variant];
+      const dressed = holidayTheme(theme, holiday, variant);
+      const variables = themeVariables(dressed, variant);
+      const weight = variant === "dark" ? 0.06 : 0.05;
+      assert.equal(variables["--paper"], mix(theme.surface, tint, weight));
+      assert.equal(variables["--toolbar"], variables["--paper"]);
+      assert.equal(variables["--input"], mix("#808080", tint, weight));
+      assert.equal(variables["--danger"], "#bb3535");
+      const terminal = terminalTheme(dressed, variant);
+      assert.equal(terminal.background, mix("#202020", tint, weight));
+      assert.equal(terminal.red, "#c43d3d");
+      // Without a colour of its own the terminal is the page's.
+      assert.equal(terminalTheme(holidayTheme({ ...theme, terminal: {} }, holiday, variant), variant).background, variables["--paper"]);
+      for (const ink of ["--ink", "--muted"]) assert.ok(contrast(variables[ink], variables["--paper"]) >= 4.5, `${holiday} ${variant} ${ink}`);
+    }
+    assert.deepEqual(theme, before);
+  }
+});
+
+test("the status bar takes the sidebar's colour on a holiday, its own where its text would not read there", () => {
+  for (const variant of ["light", "dark"]) {
+    const appearance = normalizeAppearance({});
+    const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
+    for (const holiday of Object.keys(HOLIDAY_COLORS)) {
+      const shown = value => themeVariables(holidayTheme(value, holiday, variant), variant);
+      const variables = shown(theme);
+      const opposite = shown({ ...theme, colors: { sidebar: variant === "dark" ? "#f4f4f4" : "#101418" } });
+      const changed = holidayVariables(variables, holiday, variant);
+      assert.equal(changed["--holiday-bar"], changed["--sidebar"], `${holiday} ${variant}`);
+      for (const ink of ["--toolbar-ink", "--muted"]) {
+        assert.ok(contrast(variables[ink], changed["--holiday-bar"]) >= 4.5, `${holiday} ${variant} ${ink} on the bar`);
+      }
+      const own = holidayVariables(opposite, holiday, variant);
+      assert.notEqual(own["--holiday-bar"], own["--sidebar"], `${holiday} ${variant}`);
+      assert.ok(contrast(opposite["--toolbar-ink"], own["--holiday-bar"]) >= 4.5, `${holiday} ${variant} beside an opposite sidebar`);
     }
   }
 });

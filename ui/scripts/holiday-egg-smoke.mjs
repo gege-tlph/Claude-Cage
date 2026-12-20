@@ -15,12 +15,13 @@ const lines = {
   springfestival: ["新春特赦：小螃蟹出笼拜年", "小螃蟹给你发红包了，里面装的是 bug", "恭喜发财，编译通过", "今年的 bug 留给年兽吧", "过年不加班，代码也回家过年", "财神螃蟹到，横着走进来"],
 };
 
-async function open(query, { reduced = false } = {}) {
+async function open(query, { reduced = false, holidayTheme = true } = {}) {
   return createWorkbench({
     url: `${base}${query}`,
     clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows" },
     async beforeNavigate(page, state) {
       if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+      state.appearance.holidayTheme = holidayTheme;
       Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 3600000).toISOString() } } });
       await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: { fresh: false, available: false } }));
     },
@@ -60,6 +61,17 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
     assert.ok(await mark.locator(show).count() > 0, `${holiday}: show`);
     const quip = await page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
     assert.ok(lines[holiday].includes(quip), `${holiday}: quip ${quip}`);
+    // Back on the home page the crab is out already and all is calm: a few
+    // things falling, no show.
+    await page.getByRole("button", { name: "Claude Desktop", exact: true }).first().click();
+    await page.locator(".holiday-scene").waitFor({ state: "detached" });
+    await page.locator(".sidebar-brand").first().click();
+    await page.locator(".home-greeting .holiday-mark.holiday-out").waitFor();
+    await page.locator(".holiday-scene canvas").waitFor();
+    for (let at = 0; at < 15; at += 1) {
+      assert.equal(await page.locator(".holiday-scene-lively, .holiday-show").count(), 0, `${holiday}: the show plays again`);
+      await page.waitForTimeout(100);
+    }
     assert.deepEqual(errors, [], holiday);
   } finally {
     await browser.close();
@@ -73,6 +85,77 @@ for (const holiday of ["christmas", "newyear", "springfestival"]) {
     assert.equal(await page.locator(".holiday-escape").count(), 0);
     await page.locator(".holiday-scene canvas").waitFor();
     assert.equal(await page.locator(".holiday-scene-lively").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// The status bar has the sidebar's colour on every page, and its trim only
+// under the home page's scene: not on another page, not under settings.
+for (const holiday of ["christmas", "newyear", "springfestival"]) {
+  const { browser, page, errors } = await open(`?holiday=${holiday}`);
+  const bar = () => page.evaluate(() => {
+    const style = getComputedStyle(document.querySelector("footer.status-bar"));
+    // The pages' paper is tinted too: not the plain white or grey.
+    const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+    return { tinted: paper.slice(1, 3) !== paper.slice(3, 5), same: style.backgroundColor === getComputedStyle(document.querySelector(".workspace-sidebar")).backgroundColor,
+      trim: style.backgroundImage !== "none" };
+  });
+  try {
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: true }, `${holiday}: home`);
+    await page.keyboard.press("Control+,");
+    await page.locator(".status-bar-host.is-overlay > .status-bar").waitFor();
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: false }, `${holiday}: settings`);
+    await page.locator(".back-to-workspace").click();
+    await page.locator(".status-bar-host:not(.is-overlay) > .status-bar").waitFor();
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: true }, `${holiday}: home again`);
+    await page.getByRole("button", { name: "Claude Desktop", exact: true }).first().click();
+    await page.locator(".holiday-scene").waitFor({ state: "detached" });
+    assert.deepEqual(await bar(), { tinted: true, same: true, trim: false }, `${holiday}: another page`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Turned off in settings over the home page, the page drops all of it at
+// once, the quip too; turned on again, it is back.
+{
+  const { browser, page, errors } = await open("?holiday=christmas");
+  const quip = () => page.locator(".home-greeting-sub .typed").getAttribute("aria-label");
+  const turn = async () => {
+    await page.keyboard.press("Control+,");
+    await page.getByRole("button", { name: "外观" }).first().click();
+    await page.getByRole("switch", { name: "节日主题" }).click();
+    await page.locator(".back-to-workspace").click();
+  };
+  try {
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.ok(lines.christmas.includes(await quip()));
+    await turn();
+    await page.locator(".holiday-mark, .holiday-scene").first().waitFor({ state: "detached" });
+    assert.ok(!lines.christmas.includes(await quip()), `off: ${await quip()}`);
+    await turn();
+    await page.locator(".welcome > .holiday-scene canvas").waitFor();
+    assert.ok(lines.christmas.includes(await quip()), `on again: ${await quip()}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// With the holiday theme off (外观 › 节日主题), a holiday looks like any
+// other day.
+{
+  const { browser, page, errors } = await open("?holiday=springfestival", { holidayTheme: false });
+  try {
+    await page.locator(".home-greeting .welcome-logo").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".holiday-mark, .holiday-scene").count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.holiday), undefined);
+    assert.ok(!lines.springfestival.includes(await page.locator(".home-greeting-sub .typed").getAttribute("aria-label")));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -1,0 +1,165 @@
+Subject: [PATCH] Dial guest UDP through the policy dialer and answer refused datagrams
+
+diff --git a/pkg/services/forwarder/udp.go b/pkg/services/forwarder/udp.go
+index fa5b3089f..3e9a37e34 100644
+--- a/pkg/services/forwarder/udp.go
++++ b/pkg/services/forwarder/udp.go
+@@ -1,6 +1,7 @@
+ package forwarder
+ 
+ import (
++	"context"
+ 	"net"
+ 	"net/netip"
+ 	"sync"
+@@ -15,7 +16,24 @@ import (
+ 	"gvisor.dev/gvisor/pkg/waiter"
+ )
+ 
+-func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, outbound types.Outbound) *udp.Forwarder {
++// UDPHandler hands datagrams to f, except those to an address unreachable
++// names: the stack answers them with an ICMP port unreachable.
++func UDPHandler(f *udp.Forwarder, unreachable func(netip.AddrPort) bool) func(stack.TransportEndpointID, *stack.PacketBuffer) bool {
++	return func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
++		if unreachable != nil {
++			if dst, ok := netip.AddrFromSlice(id.LocalAddress.AsSlice()); ok && unreachable(netip.AddrPortFrom(dst, id.LocalPort)) {
++				return false
++			}
++		}
++		return f.HandlePacket(id, pkt)
++	}
++}
++
++func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, outbound types.Outbound, dialers ...types.DialContext) *udp.Forwarder {
++	dial := (&net.Dialer{}).DialContext
++	if len(dialers) > 0 && dialers[0] != nil {
++		dial = dialers[0]
++	}
+ 	return udp.NewForwarder(s, func(r *udp.ForwarderRequest) {
+ 		localAddress := r.ID().LocalAddress
+ 
+@@ -46,8 +64,13 @@ func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
+ 			return
+ 		}
+ 
++		remote := r.ID().RemoteAddress
++		from, _ := netip.AddrFromSlice(remote.AsSlice())
++		source := netip.AddrPortFrom(from, r.ID().RemotePort)
+ 		p, _ := NewUDPProxy(&autoStoppingListener{underlying: gonet.NewUDPConn(&wq, ep)}, func() (net.Conn, error) {
+-			return dialAllowed(outbound, "udp", target, (&net.Dialer{}).DialContext)
++			return dialAllowed(outbound, "udp", target, func(ctx context.Context, network, addr string) (net.Conn, error) {
++				return dial(types.WithGuestSource(ctx, source), network, addr)
++			})
+ 		})
+ 		go func() {
+ 			p.Run()
+diff --git a/pkg/services/forwarder/udp_proxy.go b/pkg/services/forwarder/udp_proxy.go
+index 246c554fb..434bf2dbe 100644
+--- a/pkg/services/forwarder/udp_proxy.go
++++ b/pkg/services/forwarder/udp_proxy.go
+@@ -72,6 +72,9 @@ func (proxy *UDPProxy) replyLoop(proxyConn net.Conn, clientAddr net.Addr, client
+ 		delete(proxy.connTrackTable, *clientKey)
+ 		proxy.connTrackLock.Unlock()
+ 		proxyConn.Close()
++		// The guest's next datagram is a new request, decided by the policy
++		// of that moment; this endpoint would only swallow it.
++		proxy.listener.Close()
+ 	}()
+ 
+ 	readBuf := make([]byte, UDPBufSize)
+@@ -107,6 +110,7 @@ func (proxy *UDPProxy) replyLoop(proxyConn net.Conn, clientAddr net.Addr, client
+ // Run starts forwarding the traffic using UDP.
+ func (proxy *UDPProxy) Run() {
+ 	readBuf := make([]byte, UDPBufSize)
++	refused := false // the last datagram could not be sent; logged once
+ 	for {
+ 		read, from, err := proxy.listener.ReadFrom(readBuf)
+ 		if err != nil {
+@@ -125,9 +129,9 @@ func (proxy *UDPProxy) Run() {
+ 		if !hit {
+ 			proxyConn, err = proxy.dialer()
+ 			if err != nil {
+-				log.Errorf("Can't proxy a datagram to udp: %s\n", err)
++				logRefusedDatagram(&refused, err)
+ 				proxy.connTrackLock.Unlock()
+-				continue
++				return
+ 			}
+ 			proxy.connTrackTable[*fromKey] = proxyConn
+ 			go proxy.replyLoop(proxyConn, from, fromKey)
+@@ -137,14 +141,25 @@ func (proxy *UDPProxy) Run() {
+ 			_ = proxyConn.SetReadDeadline(time.Now().Add(UDPConnTrackTimeout))
+ 			written, err := proxyConn.Write(readBuf[i:read])
+ 			if err != nil {
+-				log.Errorf("Can't proxy a datagram to udp: %s\n", err)
++				logRefusedDatagram(&refused, err)
+ 				break
+ 			}
++			refused = false
+ 			i += written
+ 		}
+ 	}
+ }
+ 
++// logRefusedDatagram reports the first of a run of refused datagrams: a guest
++// keeps sending after its flow is refused, and each one would be a line.
++func logRefusedDatagram(refused *bool, err error) {
++	if *refused {
++		return
++	}
++	*refused = true
++	log.Warnf("Can't proxy a datagram to udp: %s", err)
++}
++
+ // Close stops forwarding the traffic.
+ func (proxy *UDPProxy) Close() error {
+ 	proxy.listener.Close()
+diff --git a/pkg/types/configuration.go b/pkg/types/configuration.go
+index 46eac124c..f88bb96a1 100644
+--- a/pkg/types/configuration.go
++++ b/pkg/types/configuration.go
+@@ -19,11 +19,29 @@ func (o Outbound) Allows(network string, dst netip.AddrPort) bool {
+ 
+ type DialContext func(context.Context, string, string) (net.Conn, error)
+ 
++type guestSource struct{}
++
++// WithGuestSource names the guest socket a UDP flow comes from, so that a
++// dialer can send all flows of one guest socket out of one socket of its own.
++func WithGuestSource(ctx context.Context, src netip.AddrPort) context.Context {
++	return context.WithValue(ctx, guestSource{}, src)
++}
++
++// GuestSource is the address WithGuestSource set, the zero one without it.
++func GuestSource(ctx context.Context) netip.AddrPort {
++	src, _ := ctx.Value(guestSource{}).(netip.AddrPort)
++	return src
++}
++
+ type Configuration struct {
+ 	// DroppedIPv6 observes guest IPv6 payloads discarded at ingress by an
+ 	// IPv4-only stack. It does not receive frames when IPv6 is supported.
+ 	DroppedIPv6 func([]byte) `yaml:"-" json:"-"`
+ 
++	// UDPUnreachable, when set, says a guest datagram to dst is answered
++	// with "port unreachable" instead of going out.
++	UDPUnreachable func(dst netip.AddrPort) bool `yaml:"-" json:"-"`
++
+ 	DialContext DialContext                                       `yaml:"-"`
+ 	DNSExchange func(context.Context, *dns.Msg) (*dns.Msg, error) `yaml:"-"`
+ 	// Print packets on stderr
+diff --git a/pkg/virtualnetwork/services.go b/pkg/virtualnetwork/services.go
+index 887bdabee..1938803fe 100644
+--- a/pkg/virtualnetwork/services.go
++++ b/pkg/virtualnetwork/services.go
+@@ -26,8 +26,8 @@ func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap
+ 
+ 	tcpForwarder := forwarder.TCP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound, configuration.DialContext)
+ 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
+-	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound)
+-	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
++	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound, configuration.DialContext)
++	s.SetTransportProtocolHandler(udp.ProtocolNumber, forwarder.UDPHandler(udpForwarder, configuration.UDPUnreachable))
+ 
+ 	dnsMux, err := dnsServer(configuration, s)
+ 	if err != nil {

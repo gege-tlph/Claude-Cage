@@ -1,16 +1,15 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { showCount, subscribeShows } from "./holiday-logo.jsx";
-import { todaysHoliday } from "./holiday.mjs";
+import { showCount, subscribeShows, useHoliday } from "./holiday-logo.jsx";
 import { LIVELY_MS, PIXEL, STEP_MS, createScene, drawScene, palette, resizeScene, stepScene } from "./holiday-scene.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import "./holiday-scene.css";
 
 // The home page dressed for today's holiday (holiday-scene.mjs), behind
-// the page's content; nothing on an ordinary day. Lively for LIVELY_MS
-// from each show of the mark (holiday-logo.jsx), calm otherwise; still
-// without motion.
+// the page's content; nothing on an ordinary day or with the holiday theme
+// off. Lively for LIVELY_MS from the mark's show (holiday-logo.jsx), calm
+// otherwise; still without motion.
 export function HolidayScene() {
-  const [holiday] = useState(todaysHoliday);
+  const holiday = useHoliday();
   return holiday ? <Scene holiday={holiday} /> : null;
 }
 
@@ -22,6 +21,13 @@ function Scene({ holiday }) {
   const [seen] = useState(showCount);
   const lively = useRef(false);
   const [livelyNow, setLivelyNow] = useState(false);
+  // While the scene is up the status bar below it wears its trim
+  // (holiday.css).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.holidayScene = holiday;
+    return () => { delete root.dataset.holidayScene; };
+  }, [holiday]);
   useEffect(() => {
     if (count <= seen) return undefined;
     lively.current = true;

@@ -5,12 +5,13 @@
 // time, like the mark's own steps.
 // Christmas: a string of lights over snowfall, snow lying at the bottom.
 // New Year: bunting over falling confetti, fireworks while lively,
-// confetti on the floor. Spring Festival: two lanterns hanging, fireworks
-// and red paper bits while lively, gold glints rising after, red bits on
-// the floor.
-// Lively: for LIVELY_MS after each show of the mark (holiday-logo.jsx),
-// heavy snow, quick lights, fireworks; then it calms to light snow or a few
-// bits, lights twinkling now and then, the bunting and lanterns swaying.
+// confetti on the floor. Spring Festival: lanterns hanging, couplets on
+// the sides and their banner over the middle, fireworks and red paper bits
+// while lively, gold glints rising after, red bits on the floor.
+// Lively: for LIVELY_MS after the mark's show, as the crab gets out
+// (holiday-logo.jsx), heavy snow, quick lights, fireworks; then it calms to
+// light snow or a few bits, lights twinkling now and then, the bunting and
+// lanterns swaying. A home page opened again is calm from the start.
 
 export const LIVELY_MS = 6000;
 export const STEP_MS = 50;
@@ -138,11 +139,13 @@ export function palette(dark) {
     lights: ["#ff5a4e", "#f2c14e", "#4fc07e", "#6d9cf0"], bits: ["#ff5a4e", "#f2c14e", "#3cc7b6", "#6d9cf0"],
     reds: ["#ff5a4e", "#d4302c", "#ff7a6e", "#c0392b"], fireworks: { newyear: ["#f2c14e", "#ff5a4e", "#3cc7b6", "#ffffff"], springfestival: ["#ff5a4e", "#f2c14e", "#ff7a6e", "#ffd36e"] },
     red: "#d4302c", darkRed: "#9e1f1b", gold: "#f2c14e", glint: "#ffd36e",
+    couplet: "#b3122b", coupletEdge: "#7a0d1d", coupletInk: "#f2c14e",
   } : {
     snow: "#9fb4cc", pile: "#e6eef6", pileEdge: "#c3d2e2", wire: "#2f5d3a", string: "#8a8c8e", lanternString: "#9e1f1b",
     lights: ["#d9342b", "#e3a51f", "#2f8f5b", "#3567c9"], bits: ["#d9342b", "#e3a51f", "#1f9e8f", "#3567c9"],
     reds: ["#d9342b", "#b8261f", "#e8574d", "#9e1f1b"], fireworks: { newyear: ["#e3a51f", "#d9342b", "#1f9e8f", "#3567c9"], springfestival: ["#d9342b", "#e3a51f", "#e8574d", "#c98a12"] },
     red: "#d4302c", darkRed: "#9e1f1b", gold: "#e3a51f", glint: "#e3a51f",
+    couplet: "#c8102e", coupletEdge: "#8c0b20", coupletInk: "#f6c64f",
   };
 }
 
@@ -166,6 +169,65 @@ RRRDRRRRRRDRRR
 ......GG......
 .....G..G.....
 .....G..G.....`.trim().split("\n");
+
+// The Spring Festival's couplets (春联): the first line on the left, the
+// second on the right, the banner (横批) read left to right over the middle.
+// A traditional pair: "Heaven adds years and people add age; spring fills
+// the world and fortune fills the house", "Five blessings at the door".
+export const COUPLETS = { first: "天增岁月人增寿", second: "春满乾坤福满门", banner: "五福临门" };
+// Their characters as a 12-pixel bitmap font draws them: twelve rows of
+// twelve bits each, a row three hex digits, the leftmost pixel the highest
+// bit.
+export const GLYPHS = {
+  "天": "0007fc040040040ffe0400a00a0110208c06",
+  "增": "2442fe2922d6f922fe20027c24437cc4407c",
+  "岁": "0404444447fc0800801fc6041080b01c0e00",
+  "月": "0003fc2042043fc2042043fc20440440481c",
+  "人": "0400400400400400a00a0110110208404802",
+  "寿": "0407fc0403f8080ffe1083fe288448808038",
+  "春": "0407fc0803f8100ffe2087fca0a3f82083f8",
+  "满": "088bfe4880003fe8507fe2522526aaa02206",
+  "乾": "210f9023efc0880fbc884f88210fa222221e",
+  "坤": "4104104fe492e924fe4924924fe692c10010",
+  "福": "4fe200f7c14427c3006fea922fe2922fe282",
+  "门": "4fe20200240240240240240240240240240e",
+  "五": "000ffc0800800807f8108108108208208ffe",
+  "临": "240240a7ea90b08a00afea92a922922fe282",
+};
+const PITCH = 14;
+// Where the couplets go on a page this size, in pixels, or none where they
+// would crowd the content (460 CSS pixels wide in the middle) or the
+// lanterns: each strip 18 wide and 102 high, the banner 60 by 18.
+export function coupletPlaces(width, height) {
+  const strips = width >= 330 && height >= 175;
+  const side = Math.round(width * 0.05);
+  return {
+    first: strips ? { x: side, y: 50 } : null,
+    second: strips ? { x: width - side - 18, y: 50 } : null,
+    banner: width >= 200 ? { x: Math.round(width / 2) - 30, y: 6 } : null,
+  };
+}
+function drawCouplet(fill, colors, text, place, vertical) {
+  if (!place) return;
+  const length = [...text].length * PITCH - 2 + 6;
+  const [w, h] = vertical ? [18, length] : [length, 18];
+  fill(colors.coupletEdge, place.x, place.y, w, h);
+  fill(colors.couplet, place.x + 1, place.y + 1, w - 2, h - 2);
+  [...text].forEach((char, at) => {
+    const left = place.x + 3 + (vertical ? 0 : at * PITCH);
+    const top = place.y + 3 + (vertical ? at * PITCH : 0);
+    for (let row = 0; row < 12; row += 1) {
+      const bits = parseInt(GLYPHS[char].slice(row * 3, row * 3 + 3), 16);
+      for (let col = 0; col < 12;) {
+        if (!((bits >> (11 - col)) & 1)) { col += 1; continue; }
+        let end = col + 1;
+        while (end < 12 && (bits >> (11 - end)) & 1) end += 1;
+        fill(colors.coupletInk, left + col, top + row, end - col, 1);
+        col = end;
+      }
+    }
+  });
+}
 
 // How far a swaying thing leans now, in pixels: still when still, a slow
 // sway when calm, quick when lively.
@@ -195,6 +257,13 @@ export function drawScene(ctx, scene, px, colors, mode) {
   } else {
     const shades = holiday === "springfestival" ? colors.reds : colors.bits;
     for (const bit of scene.floor.bits) fill(shades[bit.color], bit.x, height - 2 - bit.y, bit.flat ? 2 : 1, bit.flat ? 1 : 2);
+  }
+  // The couplets, on the wall behind what falls.
+  if (holiday === "springfestival") {
+    const places = coupletPlaces(width, height);
+    drawCouplet(fill, colors, COUPLETS.first, places.first, true);
+    drawCouplet(fill, colors, COUPLETS.second, places.second, true);
+    drawCouplet(fill, colors, COUPLETS.banner, places.banner, false);
   }
   // What falls, rises and bursts.
   if (mode !== "still") {

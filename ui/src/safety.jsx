@@ -18,6 +18,7 @@ import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
 import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
+import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -75,7 +76,8 @@ export function SafetyPanel({
     [notice, setNotice] = useState("");
   const network = networkState(status),
     safety = status.safety || {},
-    report = safety.report;
+    report = safety.report,
+    udpLabel = udpStateLabel(safety.udp, tr);
   const busy = Boolean(status.job?.running),
     online = network.mode === "open";
   // 加密 DNS 不可用: under its name the failed endpoints with their reasons
@@ -283,9 +285,18 @@ export function SafetyPanel({
           </>
         ) : null}
         <DeviceChecks disabled={busy || !status.vm_running} />
-        {report?.checks?.some(adviceCheck) && (
+        {(udpLabel || report?.checks?.some(adviceCheck)) && (
           <div className="safety-advisories">
-            {report.checks
+            {udpLabel && (
+              <p>
+                {safety.udp.state === "open" ? <Check size={15} /> : <CircleHelp size={15} />}
+                <span>
+                  <strong>{tr("UDP 出站")}{tr("：")}</strong>
+                  {[udpLabel, udpStateReason(safety.udp, tr)].filter(Boolean).join(" · ")}
+                </span>
+              </p>
+            )}
+            {(report?.checks ?? [])
               .filter(adviceCheck)
               .map((check) => (
                 <p key={check.id}>
@@ -334,7 +345,7 @@ export function SafetyPanel({
         <details className="safety-scope">
           <summary>{tr("检查范围与来源")}</summary>
           <p>
-            {tr("当前版本验证 IPv4 出口，环境公网 IPv6 与 UDP 关闭。出口监测约每 30 秒执行；位置来自 IP 数据库，城市判断具有误差。代理自身按目标分流的行为仍需在代理侧约束。")}
+            {tr("当前版本验证 IPv4 出口，环境公网 IPv6 关闭；UDP 仅在确认由出口节点发出后放行。出口监测约每 30 秒执行；位置来自 IP 数据库，城市判断具有误差。代理自身按目标分流的行为仍需在代理侧约束。")}
           </p>
           <p>
             {tr("报告包含运行时策略和采样证据，不能代替完整虚拟化审计，也不代表平台账号资格或封禁预测。全面检查有效期为 24 小时；控制服务失联后，联网授权最多保留 90 秒。")}

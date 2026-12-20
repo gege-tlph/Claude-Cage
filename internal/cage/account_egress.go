@@ -104,6 +104,8 @@ func (m *nodeListeners) prepare(id string) error {
 	route := &nodeHandler{parent: m.gate, raw: raw, fingerprint: fingerprint, life: life, verify: func(ctx context.Context) error {
 		return m.verify(ctx, raw, cfg, filepath.Join(managedproxy.Dir(profile), "account-policy", id+".json"), LocationLookupOptions(m.configPath))
 	}}
+	route.setUpUDP(profile, id, m.configPath, store)
+	route.setUpEcho()
 	// Only DoH can pool connections. Exit verification uses its own fresh
 	// transport and must continue to measure a new connection.
 	transport := raw.client.Transport.(*http.Transport)
@@ -344,6 +346,8 @@ type nodeHandler struct {
 	// account connections, which must not wait on mu. It is replaced, under
 	// mu, whenever either changes.
 	window atomic.Pointer[accountWindow]
+	udp    nodeUDP
+	echo   echoProber
 }
 
 // accountWindow is the node authorization a connection checks without mu.
@@ -577,6 +581,17 @@ func (n *nodeHandler) refresh(epoch uint64, previous context.Context, done chan 
 	return n.permit, nil
 }
 
+// use counts the open connections; the route is checked while there are any.
+func (n *nodeHandler) use(change int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.active += change
+	if n.active > 0 && !n.monitoring {
+		n.monitoring = true
+		go n.monitor()
+	}
+}
+
 func (n *nodeHandler) monitor() {
 	ticker := time.NewTicker(nodeMonitorInterval)
 	defer ticker.Stop()
@@ -595,6 +610,7 @@ func (n *nodeHandler) monitor() {
 			ctx, done, epoch, err := n.parent.operation(n.life, false)
 			if err == nil {
 				n.check(ctx, epoch, true)
+				n.followUDP(epoch)
 				done()
 			}
 		}
@@ -620,6 +636,10 @@ func (n *nodeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer end()
 	if ready {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/udp" {
+		n.serveUDP(ctx, w, epoch)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/dns" {
@@ -668,14 +688,8 @@ func (n *nodeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer peer.Close()
-	n.mu.Lock()
-	n.active++
-	if !n.monitoring {
-		n.monitoring = true
-		go n.monitor()
-	}
-	n.mu.Unlock()
-	defer func() { n.mu.Lock(); n.active--; n.mu.Unlock() }()
+	n.use(1)
+	defer n.use(-1)
 	onClose := context.AfterFunc(ctx, func() { upstream.Close(); peer.Close() })
 	defer onClose()
 	peer.SetDeadline(time.Time{})

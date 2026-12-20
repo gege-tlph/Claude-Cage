@@ -188,8 +188,7 @@ def browser_flags(profile_dir, lang):
     # Chromium's own Blink defaults and isolate the account and network.
     flags = [
         "--user-data-dir=" + str(profile_dir),
-        "--disable-quic",
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--webrtc-ip-handling-policy=default_public_interface_only",
         # CAGE_PROFILE_BROWSER_FLAGS
     ]
     if not native_language(lang):
