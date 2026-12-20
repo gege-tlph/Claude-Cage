@@ -965,6 +965,20 @@ printf '%s\\n' "$@"
                 service.wait(8)
             self.assertFalse((runtime / "account-browser.sock").exists())
 
+    @unittest.skipIf(os.name == "nt", "The Debian opener uses Unix sockets")
+    def test_account_browser_session_ends_as_its_browser_did(self):
+        # The browser ends after it was taken as running (half a second).
+        for end, want in (("kill -SEGV $$", 139), ("kill -KILL $$", 137), ("kill -TERM $$", 0), ("exit 0", 0), ("exit 21", 0)):
+            with self.subTest(end), tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                fake = Path(tmp, "chromium")
+                fake.write_text("#!/bin/sh\nsleep 1\n" + end + "\n")
+                fake.chmod(0o700)
+                env = dict(self.env, XDG_RUNTIME_DIR=tmp, PATH=tmp + ":" + os.defpath)
+                opener = str(source.with_name("desktop-auth-browser.py"))
+                session = subprocess.run([sys.executable, "-I", opener, "--serve", "browser"], env=env, timeout=20)
+                self.assertEqual(session.returncode, want)
+                self.assertFalse(Path(tmp, "account-browser.sock").exists())
+
     def test_account_browser_gets_webgl_on_a_display_without_a_3d_device(self):
         opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
         has_gpu = opener["display_has_gpu"]

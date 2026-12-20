@@ -335,6 +335,16 @@ def close_browser_windows(children):
         pass
 
 
+def browser_result(children):
+    """The session's result once its browser ended: 128 and the signal that
+    ended it, as a shell reports one, so the workbench can say so; 0 for a
+    browser that was closed."""
+    for child in children:
+        if child.returncode is not None and child.returncode < 0 and child.returncode != -signal.SIGTERM:
+            return 128 - child.returncode
+    return 0
+
+
 def serve_account_browser(browser_only):
     # This process inherits the selected Desktop display, keyring and network
     # namespace. Only its workspace user can reach this filesystem socket.
@@ -419,6 +429,7 @@ def serve_account_browser(browser_only):
                 window.unlink(missing_ok=True)
             shown = alive
 
+    result = 0
     path = runtime / "account-browser.sock"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind(str(path))
@@ -447,6 +458,7 @@ def serve_account_browser(browser_only):
                     except (OSError, ValueError):
                         # A failed open closes this request without exposing its URL.
                         pass
+            result = browser_result(children)
         finally:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             path.unlink(missing_ok=True)
@@ -470,7 +482,7 @@ def serve_account_browser(browser_only):
                             child.wait(timeout=max(0, deadline - time.monotonic()))
                         except subprocess.TimeoutExpired:
                             break
-    return 0
+    return result
 
 
 def main(address):

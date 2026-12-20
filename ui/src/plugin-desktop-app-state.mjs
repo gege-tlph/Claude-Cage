@@ -42,9 +42,10 @@ export function appOpFailure(state, closed = "") {
 }
 
 // appPollInterval: the status is read often while the application opens or
-// closes.
+// closes, and once it ended by itself (ending), until its session has closed
+// and the status says how it ended.
 export function appPollInterval(state) {
-  return state?.busy ? 800 : 5000;
+  return state?.busy || state?.ending ? 800 : 5000;
 }
 
 // The failure card's tools on the page, each ending with the application

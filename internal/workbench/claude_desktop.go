@@ -39,6 +39,7 @@ type claudeDesktopState struct {
 	Installed         bool    `json:"installed"`
 	Version           string  `json:"version"`
 	Running           bool    `json:"running"`
+	Ending            bool    `json:"ending,omitempty"` // as for an application of a plugin (desktopAppState)
 	AnyRunning        bool    `json:"any_running,omitempty"`
 	Failed            bool    `json:"failed"`
 	Managed           bool    `json:"managed"`
@@ -79,7 +80,7 @@ if not any_running and Path('/run').is_dir():
         if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and not Path('/usr/local/lib/desktop-apps', folder.name[8:], 'app.json').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
             any_running=True
             break
-print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','any_running':any_running,'failed':state=='failed','managed':Path('/run/desktop-session/keyring-ready').exists(),'failure_id':shown.get('InvocationID',''),'failure_reason':result if result!='success' else '','failure_status':int(status) if status.isdigit() else 0,'memory_mib':memory if result=='oom-kill' else 0}))
+print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','ending':state=='deactivating','any_running':any_running,'failed':state=='failed','managed':Path('/run/desktop-session/keyring-ready').exists(),'failure_id':shown.get('InvocationID',''),'failure_reason':result if result!='success' else '','failure_status':int(status) if status.isdigit() else 0,'memory_mib':memory if result=='oom-kill' else 0}))
 CAGE_DESKTOP_STATE`
 
 func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {

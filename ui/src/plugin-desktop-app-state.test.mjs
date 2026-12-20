@@ -51,6 +51,7 @@ test("the page waits under its application's job, opening or closing", () => {
   assert.equal(appWait(null, key, { running: true }), "");
   assert.equal(appWait(null, key, { busy: false, action: "start" }), "");
   assert.equal(appPollInterval({ busy: true }), 800);
+  assert.equal(appPollInterval({ busy: false, ending: true }), 800);
   assert.equal(appPollInterval({ busy: false }), 5000);
   assert.equal(appPollInterval(null), 5000);
 });
