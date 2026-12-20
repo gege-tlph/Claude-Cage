@@ -8071,7 +8071,6 @@
   "UDP 检测包没有回复": "No reply to the UDP test packets",
   "1200 字节的 UDP 检测包没有回复": "No reply to the 1200-byte UDP test packets",
   "无法确认 UDP 由出口节点发出": "Couldn't confirm that UDP leaves from the exit node",
-  "代理核心没有 UDP 入口，重新应用节点后再检测": "The proxy core has no UDP entry. Apply the node again, then check again",
   "环境网络层没有接受 UDP 线路": "The environment's network layer didn't accept the UDP route",
   "环境公网 UDP：经出口节点转发": "Environment public UDP: forwarded through the exit node",
   "环境公网 IPv6、ICMP：阻断": "Environment public IPv6 and ICMP: blocked",

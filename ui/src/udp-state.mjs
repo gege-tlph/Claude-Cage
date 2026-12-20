@@ -5,7 +5,7 @@ const REASONS = {
   no_reply: "UDP 检测包没有回复",
   large_lost: "1200 字节的 UDP 检测包没有回复",
   other_exit: "无法确认 UDP 由出口节点发出",
-  no_entry: "代理核心没有 UDP 入口，重新应用节点后再检测",
+  no_entry: "代理核心没有 UDP 入口",
   refused: "环境网络层没有接受 UDP 线路",
 };
 
