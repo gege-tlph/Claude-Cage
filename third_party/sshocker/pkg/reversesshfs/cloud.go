@@ -133,12 +133,26 @@ func (h *cloudHandlers) fileHandle(r *sftp.Request, write bool) (cloudFile, erro
 		if rel, err = h.accessible(r.Filepath); err == nil {
 			f.File, err = h.cloudOpenRead(rel)
 		}
+		if err == nil {
+			// The file of a guest link holds the target, which Readlink keeps private too.
+			if err = rejectCloudGuestLink(f.File); err != nil {
+				f.File.Close()
+			}
+		}
 	}
 	if err != nil {
 		<-cloudSlots
 		return cloudFile{}, err
 	}
 	return cloudFile{writableFile: f, writable: write}, nil
+}
+
+func rejectCloudGuestLink(f *os.File) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return rejectGuestLinkFile(f, fi)
 }
 
 func (h *cloudHandlers) Fileread(r *sftp.Request) (io.ReaderAt, error)  { return h.fileHandle(r, false) }

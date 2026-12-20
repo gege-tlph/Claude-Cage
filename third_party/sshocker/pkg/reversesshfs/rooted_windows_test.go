@@ -262,6 +262,71 @@ func TestRootedGuestSymlink(t *testing.T) {
 	}
 }
 
+// Windows git compares a link with the content of the file: it must be the target.
+func TestRootedGuestSymlinkContent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, _, _ := serveRooted(t, root, false)
+	link := filepath.Join(root, "src", "link")
+	check := func(path, target string) {
+		t.Helper()
+		if got, err := os.ReadFile(path); err != nil || string(got) != target {
+			t.Fatalf("content of %s: %q, %v; want %q", path, got, err, target)
+		}
+		if got, err := c.ReadLink(path); err != nil || got != target {
+			t.Fatalf("ReadLink %s: %q, %v; want %q", path, got, err, target)
+		}
+		if fi, err := c.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 || fi.Size() != int64(len(target)) {
+			t.Fatalf("Lstat %s: %v, %v", path, fi, err)
+		}
+	}
+	for i, target := range []string{"main.go", "../a b/c", "/usr/bin/python3", "目标/文件", strings.Repeat("x", guestLinkMaxTarget)} {
+		tmp := filepath.Join(root, "src", "new")
+		if err := c.Symlink(target, tmp); err != nil {
+			t.Fatal(err)
+		}
+		check(tmp, target)
+		if i == 0 {
+			if err := c.Symlink("other", tmp); err == nil {
+				t.Fatal("symlink unexpectedly replaced an existing entry")
+			}
+			check(tmp, target)
+		}
+		if err := c.PosixRename(tmp, link); err != nil {
+			t.Fatal(err)
+		}
+		check(link, target)
+	}
+
+	// The target decides, not the content: a Windows program may change that.
+	target := strings.Repeat("x", guestLinkMaxTarget)
+	if err := os.WriteFile(link, []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ReadLink(link); err != nil || got != target {
+		t.Fatalf("ReadLink after a change of the content: %d bytes, %v", len(got), err)
+	}
+
+	// The content is as private to this environment as the target.
+	_, remote := cloudClient(t, root, false)
+	for _, flags := range []int{os.O_RDONLY, os.O_RDWR, os.O_WRONLY | os.O_TRUNC} {
+		for name, open := range map[string]func() (*sftp.File, error){
+			"local":  func() (*sftp.File, error) { return c.OpenFile(link, flags) },
+			"remote": func() (*sftp.File, error) { return remote.OpenFile("/src/link", flags) },
+		} {
+			if f, err := open(); err == nil {
+				f.Close()
+				t.Fatalf("%s client opened a guest link with flags %d", name, flags)
+			}
+		}
+	}
+	if got, err := os.ReadFile(link); err != nil || string(got) != "changed" {
+		t.Fatalf("refused open changed the content: %q, %v", got, err)
+	}
+}
+
 func TestCloudListingKeepsLocalLinkPrivate(t *testing.T) {
 	local, root := setupRooted(t, false)
 	if err := local.Symlink("/usr/bin/python3", filepath.Join(root, "src", "python")); err != nil {
