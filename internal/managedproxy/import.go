@@ -213,8 +213,9 @@ func parseNodesWith(data []byte, sourceID string, relays localRelays) ([]Node, [
 		p := n.Config
 		// udp selects UDP forwarding inside the core. WireGuard's handshake is
 		// UDP, so an explicit true on that type is kept, as upstream does (#1629,
-		// D-e5-2); every other protocol stays TCP-only. The guest's
-		// public UDP is still blocked by the gate.
+		// D-e5-2); every other protocol is rendered TCP-only here. When the
+		// core gets the accounts' UDP entry, appendUDPEntry (udp_entry.go)
+		// marks every node with UDP again.
 		if n.Type != "wireguard" || p["udp"] != true {
 			p["udp"] = false
 		}
