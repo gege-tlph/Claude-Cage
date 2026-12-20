@@ -19,10 +19,33 @@ func (o Outbound) Allows(network string, dst netip.AddrPort) bool {
 
 type DialContext func(context.Context, string, string) (net.Conn, error)
 
+type guestSource struct{}
+
+// WithGuestSource names the guest socket a UDP flow comes from, so that a
+// dialer can send all flows of one guest socket out of one socket of its own.
+func WithGuestSource(ctx context.Context, src netip.AddrPort) context.Context {
+	return context.WithValue(ctx, guestSource{}, src)
+}
+
+// GuestSource is the address WithGuestSource set, the zero one without it.
+func GuestSource(ctx context.Context) netip.AddrPort {
+	src, _ := ctx.Value(guestSource{}).(netip.AddrPort)
+	return src
+}
+
 type Configuration struct {
 	// DroppedIPv6 observes guest IPv6 payloads discarded at ingress by an
 	// IPv4-only stack. It does not receive frames when IPv6 is supported.
 	DroppedIPv6 func([]byte) `yaml:"-" json:"-"`
+
+	// UDPUnreachable, when set, says a guest datagram to dst is answered
+	// with "port unreachable" instead of going out.
+	UDPUnreachable func(dst netip.AddrPort) bool `yaml:"-" json:"-"`
+
+	// Echo, when set, decides the guest's ICMP echo requests to addresses
+	// outside Subnet: one is answered when, and only if, answer is called.
+	// Without it the stack answers for every address. Echo must not block.
+	Echo func(dst netip.Addr, answer func()) `yaml:"-" json:"-"`
 
 	DialContext DialContext                                       `yaml:"-"`
 	DNSExchange func(context.Context, *dns.Msg) (*dns.Msg, error) `yaml:"-"`

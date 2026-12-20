@@ -26,8 +26,8 @@ func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap
 
 	tcpForwarder := forwarder.TCP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound, configuration.DialContext)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
-	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound)
-	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
+	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound, configuration.DialContext)
+	s.SetTransportProtocolHandler(udp.ProtocolNumber, forwarder.UDPHandler(udpForwarder, configuration.UDPUnreachable))
 
 	dnsMux, err := dnsServer(configuration, s)
 	if err != nil {

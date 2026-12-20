@@ -19,7 +19,7 @@
   background: color-mix(in srgb, var(--sidebar) 84%, transparent);
   backdrop-filter: blur(24px);
 }
-:root[data-translucent="true"] .workspace-sidebar.plugin-sidebar {
+:root[data-translucent="true"] .workspace-sidebar.sidebar-submenu {
   background: var(--sidebar);
   backdrop-filter: none;
 }

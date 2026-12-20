@@ -45,6 +45,18 @@ func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
 	return ip, err
 }
 
+// ProbeExitIPThrough is the address requests through another endpoint of the
+// core leave from, such as a hop of the route.
+func ProbeExitIPThrough(ctx context.Context, cfg Config, endpoint string) (string, error) {
+	cfg.ProxyURL = endpoint
+	e, err := NewEgress(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer e.client.CloseIdleConnections()
+	return probeExitIP(ctx, e, "")
+}
+
 // selectedRouteProbe marks a probe through the applied route, whose hops are
 // the ones the core log consumer maps REALITY failures to.
 type selectedRouteProbe struct{}

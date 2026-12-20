@@ -111,8 +111,10 @@ const flags = [
   "--no-first-run",
   "--restore-last-session",
   "--no-default-browser-check",
-  "--disable-quic",
-  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // WebRTC in a tab with a proxy of its own (an account's exit) must not send
+  // UDP around it, through the environment's exit. This holds for all tabs;
+  // control.js lifts it for those of the regular profile, which have none.
+  "--webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--disable-session-crashed-bubble",
   // The workbench lists downloads itself. Chromium's download bubble has no
   // toolbar to hang from in fullscreen and showed over the page's top left

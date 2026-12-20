@@ -27,7 +27,9 @@ def launch():
     browser = '/usr/bin/chromium'
     os.execv(browser, ['chromium', '--user-data-dir=' + str(Path.home() / 'LoginProfile'),
         '--class=DesktopAuth', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-        '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        # Neither may go around the proxy; Chromium renamed the second switch.
+        '--disable-quic', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
         '--proxy-server=socks5://127.0.0.1:' + str(int(port)), '--proxy-bypass-list=<-loopback>',
         '--disable-dev-shm-usage', '--lang=' + os.environ.get('BROWSER_LANG', 'en-US'), '--app=' + value])
 

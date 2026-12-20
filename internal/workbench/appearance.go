@@ -45,10 +45,14 @@ type Appearance struct {
 	FontSmoothing  bool                   `json:"fontSmoothing"`
 	ReducedMotion  string                 `json:"reducedMotion"`
 	SyncGuestTheme bool                   `json:"syncGuestTheme"`
+	// HolidayTheme: whether the interface dresses for a holiday on its days
+	// (ui/src/holiday.mjs); on unless turned off, also for files saved before
+	// it existed.
+	HolidayTheme bool `json:"holidayTheme"`
 }
 
 func defaultAppearance() Appearance {
-	return Appearance{Mode: "system", Light: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#ffffff", Ink: "#1a1c1f", Contrast: 45}, Dark: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#181818", Ink: "#ffffff", Contrast: 60}, UIFontSize: 14, CodeFontSize: 13, FontSmoothing: true, ReducedMotion: "system", SyncGuestTheme: true}
+	return Appearance{Mode: "system", Light: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#ffffff", Ink: "#1a1c1f", Contrast: 45}, Dark: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#181818", Ink: "#ffffff", Contrast: 60}, UIFontSize: 14, CodeFontSize: 13, FontSmoothing: true, ReducedMotion: "system", SyncGuestTheme: true, HolidayTheme: true}
 }
 
 func (a Appearance) validate() error {
@@ -139,7 +143,7 @@ func (s *Server) getAppearance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveAppearance(w http.ResponseWriter, r *http.Request) {
-	a := Appearance{SyncGuestTheme: true}
+	a := Appearance{SyncGuestTheme: true, HolidayTheme: true}
 	if !readJSON(w, r, &a, 512<<10) {
 		return
 	}

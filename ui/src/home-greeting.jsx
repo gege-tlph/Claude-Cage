@@ -6,6 +6,8 @@ import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { CageLogo } from "./cage-logo.jsx";
+import { HolidayLogo, useHoliday } from "./holiday-logo.jsx";
+import { holidayLines } from "./holiday.mjs";
 import { reducedMotion } from "./status-phase.mjs";
 import { JobBar, useJobClock } from "./job-steps.jsx";
 import { clock } from "./job-steps.mjs";
@@ -143,19 +145,24 @@ function Typed({ text }) {
 // and no button to change it. While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
 // the same quip comes back after. mood, arrival: the crab's
-// (cage-logo.jsx: its mood, the arrival it waves for).
+// (cage-logo.jsx: its mood, the arrival it waves for). On a holiday the
+// crab is out of its cage and the quip is a holiday one (holiday.mjs).
 export function HomeGreeting({ name, status, mood, arrival }) {
   const tr = useTranslation();
-  const [line] = useState(() => {
+  const holiday = useHoliday();
+  // Chosen again when the holiday theme is turned off or on over the page.
+  const line = useMemo(() => {
     // Never the same quip twice in a row, or a return reads as no change.
-    const choices = LINES.filter(item => item !== lastLine);
+    const choices = (holiday ? holidayLines(holiday, new Date()) : LINES).filter(item => item !== lastLine);
     return choices[Math.floor(Math.random() * choices.length)];
-  });
+  }, [holiday]);
   // Noted once shown: React may run the initialiser twice in development.
   useEffect(() => { lastLine = line; }, [line]);
   const hello = tr(timeGreeting(new Date().getHours())) + (name ? tr("，") + name : "");
   return <div className="home-greeting">
-    <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />
+    {holiday
+      ? <HolidayLogo holiday={holiday} className="welcome-logo" label="Cage lite" mood={mood} arrival={arrival} />
+      : <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />}
     <h1>{hello}</h1>
     <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
   </div>;

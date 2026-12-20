@@ -60,6 +60,15 @@ var DroppedIPv6 func([]byte)
 
 // GuestDial and DNSExchange are host-owned transport hooks.
 var GuestDial types.DialContext
+
+// UDPUnreachable names the addresses whose datagrams the guest gets back as
+// "port unreachable" (types.Configuration.UDPUnreachable).
+var UDPUnreachable func(netip.AddrPort) bool
+
+// Echo decides the guest's pings to outside addresses
+// (types.Configuration.Echo).
+var Echo func(dst netip.Addr, answer func())
+
 var DNSExchange func(context.Context, *dns.Msg) (*dns.Msg, error)
 
 func dialGuest(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -156,6 +165,8 @@ func StartGVisorNetstack(ctx context.Context, gVisorOpts *GVisorNetstackOpts) er
 		Outbound:          outbound,
 		DroppedIPv6:       DroppedIPv6,
 		DialContext:       dialGuest,
+		UDPUnreachable:    UDPUnreachable,
+		Echo:              Echo,
 		DNSExchange:       DNSExchange,
 		DNSNames:          Names,
 		DNSAnswered:       Answered,

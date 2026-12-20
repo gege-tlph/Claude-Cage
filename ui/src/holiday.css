@@ -1,0 +1,269 @@
+/* The holiday egg (holiday-logo.jsx, holiday.mjs). As in crab-motion.css,
+   things move in whole units of the mark's grid and in steps; the scene
+   moves with `translate`, so the crab's own moods (transform) carry on. */
+
+/* The hat may reach past the mark's box. */
+.cage-mark.holiday-mark { overflow: visible; }
+
+/* What the crab wears and the things beside it (holiday.mjs PARTS). */
+:is(.holiday-follows, .holiday-props) .holiday-red { fill: #d4302c; }
+:is(.holiday-follows, .holiday-props) .holiday-dark { fill: #9e1f1b; }
+:is(.holiday-follows, .holiday-props) .holiday-gold { fill: #f2b632; }
+:is(.holiday-follows, .holiday-props) .holiday-ochre { fill: #c98a12; }
+:is(.holiday-follows, .holiday-props) .holiday-fur { fill: #ffffff; }
+:is(.holiday-follows, .holiday-props) .holiday-shade { fill: #c8cdd3; }
+:is(.holiday-follows, .holiday-props) .holiday-pine { fill: #2f8f4e; }
+:is(.holiday-follows, .holiday-props) .holiday-pine-dark { fill: #1f6b38; }
+:is(.holiday-follows, .holiday-props) .holiday-bark { fill: #8a5a2b; }
+:is(.holiday-follows, .holiday-props) .holiday-teal { fill: #2bb3a3; }
+:root[data-theme="light"] :is(.holiday-follows, .holiday-props) .holiday-fur { fill: #f6f3ee; }
+:root[data-theme="light"] :is(.holiday-follows, .holiday-props) .holiday-shade { fill: #d3cbbf; }
+
+/* The hat is drawn apart from the crab, so it moves with the crab here: its
+   moods (crab-motion.css) and, for what the right claw holds, the claw's. */
+:where(.crab-work) .holiday-follows { animation: crab-bob 1.1s steps(1, end) infinite; }
+:where(.crab-sleep) .holiday-follows { animation: crab-breathe 3.6s steps(1, end) infinite; }
+:where(.crab-wake) .holiday-follows { animation: crab-hop 0.56s steps(1, end); }
+:where(.crab-alarm) .holiday-follows { animation: crab-startle 0.6s steps(1, end); }
+:where(.crab-hello) .holiday-held { animation: crab-wave 0.8s steps(1, end) 0.1s; }
+:where(.crab-alarm) .holiday-held { animation: crab-flinch 0.6s steps(1, end); }
+
+.holiday-snow-cap rect { fill: #ffffff; }
+:root[data-theme="light"] .holiday-snow-cap rect { fill: #d5e1ec; }
+
+/* Out: the crab on the cage's floor to its right, its hat, z's and "!"
+   with it; the cage, its right bar gone and its snow on, to the left. */
+.holiday-out :is(.cage-mark-crab, .holiday-follows, .cage-mark-zzz, .cage-mark-alarm) { translate: 50px 14px; }
+.holiday-out :is(.cage-mark-frame, .cage-mark-bar-1, .holiday-on-cage) { translate: -40px 0; }
+.holiday-out .cage-mark-bar-2 { opacity: 0; }
+
+/* The escape, one timeline of 3.6 s (holiday.mjs ESCAPE_MS): a look left
+   and right; two rattles of the cage, claws up on the bars, eyes wide; a
+   slam that knocks the right bar spinning off, in a puff of dust; a dash
+   out sideways while the cage slides away; a jump down to the floor with
+   a bounce; a look back at the cage. */
+.holiday-escape :is(.cage-mark-crab, .holiday-follows, .cage-mark-zzz, .cage-mark-alarm) { animation: holiday-crab-escape 3.6s steps(1, end) both; }
+.holiday-escape :is(.cage-mark-frame, .cage-mark-bar-1, .holiday-on-cage) { animation: holiday-cage-escape 3.6s steps(1, end) both; }
+.holiday-escape .cage-mark-bar-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: holiday-bar-escape 3.6s steps(1, end) both;
+}
+.holiday-escape .cage-mark-gaze { animation: holiday-gaze-escape 3.6s steps(1, end) both; }
+.holiday-escape .cage-mark-eyes { animation: holiday-eyes-escape 3.6s steps(1, end) both; }
+.holiday-escape :is(.cage-mark-claw, .holiday-held) { animation: holiday-claws-escape 3.6s steps(1, end) both; }
+.holiday-escape .cage-mark-legs-a { animation: crab-legs 0.15s steps(1, end) 1.5s 4; }
+.holiday-escape .cage-mark-legs-b { animation: crab-legs 0.15s steps(1, end) 1.5s 4 reverse; }
+.holiday-dust rect { fill: var(--muted, #6c6e70); }
+.holiday-escape .holiday-dust { animation: holiday-dust 3.6s steps(1, end) both; }
+/* The hat stays pressed under the roof until the crab's head clears the
+   cage, then springs up: over-tall, short, as worn. */
+.holiday-escape .holiday-wear-pressed { animation: holiday-wear-pressed 3.6s steps(1, end) both; }
+.holiday-escape .holiday-wear-worn { animation: holiday-wear-worn 3.6s steps(1, end) both; }
+.holiday-escape .holiday-wear-worn .holiday-hat {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: holiday-hat-spring 3.6s steps(1, end) both;
+}
+
+@keyframes holiday-crab-escape {
+  0%, 20% { translate: 0 0; }
+  22% { translate: 2px 0; }
+  24% { translate: -2px 0; }
+  26% { translate: 2px 0; }
+  28%, 30% { translate: 0 0; }
+  32% { translate: 2px 0; }
+  34% { translate: -2px 0; }
+  36% { translate: 2px 0; }
+  38% { translate: -2px 0; }
+  40% { translate: -4px 0; }
+  42% { translate: 6px 0; }
+  44% { translate: 10px 0; }
+  46% { translate: 16px 0; }
+  48% { translate: 22px 0; }
+  50% { translate: 28px 0; }
+  52% { translate: 34px 0; }
+  54% { translate: 40px 0; }
+  56% { translate: 46px 0; }
+  58% { translate: 50px -6px; }
+  60% { translate: 50px -2px; }
+  62% { translate: 50px 6px; }
+  64% { translate: 50px 14px; }
+  66% { translate: 50px 11px; }
+  68%, 100% { translate: 50px 14px; }
+}
+@keyframes holiday-cage-escape {
+  0%, 20% { translate: 0 0; }
+  22% { translate: -1px 0; }
+  24% { translate: 1px 0; }
+  26% { translate: -1px 0; }
+  28%, 30% { translate: 0 0; }
+  32% { translate: -1px 0; }
+  34% { translate: 1px 0; }
+  36% { translate: -1px 0; }
+  38% { translate: 1px 0; }
+  40% { translate: 0 0; }
+  42% { translate: 3px 0; }
+  44% { translate: 0 0; }
+  46% { translate: -5px 0; }
+  48% { translate: -10px 0; }
+  50% { translate: -15px 0; }
+  52% { translate: -20px 0; }
+  54% { translate: -25px 0; }
+  56% { translate: -30px 0; }
+  58% { translate: -35px 0; }
+  60%, 100% { translate: -40px 0; }
+}
+@keyframes holiday-bar-escape {
+  0%, 20% { translate: 0 0; rotate: 0deg; opacity: 1; }
+  22% { translate: 2px 0; }
+  24% { translate: -2px 0; }
+  26% { translate: 2px 0; }
+  28%, 30% { translate: 0 0; }
+  32% { translate: 2px 0; }
+  34% { translate: -2px 0; }
+  36% { translate: 2px 0; }
+  38% { translate: -2px 0; }
+  40% { translate: 0 0; rotate: 0deg; }
+  42% { translate: 6px -10px; rotate: 25deg; }
+  44% { translate: 14px -26px; rotate: 60deg; }
+  46% { translate: 26px -46px; rotate: 120deg; }
+  48% { translate: 38px -60px; rotate: 180deg; opacity: 0.7; }
+  50% { translate: 50px -70px; rotate: 240deg; opacity: 0.4; }
+  52%, 100% { translate: 50px -70px; rotate: 240deg; opacity: 0; }
+}
+@keyframes holiday-gaze-escape {
+  0% { translate: 0 0; }
+  3% { translate: -2px 0; }
+  10% { translate: 2px 0; }
+  17% { translate: 0 0; }
+  78% { translate: -2px 0; }
+  90%, 100% { translate: 0 0; }
+}
+@keyframes holiday-eyes-escape {
+  0%, 20% { scale: 1; }
+  21% { scale: 1 1.25; }
+  58%, 100% { scale: 1; }
+}
+@keyframes holiday-claws-escape {
+  0%, 20% { translate: 0 0; }
+  21% { translate: 0 -6px; }
+  40% { translate: 0 -3px; }
+  42%, 100% { translate: 0 0; }
+}
+@keyframes holiday-wear-pressed {
+  0% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+@keyframes holiday-wear-worn {
+  0% { opacity: 0; }
+  56%, 100% { opacity: 1; }
+}
+@keyframes holiday-hat-spring {
+  0%, 56% { scale: 1 0.55; }
+  58% { scale: 1 1.2; }
+  60% { scale: 1 0.9; }
+  62%, 100% { scale: 1; }
+}
+@keyframes holiday-dust {
+  0%, 41% { opacity: 0; translate: 0 0; }
+  42% { opacity: 1; translate: 0 0; }
+  46% { opacity: 1; translate: 4px -2px; }
+  50% { opacity: 0.5; translate: 8px -4px; }
+  54%, 100% { opacity: 0; translate: 8px -4px; }
+}
+
+/* The things beside the cage pop up as each show starts, the right one a
+   moment after the left. */
+.holiday-show .holiday-prop {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: holiday-prop-pop 0.4s steps(1, end) both;
+}
+.holiday-show .holiday-prop + .holiday-prop { animation-delay: 0.12s; }
+@keyframes holiday-prop-pop {
+  0% { scale: 1 0.5; }
+  25% { scale: 1 1.15; }
+  50% { scale: 1 0.92; }
+  75%, 100% { scale: 1; }
+}
+
+/* Snow: each flake falls past the scene in 3-unit steps, drifting a unit
+   either way, and is gone by the floor. */
+.holiday-flake {
+  fill: #ffffff;
+  opacity: 0;
+  animation: holiday-flake 3.4s steps(40, end) both;
+}
+:root[data-theme="light"] .holiday-flake { fill: #8fabc8; }
+.holiday-flake:nth-child(2n) { animation-duration: 3s; animation-name: holiday-flake-b; }
+@keyframes holiday-flake {
+  0% { opacity: 1; transform: translate(0, 0); }
+  25% { transform: translate(2px, 30px); }
+  50% { transform: translate(0, 60px); }
+  75% { transform: translate(-2px, 90px); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translate(0, 120px); }
+}
+@keyframes holiday-flake-b {
+  0% { opacity: 1; transform: translate(0, 0); }
+  25% { transform: translate(-2px, 30px); }
+  50% { transform: translate(0, 60px); }
+  75% { transform: translate(2px, 90px); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translate(0, 120px); }
+}
+
+/* Fireworks: each burst a spark, then three rings, a frame each; the last
+   ring dims before it goes. */
+.holiday-gold rect { fill: #f2b632; }
+.holiday-red rect { fill: #e8453c; }
+.holiday-teal rect { fill: #2bb3a3; }
+.holiday-burst-frame {
+  opacity: 0;
+  animation: 0.8s steps(1, end) both;
+}
+.holiday-burst-frame-1 { animation-name: holiday-burst-1; }
+.holiday-burst-frame-2 { animation-name: holiday-burst-2; }
+.holiday-burst-frame-3 { animation-name: holiday-burst-3; }
+.holiday-burst-frame-4 { animation-name: holiday-burst-4; }
+@keyframes holiday-burst-1 { 0% { opacity: 1; } 18%, 100% { opacity: 0; } }
+@keyframes holiday-burst-2 { 0% { opacity: 0; } 18% { opacity: 1; } 36%, 100% { opacity: 0; } }
+@keyframes holiday-burst-3 { 0% { opacity: 0; } 36% { opacity: 1; } 60%, 100% { opacity: 0; } }
+@keyframes holiday-burst-4 { 0% { opacity: 0; } 60% { opacity: 1; } 80% { opacity: 0.4; } 100% { opacity: 0; } }
+
+/* Without motion the crab is out and nothing falls, bursts or puffs (the app's own
+   switch stops every animation through style.css). */
+@media (prefers-reduced-motion: reduce) {
+  .holiday-flakes, .holiday-fireworks, .holiday-dust { display: none; }
+}
+:root[data-reduced-motion="true"] :is(.holiday-flakes, .holiday-fireworks, .holiday-dust) { display: none; }
+
+/* The status bar on a holiday: the sidebar's colour (holiday.mjs
+   --holiday-bar) on every page. Under the home page's scene it also wears a
+   trim of 2 px pixels along its top edge, behind the items, which the snow
+   and the paper bits lie on; not while settings cover the home page. The
+   trim does not move: the bar's icons move only to report something.
+   Christmas: candy cane stripes. New Year: pennants. Spring Festival: a
+   gold fret on red. */
+:root[data-holiday] .status-bar { background: var(--holiday-bar, var(--toolbar)); }
+:root[data-holiday] .status-bar .status-log-dot { box-shadow: 0 0 0 1.5px var(--holiday-bar, var(--paper)); }
+:root[data-holiday-scene] .status-bar-host:not(.is-overlay) > .status-bar {
+  border-top-color: var(--holiday-trim-line);
+  background: var(--holiday-trim) 0 0 / var(--holiday-trim-size) repeat-x var(--holiday-bar, var(--toolbar));
+}
+:root[data-holiday-scene="christmas"] {
+  --holiday-trim-line: #9e1f1b;
+  --holiday-trim-size: 12px 4px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 2' shape-rendering='crispEdges'%3E%3Cpath fill='%23f6f3ee' d='M0 0h6v2H0z'/%3E%3Cpath fill='%23d4302c' d='M0 0h3v1H0zM1 1h3v1H1z'/%3E%3C/svg%3E");
+}
+:root[data-holiday-scene="newyear"] {
+  --holiday-trim-line: #c98a12;
+  --holiday-trim-size: 48px 6px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 3' shape-rendering='crispEdges'%3E%3Cpath fill='%23d9342b' d='M0 0h5v1H0zM1 1h3v1H1zM2 2h1v1H2z'/%3E%3Cpath fill='%23e3a51f' d='M6 0h5v1H6zM7 1h3v1H7zM8 2h1v1H8z'/%3E%3Cpath fill='%231f9e8f' d='M12 0h5v1h-5zM13 1h3v1h-3zM14 2h1v1h-1z'/%3E%3Cpath fill='%233567c9' d='M18 0h5v1h-5zM19 1h3v1h-3zM20 2h1v1h-1z'/%3E%3C/svg%3E");
+}
+:root[data-holiday-scene="springfestival"] {
+  --holiday-trim-line: #9e1f1b;
+  --holiday-trim-size: 12px 6px;
+  --holiday-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 3' shape-rendering='crispEdges'%3E%3Cpath fill='%23c8102e' d='M0 0h6v3H0z'/%3E%3Cpath fill='%23f2b632' d='M0 0h4v1H0zM0 1h1v2H0zM3 1h1v1H3zM3 2h3v1H3z'/%3E%3C/svg%3E");
+}

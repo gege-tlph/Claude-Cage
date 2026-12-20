@@ -668,10 +668,10 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
     return () => window.removeEventListener("keydown", leave);
   }, [visible, onBack]);
   return (
-    <aside ref={sidebar} id="plugin-sidebar" className="workspace-sidebar plugin-sidebar" aria-label={tr("插件")}
+    <aside ref={sidebar} id="plugin-sidebar" className="workspace-sidebar sidebar-submenu plugin-sidebar" aria-label={tr("插件")}
       data-open={visible} inert={!visible} tabIndex={-1}>
       <div className="sidebar-top">
-        <span className="plugin-sidebar-title">
+        <span className="sidebar-submenu-title">
           <button className="icon-button" onClick={onBack} aria-label={tr("返回")} title={tr("返回（Esc）")}><ChevronLeft size={16} /></button>
           {tr("插件")}
         </span>

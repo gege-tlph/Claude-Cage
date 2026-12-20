@@ -9,14 +9,24 @@ if ! test -e "/run/netns/$ns"; then
   trap 'ip netns del "$ns"' ERR
   ip -n "$ns" link set lo up
   ip netns exec "$ns" sysctl -qw net.ipv4.ip_unprivileged_port_start=0
-  ip -n "$ns" link add uplink type dummy
-  ip -n "$ns" address add 192.0.2.1/32 dev uplink
-  ip -n "$ns" link set uplink up
-  ip -n "$ns" route add default dev uplink
   ip netns exec "$ns" sysctl -qw net.ipv6.conf.all.disable_ipv6=1
   # No veth, physical interface, or NAT route out of the namespace. Every
-  # external TCP connection is intercepted; unhandled protocols go nowhere.
+  # external TCP connection is intercepted. The uplink ends in the relay,
+  # which takes UDP to the account's own route; other protocols go nowhere.
   ip netns exec "$ns" iptables -t nat -A OUTPUT ! -d 127.0.0.0/8 -p tcp -j REDIRECT --to-ports 15301
+  trap - ERR
+fi
+# A namespace made by an earlier version has an uplink without a relay behind
+# it. Where the device cannot be made, that one still carries TCP.
+if ! ip netns exec "$ns" test -e /sys/class/net/uplink/tun_flags; then
+  ip -n "$ns" link del uplink 2>/dev/null || true
+  trap 'ip -n "$ns" link del uplink' ERR
+  ip netns exec "$ns" ip tuntap add dev uplink mode tun user "${SUDO_UID:?}" ||
+    ip -n "$ns" link add uplink type dummy
+  # Datagrams reach the relay whole, whatever their size.
+  ip -n "$ns" link set uplink mtu 65535 up
+  ip -n "$ns" address add 192.0.2.1/32 dev uplink
+  ip -n "$ns" route add default dev uplink
   trap - ERR
 fi
 install -d -m 0755 "/etc/netns/$ns"

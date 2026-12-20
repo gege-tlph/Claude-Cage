@@ -427,7 +427,8 @@
 .settings-page .settings-disclosure-card > summary > svg:first-child {
   color: var(--muted);
 }
-.settings-page .settings-disclosure-card > summary > small {
+.settings-page .settings-disclosure-card > summary > small,
+.settings-page .settings-disclosure-switch > small {
   margin-left: auto;
   font-size: var(--s-xs);
   font-weight: 400;
@@ -453,6 +454,9 @@
 }
 .settings-page .settings-switch-row.settings-disclosure-switch > input[type="checkbox"] {
   margin-left: auto;
+}
+.settings-page .settings-switch-row.settings-disclosure-switch > small + input[type="checkbox"] {
+  margin-left: 0;
 }
 .settings-page .settings-disclosure-chevron {
   color: var(--muted);

@@ -66,7 +66,7 @@ Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，
 
 无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。JSON 文件也需使用 Clash/Mihomo 的节点格式；Xray/v2rayN 原生 JSON（含 `outbounds`）不能直接导入，请在 v2rayN 中选中节点、导出分享链接后逐行粘贴。只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。配置中的 `type: inline` 节点会一并导入。若 `override` 只指定了名称前缀 `additional-prefix` 或后缀 `additional-suffix`，导入时会保留前后缀。含其他覆盖项或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
 
-普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境公网 UDP 的阻断规则不受这些协议选项影响。
+普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境能否使用公网 UDP 由联网检查的实测结果决定，见[公网 UDP](#公网-udp)，不受这些协议选项影响。
 
 分享链接与 YAML 的边界不同：分享链接需要由 Cage 转换为核心参数，只转换上表列出的传输方式，`xhttp`、`kcp`、`quic` 等链接会列在跳过原因中；Clash/Mihomo YAML 节点的传输参数原样交给随附核心。无论从哪种格式导入，未设置 `client-fingerprint` 的 REALITY 节点都会使用 `chrome` 指纹，与 Shadowrocket、Surge 等客户端的默认行为一致；已设置的指纹保持不变。随附 Mihomo 支持 VLESS 的 `network: xhttp`，因此 YAML 中的 XHTTP 节点可以导入，例如 `xhttp-opts: {mode: stream-one, path: /路径}`；核心不接受的参数组合（例如当前版本中 `stream-one` 再加 `download-settings`）会在“导入并验证”时整体校验失败，原配置保持不变。
 
@@ -190,6 +190,39 @@ Windows 主机可使用带可用 IPv4 和默认路由的硬件网卡或系统自
   <a href="../../www/public/docs/screenshots/region-settings.jpg" target="_blank" rel="noopener" aria-label="查看原图：跟随出口 IP 的时区与语言设置"><img src="../../www/public/docs/screenshots/region-settings.jpg" alt="跟随出口 IP 的时区与语言设置" width="2560" height="1764" loading="lazy" decoding="async" /></a>
   <figcaption>跟随出口 IP 的时区与语言设置。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/region-settings.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
+
+## 公网 UDP
+
+「高级」中的「为支持的出口节点启用 UDP」默认开启。联网检查放行外网之前，Cage 经当前线路向公共 STUN 服务器发送 UDP 检测包，与其他检查项同时进行。检测包收到回复，并确认由出口节点发出后，环境同时使用 TCP 和 UDP；否则只使用 TCP，联网不受影响。检测较慢时先放行 TCP，确认后再放行 UDP。
+
+UDP 只从出口节点发出：
+
+- 检测到的 UDP 来源地址须与本次检查的 TCP 出口地址一致。
+- 出口规则为动态 IP 时，来源地址也可以不同，但须符合已保存的地区规则，且不是链路中任何前置节点的出口地址；前置节点的出口地址无法测得时不放行。
+- 链路中只有前置节点支持 UDP、出口节点不支持时，UDP 包不会从前置节点发往目标。
+
+联网期间继续复测，UDP 中断和恢复都不影响已有 TCP 连接：
+
+- 环境发出 UDP 后约 2 秒没有任何回复时，Cage 立即复测线路。复测不通期间，已有 UDP 会话保留，新发起的 UDP 立即收到「端口不可达」，程序可以马上改用 TCP。
+- 约 15 秒内恢复时，已有 UDP 会话继续；仍不通时改回只使用 TCP。
+- 改回 TCP 后 15 秒再次复测，之后间隔逐次加倍，最长 10 分钟；确认由出口节点发出后重新启用 UDP。
+
+当前状态显示在开关旁和网络检查页；UDP 启用时，底部网络菜单的出口地址右侧显示「U」。
+
+浏览器的 HTTP/3（QUIC）和网页通话（WebRTC）随环境使用 UDP：UDP 启用时可以使用，未启用时改用 TCP。网页通过 WebRTC 只能得到出口地址，得不到环境内部的地址。
+
+单独指定出口的账号，其终端、Claude Code 和 Desktop 使用该账号自己出口的 UDP，按线路分别检测：UDP 的来源地址须与该线路的 TCP 出口地址一致，否则该账号只使用 TCP，不会改走环境的主出口。
+
+以下流量不受这项设置影响：公网 IPv6 和 UDP 53 端口始终阻断，DNS 仍经加密 DNS 查询；浏览器里使用账号专属出口的标签页、隐私标签页的 WebRTC，以及手机端浏览器只使用 TCP。升级前已在运行的环境，重启后才支持 UDP。
+
+## ping
+
+代理协议不能传输 ICMP，直接发出又会露出本机的真实地址，因此 ping 包不会离开环境。Cage 经当前出口连接目标的 443 或 80 端口，收到目标的回复才应答，延迟取这条连接上一次往返的实测值，每隔几秒重新测量。
+
+- 目标在 5 秒内没有从这两个端口回复时，ping 显示超时。只提供其他端口的服务器也是如此，不代表目标离线。
+- 第一次应答要等待连接建立，延迟偏高。
+- 单独指定出口的账号，其终端里的 ping 经该账号自己的出口测量。
+- 外网未放行时，ping 没有应答。
 
 ## 系统镜像的下载网络
 

@@ -49,6 +49,7 @@ type gateCommand struct {
 	Reason        string        `json:"reason,omitempty"`
 	Report        *SafetyReport `json:"report,omitempty"`
 	ReportID      string        `json:"report_id,omitempty"`
+	UDP           *UDPRoute     `json:"udp,omitempty"`
 }
 
 // gateReply is the gate's status, with what account-node-failure asks for.
@@ -227,6 +228,12 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 				}
 			case "renew":
 				operationError = gate.Renew(command.ReportID)
+			case "udp":
+				operationError = gate.setUDP(filepath.Dir(configPath), command.ExpectedEpoch, command.UDP)
+				if errors.Is(operationError, ErrObservationSuperseded) {
+					w.WriteHeader(http.StatusPreconditionFailed)
+					return
+				}
 			case "close-observed":
 				if !gate.closeObserved(record.RunID, command.Configuration, command.ExpectedEpoch, command.Reason) {
 					w.WriteHeader(http.StatusPreconditionFailed)
