@@ -569,6 +569,96 @@ func TestDesktopDeleteKeepsTheAccountBrowser(t *testing.T) {
 	}
 }
 
+// The default login keeps its browser's display when its exit is removed
+// (BrowserProfile false). A Desktop of it on that display, made after the
+// exit went or there before, is deleted as persistent: the browser's Chromium
+// data and keyring stay, and the record still names the display. A sign-in
+// of the default login runs in 普通终端's browser then, so it does not hold
+// the delete off.
+func TestDesktopDeleteKeepsTheBrowserOfTheDefaultLoginWithoutExit(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprint("desktop_before=", shared), func(t *testing.T) {
+			s := testServer(t)
+			id, display, node := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("e", 24)
+			a := claudeAccount{ID: id, Source: "default", Email: "default@example.test", Status: "ready", ProxyNodeID: node, BrowserProfile: true, BrowserInstanceID: display}
+			if shared {
+				a.DesktopInstanceID = display
+			}
+			if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{a}}); err != nil {
+				t.Fatal(err)
+			}
+			// The exit is removed.
+			list, err := s.loadClaudeAccounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			list.find(id).ProxyNodeID = ""
+			if err := s.saveClaudeAccounts(list); err != nil {
+				t.Fatal(err)
+			}
+			list, err = s.loadClaudeAccounts()
+			if got := list.find(id); err != nil || got.BrowserProfile || got.BrowserInstanceID != display {
+				t.Fatalf("precondition: the default login without exit keeps its display with the browser off: %+v %v", got, err)
+			}
+			if !shared {
+				w := request(s, "POST", "/api/desktop-instances", s.origin, `{"account_id":"`+id+`"}`, true)
+				var entry desktopEntry
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &entry) != nil || entry.ID != display {
+					t.Fatalf("precondition: the new Desktop is on the browser's display: %d %s", w.Code, w.Body.String())
+				}
+			}
+			if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+				t.Fatal(err)
+			}
+			login := newTerminalSession(nil)
+			login.id, login.kind, login.claudeAccountID = "1234567890abcdef", "claude-login", id
+			s.terminals.sessions = map[string]*terminalSession{login.id: login}
+			var deleted claudeAccount
+			calls := 0
+			s.desktopAction = func(_ context.Context, target string, a claudeAccount, action string) error {
+				if action != "delete" || target != display {
+					t.Errorf("unexpected %s of %s", action, target)
+				}
+				deleted, calls = a, calls+1
+				return nil
+			}
+			if w := request(s, "DELETE", "/api/desktop-instances/"+display, s.origin, "", true); w.Code != http.StatusOK || calls != 1 {
+				t.Fatal("delete", w.Code, w.Body.String(), calls)
+			}
+			if profile := desktopProfile(display, deleted, "delete"); profile != "persistent" {
+				t.Fatalf("the delete runs %s and would clear the browser's Chromium data and keyring: %+v", profile, deleted)
+			}
+			list, err = s.loadClaudeAccounts()
+			if got := list.find(id); err != nil || got.DesktopInstanceID != "" || got.BrowserInstanceID != display {
+				t.Fatalf("the record lost the browser's display: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+// Only a display no browser is named on is deleted whole (legacy).
+func TestDesktopProfileKeepsEveryBrowserDisplay(t *testing.T) {
+	display, other := strings.Repeat("b", 24), strings.Repeat("c", 24)
+	for _, c := range []struct {
+		instance string
+		account  claudeAccount
+		action   string
+		want     string
+	}{
+		{display, claudeAccount{}, "delete", "legacy"},
+		{display, claudeAccount{BrowserInstanceID: other}, "delete", "legacy"},
+		{display, claudeAccount{BrowserInstanceID: display}, "delete", "persistent"},
+		{display, claudeAccount{BrowserProfile: true, BrowserInstanceID: display}, "delete", "persistent"},
+		{display, claudeAccount{}, "start", "persistent"},
+		{display, claudeAccount{BrowserProfile: true, BrowserInstanceID: display}, "browser", "persistent"},
+		{"default", claudeAccount{}, "restore-default", "legacy"},
+	} {
+		if got := desktopProfile(c.instance, c.account, c.action); got != c.want {
+			t.Errorf("%s of %s for %+v: %s, want %s", c.action, c.instance, c.account, got, c.want)
+		}
+	}
+}
+
 // A first Code sign-in reserves an account and its browser, never a numbered
 // Desktop; two sign-ins never share one. A sign-in that finished while the
 // workbench was away is read once after it starts, also with manual quota

@@ -448,15 +448,17 @@ func (s *Server) deleteAccountDesktop(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	exists := err == nil && list.hasDesktop(id)
-	// A display the account's browser shares is deleted as persistent: the
-	// browser's Chromium data and keyring stay.
+	// A display named as the account's browser is deleted as persistent
+	// (desktopProfile): the browser's Chromium data and keyring stay, also
+	// while that browser is off there (BrowserProfile false), as for the
+	// default login without an exit.
 	var owner claudeAccount
-	if a := list.desktopOwner(id); a != nil && a.BrowserProfile && a.BrowserInstanceID == id {
+	if a := list.desktopOwner(id); a != nil && a.BrowserInstanceID == id {
 		owner = *a
 	}
 	// The browser stops with the Desktop: a sign-in running in it would lose
-	// its page.
-	signingIn := owner.ID != "" && s.claudeLoginActive(owner.ID)
+	// its page. A browser that is off there serves no sign-in.
+	signingIn := owner.BrowserProfile && s.claudeLoginActive(owner.ID)
 	remaining := 0
 	if err == nil {
 		remaining = list.desktopCount()
