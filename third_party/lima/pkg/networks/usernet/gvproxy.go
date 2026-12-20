@@ -65,6 +65,10 @@ var GuestDial types.DialContext
 // "port unreachable" (types.Configuration.UDPUnreachable).
 var UDPUnreachable func(netip.AddrPort) bool
 
+// Echo decides the guest's pings to outside addresses
+// (types.Configuration.Echo).
+var Echo func(dst netip.Addr, answer func())
+
 var DNSExchange func(context.Context, *dns.Msg) (*dns.Msg, error)
 
 func dialGuest(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -162,6 +166,7 @@ func StartGVisorNetstack(ctx context.Context, gVisorOpts *GVisorNetstackOpts) er
 		DroppedIPv6:       DroppedIPv6,
 		DialContext:       dialGuest,
 		UDPUnreachable:    UDPUnreachable,
+		Echo:              Echo,
 		DNSExchange:       DNSExchange,
 		DNSNames:          Names,
 		DNSAnswered:       Answered,

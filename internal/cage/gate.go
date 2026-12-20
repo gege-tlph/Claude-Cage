@@ -93,6 +93,7 @@ type EgressGate struct {
 	// connections, which must not wait on mu. It is replaced, under mu, in
 	// the same critical section as every change of those fields.
 	window atomic.Pointer[gateWindow]
+	echo   echoProber
 }
 
 // gateWindow is the authorization a connection checks: validLocked without mu.
@@ -145,6 +146,7 @@ func NewEgressGate(cfg Config) (*EgressGate, error) {
 	// DoH pools must obey revocation too; only this private transport can dial
 	// the configured resolver hostname without accepting a guest-supplied host.
 	raw.client.Transport.(*http.Transport).DialContext = g.dialDNS
+	g.echo.dial, g.echo.authorized = g.DialContext, g.openEpoch
 	g.publishLocked() // g is not shared yet
 	return g, nil
 }

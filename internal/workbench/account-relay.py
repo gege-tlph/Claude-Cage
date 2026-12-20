@@ -221,6 +221,7 @@ def public(address):
 
 
 def checksum(data):
+    data += bytes(len(data) % 2)
     total = sum(struct.unpack(f"!{len(data) // 2}H", data))
     total = (total >> 16) + (total & 0xFFFF)
     return ~(total + (total >> 16)) & 0xFFFF
@@ -237,11 +238,13 @@ class Datagrams:
     The host decides: it sends a datagram out through the account's own exit,
     or has the program told that the port is unreachable, so that it goes on
     with TCP at once. Frames both ways are a length of what follows, a kind,
-    the local port, the remote IPv4 address and port, and the payload."""
+    the local port, the remote IPv4 address and port, and the payload. A ping
+    goes the same way, with its identifier and sequence number for the ports,
+    and is answered when the host sends it back."""
 
     LOCAL = socket.inet_aton("192.0.2.1")
     HEAD = struct.Struct("!HBH4sH")
-    DATA, REFUSED = 0, 1
+    DATA, REFUSED, ECHO = 0, 1, 2
     HELD = 256
     UNSENT = 1 << 20
 
@@ -277,13 +280,19 @@ class Datagrams:
             self.leave(packet)
 
     def leave(self, packet):
-        if len(packet) < 28 or packet[0] >> 4 != 4 or packet[9] != 17 or packet[12:16] != self.LOCAL:
+        if len(packet) < 28 or packet[0] >> 4 != 4 or packet[12:16] != self.LOCAL:
             return
         # The device takes whole datagrams: a fragment is none of them.
         if int.from_bytes(packet[6:8], "big") & 0x3FFF:
             return
         start = (packet[0] & 15) * 4
         remote = packet[16:20]
+        if packet[9] == 1 and public(remote) and packet[start : start + 2] == b"\x08\x00" and len(packet) >= start + 8:
+            identifier, sequence = struct.unpack_from("!HH", packet, start + 4)
+            data = packet[start + 8 :]
+            self.send(self.HEAD.pack(len(data) + self.HEAD.size - 2, self.ECHO, identifier, remote, sequence) + data, None)
+        if packet[9] != 17:
+            return
         local, port, size = struct.unpack_from("!HHH", packet, start)
         if not port or port == 53 or not public(remote) or size < 8 or start + size > len(packet):
             return
@@ -297,7 +306,8 @@ class Datagrams:
             return
         loop = asyncio.get_running_loop()
         if self.opening is None and loop.time() < self.closed_until:
-            self.refuse(*flow)
+            if flow:
+                self.refuse(*flow)
             return
         if len(self.held) < self.HELD:
             self.held.append((frame, flow))
@@ -320,7 +330,8 @@ class Datagrams:
             self.closed_until = asyncio.get_running_loop().time() + 2
         finally:
             for _, flow in self.held:
-                self.refuse(*flow)
+                if flow:
+                    self.refuse(*flow)
             self.held = []
             self.writer = self.opening = None
             if writer:
@@ -340,6 +351,8 @@ class Datagrams:
                 self.deliver(local, remote, port, data[at + self.HEAD.size : end])
             elif kind == self.REFUSED:
                 self.refuse(local, remote, port)
+            elif kind == self.ECHO:
+                self.echo(local, remote, port, data[at + self.HEAD.size : end])
             at = end
         return data[at:]
 
@@ -353,6 +366,11 @@ class Datagrams:
     def refuse(self, local, remote, port):
         about = ipv4(17, self.LOCAL, remote, 8) + struct.pack("!HHHH", local, port, 8, 0)
         message = struct.pack("!BBHI", 3, 3, 0, 0) + about
+        message = message[:2] + struct.pack("!H", checksum(message)) + message[4:]
+        self.write(ipv4(1, remote, self.LOCAL, len(message)) + message)
+
+    def echo(self, identifier, remote, sequence, payload):
+        message = struct.pack("!BBHHH", 0, 0, 0, identifier, sequence) + payload
         message = message[:2] + struct.pack("!H", checksum(message)) + message[4:]
         self.write(ipv4(1, remote, self.LOCAL, len(message)) + message)
 

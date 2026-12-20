@@ -76,6 +76,8 @@ class AccountDNSTest(unittest.IsolatedAsyncioTestCase):
                 while True:
                     size = int.from_bytes(await reader.readexactly(2), "big")
                     body = await reader.readexactly(size)
+                    if body[0] == 2 and body[3:7] == bytes([9, 9, 9, 9]):
+                        continue  # does not answer pings
                     if body[3:7] == bytes([8, 8, 8, 8]):
                         reply = size.to_bytes(2, "big") + body
                         writer.write(reply[:5])
@@ -149,6 +151,23 @@ class AccountDNSTest(unittest.IsolatedAsyncioTestCase):
                     send(4003, "8.8.8.8", 443, b"no", fragment=0x2000)
                     send(4003, "8.8.8.8", 443, b"last")
                     self.assertEqual((await arrived())[28:], b"last")
+
+                    def ping(remote, sequence, payload, kind=8):
+                        message = struct.pack("!BBHHH", kind, 0, 0, 4004, sequence) + payload
+                        head = relay["ipv4"](1, local, socket.inet_aton(remote), len(message))
+                        kernel.send(head + message)
+
+                    # A ping comes back only when the host returns it.
+                    ping("9.9.9.9", 1, b"no")
+                    ping("10.0.0.1", 1, b"no")
+                    ping("8.8.8.8", 1, b"no", kind=13)
+                    for payload in (b"even", b"odd", b"", b"x" * 60001):
+                        ping("8.8.8.8", 2, payload)
+                        packet = await arrived()
+                        self.assertEqual((packet[9], packet[12:16]), (1, socket.inet_aton("8.8.8.8")))
+                        self.assertEqual(relay["checksum"](packet[20:]), 0)
+                        self.assertEqual(struct.unpack("!BBHH", packet[20:22] + packet[24:28]), (0, 0, 4004, 2))
+                        self.assertEqual(packet[28:], payload)
                     self.assertEqual(len(requests), 2)
                 finally:
                     loop.remove_reader(device)

@@ -2,10 +2,12 @@ package tap
 
 import (
 	"net"
+	"net/netip"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	log "github.com/sirupsen/logrus"
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -20,6 +22,9 @@ type LinkEndpoint struct {
 
 	dispatcher    stack.NetworkDispatcher
 	networkSwitch NetworkSwitch
+
+	echo   func(netip.Addr, func())
+	subnet netip.Prefix
 }
 
 func NewLinkEndpoint(debug bool, mtu uint32, macAddress string, ip string, virtualIPs []string) (*LinkEndpoint, error) {
@@ -57,7 +62,44 @@ func (e *LinkEndpoint) IsAttached() bool {
 }
 
 func (e *LinkEndpoint) DeliverNetworkPacket(protocol tcpip.NetworkProtocolNumber, pkt *stack.PacketBuffer) {
+	if e.echo != nil && protocol == header.IPv4ProtocolNumber {
+		if dst, ok := echoDestination(pkt); ok && !e.subnet.Contains(dst) {
+			packet := pkt.Data().AsRange().ToSlice()
+			e.echo(dst, func() {
+				held := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
+				defer held.DecRef()
+				e.dispatcher.DeliverNetworkPacket(protocol, held)
+			})
+			return
+		}
+	}
 	e.dispatcher.DeliverNetworkPacket(protocol, pkt)
+}
+
+// SetEcho has echo decide the echo requests to addresses outside subnet
+// (types.Configuration.Echo). It is to be called before the first packet.
+func (e *LinkEndpoint) SetEcho(subnet netip.Prefix, echo func(dst netip.Addr, answer func())) {
+	e.subnet, e.echo = subnet, echo
+}
+
+// echoDestination is where pkt goes if it is an ICMP echo request or a later
+// fragment of an ICMP message, which does not say what it belongs to.
+func echoDestination(pkt *stack.PacketBuffer) (netip.Addr, bool) {
+	start, ok := pkt.Data().PullUp(header.IPv4MinimumSize)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	ip := header.IPv4(start)
+	if ip.TransportProtocol() != header.ICMPv4ProtocolNumber {
+		return netip.Addr{}, false
+	}
+	dst := netip.AddrFrom4(ip.DestinationAddress().As4())
+	if ip.FragmentOffset() != 0 {
+		return dst, true
+	}
+	size := int(ip.HeaderLength())
+	start, ok = pkt.Data().PullUp(size + 1)
+	return dst, ok && header.ICMPv4Type(start[size]) == header.ICMPv4Echo
 }
 
 func (e *LinkEndpoint) AddHeader(_ *stack.PacketBuffer) {

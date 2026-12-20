@@ -103,6 +103,7 @@ func (m *nodeListeners) prepare(id string) error {
 		return m.verify(ctx, raw, cfg, filepath.Join(managedproxy.Dir(profile), "account-policy", id+".json"), LocationLookupOptions(m.configPath))
 	}}
 	route.setUpUDP(profile, id, m.configPath, store)
+	route.setUpEcho()
 	// Only DoH can pool connections. Exit verification uses its own fresh
 	// transport and must continue to measure a new connection.
 	transport := raw.client.Transport.(*http.Transport)
@@ -285,6 +286,7 @@ type nodeHandler struct {
 	// mu, whenever either changes.
 	window atomic.Pointer[accountWindow]
 	udp    nodeUDP
+	echo   echoProber
 }
 
 // accountWindow is the node authorization a connection checks without mu.

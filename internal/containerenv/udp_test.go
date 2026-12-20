@@ -26,6 +26,7 @@ type udpGuest struct {
 	write                sync.Mutex
 	in                   chan gopacket.Packet
 	refused              chan uint16 // the port an unreachable answer is for
+	echoes               chan *layers.ICMPv4
 }
 
 func (g *udpGuest) frame(parts ...gopacket.SerializableLayer) {
@@ -47,6 +48,7 @@ func (g *udpGuest) send(source uint16, destination string, payload []byte) {
 }
 
 func (g *udpGuest) read() {
+	var fragments []byte // of one ICMP message, which come in order
 	for {
 		frame, err := readFrame(g.conn, make([]byte, maxFrameSize))
 		if err != nil {
@@ -59,10 +61,23 @@ func (g *udpGuest) read() {
 					SourceHwAddress: g.guestMAC, SourceProtAddress: net.ParseIP(GuestIP).To4(), DstHwAddress: a.SourceHwAddress, DstProtAddress: a.SourceProtAddress})
 			continue
 		}
+		if ip, ok := p.Layer(layers.LayerTypeIPv4).(*layers.IPv4); ok && ip.Protocol == layers.IPProtocolICMPv4 && (ip.FragOffset != 0 || ip.Flags&layers.IPv4MoreFragments != 0) {
+			fragments = append(fragments[:min(len(fragments), int(ip.FragOffset)*8)], ip.Payload...)
+			if ip.Flags&layers.IPv4MoreFragments != 0 {
+				continue
+			}
+			p = gopacket.NewPacket(bytes.Clone(fragments), layers.LayerTypeICMPv4, gopacket.Default)
+		}
 		if icmp, ok := p.Layer(layers.LayerTypeICMPv4).(*layers.ICMPv4); ok {
 			if icmp.TypeCode == layers.CreateICMPv4TypeCode(layers.ICMPv4TypeDestinationUnreachable, layers.ICMPv4CodePort) {
 				select {
 				case g.refused <- binary.BigEndian.Uint16(icmp.Payload[20:]):
+				default:
+				}
+			}
+			if icmp.TypeCode.Type() == layers.ICMPv4TypeEchoReply {
+				select {
+				case g.echoes <- icmp:
 				default:
 				}
 			}

@@ -46,11 +46,14 @@ const (
 )
 
 // Frames of the stream, both ways: a length of what follows it, the kind, the
-// guest socket's port, the other side's IPv4 address and port, the payload.
+// guest socket's port, the other side's IPv4 address and port, the payload. An
+// echo request has its identifier and sequence number for the ports and comes
+// back as it is when it is to be answered.
 const (
 	udpFrameHead    = 2 + 1 + 2 + 4 + 2
 	udpFrameData    = 0
 	udpFrameRefused = 1 // to the guest, without a payload: port unreachable
+	udpFrameEcho    = 2
 )
 
 func udpFrame(kind byte, source uint16, remote netip.AddrPort, payload []byte) []byte {
@@ -452,6 +455,14 @@ func (n *nodeHandler) serveUDP(ctx context.Context, w http.ResponseWriter, epoch
 		kind, source, remote, payload, err := readUDPFrame(buf.Reader, in)
 		if err != nil {
 			return
+		}
+		if kind == udpFrameEcho && n.echo.dial != nil {
+			s.mu.Lock()
+			s.used = time.Now()
+			s.mu.Unlock()
+			frame := udpFrame(udpFrameEcho, source, remote, payload)
+			n.echo.request(remote.Addr(), func() { s.send(frame) })
+			continue
 		}
 		if kind != udpFrameData || !n.parent.udpPublic(remote) {
 			continue

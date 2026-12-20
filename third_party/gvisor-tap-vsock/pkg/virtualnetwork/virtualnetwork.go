@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/notification"
@@ -55,6 +56,13 @@ func New(configuration *types.Configuration) (*VirtualNetwork, error) {
 	tapEndpoint, err := tap.NewLinkEndpoint(configuration.Debug, uint32(mtu), configuration.GatewayMacAddress, configuration.GatewayIP, configuration.GatewayVirtualIPs)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create tap endpoint: %w", err)
+	}
+	if configuration.Echo != nil {
+		prefix, err := netip.ParsePrefix(configuration.Subnet)
+		if err != nil {
+			return nil, fmt.Errorf("cannot parse subnet cidr: %w", err)
+		}
+		tapEndpoint.SetEcho(prefix.Masked(), configuration.Echo)
 	}
 	networkSwitch := tap.NewSwitch(configuration.Debug)
 	tapEndpoint.Connect(networkSwitch)

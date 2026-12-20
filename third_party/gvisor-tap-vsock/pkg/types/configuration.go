@@ -42,6 +42,11 @@ type Configuration struct {
 	// with "port unreachable" instead of going out.
 	UDPUnreachable func(dst netip.AddrPort) bool `yaml:"-" json:"-"`
 
+	// Echo, when set, decides the guest's ICMP echo requests to addresses
+	// outside Subnet: one is answered when, and only if, answer is called.
+	// Without it the stack answers for every address. Echo must not block.
+	Echo func(dst netip.Addr, answer func()) `yaml:"-" json:"-"`
+
 	DialContext DialContext                                       `yaml:"-"`
 	DNSExchange func(context.Context, *dns.Msg) (*dns.Msg, error) `yaml:"-"`
 	// Print packets on stderr
