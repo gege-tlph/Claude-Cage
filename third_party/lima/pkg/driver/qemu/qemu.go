@@ -1131,6 +1131,13 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	const qmpChardev = "char-qmp"
 	args = append(args, "-chardev", fmt.Sprintf("socket,id=%s,path=%s,server=on,wait=off", qmpChardev, qmpSock))
 	args = append(args, "-qmp", "chardev:"+qmpChardev)
+	eventsSock := filepath.Join(socketDir(cfg.InstanceDir), qmpEventsSock)
+	if err := os.RemoveAll(eventsSock); err != nil {
+		return "", nil, err
+	}
+	const eventsChardev = "char-qmp-events"
+	args = append(args, "-chardev", fmt.Sprintf("socket,id=%s,path=%s,server=on,wait=off", eventsChardev, eventsSock))
+	args = append(args, "-qmp", "chardev:"+eventsChardev)
 
 	if cfg.VirtioGA {
 		// Guest agent via serialport

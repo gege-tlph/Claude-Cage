@@ -123,7 +123,7 @@ import {
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
-import { environmentVeil, VEIL_TITLES, veilDetail } from "./environment-veil.mjs";
+import { environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
@@ -2793,7 +2793,7 @@ function App() {
     return <EnvironmentVeil key={page} state={state}
       busy={state === "stopped" ? !canStart(availability) : !canRecoverBrowser(availability)}
       className={page === "desktop" ? "desktop-veil" : ""}
-      detail={state === "stopped" ? "" : veilDetail(tr(VEIL_TITLES[state]), step)}
+      detail={state === "stopped" ? vmEndReason(status.vm_end, tr) : veilDetail(tr(VEIL_TITLES[state]), step)}
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
@@ -3513,7 +3513,9 @@ function App() {
                                 ? tr(network.label)
                                 : setupProxy
                                   ? tr("等待配置代理")
-                                  : tr("环境已停止")}
+                                  : status.vm_end
+                                    ? `${tr("环境已停止")} · ${vmEndReason(status.vm_end, tr)}`
+                                    : tr("环境已停止")}
                           </small>
                         </span>
                       </div>

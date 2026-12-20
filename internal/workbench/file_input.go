@@ -322,7 +322,11 @@ func (s *Server) readDesktopFilePoll(ctx context.Context, script string) (map[st
 		case connectionNotStarted(err):
 			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 Cage lite 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
 		case err != nil:
-			return nil, executionFailure("连接文件传递服务", err, stderr)
+			failure := executionFailure("连接文件传递服务", err, stderr)
+			if errors.Is(err, errGuestSessionEnded) || guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
+				return nil, environmentConnectionLost{failure}
+			}
+			return nil, failure
 		case len(data) > limit:
 			return nil, errors.New("读取文件传递结果失败：服务返回的数据超过限制。请分批处理文件；持续出现时导出诊断包。")
 		default:
@@ -418,6 +422,12 @@ func (s *Server) guestFilesForDesktop(ctx context.Context, desktopID, target, me
 	}
 	return result, nil
 }
+
+// environmentConnectionLost is a failure of the SSH connection to the
+// environment itself, not of the service asked.
+type environmentConnectionLost struct{ error }
+
+func (e environmentConnectionLost) Unwrap() error { return e.error }
 
 func (s *Server) fileTargetReady(target, id string) bool {
 	s.mu.Lock()
@@ -605,8 +615,14 @@ func (s *Server) desktopFileRequests(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	result, err := s.pollAllDesktopFiles(ctx)
+	if lost := (environmentConnectionLost{}); errors.As(err, &lost) {
+		// As when the environment stops or reboots: its state says so, the
+		// poll does not (409 is the status of an environment not ready).
+		http.Error(w, "环境尚未就绪", http.StatusConflict)
+		return
+	}
 	if err != nil {
-		// Service/transport failures are not invalid user input. pollAllDesktopFiles has
+		// Service failures are not invalid user input. pollAllDesktopFiles has
 		// already recorded the bounded diagnostic, including the real exit code.
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

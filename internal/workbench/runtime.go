@@ -334,6 +334,7 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	if healthy {
 		s.trimIdleBrowser(s.lifetimeContext())
 	}
+	s.restartAfterGuestReboot()
 }
 
 func (s *Server) runCage(args ...string) error {

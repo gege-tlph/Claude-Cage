@@ -14,17 +14,17 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
-func TestDesktopFileRequestsReportTransportFailureAsUnavailable(t *testing.T) {
+func TestDesktopFileRequestsReportTransportFailureAsNotReady(t *testing.T) {
 	if _, err := exec.LookPath(sshExecutable()); err != nil {
 		t.Skip("SSH unavailable")
 	}
 	s := testServer(t)
 	s.ready = true
 	// This isolated profile has no SSH config. The shipped SSH entry fails
-	// locally, without connecting to any running VM or host service.
+	// locally (exit 255), without connecting to any running VM or host service.
 	w := request(s, "GET", "/api/input/files/desktop/requests", "", "", true)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("transport failure became bad user input: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "连接文件传递服务") {
+		t.Fatalf("a lost connection is reported as the file service's failure: %d %s", w.Code, w.Body.String())
 	}
 }
 
