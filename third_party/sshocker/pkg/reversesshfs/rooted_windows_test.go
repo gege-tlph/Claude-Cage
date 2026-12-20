@@ -2,6 +2,8 @@ package reversesshfs
 
 import (
 	"encoding/binary"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -573,4 +575,131 @@ func TestRootedGuestExecuteCreate(t *testing.T) {
 	}
 	open(0o644, 0)
 	open(0o755, 0)
+}
+
+// withoutEAs makes the EA calls answer as on FAT32 and exFAT: a create with an
+// EA buffer fails before the name is looked up, and every EA query or change
+// fails.
+func withoutEAs(t *testing.T) {
+	t.Helper()
+	create, query, set := ntCreateFile, ntQueryEaFile, ntSetEaFile
+	t.Cleanup(func() { ntCreateFile, ntQueryEaFile, ntSetEaFile = create, query, set })
+	ntCreateFile = func(handle *windows.Handle, access uint32, oa *windows.OBJECT_ATTRIBUTES, iosb *windows.IO_STATUS_BLOCK,
+		allocationSize *int64, attributes, share, disposition, options uint32, eabuffer uintptr, ealength uint32,
+	) error {
+		if ealength != 0 {
+			return windows.STATUS_EAS_NOT_SUPPORTED
+		}
+		return create(handle, access, oa, iosb, allocationSize, attributes, share, disposition, options, eabuffer, ealength)
+	}
+	ntQueryEaFile = func(windows.Handle, *windows.IO_STATUS_BLOCK, []byte, []byte) windows.NTStatus {
+		return windows.STATUS_EAS_NOT_SUPPORTED
+	}
+	ntSetEaFile = func(windows.Handle, *windows.IO_STATUS_BLOCK, []byte) windows.NTStatus {
+		return windows.STATUS_EAS_NOT_SUPPORTED
+	}
+}
+
+// On a volume without EAs, opens and chmod with execute bits work and keep no
+// bits, and a guest link fails with OP_UNSUPPORTED and leaves nothing behind.
+func TestRootedVolumeWithoutEAs(t *testing.T) {
+	c, root, h := serveRooted(t, t.TempDir(), false)
+	tool := filepath.Join(root, "tool")
+	if err := c.Symlink("tool", filepath.Join(root, "before")); err != nil {
+		t.Fatalf("guest link with EAs: %v", err)
+	}
+	withoutEAs(t)
+	const write, creat, trunc, excl = 0x2, 0x8, 0x10, 0x20 // SSH_FXF_*
+	open := func(name string, flags, mode uint32) (*os.File, error) {
+		r := sftp.NewRequest("Put", name)
+		r.Flags = flags
+		r.Attrs = binary.BigEndian.AppendUint32(nil, mode)
+		return h.openFile(r)
+	}
+	noExecute := func(name string) {
+		t.Helper()
+		if fi, err := c.Stat(name); err != nil || fi.Mode()&0o111 != 0 {
+			t.Fatalf("stat %s: %v, %v, want no execute bits", name, fi, err)
+		}
+	}
+	f, err := open(tool, write|creat|trunc, 0o755)
+	if err != nil {
+		t.Fatalf("create with execute bits: %v", err)
+	}
+	_, err = f.Write([]byte("#!/bin/sh\n"))
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatalf("write or close: %v, %v", err, closeErr)
+	}
+	noExecute(tool)
+	if f, err = open(tool, write|creat|trunc, 0o755); err != nil {
+		t.Fatalf("O_CREAT|O_TRUNC of an existing file with execute bits: %v", err)
+	}
+	f.Close()
+	if fi, err := os.Stat(tool); err != nil || fi.Size() != 0 {
+		t.Fatalf("after O_TRUNC: %v, %v", fi, err)
+	}
+	if _, err := open(tool, write|creat|excl, 0o755); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("O_EXCL of an existing file: %v, want ErrExist", err)
+	}
+	if f, err = open(filepath.Join(root, "new"), write|creat|excl, 0o700); err != nil {
+		t.Fatalf("O_EXCL of a new file with execute bits: %v", err)
+	}
+	f.Close()
+	noExecute(filepath.Join(root, "new"))
+	for _, mode := range []os.FileMode{0o755, 0o644} {
+		if err := c.Chmod(tool, mode); err != nil {
+			t.Fatalf("chmod %#o: %v", mode, err)
+		}
+		noExecute(tool)
+	}
+	sf, err := c.OpenFile(tool, os.O_WRONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sf.Chmod(0o700); err != nil {
+		t.Fatalf("fchmod +x: %v", err)
+	}
+	sf.Close()
+
+	link := filepath.Join(root, "link")
+	for _, name := range []string{link, tool} {
+		err := c.Symlink("tool", name)
+		if se := (*sftp.StatusError)(nil); !errors.As(err, &se) || se.FxCode() != sftp.ErrSSHFxOpUnsupported {
+			t.Fatalf("guest link %s: %v, want OP_UNSUPPORTED", name, err)
+		}
+	}
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed guest link left an entry: %v", err)
+	}
+	if fi, err := os.Stat(tool); err != nil || fi.Size() != 0 || fi.Mode()&os.ModeType != 0 {
+		t.Fatalf("guest link over an existing file changed it: %v, %v", fi, err)
+	}
+
+	// A SYSTEM file is checked for a link target; no EA means no target.
+	ini := filepath.Join(root, "desktop.ini")
+	if err := os.WriteFile(ini, []byte("[.ShellClassInfo]\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	p, err := windows.UTF16PtrFromString(ini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetFileAttributes(p, windows.FILE_ATTRIBUTE_SYSTEM); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := c.Lstat(ini); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("Lstat of a SYSTEM file: %v, %v", fi, err)
+	}
+	if _, err := c.ReadDir(root); err != nil {
+		t.Fatalf("listing with a SYSTEM file: %v", err)
+	}
+	rf, err := c.Open(ini)
+	if err != nil {
+		t.Fatalf("open of a SYSTEM file: %v", err)
+	}
+	b, err := io.ReadAll(rf)
+	rf.Close()
+	if err != nil || string(b) != "[.ShellClassInfo]\n" {
+		t.Fatalf("read of a SYSTEM file: %q, %v", b, err)
+	}
 }
