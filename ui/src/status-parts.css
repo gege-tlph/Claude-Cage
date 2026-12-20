@@ -22,9 +22,12 @@
 .popup-menu.status-bar-menu { min-width: 260px; }
 /* Where a right click on the bar opens its menu: a point, out of the flow. */
 .status-menu-point { position: fixed; bottom: 0; width: 0; height: 0; pointer-events: none; }
-/* The network popup is as wide as its rows: the key column takes the
-   longest name (出口 / Time zone), not a fixed 72px, so no empty band is
-   left on the right (12-08). */
+/* The network popup has one width, so the speed, which changes every second,
+   never moves its edges: room for the widest one, 「1023.9 KiB/s / 1023.9
+   KiB/s」. The key column takes the longest name. Why Anthropic is not
+   reached wraps where a line is too short (English). */
+.popup-menu.status-network-menu { width: 20rem; max-width: calc(100vw - 16px); }
+.status-network-menu .status-menu-value.is-unreachable { overflow: visible; white-space: normal; }
 .status-network-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
 .status-network-menu .popup-menu-group > * { grid-column: 1 / -1; }
 .status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 16px; align-items: center; }
