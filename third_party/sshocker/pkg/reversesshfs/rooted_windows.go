@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -595,7 +596,22 @@ func (h *rootedHandlers) setstat(r *sftp.Request) error {
 	if err := rejectGuestLinkHandle(fh); err != nil {
 		return err
 	}
-	return h.setstatHandle(fh, r)
+	return h.setstatHandle(fh, r, !h.isGitConfig(r.Filepath))
+}
+
+// isGitConfig reports whether p is the config file of a git repository, a
+// submodule's included. git (and libgit2) learns there whether the file system
+// keeps execute bits: it changes them on this file and looks again. They are
+// kept here, but Windows git does not see them, and the two share that answer
+// (core.filemode): with "true", every executable file is modified to it. So
+// this one file does not keep them, and git writes what Windows git would.
+func (h *rootedHandlers) isGitConfig(p string) bool {
+	rel, err := h.rel(p)
+	if err != nil {
+		return false
+	}
+	dir, base := path.Split(rel)
+	return sameName(base, "config") && slices.ContainsFunc(strings.Split(dir, "/"), func(c string) bool { return sameName(c, ".git") })
 }
 
 // fsetstat applies a FSETSTAT to the file f of the handle.
@@ -603,11 +619,12 @@ func (h *rootedHandlers) fsetstat(f *os.File, r *sftp.Request) error {
 	if r.AttrFlags().UidGid && !h.keepsOwner(r.Attributes()) {
 		return &os.PathError{Op: "chown", Path: f.Name(), Err: syscall.EWINDOWS}
 	}
-	return h.setstatHandle(windows.Handle(f.Fd()), r)
+	return h.setstatHandle(windows.Handle(f.Fd()), r, !h.isGitConfig(f.Name()))
 }
 
-// setstatHandle applies the attributes of r to fh. r.Filepath is only used in errors.
-func (h *rootedHandlers) setstatHandle(fh windows.Handle, r *sftp.Request) error {
+// setstatHandle applies the attributes of r to fh, the execute bits only with
+// execute. r.Filepath is only used in errors.
+func (h *rootedHandlers) setstatHandle(fh windows.Handle, r *sftp.Request, execute bool) error {
 	flags := r.AttrFlags()
 	attrs := r.Attributes()
 	if attrs == nil {
@@ -637,7 +654,7 @@ func (h *rootedHandlers) setstatHandle(fh windows.Handle, r *sftp.Request) error
 		if err != nil {
 			return &os.PathError{Op: "chmod", Path: r.Filepath, Err: ntError(err)}
 		}
-		if !h.cloud && fi.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) == 0 {
+		if execute && !h.cloud && fi.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) == 0 {
 			if err := setGuestExecute(fh, attrs.Mode); err != nil {
 				return &os.PathError{Op: "chmod", Path: r.Filepath, Err: err}
 			}

@@ -451,6 +451,39 @@ func TestRootedGuestExecute(t *testing.T) {
 	}
 }
 
+// git init and git clone change the execute bit of the new config file and look
+// again: unchanged means core.filemode=false, as Windows git has it.
+func TestRootedGitConfigKeepsNoExecute(t *testing.T) {
+	c, root, h := serveRooted(t, t.TempDir(), false)
+	h.foldedNames = nil // a project whose .git may be written
+	for name, keeps := range map[string]bool{
+		".git/config":             false,
+		".git/modules/sub/config": false,
+		"nested/.git/config":      false,
+		".git/hooks/pre-commit":   true,
+		"config":                  true,
+		"dir/config":              true,
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("[core]\n"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+		before, err := c.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Chmod(p, before.Mode().Perm()^0o100); err != nil {
+			t.Fatalf("chmod %s: %v", name, err)
+		}
+		if after, err := c.Lstat(p); err != nil || (after.Mode() != before.Mode()) != keeps {
+			t.Fatalf("%s: %v -> %v (%v), want the change kept: %v", name, before.Mode(), after, err, keeps)
+		}
+	}
+}
+
 func TestRootedGuestExecuteCreate(t *testing.T) {
 	c, root, h := serveRooted(t, t.TempDir(), false)
 	name := filepath.Join(root, "tool")
