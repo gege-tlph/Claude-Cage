@@ -626,6 +626,7 @@ type terminalNetworkSample struct {
 	guestObservation
 	err           error // exit observation error used by the independent exit-policy check
 	dnsErr        error
+	dnsFailures   []cage.DNSEndpointFailure // how each DoH endpoint failed the fixed query
 	proxyVerified bool
 	dnsObserved   bool
 }
@@ -650,7 +651,7 @@ func (s *Server) terminalNetworkObservation(ctx context.Context, before cage.Gat
 		if stage == "terminal-egress" {
 			return sample, ctx.Err()
 		}
-		sample.DNS, sample.dnsErr = network.DNS, probeErr
+		sample.DNS, sample.dnsErr, sample.dnsFailures = network.DNS, probeErr, after.ProbeDNSFailures
 		sample.dnsObserved = probeErr == nil && network.DNS.Status == 200 && after.Counters.ProbeDNS > before.Counters.ProbeDNS
 		if probeErr != nil || !network.Egress.retryableExitSample() || !exitRetryFits(ctx, guestDiagnosticReadBudget) {
 			return sample, ctx.Err()
@@ -1369,10 +1370,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 		set("dns_transport", cage.CheckPassed, "检查期间公共解析被拒绝；固定 DNS 查询经指定 DoH 与代理完成；环境解析器仅指向环境内地址，到公共 DNS 的 UDP/53、TCP/53 与 DoT/853 直连均未绕过网关", "")
 	} else {
 		result, evidence := cage.CheckUnknown, network.dnsFailureEvidence()
-		if network.dnsErr == nil && network.DNS.Status != 0 && network.DNS.Status != 200 {
+		if network.dnsErr == nil && network.DNS.Status != 200 && (network.DNS.Status != 0 || len(network.dnsFailures) > 0) {
 			// The fixed DNS query through the node failed: the DoH endpoints
 			// are unusable through it (failure-text-audit P7).
-			evidence = dohUnavailableEvidence(cfg, network.DNS)
+			evidence = dohUnavailableEvidence(cfg, network)
 		}
 		if boundaryErr == nil && dnsBypass != "" {
 			evidence = dnsBypass

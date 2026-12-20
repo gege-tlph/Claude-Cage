@@ -574,6 +574,17 @@ function localizeComposed(trimmed, localize) {
     const [, detail] = said.find(([, text]) => !/\p{Script=Han}/u.test(text)) || said.find(([source, text]) => text !== source) || [];
     return translateTemplate(localize, `${m[1]}：{0}`, detail ?? m[2]) ?? trimmed;
   }
+  if ((m = trimmed.match(/^((?:原因是)?经所选节点用不了加密 DNS)（(.+)）$/))) {
+    // The endpoints, those that failed alike together with their reason
+    // (internal/cage egress.go DNSOutage).
+    const parts = m[2].split("，").map((part) => /^(\S+) (.+)$/.exec(part));
+    const say = (reason) => reason.startsWith("返回 ") ? localize("返回 {0}", reason.slice(3)) : localizeBackendMessage(reason, localize);
+    if (parts.every(Boolean)) {
+      const named = parts.map(([, hosts, reason]) => localize("{0}：{1}", hosts.split("、").join(localize("、")), say(reason)));
+      const text = translateTemplate(localize, `${m[1]}（{0}）`, named.join(localize("，")));
+      if (text) return text;
+    }
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }

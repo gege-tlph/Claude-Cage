@@ -174,3 +174,16 @@ test("a cause with values reads on after the exit that did not pass its check", 
     setMessages(null);
   }
 });
+
+test("encrypted DNS that does not work names every endpoint with its reason", (t) => {
+  setMessages(JSON.parse(read("./locales/en.json")));
+  t.after(() => setMessages({}));
+  assert.equal(localizeBackendMessage("原因是经所选节点用不了加密 DNS（203.0.113.1 查询超时）"),
+    "encrypted DNS doesn't work through the selected node (203.0.113.1: queries timed out)");
+  assert.equal(localizeBackendMessage("经所选节点用不了加密 DNS（1.1.1.1、dns.example 查询超时，9.9.9.9 返回 SERVFAIL，8.8.8.8 返回 HTTP 403）"),
+    "Encrypted DNS doesn't work through the selected node (1.1.1.1, dns.example: queries timed out, 9.9.9.9: answered SERVFAIL, 8.8.8.8: answered HTTP 403)");
+  for (const reason of ["TLS 握手失败", "连接被中断", "连接失败", "响应不完整", "响应无法解析", "查询失败"])
+    assert.doesNotMatch(localizeBackendMessage(`经所选节点用不了加密 DNS（1.1.1.1 ${reason}）`), /\p{Script=Han}|（/u, reason);
+  // A host agent that gives no reasons: the endpoints alone.
+  assert.equal(localizeBackendMessage("原因是经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）"), "encrypted DNS doesn't work through the selected node (1.1.1.1、8.8.8.8)");
+});
