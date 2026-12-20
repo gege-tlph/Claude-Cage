@@ -69,6 +69,30 @@ try {
   const linkText = await link.evaluate((el) => { const range = document.createRange(); const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(); range.selectNodeContents(text); return range.getBoundingClientRect().left; });
   assert.ok(Math.abs(await textLeft(name) - linkText) <= 1, "the name is not under the links' text");
 
+  // Quiet as the list above it: no line over the row, the name in the muted
+  // colour, and no dot while the network is open; a closed network has one.
+  assert.equal(await page.locator(".sidebar-bottom").evaluate((el) => getComputedStyle(el).borderTopWidth), "0px", "a line above the account row");
+  assert.equal(await name.evaluate((el) => {
+    const probe = Object.assign(document.createElement("i"), { style: "color: var(--muted)" });
+    el.after(probe);
+    const same = getComputedStyle(el).color === getComputedStyle(probe).color;
+    probe.remove();
+    return same;
+  }), true, "the name is not muted");
+  const dot = (mode) => trigger.locator(".account-status-dot").evaluate((el, mode) => {
+    const before = el.className, transition = el.style.transition;
+    el.style.transition = "none";
+    el.className = `status-dot ${mode} account-status-dot`;
+    const { opacity, backgroundColor } = getComputedStyle(el);
+    el.className = before;
+    el.style.transition = transition;
+    return { opacity, backgroundColor };
+  }, mode);
+  assert.equal((await dot("open")).opacity, "0", "a dot while the network is open");
+  const [closed, stopped] = [await dot("closed"), await dot("stopped")];
+  assert.deepEqual([closed.opacity, stopped.opacity], ["1", "1"], "no dot for a state to mind");
+  assert.notEqual(closed.backgroundColor, stopped.backgroundColor, "a closed network looks like a stopped environment");
+
   // The avatar and the name, no arrow.
   assert.equal(await trigger.locator("svg").count(), 0, "an arrow in the account row");
 

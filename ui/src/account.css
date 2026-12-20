@@ -204,7 +204,7 @@
   color: var(--sidebar-ink, var(--ink));
   text-align: left;
 }
-.account-trigger .account-avatar { width: 20px; height: 20px; font-size: 11px; }
+.account-trigger .account-avatar { width: 18px; height: 18px; font-size: 10px; font-weight: 400; background: #98a5a6; color: #fff; box-shadow: none; }
 .account-trigger:hover,
 .account-trigger[aria-expanded="true"] {
   background: var(--selected);
@@ -229,8 +229,12 @@
 }
 .account-trigger-name strong {
   font-size: 0.9286rem;
-  font-weight: 500;
+  font-weight: 400;
+  color: var(--muted);
+  transition: color var(--duration-fast) var(--ease-out);
 }
+.account-trigger:hover .account-trigger-name strong,
+.account-trigger[aria-expanded="true"] .account-trigger-name strong { color: inherit; }
 .account-trigger-name small {
   font-size: 0.7857rem;
   color: var(--muted);
@@ -423,10 +427,19 @@
 
 .account-trust-choice { display: grid; gap: 12px; margin: 16px 0; }
 
-/* The environment's state on the avatar (option B). */
-.account-avatar-status { position: relative; display: inline-flex; flex: none; }
-/* 6px of colour inside the ring: 5px was too small to read (12-11). */
-.account-status-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
+/* The environment's state on the avatar (option B). The box is as wide as
+   the links' icons column. */
+.account-avatar-status { position: relative; display: inline-flex; flex: none; width: 20px; justify-content: center; }
+/* Only a state to mind has a dot: none while the network is open. It fades in
+   and out in place, and a check that is over at once does not show. */
+.account-status-dot {
+  position: absolute; right: -1px; bottom: -2px; width: 8px; height: 8px; box-sizing: border-box;
+  border: 1px solid var(--sidebar, var(--paper)); box-shadow: none !important;
+  transition: opacity var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out);
+}
+.account-status-dot.open { opacity: 0; transform: scale(0.5); }
+.account-status-dot.closed { background: var(--warning); }
+.account-status-dot.checking { transition-delay: 600ms; animation-delay: 800ms; }
 /* The ring takes the button's own fill while hovered or open. */
 .account-trigger:hover .account-status-dot,
 .account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }
