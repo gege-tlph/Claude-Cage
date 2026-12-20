@@ -263,6 +263,15 @@ func (s *Server) checkEnvironmentHealth(token string) error {
 }
 
 func (s *Server) monitorHealthTick(token string, healthFailures *int) {
+	// A VM whose process is gone (stopped, ended or rebooted inside) is not
+	// checked: each try of the check waits for SSH, about 4 s.
+	if !containerenv.Configured(s.profile) && !s.vmRunning() {
+		s.mu.Lock()
+		s.ready = false
+		s.mu.Unlock()
+		*healthFailures = 0
+		return
+	}
 	if err := s.checkEnvironmentHealth(token); err != nil {
 		*healthFailures++
 		if *healthFailures >= monitorHealthFailureThreshold || !s.vmRunning() {
