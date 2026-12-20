@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -196,7 +197,7 @@ internal static class UpdateInstaller
                     await Task.WhenAny(exited, Task.Delay(500));
                 }
                 if (installer.ExitCode != 0)
-                    throw InstallerFileInUse(diagnostics, installerLaunched)
+                    throw InstallerRecordedFailure(diagnostics, installerLaunched)
                         ?? new IOException($"Windows 安装程序没有装完就退出了（退出码 {installer.ExitCode}）");
             }
             progress?.Step(UpdateSteps.Install, 100);
@@ -258,7 +259,7 @@ internal static class UpdateInstaller
                 return 1;
             }
             var detail = error.Message;
-            var next = error is InstallerFileInUseException busy ? busy.Next : "重试更新";
+            var next = error is InstallerFailureException recorded ? recorded.Next : "重试更新";
             var recoveryIncomplete = false;
             if (committed && plan != null && backup != null)
             {
@@ -494,12 +495,23 @@ internal static class UpdateInstaller
     internal static readonly string[] ProbedApplicationFiles =
         ["Cage.exe", @"resources\cage.exe", @"resources\mihomo.exe", @"resources\runtime\qemu\qemu-system-x86_64.exe"];
 
-    // NSIS stops with application_file_in_use when an exclusive open of one of
-    // those images fails, at checking_destination or rechecking_running_application,
-    // and its record then names the image in busyFile (upstream #1690). Only a
-    // known relative image is echoed back; the probe cannot tell which process
-    // holds it, so none is named. Null for any other record.
-    internal static InstallerFileInUseException? InstallerFileInUse(string path, DateTime notBeforeUtc)
+    // The installer's record of why it stopped, when it names a cause the
+    // update can report in place of its exit code. Null for any other record.
+    //
+    // At checking_destination or rechecking_running_application NSIS probes
+    // those images with an exclusive open:
+    // - application_file_in_use: another program holds one; the record names it
+    //   in busyFile (upstream #1690). The probe cannot tell which process holds
+    //   it, so none is named.
+    // - application_file_not_writable/<image>:<Win32 error>: the open failed for
+    //   another reason, such as permissions, the read-only attribute or security
+    //   software (#488).
+    // At checking_installer_integrity, before it changes anything:
+    // - installer_low_integrity/<RID>: it runs below Medium integrity (8192),
+    //   where nothing in the user's folders can be written (#488).
+    // A cancelled upgrade that could not be completed appends /complete:<exit>.
+    // Only a known relative image is echoed back.
+    internal static InstallerFailureException? InstallerRecordedFailure(string path, DateTime notBeforeUtc)
     {
         try
         {
@@ -511,12 +523,29 @@ internal static class UpdateInstaller
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             var helperExit = root.Text("helperExit");
-            if (helperExit != "application_file_in_use" && !helperExit.StartsWith("application_file_in_use/", StringComparison.Ordinal)) return null;
-            var busy = root.Text("busyFile");
-            return new InstallerFileInUseException(Array.Find(ProbedApplicationFiles, file => string.Equals(file, busy, StringComparison.Ordinal)));
+            if (helperExit == "application_file_in_use" || helperExit.StartsWith("application_file_in_use/", StringComparison.Ordinal))
+                return new InstallerFileInUseException(ProbedApplicationFile(root.Text("busyFile")));
+            const string notWritable = "application_file_not_writable/";
+            if (helperExit.StartsWith(notWritable, StringComparison.Ordinal))
+            {
+                var probe = helperExit[notWritable.Length..].Split('/')[0];
+                var colon = probe.LastIndexOf(':');
+                if (colon < 0 || !Number(probe[(colon + 1)..], out var code)) return null;
+                return InstallerFailureException.FileNotWritable(ProbedApplicationFile(probe[..colon]), code);
+            }
+            const string lowIntegrity = "installer_low_integrity/";
+            if (helperExit.StartsWith(lowIntegrity, StringComparison.Ordinal) && Number(helperExit[lowIntegrity.Length..], out var level))
+                return InstallerFailureException.LowIntegrity(level);
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
+
+    private static string? ProbedApplicationFile(string name) =>
+        Array.Find(ProbedApplicationFiles, file => string.Equals(file, name, StringComparison.Ordinal));
+
+    private static bool Number(string text, out uint value) =>
+        uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 
     private static void Result(bool success, string message)
     {
@@ -647,12 +676,32 @@ internal static class UpdateInstaller
     }
 }
 
+// A cause the installer recorded (InstallerRecordedFailure): the reason and
+// the next step of the three-part failure (UpdateFailure). The installer's own
+// suggestion, worded for an update.
+internal class InstallerFailureException(string reason, string next) : IOException(reason)
+{
+    public string Next { get; } = next;
+
+    // An image could not be opened for writing; file is null when it is not a
+    // known one.
+    public static InstallerFailureException FileNotWritable(string? file, uint code) => file == null
+        ? new InstallerFailureException($"Windows 安装程序无法写入安装目录中的程序文件（错误码 {code}）",
+            "检查安装目录中程序文件的属性和权限，以及安全软件的拦截记录，再重试更新")
+        : new InstallerFailureException($"Windows 安装程序无法写入安装目录中的 {file}（错误码 {code}）",
+            "检查这个文件的属性和权限，以及安全软件的拦截记录，再重试更新");
+
+    // The update installer may install only the prepared update, so the
+    // installer's own suggestion goes to the full installer.
+    public static InstallerFailureException LowIntegrity(uint level) => new InstallerFailureException(
+        $"Windows 安装程序以低完整性级别运行（{level}）",
+        "从发布页下载完整安装包，复制到桌面，在资源管理器里双击复制出来的那份");
+}
+
 // The installer found one of the application's images still open (upstream
 // #1690): which one, when it is a known image, and what to do about it.
-internal sealed class InstallerFileInUseException(string? file) : IOException(
-    file == null ? "安装目录中的程序文件仍被占用" : $"安装目录中的 {file} 仍被占用")
-{
-    public string Next { get; } = file == null
+internal sealed class InstallerFileInUseException(string? file) : InstallerFailureException(
+    file == null ? "安装目录中的程序文件仍被占用" : $"安装目录中的 {file} 仍被占用",
+    file == null
         ? "停止环境后重试更新；环境已停止时，关闭正在使用安装目录文件的其他程序后重试"
-        : "停止环境后重试更新；环境已停止时，关闭正在使用此文件的其他程序后重试";
-}
+        : "停止环境后重试更新；环境已停止时，关闭正在使用此文件的其他程序后重试");

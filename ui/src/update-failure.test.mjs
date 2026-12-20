@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { localizeBackendMessage } from "./backend-message.mjs";
+import { formatMessage, setMessages } from "./message-catalog.mjs";
 import { updateFailure, updateFailureLine } from "./update-failure.mjs";
 
 test("update failures read as warnings with a retry", () => {
@@ -20,4 +23,27 @@ test("update failures read as warnings with a retry", () => {
 test("the first line stands alone", () => {
   assert.equal(updateFailureLine("下载更新失败，原因是更新源返回 HTTP 503。解决建议：稍后重试更新。"), "下载更新失败，原因是更新源返回 HTTP 503");
   assert.equal(updateFailureLine("更新已暂停，可稍后重试"), "更新已暂停，可稍后重试");
+});
+
+// As UpdateInstaller words the installer's recorded causes; the desktop
+// tests (InstallerDiagnosticTests) check the same texts.
+test("installer causes split into a card that reads in English", (t) => {
+  const english = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
+  const localize = (source, ...values) => formatMessage(Object.hasOwn(english, source) ? english[source] : source, ...values);
+  // Templates come from the current catalog.
+  setMessages(english);
+  t.after(() => setMessages({}));
+  for (const [text, reason] of [
+    ["更新失败，原因是 Windows 安装程序无法写入安装目录中的 resources\\cage.exe（错误码 5），仍在用 0.3.3。解决建议：检查这个文件的属性和权限，以及安全软件的拦截记录，再重试更新。",
+      "the Windows installer can't write resources\\cage.exe in the installation folder (error 5), still using 0.3.3"],
+    ["更新失败，原因是 Windows 安装程序无法写入安装目录中的程序文件（错误码 5），已恢复 0.3.3。解决建议：检查安装目录中程序文件的属性和权限，以及安全软件的拦截记录，再重试更新。",
+      "the Windows installer can't write a program file in the installation folder (error 5), restored 0.3.3"],
+    ["更新失败，原因是 Windows 安装程序以低完整性级别运行（4096），仍在用 0.3.3。解决建议：从发布页下载完整安装包，复制到桌面，在资源管理器里双击复制出来的那份。",
+      "the Windows installer runs at a low integrity level (4096), still using 0.3.3"],
+  ]) {
+    const failure = updateFailure(text, "failed");
+    assert.deepEqual(failure.tools, ["retry-update", "diagnostics"]);
+    assert.equal(localizeBackendMessage(failure.reason, localize), reason);
+    assert.doesNotMatch(localizeBackendMessage(failure.next, localize), /\p{Script=Han}/u, failure.next);
+  }
 });

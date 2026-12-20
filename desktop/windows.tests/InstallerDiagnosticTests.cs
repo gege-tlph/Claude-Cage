@@ -13,9 +13,9 @@ internal static class InstallerDiagnosticTests
         var assertions = 0;
         void Check(bool value, string message) { assertions++; if (!value) throw new Exception(message); }
         // The failure the update reports: its reason and what to do, "" when
-        // the record does not name a busy image.
+        // the record names no cause the update can report.
         static string Failure(string path, DateTime notBefore) =>
-            UpdateInstaller.InstallerFileInUse(path, notBefore) is { } busy ? busy.Message + "。" + busy.Next : "";
+            UpdateInstaller.InstallerRecordedFailure(path, notBefore) is { } recorded ? recorded.Message + "。" + recorded.Next : "";
         try
         {
             var record = Path.Combine(root, "update-installer.json");
@@ -58,6 +58,38 @@ internal static class InstallerDiagnosticTests
             Check(Detail("[]") == "", "non-object record was used");
             Check(Detail("{\"helperExit\":\"application_file_in_use\",\"busyFile\":\"Cage.exe\",\"pad\":\"" + new string('x', 16384) + "\"}") == "", "oversized record was read");
             Check(Detail("{\"helperExit\":\"application_file_in_use\",\"busyFile\":\"Cage.exe\"}", DateTime.UtcNow.AddMinutes(5)) == "", "stale record from an earlier setup was used");
+
+            // #488: an image that cannot be opened for another reason than a
+            // sharing violation, and an installer below Medium integrity. The
+            // whole text is the one the App shows (ui/src/update-failure.test.mjs).
+            string Whole(string json, string state)
+            {
+                File.WriteAllText(record, json);
+                return UpdateInstaller.InstallerRecordedFailure(record, started) is { } recorded
+                    ? UpdateInstaller.UpdateFailure(recorded.Message, state, recorded.Next) : "";
+            }
+            var unwritable = Whole("{\"phase\":\"checking_destination\",\"status\":\"failed\",\"helperExit\":\"application_file_not_writable/resources\\\\cage.exe:5\"}\r\n", "仍在用 0.3.3");
+            Check(unwritable == @"更新失败，原因是 Windows 安装程序无法写入安装目录中的 resources\cage.exe（错误码 5），仍在用 0.3.3。解决建议：检查这个文件的属性和权限，以及安全软件的拦截记录，再重试更新。",
+                "unwritable image: " + unwritable);
+            var unknownImage = Whole("{\"phase\":\"checking_destination\",\"status\":\"failed\",\"helperExit\":\"application_file_not_writable/C:\\\\Users\\\\someone\\\\secret.exe:5\"}", "已恢复 0.3.3");
+            Check(unknownImage == "更新失败，原因是 Windows 安装程序无法写入安装目录中的程序文件（错误码 5），已恢复 0.3.3。解决建议：检查安装目录中程序文件的属性和权限，以及安全软件的拦截记录，再重试更新。",
+                "unwritable unknown image: " + unknownImage);
+            var lowIntegrity = Whole("{\"phase\":\"checking_installer_integrity\",\"status\":\"failed\",\"helperExit\":\"installer_low_integrity/4096\"}\r\n", "仍在用 0.3.3");
+            Check(lowIntegrity == "更新失败，原因是 Windows 安装程序以低完整性级别运行（4096），仍在用 0.3.3。解决建议：从发布页下载完整安装包，复制到桌面，在资源管理器里双击复制出来的那份。",
+                "low integrity: " + lowIntegrity);
+            foreach (var image in UpdateInstaller.ProbedApplicationFiles)
+            {
+                var detail = Detail(System.Text.Json.JsonSerializer.Serialize(new { phase = "rechecking_running_application", status = "failed", helperExit = "application_file_not_writable/" + image + ":1920" }));
+                Check(detail.Contains(image + "（错误码 1920）", StringComparison.Ordinal), "unwritable probed image was not reported: " + detail);
+            }
+            // A cancelled upgrade that could not complete appends its own exit.
+            var cancelled = Detail("{\"phase\":\"completing_cancelled_upgrade\",\"status\":\"failed\",\"helperExit\":\"application_file_not_writable/Cage.exe:5/complete:1\"}");
+            Check(cancelled.Contains("Cage.exe（错误码 5）", StringComparison.Ordinal), "a failed cancellation lost the unwritable image: " + cancelled);
+            // A record without a usable code or level falls back to the exit code.
+            foreach (var helperExit in new[] { "application_file_not_writable/Cage.exe", "application_file_not_writable/Cage.exe:", "application_file_not_writable/Cage.exe:-5",
+                "application_file_not_writable/Cage.exe:5x", "installer_low_integrity/", "installer_low_integrity/low", "installer_low_integrity/4096/complete:1", "installer_low_integrity" })
+                Check(Detail("{\"helperExit\":\"" + helperExit + "\"}") == "", "malformed cause was reported: " + helperExit);
+
             File.Delete(record);
             Check(Failure(record, started) == "", "missing record produced a detail");
 
@@ -67,6 +99,6 @@ internal static class InstallerDiagnosticTests
                 Check(!OperatingSystem.IsWindows() || Failure(record, started) == "", "an unreadable record threw instead of being skipped");
         }
         finally { Directory.Delete(root, true); }
-        Console.WriteLine($"Installer busy-file diagnostics: {assertions} assertions passed.");
+        Console.WriteLine($"Installer record diagnostics: {assertions} assertions passed.");
     }
 }
