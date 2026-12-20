@@ -1,7 +1,6 @@
 import { InlineSelect } from "./inline-select";
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
-  Check,
   Download,
   LoaderCircle,
   Monitor,
@@ -10,7 +9,7 @@ import {
   Upload,
   RotateCcw,
 } from "lucide-react";
-import { api, native, nativeAvailable } from "./api";
+import { native, nativeAvailable } from "./api";
 import { useAppearance } from "./appearance";
 import { isLinux, isMac, isWindows } from "./platform.mjs";
 import { useRecentSessionPrefs } from "./home-greeting.jsx";
@@ -787,33 +786,10 @@ export function AppearanceSettings() {
   useEffect(() => {
     if (isLinux) void installedLinuxCodeFonts().then(setCodeFonts);
   }, []);
-  const [syncing, setSyncing] = useState(false),
-    [syncError, setSyncError] = useState(""),
-    [synced, setSynced] = useState(false),
-    [themeError, setThemeError] = useState("");
+  const [themeError, setThemeError] = useState("");
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
   const [recentPrefs, updateRecent] = useRecentSessionPrefs();
   const library = useRef(null);
-  const sync = async () => {
-    setSyncing(true);
-    setSyncError("");
-    setSynced(false);
-    try {
-      const value = await api("/appearance/codex");
-      if (
-        await update((previous) => ({
-          ...value,
-          customThemes: previous.customThemes,
-          syncGuestTheme: previous.syncGuestTheme,
-        }))
-      )
-        setSynced(true);
-    } catch (e) {
-      setSyncError(e.message);
-    } finally {
-      setSyncing(false);
-    }
-  };
   return (
     <div className="appearance-settings">
       <div className="section-title appearance-title-row">
@@ -831,15 +807,10 @@ export function AppearanceSettings() {
                 {tr("重试保存")}
               </button>
             </>
-          ) : synced ? (
-            <>
-              <Check size={13} />
-              {tr("已同步 Codex 外观")}
-            </>
           ) : null}
         </div>
       </div>
-      <fieldset disabled={loading || syncing} className="appearance-fields">
+      <fieldset disabled={loading} className="appearance-fields">
         <div className="settings-card">
           <SettingRow label={tr("主题")}>
             <div className="appearance-mode" role="group" aria-label={tr("主题模式")}>
@@ -990,26 +961,11 @@ export function AppearanceSettings() {
               <option value="off">{tr("关闭")}</option>
             </InlineSelect>
           </SettingRow>
-          <div className="appearance-row appearance-import">
-            <div>
-              <span>{tr("沿用 Codex 的外观")}</span>
-            </div>
-            <div className="appearance-control">
-              <button onClick={sync}>
-                {syncing ? (
-                  <LoaderCircle size={15} className="spin" />
-                ) : (
-                  <Download size={15} />
-                )}
-                {tr("从本机 Codex 同步")}
-              </button>
-            </div>
-          </div>
         </div>
       </fieldset>
-      {(error || syncError) && (
+      {error && (
         <div className="error-message" role="alert">
-          {syncError || error}
+          {error}
         </div>
       )}
     </div>

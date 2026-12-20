@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { presets } from "../src/appearance-state.mjs";
 import { chooseInline, createWorkbench, openSettings } from "./workbench-fixture.mjs";
 const output = fileURLToPath(
   new URL("../../docs/test-reports/2026-10-31-appearance/", import.meta.url),
@@ -9,7 +10,15 @@ await fs.mkdir(output, { recursive: true });
 // Since 09c03f2a the terminal draws with WebGL when it can, and then xterm keeps no
 // .xterm-char-measure-element; without WebGL it falls back to the DOM renderer, whose
 // measured font size is read below.
-const { browser, page, state, errors } = await createWorkbench({ launchOptions: { args: ["--disable-webgl", "--disable-3d-apis"] } });
+const { browser, page, state, errors } = await createWorkbench({
+  launchOptions: { args: ["--disable-webgl", "--disable-3d-apis"] },
+  // A saved look other than the default: a preset and a size of its own per variant.
+  beforeNavigate: async (_page, fixture) => {
+    Object.assign(fixture.appearance, { uiFontSize: 16, codeFontSize: 13 });
+    Object.assign(fixture.appearance.lightTheme, presets.light.solarized, { preset: "solarized" });
+    Object.assign(fixture.appearance.darkTheme, presets.dark.ayu, { preset: "ayu" });
+  },
+});
 const checks = [];
 const showAppearance = async () => {
   await openSettings(page);
@@ -38,15 +47,8 @@ const shot = async (name) => {
 try {
   await page.emulateMedia({ colorScheme: "light" });
   await showAppearance();
-  await page
-    .getByRole("button", { name: "从本机 Codex 同步", exact: true })
-    .click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "已同步 Codex 外观" })
-    .waitFor();
-  assert.equal(state.appearance.lightTheme.preset, "solarized");
-  assert.equal(state.appearance.darkTheme.preset, "ayu");
+  // The look is not taken over from another app's settings.
+  assert.equal(await page.locator(".appearance-settings button").filter({ hasText: "同步" }).count(), 0);
   assert.equal(
     await page.getByLabel("界面字号", { exact: true }).inputValue(),
     "16",
@@ -79,7 +81,7 @@ try {
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === "dark",
   );
-  checks.push("导入本机设置、明暗主题独立保存、跟随系统实时切换、16/13 字号");
+  checks.push("读回已保存外观、明暗主题独立保存、跟随系统实时切换、16/13 字号");
   await page
     .getByRole("region", { name: "深色主题", exact: true })
     .getByRole("button", { name: "自定义…", exact: true })

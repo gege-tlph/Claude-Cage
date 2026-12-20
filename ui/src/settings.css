@@ -985,19 +985,16 @@
   color: var(--strong);
 }
 .settings-page .appearance-row p,
-.settings-page .appearance-import p,
 .settings-page .theme-preset-summary p,
 .settings-page .appearance-save-state {
   font-size: var(--s-xs);
   color: var(--muted);
 }
 .settings-page .appearance-mode button,
-.settings-page .appearance-import button,
 .settings-page .theme-library button {
   font-size: var(--s-sm);
 }
 .settings-page .theme-card-heading strong,
-.settings-page .appearance-import strong,
 .settings-page .settings-content .theme-library-heading h4 {
   font-size: var(--s-md);
   font-weight: 600;
