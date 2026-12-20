@@ -55,7 +55,8 @@ export function vmEndReason(end, tr) {
     case "poweroff": return tr("环境内部关机");
     case "panic": return tr("环境内核崩溃");
     case "crash": return tr("虚拟机进程崩溃（{0}）", "0x" + Number(end.code).toString(16).toUpperCase().padStart(8, "0"));
-    default: return tr("虚拟机进程退出（退出码 {0}）", String(end.code));
+    // Windows reports -1 as 4294967295.
+    default: return tr("虚拟机进程退出（退出码 {0}）", String(Number(end.code) > 0x7fffffff ? Number(end.code) - 0x100000000 : end.code));
   }
 }
 
