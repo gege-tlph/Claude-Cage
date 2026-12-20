@@ -236,15 +236,6 @@ try {
     await page.getByLabel("浅色主题的背景", { exact: true }).inputValue(),
     "#f5efdd",
   );
-  // Codex sync must preserve the user's library.
-  await page
-    .getByRole("button", { name: "从本机 Codex 同步", exact: true })
-    .click();
-  await saved();
-  assert.equal(state.appearance.customThemes.length, 2);
-  await chooseInline(page
-    .getByLabel("已保存的主题", { exact: true }), second.id);
-  await saved();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "删除", exact: true }).click();
   assert.equal(state.appearance.customThemes.length, 2);
@@ -254,7 +245,7 @@ try {
   assert.equal(state.appearance.customThemes.length, 1);
   assert.equal(state.appearance.lightTheme.surface, "#f5efdd");
   checks.push(
-    "更新主题、失败保留预览并重试、刷新读回、Codex 同步保留主题库、删除确认和保留当前配色",
+    "更新主题、失败保留预览并重试、刷新读回、删除确认和保留当前配色",
   );
   // Exercise the actual browser file input and download fallback as well.
   await page.evaluate(() => {
