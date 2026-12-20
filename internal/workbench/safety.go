@@ -43,6 +43,8 @@ type safetyState struct {
 	VerifiedAt   time.Time          `json:"verified_at,omitempty"`
 	// UDP is set only on the copy a status carries (safetyViewLocked).
 	UDP *udpView `json:"udp,omitempty"`
+	// Anthropic likewise.
+	Anthropic *anthropicView `json:"anthropic,omitempty"`
 }
 
 type networkObservation struct {
@@ -118,6 +120,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 	event := s.observeInterruptionLocked(old, state)
 	s.safety.Gate = &state
 	s.noteLostUDPLocked(state)
+	s.anthropicLine.leave(&state)
 	// However the network opened again, the recheck of an earlier closure has
 	// nothing left to do, nor one left from an earlier run of the
 	// environment. One scheduled for a later closure stays.
@@ -1477,6 +1480,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if udpLate {
 		s.openLateUDP(client, cfg, state, udpProbe, exits)
 	}
+	s.followAnthropicLine(cfg)
 	return nil
 }
 
@@ -1667,6 +1671,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		s.followUDPRoute(ctx, client, cfg, ip, false)
 		timing.stage("udp_route")
+		s.followAnthropicLine(cfg)
 	}
 }
 

@@ -124,10 +124,12 @@ func (s *Server) udpOpenLocked() bool {
 	return view != nil && view.State == "open"
 }
 
-// safetyViewLocked is the safety state with the UDP state of this moment.
+// safetyViewLocked is the safety state with the UDP state and the line to
+// Anthropic of this moment.
 func (s *Server) safetyViewLocked() safetyState {
 	view := s.safety
 	view.UDP = s.udpViewLocked()
+	view.Anthropic = s.anthropicViewLocked()
 	return view
 }
 

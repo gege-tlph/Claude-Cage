@@ -346,6 +346,7 @@ code, pre, kbd, samp {
   margin-top: 3px;
   color: var(--accent);
 }
+.safety-advisories svg.is-unreachable { color: var(--warning); }
 .safety-sources .text-button {
   font-size: 0.8571rem;
 }
