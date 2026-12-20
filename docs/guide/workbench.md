@@ -19,7 +19,7 @@ keywords: 项目 Claude Code 编辑器 code-server Git GitHub gh 提交 推送 �
 
 在项目选择窗口选中项目，点击“编辑名称与文件夹…”可重命名、添加或解绑文件夹。默认文件夹用于关联已有会话历史，需保留。修改绑定后，新建或重新打开 Claude 会话生效；解绑前请保存文件，关闭整个项目的终端、运行中会话和编辑器。文件夹解绑只解除共享，原文件与历史保留。
 
-**Windows 共享项目里的链接和执行权限。** 项目在 NTFS 分区上时，环境里建的符号链接（`ln -s`、`npm install`、`pnpm install`、`uv venv` 等）在 Windows 中是内容为目标路径的系统文件；环境认的链接目标存在 NTFS 扩展属性里，在 Windows 上改文件内容不会改变链接。环境里建文件时带的执行权限、或之后用 `chmod +x` 加的执行权限，也存在扩展属性里；在 Windows 上建的文件，要在环境里 `chmod +x` 之后才能直接运行。
+**Windows 共享项目里的链接和执行权限。** 项目在 NTFS 分区上时，环境里建的符号链接（`ln -s`、`npm install`、`pnpm install`、`uv venv` 等）在 Windows 中是内容为目标路径的系统文件；环境认的链接目标存在 NTFS 扩展属性里，在 Windows 上改文件内容不会改变链接。环境里建文件时带的执行权限、或之后用 `chmod +x` 加的执行权限，也存在扩展属性里；在 Windows 上建的文件，要在环境里 `chmod +x` 之后才能直接运行。项目在 FAT32、exFAT 分区或不支持扩展属性的网络驱动器上时，环境里不能建符号链接（报 `Operation not supported`），执行权限也不保存。
 
 **Windows 共享项目里的 Git 仓库。** Windows 上的 Git 看不到环境保存的执行权限。在环境里新建或克隆的仓库会写入 `core.filemode=false`，两边都不把执行权限的差别当成修改，和 Windows 自带 Git 建的仓库一样。符号链接在 Windows 上的 Git 里也不算修改（`core.symlinks` 为 `false`，Git for Windows 的默认值）。在 Windows 上切换分支时，Git 会把两个分支里不同的链接写成普通文件，环境里的 Git 会把它们显示为类型改变；在环境里运行 `git checkout -- 路径` 可恢复成链接。要提交一个文件的执行权限，用 `git update-index --chmod=+x 路径`；`git add` 时带上用 `git add --chmod=+x 路径`。
 

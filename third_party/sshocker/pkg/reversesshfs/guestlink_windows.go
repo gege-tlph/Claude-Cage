@@ -35,6 +35,28 @@ var (
 	reopenGuestFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
 )
 
+// The EA calls, replaced in tests by a volume without EA support (FAT32,
+// exFAT), which answers both with STATUS_EAS_NOT_SUPPORTED.
+var (
+	ntQueryEaFile = func(fh windows.Handle, status *windows.IO_STATUS_BLOCK, result, names []byte) windows.NTStatus {
+		// ReturnSingleEntry and RestartScan; EaIndex is unused.
+		code, _, _ := queryGuestEA.Call(uintptr(fh), uintptr(unsafe.Pointer(status)),
+			uintptr(unsafe.Pointer(&result[0])), uintptr(len(result)), 1,
+			uintptr(unsafe.Pointer(&names[0])), uintptr(len(names)), 0, 1)
+		runtime.KeepAlive(names)
+		runtime.KeepAlive(result)
+		runtime.KeepAlive(status)
+		return windows.NTStatus(code)
+	}
+	ntSetEaFile = func(fh windows.Handle, status *windows.IO_STATUS_BLOCK, ea []byte) windows.NTStatus {
+		code, _, _ := setGuestEA.Call(uintptr(fh), uintptr(unsafe.Pointer(status)),
+			uintptr(unsafe.Pointer(&ea[0])), uintptr(len(ea)))
+		runtime.KeepAlive(ea)
+		runtime.KeepAlive(status)
+		return windows.NTStatus(code)
+	}
+)
+
 func (h *rootedHandlers) symlink(r *sftp.Request) error {
 	if h.cloud {
 		return sftp.ErrSSHFxOpUnsupported
@@ -62,6 +84,12 @@ func (h *rootedHandlers) symlink(r *sftp.Request) error {
 		windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_EA|windows.FILE_WRITE_DATA|windows.DELETE,
 		windows.FILE_ATTRIBUTE_SYSTEM, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE,
 		windows.OBJ_DONT_REPARSE, ea)
+	if errors.Is(err, windows.ERROR_EAS_NOT_SUPPORTED) {
+		// A volume without EA support has nowhere to keep the target. The
+		// create failed before the name was looked up, so nothing was made;
+		// the client reports EOPNOTSUPP.
+		err = sftp.ErrSSHFxOpUnsupported
+	}
 	if err != nil {
 		return &os.PathError{Op: "symlink", Path: r.Target, Err: err}
 	}
@@ -119,13 +147,7 @@ func queryAttribute(fh windows.Handle, key string, result []byte) ([]byte, error
 	name[4] = byte(len(key))
 	copy(name[5:], key)
 	var status windows.IO_STATUS_BLOCK
-	code, _, _ := queryGuestEA.Call(uintptr(fh), uintptr(unsafe.Pointer(&status)),
-		uintptr(unsafe.Pointer(&result[0])), uintptr(len(result)), 1,
-		uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)), 0, 1)
-	runtime.KeepAlive(name)
-	runtime.KeepAlive(result)
-	runtime.KeepAlive(&status)
-	switch e := windows.NTStatus(code); e {
+	switch e := ntQueryEaFile(fh, &status, result, name); e {
 	case 0:
 	case windows.STATUS_NO_EAS_ON_FILE, windows.STATUS_NONEXISTENT_EA_ENTRY, windows.STATUS_EAS_NOT_SUPPORTED:
 		return nil, nil
@@ -193,22 +215,20 @@ func execAttribute(mode uint32) []byte {
 	return guestAttribute(guestExecEA, nil) // zero length deletes only this EA
 }
 
+// setGuestExecute succeeds without keeping the bits on a volume without EA
+// support (FAT32, exFAT), where files never show execute bits.
 func setGuestExecute(fh windows.Handle, mode uint32) error {
-	ea := execAttribute(mode)
 	var status windows.IO_STATUS_BLOCK
-	code, _, _ := setGuestEA.Call(uintptr(fh), uintptr(unsafe.Pointer(&status)),
-		uintptr(unsafe.Pointer(&ea[0])), uintptr(len(ea)))
-	runtime.KeepAlive(ea)
-	runtime.KeepAlive(&status)
-	switch e := windows.NTStatus(code); e {
-	case 0:
+	code := ntSetEaFile(fh, &status, execAttribute(mode))
+	switch code {
+	case 0, windows.STATUS_EAS_NOT_SUPPORTED:
 		return nil
-	case windows.STATUS_NO_EAS_ON_FILE, windows.STATUS_NONEXISTENT_EA_ENTRY, windows.STATUS_EAS_NOT_SUPPORTED:
+	case windows.STATUS_NO_EAS_ON_FILE, windows.STATUS_NONEXISTENT_EA_ENTRY:
 		if mode&0o111 == 0 {
 			return nil
 		}
 	}
-	return ntError(windows.NTStatus(code))
+	return ntError(code)
 }
 
 type guestExecInfo struct {

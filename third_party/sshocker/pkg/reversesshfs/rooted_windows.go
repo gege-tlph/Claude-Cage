@@ -211,6 +211,11 @@ func ntCreate(dir windows.Handle, name string, access, attrs, disposition, optio
 	return ntCreateWithEA(dir, name, access, attrs, disposition, options, objFlags, nil)
 }
 
+// ntCreateFile is replaced in tests by a volume without EA support.
+var ntCreateFile = windows.NtCreateFile
+
+// ntCreateWithEA fails with ERROR_EAS_NOT_SUPPORTED for any ea on a volume
+// without EA support (FAT32, exFAT), before it looks up the name.
 func ntCreateWithEA(dir windows.Handle, name string, access, attrs, disposition, options, objFlags uint32, ea []byte) (windows.Handle, error) {
 	objectName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
@@ -223,7 +228,7 @@ func ntCreateWithEA(dir windows.Handle, name string, access, attrs, disposition,
 	}
 	oa.Length = uint32(unsafe.Sizeof(*oa))
 	var fh windows.Handle
-	err = windows.NtCreateFile(&fh, access|windows.SYNCHRONIZE, oa, &windows.IO_STATUS_BLOCK{}, nil, attrs, fileShareAll,
+	err = ntCreateFile(&fh, access|windows.SYNCHRONIZE, oa, &windows.IO_STATUS_BLOCK{}, nil, attrs, fileShareAll,
 		disposition, options|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_FOR_BACKUP_INTENT,
 		uintptr(unsafe.Pointer(unsafe.SliceData(ea))), uint32(len(ea)))
 	runtime.KeepAlive(ea)
@@ -349,6 +354,7 @@ func (h *rootedHandlers) openFile(r *sftp.Request) (*os.File, error) {
 	}
 	var attrs uint32 = fileAttributeNormal
 	var ea []byte
+	withoutEA := disposition
 	if m, ok := openMode(r); ok {
 		if m&0o200 == 0 {
 			attrs = fileAttributeReadonly
@@ -361,7 +367,13 @@ func (h *rootedHandlers) openFile(r *sftp.Request) (*os.File, error) {
 		}
 	}
 	fh, err := ntCreateWithEA(parent, base, access, attrs, disposition, options, windows.OBJ_DONT_REPARSE, ea)
-	if ea != nil && !pf.Excl && errors.Is(err, os.ErrExist) {
+	switch {
+	case ea == nil:
+	case errors.Is(err, windows.ERROR_EAS_NOT_SUPPORTED):
+		// A volume without EA support: the file is opened or created
+		// without execute bits, which are not kept there.
+		fh, err = ntCreate(parent, base, access, attrs, withoutEA, options, windows.OBJ_DONT_REPARSE)
+	case !pf.Excl && errors.Is(err, os.ErrExist):
 		fh, err = ntCreate(parent, base, access, attrs, windows.FILE_OPEN, options, windows.OBJ_DONT_REPARSE)
 	}
 	if err != nil {
