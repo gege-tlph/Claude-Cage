@@ -121,10 +121,16 @@ try {
   const connections = display.stats.connections;
   failResize = true;
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "画面尺寸未能同步" }).waitFor();
+  // A size the guest did not take: the screen's veil names it, with the
+  // request's failure, 重试调整 and 关闭; the next size that is taken lifts it.
+  const sizeVeil = page.getByRole("alert").filter({ has: page.getByRole("heading", { name: "画面尺寸未同步", exact: true }) });
+  await sizeVeil.waitFor();
+  assert.match(await sizeVeil.innerText(), /HTTP 502/);
+  assert.equal(await sizeVeil.getByRole("button", { name: "重试调整", exact: true }).count(), 1);
+  assert.equal(await sizeVeil.getByRole("button", { name: "关闭", exact: true }).count(), 1);
   failResize = false;
   await matched();
-  await page.getByRole("alert").filter({ hasText: "画面尺寸未能同步" }).waitFor({ state: "hidden" });
+  await sizeVeil.waitFor({ state: "hidden" });
   assert.equal(display.stats.connections, connections, "resize recovery must preserve the active RFB connection");
   await page.setViewportSize({ width: 820, height: 558 });
   await matched();
