@@ -7,9 +7,9 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const shots = process.env.CAGE_SHOTS;
 if (shots) await fs.mkdir(shots, { recursive: true });
-const EXIT = { ip: "255.255.255.255", country: "Philippines", city: "Manila", timezone: "Asia/Manila", checked_at: new Date().toISOString() };
-// Shortest to widest (speedLabel in network-speed.jsx).
-const SPEEDS = ["0 B/s / 0 B/s", "1.3 KiB/s / 62 B/s", "12.4 MiB/s / 356.7 KiB/s", "1023.9 KiB/s / 1023.9 KiB/s"];
+const EXIT = { ip: "2001:0db8:85a3:0000:0000:8a2e:0370:7334", country: "United States", city: "San Francisco", timezone: "America/Los_Angeles", checked_at: new Date().toISOString() };
+// Shortest to widest (speed-label.mjs).
+const SPEEDS = ["0 B/s / 0 B/s", "1.3 K/s / 62 B/s", "12.4 M/s / 357 K/s", "99.9 M/s / 99.9 M/s"];
 
 for (const language of ["zh-CN", "en"]) {
   let up = 0, down = 0;
@@ -46,9 +46,11 @@ for (const language of ["zh-CN", "en"]) {
       }, [a, b]);
       assert.equal(value.popup, before.width, `${language} ${text}: the popup changed its width`);
       assert.equal(value.x, before.x, `${language} ${text}: the popup moved`);
-      assert.ok(value.needed <= value.width, `${language} ${text}: cut off`);
+      assert.ok(value.needed <= value.width, `${language} ${text}: cut off, ${value.needed} > ${value.width}`);
     }
-    assert.ok(await menu.locator(".is-unreachable").evaluate((node) => node.scrollWidth <= node.clientWidth), `${language}: the reason is cut off`);
+    // Long values wrap inside the popup: nothing reaches past its edge.
+    const past = await menu.evaluate((popup) => { const edge = popup.getBoundingClientRect().right - 8; return [...popup.querySelectorAll(".status-menu-value, .status-menu-value *")].filter((node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right > edge; }).map((node) => node.textContent); });
+    assert.deepEqual(past, [], `${language}: reaches past the edge`);
     if (shots) await page.screenshot({ path: `${shots}/menu-${language}.png`, clip: { x: 0, y: before.y - 8, width: Math.max(before.x + before.width + 40, 560), height: page.viewportSize().height - before.y + 8 } });
     assert.deepEqual(f.errors, []);
   } finally { await f.browser.close(); }
