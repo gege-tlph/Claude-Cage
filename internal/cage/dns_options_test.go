@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -79,6 +80,29 @@ func TestDNSFailsOverToBackupEndpointThroughProxy(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "/dns-query") || strings.Contains(err.Error(), primary.URL) {
 		t.Fatalf("error leaked an endpoint path: %v", err)
+	}
+	var outage *DNSUnavailableError
+	if !errors.As(err, &outage) || len(outage.Endpoints) != 2 || outage.Endpoints[0] != (DNSEndpointFailure{Host: "127.0.0.1", Reason: "http_503"}) || outage.Endpoints[1] != outage.Endpoints[0] {
+		t.Fatalf("each endpoint must carry its own reason: %#v", outage)
+	}
+}
+
+// An endpoint the deadline kept from being tried counts as timed out; with
+// no deadline its reason stays unknown.
+func TestDNSUnavailableNamesEachEndpointReason(t *testing.T) {
+	e := &Egress{dnsURLs: []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query", "https://9.9.9.9/dns-query"}}
+	var outage *DNSUnavailableError
+	err := e.dnsUnavailable([]string{"tls_handshake", "http_403"}, context.DeadlineExceeded)
+	want := []DNSEndpointFailure{{"1.1.1.1", "tls_handshake"}, {"dns.google", "http_403"}, {"9.9.9.9", "timeout"}}
+	if !errors.As(err, &outage) || !reflect.DeepEqual(outage.Endpoints, want) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %#v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "经所选节点用不了加密 DNS（1.1.1.1、dns.google、9.9.9.9）：") {
+		t.Fatalf("message: %v", err)
+	}
+	err = e.dnsUnavailable([]string{"eof"}, io.EOF)
+	if !errors.As(err, &outage) || outage.Endpoints[0].Reason != "eof" || outage.Endpoints[1].Reason != "" || outage.Endpoints[2].Reason != "" {
+		t.Fatalf("untried without a deadline: %#v", err)
 	}
 }
 
@@ -492,5 +516,192 @@ func TestMaintenanceDNSForwarderWithGVisorServerAndEgress(t *testing.T) {
 	downReply, _, err := udpClient.Exchange(new(dns.Msg).SetQuestion("deb.debian.org.", dns.TypeA), udpConn.LocalAddr().String())
 	if err != nil || downReply.Rcode != dns.RcodeServerFailure || len(downReply.Answer) != 0 || !downReply.RecursionAvailable {
 		t.Fatalf("outage did not fail closed with SERVFAIL: %+v %v", downReply, err)
+	}
+}
+
+// The first CONNECT tunnel can still carry multiple HTTP/2 streams while
+// its resolver stops answering. A fresh tunnel to that same resolver works.
+func TestDNSRecoversBusyTunnelWithinGuestDeadline(t *testing.T) {
+	var stalledPeer string
+	stalled := make(chan struct{})
+	release := make(chan struct{})
+	resolver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			stalledPeer = r.RemoteAddr
+			close(stalled)
+			<-release
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if r.ProtoMajor != 2 || q.Unpack(body) != nil {
+			t.Error("expected HTTP/2 DNS request")
+			w.WriteHeader(400)
+			return
+		}
+		if r.RemoteAddr == stalledPeer {
+			<-r.Context().Done()
+			return
+		}
+		// A fresh tunnel through a chain can need over half the guest
+		// window. The first attempt must leave room for that handshake.
+		if q.Question[0].Name == "blocked.example." {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(2600 * time.Millisecond):
+			}
+		}
+		reply := new(dns.Msg).SetReply(q)
+		reply.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 30}, A: net.IPv4(203, 0, 113, 7)}}
+		wire, _ := reply.Pack()
+		w.Write(wire)
+	}))
+	resolver.EnableHTTP2 = true
+	resolver.StartTLS()
+	defer resolver.Close()
+	p, connects := testProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL, cfg.DNSURL = p.URL, resolver.URL
+	cfg.DNS = DNSOptions{} // the resolver alone, without the public fallback
+	e, err := NewEgress(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { e.dnsClient().CloseIdleConnections() }()
+	e.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: resolver.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	// Keep another stream active. Closing only idle connections cannot
+	// evict this tunnel. Recovery must not interrupt that stream either.
+	done := make(chan error, 1)
+	go func() {
+		resp, err := e.dnsClient().Get(resolver.URL)
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Errorf("interrupted parallel stream: %v", err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case <-stalled:
+	case <-ctx.Done():
+		t.Fatal("resolver did not see first query")
+	}
+	for _, name := range []string{"blocked.example.", "next.example."} {
+		q := new(dns.Msg).SetQuestion(name, dns.TypeA)
+		reply, err := e.ExchangeDNS(ctx, q)
+		if err != nil || reply.Id != q.Id || len(reply.Answer) != 1 || connects.Load() != 2 {
+			t.Fatalf("%s: expected answer on recovered tunnel before guest deadline: %v, reply=%v, CONNECTs=%d", name, err, reply, connects.Load())
+		}
+	}
+}
+
+func TestGateReportsGuestDNSOutageUntilRealRecovery(t *testing.T) {
+	var down atomic.Bool
+	resolver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(body) != nil {
+			t.Error("invalid query")
+			return
+		}
+		wire, _ := new(dns.Msg).SetReply(q).Pack()
+		w.Write(wire)
+	}))
+	defer resolver.Close()
+	p, _ := testProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL, cfg.DNSURL = p.URL, resolver.URL
+	cfg.DNS = DNSOptions{} // the resolver alone, without the public fallback
+	g, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close("test")
+	fixtureGrant(t, g)
+	g.raw.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: resolver.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	query := new(dns.Msg).SetQuestion("example.org.", dns.TypeA)
+	host := DNSHost(resolver.URL)
+	check := func(wantFailure bool) {
+		t.Helper()
+		raw, _ := json.Marshal(g.Status())
+		var status struct {
+			Mode     string `json:"mode"`
+			Failed   bool   `json:"dns_unavailable"`
+			Failures []struct {
+				Host   string `json:"host"`
+				Reason string `json:"reason"`
+			} `json:"dns_failures"`
+		}
+		if json.Unmarshal(raw, &status) != nil || status.Mode != GateOpen || status.Failed != wantFailure {
+			t.Fatalf("unexpected gate status: %+v, want DNS failure=%t", status, wantFailure)
+		}
+		// The failure names each endpoint with its own reason, and goes with
+		// the recovery.
+		if wantFailure && (len(status.Failures) != 1 || status.Failures[0].Host != host || status.Failures[0].Reason != "http_403") ||
+			!wantFailure && len(status.Failures) != 0 {
+			t.Fatalf("unexpected DNS failures: %s", raw)
+		}
+	}
+	down.Store(true)
+	if _, err := g.ExchangeDNS(t.Context(), query); err == nil {
+		t.Fatal("expected resolver failure")
+	}
+	check(true)
+	down.Store(false)
+	for _, local := range []*dns.Msg{new(dns.Msg).SetQuestion("example.org.", dns.TypeAAAA), new(dns.Msg).SetQuestion("localhost.", dns.TypeA)} {
+		if _, err := g.ExchangeDNS(t.Context(), local); err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+	}
+	if _, err := g.ExchangeDNS(t.Context(), query); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
+func TestDNSSlowFreshTunnelKeepsGuestWindow(t *testing.T) {
+	resolver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(body) != nil {
+			t.Error("invalid DNS request")
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2800 * time.Millisecond):
+		}
+		wire, _ := new(dns.Msg).SetReply(q).Pack()
+		w.Write(wire)
+	}))
+	defer resolver.Close()
+	p, connects := testProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL, cfg.DNSURL = p.URL, resolver.URL
+	cfg.DNS = DNSOptions{} // the resolver alone, without the public fallback
+	e, err := NewEgress(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { e.dnsClient().CloseIdleConnections() }()
+	e.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: resolver.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = e.ExchangeDNS(ctx, new(dns.Msg).SetQuestion("slow.example.", dns.TypeA))
+	if err != nil || connects.Load() != 1 {
+		t.Fatalf("slow fresh lookup: %v, CONNECTs=%d", err, connects.Load())
 	}
 }

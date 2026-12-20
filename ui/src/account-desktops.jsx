@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useRef, useState, useEffect, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -24,7 +24,7 @@ import { BrowserDownloads } from "./browser-downloads";
 import { ProjectDialog } from "./project-dialog";
 import { sendFiles } from "./file-transfer";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
-import { commitDesktopText } from "./desktop-text-input.mjs";
+import { accountTextInput } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { F11, guestKeys } from "./guest-keys.mjs";
@@ -55,6 +55,14 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 import { privacyMasked, usePrivacyMask } from "./privacy-mask.mjs";
+import {
+  anyOpening, beginOpening, catalogWithOpenings, endOpening, failOpening, isAccountBrowser, isProvisional, keepsPane,
+  moveOpening, openingAttempt, panesAfterClose, provisionalID, windowState,
+} from "./desktop-opening.mjs";
+import { isReopen, windowFailure, withCrashes } from "./window-failure.mjs";
+import { closedFailure, closeFailures, useClosedFailures } from "./closed-failures";
+import { FailureCard } from "./failure-card";
+import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
@@ -119,7 +127,7 @@ function DesktopAccountLabel({ account, close }) {
   </Monitor>;
   return <>
     {close ? <TitleCloseIcon icon={icon} cross={MonitorX} {...close} /> : icon}
-    <span className="account-desktop-label">{desktopLabel(account, masked)}</span>
+    <span className="account-desktop-label">{desktopLabel(account, masked) || desktopTitle(account, masked)}</span>
   </>;
 }
 
@@ -193,32 +201,41 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
   );
 }
 
-// An account browser (upstream 3fef1ebc): an account's Desktop unit running
-// its browser only. Stopped, or once its Desktop starts, it is a Desktop. A
-// display of the browser alone (browser_standalone, upstream b1b9c671) is
-// never a Desktop: stopped, it has no row.
-function isAccountBrowser(a, opening = "") {
-  if (!a || a.id === "default") return false;
-  if (a.browser_standalone) return Boolean(a.running) || a.id === opening;
-  return a.running ? Boolean(a.browser_only) : a.id === opening;
-}
-
-export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false) {
+// page: the workbench's page under a window: read() is { home, desktopOpen,
+// managementPage } now, restore(back, shown) goes back to one (shown: the
+// window is on view; else only what lies under another page changes).
+// running: the environment runs; what was being opened ends with it.
+export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false, page = null, running = true) {
   const [expanded, setExpanded] = useState(false);
   const [catalog, setCatalog] = useState(null);
   const [panes, setPanes] = useState([]);
   const [pending, setPending] = useState("");
-  // The Desktop whose start runs (its pane waits under 正在打开 Claude Desktop).
-  const [starting, setStarting] = useState("");
-  // The account browser being opened: under 浏览器 before the catalog says
-  // it runs with its browser only.
-  const [openingBrowser, setOpeningBrowser] = useState("");
+  // The windows being opened and those that did not open (desktop-opening.mjs).
+  const [opened, setOpeningsState] = useState({});
+  const openingsRef = useRef(opened);
+  const setOpenings = useCallback((change) => {
+    openingsRef.current = change(openingsRef.current);
+    setOpeningsState(openingsRef.current);
+  }, []);
+  // With them, those that ended by themselves and have no card closed for it.
+  const closedCards = useClosedFailures();
+  const openings = useMemo(() => running ? withCrashes(opened, catalog, (id) => closedFailure(closedCards, id).run) : opened,
+    [opened, catalog, closedCards, running]);
+  const provisional = useRef(0);
+  // A window's first id, kept as its pane's key once the controller names its
+  // display, so the pane stays mounted.
+  const paneKeys = useRef(new Map());
+  useEffect(() => { setOpenings(() => ({})); }, [running, setOpenings]);
   const lock = useRef(false);
   const generation = useRef(0);
   const panesRef = useRef(panes);
   panesRef.current = panes;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const previousDefaultRedirect = useRef(null);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -240,11 +257,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       }
       previousDefaultRedirect.current = nextDefaultRedirect;
       setCatalog(next);
+      catalogRef.current = next;
       if (Boolean(visibleRef.current) && panesRef.current.length === 0 && next?.default_removed) {
         onDefaultRemovedRef.current?.();
         onHideRef.current?.();
       }
-      setPanes((old) => reconcileAccountDesktopPanes(old, next, Boolean(visibleRef.current)));
+      setPanes((old) => reconcileAccountDesktopPanes(old, next, Boolean(visibleRef.current), keepsPane(openingsRef.current)));
       return next;
     } catch (e) {
       if (g === generation.current && !silent && !(background && e.status === 409)) notifyRef.current(e.message);
@@ -256,85 +274,182 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     if (expanded || visible) void refresh(true);
     else if (preload) void refresh(true, true);
   }, [expanded, visible, preload, revision, refresh]);
-  const focus = id => requestAnimationFrame(() =>
-    document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
+  // quiet: only where the keyboard is in no other part of the workbench, such
+  // as the other half of a split.
+  const focus = (id, quiet = false) => requestAnimationFrame(() => {
+    const pane = document.getElementById("desktop-pane-" + id);
+    const at = document.activeElement;
+    if (!quiet || !at || at === document.body || pane?.contains(at)) pane?.querySelector("canvas")?.focus();
+  });
+  const paneAdded = (account, beside) => (old) => {
+    if (old.some((pane) => pane.id === account.id)) return old;
+    if (!beside) return [account];
+    const defaultEntry = hasDefaultDesktop(catalogRef.current)
+      ? catalogRef.current?.instances?.find(item => item.id === "default") || { id: "default", label: translate("默认 Desktop") }
+      : null;
+    return addDesktopBeside(old, account, defaultEntry);
+  };
+  const currentPage = () => ({ ...pageRef.current?.read(), panes: panesRef.current });
+  const showing = (id) => Boolean(visibleRef.current) && panesRef.current.some((pane) => pane.id === id);
+  // 关闭 on a window that did not open. A browser's goes back to the page it
+  // came from, and its row goes; a Desktop's page stays, with 未启动. Over a
+  // picture that still runs only the card goes, as on one that ended by itself.
+  function dismiss(id) {
+    const opening = openingsRef.current[id];
+    if (!opening) {
+      if (openings[id]?.crash) closeFailures(id, { run: openings[id].crash });
+      return;
+    }
+    const account = catalogRef.current?.instances?.find((item) => item.id === id);
+    setOpenings((old) => endOpening(old, id));
+    if (account?.running || opening.kind !== "browser" && !isProvisional(id)) return;
+    if (!panesRef.current.some((pane) => pane.id === id)) return;
+    const shown = showing(id);
+    setPanes((old) => panesAfterClose(old, id, opening.back, openingsRef.current));
+    pageRef.current?.restore(opening.back, shown);
+  }
+  // Opening a window: its page shows now and waits, and stays the page it is
+  // until the user leaves it. work(named) sends the request and returns its
+  // job, if any; it calls named(account) once the controller names the
+  // display. The end changes that page where it is, shown or not.
+  // show: false leaves the user on their page, with the row alone. once: the
+  // request cannot be sent twice, so a failure has no 重新打开.
+  async function openWindow(account, kind, work, { beside = false, show = true, once = false } = {}) {
+    let id = account.id || provisionalID(++provisional.current);
+    // The catalog knows whether it runs already: then its picture shows.
+    const known = catalogRef.current?.instances?.find((item) => item.id === id);
+    const pane = known || { ...account, id, ...(kind === "browser" ? { browser_profile: true } : {}) };
+    setOpenings((old) => beginOpening(old, id, { kind, account: pane, back: currentPage(), work: once ? null : work }));
+    const attempt = openingAttempt(openingsRef.current, id);
+    if (show) {
+      setPanes(paneAdded(pane, beside));
+      onShow();
+    }
+    const named = (next) => {
+      if (!next?.id || next.id === id) return;
+      const from = id;
+      id = next.id;
+      paneKeys.current.set(id, paneKeys.current.get(from) || from);
+      setOpenings((old) => moveOpening(old, from, next));
+      setPanes((old) => old.some((pane) => pane.id === id) ? old.filter((pane) => pane.id !== from) : old.map((pane) => pane.id === from ? next : pane));
+    };
+    try {
+      let job = await work(named);
+      // Its row has its name and place at once.
+      if (!catalogRef.current?.instances?.some((item) => item.id === id)) void refresh(true, true);
+      while (job?.running) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await api("/agent/jobs/" + job.id);
+      }
+      if (job?.error || job?.canceled) throw Object.assign(new Error(job.error || translate("操作已取消")), { failure: job.failure, canceled: !job.error });
+      // The catalog says it runs before the wait ends, also when a newer read
+      // overtakes this one.
+      await refresh(true) || await refresh(true);
+      setOpenings((old) => endOpening(old, id, attempt));
+      focus(id, true);
+      return true;
+    } catch (e) {
+      await refresh(true, true);
+      if (e.canceled) {
+        if (openingAttempt(openingsRef.current, id) !== attempt) return undefined;
+        notify(e.message);
+        dismiss(id);
+        return undefined;
+      }
+      setOpenings((old) => failOpening(old, id, windowFailure(e, kind, !once, old[id]?.account), attempt));
+      return undefined;
+    }
+  }
+  // 重新打开 on a failure's card: the same page waits again.
+  async function reopen(id) {
+    const ended = openings[id];
+    if (ended?.crash && !openingsRef.current[id]) return void await act(ended.account, ended.kind === "browser" ? "browser" : "start");
+    const { account, kind, work } = openingsRef.current[id] || {};
+    if (!work || lock.current) return;
+    lock.current = true;
+    try {
+      await openWindow(account, kind, work);
+    } finally {
+      lock.current = false;
+    }
+  }
+  // A window whose request was refused, or that another operation opens on its
+  // way and could not: its page says why. retry is that operation's work.
+  function failed(account, kind, error, { show = true, retry = null } = {}) {
+    const id = account?.id || provisionalID(++provisional.current);
+    const pane = { ...account, id, ...(kind === "browser" ? { browser_profile: true } : {}) };
+    setOpenings((old) => failOpening(beginOpening(old, id, { kind, account: pane, back: currentPage(), work: retry }), id,
+      windowFailure(error, kind, Boolean(retry), pane)));
+    if (!show) return;
+    setPanes(paneAdded(pane, false));
+    onShow();
+  }
   // action: "show" (an entry named after the Desktop: its row, 向右拆分, the
   // guest's callback) shows its pane and starts nothing, a stopped one
   // showing 未启动 and 打开; "start" (打开, 打开 Desktop, 打开 ▾ ›
-  // Claude Desktop) starts it, then shows it; "stop"; "focus" shows a running
-  // one after a refresh; "browser", "browser-ip", "browser-claude" open the
-  // account browser.
+  // Claude Desktop) and "browser", "browser-ip", "browser-claude",
+  // "browser-resume" show it and open the Desktop or the account browser
+  // (openWindow); "focus" shows a running one after a refresh; "stop".
   async function act(account, action, beside = false, create = false, anchor = null) {
-    if (lock.current) return;
+    if (action === "show" || action === "focus") {
+      setPanes(account.id === "default" && !beside ? () => [] : paneAdded(account, beside));
+      onShow();
+      if (action === "focus") await refresh();
+      focus(account.id);
+      return true;
+    }
+    if (lock.current) return undefined;
     lock.current = true;
     try {
-      if (
-        action === "stop" &&
-        !(await confirm({
-          ...desktopDialogTitles("关闭 {0}？", account, privacyMasked()),
-          body: translate(account.running && account.browser_only
-            ? "账号浏览器将关闭，请确认你的工作已保存。"
-            : "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
-          confirm: translate(account.browser_profile ? "关闭" : "关闭实例"),
-          anchor,
-        }))
-      )
-        return;
-      setPending(account.id || "create");
-      if (action.startsWith("browser")) setOpeningBrowser(account.id);
-      if (create) {
-        account = await api("/desktop-instances", {account_id: account.id});
-        setPending(account.id);
-      }
-      if (action === "show" && account.id === "default") {
-        setPanes((old) => beside ? addDesktopBeside(old, account, account) : []);
-        onShow(); focus(account.id); return true;
-      }
-      // A unit with the account browser only starts its Desktop on 「Claude
-      // Desktop」 (upstream 3fef1ebc).
-      if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
-        onShow(); focus(account.id); return true;
-      }
-      const showAccount = (old) => {
-        if (old.some((pane) => pane.id === account.id)) return old;
-        if (!beside) return [account];
-        const defaultEntry = hasDefaultDesktop(catalog)
-          ? catalog?.instances?.find(item => item.id === "default") || { id: "default", label: translate("默认 Desktop") }
-          : null;
-        return addDesktopBeside(old, account, defaultEntry);
-      };
-      if (action === "show") {
-        setPanes(showAccount);
-        onShow(); focus(account.id); return true;
-      }
-      // The account browser (upstream 3fef1ebc): browser, browser-ip and
-      // browser-claude open its pane as start does; focus only shows it.
-      const showing = action !== "stop";
-      if (action !== "focus") {
-        if (action === "start") setStarting(account.id);
-        let job = await api(entry(account.id) + "/" + action, {});
-        while (job.running) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          job = await api("/agent/jobs/" + job.id);
+      if (action !== "stop") {
+        // A unit with the account browser only starts its Desktop on 「Claude
+        // Desktop」 (upstream 3fef1ebc).
+        if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
+          onShow(); focus(account.id); return true;
         }
-        if (job.error || job.canceled) throw new Error(job.error || "操作已取消");
+        // create: a Desktop of the account account.id, or of none yet. Made
+        // once, also when its start is asked for again.
+        let target = account, made = account;
+        if (create) {
+          target = { label: "", ...account, id: "", account_id: account.id };
+          made = null;
+          setExpanded(true);
+        }
+        const send = async (named) => {
+          if (!made) {
+            made = await api("/desktop-instances", { account_id: account.id });
+            named(made);
+          }
+          return api(entry(made.id) + "/" + action, {});
+        };
+        return await openWindow(target, action === "start" ? "desktop" : "browser", send, { beside });
       }
+      if (!(await confirm({
+        ...desktopDialogTitles("关闭 {0}？", account, privacyMasked()),
+        body: translate(account.running && account.browser_only
+          ? "账号浏览器将关闭，请确认你的工作已保存。"
+          : "Claude Desktop 里未保存的工作将丢失，请确认你的工作已保存。"),
+        confirm: translate(account.browser_profile ? "关闭" : "关闭实例"),
+        anchor,
+      }))) return undefined;
+      setPending(account.id);
+      let job = await api(entry(account.id) + "/stop", {});
+      while (job.running) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await api("/agent/jobs/" + job.id);
+      }
+      if (job.error || job.canceled) throw new Error(job.error || translate("操作已取消"));
       // 关闭实例 keeps the panel where it is, under 未启动 and 打开, as the
       // default Desktop's 关闭 keeps its page (#2 used to jump home).
-      if (showing) {
-        setPanes(showAccount);
-        onShow();
-      }
       await refresh();
-      if (showing) focus(account.id);
+      setOpenings((old) => endOpening(old, account.id));
       return true;
     } catch (e) {
       notify(e.message, "error");
+      return undefined;
     } finally {
       lock.current = false;
       setPending("");
-      setStarting("");
-      setOpeningBrowser("");
     }
   }
   async function rename(account, label) {
@@ -388,6 +503,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         setPending(account.id);
         try {
           await api(entry(account.id), undefined, "DELETE");
+          setOpenings((old) => endOpening(old, account.id));
           saveDesktopToolbarPinned(toolbarKey(account.id), false);
           if (account.id === "default") {
             const viewingDefault = Boolean(visibleRef.current) && panesRef.current.length === 0;
@@ -407,12 +523,25 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     });
     return Boolean(confirmed);
   }
+  const shownCatalog = catalogWithOpenings(catalog, openings);
+  const opening = anyOpening(openings);
   return {
     expanded,
     catalog,
+    // shownCatalog: the catalog with the windows being opened, for the rows.
+    shownCatalog,
     panes,
+    // pending: the Desktop being closed or deleted; busy: that, or a window
+    // being opened. Rows show their pages all the same.
     pending,
-    starting,
+    busy: Boolean(pending) || opening,
+    openings,
+    paneKey: (id) => paneKeys.current.get(id) || id,
+    showing,
+    openWindow,
+    reopen,
+    failed,
+    dismiss,
     act,
     rename,
     restoreDefault,
@@ -422,10 +551,10 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     // 退出分屏: this pane alone; the default Desktop alone is no split.
     onlyPane: (id) => setPanes((old) => id === "default" ? [] : old.filter((pane) => pane.id === id)),
     clear: () => setPanes([]),
-    // Account browsers: running with their browser only, or being opened.
-    // They are listed under 浏览器, not under Claude Desktop.
-    accountBrowsers: (catalog?.instances || []).filter((a) => isAccountBrowser(a, openingBrowser)),
-    isAccountBrowser: (a) => isAccountBrowser(a, openingBrowser),
+    // Account browsers: running with their browser only, being opened, or not
+    // opened. They are listed under 浏览器, not under Claude Desktop.
+    accountBrowsers: (shownCatalog?.instances || []).filter((a) => isAccountBrowser(a, openings[a.id])),
+    isAccountBrowser: (a) => isAccountBrowser(a, openings[a.id]),
     expand: () => setExpanded(true),
     toggle: () => {
       setExpanded(!expanded);
@@ -444,12 +573,13 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
 // for nothing but the backend (canShowDesktop).
 // AccountBrowserRows: the open account browsers, under 浏览器 in the
 // sidebar (before, they had no row of their own and the pane lit Claude
-// Desktop). A row shows while its browser runs; 关闭 closes it. No arrow:
+// Desktop). A row shows while its browser opens and runs, and after it did not
+// open until 关闭; 关闭 closes it. No arrow:
 // the claude.ai shortcut keeps its place on 浏览器's row.
 export function AccountBrowserRows({ model, selected, showable = true, disabled = false }) {
   const tr = useTranslation();
   usePrivacyMask();
-  const { panes, pending } = model;
+  const { panes, pending, busy, openings } = model;
   const browsers = model.accountBrowsers || [];
   if (!browsers.length) return null;
   const focusRowActions = (event) => {
@@ -459,30 +589,32 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
   return <div className="account-desktop-list account-browser-list" role="group" aria-label={tr("账号浏览器")}>
     {browsers.map((a) => {
       const active = Boolean(selected) && panes.some((p) => p.id === a.id);
-      const name = title(a);
-      return <div className={`account-desktop-row ${active ? "active" : ""}`} key={a.id}>
+      const name = title(a) || tr("账号浏览器");
+      const failed = openings[a.id]?.phase === "failed", crashed = Boolean(openings[a.id]?.crash);
+      const working = pending === a.id || openings[a.id]?.phase === "opening";
+      return <div className={`account-desktop-row ${active ? "active" : ""}`} key={model.paneKey(a.id)}>
         <button type="button" className="sidebar-link" title={name}
-          aria-label={name + (pending === a.id ? " " + tr("· 处理中") : "")} aria-pressed={active}
+          aria-label={name + rowState(tr, { working, failed, crashed })} aria-pressed={active}
           disabled={Boolean(pending) || !showable} onClick={() => model.act(a, "show")}
           onContextMenu={focusRowActions}
           onKeyDown={(event) => { if (event.key === "F10" && event.shiftKey) focusRowActions(event); }}>
           <Globe2 size={20} strokeWidth={1.75} aria-hidden="true" />
           <span className="account-desktop-label">{name}</span>
-          {pending === a.id ? <span className="account-desktop-status" aria-hidden="true">…</span> : null}
+          <DesktopRowStatus working={working} failed={failed} />
         </button>
         <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", name)}>
-          <DesktopRowAction label={tr("关闭")} icon={Power} disabled={Boolean(pending) || disabled}
-            onClick={(event) => model.act(a, "stop", false, false, event.currentTarget)} />
+          <DesktopRowAction label={tr("关闭")} icon={Power} disabled={a.running ? busy || disabled : working}
+            onClick={(event) => a.running ? model.act(a, "stop", false, false, event.currentTarget) : model.dismiss(a.id)} />
         </div>
       </div>;
     })}
   </div>;
 }
 
-export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+export function DesktopList({ model, disabled, openable = false, showable = !disabled, renamable = !disabled, selected, defaultRunning = false, defaultOpening = "", onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
-  const { catalog, expanded, panes, pending } = model;
+  const { shownCatalog: catalog, expanded, panes, pending, busy, openings } = model;
   const [creating, setCreating] = useState(false);
   const [accountID, setAccountID] = useState("");
   const instances = desktopInstances(catalog);
@@ -522,19 +654,21 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
   const restore = !showDefault && !isRemoteClient() ? async (anchor) => {
     if (await model.restoreDefault(anchor)) cancelCreate();
   } : undefined;
-  const choose = async () => {
-    if (await model.act({ id: accountID }, "start", false, true)) {
-      setCreating(false);
-      setAccountID("");
-      model.expand();
-    }
+  // Its page shows at once and waits there (useAccountDesktops openWindow).
+  const choose = () => {
+    const account = catalog?.accounts?.find((a) => a.id === accountID);
+    void model.act({ ...(account ? { number: account.number, label: account.label || account.email } : { label: "待登录 Desktop" }), id: accountID }, "start", false, true);
+    cancelCreate();
   };
   if (!multiMode) {
     const sole = soleDesktopInstance(catalog);
     const isDefaultSole = !sole || sole.id === "default";
     const isSoleRunning = isDefaultSole ? isDefaultRunning : Boolean(sole.running);
-    const isSolePending = Boolean(pending && (pending === (sole?.id || "default") || pending === "create"));
-    const flatSelected = Boolean(selected);
+    // The default Desktop opens in the workbench's job (defaultOpening).
+    const soleOpening = isDefaultSole ? defaultOpening : openings[sole.id]?.phase;
+    const soleCrashed = !isDefaultSole && Boolean(openings[sole.id]?.crash);
+    const isSolePending = Boolean(pending && pending === (sole?.id || "default")) || soleOpening === "opening";
+    const flatSelected = Boolean(desktopShown);
     const hasCustomDefault = Boolean(
       isDefaultSole &&
         sole &&
@@ -564,14 +698,11 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             onKeyDown={(event) => {
               if (event.key === "F10" && event.shiftKey) focusRowActions(event);
             }}
+            aria-label={soleOpening === "failed" ? "Claude Desktop" + rowState(tr, { failed: true, crashed: soleCrashed }) : undefined}
           >
             <Monitor size={17} />
             Claude Desktop
-            {isSolePending || isSoleRunning ? (
-              <span className="account-desktop-status" aria-hidden="true">
-                {isSolePending ? "…" : "●"}
-              </span>
-            ) : null}
+            <DesktopRowStatus working={isSolePending} failed={soleOpening === "failed"} running={isSoleRunning} />
           </button>
           {(showStop || canCreate) && (
             <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
@@ -579,7 +710,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 <DesktopRowAction
                   label={tr("关闭应用")}
                   icon={Power}
-                  disabled={Boolean(pending) || disabled}
+                  disabled={busy || disabled}
                   onClick={stopSole}
                 />
               )}
@@ -588,7 +719,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                   label={tr("新建 Desktop")}
                   icon={Plus}
                   aria-expanded={creating}
-                  disabled={Boolean(pending) || disabled}
+                  disabled={busy || disabled}
                   onClick={toggleCreate}
                 />
               )}
@@ -601,7 +732,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             accountID={accountID}
             onAccountChange={setAccountID}
             disabled={disabled}
-            pending={pending}
+            pending={busy}
             onSubmit={choose}
             onCancel={cancelCreate}
             onRestore={restore}
@@ -615,6 +746,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     (showDefault && defaultSelected) ||
     otherInstances.some((a) => selected && panes.some((p) => p.id === a.id));
   const headerSelected = desktopShown && (!expanded || !anyChildActive);
+  const defaultState = { working: pending === "default" || defaultOpening === "opening", failed: defaultOpening === "failed", running: isDefaultRunning };
   return (
     <div className="account-desktop-nav">
       <button
@@ -626,6 +758,8 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
         <Monitor size={17} />
         Claude Desktop{" "}
         {expanded ? <ChevronDown size={14} className="sidebar-disclosure" /> : <ChevronRight size={14} className="sidebar-disclosure" />}
+        {/* Folded, the list's header says that one of them did not open. */}
+        {!expanded && <DesktopRowStatus failed={showDefault && defaultOpening === "failed" || otherInstances.some((a) => openings[a.id]?.phase === "failed")} />}
       </button>
       {expanded && (
         <div className="account-desktop-list">
@@ -635,6 +769,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 type="button"
                 className="sidebar-link"
                 title={title(defaultEntry)}
+                aria-label={title(defaultEntry) + rowState(tr, { ...defaultState, running: false })}
                 aria-pressed={defaultSelected}
                 disabled={Boolean(pending) || (disabled && !openable)}
                 onClick={onDefault}
@@ -644,7 +779,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 }}
               >
                 <DesktopAccountLabel account={defaultEntry} />
-                {pending === "default" || isDefaultRunning ? <span className="account-desktop-status" aria-hidden="true">{pending === "default" ? "…" : "●"}</span> : null}
+                <DesktopRowStatus {...defaultState} />
               </button>
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
@@ -652,7 +787,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                     <DesktopRowAction
                       label={tr("关闭")}
                       icon={Power}
-                      disabled={Boolean(pending) || disabled}
+                      disabled={busy || disabled}
                       onClick={(event) => onDefaultStop(defaultEntry, event.currentTarget)}
                     />
                   )}
@@ -660,7 +795,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                     <DesktopRowAction
                       label={tr("重命名")}
                       icon={Pencil}
-                      disabled={Boolean(pending) || !renamable || masked}
+                      disabled={busy || !renamable || masked}
                       onClick={() => onRename(defaultEntry)}
                     />
                   )}
@@ -669,7 +804,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                       label={tr("删除")}
                       icon={Trash2}
                       className="desktop-delete-action"
-                      disabled={Boolean(pending) || disabled}
+                      disabled={busy || disabled}
                       onClick={(event) => model.remove({ ...defaultEntry, running: isDefaultRunning }, event.currentTarget)}
                     />
                   )}
@@ -679,12 +814,15 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
           )}
           {otherInstances.map((a) => {
               const active = selected && panes.some((p) => p.id === a.id);
+              const failed = openings[a.id]?.phase === "failed";
+              const working = pending === a.id || openings[a.id]?.phase === "opening";
+              const state = " " + tr(working ? "· 处理中" : failed ? openings[a.id].crash ? "· 意外退出" : "· 打开失败" : a.running ? "· 运行中" : "· 未启动");
               return (
-                <div className={`account-desktop-row ${active ? "active" : ""}`} key={a.id}>
+                <div className={`account-desktop-row ${active ? "active" : ""}`} key={model.paneKey(a.id)}>
                   <button
                     type="button"
-                    title={title(a) + (a.running ? " " + tr("· 运行中") : " " + tr("· 未启动"))}
-                    aria-label={title(a) + (pending === a.id ? " " + tr("· 处理中") : a.running ? " " + tr("· 运行中") : " " + tr("· 未启动"))}
+                    title={title(a) + state}
+                    aria-label={title(a) + state}
                     aria-pressed={active}
                     className="sidebar-link"
                     disabled={Boolean(pending) || !showable}
@@ -695,14 +833,15 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                     }}
                   >
                     <DesktopAccountLabel account={a} />
-                    {pending === a.id || a.running ? <span className="account-desktop-status" aria-hidden="true">{pending === a.id ? "…" : "●"}</span> : null}
+                    <DesktopRowStatus working={working} failed={failed} running={a.running} />
                   </button>
-                  <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
+                  {/* A Desktop not made yet has nothing to act on. */}
+                  {!isProvisional(a.id) && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
                     {a.running && (
                       <DesktopRowAction
                         label={tr("关闭")}
                         icon={Power}
-                        disabled={Boolean(pending) || disabled}
+                        disabled={busy || disabled}
                         onClick={(event) => model.act(a, "stop", false, false, event.currentTarget)}
                       />
                     )}
@@ -710,7 +849,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                       <DesktopRowAction
                         label={tr("重命名")}
                         icon={Pencil}
-                        disabled={Boolean(pending) || !renamable || masked}
+                        disabled={busy || !renamable || masked}
                         onClick={() => onRename(a)}
                       />
                     )}
@@ -719,11 +858,11 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                         label={tr("删除")}
                         icon={Trash2}
                         className="desktop-delete-action"
-                        disabled={Boolean(pending) || disabled}
+                        disabled={busy || disabled}
                         onClick={(event) => model.remove(a, event.currentTarget)}
                       />
                     )}
-                  </div>
+                  </div>}
                 </div>
               );
             })}
@@ -732,7 +871,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
               <button
                 type="button"
                 className="sidebar-link"
-                disabled={disabled || Boolean(pending)}
+                disabled={disabled || busy}
                 aria-expanded={creating}
                 onClick={toggleCreate}
               >
@@ -745,7 +884,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                   accountID={accountID}
                   onAccountChange={setAccountID}
                   disabled={disabled}
-                  pending={pending}
+                  pending={busy}
                   onSubmit={choose}
                   onCancel={cancelCreate}
                   onRestore={restore}
@@ -788,13 +927,17 @@ export function DesktopPane({
   busy,
   split = false,
   // A stopped instance: 未启动 and 打开 (remote-screen.jsx), no screen
-  // connection. onOpen starts it; opening: its start runs; openable: 打开
-  // can be sent now (action-availability.mjs canDesktopAction).
+  // connection. onOpen starts it; opening: what of its opening to show
+  // (desktop-opening.mjs: the wait, or the failure with onTool for its
+  // buttons and onClose); openable: 打开 can be sent now
+  // (action-availability.mjs canDesktopAction).
   // environment: the environment runs. Without it no instance runs, whatever
   // the list read before it stopped says; the environment's veil covers the
   // panel then, and no screen connection is tried under it.
   onOpen,
-  opening = false,
+  opening = null,
+  onTool,
+  onClose,
   openable = true,
   environment = true,
   // keepsFullscreen: the application's windows stay in full screen
@@ -809,7 +952,10 @@ export function DesktopPane({
   usePrivacyMask();
   const base = servedAt || entry(account.id);
   const paneName = name ?? title(account);
-  const running = Boolean(account.running) && environment;
+  const state = windowState(account, opening, environment);
+  const running = state.show === "screen";
+  const failure = opening?.phase === "failed" && <FailureCard failure={opening.failure} compact={state.card} busy={!openable}
+    onTool={(tool) => onTool?.(tool, opening.failure)} onClose={onClose} />;
   const closeIcon = running ? { label: closeLabel, disabled: busy, onClose: close } : undefined;
   const box = useRef(null);
   // Read at each resize: entering or leaving a split resizes the pane.
@@ -981,17 +1127,15 @@ export function DesktopPane({
                     return result;
                   }, value)
                 : undefined,
-              insertText: (text, { committed = false } = {}) => {
-                // A confirmed batch may finish after another pane gains focus.
-                // Both transports here belong to this account and connection.
-                const targetValid = committed ? () => live : valid;
-                if (!native_input) return client.cagePasteContent(Promise.resolve({ text }), undefined, targetValid);
-                return client.cageRunInput(async () => {
-                  if (!targetValid()) throw new Error("输入实例已切换，请重新点击输入框");
-                  const state = await connection.request({ mode: "status" });
-                  return commitDesktopText(connection.request, state, text, targetValid);
-                });
-              },
+              // A confirmed batch may finish after another pane gains focus.
+              // Both transports here belong to this account and connection.
+              // A display without an input relay (a plugin app, a session of
+              // an earlier version) types through its clipboard; text typed
+              // into an account's browser never does.
+              insertText: native_input || account.browser_profile || account.browser_only
+                ? accountTextInput(client, connection.request, committed => live && (committed || current.current.visible))
+                : (text, { committed = false } = {}) =>
+                    client.cagePasteContent(Promise.resolve({ text }), undefined, committed ? () => live : valid),
               pasteContent: (content) => client.cagePasteContent(
                 content,
                 (payload) => {
@@ -1066,12 +1210,15 @@ export function DesktopPane({
         {downloadActions}
         {splitActions}
       </DesktopTitleBar>
+      {/* Over a picture that still runs the failure stays at the top. */}
+      {state.card && <div className="desktop-failure">{failure}</div>}
       {/* The screen keeps its place among the children, so collapsing never
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
         <div className="remote-canvas" ref={box} />
         {running ? <ScreenCover screen={screen} icon={icon} />
-          : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
+          : <DesktopNotStarted opening={state.show === "waiting"} browser={state.browser} card={state.show === "failed" ? failure : null}
+            disabled={!openable} onOpen={onOpen} />}
         {sizeError && !sizeClosed && screen.shown.shown && !screen.shown.veil && (
           <Veil key="size" trouble title={tr("画面尺寸未同步")} detail={sizeError} icon={icon} className="screen-veil"
             action={<button type="button" className="primary" onClick={() => { setSizeClosed(false); sizingRef.current?.retry(); }}>
@@ -1115,6 +1262,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     authorizeAccount,
     enrollmentID,
     enrollmentAccountID,
+    // onTool: a failure card's tools but 重新打开 (main.jsx failureTool).
+    onTool,
     // loginBrowsers: the browser displays a Code sign-in runs in.
     loginBrowsers = [],
     cancelLogin,
@@ -1167,23 +1316,24 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const viaID = ferry ? "" : a.proxy_via_id || "";
     const viaOK = !viaID || viaUsable(proxySources, a.proxy_node_id, viaID);
     const via = ferry ? ferryVia : viaID ? (viaOK ? nodeName(proxySources, viaID) : tr("前置节点不可用")) : "";
-    const route = !a.proxy_node_id ? tr("跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
+    const route = !a.proxy_node_id ? tr(a.dedicated ? "已有手动网络" : "跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
     // A route that cannot be used opens nothing on another one.
     const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
-    const run = Boolean(model.pending) || !ready || !canDesktopAction(availability);
-    const enrolling = Boolean(enrollmentID) && enrollmentAccountID === a.account_id;
+    const run = model.busy || !ready || !canDesktopAction(availability);
+    const enrolling = Boolean(enrollmentID && a.account_id) && enrollmentAccountID === a.account_id;
     // A sign-in runs in this browser: from the accounts page, or a terminal's
     // (upstream b1b9c671). 返回授权页 opens its page again.
     const authorizing = enrolling || loginBrowsers.includes(a.id);
-    const fail = (error) => onStatus?.(error.message, "error");
     const items = [
       ["browser", tr("浏览器窗口"), Globe2],
       ["browser-ip", tr("查询出口 IP"), ExternalLink],
       ["browser-claude", "claude.ai", ExternalLink],
       ...(authorizing ? [["browser-resume", tr("返回授权页"), Undo2]] : []),
-      ...(a.browser_only ? [["start", "Claude Desktop", Monitor]] : []),
+      // 普通终端's browser has no Desktop and no Code sign-in of its own: the
+      // terminals sign in, and their pages open here.
+      ...(a.browser_only && !a.terminal_browser ? [["start", "Claude Desktop", Monitor]] : []),
     ];
-    const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ");
+    const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ") || tr("账号浏览器");
     // Not tr("打开"): the Chinese key 「打开」 is already a switch's 「Turn on」
     // in en.json, and one key has one translation. 「打开 {0}」 is 「Open {0}」;
     // with an empty {0} and the space trimmed it reads 「打开」 / 「Open」.
@@ -1198,7 +1348,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           <Globe2 size={12} aria-hidden="true" />{route}
         </span>
       </span>,
-      headerActions: <span className="account-browser-actions">
+      // Until the controller names its display there is nothing to act on.
+      headerActions: isProvisional(a.id) ? null : <span className="account-browser-actions">
         <button type="button" aria-haspopup="menu" aria-expanded={openMenu?.id === a.id} disabled={run}
           onClick={(event) => {
             const anchor = event.currentTarget;
@@ -1213,11 +1364,11 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             <Icon size={14} aria-hidden="true" /><span>{label}</span>
           </button>)}
         </PopupMenu>}
-        {!a.account_bound && (enrolling
-          ? <button type="button" disabled={Boolean(model.pending) || !canCloseTerminal(availability, { kind: "terminal" })}
-            onClick={() => cancelLogin?.().catch(fail)}>{tr("取消授权")}</button>
+        {!a.account_bound && !a.terminal_browser && (enrolling
+          ? <button type="button" disabled={model.busy || !canCloseTerminal(availability, { kind: "terminal" })}
+            onClick={() => cancelLogin?.().catch((error) => onStatus?.(error.message, "error"))}>{tr("取消授权")}</button>
           : <button type="button" disabled={run || blocked || Boolean(enrollmentID) || authorizing}
-            onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch(fail)}>{tr("授权 Code")}</button>)}
+            onClick={() => authorizeAccount?.(a.account_id, undefined, undefined, true).catch((error) => onStatus?.(error.message, "error"))}>{tr("授权 Code")}</button>)}
       </span>,
     };
   };
@@ -1236,7 +1387,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   ];
   const splitActions = (id) => panes.length > 1
     ? <><LeavePane onClick={() => model.hidePane(id)} /><ExpandPane onClick={() => model.onlyPane(id)} /></>
-    : catalog?.supported && <DesktopSplitRight choices={choices} disabled={Boolean(model.pending)}
+    : catalog?.supported && <DesktopSplitRight choices={choices} disabled={model.busy}
       onChoose={(account) => void model.act(account, "show", true)} />;
   // A Desktop's 下载 button is always on its title bar, with the warning dot
   // while one of its files needs handling. Its panel lists only this
@@ -1299,7 +1450,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           </section>
         ) : (
           <DesktopPane
-            key={a.id}
+            key={model.paneKey(a.id)}
             account={a}
             {...(a.browser_profile ? accountBrowserHeader(a) : {})}
             splitActions={splitActions(a.id)}
@@ -1315,11 +1466,14 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onStatus={onStatus}
             onFallback={onFallback}
             onControl={setControl}
-            busy={Boolean(model.pending) || !canDesktopAction(availability)}
+            busy={model.busy || !canDesktopAction(availability)}
             close={(anchor) => model.act(a, "stop", false, false, anchor)}
-            onOpen={() => model.act(a, "start")}
-            opening={model.starting === a.id}
-            openable={!model.pending && canDesktopAction(availability)}
+            onOpen={() => model.act(a, a.browser_standalone ? "browser" : "start")}
+            opening={model.openings[a.id]}
+            onTool={(tool, failure) => isReopen(tool) ? model.reopen(a.id)
+              : onTool?.(tool, failure, { reopen: () => model.reopen(a.id) })}
+            onClose={() => model.dismiss(a.id)}
+            openable={!model.busy && canDesktopAction(availability)}
             environment={availability?.running !== false}
           />
         ))}

@@ -35,7 +35,8 @@ func (b *lockedBuffer) String() string {
 
 func extractAccountDesktopSession(t *testing.T) string {
 	t.Helper()
-	const startMarker = "cat >\"$program\" <<'SESSION'\n"
+	// The launcher writes the program's first line (desktop_program) itself.
+	const startMarker = "cat >>\"$program\" <<'SESSION'\n"
 	const endMarker = "\nSESSION\n"
 	start := strings.Index(linuxAccountDesktop, startMarker)
 	if start < 0 {
@@ -65,6 +66,54 @@ func TestAccountDesktopScriptsParse(t *testing.T) {
 				t.Fatalf("%v: %s", err, out)
 			}
 		})
+	}
+}
+
+// The account browser and Desktop share one input bridge per display. It
+// starts after the display and before either application, so a browser
+// opened without Desktop also types through the input method, not the
+// clipboard. Only display setup and the browser are replaced; the session's
+// actual handoff runs.
+func TestAccountBrowserInheritsDisplayInputBeforeOpening(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash unavailable")
+	}
+	dir := t.TempDir()
+	bridge := filepath.Join(dir, "input-session")
+	if err := os.WriteFile(bridge, []byte(`#!/bin/bash
+set -eu
+[[ $DISPLAY == :93 && -z ${IBUS_ADDRESS:-} ]] || exit 1
+export IBUS_ADDRESS="unix:path=$HOME/.cache/input-method/bus"
+exec "$@"
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	program := extractAccountDesktopSession(t)
+	program = strings.ReplaceAll(program, "/usr/local/libexec/input-session", bridge)
+	if !strings.Contains(program, "  prepare_display\n") {
+		t.Fatal("missing display preparation")
+	}
+	program = strings.Replace(program, "  prepare_display\n", `  export HOME="$base/home" DISPLAY=:93 XDG_RUNTIME_DIR="$base"
+  unset IBUS_ADDRESS
+`, 1)
+	program, _, ok := strings.Cut(program, `  /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --serve "$action" &`)
+	if !ok {
+		t.Fatal("missing account browser opener")
+	}
+	program += `  [[ $IBUS_ADDRESS == "unix:path=$base/home/.cache/input-method/bus" && $notify == /notify ]]
+  exit
+fi
+exit 1
+`
+	path := filepath.Join(dir, "session")
+	if err := os.WriteFile(path, []byte(program), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"browser", "start"} {
+		cmd := exec.Command("bash", path, dir, "default", "persistent", action, "/notify")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s input: %s (%v)", action, out, err)
+		}
 	}
 }
 
@@ -116,7 +165,8 @@ func TestAccountDesktopSessionStopMarkerDistinguishesCleanStopFromCrash(t *testi
 			case "exit17":
 				appBody = `sleep 0.05; exit 17`
 			}
-			prelude := `python3() {
+			prelude := `desktop_program=claude-desktop
+python3() {
   for arg in "$@"; do
     case "$arg" in
       *client_runtime.py*) printf '%s\n' "` + filepath.Join(base, "code") + `"; return 0 ;;
@@ -140,6 +190,7 @@ claude-desktop() { ` + appBody + `; }
 			script := strings.ReplaceAll(sessionScript, "/usr/bin/python3", "python3")
 			script = strings.ReplaceAll(script, "/usr/local/libexec/display-governor", filepath.Join(dir, "missing-governor"))
 			script = strings.ReplaceAll(script, "/usr/local/libexec/display-server", "Xtigervnc")
+			script = strings.ReplaceAll(script, "/usr/local/libexec/input-session", filepath.Join(dir, "missing-input-session"))
 			// The shared start helper the guest installs next to the session.
 			helper, err := filepath.Abs(filepath.Join("..", "cage", "desktop-start.sh"))
 			if err != nil {

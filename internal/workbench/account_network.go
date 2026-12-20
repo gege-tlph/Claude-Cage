@@ -476,7 +476,36 @@ func (s *Server) accountForRoute(id string) (claudeAccount, error) {
 		}
 		return claudeAccount{ID: id, ProxyNodeID: list.PendingProxyNode, ProxyViaID: list.PendingProxyVia}, nil
 	}
+	if a.terminalLogin() && list.TerminalBrowser != "" {
+		return list.inTerminalBrowser(*a), nil
+	}
 	return *a, nil
+}
+
+// plainLaunch: a launch of the account id in the login directory guest is a
+// plain terminal's: it runs in the environment's default directory and goes
+// out with the environment.
+func (s *Server) plainLaunch(id, guest string) bool {
+	if id == "" {
+		return true
+	}
+	if guest != "default" {
+		return false
+	}
+	a, err := s.accountForRoute(id)
+	return err == nil && a.ProxyNodeID == ""
+}
+
+// routeLaunchCommand is routeAccountCommand for the launch of selection. A
+// plain terminal's, the only account's `cage claude` among them (keepsDefaultConfig),
+// names no account to the sign-in pages it opens: they go to 普通终端's
+// browser, and the account keeps the default directory. A server container
+// signs in in the workbench browser, with the account's cookies.
+func (s *Server) routeLaunchCommand(ctx context.Context, selection claudeSelection, command string) (string, error) {
+	if s.accountDesktopsSupported() && selection.GuestID == "default" && s.plainLaunch(selection.ID, selection.GuestID) {
+		return command, nil
+	}
+	return s.routeAccountCommand(ctx, selection.ID, command)
 }
 
 // Namespace entry happens outside the interactive shell and the Claude runner,

@@ -12,7 +12,9 @@
       they are accelerated: on a device with 3D (virgl) sway and Xwayland
       draw on the host's GPU and sway shows Xwayland's buffers as they are;
       on the 2D device both draw in memory (pixman, shared memory) and QEMU
-      shows what sway composed.
+      shows what sway composed. Before it starts sway it lets programs cache
+      the host's buffers, where the device has a window onto them
+      (cache_blob_window).
 
   gpu-display x XTIGERVNC-ARGUMENTS...
       For a desktop session, with Xtigervnc's arguments: the display and
@@ -120,6 +122,100 @@ def accelerated(root='/dev/dri'):
         finally:
             os.close(fd)
     return False
+
+
+def blob_window(root='/sys/bus/pci/devices'):
+    """The (start, size) of the virtio-gpu device's window onto the host's
+    buffers (shared memory region 1, host visible), from its PCI
+    capabilities. None on a device without one, and without a device."""
+    try:
+        devices = sorted(os.listdir(root))
+    except OSError:
+        return None
+    for device in devices:
+        directory = os.path.join(root, device)
+        try:
+            with open(os.path.join(directory, 'config'), 'rb') as f:
+                config = f.read()
+            with open(os.path.join(directory, 'resource')) as f:
+                bars = [int(line.split()[0], 16) for line in f]
+        except (OSError, ValueError, IndexError):
+            continue
+        if config[:4] != b'\xf4\x1a\x50\x10' or len(config) < 256:  # 1af4:1050
+            continue
+        at, seen = config[0x34] & 0xfc, set()
+        while at >= 0x40 and at not in seen:
+            seen.add(at)
+            capability = config[at:at + 24]
+            # struct virtio_pci_cap64: VIRTIO_PCI_CAP_SHARED_MEMORY_CFG is 8.
+            if len(capability) == 24 and capability[0] == 9 and capability[2] >= 24 and capability[3] == 8 and capability[5] == 1:
+                bar = capability[4]
+                low, size, high, size_high = struct.unpack('<4I', capability[8:24])
+                if bar < len(bars) and bars[bar] and size | size_high << 32:
+                    return bars[bar] + (low | high << 32), size | size_high << 32
+            at = config[at + 1] & 0xfc
+    return None
+
+
+MTRR = re.compile(r'^reg(\d+): base=0x([0-9a-f]+) \(\s*\d+MB\), size=\s*(\d+)([KM])B, count=\d+: (\S+)$')
+
+
+def cache_blob_window(root='/sys/bus/pci/devices', mtrr='/proc/mtrr', log=lambda text: print(text, file=sys.stderr, flush=True)):
+    """Lets the guest cache the host's buffers it maps.
+
+    The firmware marks its whole 64-bit PCI range uncachable in one memory
+    type register, and the kernel then maps the host's buffers uncached
+    whatever the device says of them: a program that writes to a mapped
+    buffer becomes some 50 times slower. Without that register the device's
+    word counts. Every other device in the range stays uncached: its driver
+    maps it so in the page tables. Done before anything draws, as a mapping
+    keeps the type it was made with.
+
+    Only the one uncachable register that holds the whole window goes. A
+    device without a window, and registers that are laid out otherwise, are
+    left as they are. True when the register went."""
+    window = blob_window(root)
+    if window is None:
+        return False
+    start, size = window
+    shown = f'the window onto the host buffers at 0x{start:x}, {size >> 20} MiB'
+    try:
+        with open(mtrr) as f:
+            lines = f.read().splitlines()
+    except OSError as error:
+        log(f'{shown}: memory types not read ({error}); left as they are')
+        return False
+    over, unknown = [], []
+    for line in lines:
+        m = MTRR.match(line)
+        if not m:
+            unknown.append(line)
+            continue
+        base, length = int(m.group(2), 16), int(m.group(3)) << (10 if m.group(4) == 'K' else 20)
+        if m.group(5) == 'uncachable' and base < start + size and start < base + length:
+            over.append((int(m.group(1)), base, length))
+    if unknown:
+        log(f'{shown}: memory types left as they are, unknown line {unknown[0]!r}')
+        return False
+    if not over:
+        return False
+    number, base, length = over[0]
+    if len(over) > 1 or base > start or base + length < start + size or base < 1 << 32:
+        log(f'{shown}: memory types left as they are, no single uncachable register above 4 GiB holds it: {"; ".join(lines)}')
+        return False
+    try:
+        with open(mtrr, 'w') as f:
+            f.write(f'disable={number}\n')
+        with open(mtrr) as f:
+            left = any(line.startswith(f'reg{number:02d}:') for line in f.read().splitlines())
+    except OSError as error:
+        log(f'{shown}: register {number} not cleared ({error}); programs that map buffers are slow')
+        return False
+    if left:
+        log(f'{shown}: register {number} is still set after clearing it; programs that map buffers are slow')
+        return False
+    log(f'{shown}: cached now, uncachable register {number} (0x{base:x}, {length >> 20} MiB) cleared')
+    return True
 
 
 def clear_sockets(directory):
@@ -881,6 +977,7 @@ def main(argv=None):
     if argv[:1] == ['mode']:
         return run_mode(argv[1:])
     if argv[:1] == ['serve']:
+        cache_blob_window()
         broker = Broker()
         broker.start()
         broker.serve()

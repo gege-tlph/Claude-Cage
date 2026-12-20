@@ -1,0 +1,77 @@
+A change of the memory layout, such as a blob of virtio-gpu-gl coming or
+going, unmaps the changed range from the WHPX partition and maps the new one
+after it, while the processors run. A guest access between the two exits as
+MMIO although there is memory at the address: the emulator handles the
+instructions it knows, and aborts QEMU on the others ("failed to decode
+instruction 62", AVX-512 copies). Such an access is now made again once the
+change is complete. Accesses to devices are handled as before.
+
+--- a/include/system/whpx-common.h
++++ b/include/system/whpx-common.h
+@@ -9,6 +9,9 @@ struct AccelCPUState {
+     bool ready_for_pic_interrupt;
+     uint64_t tpr;
+     bool interruption_pending;
++    /* Page and count of whpx_ram_remapped() in a row. */
++    uint64_t remapped_page;
++    unsigned int remapped_count;
+     /* Must be the last field as it may have a tail */
+     WHV_RUN_VP_EXIT_CONTEXT exit_ctx;
+ };
+--- a/target/i386/whpx/whpx-all.c
++++ b/target/i386/whpx/whpx-all.c
+@@ -1032,11 +1032,54 @@ static int emulate_msr_instruction(CPUState *cpu,
+     return 0;
+ }
+ 
++/*
++ * A memory layout change takes a range out of the partition and maps it
++ * again in two steps while the processors run. An access between them exits
++ * as MMIO although there is memory at the address. The change holds the BQL:
++ * once that was free, the guest can run the instruction again. The count
++ * ends this for memory that the partition does not have.
++ */
++static bool whpx_ram_remapped(CPUState *cpu, WHV_MEMORY_ACCESS_CONTEXT *ctx)
++{
++    AccelCPUState *vcpu = cpu->accel;
++    bool write = ctx->AccessInfo.AccessType == WHvMemoryAccessWrite;
++    hwaddr page_size = qemu_real_host_page_size();
++    hwaddr page = QEMU_ALIGN_DOWN(ctx->Gpa, page_size);
++    hwaddr offset, len = page_size;
++    bool ram;
++
++    WITH_RCU_READ_LOCK_GUARD() {
++        MemoryRegion *mr = address_space_translate(&address_space_memory, page,
++                                                   &offset, &len, write,
++                                                   MEMTXATTRS_UNSPECIFIED);
++
++        ram = len == page_size && memory_region_is_ram(mr) &&
++              !(write && mr->readonly);
++    }
++    if (!ram) {
++        return false;
++    }
++    if (vcpu->remapped_page != page) {
++        vcpu->remapped_page = page;
++        vcpu->remapped_count = 0;
++    }
++    if (++vcpu->remapped_count > 1000) {
++        return false;
++    }
++    bql_lock();
++    bql_unlock();
++    return true;
++}
++
+ static int whpx_handle_mmio(CPUState *cpu, WHV_RUN_VP_EXIT_CONTEXT *exit_ctx)
+ {
+     WHV_MEMORY_ACCESS_CONTEXT *ctx = &exit_ctx->MemoryAccess;
+     int ret;
+ 
++    if (whpx_ram_remapped(cpu, ctx)) {
++        return 0;
++    }
++
+     ret = emulate_instruction(cpu, ctx->InstructionBytes, ctx->InstructionByteCount);
+     if (ret < 0) {
+         error_report("failed to emulate mmio");

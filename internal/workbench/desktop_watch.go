@@ -2,10 +2,8 @@ package workbench
 
 import (
 	"bufio"
-	"context"
 	_ "embed"
 	"sync"
-	"time"
 
 	"al.essio.dev/pkg/shellescape"
 )
@@ -67,20 +65,12 @@ func (s *Server) watchDesktopLogins() {
 			if scanner.Text() != "changed" {
 				continue
 			}
-			// Polling, not a blocking Lock() (op_shared.go); a watch that is
-			// ending skips the event, as it did once it had the lock.
-			if s.waitOpLock(ctx, false) != nil {
-				continue
-			}
+			// The lock is taken by polling, not a blocking Lock()
+			// (op_shared.go), and only after the guest is read; a watch that
+			// is ending skips the event.
 			if ctx.Err() == nil {
-				check, cancel := context.WithTimeout(ctx, 90*time.Second)
-				if seen, err := s.inspectDesktops(check); err == nil {
-					_ = s.reconcileDesktops(check, seen)
-					s.desktopCatalogRevision.Add(1)
-				}
-				cancel()
+				_, _ = s.refreshDesktopCatalog(ctx, true)
 			}
-			s.op.Unlock()
 		}
 	}()
 }

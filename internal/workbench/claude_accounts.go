@@ -33,6 +33,10 @@ type claudeAccount struct {
 	// it. When the account has a numbered Desktop, both share that display.
 	BrowserProfile    bool   `json:"browser_profile,omitempty"`
 	BrowserInstanceID string `json:"browser_instance_id,omitempty"`
+	// DefaultDirectory: a page the account's terminal opened made its browser,
+	// not a sign-in or a button of the card. Its launches without an explicit
+	// account still keep the default directory (keepsDefaultConfig).
+	DefaultDirectory  bool   `json:"default_directory,omitempty"`
 	DesktopInstanceID string `json:"desktop_instance_id,omitempty"`
 	DesktopStatus     string `json:"desktop_status,omitempty"`
 	// DesktopConflict: with DesktopStatus identity_conflict, the account
@@ -64,6 +68,9 @@ type claudeAccount struct {
 	HistoryIsolated bool  `json:"history_isolated,omitempty"`
 	UsageCheckedAt  int64 `json:"usage_checked_at,omitempty"`
 	UsageChecking   bool  `json:"usage_checking,omitempty"`
+	// Rebind: the card's confirmed in-place changes of its Code login
+	// (更换绑定账号). Never sent to the panel.
+	Rebind *claudeRebindHistory `json:"rebind,omitempty"`
 }
 
 type claudeQuota struct {
@@ -114,6 +121,8 @@ type claudeAccountList struct {
 	Accounts              []claudeAccount         `json:"accounts"`
 	PendingLogin          string                  `json:"pending_login,omitempty"`
 	Scheduling            claudeScheduling        `json:"scheduling"`
+	// TerminalBrowser is the display of 普通终端's browser (terminal_browser.go).
+	TerminalBrowser string `json:"terminal_browser,omitempty"`
 }
 
 type claudeScheduling struct {
@@ -155,6 +164,7 @@ type claudeAccountManager struct {
 	defaultReading  claudeGuestSnapshot
 	defaultError    error
 	probe           func(context.Context, string) (claudeGuestSnapshot, error)
+	rebindLogin     func(context.Context, string, string) (claudeGuestSnapshot, error)
 	recoverLogin    func(context.Context, string, string, string) (claudeGuestSnapshot, error)
 	discardProfile  func(context.Context, string) error
 	mu              sync.Mutex
@@ -211,7 +221,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if os.IsNotExist(err) {
 		return list, nil
 	}
-	if err != nil || json.Unmarshal(data, &list) != nil || list.Accounts == nil {
+	if err != nil || decodeClaudeAccounts(data, &list) != nil || list.Accounts == nil {
 		return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
 	}
 	list.Scheduling = list.Scheduling.defaults()
@@ -233,9 +243,20 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.BrowserProfile && a.BrowserInstanceID == "" {
 			a.BrowserInstanceID = a.DesktopInstanceID
 		}
-		if a.BrowserProfile != (a.BrowserInstanceID != "") || a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) || a.Source != "managed" || a.DesktopDedicatedNetwork ||
-			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) {
+		if a.BrowserProfile && (!validClaudeID(a.BrowserInstanceID) ||
+			validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID) ||
+			a.BrowserInstanceID != "" && !validClaudeID(a.BrowserInstanceID) {
 			return list, errors.New("账号浏览器配置无效，请从备份恢复")
+		}
+		// The default login has a browser of its own only on a network of its
+		// own (accountBrowserEligible). Back on the environment's it keeps
+		// the display's ID, for the sign-ins there if it gets an exit again,
+		// as long as no Desktop of it runs on another display.
+		if a.Source == "default" && !a.ownNetwork() {
+			a.BrowserProfile = false
+		}
+		if !a.BrowserProfile && validClaudeID(a.DesktopInstanceID) && a.DesktopInstanceID != a.BrowserInstanceID {
+			a.BrowserInstanceID = ""
 		}
 		// Older quota probes could mark a Desktop-only identity as changed.
 		// Keep any historical readings, but discard the unbound probe status.
@@ -269,6 +290,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if err := list.validateDesktopBindings(); err != nil {
 		return list, err
 	}
+	list.recallDisplays(s.loadAccountDisplays())
 	// Assign legacy records in their saved order before a caller can reorder them.
 	err = list.prepareCLIAccounts()
 	return list, err
@@ -302,7 +324,11 @@ func (s *Server) saveClaudeAccounts(list claudeAccountList) error {
 	if err := list.prepareCLIAccounts(); err != nil {
 		return err
 	}
-	if err := writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list); err != nil {
+	err := s.saveAccountDisplays(list)
+	if err == nil {
+		err = writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list.stored())
+	}
+	if err != nil {
 		return errors.New("Claude 账号设置未保存，请检查配置目录权限和磁盘空间")
 	}
 	s.desktopCatalogRevision.Add(1)

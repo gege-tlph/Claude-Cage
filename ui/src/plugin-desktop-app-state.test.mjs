@@ -7,7 +7,7 @@ import { appFlow } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { formatMessage, setMessages } from "./message-catalog.mjs";
 import {
-  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appDataSize, appFailureCause, appHasData, appOpFailure, appPollInterval, appSupported, appToolLabels, appWait, desktopAppKey, desktopAppPath,
+  APP_TOOL_FLOWS, afterJob, appConfirm, appDataChecks, appDataSize, appHasData, appOpFailure, appPollInterval, appSupported, appToolLabels, appWait, desktopAppKey, desktopAppPath,
 } from "./plugin-desktop-app-state.mjs";
 
 const english = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
@@ -51,6 +51,7 @@ test("the page waits under its application's job, opening or closing", () => {
   assert.equal(appWait(null, key, { running: true }), "");
   assert.equal(appWait(null, key, { busy: false, action: "start" }), "");
   assert.equal(appPollInterval({ busy: true }), 800);
+  assert.equal(appPollInterval({ busy: false, ending: true }), 800);
   assert.equal(appPollInterval({ busy: false }), 5000);
   assert.equal(appPollInterval(null), 5000);
 });
@@ -74,8 +75,8 @@ test("opening and closing run beside another application's job and the jobs the 
 });
 
 test("an opening's failure is the page's until closed", () => {
-  const failure = { level: "error", lead: "打开 Codex 失败", reason: "原因未识别", next: "重试打开", tools: ["open-app"] };
-  const state = { busy: false, op: "op1", action: "start", error: "打开 Codex 失败，原因未识别。解决建议：重试打开。", failure };
+  const failure = { level: "error", lead: "打开 Codex 失败", reason: "原因未识别", next: "重新打开", tools: ["open-app"] };
+  const state = { busy: false, op: "op1", action: "start", error: "打开 Codex 失败，原因未识别。解决建议：重新打开。", failure };
   assert.deepEqual(appOpFailure(state), { error: state.error, failure, op: "op1" });
   assert.equal(appOpFailure(state, "op1"), null);
   assert.equal(appOpFailure({ ...state, busy: true }), null);
@@ -126,7 +127,7 @@ test("confirmations are one sentence and name the application", (t) => {
   assert.match(appConfirm("repair", "Codex", true).body, /将关闭并重新安装/);
   assert.match(appConfirm("repair", "Codex").body, /数据保留/);
   assert.equal(appConfirm("start", "Codex"), null);
-  assert.deepEqual(appToolLabels("Codex"), { "open-app": "打开 Codex", "install-app": "安装 Codex", "update-app": "更新 Codex", "repair-app": "修复 Codex" });
+  assert.deepEqual(appToolLabels("Codex"), { "open-app": "重新打开", "install-app": "安装 Codex", "update-app": "更新 Codex", "repair-app": "修复 Codex" });
 });
 
 test("every text of the page has English", (t) => {
@@ -137,7 +138,6 @@ test("every text of the page has English", (t) => {
   }
   for (const label of Object.values(appToolLabels("Codex"))) assert.doesNotMatch(label, /\p{Script=Han}/u, label);
   for (const key of ["正在安装 {0}", "正在更新 {0}", "正在卸载 {0}", "正在打开 {0}", "{0} 未启动", "{0} 输入", "所选文件已交给 {0}",
-    "因内存不足被关闭 · 环境内存 {0}", "未能启动 · {0}", "退出码 {0}", "被信号 {0} 结束", "启动超时", "短时间内反复退出", "原因未知",
     "桌面应用「{0}」", "来源：官方软件源", "来源：官方下载站点", "桌面应用", "打开应用", "安装应用", "卸载应用", "关闭应用", "更新应用",
     "{0} 正在打开，请稍候", "{0} 正在关闭，请稍候"])
     assert.ok(Object.hasOwn(english, key), key);
@@ -182,10 +182,12 @@ test("the data checks name both sets with their sizes; 清除数据 starts with 
   assert.equal(appConfirm("clear", "Codex").danger, true);
 });
 
-test("a failed start names systemd's cause with its number", () => {
-  assert.equal(appFailureCause({ failure_reason: "exit-code", failure_status: 133 }), "退出码 133");
-  assert.equal(appFailureCause({ failure_reason: "signal", failure_status: 11 }), "被信号 11 结束");
-  assert.equal(appFailureCause({ failure_reason: "timeout" }), "启动超时");
-  assert.equal(appFailureCause({ failure_reason: "resources" }), "resources");
-  assert.equal(appFailureCause({}), "原因未知");
+test("an action the page sent waits under its name at once", () => {
+  const key = "codex-app/codex";
+  assert.equal(appWait(null, key, null, false, "install"), "正在安装 {0}");
+  assert.equal(appWait({ kind: "desktop-app-install", target: key, running: false }, key, null, false, "start"), "正在打开 {0}");
+  // What runs already names itself; closing covers the screen first.
+  assert.equal(appWait({ kind: "desktop-app-repair", target: key, running: true }, key, null, false, "start"), "正在修复 {0}");
+  assert.equal(appWait(null, key, { busy: false }, true, "stop"), "正在关闭 {0}");
+  assert.equal(appWait(null, key, { busy: false }, false, ""), "");
 });

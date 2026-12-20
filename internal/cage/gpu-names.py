@@ -14,10 +14,19 @@ frame on a fixed timer of about 17 ms, so a program that paces its frames by
 them, as Chromium does, stays near 55 frames a second whatever the display's
 refresh rate. Without them it paces by the display's mode.
 
-  gpu-names.py    print Mesa's configuration file for this guest
+The guest's Chromium-based programs (its browsers and Claude Desktop) report
+OpenGL 4.5 on such a card where its driver makes a core profile of 4.3 to 4.5,
+and its own version where it makes 4.6 (browser_gl). Mesa's version variables do it, in the environment of
+those programs only; every start asks the card again and writes them down for
+the places that start the programs (/run/gpu-display/browser-gl.env).
+
+  gpu-names.py              print Mesa's configuration file for this guest
+  gpu-names.py browser-gl   print the variables for the Chromium-based
+                            programs, one NAME=VALUE a line
 
 Prints nothing where the guest has no such card. Exits 1 when the card could
-not be asked: the file in place then stays.
+not be asked: the configuration file in place then stays, and the
+Chromium-based programs report the version they have.
 """
 import os
 import re
@@ -116,17 +125,51 @@ def configuration(driver_vendor, driver_renderer):
     return text + '  </device>\n</driconf>\n'
 
 
-def driver_names():
-    """What the driver calls itself, whatever a configuration file says: (vendor, renderer), or None without a card."""
+# The OpenGL version the Chromium-based programs report on the virtual GPU,
+# and the core profile its driver must reach without help for them to. At 4.3
+# all the driver lacks for 4.5 is GL_ARB_buffer_storage. Below 4.3 (a host
+# that draws through Direct3D 12 gives 4.2) more than that is missing, and the
+# programs report the version they have.
+BROWSER_GL = (4, 5)
+BROWSER_GL_FROM = (4, 3)
+# A driver that makes this profile gives the programs what real cards do: they
+# report it as it is.
+BROWSER_GL_OWN = (4, 6)
+
+# The core profiles asked for, newest first.
+CORE_PROFILES = ((4, 6), (4, 5), (4, 4), (4, 3), (4, 2), (4, 1), (4, 0), (3, 3), (3, 2))
+
+# Mesa's variables that change the version a context reports.
+MESA_VERSION_VARIABLES = ('MESA_GL_VERSION_OVERRIDE', 'MESA_GLSL_VERSION_OVERRIDE', 'MESA_GLES_VERSION_OVERRIDE')
+
+
+def browser_gl(driver_renderer, core):
+    """Mesa's variables for the Chromium-based programs, as {name: value}: on
+    the virtual GPU whose driver, under the renderer name it gives itself,
+    makes the core profile CORE ((major, minor)) of BROWSER_GL_FROM or newer
+    but below BROWSER_GL_OWN, BROWSER_GL with its shading language; {} for
+    another driver, an older or a newer profile or none known."""
+    if card(driver_renderer) is None or not core or not BROWSER_GL_FROM <= tuple(core) < BROWSER_GL_OWN:
+        return {}
+    major, minor = BROWSER_GL
+    return {'MESA_GL_VERSION_OVERRIDE': f'{major}.{minor}', 'MESA_GLSL_VERSION_OVERRIDE': f'{major}{minor}0'}
+
+
+def driver(core=False):
+    """What the driver says of itself, whatever a configuration file or Mesa's
+    variables say: (vendor, renderer, newest core profile), or None without a
+    card. The profile is (major, minor), or None when the driver makes none
+    or CORE did not ask for it."""
     import ctypes
     import glob
     import tempfile
     if not glob.glob('/dev/dri/renderD*'):
         return None
     with tempfile.TemporaryDirectory() as empty:
-        # Mesa reads its configuration when the display is set up.
+        # Mesa reads its configuration when the display is set up, and its
+        # variables when a context is made.
         os.environ['DRIRC_CONFIGDIR'] = empty
-        for key in ('force_gl_vendor', 'force_gl_renderer'):
+        for key in ('force_gl_vendor', 'force_gl_renderer', *MESA_VERSION_VARIABLES):
             os.environ.pop(key, None)
         egl = ctypes.CDLL('libEGL.so.1')
         gl = ctypes.CDLL('libGLESv2.so.2')
@@ -138,6 +181,8 @@ def driver_names():
         egl.eglCreateContext.restype = pointer
         egl.eglCreateContext.argtypes = [pointer] * 4
         egl.eglMakeCurrent.argtypes = [pointer] * 4
+        egl.eglDestroyContext.argtypes = [pointer] * 2
+        egl.eglBindAPI.argtypes = [ctypes.c_uint]
         egl.eglTerminate.argtypes = [pointer]
         gl.glGetString.restype = ctypes.c_char_p
         display = egl.eglGetPlatformDisplay(0x31DD, None, None)  # EGL_PLATFORM_SURFACELESS_MESA
@@ -155,22 +200,49 @@ def driver_names():
             if not context or not egl.eglMakeCurrent(display, None, None, context):
                 raise RuntimeError('EGL gave no context')
             read = lambda key: (gl.glGetString(key) or b'').decode('utf-8', 'replace')
-            return read(0x1F00), read(0x1F01)  # GL_VENDOR, GL_RENDERER
+            vendor, renderer = read(0x1F00), read(0x1F01)  # GL_VENDOR, GL_RENDERER
+            return vendor, renderer, core_profile(egl, display) if core else None
         finally:
             egl.eglMakeCurrent(display, None, None, None)
             egl.eglTerminate(display)
 
 
-def main():
+def core_profile(egl, display):
+    """The newest of CORE_PROFILES the display makes a desktop OpenGL context for, or None."""
+    import ctypes
+    if not egl.eglBindAPI(0x30A2):  # EGL_OPENGL_API
+        return None
     try:
-        names = driver_names()
+        for major, minor in CORE_PROFILES:
+            # EGL_CONTEXT_MAJOR_VERSION, EGL_CONTEXT_MINOR_VERSION,
+            # EGL_CONTEXT_OPENGL_PROFILE_MASK: EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT
+            attributes = (ctypes.c_int * 7)(0x3098, major, 0x30FB, minor, 0x30FD, 0x1, 0x3038)
+            context = egl.eglCreateContext(display, None, None, attributes)
+            if context:
+                egl.eglDestroyContext(display, context)
+                return major, minor
+        return None
+    finally:
+        egl.eglBindAPI(0x30A0)  # EGL_OPENGL_ES_API, the caller's
+
+
+def main(arguments):
+    if arguments not in ([], ['browser-gl']):
+        print('usage: gpu-names [browser-gl]', file=sys.stderr)
+        return 2
+    try:
+        found = driver(core=bool(arguments))
     except Exception as error:
         print(f'gpu-names: {error}', file=sys.stderr)
         return 1
-    if names and names[1]:
-        sys.stdout.write(configuration(*names))
+    if found and found[1]:
+        vendor, renderer, core = found
+        if arguments:
+            sys.stdout.write(''.join(f'{name}={value}\n' for name, value in browser_gl(renderer, core).items()))
+        else:
+            sys.stdout.write(configuration(vendor, renderer))
     return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

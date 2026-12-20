@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import {
+  dnsFailure,
+  networkDot,
+  networkHealthy,
   networkState,
   reportForSharing,
   isGuestLocalURL,
@@ -176,4 +179,65 @@ test("the home notice carries the sentence the welcome line leaves out", () => {
   assert.equal(welcomeNotice({ vm_running: true, ready: true, network_paused: true, network_interruption: { reason: "内置代理已停止" } }, false, closed, tr), null);
   assert.equal(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, open, tr), null);
   assert.equal(welcomeNotice({ vm_running: true, ready: true }, false, closed, tr), null);
+});
+
+test("a DNS outage under an open exit warns until a query is answered again", () => {
+  const now = Date.now();
+  const gate = { mode: "open", until: new Date(now + 1000).toISOString(), dns_unavailable: true, dns_failures: [{ host: "1.1.1.1", reason: "timeout" }] };
+  const status = { vm_running: true, ready: true, safety: { gate } };
+  const warning = networkState(status, now);
+  // The exit stays open: browsing is not blocked, the state only warns.
+  assert.deepEqual(warning, { mode: "open", label: "加密 DNS 不可用", warning: true });
+  assert.equal(networkDot(warning), "warning");
+  assert.equal(networkHealthy(warning, true), false);
+  // No notice card on the home page: the name sits on the shield, the
+  // sidebar and the status bar only.
+  const tr = (source, ...values) => formatMessage(source, ...values);
+  assert.equal(welcomeNotice({ ...status, network_interruption: { reason: "内置代理已停止" } }, false, warning, tr), null);
+  // An ended lease is closed, warning or not.
+  assert.deepEqual(networkState(status, now + 2000), { mode: "closed", label: "外网已关闭" });
+  // The gate keeps the newest query's outcome: once answered, back to normal.
+  delete gate.dns_unavailable;
+  delete gate.dns_failures;
+  const open = networkState(status, now);
+  assert.deepEqual(open, { mode: "open", label: "外网已放行" });
+  assert.equal(networkDot(open), "open");
+  assert.equal(networkHealthy(open, true), true);
+  assert.equal(networkHealthy(open, false), false);
+  assert.equal(networkDot({ mode: "checking" }), "checking");
+});
+
+test("the DNS failure names every endpoint with its reason, in both languages", () => {
+  const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
+  const english = (source, ...values) => formatMessage(Object.hasOwn(en, source) ? en[source] : source, ...values);
+  const chinese = (source, ...values) => formatMessage(source, ...values);
+  const gate = (...failures) => ({ dns_unavailable: true, dns_failures: failures.map(([host, reason]) => ({ host, reason })) });
+  const same = gate(["1.1.1.1", "timeout"], ["8.8.8.8", "timeout"]);
+  assert.deepEqual(dnsFailure(same, chinese), { reason: "原因是查询超时（1.1.1.1、8.8.8.8）", next: "检查加密 DNS 后改用可用的端点" });
+  assert.deepEqual(dnsFailure(same, english), { reason: "queries timed out (1.1.1.1, 8.8.8.8)", next: "Check encrypted DNS, then switch to an endpoint that works" });
+  // Grouped by reason in the endpoints' order; a Latin start keeps its space.
+  const mixed = gate(["1.1.1.1", "tls_handshake"], ["dns.google", "http_403"], ["9.9.9.9", "tls_handshake"], ["doh.example", "dns_rcode_SERVFAIL"]);
+  assert.equal(dnsFailure(mixed, chinese).reason, "原因是 TLS 握手失败（1.1.1.1、9.9.9.9），返回 HTTP 403（dns.google），返回 SERVFAIL（doh.example）");
+  assert.equal(dnsFailure(mixed, english).reason, "the TLS handshake failed (1.1.1.1, 9.9.9.9), answered HTTP 403 (dns.google), answered SERVFAIL (doh.example)");
+  for (const [reason, zh] of [["eof", "连接被中断"], ["transport", "连接失败"], ["incomplete_body", "响应不完整"], ["invalid_wire", "响应无法解析"], ["mismatched_reply", "响应无法解析"], ["canceled", "查询失败"], ["", "未查询"]]) {
+    assert.equal(dnsFailure(gate(["1.1.1.1", reason]), chinese).reason, `原因是${zh}（1.1.1.1）`, reason);
+    assert.doesNotMatch(dnsFailure(gate(["1.1.1.1", reason]), english).reason, /[\u4e00-\u9fff]/, reason);
+  }
+  assert.equal(dnsFailure({ dns_failures: [{ host: "1.1.1.1" }] }, chinese).reason, "原因是未查询（1.1.1.1）");
+  // An older host agent reports the outage without its endpoints.
+  assert.deepEqual(dnsFailure({ dns_unavailable: true }, chinese), { reason: "", next: "检查加密 DNS 后改用可用的端点" });
+  assert.equal(english("加密 DNS 不可用"), "Encrypted DNS unavailable");
+});
+
+test("the shield, the sidebar and the status bar show the warning; the checklist opens 加密 DNS and checks it", () => {
+  const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+  const main = read("./main.jsx");
+  assert.match(main, /<EnvironmentShield\s+healthy=\{networkHealthy\(network, status\.ready\)\}\s+warning=\{network\.warning\}/);
+  assert.match(main, /<i className=\{`status-dot \$\{networkDot\(network\)\}`\} \/>/);
+  assert.match(main, /<NetworkChip [^>]*healthy=\{networkHealthy\(p\.network, p\.status\.ready\)\} warning=\{p\.network\.warning\}/);
+  assert.match(read("./workspace-sidebar.jsx"), /environment=\{\{ mode: networkDot\(network\), label: healthy \? tr\("环境运行正常"\) : ready && network\.warning \? tr\(network\.label\)/);
+  const safety = read("./safety.jsx");
+  assert.match(safety, /onSettings\("network"\);\s+openSettingsSection\("dns-check"\);/);
+  assert.match(read("./settings.jsx"), /event\.detail === "dns-check"\) setDNSCheckRequest/);
+  assert.match(read("./dns-preset.jsx"), /if \(request && !disabled\) void dns\.check\(\);/);
 });

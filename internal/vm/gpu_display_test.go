@@ -6,9 +6,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 func TestGPURetry(t *testing.T) {
@@ -83,7 +88,7 @@ func TestGPUDisplayOffClearsRequest(t *testing.T) {
 	}
 	t.Setenv(GPUDisplayEnv, "")
 	t.Setenv(SoftwareDisplayEnv, "0")
-	choice, err := prepareGPUDisplay(dir)
+	choice, err := prepareGPUDisplay(dir, 4<<30)
 	if err != nil || choice != (gpuChoice{}) {
 		t.Fatalf("prepareGPUDisplay = %+v, %v", choice, err)
 	}
@@ -100,6 +105,7 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	t.Setenv(GPUDisplayEnv, "1")
 	t.Setenv(SoftwareDisplayEnv, "0")
 	t.Setenv(GPURendererEnv, "")
+	t.Setenv(GPUBlobEnv, "0") // TestGPUBlob has the display with blob memory
 	t.Setenv("AGENT_VM_QEMU_DIR", t.TempDir())
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("GPU display chosen without Mesa next to QEMU")
@@ -181,7 +187,7 @@ func TestSoftwareDisplay(t *testing.T) {
 	if _, _, reason := gpuDisplayFor(dir); reason == "" {
 		t.Fatal("software display chosen despite this host's fallback")
 	}
-	choice, err := prepareGPUDisplay(dir)
+	choice, err := prepareGPUDisplay(dir, 4<<30)
 	if err != nil || choice != (gpuChoice{}) {
 		t.Fatalf("prepareGPUDisplay = %+v, %v", choice, err)
 	}
@@ -221,7 +227,7 @@ func TestGPURenderers(t *testing.T) {
 			}
 		})
 	}
-	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
+	if len(gpuModes) != 4 || !slices.Contains(gpuModes, gpuModeZink) || !slices.Contains(gpuModes, gpuModeZinkBlob) {
 		t.Fatalf("gpuModes = %v", gpuModes)
 	}
 }
@@ -252,6 +258,244 @@ func TestGPUDisplayInUse(t *testing.T) {
 	}
 	if _, ok := GPUDisplayInUse(dir); ok {
 		t.Fatal("in use after the request was cleared")
+	}
+}
+
+// The blob display goes right before zink wherever that stands, never on an
+// Intel GPU and never without zink.
+func TestZinkBlobByGPU(t *testing.T) {
+	intel, amd, nvidia := HostGPU{VendorID: 0x8086}, HostGPU{VendorID: 0x1002}, HostGPU{VendorID: 0x10de}
+	for _, c := range []struct {
+		name      string
+		gpu       HostGPU
+		blob      string
+		renderers string
+		want      string
+	}{
+		{"NVIDIA", nvidia, "", "zink d3d12", "zink-blob zink d3d12"},
+		{"NVIDIA, asked for", nvidia, "1", "zink d3d12", "zink-blob zink d3d12"},
+		{"AMD", amd, "", "zink d3d12", "zink-blob zink d3d12"},
+		{"NVIDIA, D3D12 first", nvidia, "1", "d3d12 zink", "d3d12 zink-blob zink"},
+		{"NVIDIA, kept to zink", nvidia, "1", "zink", "zink-blob zink"},
+		{"NVIDIA, kept to D3D12", nvidia, "1", "d3d12", "d3d12"},
+		{"NVIDIA, blob off", nvidia, "0", "zink d3d12", "zink d3d12"},
+		{"Intel, zink first", intel, "", "zink d3d12", "zink d3d12"},
+		{"Intel, D3D12 first", intel, "1", "d3d12 zink", "d3d12 zink"},
+		{"Intel, kept to zink", intel, "1", "zink", "zink"},
+	} {
+		t.Setenv(GPUBlobEnv, c.blob)
+		renderers := strings.Fields(c.renderers)
+		if got := strings.Join(withZinkBlob(renderers, c.gpu), " "); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+		if got := strings.Join(renderers, " "); got != c.renderers {
+			t.Errorf("%s: the given order became %s", c.name, got)
+		}
+	}
+}
+
+// A crash in a run with blob memory keeps that display, and only it, off the
+// host it crashed on; what else ended such a run does not.
+func TestBlobCrash(t *testing.T) {
+	const host = "GPU A|windows 1|cage 1"
+	request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight, Renderer: gpuchoice.RendererZink, Blob: true, Host: host}
+	dir := t.TempDir()
+	for _, code := range []uint32{0, 1, 0xffffffff, 0xc000013a} {
+		if err := gpuchoice.RecordCrash(dir, request, code, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		countBlobCrash(dir)
+		if failed := failedGPUModes(dir, host); len(failed) != 0 {
+			t.Fatalf("after exit code 0x%x: %v", code, failed)
+		}
+	}
+	if err := recordGPUFallback(dir, gpuChoice{fingerprint: host, mode: gpuModeD3D12}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := gpuchoice.RecordCrash(dir, request, 0xc0000409, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		countBlobCrash(dir)
+		if failed := failedGPUModes(dir, host); !slices.Equal(failed, []string{gpuModeD3D12, gpuModeZinkBlob}) {
+			t.Fatalf("after a crash: %v", failed)
+		}
+		if _, ok := gpuchoice.LastCrash(dir); ok {
+			t.Fatal("the crash was not counted once")
+		}
+	}
+	// A crash before an update says nothing of the new version.
+	if err := gpuchoice.RecordCrash(dir, request, 0xc0000409, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	countBlobCrash(dir)
+	if failed := failedGPUModes(dir, "GPU A|windows 1|cage 2"); len(failed) != 0 {
+		t.Fatalf("on the next version: %v", failed)
+	}
+}
+
+// Blob memory needs commit headroom for the guest's memory, the host's
+// reserve and the whole window; what cannot be read asks for nothing.
+func TestBlobMemoryShortage(t *testing.T) {
+	defer func(read func() (uint64, bool)) { host.WindowsCommitAvailable = read }(host.WindowsCommitAvailable)
+	const need = 4<<30 + cage.HostMemoryReserveBytes + gpuchoice.BlobHostMemMiB<<20
+	for _, c := range []struct {
+		headroom uint64
+		known    bool
+		short    bool
+	}{{need, true, false}, {need - 1, true, true}, {0, true, true}, {0, false, false}} {
+		host.WindowsCommitAvailable = func() (uint64, bool) { return c.headroom, c.known }
+		if got := blobMemoryShortage(4 << 30); (got != "") != c.short {
+			t.Errorf("headroom %d (known %v): %q", c.headroom, c.known, got)
+		}
+	}
+}
+
+// A start tries zink with blob memory unless GPUBlobEnv is 0, and after that
+// failed, zink without it; D3D12 and the software display never get it.
+func TestGPUBlob(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows hosts only")
+	}
+	if gpu, err := ProbeHostGPU(); err != nil {
+		t.Skip("no host GPU: ", err)
+	} else if gpu.VendorID == intelVendorID {
+		t.Skip("an Intel GPU has no blob display")
+	}
+	qemu := t.TempDir()
+	for _, name := range mesaRuntime {
+		if err := os.WriteFile(filepath.Join(qemu, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("AGENT_VM_QEMU_DIR", qemu)
+	t.Setenv(GPUDisplayEnv, "1")
+	t.Setenv(SoftwareDisplayEnv, "0")
+	for _, c := range []struct {
+		renderer, blob string
+		want           bool
+	}{
+		{"zink", "", true},
+		{"zink", "0", false},
+		{"zink", "1", true},
+		{"d3d12", "1", false},
+	} {
+		t.Setenv(GPURendererEnv, c.renderer)
+		t.Setenv(GPUBlobEnv, c.blob)
+		request, _, reason := gpuDisplayFor(t.TempDir())
+		if reason != "" || request.Blob != c.want {
+			t.Fatalf("%s with %s=%q: %+v, %q", c.renderer, GPUBlobEnv, c.blob, request, reason)
+		}
+	}
+	t.Setenv(GPURendererEnv, "")
+	t.Setenv(GPUBlobEnv, "")
+	dir := t.TempDir()
+	request, choice, _ := gpuDisplayFor(dir)
+	if !request.Blob || choice.mode != gpuModeZinkBlob {
+		t.Fatalf("first try: %+v, %+v", request, choice)
+	}
+	if err := recordGPUFallback(dir, choice); err != nil {
+		t.Fatal(err)
+	}
+	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || request.Renderer != gpuchoice.RendererZink || next.mode != gpuModeZink {
+		t.Fatalf("after blob failed: %+v, %+v, %q", request, next, reason)
+	}
+	if err := forgetGPUFallback(dir); err != nil {
+		t.Fatal(err)
+	}
+	headroom := uint64(0)
+	defer func(read func() (uint64, bool)) { host.WindowsCommitAvailable = read }(host.WindowsCommitAvailable)
+	host.WindowsCommitAvailable = func() (uint64, bool) { return headroom, true }
+	short, err := prepareGPUDisplay(dir, 4<<30)
+	if next, _ := gpuchoice.Get(dir); err != nil || short.mode != gpuModeZink || next.Blob || next.Renderer != gpuchoice.RendererZink {
+		t.Fatalf("with little commit headroom: %+v, %+v, %v", short, next, err)
+	}
+	if _, ok := readGPUFallback(dir); ok {
+		t.Fatal("little commit headroom was kept as a failure")
+	}
+	headroom = 64 << 30
+	prepared, err := prepareGPUDisplay(dir, 4<<30)
+	if err != nil || prepared.mode != gpuModeZinkBlob {
+		t.Fatalf("prepared = %+v, %v", prepared, err)
+	}
+	ran, _ := gpuchoice.Get(dir)
+	if err := gpuchoice.RecordCrash(dir, ran, 0xc0000005, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err = prepareGPUDisplay(dir, 4<<30)
+	if next, _ := gpuchoice.Get(dir); err != nil || prepared.mode != gpuModeZink || next.Blob {
+		t.Fatalf("after a crash: %+v, %+v, %v", prepared, next, err)
+	}
+	if err := forgetGPUFallback(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GPUBlobEnv, "0")
+	if request, next, reason := gpuDisplayFor(dir); reason != "" || request.Blob || next.mode != gpuModeZink {
+		t.Fatalf("switched off: %+v, %+v, %q", request, next, reason)
+	}
+	t.Setenv(GPUBlobEnv, "1")
+	t.Setenv(GPUDisplayEnv, "")
+	t.Setenv(SoftwareDisplayEnv, "")
+	if request, _, reason := gpuDisplayFor(t.TempDir()); reason != "" || !request.Software || request.Blob {
+		t.Fatalf("software display with %s=1: %+v, %q", GPUBlobEnv, request, reason)
+	}
+}
+
+// The order each GPU's displays are tried in, every one failing: selected
+// the way a start and its retries do.
+func TestDisplayOrderByGPU(t *testing.T) {
+	intelIntegrated := HostGPU{Name: "Intel(R) Iris(R) Xe Graphics", VendorID: 0x8086, Integrated: true}
+	intelDiscrete := HostGPU{Name: "Intel(R) Arc(TM) A770 Graphics", VendorID: 0x8086}
+	nvidia := HostGPU{Name: "NVIDIA GeForce RTX 4070 Laptop GPU", VendorID: 0x10de}
+	amd := HostGPU{Name: "AMD Radeon RX 7800 XT", VendorID: 0x1002}
+	for _, c := range []struct {
+		name     string
+		gpu      HostGPU
+		override string
+		blob     string
+		failed   []string
+		want     string
+	}{
+		{"Intel integrated", intelIntegrated, "", "", nil, "d3d12 zink 2d"},
+		{"Intel discrete", intelDiscrete, "", "", nil, "zink d3d12 2d"},
+		{"NVIDIA", nvidia, "", "", nil, "zink-blob zink d3d12 2d"},
+		{"AMD", amd, "", "", nil, "zink-blob zink d3d12 2d"},
+		{"NVIDIA kept to zink", nvidia, "zink", "1", nil, "zink-blob zink 2d"},
+		{"NVIDIA kept to D3D12", nvidia, "d3d12", "1", nil, "d3d12 2d"},
+		{"Intel integrated kept to zink", intelIntegrated, "zink", "1", nil, "zink 2d"},
+		{"Intel discrete kept to zink", intelDiscrete, "zink", "1", nil, "zink 2d"},
+		{"NVIDIA after blob memory failed", nvidia, "", "1", []string{gpuModeZinkBlob}, "zink d3d12 2d"},
+		{"NVIDIA with blob memory off", nvidia, "", "0", nil, "zink d3d12 2d"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(GPUDisplayEnv, "1")
+			t.Setenv(SoftwareDisplayEnv, "")
+			t.Setenv(GPURendererEnv, c.override)
+			t.Setenv(GPUBlobEnv, c.blob)
+			dir := t.TempDir()
+			for _, mode := range c.failed {
+				if err := recordGPUFallback(dir, gpuChoice{fingerprint: "host", mode: mode}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got []string
+			for range gpuModes {
+				request, choice, reason := selectGPUDisplay(dir, c.gpu, "", "host")
+				if reason != "" {
+					break
+				}
+				if request.Blob != (choice.mode == gpuModeZinkBlob) {
+					t.Fatalf("%s: %+v", choice.mode, request)
+				}
+				got = append(got, choice.mode)
+				if err := recordGPUFallback(dir, choice); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Join(got, " ") != c.want {
+				t.Fatalf("order %v, want %s", got, c.want)
+			}
+		})
 	}
 }
 

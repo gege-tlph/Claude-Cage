@@ -265,13 +265,24 @@ func (s *Server) synchronizeEnvironment() error {
 		return err
 	}
 	s.mu.Lock()
-	paused := s.networkPaused
+	paused, stopped := s.networkPaused, s.coreRestart.stopped
 	s.mu.Unlock()
 	if paused {
 		return nil
 	}
+	if stopped {
+		// The built-in proxy the user stopped stays stopped, and the
+		// network closed for that reason, until a node is applied again.
+		return s.closeProxyGate(proxyStoppedReason)
+	}
 	s.jobs.execution().beginStep("network")
-	return s.runSafetyCheck()
+	// A controller handoff before the update stops the old controller's
+	// proxy core while the environment keeps running: bring it back behind
+	// the closed gate first, then check the network as a start does.
+	if _, err := s.prepareEnvironmentProxy(false); err != nil {
+		return err
+	}
+	return s.checkNetworkIfWanted()
 }
 
 // restartComponents runs vm-start in the running environment, which restarts

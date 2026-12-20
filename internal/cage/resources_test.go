@@ -234,6 +234,71 @@ func TestMemoryPolicyReclaimsWhatZramSaved(t *testing.T) {
 	}
 }
 
+// A 12 GiB VM whose kernel sees 11 GiB: the missing 1 GiB stays in the
+// target. With 8 GiB used the safe target is 11.5 GiB, exactly 512 MiB under
+// the maximum, so the host may take it; one more page rounds the target up to
+// the next 256 MiB and leaves too little to take.
+func TestMemoryPolicyKeepsBootReservationAndRoundsUpToTheByte(t *testing.T) {
+	const gib = uint64(1 << 30)
+	for _, extra := range []uint64{0, 4096} {
+		s := ResourceSample{Total: 11 * gib, Available: 3*gib - extra}
+		if got, want := s.memoryBudget(12*gib), 11*gib+512<<20+extra/4096*256<<20; got != want {
+			t.Fatalf("extra=%d: budget %d MiB, want %d", extra, got>>20, want>>20)
+		}
+		p := memoryPolicy{maximum: 12 * gib, target: 12 * gib}
+		now := time.Now()
+		p.next(now, s, true)
+		got := p.next(now.Add(hostPressureReclaimDelay), s, true)
+		if (got < p.maximum) != (extra == 0) {
+			t.Errorf("extra=%d bytes: target %d MiB", extra, got>>20)
+		}
+	}
+	// After a reclamation the balloon is no boot reservation.
+	s := ResourceSample{Total: 8 * gib, Available: 6 * gib, Balloon: 3 * gib}
+	if got := s.memoryBudget(12 * gib); got != 4*gib+256<<20 {
+		t.Fatalf("balloon counted as reserved: budget %d MiB", got>>20)
+	}
+}
+
+// Missing stall, swap or balloon figures still show and can restore memory,
+// but never shrink it: they could be zero or unknown.
+func TestMemoryPolicyNeedsACompleteReadingToShrink(t *testing.T) {
+	const gib = uint64(1 << 30)
+	const probe = "MemTotal: 8192000\nMemAvailable: 5242880\nSwapTotal: 0\nSwapFree: 0\noom_kill 0\n" +
+		"some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n" +
+		"balloon_inflate 0\nballoon_deflate 0\npage_size 4096\n" +
+		"cpu 10 0 5 20 2 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\n"
+	for _, tc := range []struct{ from, to string }{
+		{"", ""},
+		{"some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n", ""},
+		{"some avg10=0.00", "some avg10=x"},
+		{"balloon_inflate 0\n", ""},
+		{"balloon_deflate 0\n", ""},
+		{"SwapTotal: 0\n", ""},
+		{"SwapFree: 0\n", ""},
+		{"page_size 4096\n", ""},
+		{"page_size 4096", "page_size 4097"},
+	} {
+		complete := tc.from == ""
+		s, err := parseResources([]byte(strings.Replace(probe, tc.from, tc.to, 1)))
+		if err != nil || s.Available != 5<<30 || s.reclaimIncomplete == complete {
+			t.Fatalf("%q -> %q: %+v, %v", tc.from, tc.to, s, err)
+		}
+		now := time.Now()
+		p := memoryPolicy{maximum: 8 * gib, target: 8 * gib}
+		p.next(now, s, true)
+		if got := p.next(now.Add(hostPressureReclaimDelay), s, true); (got < p.maximum) != complete {
+			t.Errorf("%q -> %q: target %d MiB", tc.from, tc.to, got>>20)
+		}
+		// A smaller target still comes back when the guest needs it.
+		s.Available = 256 << 20
+		p = memoryPolicy{maximum: 8 * gib, target: 4 * gib}
+		if got := p.next(now, s, false); got != p.maximum {
+			t.Errorf("%q -> %q: not restored, target %d MiB", tc.from, tc.to, got>>20)
+		}
+	}
+}
+
 func TestResourcesNameTheProgramsUsingMemory(t *testing.T) {
 	valid := "MemTotal: 4000000\nMemAvailable: 2000000\nSwapTotal: 1000\nSwapFree: 500\noom_kill 3\nAnonPages: 1048576\nShmem: 2048\n" +
 		"some avg10=0.50 avg60=0.0 total=2\ncpu 10 0 5 20 2 0 0 0 0 0\n" +
@@ -469,7 +534,7 @@ func TestSlowResourceScanDelaysNoAnswer(t *testing.T) {
 			t.Fatalf("run %d: %v", run, err)
 		}
 		s, err := parseResources([]byte(data))
-		if err != nil || s.Available != 3000000<<10 || s.OOMKills != 2 || s.Stall != 1.25 || s.MemoryStall300 != .1 || s.IOStall != 3.5 || s.IOStall300 != 1.25 || s.cpuTotal == 0 {
+		if err != nil || s.Available != 3000000<<10 || s.OOMKills != 2 || s.Stall != 1.25 || s.MemoryStall300 != .1 || s.IOStall != 3.5 || s.IOStall300 != 1.25 || s.cpuTotal == 0 || s.reclaimIncomplete {
 			t.Fatalf("run %d: %v %+v\n%s", run, err, s, data)
 		}
 		if strings.Contains(data, "private") || strings.Contains(data, "/etc") {

@@ -352,18 +352,32 @@ func TestClipboardReceiveRequiresProducerCompletion(t *testing.T) {
 	for _, status := range []string{"ok", "failed", ""} {
 		t.Run(status, func(t *testing.T) {
 			temp := t.TempDir()
-			t.Setenv("TMPDIR", temp)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-tar")
 				w.Header().Set("Trailer", "X-Cage-Clipboard-Status")
 				_, _ = w.Write(archive.Bytes())
 				w.Header().Set("X-Cage-Clipboard-Status", status)
 			}))
 			defer server.Close()
-			response, err := server.Client().Get(server.URL)
-			if err != nil {
-				t.Fatal(err)
+			// The Windows shell receives through the desktop entry, which
+			// passes the environment's archive for this request alone, the
+			// local environment included (its connection is not "local").
+			s := testServer(t)
+			s.remote = newDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: server})
+			t.Cleanup(s.remote.close)
+			generation := chooseLocal(t, s.remote.desktop, s.remote.desktop.context().ConnectionID)
+			if got := gatewayRequest(s, "/api/status", generation); got.Code != http.StatusBadGateway {
+				t.Fatalf("an unrelated archive reached the workbench: %d", got.Code)
+			}
+			if got := gatewayRequest(s, "/api/clipboard/files/not-an-id", generation); got.Code != http.StatusBadGateway {
+				t.Fatalf("an archive without a clipboard id reached the workbench: %d", got.Code)
+			}
+			response := gatewayRequest(s, "/api/clipboard/files/"+testBrowserFileID, generation).Result()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("the gateway refused the clipboard archive: %d", response.StatusCode)
 			}
 			defer response.Body.Close()
+			t.Setenv("TMPDIR", temp)
 			cache := clipboardfiles.CacheStore{Directory: filepath.Join(t.TempDir(), "records")}
 			selection, err := receiveClipboardArchive(response, cache)
 			paths := selection.Paths

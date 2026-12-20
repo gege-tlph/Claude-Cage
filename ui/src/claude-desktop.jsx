@@ -10,7 +10,6 @@ import {
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
 import { api, nativeAvailable } from "./api";
-import { SafetyMessage } from "./safety-message";
 import { RemoteView } from "./views";
 import { useWindowVisibility } from "./window-visibility";
 import "./claude-desktop.css";
@@ -20,18 +19,30 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
 import { TOOL_CANCELED, desktopFlow } from "./failure-flows.mjs";
 import { claudeDesktopConfirm, desktopInstallConfirm } from "./desktop-install-confirm.mjs";
-import { Veil } from "./environment-veil.jsx";
 import { desktopInstallProgress, veilDetail } from "./environment-veil.mjs";
+import { Veil } from "./environment-veil.jsx";
 import { DesktopNotStarted } from "./remote-screen.jsx";
 import { canDesktopAction } from "./action-availability.mjs";
 import { desktopPageJob } from "./desktop-install-job.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
-import { appDataChecks, appHasData } from "./plugin-desktop-app-state.mjs";
+import { appDataChecks, appHasData, appPollInterval } from "./plugin-desktop-app-state.mjs";
+import { DESKTOP_PAGE_TOOLS, failurePlace, jobAction, requestFailure, runFailed, runFailure, runID } from "./app-page-failure.mjs";
+import { closeFailures, closedFailure, useClosedFailures } from "./closed-failures.js";
 
-
-// The Desktop job whose failure the user closed on the Desktop page.
-let closedDesktopFailure = "";
+// The failure card's tools the page runs itself, each ending with the window
+// open: the actions they send in turn.
+const TOOL_FLOWS = { "open-desktop": ["start"], "reopen-desktop": ["stop", "start"], "install-desktop": ["install", "start"], "update-desktop": ["update", "start"], "repair-desktop": ["repair", "start"] };
+// On the window's own page its tools open it again.
+const TOOL_LABELS = { "open-desktop": "重新打开" };
+const WAITS = {
+  install: "正在安装 Claude Desktop",
+  update: "正在更新 Claude Desktop",
+  repair: "正在修复 Claude Desktop",
+  start: "正在打开 Claude Desktop",
+  remove: "正在卸载 Claude Desktop",
+  clear: "正在清除 Claude Desktop 的数据",
+};
 
 export function ClaudeDesktop({
   uploads = [],
@@ -65,6 +76,8 @@ export function ClaudeDesktop({
   const [desktop, setDesktop] = useState(null);
   const [error, setError] = useState("");
   const [failure, setFailure] = useState(null);
+  // What the failed request or job was to do (app-page-failure.mjs).
+  const [failedAction, setFailedAction] = useState("start");
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
@@ -72,19 +85,17 @@ export function ClaudeDesktop({
   // failure tools, 关于, another page): its failure shows here, as one that
   // failed on the page does, and nowhere else.
   // Closed stays closed for that job when the page is left and opened again
-  // (live test L41, 12-12): kept outside the page, for this window.
-  const [closedFailure, setClosedFailureState] = useState(() => closedDesktopFailure);
-  const setClosedFailure = (id) => {
-    closedDesktopFailure = id;
-    setClosedFailureState(id);
-  };
-  const jobFailed = !jobID && !error && desktopPageJob(status.job) && !status.job.running && Boolean(status.job.error) &&
-    !status.job.canceled && status.job.id !== closedFailure;
-  const shownError = error || (jobFailed ? status.job.error : "");
-  const shownFailure = error ? failure : jobFailed ? status.job.failure || null : null;
-  // The job sent last was a start (打开, or the one after an install): until
-  // the status shows it, the page waits under 正在打开 Claude Desktop.
-  const [startSent, setStartSent] = useState(false);
+  // (live test L41, 12-12).
+  const closed = closedFailure(useClosedFailures(), "default");
+  // The action the page sent last, and the one a failure's tool is at: the
+  // page waits under its name at once, until the status shows the job and
+  // then the state it left.
+  const [sent, setSent] = useState("");
+  const [flow, setFlow] = useState("");
+  const jobFailed = !jobID && !flow && !error && desktopPageJob(status.job) && !status.job.running && Boolean(status.job.error) &&
+    !status.job.canceled && status.job.id !== closed.job;
+  // The job of a failed flow, which the status may still show running.
+  const [endedJob, setEndedJob] = useState("");
   // The install 停止安装 was asked for: its id until the job ends.
   const [stopping, setStopping] = useState("");
   // The job the status showed when ours was submitted: any other id there
@@ -107,31 +118,33 @@ export function ClaudeDesktop({
   const [checkedNow, setCheckedNow] = useState(false);
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
   const updating = Boolean(status.job?.running && (status.job?.kind === "claude-desktop-update" || status.job?.kind === "claude-desktop-repair"));
-  const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
+  const busy = submitting || Boolean(status.job?.running) || Boolean(jobID) || Boolean(flow);
   const held = busy || offline;
   // Installing, updating or opening the app is a wait like the
   // environment's: the startup animation, the step, and for the install a
   // bar (environment-veil.jsx). Before its state is first read
   // the page waits under its name.
-  const ownWait = busy && ownJob && status.job.kind !== "claude-desktop-stop" ? status.job.kind : "";
+  const pending = submitting || jobID ? sent : flow;
+  const jobShown = Boolean(ownJob && (status.job.running ? status.job.id !== endedJob : status.job.id === jobID) && status.job.kind !== "claude-desktop-stop");
+  const working = jobShown ? jobAction(status.job) : pending === "stop" ? "" : pending;
   // The install alone can be stopped (停止安装): nothing of the user's is
   // lost, and the environment and its terminals run on. Not an update,
   // whose closed windows would stay closed.
   const installing = Boolean(status.job?.running && status.job.kind === "claude-desktop-install");
   const stoppingInstall = installing && stopping === status.job.id;
-  const waitTitle = stoppingInstall ? "正在停止安装" : {
-    "claude-desktop-install": "正在安装 Claude Desktop",
-    "claude-desktop-update": "正在更新 Claude Desktop",
-    "claude-desktop-repair": "正在修复 Claude Desktop",
-    "claude-desktop-start": "正在打开 Claude Desktop",
-    "claude-desktop-remove": "正在卸载 Claude Desktop",
-    "claude-desktop-clear": "正在清除 Claude Desktop 的数据",
-  }[ownWait] || (!desktop && !statusError && status.vm_running ? "Claude Desktop" : "");
+  const reading = !desktop && !statusError && Boolean(status.vm_running);
+  const waitTitle = stoppingInstall ? tr("正在停止安装") : working ? tr(WAITS[working] || "Claude Desktop") : reading ? "Claude Desktop" : "";
   const installBar = desktopInstallProgress(status.job);
+  const running = Boolean(desktop?.running && status.vm_running);
   // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
   // the page starts nothing; 打开 alone does.
   const notStarted = Boolean(desktop?.installed && !desktop.running && status.vm_running && !waitTitle);
-  const opening = startSent && (submitting || Boolean(jobID));
+  // What went wrong, in one card: a request or job of the page, or the app,
+  // ended by itself (app-page-failure.mjs).
+  const card = error ? requestFailure({ error, failure, action: failedAction }, "Claude Desktop", DESKTOP_PAGE_TOOLS)
+    : jobFailed ? requestFailure({ error: status.job.error, failure: status.job.failure, action: jobAction(status.job) }, "Claude Desktop", DESKTOP_PAGE_TOOLS)
+    : runFailed(desktop, closed.run) && !working ? runFailure(desktop, "Claude Desktop", DESKTOP_PAGE_TOOLS) : null;
+  const place = failurePlace(card, { running, working: Boolean(working), reading });
   // 打开, 下载并安装 and 管理's actions each send a job of the page's own.
   const canRun = !held && canDesktopAction(availability);
   const refresh = async (valid = () => true) => {
@@ -150,20 +163,51 @@ export function ClaudeDesktop({
       if (statusRequest.current === request) statusRequest.current = null;
     }
   };
-  // The failure card's tools here: each ends with the window open (the
-  // restart and settings tools belong to the workbench, onTool).
-  const desktopTool = async (name) => {
-    const flows = { "open-desktop": ["start"], "reopen-desktop": ["stop", "start"], "install-desktop": ["install", "start"], "update-desktop": ["update", "start"], "repair-desktop": ["repair", "start"] };
-    if (!flows[name]) return onTool?.(name);
-    if (name === "install-desktop" && onConfirm
-      && !(await onConfirm(desktopInstallConfirm(desktop ? Boolean(desktop.installed) : undefined)))) return TOOL_CANCELED;
+  // Not from a read sent before: it would show the app as it was.
+  const readAfresh = () => {
+    statusRevision.current++;
+    statusRequest.current = null;
+    return refresh();
+  };
+  // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
+  // an app that does not run.
+  const closeFailure = () => {
     setError("");
     setFailure(null);
+    closeFailures("default", { job: status.job?.id || "", run: desktop?.failed ? runID(desktop) : closed.run });
+  };
+  const fail = (error, action) => {
+    setError(error.message);
+    setFailure(error.failure || null);
+    setFailedAction(action);
+  };
+  // The failure card's tools here: each ends with the window open (the
+  // restart and settings tools belong to the workbench, onTool). The card
+  // goes and the page waits; a failure brings it back once the app's state
+  // is read.
+  const desktopTool = async (name) => {
+    const actions = TOOL_FLOWS[name];
+    if (!actions) return onTool?.(name);
+    if (name === "install-desktop" && onConfirm
+      && !(await onConfirm(desktopInstallConfirm(desktop ? Boolean(desktop.installed) : undefined)))) return TOOL_CANCELED;
+    closeFailure();
+    let at = "", failed = null;
     try {
-      await desktopFlow(api, ...flows[name]);
-    } finally {
-      await refresh();
+      for (const action of actions) {
+        at = action;
+        // Closed only to open again: one wait for both.
+        setFlow(action === "stop" ? "start" : action);
+        await desktopFlow(api, action);
+      }
+    } catch (e) {
+      failed = e;
     }
+    await readAfresh();
+    setFlow("");
+    if (!failed) return;
+    setEndedJob(failed.jobId || "");
+    if (!failed.canceled) fail(failed, at);
+    throw failed;
   };
   const run = async (action, anchor = null) => {
     // 取消 starts nothing. 卸载 asks what of the data goes, with its sizes.
@@ -179,16 +223,15 @@ export function ClaudeDesktop({
     statusRevision.current++;
     statusRequest.current = null;
     setSubmitting(true);
-    setStartSent(action === "start");
+    setSent(action);
     settling.current = "";
-    setError("");
-    setFailure(null);
+    closeFailure();
     priorJob.current = status.job?.id || "";
     try {
       const job = await api(`/claude-desktop/${action}`, body);
       setJobID(job.id);
     } catch (e) {
-      setError(e.message);
+      fail(e, action);
     } finally {
       setSubmitting(false);
     }
@@ -205,7 +248,7 @@ export function ClaudeDesktop({
     } catch (e) {
       if (e.status !== 409) {
         setStopping("");
-        setError(e.message);
+        fail(e, "cancel");
       }
     }
   };
@@ -253,6 +296,9 @@ export function ClaudeDesktop({
     }
   };
   useEffect(() => {
+    // A failure of before the environment stopped says nothing of the next run.
+    setError("");
+    setFailure(null);
     if (environmentUp) return;
     statusRevision.current++;
     statusRequest.current = null;
@@ -267,8 +313,8 @@ export function ClaudeDesktop({
     let disposed = false;
     let timer;
     const poll = async () => {
-      await refresh(() => !disposed);
-      if (!disposed) timer = setTimeout(poll, 5000);
+      const value = await refresh(() => !disposed);
+      if (!disposed) timer = setTimeout(poll, appPollInterval(value));
     };
     poll();
     return () => {
@@ -304,10 +350,22 @@ export function ClaudeDesktop({
       return;
     }
     if (status.job.running) return;
+    const done = status.job.id;
+    // The wait stays until the state the job left is read, afresh (a read
+    // sent before the job ended would show the app as it was): an opened app
+    // goes from 正在打开 Claude Desktop to its screen, not by way of 未启动,
+    // and a failure's card is put where that state wants it.
+    const settle = (then) => {
+      if (settling.current === done) return;
+      settling.current = done;
+      readAfresh().finally(() => {
+        then?.();
+        setJobID((current) => current === done ? "" : current);
+      });
+    };
     if (status.job.error) {
-      setJobID("");
-      setError(status.job.error);
-      setFailure(status.job.failure || null);
+      const { error: message, failure: parts } = status.job;
+      settle(() => fail({ message, failure: parts }, jobAction(status.job)));
       return;
     }
     // A finished install or repair goes on to open the app: 下载并安装 and
@@ -318,15 +376,7 @@ export function ClaudeDesktop({
       run("start");
       return;
     }
-    // The wait stays until the state the job left is read, afresh (a read
-    // sent before the job ended would show the app as it was): an opened app
-    // goes from 正在打开 Claude Desktop to its screen, not by way of 未启动.
-    const done = status.job.id;
-    if (settling.current === done) return;
-    settling.current = done;
-    statusRevision.current++;
-    statusRequest.current = null;
-    refresh().finally(() => setJobID((current) => current === done ? "" : current));
+    settle();
   }, [status.job, jobID]);
   // 未启动: 打开, then 管理; with an update offered, its badge under the title.
   const manageActions = (
@@ -337,6 +387,7 @@ export function ClaudeDesktop({
   );
   const updateBadge = updateInfo?.update && updateInfo.latest ? <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
     onUpdate={(anchor) => run("update", anchor)} /> : null;
+  const failureCard = place && <FailureCard compact={place === "top"} failure={card} labels={TOOL_LABELS} onTool={desktopTool} busy={held} onClose={closeFailure} />;
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
       {manageMenu && <AppManageMenu anchor={manageMenu} title="Claude Desktop" update={updateInfo} checking={checkingNow} checked={checkedNow}
@@ -360,7 +411,9 @@ export function ClaudeDesktop({
           await onProjectOpened(workspace);
         }}
       />}
-      {shownError && shownFailure && <div className="desktop-failure"><FailureCard compact failure={shownFailure} onTool={desktopTool} busy={held} onClose={() => { setError(""); setClosedFailure(status.job?.id || ""); }} /></div>}
+      {/* A failure while the screen runs, or beside a step under way, is
+          above it; any other takes the place of 未启动 below. */}
+      {place === "top" && <div className="desktop-failure">{failureCard}</div>}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入账户解锁。请先保存并关闭应用，再重新打开。")}</div>}
       {busy && ownJob && !waitTitle && (
         <div className="desktop-progress" role="status">
@@ -369,13 +422,19 @@ export function ClaudeDesktop({
         </div>
       )}
       <div className="desktop-screen">
-        {waitTitle && <Veil waiting title={waitTitle === "Claude Desktop" ? waitTitle : tr(waitTitle)}
-          detail={stoppingInstall ? "" : installBar ? tr(installBar.label) : ownWait ? veilDetail(tr(waitTitle), localizeBackendMessage(status.job.message, tr)) : ""}
-          progress={installBar}
-          control={installing && <button type="button" className="quiet-button desktop-stop-install" disabled={stoppingInstall} onClick={stopInstall}>
-            <Square size={13} aria-hidden="true" />{tr("停止安装")}
-          </button>} />}
-        {desktop?.running && status.vm_running ? (
+        {/* One veil from 未启动 over the wait to the card, so its crab stays. */}
+        {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted
+          wait={waitTitle ? {
+            title: waitTitle,
+            detail: stoppingInstall ? "" : installBar ? tr(installBar.label) : jobShown ? veilDetail(waitTitle, localizeBackendMessage(status.job.message, tr)) : "",
+            progress: installBar,
+            control: installing && <button type="button" className="quiet-button desktop-stop-install" disabled={stoppingInstall} onClick={stopInstall}>
+              <Square size={13} aria-hidden="true" />{tr("停止安装")}
+            </button>,
+          } : null}
+          card={place === "veil" ? failureCard : null}
+          disabled={!canRun} onOpen={() => run("start")} control={manageActions} note={updateBadge} />}
+        {running ? (
           <RemoteView
             ref={remoteRef}
             desktop
@@ -390,16 +449,13 @@ export function ClaudeDesktop({
             onDisconnect={() => void refresh()}
             onReopen={() => desktopTool("reopen-desktop")}
           />
-        ) : notStarted ? (
-          <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")} control={manageActions}
-            note={updateBadge} detail={desktop.failed ? tr(desktop.failure_reason === "oom-kill" ? "因内存不足被关闭" : "上次打开未能启动") : ""} />
-        ) : statusError && !desktop ? (
+        ) : statusError && !desktop && !waitTitle && !place ? (
           // Its state unread: the reason, and 重新读取状态.
           <Veil title="Claude Desktop" detail={localizeBackendMessage(statusError, tr)} trouble
             action={<button type="button" className="primary" disabled={held} onClick={() => refresh()}>
               <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
             </button>} />
-        ) : !desktop?.installed && (
+        ) : !desktop?.installed && !waitTitle && place !== "veil" && (
           <div className="desktop-empty">
             <Monitor size={36} />
             <h2>{tr("在 Cage lite 中使用 Claude Desktop")}</h2>
@@ -433,11 +489,6 @@ export function ClaudeDesktop({
             </div>
           </div>
         )}
-        {/* A failure without a card of its own (FailureCard above): named
-            over the screen until 关闭. */}
-        {shownError && !shownFailure && <Veil key="failed" title={tr("操作失败")} trouble
-          note={<SafetyMessage message={shownError} />}
-          action={<button type="button" className="primary" onClick={() => { setError(""); setClosedFailure(status.job?.id || ""); }}>{tr("关闭")}</button>} />}
       </div>
     </section>
   );

@@ -42,28 +42,33 @@ type GateCounters struct {
 }
 
 type GateStatus struct {
-	ChangedAt             time.Time    `json:"changed_at,omitzero"`
-	SupportsObservedClose bool         `json:"supports_observed_close,omitempty"`
-	Epoch                 uint64       `json:"epoch"`
-	PolicyVerified        bool         `json:"policy_verified"`
-	Policy                string       `json:"policy"`
-	RunID                 string       `json:"run_id"`
-	CheckID               string       `json:"check_id,omitempty"`
-	CheckStartedAt        time.Time    `json:"check_started_at,omitempty"`
-	Configuration         string       `json:"configuration"`
-	Mode                  string       `json:"mode"`
-	Fault                 bool         `json:"fault"`
-	Until                 time.Time    `json:"until"`
-	Reason                string       `json:"reason,omitempty"`
-	Counters              GateCounters `json:"counters"`
-	Connections           int          `json:"connections"`
+	ChangedAt             time.Time     `json:"changed_at,omitzero"`
+	SupportsObservedClose bool          `json:"supports_observed_close,omitempty"`
+	Epoch                 uint64        `json:"epoch"`
+	PolicyVerified        bool          `json:"policy_verified"`
+	Policy                string        `json:"policy"`
+	RunID                 string        `json:"run_id"`
+	CheckID               string        `json:"check_id,omitempty"`
+	CheckStartedAt        time.Time     `json:"check_started_at,omitempty"`
+	Configuration         string        `json:"configuration"`
+	Mode                  string        `json:"mode"`
+	DNSUnavailable        bool          `json:"dns_unavailable,omitempty"`
+	Fault                 bool          `json:"fault"`
+	Until                 time.Time     `json:"until"`
+	Reason                string        `json:"reason,omitempty"`
+	Counters              GateCounters  `json:"counters"`
+	Connections           int           `json:"connections"`
+	Report                *SafetyReport `json:"report,omitempty"`
+	// The endpoints and reasons of the outage DNSUnavailable reports.
+	DNSFailures []DNSEndpointFailure `json:"dns_failures,omitempty"`
+	// ProbeDNSFailures: the same of this check's own DNS query.
+	ProbeDNSFailures []DNSEndpointFailure `json:"probe_dns_failures,omitempty"`
 	// SupportsUDP: this gate takes a UDP route (GateClient.SetUDP). UDP:
 	// guest datagrams go out through one now. UDPLost: they did, until the
 	// route stopped answering them (udp_watch.go).
-	SupportsUDP bool          `json:"supports_udp,omitempty"`
-	UDP         bool          `json:"udp,omitempty"`
-	UDPLost     bool          `json:"udp_lost,omitempty"`
-	Report      *SafetyReport `json:"report,omitempty"`
+	SupportsUDP bool `json:"supports_udp,omitempty"`
+	UDP         bool `json:"udp,omitempty"`
+	UDPLost     bool `json:"udp_lost,omitempty"`
 }
 
 // EgressGate is owned by the hostagent, not by the guest or browser UI.
@@ -74,6 +79,7 @@ type EgressGate struct {
 	mu                                sync.Mutex
 	raw, diagnostic, failedDiagnostic *Egress
 	state                             GateStatus
+	lastDNSStart                      time.Time
 	epoch                             uint64
 	epochContext                      context.Context
 	cancel                            context.CancelFunc
@@ -265,6 +271,7 @@ func (g *EgressGate) transitionLocked(mode string, fault bool, reason string) []
 	g.epochContext, g.cancel = context.WithCancel(context.Background())
 	g.state.ChangedAt = time.Now().UTC()
 	g.state.Mode, g.state.Fault, g.state.Reason = mode, fault, reason
+	g.state.DNSUnavailable, g.state.DNSFailures = false, nil
 	g.leaseDeadline = time.Time{}
 	g.state.Until = time.Time{}
 	// Every connection below ends, UDP flows among them.
@@ -318,7 +325,7 @@ func (g *EgressGate) BeginCheck() error {
 	connections := g.transitionLocked(GateChecking, false, "关键检查进行中")
 	g.state.CheckID = hex.EncodeToString(id[:])
 	g.state.CheckStartedAt = time.Now()
-	g.probeRequests = 0
+	g.probeRequests, g.state.ProbeDNSFailures = 0, nil
 	g.armLocked(3 * time.Minute)
 	g.mu.Unlock()
 	closeGateConnections(connections)
@@ -519,9 +526,21 @@ func (g *EgressGate) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg,
 		return nil, err
 	}
 	defer done()
-	r, err := g.raw.ExchangeDNS(ctx, query)
+	started := time.Now()
+	r, upstream, err := g.raw.resolveDNS(ctx, query)
 	g.mu.Lock()
 	valid := g.validLocked(epoch)
+	// A late timeout must not undo recovery already observed on a newer
+	// query. The fixed diagnostic probe uses a separate pool and no vote.
+	if valid && upstream && ctx.Err() == nil && started.After(g.lastDNSStart) {
+		g.lastDNSStart = started
+		g.state.DNSUnavailable = err != nil
+		g.state.DNSFailures = nil
+		var outage *DNSUnavailableError
+		if errors.As(err, &outage) {
+			g.state.DNSFailures = outage.Endpoints
+		}
+	}
 	g.mu.Unlock()
 	if !valid {
 		return nil, ErrGateClosed

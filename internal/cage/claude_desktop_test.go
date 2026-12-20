@@ -26,10 +26,10 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 		}{
 			{"callback", "claude://login?code=private-test-value", "/desktop-focus", "", false, false},
 			{"failed-callback", "claude://login?code=private-test-value", "", "", true, false},
-			{"web-link", "https://example.com/login", "/new", "", false, false},
-			{"cli-login", "https://claude.ai/oauth/authorize?state=private-test-value", "/login-open", "1234567890abcdef", false, false},
+			{"web-link", "https://example.com/login", "/open-link", "", false, false},
+			{"cli-login", "https://claude.ai/oauth/authorize?state=private-test-value", "/open-link", "1234567890abcdef", false, false},
 			{"finish-cli-login", "--finish-login", "/login-finish", "1234567890abcdef", false, false},
-			{"cli-login-argument", "https://claude.ai/oauth/authorize?state=private-test-value", "/login-open", strings.Repeat("a", 24), false, true},
+			{"cli-login-argument", "https://claude.ai/oauth/authorize?state=private-test-value", "/open-link", strings.Repeat("a", 24), false, true},
 			{"finish-cli-login-argument", "--finish-login", "/login-finish", strings.Repeat("a", 24), false, true},
 		} {
 			t.Run(identity+"/"+tc.name, func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 				select {
 				case r := <-requests:
 					wantURL := ""
-					if tc.path == "/new" || tc.path == "/login-open" {
+					if tc.path == "/open-link" {
 						wantURL = tc.url
 					}
 					if r.Path != tc.path || r.Auth != "Bearer test-only" || r.URL != wantURL || r.Login != tc.login {
@@ -420,25 +420,29 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 		{"default-desktop-en-update", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/desktop-update"}, ""},
 		{"default-desktop-zh-update", "/run/desktop-session", "https://code.claude.com/docs/zh-CN/desktop-linux/#update", http.StatusOK, []string{"/desktop-update"}, ""},
 		{"default-desktop-unlocalized-query", "/run/desktop-session", "https://code.claude.com/docs/desktop-linux?source=app#update", http.StatusOK, []string{"/desktop-update"}, ""},
-		{"fallback-when-no-workbench", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusConflict, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
-		{"fallback-when-old-agent", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusNotFound, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
-		{"non-update-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#install", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux#install"},
-		{"no-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux"},
-		{"other-doc-page", "/run/desktop-session", "https://code.claude.com/docs/en/other#update", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/other#update"},
-		{"spoofed-userinfo", "/run/desktop-session", "https://code.claude.com@evil.example/docs/en/desktop-linux#update", http.StatusOK, []string{"/new"}, "https://code.claude.com@evil.example/docs/en/desktop-linux#update"},
-		{"outside-claude-desktop", "/tmp/shell-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
+		{"fallback-when-no-workbench", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusConflict, []string{"/desktop-update", "/open-link"}, "https://code.claude.com/docs/en/desktop-linux#update"},
+		{"fallback-when-old-agent", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusNotFound, []string{"/desktop-update", "/open-link"}, "https://code.claude.com/docs/en/desktop-linux#update"},
+		{"non-update-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#install", http.StatusOK, []string{"/open-link"}, "https://code.claude.com/docs/en/desktop-linux#install"},
+		{"no-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux", http.StatusOK, []string{"/open-link"}, "https://code.claude.com/docs/en/desktop-linux"},
+		{"other-doc-page", "/run/desktop-session", "https://code.claude.com/docs/en/other#update", http.StatusOK, []string{"/open-link"}, "https://code.claude.com/docs/en/other#update"},
+		{"spoofed-userinfo", "/run/desktop-session", "https://code.claude.com@evil.example/docs/en/desktop-linux#update", http.StatusOK, []string{"/open-link"}, "https://code.claude.com@evil.example/docs/en/desktop-linux#update"},
+		{"outside-claude-desktop", "/tmp/shell-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/open-link"}, "https://code.claude.com/docs/en/desktop-linux#update"},
 		{"direct-desktop-update-flag", "/tmp/shell-session", "--desktop-update", http.StatusOK, []string{"/desktop-update"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			type request struct{ Path, Auth, URL string }
+			type request struct {
+				Path, Auth, URL string
+				Desktop         bool
+			}
 			var got []request
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
-					URL string `json:"url"`
+					URL     string `json:"url"`
+					Desktop bool   `json:"desktop"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
-				got = append(got, request{r.URL.Path, r.Header.Get("Authorization"), body.URL})
+				got = append(got, request{r.URL.Path, r.Header.Get("Authorization"), body.URL, body.Desktop})
 				if r.URL.Path == "/desktop-update" && tc.updateCode != http.StatusOK {
 					w.WriteHeader(tc.updateCode)
 					w.Write([]byte(`{"error":"unavailable"}`))
@@ -473,8 +477,12 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 				if got[i].Path != wantPath || got[i].Auth != "Bearer test-only" {
 					t.Fatalf("request[%d]=%+v, want path %s", i, got[i], wantPath)
 				}
-				if wantPath == "/new" && got[i].URL != tc.wantNewURL {
+				if wantPath == "/open-link" && got[i].URL != tc.wantNewURL {
 					t.Fatalf("fallback /new url=%q, want %q", got[i].URL, tc.wantNewURL)
+				}
+				// A sign-in the default Desktop starts returns to it.
+				if wantPath == "/open-link" && got[i].Desktop != (tc.runtimeDir == "/run/desktop-session") {
+					t.Fatalf("request[%d] desktop=%v from %s", i, got[i].Desktop, tc.runtimeDir)
 				}
 			}
 		})

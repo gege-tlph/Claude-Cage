@@ -94,6 +94,10 @@ func TestCheckFailureNamesTheItem(t *testing.T) {
 			"原因是代理连接未能确认（检测通道 HTTP 503）", "重新应用节点", []string{"reapply", "checklist", "diagnostics"}},
 		{SafetyCheck{ID: "dns_transport", State: CheckUnknown, Evidence: "经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）", Remedy: "检查 DNS 配置"},
 			"原因是经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）", "在加密 DNS 中添加备用端点", []string{"settings:dns", "recheck"}},
+		// Every endpoint is named, however many failed and however they did.
+		{SafetyCheck{ID: "dns_transport", State: CheckUnknown, Remedy: "检查 DNS 配置", Evidence: "经所选节点用不了加密 DNS（" + DNSOutage([]DNSEndpointFailure{
+			{Host: "1.1.1.1", Reason: "timeout"}, {Host: "9.9.9.9", Reason: "tls_handshake"}, {Host: "first.resolver.example", Reason: "timeout"}, {Host: "second.resolver.example", Reason: "dns_rcode_SERVFAIL"}}) + "）"},
+			"原因是经所选节点用不了加密 DNS（1.1.1.1、first.resolver.example 查询超时，9.9.9.9 TLS 握手失败，second.resolver.example 返回 SERVFAIL）", "在加密 DNS 中添加备用端点", []string{"settings:dns", "recheck"}},
 		{SafetyCheck{ID: "exit_consistency", State: CheckFailed, Evidence: "出口位于中国大陆", Remedy: "x"},
 			"原因是出口位于中国大陆", "换一个境外节点", []string{"settings:network"}},
 		{SafetyCheck{ID: "exit_consistency", State: CheckFailed, Evidence: "出口超出 IP 变化规则允许的国家或地区", Remedy: "x"},
@@ -114,5 +118,22 @@ func TestCheckFailureNamesTheItem(t *testing.T) {
 	}
 	if f := missingEvidence("dns_transport"); f.Error() != "联网检查未通过，原因是DNS 解析的结果缺失或已过期。解决建议：重新检测。" {
 		t.Fatalf("%q", f.Error())
+	}
+}
+
+// #1424: two location providers that placed one exit differently are the
+// reason itself, named as the services call themselves; the route works.
+func TestCheckFailureNamesDisagreeingLocationProviders(t *testing.T) {
+	f := checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "出口定位源不一致（上次 ipwho.is：SG，本次 IP.SB：US）", Remedy: "x"})
+	if f.Error() != "联网检查未通过，原因是出口定位源不一致（上次 ipwho.is：SG，本次 IP.SB：US）。解决建议：重新检测。" ||
+		!reflect.DeepEqual(f.Tools, []string{"recheck", "checklist", "diagnostics"}) || f.Route {
+		t.Fatalf("%q tools=%v route=%t", f.Error(), f.Tools, f.Route)
+	}
+	f = checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "出口定位源不一致（上次 ipapi.co：Washington，本次 ipwhois.app：1.2.3.4）", Remedy: "x"})
+	if f.Reason != "原因是出口定位源不一致（上次 ipapi.co：Washington，本次 ipwhois.app：[ip]）" {
+		t.Fatalf("%q", f.Reason)
+	}
+	if f := checkFailure(SafetyCheck{ID: "exit_consistency", State: CheckUnknown, Evidence: "电脑本机和浏览器没有取到出口", Remedy: "x"}); !f.Route {
+		t.Fatal("an exit that could not be read is a failure of the route")
 	}
 }

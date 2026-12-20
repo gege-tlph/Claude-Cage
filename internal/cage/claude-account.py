@@ -151,6 +151,39 @@ def subject(summary):
     return hashlib.sha256(f"{email}\n{organization}".encode()).hexdigest()
 
 
+def rebind_login(binary, base, expected):
+    """Keep the new Claude login and the profile's history, not other services' grants.
+
+    The card keeps its profile directory when its Code login changes to
+    another identity (the workbench's 更换绑定账号). Only claudeAiOauth stays in
+    the active credentials; every other entry (an MCP server's OAuth grant,
+    for one) moves to a private backup beside the configuration, never to the
+    controller. A platform-managed login has no file-backed grants to move.
+    """
+    config = config_directory(base)
+    path = config / ".credentials.json"
+    if base.name == DEFAULT or not re.fullmatch("[0-9a-f]{64}", expected) or any(linked(p) for p in (base, config, path)):
+        raise ValueError("invalid profile")
+    env = cli_environment(base)
+    original, data = json_snapshot(path)
+    current = identity(binary, env, Path.home())
+    if subject(current) != expected:
+        return {"logged_in": False}
+    if original is None:
+        return current
+    if not data or not isinstance(data.get("claudeAiOauth"), dict):
+        raise ValueError("unknown credential format")
+    oauth = data.pop("claudeAiOauth")
+    if not data:
+        return current
+    # The backup holds the other grants only: the new subscription's token is
+    # not copied there.
+    if not replace_json(path, {"claudeAiOauth": oauth}, original, base / "private-grants",
+                        backup_data=json_bytes(data)):
+        raise ValueError("login changed")
+    return identity(binary, env, Path.home())
+
+
 def unverified(reason, stage):
     # A read that names no account says nothing about which account is
     # signed in. The host keeps the account's state and records the reason.
@@ -979,8 +1012,10 @@ def bytes_digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def replace_json(path, data, original, backup):
-    """Atomically publish JSON unless another writer changed the file since it was read."""
+def replace_json(path, data, original, backup, *, backup_data=None):
+    """Atomically publish JSON unless another writer changed the file since it was read.
+
+    The backup holds the original bytes, or backup_data when given."""
     try:
         current = path.read_bytes()
     except FileNotFoundError:
@@ -988,7 +1023,8 @@ def replace_json(path, data, original, backup):
     if current != original:
         return False
     backup_prefix = backup
-    created_backup = write_backup_bytes(backup_prefix, original) if original is not None else None
+    saved = original if backup_data is None else backup_data
+    created_backup = write_backup_bytes(backup_prefix, saved) if saved is not None else None
     path.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as stream:
         stream.write(json_bytes(data))
@@ -2996,6 +3032,11 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         if _runtime["claude_installing"]():
             raise ClaudeCLIInstalling("Claude is being installed")
         raise ClaudeCLINotInstalled("Claude is not installed")
+    if mode == "rebind-login":
+        if len(rest) != 1:
+            raise ValueError("expected identity required")
+        print(json.dumps(rebind_login(binary, base, rest[0])))
+        return 0
     if mode == "archive-login":
         # Only authentication follows a user who signs into a different account.
         if len(rest) != 2 or base.name == DEFAULT or base.name == rest[0]:

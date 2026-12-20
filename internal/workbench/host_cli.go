@@ -217,7 +217,7 @@ func (s *Server) hostCLIHistoryAccount(ctx context.Context, args []string, proje
 	var copies []terminalConversation
 	for i := range history {
 		h := &history[i]
-		if !explicit && h.Workspace != cwd || explicit && h.CLIID != value && h.Title != value {
+		if !explicit && cliWorkspacePath(h.Workspace) != cliWorkspacePath(cwd) || explicit && h.CLIID != value && h.Title != value {
 			continue
 		}
 		if explicit {
@@ -494,7 +494,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 		script = "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, "/", "/bin/sh", "-c", script})
 	}
 	if account.ID != "" {
-		script, err = s.routeAccountCommand(ctx, account.ID, script)
+		script, err = s.routeLaunchCommand(ctx, account, script)
 		if err != nil {
 			return nil, err
 		}

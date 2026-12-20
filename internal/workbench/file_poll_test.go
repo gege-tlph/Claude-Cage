@@ -38,16 +38,17 @@ func TestDesktopFilePollDistinguishesUnopenedAndBrokenDesktop(t *testing.T) {
   [ "$DESKTOP_STATE" = active ]
 }
 `
-	for _, state := range []string{"inactive", "activating", "active", "failed", ""} {
+	for _, state := range []string{"inactive", "activating", "active", "failed", "", "garbled"} {
 		t.Run(state, func(t *testing.T) {
 			// The final command stands for contacting the broker. It must only
-			// run for an active service; a failed service cannot become empty success.
+			// run for an active service. A crashed one is like one never opened,
+			// but a state that cannot be read must not become empty success.
 			script := "DESKTOP_STATE='" + state + "'\n" + fixture + desktopFilesPoll + "printf broker-contacted"
 			cmd := exec.Command(bash, "--noprofile", "--norc", "-s")
 			cmd.Stdin = strings.NewReader(script)
 			out, err := cmd.CombinedOutput()
 			switch state {
-			case "inactive", "activating":
+			case "inactive", "activating", "failed":
 				var result map[string]any
 				if err != nil || json.Unmarshal(out, &result) != nil || result["available"] != false {
 					t.Fatalf("unopened desktop became error: %s %v", out, err)
@@ -104,12 +105,18 @@ func TestDesktopFilesPollAllMergesDefaultAndAccountDesktops(t *testing.T) {
 	const accountUploadID = "22222222-2222-4222-8222-222222222222"
 	const accountOpenID = "33333333-3333-4333-8333-333333333333"
 
-	fixture := `systemctl() {
-  case "$2" in
-    desktop-session.service) printf '%s\n' "$DEFAULT_STATE"; [ "$DEFAULT_STATE" = active ] ;;
-    desktop-` + accountID + `.service) printf '%s\n' "$ACCOUNT_STATE"; [ "$ACCOUNT_STATE" = active ] ;;
-    *) printf 'inactive\n'; return 3 ;;
-  esac
+	// A second read could cross a service restart. Both desktops must
+	// be polled from one service snapshot, including when one is down.
+	fixture := `id() { printf 'worker\n'; }
+systemctl() {
+  if [ -e "$POLL_MARK" ]; then return 1; fi
+  : > "$POLL_MARK"
+  if [ "$1" = show ]; then
+    printf 'Id=desktop-session.service\nActiveState=%s\n\n' "$DEFAULT_STATE"
+    printf 'Id=desktop-` + accountID + `.service\nActiveState=%s\n' "$ACCOUNT_STATE"
+    return
+  fi
+  return 1
 }
 curl() {
   sock=""
@@ -127,7 +134,8 @@ curl() {
   esac
 }
 `
-	script := strings.ReplaceAll(desktopFilesPollAllScript(""), "/run/", runRoot+"/")
+	script := "POLL_MARK=" + runRoot + "/poll-$$\nexport -f curl\n" +
+		strings.ReplaceAll(desktopFilesPollAllScript("worker"), "/run/", runRoot+"/")
 
 	// Case 1: default inactive, account desktop active -> account uploads/opens still polled!
 	cmd := exec.Command(bash, "--noprofile", "--norc", "-s")
@@ -175,8 +183,8 @@ curl() {
 		t.Fatalf("expected default owner empty, got %q", got)
 	}
 
-	// Case 3: a failed default Desktop does not stop an account Desktop's
-	// transfers; with no other source the failure is reported.
+	// Case 3: a crashed default Desktop has no transfers: an account Desktop's
+	// go on, and alone it is an empty poll. An unreadable state is an error.
 	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
 	cmd.Stdin = strings.NewReader("DEFAULT_STATE=failed\nACCOUNT_STATE=active\n" + fixture + script)
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), accountID) || strings.Contains(string(out), `"default"`) {
@@ -184,8 +192,13 @@ curl() {
 	}
 	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
 	cmd.Stdin = strings.NewReader("DEFAULT_STATE=failed\nACCOUNT_STATE=inactive\n" + fixture + script)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != `{"available":false,"sources":{}}` {
+		t.Fatalf("expected a crashed default Desktop alone to be an empty poll, got: %s (%v)", out, err)
+	}
+	cmd = exec.Command(bash, "--noprofile", "--norc", "-s")
+	cmd.Stdin = strings.NewReader("DEFAULT_STATE=garbled\nACCOUNT_STATE=inactive\n" + fixture + script)
 	if out, err := cmd.CombinedOutput(); err == nil {
-		t.Fatalf("expected a failed default service alone to error, got: %s", out)
+		t.Fatalf("expected an unreadable state to error, got: %s", out)
 	}
 }
 

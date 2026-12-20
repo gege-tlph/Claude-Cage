@@ -27,6 +27,7 @@ import (
 const (
 	requestFile = "cage-gpu.json"
 	attemptFile = "cage-gpu-attempt.json"
+	crashFile   = "cage-gpu-crash.json"
 	// MaxHeads is QEMU's limit for virtio-gpu outputs.
 	MaxHeads = 16
 )
@@ -46,6 +47,34 @@ type Request struct {
 	// Software asks for the 2D device: no 3D for the guest, no Mesa on
 	// the host.
 	Software bool `json:"software,omitempty"`
+	// Blob gives the zink device host-visible blob memory (BlobHostMemMiB)
+	// and has virglrenderer measure how the host maps it, so that the
+	// guest gets persistent buffer maps and OpenGL 4.6. Without
+	// RendererZink, or with Software, it does nothing.
+	Blob bool `json:"blob,omitempty"`
+	// Host names the host the request was made for. The driver only passes
+	// it on (Crash).
+	Host string `json:"host,omitempty"`
+}
+
+// Crash is how QEMU ended in a run with blob memory when it crashed.
+type Crash struct {
+	Request Request   `json:"request"`
+	Code    uint32    `json:"code"`
+	Time    time.Time `json:"time"`
+}
+
+// BlobHostMemMiB is the size of the guest's window onto host blob memory,
+// and so the most host memory that guest programs take through it. The
+// window itself takes next to none (patches/qemu/0009).
+const BlobHostMemMiB = 1024
+
+// MeasureMapCacheEnv set to 1 has virglrenderer take the caching type of
+// persistent buffer maps from their pages (patches/virglrenderer).
+const MeasureMapCacheEnv = "VIRGL_WIN32_MEASURE_MAP_CACHE"
+
+func (r Request) blob() bool {
+	return r.Blob && !r.Software && r.Renderer == RendererZink
 }
 
 // Mesa's drivers for the 3D device.
@@ -118,13 +147,59 @@ func Used(instanceDir string, since time.Time) bool {
 	return err == nil && !info.ModTime().Before(since)
 }
 
+// crashed reports whether QEMU's exit code on Windows is that of a crash: an
+// exception or a failed assertion ends it with the NTSTATUS, abort() of the
+// older C runtime with 3. QEMU's own exits (0, and 1 for an error it names)
+// and what ends it from outside are none: a forced stop gives 1 or -1, the
+// end of the Windows session STATUS_CONTROL_C_EXIT or STATUS_DLL_INIT_FAILED.
+func crashed(code uint32) bool {
+	switch code {
+	case 3:
+		return true
+	case 0xffffffff, 0xc000013a, 0xc0000142:
+		return false
+	}
+	return code >= 0x80000000
+}
+
+// RecordCrash keeps the exit code of a QEMU that crashed in a run with blob
+// memory, for TakeCrash; any other end of a run leaves nothing.
+func RecordCrash(instanceDir string, r Request, code uint32, at time.Time) error {
+	if !r.blob() || !crashed(code) {
+		return nil
+	}
+	return write(filepath.Join(instanceDir, crashFile), Crash{Request: r, Code: code, Time: at})
+}
+
+// LastCrash reads what RecordCrash kept.
+func LastCrash(instanceDir string) (Crash, bool) {
+	var c Crash
+	data, err := os.ReadFile(filepath.Join(instanceDir, crashFile))
+	if err != nil || json.Unmarshal(data, &c) != nil || !c.Request.blob() {
+		return Crash{}, false
+	}
+	return c, true
+}
+
+// ForgetCrash removes what RecordCrash kept.
+func ForgetCrash(instanceDir string) error {
+	if err := os.Remove(filepath.Join(instanceDir, crashFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // Device is the QEMU -device value for r.
 func Device(r Request) string {
 	device := "virtio-gpu-gl-pci"
 	if r.Software {
 		device = "virtio-gpu-pci"
 	}
-	return fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
+	value := fmt.Sprintf("%s,id=cage-gpu,max_outputs=%d,xres=%d,yres=%d", device, r.Heads, r.Width, r.Height)
+	if r.blob() {
+		value += fmt.Sprintf(",blob=on,hostmem=%dM", BlobHostMemMiB)
+	}
+	return value
 }
 
 // Display is the QEMU -display value for r: SDL with OpenGL for the 3D
@@ -140,7 +215,8 @@ func Display(r Request) string {
 // Env is what QEMU's environment gains for r: the embedded SDL display and
 // per-monitor DPI awareness, so that a window's pixels are the guest's
 // pixels, and for the 3D device Mesa's driver (D3D12 on the named adapter;
-// zink with the adapter's name as its renderer's).
+// zink with the adapter's name as its renderer's, and with blob memory
+// virglrenderer's measured caching type).
 func Env(r Request) []string {
 	env := []string{
 		"CAGE_SDL_EMBED=1",
@@ -157,6 +233,9 @@ func Env(r Request) []string {
 			// the guest's driver cuts what passes 63 characters with its
 			// "virgl (" prefix: name the card the way D3D12 does.
 			env = append(env, "force_gl_renderer="+RendererZink+" ("+r.Adapter+")")
+		}
+		if r.blob() {
+			env = append(env, MeasureMapCacheEnv+"=1")
 		}
 		return env
 	}

@@ -198,9 +198,21 @@ def config_directory(account):
     return root / account / "config"
 
 
+def workspace_path(path):
+    # Linux getcwd collapses the leading // of a Windows UNC mount.
+    path = os.fspath(path)
+    if os.name != "nt" and path.startswith("//"):
+        return "/" + path.lstrip("/")
+    return path
+
+
 def workspace_within(path, root):
     if os.name == "nt":
         path, root = path.replace("\\", "/").lower(), root.replace("\\", "/").lower()
+    else:
+        path, root = workspace_path(path), workspace_path(root)
+    if not root or "/../" in path or path.endswith("/.."):
+        return False
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
@@ -1384,12 +1396,12 @@ def checked_worktree_directory(expected, workspace, action=LAUNCH_ACTION, kept="
     # or a checkout of another repository. Check both directions of Git's
     # registration; the branch may have changed or HEAD may be detached.
     # The failure names action, and kept says what was left as it was.
-    root = Path(expected)
+    root = Path(workspace_path(expected))
     try:
         directory = Path(workspace).resolve(strict=True)
         if (not valid_worktree_name(root.name) or
                 root.parts[-3:-1] != (".claude", "worktrees") or root.resolve(strict=True) != root or
-                not Path(os.path.normpath(workspace)).is_relative_to(root) or
+                not Path(os.path.normpath(workspace_path(workspace))).is_relative_to(root) or
                 not directory.is_relative_to(root) or not (root / ".git").is_file()):
             raise ValueError
         info = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel",
@@ -1431,7 +1443,7 @@ def worktree_arguments(request):
         # The host gives the same reason for a project on its own disk.
         refuse("原因是项目文件夹下没有 .git 文件夹，不是 Git 仓库的根目录", "在 Git 仓库的根目录打开项目，或关掉「独立工作树」")
     parent = root / ".claude" / "worktrees"
-    if request.get("worktree_root") and parent / name != Path(request["worktree_root"]):
+    if request.get("worktree_root") and parent / name != Path(workspace_path(request["worktree_root"])):
         refuse("原因是项目文件夹在环境里的实际路径与记录的不一致", WORKTREE_OPTION_OFF)
     if parent.resolve() != parent:
         refuse("原因是项目里的 .claude 或 .claude/worktrees 是指向别处的链接", "把它换成普通文件夹，或关掉「独立工作树」")

@@ -22,12 +22,18 @@
 .popup-menu.status-bar-menu { min-width: 260px; }
 /* Where a right click on the bar opens its menu: a point, out of the flow. */
 .status-menu-point { position: fixed; bottom: 0; width: 0; height: 0; pointer-events: none; }
-/* The network popup is as wide as its rows: the key column takes the
-   longest name (出口 / Time zone), not a fixed 72px, so no empty band is
-   left on the right (12-08). */
+/* The network popup has one width, so the speed, which changes every second,
+   never moves its edges: room for the widest one, 「99.9 M/s / 99.9 M/s」.
+   The key column takes the longest name. What can be longer than that (an
+   IPv6 address, its place, a time zone, why Anthropic is not reached) wraps
+   instead of being cut off. */
+.popup-menu.status-network-menu { width: 16.75rem; max-width: calc(100vw - 16px); }
+.status-network-menu .status-menu-value.is-unreachable,
+.status-network-menu .status-menu-link .status-menu-value { overflow: visible; white-space: normal; }
+.status-network-menu .status-exit-lines span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .status-network-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
 .status-network-menu .popup-menu-group > * { grid-column: 1 / -1; }
-.status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 16px; align-items: center; }
+.status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 12px; align-items: center; }
 .status-network-menu .status-menu-key { width: auto; }
 .status-menu-row { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px; font-size: 0.9286rem; }
 .status-menu-row.status-menu-link { width: 100%; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.9286rem; text-align: start; cursor: pointer; }
@@ -35,7 +41,7 @@
 .status-menu-key { flex: none; width: 72px; color: var(--muted); white-space: nowrap; }
 .status-menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--strong); }
 .status-menu-value .status-network-speed, .status-menu-value .status-latency { font-size: inherit; background: none; }
-/* 「⇅ 1.3 KiB/s / 62 B/s」 on one line at its own width. */
+/* 「⇅ 1.3 K/s / 62 B/s」 on one line at its own width. */
 .status-speed-sep { color: var(--muted); white-space: pre; }
 /* Latency in the popup reads like the rows around it; a click still measures again. */
 .status-menu-value button.status-latency { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }

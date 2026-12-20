@@ -9,6 +9,18 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 // fork's documentation (the desktop shells open the same page).
 const guideURL = "https://github.com/gege-tlph/Claude-Cage/blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5";
 
+// ProxyMigrationGuide links that section; the desktop shells open it
+// themselves, and a failure to do so goes to onError.
+export function ProxyMigrationGuide({ onError }) {
+  const tr = useTranslation();
+  async function openGuide(event) {
+    if (!nativeAvailable()) return;
+    event.preventDefault();
+    try { await native("appReference", { kind: "proxy-migration" }); } catch (failure) { onError(failure.message); }
+  }
+  return <a className="proxy-guide-link" href={guideURL} onClick={openGuide} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden="true" />{tr("使用文档")}</a>;
+}
+
 // onAddSubscription opens 订阅 with an empty subscription-link form, for a
 // client whose nodes cannot be read (migration_guide, upstream eff55824).
 export function LocalConfigImport({ busy, onImport, onAddSubscription }) {
@@ -34,18 +46,13 @@ export function LocalConfigImport({ busy, onImport, onAddSubscription }) {
       if (await onImport(config.id)) setImported(value => ({ ...value, [config.id]: true }));
     } finally { importing.current = false; }
   }
-  async function openGuide(event) {
-    if (!nativeAvailable()) return;
-    event.preventDefault();
-    try { await native("appReference", { kind: "proxy-migration" }); } catch (failure) { setError(failure.message); }
-  }
   // A private cache (macOS Vortex: 蓝天云, SakuraCat) names its state only;
   // the reason is the tooltip, and the way on is the guide or 添加订阅.
   const migrationRow = (config) => <li key={config.id} data-migration="true">
     <div><strong>{tr(config.client)} · {tr(config.name)}</strong>
       <p className="local-config-state" title={localizeBackendMessage(config.error, tr)}>{tr("私有缓存 · 不能导入")}</p></div>
     <div className="local-config-actions">
-      <a href={guideURL} onClick={openGuide} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden="true" />{tr("使用文档")}</a>
+      <ProxyMigrationGuide onError={setError} />
       <button type="button" disabled={busy || !onAddSubscription} onClick={onAddSubscription}><Plus size={14} />{tr("添加订阅")}</button>
     </div>
   </li>;

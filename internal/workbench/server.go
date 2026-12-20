@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,7 +73,7 @@ type Server struct {
 	desktopAppOps          desktopAppOpManager
 	desktopAppExports      desktopAppExports
 	desktopAppUpdates      desktopAppUpdates
-	accountBrowserSend     func(context.Context, claudeAccount, string) error
+	accountBrowserSend     func(context.Context, claudeAccount, string, bool) error
 	accountBrowserResume   func(context.Context, claudeAccount) error // reopens a pending sign-in page, in tests
 	desktopUnitState       func(string) (string, error)
 	claudeDesktopHooks     *claudeDesktopTestHooks
@@ -81,6 +82,8 @@ type Server struct {
 	browserTabReload       func(context.Context) error
 	browserReloads         int // error-page tab reloads still running after a grant (browser_reload.go)
 	browserViews           displayViewDemand
+	accountBrowserViews    sync.Map // desktop instance ID -> *accountBrowserView
+	accountBrowserUpdate   func(string, bool) error
 	desktopStatus          desktopStatusCache
 	agentNativeQueue       agentNativeQueue
 	clipboardSelections    clipboardSelections
@@ -197,6 +200,7 @@ type Server struct {
 	safety                  safetyState
 	recovery                networkRecovery
 	locations               map[string]Location
+	exitPlacements          exitpolicy.Placements
 	monitorCancel           context.CancelFunc
 	networkMonitorDone      chan struct{}
 	projectOperationWaiters int
@@ -634,6 +638,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/browser/extensions/upload", s.browserExtensionUpload)
 	mux.HandleFunc("GET /api/client/browser-extensions", s.localBrowserExtensions)
 	mux.HandleFunc("POST /api/client/browser-extensions", s.localBrowserExtensions)
+	mux.HandleFunc("POST /api/browser/account-link", s.browserAccountLink)
 	mux.HandleFunc("POST /api/browser/{action}", s.browser)
 	mux.HandleFunc("POST /api/input/image", s.imageInput)
 	mux.HandleFunc("POST /api/input/text", s.textInput)
@@ -663,6 +668,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/vnc", s.vnc)
 	mux.HandleFunc("GET /api/desktop-instances", s.desktopCatalog)
 	mux.HandleFunc("POST /api/desktop-instances", s.newAccountDesktop)
+	mux.HandleFunc("POST /api/desktop-instances/reopen-imported", s.reopenImportedDesktop)
 	mux.HandleFunc("POST /api/desktop-instances/restore-default", s.restoreDefaultDesktop)
 	mux.HandleFunc("DELETE /api/desktop-instances/{id}", s.deleteAccountDesktop)
 	mux.HandleFunc("POST /api/desktop-instances/{id}/metadata", s.updateAccountDesktopMetadata)
@@ -976,25 +982,26 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, state)
 		return
 	}
-	projects, err := s.projectPaths()
+	projects, groups, err := s.projectList()
 	if err != nil {
 		requestError(w, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
-	groups, err := s.projectGroups()
-	if err != nil {
-		requestError(w, err)
-		return
-	}
-	running := s.vmRunning()
+	directory := s.environmentDir()
+	running := vmAlive(s.profile, directory)
 	orphaned := !running && s.vmOrphaned()
 	end := s.vmEnd(running || orphaned)
 	saved := s.savedRestartSettings()
 	gpuUse, gpuInUse := s.runningGPUDisplay(running)
 	untrackedBuild := untrackedBaseBuild(s.profile)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
+	desktopsSupported := s.accountDesktopsSupported()
+	localStorage := s.localVMStorage()
+	identity := cage.EnvironmentIdentityDir(s.profile)
+	// Only in-memory state is copied under the server lock. The disk reads,
+	// and the reply a slow window may take long to read, hold up no other
+	// request.
+	s.mu.Lock()
 	projectError := ""
 	if len(s.projectErrors) > 0 {
 		projectError = "部分项目文件夹尚未连接，环境和浏览器可继续使用。"
@@ -1003,20 +1010,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		projectError = "当前本机项目已断开，请重新共享或选择其他项目。"
 	}
 	view := map[string]any{
-		"account_desktops_supported": s.accountDesktopsSupported(),
+		"account_desktops_supported": desktopsSupported,
 		"desktop_catalog_revision":   s.desktopCatalogRevision.Load(),
 		"versions_revision":          s.versionsRevision.Load(),
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
-		"vm_end": end, "workspace": s.workspaceLocked(), "environment_directory": s.environmentDir(),
-		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),
-		"local_vm_storage":               s.localVMStorage(), "project_error": projectError, "project_errors": s.projectErrors,
+		"vm_end": end, "workspace": s.workspaceLocked(), "environment_directory": directory,
+		"environment_identity_directory": identity,
+		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
 		"storage_recovery": s.storageRecoveryStatusLocked(),
 		"storage_missing":  s.deletedStorageMissing, "storage_directory": s.deletedStorageDirectory, "storage_error": s.deletedStorageError,
 		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safetyViewLocked(), "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
-		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 		"restart_pending":  s.restartPendingLocked(running, saved),
 		"gpu_acceleration": s.gpuAccelerationLocked(gpuUse, gpuInUse),
 		// When Ferry signed this computer out while Cage ran (ferry_revoke.go):
@@ -1034,6 +1040,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
+	s.mu.Unlock()
+	view["abandoned_guests"] = s.abandonedGuestList()
+	view["abandoned_environment"] = s.abandonedEnvironmentSystem()
 	if system, err := s.installedLinuxSystem(); err != nil {
 		view["guest_system_error"] = err.Error()
 	} else if system != guestos.Debian13 {
@@ -1053,6 +1062,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	view := settingsView(c, p)
 	view.BindRelayActive = !p.BindRelayOff && s.bindRelayActive()
 	view.GPUDisplayHost = gpuDisplayHost()
+	view.LanguageExit = s.languageExits(c)
 	jsonReply(w, view)
 }
 func (s *Server) proposed(w http.ResponseWriter, r *http.Request) (savedProfile, bool) {

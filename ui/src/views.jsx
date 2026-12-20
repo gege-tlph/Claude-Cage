@@ -36,6 +36,7 @@ import { followDisplaySize } from "./remote-display.mjs";
 import { F11, guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
+import { isBrowserFailure } from "./window-failure.mjs";
 import { useAfterUnlock } from "./account-lock.js";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import "@xterm/xterm/css/xterm.css";
@@ -304,7 +305,7 @@ export const RemoteView = forwardRef(function RemoteView(
   );
 });
 
-export function TerminalView({ session, visible, focused = true, onStatus, onControls, onLoginTab, onOpenPage, onContinued }) {
+export function TerminalView({ session, visible, focused = true, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
   const tr = useTranslation();
   const { appearance, theme, variant } = useAppearance();
   const box = useRef(),
@@ -329,6 +330,12 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
   visibleRef.current = visible;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  // The account browser opens for the link, or why it was refused
+  // (desktop-opening.mjs).
+  const loginTabRef = useRef(onLoginTab);
+  loginTabRef.current = onLoginTab;
+  const loginFailureRef = useRef(onLoginFailure);
+  loginFailureRef.current = onLoginFailure;
   const openPageRef = useRef(onOpenPage);
   openPageRef.current = onOpenPage;
   useEffect(() => {
@@ -342,10 +349,16 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     };
     const activateLogin = async (_event, uri) => {
       if (disposed || !visibleRef.current || !focusedRef.current || !isClaudeLoginLink(uri)) return;
+      // Away from this terminal, the browser opens all the same: its row says
+      // what became of it.
+      const here = () => !disposed && visibleRef.current && focusedRef.current;
       try {
         const tab = await api(`/terminals/${session.id}/login-link`, { url: uri });
-        if (!disposed && visibleRef.current && focusedRef.current) await onLoginTab?.({ ...tab, url: uri });
-      } catch (error) { if (!disposed) onStatus(error.message, "error"); }
+        if (here() || tab.job) await loginTabRef.current?.({ ...tab, url: uri }, here());
+      } catch (error) {
+        if (loginFailureRef.current && isBrowserFailure(error)) loginFailureRef.current(error, { show: here() });
+        else if (!disposed) onStatus(error.message, "error");
+      }
     };
     const terminal = new Terminal({
       disableStdin: paused.current,

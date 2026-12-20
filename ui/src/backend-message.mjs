@@ -85,6 +85,8 @@ const VALUE_TEMPLATES = [
 export const backendMessageKeys = [
   ...PROGRESS_TEMPLATES.map(([, key]) => key),
   ...VALUE_TEMPLATES.map(([, key]) => key),
+  "原因是所选节点没有通过出口检查：{0}",
+  "原因是账号出口没有通过出口检查：{0}",
   "代理核心当前绑定的出口网卡或节点路由接口已变化；请重启代理核心以重新绑定",
   "内置代理不支持当前系统",
   "正在执行自动完整重检，通过后恢复联网",
@@ -126,6 +128,10 @@ export const backendMessageKeys = [
   "Clash Neo 专用协议，无法导入，请改用标准 Mihomo 节点",
   "MASQUE 协议，无法导入，请改用其他协议的节点",
   "节点服务器缺失或过长",
+  "节点的 hosts 域名映射存在循环",
+  "节点的 hosts 域名映射超过 32 层",
+  "SOCKS5 TLS 节点无法在更换地址时保留证书域名",
+  "WebSocket 参数无效，无法保留原节点域名",
   "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件",
   "WireGuard 节点的 peers 必须为列表",
   // WireGuard/AmneziaWG configuration files (internal/managedproxy wireguard_conf.go).
@@ -178,6 +184,7 @@ export const backendMessageKeys = [
   "VLESS 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
   "VMess 分享链接不是 v2rayN 格式；请改用 Clash/Mihomo YAML",
   "VMess 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
+  "Quantumult X 节点参数无效或暂不支持，请改用 Clash/Mihomo YAML",
   "Shadowrocket 分享链接含有暂不支持的参数；请改用 Clash/Mihomo YAML",
   "Shadowsocks 分享链接的 obfs 模式无效",
   "Shadowsocks 分享链接的插件暂不支持；请改用 Clash/Mihomo YAML",
@@ -560,6 +567,24 @@ function localizeComposed(trimmed, localize) {
   const whole = localizeByTemplate(trimmed, localize, ruleKeys);
   if (whole !== null && !/\p{Script=Han}/u.test(whole)) return whole;
   let m;
+  if ((m = trimmed.match(/^(原因是(?:所选节点|账号出口)没有通过出口检查)：([\s\S]+)$/))) {
+    // The cause is worded as the checks do, or as a reason of its own without
+    // its 「原因是」 (internal/workbench account_browser.go accountExitFailure).
+    const said = ["", "原因是", "原因是 "].map((start) => [start + m[2], localizeBackendMessage(start + m[2], localize)]);
+    const [, detail] = said.find(([, text]) => !/\p{Script=Han}/u.test(text)) || said.find(([source, text]) => text !== source) || [];
+    return translateTemplate(localize, `${m[1]}：{0}`, detail ?? m[2]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^((?:原因是)?经所选节点用不了加密 DNS)（(.+)）$/))) {
+    // The endpoints, those that failed alike together with their reason
+    // (internal/cage egress.go DNSOutage).
+    const parts = m[2].split("，").map((part) => /^(\S+) (.+)$/.exec(part));
+    const say = (reason) => reason.startsWith("返回 ") ? localize("返回 {0}", reason.slice(3)) : localizeBackendMessage(reason, localize);
+    if (parts.every(Boolean)) {
+      const named = parts.map(([, hosts, reason]) => localize("{0}：{1}", hosts.split("、").join(localize("、")), say(reason)));
+      const text = translateTemplate(localize, `${m[1]}（{0}）`, named.join(localize("，")));
+      if (text) return text;
+    }
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }

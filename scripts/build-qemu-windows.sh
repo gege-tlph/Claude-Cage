@@ -18,7 +18,7 @@ mkdir -p "$TMPDIR"
 
 # GCC's target-prefixed assembler/linker can pick up a DLL from System32.
 # Meson's native Python needs a Windows path to the tools next to the UCRT64 DLLs.
-if [[ "$phase" == preflight || "$phase" == configure ]]; then
+if [[ "$phase" == preflight || "$phase" == virglrenderer || "$phase" == configure ]]; then
     compiler_bin="$(cygpath -m "$MINGW_PREFIX/bin")/"
     export CC="${CC:-${compiler_bin}gcc.exe -B$compiler_bin}"
     export CXX="${CXX:-${compiler_bin}g++.exe -B$compiler_bin}"
@@ -58,6 +58,46 @@ CAGE_COMPILER_CHECK
     exit
 fi
 
+if [[ "$phase" == virglrenderer ]]; then
+    # virglrenderer from its pinned source with patches/virglrenderer, built
+    # like MSYS2's package (release, no wrap downloads) and installed under
+    # the stage: QEMU builds against it and the runtime ships its DLL.
+    archive=$(cygpath -u "$3")
+    patch_dir=$(cygpath -u "$4")
+    pyyaml_archive=$(cygpath -u "$5")
+    qemu_archive=$(cygpath -u "$6")
+    virgl_source="$stage/virglrenderer-source"
+    virgl_build="$stage/virglrenderer-build"
+    tools="$stage/virglrenderer-tools"
+    mkdir -p "$virgl_source" "$tools"
+    tar -xjf "$archive" -C "$virgl_source" --strip-components=1
+    for patch_file in "$patch_dir"/*.patch; do
+        patch -d "$virgl_source" -p1 < "$patch_file"
+    done
+    # Build tools, not shipped: Meson from the wheel in QEMU's pinned source
+    # tree, and PyYAML's pure-Python module for the format table generator
+    # (Meson checks that python3 imports yaml).
+    tar -xf "$qemu_archive" -C "$tools" --wildcards --strip-components=3 '*/python/wheels/meson-*.whl'
+    wheels=("$tools"/meson-*.whl)
+    [[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]] || { echo "QEMU's source has no single Meson wheel under python/wheels." >&2; exit 1; }
+    "$MINGW_PREFIX/bin/python.exe" -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+        "$(cygpath -m "${wheels[0]}")" "$(cygpath -m "$tools")"
+    tar -xzf "$pyyaml_archive" -C "$tools" --wildcards --strip-components=2 '*/lib/yaml'
+    printf '%s\n' 'import sys' 'from mesonbuild.mesonmain import main' 'sys.exit(main())' > "$tools/meson.py"
+    PYTHONPATH=$(cygpath -w "$tools")
+    export PYTHONPATH MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL};PYTHONPATH="
+    meson=("$MINGW_PREFIX/bin/python.exe" "$(cygpath -m "$tools/meson.py")")
+    "${meson[@]}" setup --prefix="$(cygpath -m "$stage/virglrenderer")" --buildtype=release --wrap-mode=nodownload \
+        "$(cygpath -m "$virgl_build")" "$(cygpath -m "$virgl_source")" || {
+        status=$?
+        printf 'virglrenderer configuration failed. Check meson-logs/meson-log.txt under %s.\n' "$(cygpath -w "$virgl_build")" >&2
+        exit "$status"
+    }
+    "${meson[@]}" compile -C "$(cygpath -m "$virgl_build")"
+    "${meson[@]}" install -C "$(cygpath -m "$virgl_build")" --no-rebuild --strip
+    exit
+fi
+
 if [[ "$phase" == configure ]]; then
     # sdl2-compat loads SDL3.dll at run time; the runtime copies imported DLLs
     # only, and the embedded SDL output was built and tested on SDL2 itself.
@@ -87,6 +127,15 @@ if [[ "$phase" == configure ]]; then
     for patch_file in "$patch_dir"/*.patch; do
         patch -d "$source_dir" -p1 < "$patch_file"
     done
+    # QEMU builds against the virglrenderer of the virglrenderer phase, not
+    # MSYS2's package.
+    virgl_prefix="$stage/virglrenderer"
+    if [[ -d "$virgl_prefix/lib/pkgconfig" ]]; then
+        PKG_CONFIG_PATH="$(cygpath -w "$virgl_prefix/lib/pkgconfig")${PKG_CONFIG_PATH:+;$PKG_CONFIG_PATH}"
+        export PKG_CONFIG_PATH MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL};PKG_CONFIG_PATH="
+        found=$("$MINGW_PREFIX/bin/pkg-config.exe" --variable=prefix virglrenderer)
+        [[ $(cygpath -m "$found") == "$(cygpath -m "$virgl_prefix")" ]] || { echo "pkg-config finds virglrenderer at $found, not at $(cygpath -m "$virgl_prefix")." >&2; exit 1; }
+    fi
     cd "$build_dir"
     # Let configure resolve its source path relative to the build directory.
     # This avoids passing an already converted drive path to a second shell.
@@ -115,6 +164,8 @@ done
 
 # Copy the DLL dependency closure from this toolchain, using the same versions
 # that were linked into the executables. Windows system DLLs remain system-owned.
+# DLLs of the virglrenderer phase come from its prefix and belong to no package.
+virgl_bin="$stage/virglrenderer/bin"
 pending=("$output_dir"/*.exe)
 packages=()
 while ((${#pending[@]})); do
@@ -123,7 +174,10 @@ while ((${#pending[@]})); do
     imports=$("$MINGW_PREFIX/bin/objdump" -p "$binary")
     while read -r dll; do
         [[ -f "$output_dir/$dll" ]] && continue
-        if [[ -f "$MINGW_PREFIX/bin/$dll" ]]; then
+        if [[ -f "$virgl_bin/$dll" ]]; then
+            cp "$virgl_bin/$dll" "$output_dir/$dll"
+            pending+=("$output_dir/$dll")
+        elif [[ -f "$MINGW_PREFIX/bin/$dll" ]]; then
             cp "$MINGW_PREFIX/bin/$dll" "$output_dir/$dll"
             packages+=("$(pacman -Qqo "$MINGW_PREFIX/bin/$dll")")
             pending+=("$output_dir/$dll")

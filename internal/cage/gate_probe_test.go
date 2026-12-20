@@ -800,3 +800,62 @@ func TestSummarizeProbeFailures(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A DoH endpoint that never answers still gets the probe its 503, and the
+// status says which endpoint it was and how it failed. The guest is told
+// neither.
+func TestDiagnosticDNSNamesTheEndpointThatFailed(t *testing.T) {
+	// Every attempt on a single endpoint can run out of time before the probe.
+	if diagnosticDNSTimeout >= diagnosticProbeTimeout {
+		t.Fatalf("the DNS query (%v) outlasts its probe (%v)", diagnosticDNSTimeout, diagnosticProbeTimeout)
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := closed.Addr().String()
+	_ = closed.Close()
+	cfg := DefaultConfig()
+	cfg.ProxyURL, cfg.DNSURL = "http://"+addr, "https://203.0.113.1/dns-query"
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close("test complete")
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := gate.DialContext(context.Background(), "tcp", DiagnosticAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, "GET /dns HTTP/1.1\r\nHost: 198.18.0.254\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 503 || strings.Contains(string(raw), "203.0.113.1") {
+		t.Fatalf("HTTP %d %s", resp.StatusCode, raw)
+	}
+	failures := gate.Status().ProbeDNSFailures
+	// The public fallback is on by default (DefaultDNSOptions).
+	// tcp://8.8.8.8 with the public fallback https://8.8.8.8: one server.
+	if got := DNSOutage([]DNSEndpointFailure{{Host: "8.8.8.8", Reason: "timeout"}, {Host: "8.8.8.8", Reason: "timeout"}}); got != "8.8.8.8 查询超时" {
+		t.Fatalf("one server with two endpoints: %q", got)
+	}
+	if got := DNSOutage(failures); got != "203.0.113.1、8.8.8.8 连接失败" {
+		t.Fatalf("%s: %+v", got, failures)
+	}
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if failures := gate.Status().ProbeDNSFailures; failures != nil {
+		t.Fatalf("the next check starts with the last one's outage: %+v", failures)
+	}
+}

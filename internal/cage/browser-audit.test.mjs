@@ -189,7 +189,86 @@ test("settings audit does not open a new window on unrelated createTarget errors
   };
   await assert.rejects(auditBrowser(cdp, excluded, false, "UTC"), /timed out/);
   assert.equal(calls, 1);
-  assert.equal(excluded.size, 0);
+  // Chromium may still open the page: its URL stays out of the tab strip.
+  assert.equal(excluded.size, 1);
+});
+
+// #1722: a settings page whose creation timed out can open later, with no
+// reply naming it. It stays out of the tab strip, and a later audit finds it
+// by its URL and closes it; only then does the URL leave the exclusions.
+function lateSettingsPage() {
+  const excluded = new Set(), opened = new Map(), closed = [], calls = [];
+  let url, listing = "answers";
+  const healthy = browser(undefined, undefined, excluded);
+  const cdp = async (method, params, sessionId, timeout) => {
+    calls.push(method);
+    if (method === "Target.createTarget" && !url) {
+      url = params.url;
+      throw new Error("Browser command timed out: Target.createTarget");
+    }
+    if (method === "Target.getTargets") {
+      assert.equal(timeout, 1500, "retries use a short limit");
+      if (listing === "fails") throw new Error("Browser command timed out: Target.getTargets");
+      return { targetInfos: [...opened].map(([targetId, at]) => ({ targetId, type: "page", url: at })) };
+    }
+    if (method === "Target.closeTarget" && opened.has(params.targetId)) {
+      opened.delete(params.targetId);
+      closed.push(params.targetId);
+      return { success: true };
+    }
+    return healthy.cdp(method, params, sessionId);
+  };
+  return {
+    cdp, excluded, closed, calls, healthy,
+    url: () => url,
+    open: () => opened.set("late-settings-page", url),
+    listingFails: () => { listing = "fails"; },
+    listingAnswers: () => { listing = "answers"; },
+  };
+}
+
+test("a settings page whose creation timed out stays excluded until a later audit closes it by URL", async () => {
+  const b = lateSettingsPage();
+  await assert.rejects(auditBrowser(b.cdp, b.excluded, false, "UTC"), /timed out/);
+  assert.match(b.url(), /^about:blank#cage-settings-/);
+  assert.deepEqual([...b.excluded], [b.url()]);
+
+  b.open(); // Chromium carries out the creation after all
+  assert.deepEqual(await auditBrowser(b.cdp, b.excluded, false, "UTC"), b.healthy.observation);
+  await retryLeftovers(b.cdp, b.excluded);
+  assert.deepEqual(b.closed, ["late-settings-page"]);
+  assert.equal(b.excluded.size, 0);
+  assert.equal(b.healthy.pages.size, 0);
+});
+
+test("a timed-out settings page that has not appeared keeps its URL excluded", async () => {
+  const b = lateSettingsPage();
+  await assert.rejects(auditBrowser(b.cdp, b.excluded, false, "UTC"), /timed out/);
+  await retryLeftovers(b.cdp, b.excluded);
+  assert.equal(b.calls.filter((method) => method === "Target.getTargets").length, 1);
+  assert.deepEqual([...b.excluded], [b.url()], "no page yet: the URL stays excluded");
+
+  b.listingFails(); // a hung browser does not list its targets either
+  b.open();
+  await retryLeftovers(b.cdp, b.excluded);
+  assert.deepEqual(b.closed, []);
+  assert.deepEqual([...b.excluded], [b.url()]);
+
+  b.listingAnswers();
+  await retryLeftovers(b.cdp, b.excluded);
+  assert.deepEqual(b.closed, ["late-settings-page"]);
+  assert.equal(b.excluded.size, 0);
+});
+
+test("a late settings page Chromium closed by itself is dropped", async () => {
+  const b = lateSettingsPage();
+  await assert.rejects(auditBrowser(b.cdp, b.excluded, false, "UTC"), /timed out/);
+  b.open();
+  const cdp = (method, params, ...rest) => method === "Target.closeTarget" && params.targetId === "late-settings-page"
+    ? Promise.reject(new Error("No target with given id found"))
+    : b.cdp(method, params, ...rest);
+  await retryLeftovers(cdp, b.excluded);
+  assert.equal(b.excluded.size, 0);
 });
 
 // #956: a page or context whose close failed is closed by the next audit,

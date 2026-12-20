@@ -465,21 +465,30 @@ try {
 
   // A failed install, update or opening: the Desktop page's
   // own. Home shows no failure card; the status bar says 失败 with the red dot
-  // on 操作日志, as for any failure; the Desktop page shows the failure though
-  // it was not open when the job failed.
+  // on 操作日志, as for any failure, but for an opening, which its row in the
+  // sidebar marks; the Desktop page shows the failure though it was not open
+  // when the job failed.
   const failedAt = async (id, kind, error) => {
+    const opening = kind === "claude-desktop-start";
+    const marked = sidebar.locator(".status-icon[data-state=fail]");
     await page.getByRole("button", { name: "首页", exact: true }).click();
     await page.locator(".welcome").waitFor();
     await setJob({ id, kind, running: false, stage: "失败", message: "Claude Desktop 未完成", error });
-    await page.locator(".status-bar .status-message.is-fail").waitFor();
-    assert.ok(await page.locator(".status-bar .status-log-dot").count() === 1, `${kind}: the status bar's red dot`);
+    if (opening) await marked.waitFor();
+    else await page.locator(".status-bar .status-message.is-fail").waitFor();
+    assert.equal(await marked.count(), opening ? 1 : 0, `${kind}: the row's mark`);
+    assert.equal(await page.locator(".status-bar .status-message.is-fail").count(), opening ? 0 : 1, `${kind}: the status bar's 失败`);
+    assert.equal(await page.locator(".status-bar .status-log-dot").count(), opening ? 0 : 1, `${kind}: the status bar's red dot`);
     assert.equal(await page.locator(".welcome .start-error, .welcome .failure-card").count(), 0, `${kind}: home shows no failure`);
     await desktopEntry.click();
-    const banner = page.locator(".claude-desktop-view .connection-banner[role=alert]");
-    await banner.waitFor();
-    assert.ok((await banner.innerText()).includes("软件源无法连接"), `${kind}: the Desktop page shows the failure`);
-    await banner.getByRole("button", { name: "关闭", exact: true }).click();
-    await banner.waitFor({ state: "detached" });
+    const failed = page.locator(".claude-desktop-view .environment-veil.with-card .failure-card");
+    await failed.waitFor();
+    assert.ok((await failed.innerText()).includes("软件源无法连接"), `${kind}: the Desktop page shows the failure`);
+    assert.equal(await page.locator(".claude-desktop-view .connection-banner").count(), 0, `${kind}: said once`);
+    await failed.getByRole("button", { name: "关闭", exact: true }).click();
+    await failed.waitFor({ state: "detached" });
+    assert.equal(await marked.count(), 0, `${kind}: the mark goes with the card`);
+    await page.locator(".claude-desktop-view .desktop-not-started").getByRole("button", { name: "打开", exact: true }).waitFor();
   };
   await failedAt("install-failed", "claude-desktop-install", "安装 Claude Desktop 失败，原因是软件源无法连接");
   await failedAt("update-failed", "claude-desktop-update", "更新 Claude Desktop 失败，原因是软件源无法连接");

@@ -10,10 +10,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
@@ -52,6 +55,12 @@ type HostGPU struct {
 // renderer.
 const GPURendererEnv = "CAGE_GPU_RENDERER"
 
+// GPUBlobEnv set to 0 turns blob memory off: starts then go without the zink
+// renderer with it (gpuchoice.Request.Blob: OpenGL 4.6 in the guest), which is
+// tried before the zink renderer otherwise, except on Intel GPUs
+// (withZinkBlob).
+const GPUBlobEnv = "CAGE_GPU_BLOB"
+
 // mesaRuntime: the Mesa files QEMU loads from its own directory for OpenGL
 // on Vulkan and Direct3D 12 (dxil.dll is Direct3D 12's). Without libEGL.dll
 // and libGLESv2.dll QEMU's GL display ends at its start (0xc0000005).
@@ -62,6 +71,10 @@ const (
 	// gpuModeZink: virtio-gpu-gl, rendered by Mesa's zink driver on the
 	// first Vulkan device.
 	gpuModeZink = "zink"
+	// gpuModeZinkBlob: gpuModeZink with blob memory, tried before it
+	// (withZinkBlob). A mode of its own, so that a failure of it leaves the
+	// zink display as it was.
+	gpuModeZinkBlob = "zink-blob"
 	// gpuModeD3D12: virtio-gpu-gl, rendered by Mesa's D3D12 driver.
 	gpuModeD3D12 = "d3d12"
 	// gpuModeSoftware: the 2D device, the software display.
@@ -69,7 +82,7 @@ const (
 )
 
 // gpuModes lists every mode; a start tries at most this many.
-var gpuModes = []string{gpuModeZink, gpuModeD3D12, gpuModeSoftware}
+var gpuModes = []string{gpuModeZinkBlob, gpuModeZink, gpuModeD3D12, gpuModeSoftware}
 
 // gpuFallback names the modes that failed on the host of Fingerprint.
 type gpuFallback struct {
@@ -92,16 +105,60 @@ func (c gpuChoice) name() string {
 }
 
 // prepareGPUDisplay sets or clears the display request of the next start of
-// the instance in dir, and returns what it chose.
-func prepareGPUDisplay(dir string) (gpuChoice, error) {
+// the instance in dir, whose guest has guestMemory bytes, and returns what it
+// chose.
+func prepareGPUDisplay(dir string, guestMemory int64) (gpuChoice, error) {
+	countBlobCrash(dir)
 	request, choice, reason := gpuDisplayFor(dir)
+	if choice.mode == gpuModeZinkBlob {
+		if shortage := blobMemoryShortage(guestMemory); shortage != "" {
+			diagnostics.Log("info", "vm/gpu", "start without "+choice.name()+": "+shortage)
+			request, choice, reason = gpuDisplayFor(dir, gpuModeZinkBlob)
+		}
+	}
 	if reason != "" {
 		if reason != "off" {
 			diagnostics.Log("info", "vm/gpu", "start without a direct display: "+reason)
 		}
 		return gpuChoice{}, gpuchoice.Clear(dir)
 	}
+	request.Host = choice.fingerprint
 	return choice, gpuchoice.Set(dir, request)
+}
+
+// blobMemoryShortage: why Windows has too little commit headroom for a start
+// with blob memory, "" when it has enough or cannot tell. QEMU takes the
+// guest's memory at once and a start leaves HostMemoryReserveBytes to the
+// host; with blob memory guest programs can have QEMU take as much more as
+// their window is large. A shortage passes: it is no failure of the display
+// and the next start looks again.
+func blobMemoryShortage(guestMemory int64) string {
+	headroom, known := host.WindowsCommitAvailable()
+	need := uint64(max(guestMemory, 0)) + cage.HostMemoryReserveBytes + gpuchoice.BlobHostMemMiB<<20
+	if !known || headroom >= need {
+		return ""
+	}
+	return fmt.Sprintf("Windows can commit %d MiB more, the guest with blob memory needs %d MiB", headroom>>20, need>>20)
+}
+
+// countBlobCrash keeps gpuModeZinkBlob off the host where QEMU crashed in a
+// run with it (gpuchoice.RecordCrash), as after a start that failed with it:
+// such a crash can come hours after the start, which went well.
+func countBlobCrash(dir string) {
+	crash, ok := gpuchoice.LastCrash(dir)
+	if !ok {
+		return
+	}
+	choice := gpuChoice{fingerprint: crash.Request.Host, mode: gpuModeZinkBlob}
+	diagnostics.Log("warn", "vm/gpu", fmt.Sprintf("QEMU crashed with code 0x%08x at %s in a run with %s; not used again on this host (%s)",
+		crash.Code, crash.Time.UTC().Format(time.RFC3339), choice.name(), choice.fingerprint))
+	err := recordGPUFallback(dir, choice)
+	if err == nil {
+		err = gpuchoice.ForgetCrash(dir)
+	}
+	if err != nil {
+		diagnostics.Log("warn", "vm/gpu", "the crash could not be kept: "+err.Error())
+	}
 }
 
 // GPUDisplayUse is the GPU display a start was given: the host GPU's name
@@ -156,10 +213,10 @@ func gpuDisplayHost() (HostGPU, string) {
 
 // gpuDisplayFor: the first mode that has not failed on this host among
 // those that are on: the GPU display's when it is on and this host can give
-// it (in gpuRenderers order), then the software
-// display's unless it is turned off. Else the reason for none ("off" when
-// none is on).
-func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
+// it (in gpuRenderers order, withZinkBlob), then the software display's
+// unless it is turned off. Modes in skip are left out. Else the reason for
+// none ("off" when none is on).
+func gpuDisplayFor(dir string, skip ...string) (gpuchoice.Request, gpuChoice, string) {
 	if runtime.GOOS != "windows" {
 		return gpuchoice.Request{}, gpuChoice{}, "off"
 	}
@@ -167,17 +224,17 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	if unavailable != "" && os.Getenv(SoftwareDisplayEnv) != "0" {
 		gpu, _ = ProbeHostGPU()
 	}
-	return selectGPUDisplay(dir, gpu, unavailable, gpuFingerprint(gpu))
+	return selectGPUDisplay(dir, gpu, unavailable, gpuFingerprint(gpu), skip...)
 }
 
-func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string) (gpuchoice.Request, gpuChoice, string) {
+func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string, skip ...string) (gpuchoice.Request, gpuChoice, string) {
 	var candidates []string
 	reason := "off"
 	if os.Getenv(GPUDisplayEnv) == "1" {
 		if unavailable != "" {
 			reason = unavailable
 		} else {
-			candidates = append(candidates, gpuRenderers(gpu)...)
+			candidates = append(candidates, withZinkBlob(gpuRenderers(gpu), gpu)...)
 		}
 	}
 	if os.Getenv(SoftwareDisplayEnv) != "0" {
@@ -188,15 +245,16 @@ func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string) 
 	}
 	failed := failedGPUModes(dir, fingerprint)
 	for _, mode := range candidates {
-		if slices.Contains(failed, mode) {
+		if slices.Contains(failed, mode) || slices.Contains(skip, mode) {
 			continue
 		}
 		request := gpuchoice.Request{Heads: gpuHeads, Width: gpuOutputWidth, Height: gpuOutputHeight}
 		switch mode {
 		case gpuModeSoftware:
 			request.Software = true
-		case gpuModeZink:
+		case gpuModeZink, gpuModeZinkBlob:
 			request.Adapter, request.Renderer = gpu.Name, gpuchoice.RendererZink
+			request.Blob = mode == gpuModeZinkBlob
 		default:
 			request.Adapter = gpu.Name
 		}
@@ -223,6 +281,17 @@ func gpuRenderers(gpu HostGPU) []string {
 		}
 		return []string{gpuModeZink, gpuModeD3D12}
 	}
+}
+
+// withZinkBlob puts gpuModeZinkBlob before gpuModeZink unless it is turned
+// off (GPUBlobEnv) or gpu may not have it. Intel GPUs never do, wherever zink stands in their order
+// and also with GPURendererEnv=zink: they keep OpenGL 4.3.
+func withZinkBlob(renderers []string, gpu HostGPU) []string {
+	at := slices.Index(renderers, gpuModeZink)
+	if at < 0 || os.Getenv(GPUBlobEnv) == "0" || gpu.VendorID == intelVendorID {
+		return renderers
+	}
+	return slices.Insert(slices.Clone(renderers), at, gpuModeZinkBlob)
 }
 
 // failedGPUModes: the modes that failed on the host of fingerprint. A

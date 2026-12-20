@@ -278,5 +278,5 @@ func desktopAppOpFailure(title, action string, err error) *usererror.Failure {
 	if action == "stop" {
 		return usererror.Unrecognized("关闭 "+title, lastErrorLine(err.Error()), "重启环境", err, usererror.ToolRestart, usererror.ToolDiagnostics)
 	}
-	return usererror.Unrecognized("打开 "+title, lastErrorLine(err.Error()), "重试打开", err, usererror.ToolOpenApp, usererror.ToolDiagnostics)
+	return usererror.Unrecognized("打开 "+title, lastErrorLine(err.Error()), "重新打开", err, usererror.ToolOpenApp, usererror.ToolDiagnostics)
 }

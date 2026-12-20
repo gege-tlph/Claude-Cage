@@ -41,7 +41,7 @@ type Job struct {
 	SetupProgress      *SetupProgress `json:"setup_progress,omitempty"`
 	ID                 string         `json:"id"`
 	Kind               string         `json:"kind"`
-	Target             string         `json:"target,omitempty"` // a plugin desktop application's job: "<plugin>/<app>"
+	Target             string         `json:"target,omitempty"` // a plugin desktop application's job: "<plugin>/<app>"; an account browser's: its display
 	Initiator          string         `json:"initiator,omitempty"`
 	Running            bool           `json:"running"`
 	Message            string         `json:"message"`
@@ -363,7 +363,8 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 func jobName(kind string) string {
 	names := map[string]string{
 		"rebuild": "重建本机虚拟机",
-		"start":   "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目文件夹", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-update": "更新订阅", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具", "claude-desktop-install": "安装 Claude Desktop", "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-repair": "修复 Claude Desktop", "claude-desktop-start": "打开 Claude Desktop", "claude-desktop-stop": "关闭 Claude Desktop", "claude-desktop-remove": "卸载 Claude Desktop", "claude-desktop-clear": "清除 Claude Desktop 的数据", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境", "account-delete": "删除全部数据",
+		"start":   "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目文件夹", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-update": "更新订阅", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具", "claude-desktop-install": "安装 Claude Desktop", "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-repair": "修复 Claude Desktop", "claude-desktop-start": "打开 Claude Desktop", "claude-desktop-stop": "关闭 Claude Desktop", "claude-desktop-remove": "卸载 Claude Desktop", "claude-desktop-clear": "清除 Claude Desktop 的数据", "desktop-instance-reopen": "重新打开 Desktop", "desktop-instance-start": "打开 Claude Desktop",
+		"desktop-instance-browser": "打开账号浏览器", "desktop-instance-browser-ip": "打开账号浏览器", "desktop-instance-browser-claude": "打开账号浏览器", "desktop-instance-browser-resume": "返回授权页", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境", "account-delete": "删除全部数据",
 		"desktop-app-install": "安装应用", "desktop-app-update": "更新应用", "desktop-app-repair": "修复应用", "desktop-app-remove": "卸载应用", "desktop-app-clear": "清除应用数据",
 	}
 	if name := names[kind]; name != "" {

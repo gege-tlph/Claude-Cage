@@ -4,7 +4,27 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AccountLoginCookies } from "./browser-cookies.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
+import { LoginBrowser, accountLink, formatCDPDiagnostic, isAccountLogin, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
+
+test("a program's sign-in page, and an account route's page, go to an account browser", () => {
+  const account = "a".repeat(24);
+  for (const input of [
+    { url: "https://claude.ai/login" },
+    { url: "https://claude.com/cai/oauth/authorize?state=x", login: "1234567890abcdef" },
+    { url: "https://example.org/", route: account },
+    { url: "https://claude.ai", account },
+    { url: "https://claude.ai/", account },
+  ]) assert.equal(accountLink(input), true, JSON.stringify(input));
+  for (const input of [
+    // An ordinary page, also one a program on an account without a route opened.
+    { url: "https://example.org/" },
+    { url: "https://example.org/", account },
+    { url: "https://claude.ai/new", account },
+    // Names that are not an account's ID.
+    { url: "https://example.org/", route: "../x" },
+    { url: "https://claude.ai/", account: "default" },
+  ]) assert.equal(accountLink(input), false, JSON.stringify(input));
+});
 
 test("email verification exposes only the last same-origin HTTP failure", async () => {
   const url = "https://claude.ai/magic-link?token=private#private";
@@ -16,13 +36,58 @@ test("email verification exposes only the last same-origin HTTP failure", async 
     { name: "https://other.test/api/auth/verify_magic_link", responseStatus: 403 },
     { name: "https://claude.ai/api/auth/other", responseStatus: 500 },
   ];
-  const evaluate = async (_, { expression }) => ({ result: {
+  const calls = [];
+  const isolated = answer => async (method, params, sessionId) => {
+    calls.push({ method, params, sessionId });
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "top" } } };
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+    return answer(params);
+  };
+  const evaluate = isolated(({ expression }) => ({ result: {
     value: Function("location", "performance", "return " + expression)(new URL(url), { getEntriesByType: () => [...entries] }),
-  } });
+  } }));
   assert.deepEqual(await verificationStatus(evaluate, "tab"), { status: 400 });
+  // The page's own world never runs the read.
+  assert.deepEqual(calls.slice(0, 3).map(call => call.method), ["Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate"]);
+  assert.equal(calls[1].params.frameId, "top");
+  assert.equal(calls[2].params.contextId, 7);
+  assert.ok(calls.every(call => call.sessionId === "tab"));
   entries.push({ ...entries[0], responseStatus: 200 });
   assert.deepEqual(await verificationStatus(evaluate, "tab"), {});
-  assert.deepEqual(await verificationStatus(async () => ({ result: { value: "private" } }), "tab"), {});
+  assert.deepEqual(await verificationStatus(isolated(() => ({ result: { value: "private" } })), "tab"), {});
+});
+
+test("pages carrying sign-in data are recognized, ordinary pages are not", () => {
+  for (const url of [
+    "https://claude.ai/api/challenge_redirect?state=private",
+    "https://claude.ai/api/challenge_redirect",
+    "https://claude.ai/magic-link?token=private",
+    "https://claude.ai/login",
+    "http://localhost:54545/callback?code=private",
+    "http://127.0.0.1:8080/?state=private",
+  ]) assert.equal(isAccountLogin(url), true, url);
+  for (const url of [
+    "https://claude.ai/new",
+    "https://claude.ai/api/challenge_redirect_other",
+    "https://claude.ai.example.test/api/challenge_redirect?state=x",
+    "http://localhost:3000/",
+    "https://www.bing.com/search?q=claude",
+  ]) assert.equal(isAccountLogin(url), false, url);
+});
+
+test("only sign-in targets count as sign-in pages, not an account route's ordinary pages", async () => {
+  let target = 0;
+  const cdp = async method => {
+    if (method === "Target.createBrowserContext") return { browserContextId: "ctx" };
+    if (method === "Target.createTarget") return { targetId: "t" + ++target };
+    return {};
+  };
+  const login = new LoginBrowser(cdp, { load: async () => [], save: async () => {} }, { navigateWait: 1 });
+  await login.open("a".repeat(16), "https://claude.ai/login", async () => "s");
+  assert.equal(login.signIn("t1"), true);
+  assert.equal(login.signIn("t9"), false);
+  await login.finish("a".repeat(16));
+  assert.equal(login.signIn("t1"), false);
 });
 
 test("login redirects and popups stay private, closing one login leaves the other open", async () => {

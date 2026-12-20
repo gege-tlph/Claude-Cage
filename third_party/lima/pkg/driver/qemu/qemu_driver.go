@@ -492,7 +492,9 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	}
 	qCmd := exec.CommandContext(ctx, qExe, qArgsFinal...)
 	qCmd.Dir = workingDir
+	var display gpuchoice.Request
 	if gpu, ok := gpuRequest(l.Instance.Dir, l.Instance.Config); ok && slices.Contains(qArgsFinal, gpuchoice.Device(gpu)) {
+		display = gpu
 		qCmd.Env = append(os.Environ(), gpuchoice.Env(gpu)...)
 		if err := gpuchoice.Attempted(l.Instance.Dir, gpu); err != nil {
 			logrus.WithError(err).Warn("Cannot record the GPU display of this start")
@@ -599,6 +601,7 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	shutdowns := watchShutdown(ctx, filepath.Join(socketDir(qCfg.InstanceDir), qmpEventsSock))
 	l.qWaitCh = watchQEMU(func() error {
 		err := qCmd.Wait()
+		recordQEMUCrash(l.Instance.Dir, display, qCmd.ProcessState)
 		l.recordEnd(shutdowns, qCmd.ProcessState)
 		if err := removeSpillDisk(qCfg.SpillDisk); err != nil {
 			logrus.WithError(err).Warn("could not remove the swap disk")
@@ -630,6 +633,17 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	}
 
 	return l.qWaitCh, nil
+}
+
+// recordQEMUCrash keeps a crash of the ended QEMU for the next start's choice
+// of a display (gpuchoice.RecordCrash).
+func recordQEMUCrash(instanceDir string, display gpuchoice.Request, ended *os.ProcessState) {
+	if ended == nil {
+		return
+	}
+	if err := gpuchoice.RecordCrash(instanceDir, display, uint32(ended.ExitCode()), time.Now()); err != nil {
+		logrus.WithError(err).Warn("Cannot record QEMU's crash")
+	}
 }
 
 // recordEnd keeps an end of QEMU that the driver did not ask for.

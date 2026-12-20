@@ -26,7 +26,7 @@ const (
 
 // errManualNetworkMissing: the account's 手动网络 is not there; its Desktop
 // does not open on the shared network instead (review S1, 2026-12-03).
-var errManualNetworkMissing = errors.New("打开 Claude Desktop 失败，原因是此账号的手动网络不存在。解决建议：在账号出口里选择代理节点或「跟随环境出口」。")
+var errManualNetworkMissing = usererror.Fail(openAccountDesktop, manualNetworkReason, manualNetworkNext, nil, usererror.ToolAccountExit)
 
 // desktopStartFailure reads what the guest's start script printed
 // (internal/cage claude-desktop-start.sh) before it failed (F1).
@@ -42,16 +42,16 @@ func desktopStartFailure(cause error, output string) *usererror.Failure {
 	case strings.Contains(output, "图形会话未能启动"):
 		return usererror.Because("原因是环境的桌面会话没有启动", "重启环境", cause, usererror.ToolRestart, usererror.ToolDiagnostics)
 	case strings.Contains(output, "等待凭据解锁通道超时"):
-		return usererror.Because("原因是 15 秒内没有等到登录解锁", "重试打开", cause, retry...)
+		return usererror.Because("原因是 15 秒内没有等到登录解锁", "重新打开", cause, retry...)
 	case strings.Contains(output, "密钥环未能解锁"):
 		// 「登录数据未改动」: a user fears losing the login here.
-		return usererror.Because("原因是 Claude Desktop 启动后退出，登录状态没有解锁（登录数据未改动）", "重试打开", cause, retry...)
+		return usererror.Because("原因是 Claude Desktop 启动后退出，登录状态没有解锁（登录数据未改动）", "重新打开", cause, retry...)
 	case strings.Contains(output, "Claude Desktop 启动超时"):
-		return usererror.Because("原因是 Claude Desktop 30 秒内没有完成启动", "重试打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
+		return usererror.Because("原因是 Claude Desktop 30 秒内没有完成启动", "重新打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
 	case errors.Is(cause, context.DeadlineExceeded):
-		return usererror.Because("原因是打开 Claude Desktop 超时（55 秒）", "重试打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
+		return usererror.Because("原因是打开 Claude Desktop 超时（55 秒）", "重新打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
 	}
-	return usererror.Unrecognized("", lastErrorLine(output), "重试打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog, usererror.ToolDiagnostics)
+	return usererror.Unrecognized("", lastErrorLine(output), "重新打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog, usererror.ToolDiagnostics)
 }
 
 // desktopInstallFailure: installing or updating Claude Desktop failed (F2),
@@ -116,15 +116,7 @@ func desktopReopenFailure(cause error) error {
 	if strings.Contains(cause.Error(), "失败，原因是") {
 		return cause
 	}
-	return usererror.Unrecognized("重新打开 Claude Desktop", lastErrorLine(cause.Error()), "重试打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
-}
-
-// desktopFilesStopped: Claude Desktop's file transfer has quit (F5).
-func desktopFilesStopped(output string) *usererror.Failure {
-	if !strings.Contains(output, "desktop file service state=failed") {
-		return nil
-	}
-	return usererror.Fail("传递文件", "原因是 Claude Desktop 的文件传递已停止", "重新打开 Claude Desktop", nil, usererror.ToolReopenDesktop)
+	return usererror.Unrecognized("重新打开 Claude Desktop", lastErrorLine(cause.Error()), "重新打开", cause, usererror.ToolOpenDesktop, usererror.ToolLog)
 }
 
 // fileRefusals are what the guest's file transfer answers when the user has

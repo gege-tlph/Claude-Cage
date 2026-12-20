@@ -134,14 +134,18 @@ func (s *Server) exitNodeName() string {
 }
 
 // dohUnavailableEvidence is the DNS check's evidence when the fixed DoH query
-// through the node failed: which endpoints, and how (P7).
-func dohUnavailableEvidence(cfg cage.Config, observation networkObservation) string {
+// through the node failed: which endpoints, and how (P7). A host agent that
+// does not say how leaves the configured endpoints.
+func dohUnavailableEvidence(cfg cage.Config, sample terminalNetworkSample) string {
+	if outage := cage.DNSOutage(sample.dnsFailures); outage != "" {
+		return "经所选节点用不了加密 DNS（" + outage + "）"
+	}
 	var hosts []string
 	for _, endpoint := range cfg.DNSEndpoints() {
 		hosts = append(hosts, cage.DNSHost(endpoint))
 	}
 	evidence := "经所选节点用不了加密 DNS（" + strings.Join(hosts, "、")
-	if detail := diagnosticFailureDetail(observation); detail != "" {
+	if detail := diagnosticFailureDetail(sample.DNS); detail != "" {
 		evidence += "，" + detail
 	}
 	return evidence + "）"

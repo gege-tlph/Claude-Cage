@@ -30,6 +30,10 @@ var (
 	readRelayGroupActive = managedproxy.ActiveMember
 )
 
+// proxyStoppedReason is why networking stays closed while the built-in proxy
+// the user stopped stays stopped (gateCloseReasons in safety-state.mjs).
+const proxyStoppedReason = "内置代理已停止"
+
 type proxyInput struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -768,7 +772,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		}
 	}
 	if action == "stop" {
-		if err = s.closeProxyGate("内置代理已停止"); err != nil {
+		if err = s.closeProxyGate(proxyStoppedReason); err != nil {
 			return err
 		}
 		s.mu.Lock()

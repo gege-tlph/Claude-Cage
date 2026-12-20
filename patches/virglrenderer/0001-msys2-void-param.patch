@@ -1,0 +1,16 @@
+MSYS2 MINGW-packages, mingw-w64-virglrenderer 1.3.0-1 (001-void-param.patch,
+SHA-256 234e25bdbc7bd40aad1af995d2186cf019ea48e6d3e4bbc3473efa0fc67d039c), unchanged.
+
+diff --git a/src/mesa/compat/c11/threads_win32.h b/src/mesa/compat/c11/threads_win32.h
+index 9f00d444..be25122b 100644
+--- a/src/mesa/compat/c11/threads_win32.h
++++ b/src/mesa/compat/c11/threads_win32.h
+@@ -175,7 +175,7 @@ static int impl_tss_dtor_register(tss_t key, tss_dtor_t dtor)
+     return 0;
+ }
+ 
+-static void impl_tss_dtor_invoke()
++static void impl_tss_dtor_invoke(void)
+ {
+     int i;
+     for (i = 0; i < EMULATED_THREADS_TSS_DTOR_SLOTNUM; i++) {

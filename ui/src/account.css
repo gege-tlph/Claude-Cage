@@ -448,7 +448,7 @@
 .account-workbench { display: contents; }
 .account-gate.account-veil {
   position: fixed;
-  inset: var(--titlebar-height, 0px) 0 0;
+  inset: 0;
   z-index: 100;
   height: auto;
   /* Thicker behind the panel, thinner towards the edges: the workbench's

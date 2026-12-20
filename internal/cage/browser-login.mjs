@@ -18,6 +18,17 @@ export function isClaudeSignIn(address, explicitLogin = false) {
   } catch { return false; }
 }
 
+// accountKey is an account's ID as a program named it, "" for anything else.
+export const accountKey = value => typeof value === "string" && /^[a-f0-9]{24}$/.test(value) ? value : "";
+
+// accountLink: a page a program opened (guest-open.sh) that belongs in an
+// account browser: a sign-in page (a CLI login names its request), or any
+// page of a program on an account's route, or the account's claude.ai home.
+export function accountLink(input) {
+  return Boolean(input.login || accountKey(input.route) || isClaudeSignIn(input.url) ||
+    accountKey(input.account) && (input.url === "https://claude.ai" || input.url === "https://claude.ai/"));
+}
+
 // Page.navigate answers only once the server starts to respond (#791). A
 // sign-in page behind a slow route can take longer than a browser command
 // may wait, while the window it opened is fine. Wait briefly so an immediate
@@ -35,16 +46,31 @@ export async function startNavigation(cdp, url, sessionId, { settle = 2000, limi
   if (!finished) navigation.catch(error => console.error(`Page navigation did not finish: ${formatCDPDiagnostic(error)}`));
 }
 
+// Pages whose address carries sign-in data: never remembered as the page to
+// reopen (upstream a60228382, 28286ba8e).
+export function isAccountLogin(url) {
+  return !!magicLinkPage(url) || isClaudeSignIn(url, true) ||
+    /^https:\/\/claude\.ai\/api\/challenge_redirect(?:[?#]|$)/.test(url) ||
+    /[?#]/.test(url) && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/i.test(url);
+}
+
 // Mail clients can open the link as an ordinary tab, outside a login target.
 export function magicLinkPage(address) {
   if (!/^https:\/\/claude\.(ai|com)\/(?:cai\/)?magic-link\/?(?:[?#]|$)/.test(address)) return "";
   return address.split(/[?#]/, 1)[0];
 }
 
+// Runs in a new isolated world of the top frame: the page's own globals and
+// wrappers never see the call.
+export async function evaluateIsolated(cdp, sessionId, expression) {
+  const { frameTree } = await cdp("Page.getFrameTree", {}, sessionId);
+  const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "" }, sessionId);
+  return cdp("Runtime.evaluate", { expression, contextId: executionContextId, returnByValue: true }, sessionId);
+}
+
 // Read only on request. No network interception, response bodies or polling.
 export async function verificationStatus(cdp, sessionId) {
-  const { result } = await cdp("Runtime.evaluate", {
-    expression: `(() => {
+  const { result } = await evaluateIsolated(cdp, sessionId, `(() => {
       if (!(${magicLinkPage})(location.href)) return 0;
       for (const entry of performance.getEntriesByType("resource").reverse()) {
         const url = new URL(entry.name);
@@ -52,9 +78,7 @@ export async function verificationStatus(cdp, sessionId) {
             url.pathname.endsWith("/verify_magic_link")) return entry.responseStatus;
       }
       return 0;
-    })()`,
-    returnByValue: true,
-  }, sessionId);
+    })()`);
   const status = result?.value;
   return Number.isInteger(status) && status >= 400 && status < 600 ? { status } : {};
 }
@@ -105,6 +129,13 @@ export class LoginBrowser {
     this.contexts = new Map();
     this.targets = new Map();
     this.accountProfiles = new Map();
+  }
+
+  // A sign-in target of this controller; pages an account route opens as
+  // ordinary browsing are not.
+  signIn(id) {
+    const entry = this.targets.get(id);
+    return Boolean(entry && !entry.external);
   }
 
   tab(raw, previous) {

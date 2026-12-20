@@ -157,15 +157,47 @@ def clean_environment(env=None):
     return {k: v for k, v in source.items() if not k.upper().startswith("CAGE_")}
 
 
+# Chromium keeps WebGL off on Mesa's software driver (llvmpipe). On a display
+# without a 3D device these allow it, with compositing and raster in software
+# (display-density.mjs, the workbench browser).
+SOFTWARE_GL_FLAGS = ["--ignore-gpu-blocklist", "--disable-gpu-compositing", "--disable-gpu-rasterization"]
+
+
+def display_has_gpu(display, heads_file="/run/gpu-display/heads.json",
+                    session_file="/usr/local/libexec/claude-desktop-session"):
+    # A GPU output draws with the host's GPU when gpu-display's listing says
+    # so. Any other display is a VNC server, with a 3D device only when it
+    # was started with a render node.
+    number = re.fullmatch(r":(\d+)(?:\.\d+)?", display or "")
+    try:
+        with open(heads_file, encoding="utf-8") as f:
+            listing = json.load(f)
+        if number and any(str(head.get("display")) == number.group(1) for head in listing.get("heads", [])):
+            return listing.get("accelerated") is not False
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    try:
+        with open(session_file, encoding="utf-8") as f:
+            return re.search(r"\s-rendernode\s", f.read()) is not None
+    except OSError:
+        return False
+
+
 def browser_flags(profile_dir, lang):
     # This is an interactive browser without a debugging transport. Keep
     # Chromium's own Blink defaults and isolate the account and network.
     flags = [
         "--user-data-dir=" + str(profile_dir),
         "--webrtc-ip-handling-policy=default_public_interface_only",
+        # CAGE_PROFILE_BROWSER_FLAGS
     ]
     if not native_language(lang):
         flags.append("--lang=" + lang)
+    # A renderer chosen in the environment profile, or WebGL turned off
+    # there, is left as chosen.
+    chosen = any(re.match(r"--(?:use-gl=|use-angle=|disable-webgl$|disable-3d-apis$)", flag) for flag in flags)
+    if not chosen and not display_has_gpu(os.environ.get("DISPLAY")):
+        flags += SOFTWARE_GL_FLAGS
     return flags
 
 
@@ -196,6 +228,10 @@ MAX_ADDRESS = 8192
 # Shown in the terminal when a page for an account cannot open: there is no
 # other browser it may use, as that would leave the account's route.
 ACCOUNT_BROWSER_CLOSED = "在账号浏览器中打开页面失败，原因是账号浏览器没有运行。解决建议：在账号卡片点「账号浏览器」后重试。"
+# Shown when the account's browser, started for the waiting page, failed.
+ACCOUNT_BROWSER_START_FAILED = "在账号浏览器中打开页面失败，原因是账号浏览器没能启动。解决建议：在账号卡片点「账号浏览器」，按提示处理后重新授权。"
+# account_opener's result for ACCOUNT_BROWSER_START_FAILED; the process exits 1.
+BROWSER_START_FAILED = 3
 
 
 def browser_address(address):
@@ -219,6 +255,17 @@ def send_account_address(path, address, login_id="", action="open"):
         connection.sendall(data)
         connection.shutdown(socket.SHUT_WR)
         return 0 if connection.recv(1) == b"1" else 1
+
+
+def browser_failure_time(account):
+    # linux-account-desktop.sh marks a failed start of this account's browser
+    # in its profile (a failed unit loses its runtime directory). Only a new
+    # mark counts, even one made while request_workbench was running.
+    marker = Path.home() / ".local/share/desktop-profiles" / account / "browser-start.failed"
+    try:
+        return marker.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def account_opener(args):
@@ -249,10 +296,14 @@ def account_opener(args):
     # opens. An interactive /login can outlive that browser by hours.
     if args[0] != "--stdin" and (not path.exists() or not login_id and sign_in(urlsplit(data))):
         browser_address(data)
+        previous_failure = browser_failure_time(account)
         requested = request_workbench("--account-id", account, "--account-browser")
         if requested and not path.exists():
             deadline = time.monotonic() + 45
             while not path.exists() and time.monotonic() < deadline:
+                failure = browser_failure_time(account)
+                if failure is not None and failure != previous_failure:
+                    return BROWSER_START_FAILED
                 time.sleep(0.1)
     return send_account_address(path, data, login_id)
 
@@ -282,6 +333,16 @@ def close_browser_windows(children):
             connection.sync()
     except (error.DisplayError, error.ConnectionClosedError):
         pass
+
+
+def browser_result(children):
+    """The session's result once its browser ended: 128 and the signal that
+    ended it, as a shell reports one, so the workbench can say so; 0 for a
+    browser that was closed."""
+    for child in children:
+        if child.returncode is not None and child.returncode < 0 and child.returncode != -signal.SIGTERM:
+            return 128 - child.returncode
+    return 0
 
 
 def serve_account_browser(browser_only):
@@ -368,6 +429,7 @@ def serve_account_browser(browser_only):
                 window.unlink(missing_ok=True)
             shown = alive
 
+    result = 0
     path = runtime / "account-browser.sock"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind(str(path))
@@ -396,6 +458,7 @@ def serve_account_browser(browser_only):
                     except (OSError, ValueError):
                         # A failed open closes this request without exposing its URL.
                         pass
+            result = browser_result(children)
         finally:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             path.unlink(missing_ok=True)
@@ -419,7 +482,7 @@ def serve_account_browser(browser_only):
                             child.wait(timeout=max(0, deadline - time.monotonic()))
                         except subprocess.TimeoutExpired:
                             break
-    return 0
+    return result
 
 
 def main(address):
@@ -455,6 +518,9 @@ if __name__ == "__main__":
             result = account_opener(args[1:])
             if result == 1:
                 print(ACCOUNT_BROWSER_CLOSED, file=sys.stderr)
+            elif result == BROWSER_START_FAILED:
+                print(ACCOUNT_BROWSER_START_FAILED, file=sys.stderr)
+                result = 1
             sys.exit(result)
         sys.exit(main(args[0]) if len(args) == 1 else 2)
     except (OSError, ValueError):

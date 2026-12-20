@@ -24,23 +24,31 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 	dir := t.TempDir()
 	for name, script := range map[string]string{
 		"dpkg-query": "#!/bin/sh\nprintf 'install ok installed\\n4.4212.0\\n'\n",
-		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then printf '%s\\n' \"$TEST_ACTIVE\"; else printf '%s\\n' \"$TEST_RESULT\"; fi\n",
+		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then printf '%s\\n' \"$TEST_ACTIVE\"; else printf 'Result=%s\\nExecMainStatus=%s\\nInvocationID=run1\\nActiveEnterTimestampMonotonic=%s\\n' \"$TEST_RESULT\" \"$TEST_STATUS\" \"$TEST_ENTERED\"; fi\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, tc := range []struct{ active, result, want string }{
-		{"failed", "oom-kill", "oom-kill"}, {"failed", "exit-code", ""}, {"active", "oom-kill", ""},
+	for _, tc := range []struct {
+		active, result, status, entered, want string
+		code                                  int
+	}{
+		{"failed", "oom-kill", "9", "7", "oom-kill", 9}, {"failed", "exit-code", "133", "7", "exit-code", 133}, {"failed", "success", "0", "7", "", 0},
+		{"failed", "timeout", "0", "0", "timeout", 0}, {"active", "oom-kill", "9", "7", "", 0},
+		// Closed, and slow to end.
+		{"closed", "timeout", "15", "7", "", 0},
 	} {
 		cmd := exec.Command("sh", "-c", claudeDesktopSnapshot)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+tc.active, "TEST_RESULT="+tc.result)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+strings.Replace(tc.active, "closed", "failed", 1), "TEST_RESULT="+tc.result, "TEST_STATUS="+tc.status, "TEST_ENTERED="+tc.entered)
 		out, err := cmd.CombinedOutput()
 		var state claudeDesktopState
 		if err != nil || json.Unmarshal(out, &state) != nil {
 			t.Fatalf("snapshot: %v %s", err, out)
 		}
-		if state.FailureReason != tc.want || state.Failed != (tc.active == "failed") || state.Running != (tc.active == "active") {
+		failed := tc.active == "failed"
+		if state.FailureReason != tc.want || state.FailureStatus != tc.code || state.Failed != failed || state.Running != (tc.active == "active") ||
+			(state.FailureID == "run1") != failed || (state.MemoryMiB > 0) != (failed && tc.result == "oom-kill") {
 			t.Fatalf("%+v: %+v", tc, state)
 		}
 	}
@@ -137,6 +145,23 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		}
 		if s.desktopCatalogRevision.Load() <= beforeRev {
 			t.Fatal("expected desktopCatalogRevision to advance after update")
+		}
+	})
+
+	t.Run("the-list-says-how-a-numbered-window-ended", func(t *testing.T) {
+		s, _ := setupServer(t)
+		crash := &desktopCrash{FailureID: "run1", FailureReason: "exit-code", FailureStatus: 137}
+		observed := map[string]desktopObservation{"default": {Crash: crash}, acctStopped: {Crash: crash}}
+		list, err := s.loadClaudeAccounts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The default Desktop's page reads its own (claude_desktop.go).
+		if got := observedDesktop(list, "default", observed["default"]); got.Crash != nil {
+			t.Fatalf("%+v", got.Crash)
+		}
+		if got := observedDesktop(list, acctStopped, observed[acctStopped]); got.Crash != crash || got.Running {
+			t.Fatalf("%+v", got)
 		}
 	})
 

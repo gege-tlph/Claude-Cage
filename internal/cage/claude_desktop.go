@@ -52,6 +52,10 @@ var desktopIdentity string
 //go:embed desktop-history.py
 var desktopHistory string
 
+// DesktopHistoryScript also runs on already-open displays, which can still
+// have an earlier helper installed when the controller is upgraded.
+func DesktopHistoryScript() string { return desktopHistory }
+
 //go:embed desktop-auth-browser.py
 var desktopAuthBrowser string
 

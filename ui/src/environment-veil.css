@@ -131,3 +131,11 @@
 .desktop-not-started .environment-veil-foot { gap: 10px; }
 .desktop-not-started .environment-veil-control { position: static; transform: none; margin-top: 0; display: flex; gap: 10px; }
 .desktop-not-started .environment-veil-foot > button.primary { min-height: 34px; }
+/* A failure's card in place of the title, the line and the button. The crab
+   stays where the waiting veil had it: the space above it is what half of the
+   normal content (207px) leaves. Too little room takes that space first, then
+   the page scrolls, so neither the card nor its buttons are cut off. */
+.environment-veil.with-card { justify-content: flex-start; overflow: auto; }
+.environment-veil.with-card::before { content: ""; flex: 0 1 calc(50% - 207px / 2); }
+.environment-veil.with-card > * { flex-shrink: 0; }
+.environment-veil.with-card > .failure-card { box-sizing: border-box; width: min(660px, 100%); margin-top: 24px; }

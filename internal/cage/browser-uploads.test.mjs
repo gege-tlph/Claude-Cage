@@ -81,3 +81,29 @@ test("a removed DOM input produces a recoverable cancellation", async (t) => {
   await assert.rejects(f.manager.finish(f.id), /Node/);
   assert.deepEqual(f.manager.snapshot(), []);
 });
+
+test("a dropped file reads the drop area in an isolated world, never the page's own", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "cage-uploads-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const calls = [];
+  const manager = new UploadManager({
+    directory,
+    cdp: async (method, params, sessionId) => {
+      calls.push({ method, params, sessionId });
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "top" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+      if (method === "Runtime.evaluate") return { result: { value: { width: 800, height: 600, x: 400, y: 300 } } };
+      return {};
+    },
+  });
+  const { id } = manager.start("tab-1", "session-1", { kind: "drop", x: 0.5, y: 0.25 });
+  await manager.receive(id, "a.txt", Readable.from([Buffer.from("a")]));
+  await manager.finish(id);
+  assert.deepEqual(calls.slice(0, 3).map(call => call.method), ["Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate"]);
+  assert.equal(calls[1].params.frameId, "top");
+  assert.equal(calls[2].params.contextId, 11);
+  const drops = calls.filter(call => call.method === "Input.dispatchDragEvent");
+  assert.deepEqual(drops.map(call => call.params.type), ["dragEnter", "dragOver", "drop"]);
+  assert.deepEqual([drops[2].params.x, drops[2].params.y], [400, 150]);
+  assert.ok(calls.every(call => call.sessionId === "session-1"));
+});

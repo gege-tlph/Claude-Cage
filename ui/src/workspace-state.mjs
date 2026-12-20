@@ -277,6 +277,19 @@ export function liveBrowserSnapshot(snapshot, previousActive) {
   return { ...snapshot, active: previous?.id || snapshot.tabs[0]?.id || "", focus: false };
 }
 
+// How long after the browser answered a page choice its states may still name
+// the page before it; the state that confirms the choice normally ends it.
+export const TAB_CHOICE_SETTLE = 2000;
+
+// Whether a browser state is older than choice, the page chosen last in this
+// window ({ id, until }): it names another page that the window already knew.
+// A page that just opened or asks for focus, and the loss of the chosen page,
+// are news and are followed.
+export function precedesTabChoice(snapshot, choice, known, now = Date.now()) {
+  return Boolean(choice && snapshot.active && snapshot.active !== choice.id && !snapshot.focus &&
+    now <= choice.until && known.has(snapshot.active) && snapshot.tabs.some(tab => tab.id === choice.id));
+}
+
 export function mergeBrowserTabs(previous, browserTabs) {
   const map = new Map(browserTabs.map((item) => [item.id, item]));
   const seen = new Set();

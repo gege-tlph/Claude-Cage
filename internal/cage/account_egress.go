@@ -20,6 +20,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	gvDNS "github.com/containers/gvisor-tap-vsock/pkg/services/dns"
 	"github.com/miekg/dns"
 )
@@ -41,6 +42,7 @@ type nodeListeners struct {
 }
 type nodeListener struct {
 	server   *http.Server
+	route    *nodeHandler
 	revision string
 	stop     context.CancelFunc
 }
@@ -113,7 +115,7 @@ func (m *nodeListeners) prepare(id string) error {
 	if m.routes == nil {
 		m.routes = map[string]*nodeListener{}
 	}
-	m.routes[id] = &nodeListener{server: server, revision: revision, stop: func() {
+	m.routes[id] = &nodeListener{server: server, route: route, revision: revision, stop: func() {
 		stop()
 		route.mu.Lock()
 		route.revokeLocked()
@@ -140,6 +142,20 @@ func (m *nodeListeners) refresh() {
 			m.mu.Unlock()
 		}
 	}
+}
+
+// failure is why the node's last check did not pass, nil when it passed or
+// none ended.
+func (m *nodeListeners) failure(id string) *NodeFailure {
+	m.mu.Lock()
+	listener := m.routes[id]
+	m.mu.Unlock()
+	if listener == nil {
+		return nil
+	}
+	listener.route.mu.Lock()
+	defer listener.route.mu.Unlock()
+	return listener.route.failure
 }
 
 func (m *nodeListeners) close() {
@@ -216,6 +232,13 @@ func saveNodeLocation(policyFile string, loc exitpolicy.Location) {
 	}
 }
 
+// exitRefusal is why an exit is refused that answered the probe: the message
+// of the policy it does not meet, which says nothing of this computer.
+type exitRefusal string
+
+func (e exitRefusal) Error() string { return string(e) }
+func (e exitRefusal) Unwrap() error { return ErrGateClosed }
+
 func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, options exitpolicy.LookupOptions) error {
 	ip, err := probeExitIP(ctx, raw, exitProbeReachabilityURL)
 	if err != nil {
@@ -237,7 +260,7 @@ func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, o
 		data, err := os.ReadFile(file)
 		if err == nil {
 			if json.Unmarshal(data, &saved) != nil || saved.Bound.Validate() != nil || saved.Bound.NeedsBinding() || saved.Bound.Mode != saved.Requested.Mode || saved.Bound.Scope != saved.Requested.Scope {
-				return errors.New("账号出口绑定记录无效")
+				return exitRefusal("账号出口绑定记录无效")
 			}
 			if saved.Requested == policy {
 				policy = saved.Bound
@@ -247,8 +270,8 @@ func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, o
 		}
 		if policy.NeedsBinding() {
 			bound := policy.BindMissing(loc)
-			if state, _ := bound.Evaluate(ip, &loc); state != exitpolicy.Passed {
-				return ErrGateClosed
+			if state, message := bound.Evaluate(ip, &loc); state != exitpolicy.Passed {
+				return exitRefusal(message)
 			}
 			saved.Requested, saved.Bound = policy, bound
 			data, _ = json.Marshal(saved)
@@ -258,10 +281,46 @@ func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, o
 			policy = bound
 		}
 	}
-	if result, _ := policy.Evaluate(ip, &loc); result != exitpolicy.Passed {
-		return ErrGateClosed
+	if result, message := policy.Evaluate(ip, &loc); result != exitpolicy.Passed {
+		return exitRefusal(message)
 	}
 	saveNodeLocation(file, loc)
+	return nil
+}
+
+// nodeVerifyLimit bounds one check of an account's exit.
+const nodeVerifyLimit = 20 * time.Second
+
+// NodeFailure is why an account's exit did not pass its check, for the host:
+// the account's sockets answer 「closed」 only. Reason goes on from 「原因是」
+// and may name the node as usererror.SelectedNode. Next is the advice when the
+// cause is not the node.
+type NodeFailure struct {
+	Reason string `json:"reason"`
+	Next   string `json:"next,omitempty"`
+}
+
+// nodeFailureOf is the failure in a check's error, nil when the error names no
+// cause the interface words: it can hold addresses and paths.
+func nodeFailureOf(err error) *NodeFailure {
+	if f, ok := usererror.AsFailure(err); ok && strings.HasPrefix(f.Reason, "原因是") {
+		failure := &NodeFailure{Reason: strings.TrimSpace(strings.TrimPrefix(f.Reason, "原因是"))}
+		if !f.Route {
+			failure.Next = f.Next
+		}
+		return failure
+	}
+	var refusal exitRefusal
+	if errors.As(err, &refusal) {
+		return &NodeFailure{Reason: string(refusal)}
+	}
+	var lookup *exitpolicy.LocationLookupError
+	if errors.As(err, &lookup) {
+		return &NodeFailure{Reason: "无法确认出口国家或地区"}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &NodeFailure{Reason: fmt.Sprintf("检查在 %d 秒内没有完成", int(nodeVerifyLimit.Seconds()))}
+	}
 	return nil
 }
 
@@ -281,6 +340,8 @@ type nodeHandler struct {
 	verifyDone  chan struct{}
 	monitoring  bool
 	active      int
+	// failure is the last check's while no permit follows it.
+	failure *NodeFailure
 	// window mirrors permit and checked for the reads and writes of open
 	// account connections, which must not wait on mu. It is replaced, under
 	// mu, whenever either changes.
@@ -377,7 +438,7 @@ func (n *nodeHandler) revokeLocked() {
 		n.revoke()
 		n.permit, n.revoke = nil, nil
 	}
-	n.checked, n.retryAt = time.Time{}, time.Time{}
+	n.checked, n.retryAt, n.failure = time.Time{}, time.Time{}, nil
 	n.publishLocked()
 }
 
@@ -460,7 +521,7 @@ func (n *nodeHandler) refresh(epoch uint64, previous context.Context, done chan 
 		if observed != epoch {
 			err = ErrGateClosed
 		} else {
-			check, cancel := context.WithTimeout(probe, 20*time.Second)
+			check, cancel := context.WithTimeout(probe, nodeVerifyLimit)
 			err = n.verify(check)
 			if err == nil {
 				err = check.Err()
@@ -488,7 +549,7 @@ func (n *nodeHandler) refresh(epoch uint64, previous context.Context, done chan 
 			return previous, nil
 		}
 		n.revokeLocked()
-		n.retryAt = now.Add(nodeFailureRetryDelay)
+		n.retryAt, n.failure = now.Add(nodeFailureRetryDelay), nodeFailureOf(err)
 		return nil, ErrGateClosed
 	}
 	if previous == nil {
@@ -502,7 +563,7 @@ func (n *nodeHandler) refresh(epoch uint64, previous context.Context, done chan 
 		}
 		n.permit, n.revoke = permit, revoke
 	}
-	n.checked, n.retryAt = now, time.Time{}
+	n.checked, n.retryAt, n.failure = now, time.Time{}, nil
 	n.publishLocked()
 	if previous != nil {
 		n.parent.mu.Lock()
@@ -652,8 +713,25 @@ func (c *GateClient) PrepareAccountNode(ctx context.Context, id string) (string,
 	return filepath.Join(filepath.Dir(c.record.Socket), "n-"+id), err
 }
 
+// AccountNodeError is a check of an account's exit that did not pass:
+// GateClosed when the environment's network is closed, so that the exit was
+// not checked, else Failure when the cause is known.
+type AccountNodeError struct {
+	GateClosed bool
+	Failure    *NodeFailure
+}
+
+func (e *AccountNodeError) Error() string {
+	if e.Failure != nil {
+		return e.Failure.Reason
+	}
+	return ErrGateClosed.Error()
+}
+func (e *AccountNodeError) Unwrap() error { return ErrGateClosed }
+
 // CheckAccountNode runs the same policy check a connection through this node
-// would run. It returns only readiness and does not select a different exit.
+// would run. It does not select a different exit. A refusal is an
+// AccountNodeError.
 func (c *GateClient) CheckAccountNode(ctx context.Context, id string) error {
 	socket, err := c.PrepareAccountNode(ctx, id)
 	if err != nil {
@@ -674,8 +752,16 @@ func (c *GateClient) CheckAccountNode(ctx context.Context, id string) error {
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		return ErrGateClosed
+	if response.StatusCode == http.StatusNoContent {
+		return nil
 	}
-	return nil
+	// A controller started by an older version knows no such command.
+	reply, err := c.exchange(ctx, &gateCommand{Action: "account-node-failure", Node: id})
+	if err != nil {
+		return &AccountNodeError{}
+	}
+	if reply.Mode != GateOpen {
+		return &AccountNodeError{GateClosed: true}
+	}
+	return &AccountNodeError{Failure: reply.NodeFailure}
 }

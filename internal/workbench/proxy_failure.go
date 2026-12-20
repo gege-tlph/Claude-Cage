@@ -339,13 +339,21 @@ func localImportConfirmExpired() error {
 }
 
 func importFailure(action string, err error) *usererror.Failure {
-	m := noImportableNodes.FindStringSubmatch(err.Error())
-	if m == nil {
-		return nil
-	}
 	lead := proxyActionLeads[action]
 	if lead == "" {
 		lead = "导入订阅"
+	}
+	// A failure the parser already named (native outbounds JSON) gets its
+	// step before the source records it.
+	if f, ok := usererror.AsFailure(err); ok {
+		if f.Lead == "" {
+			f.Lead = usererror.LeadOf(lead)
+		}
+		return f
+	}
+	m := noImportableNodes.FindStringSubmatch(err.Error())
+	if m == nil {
+		return nil
 	}
 	reason := "原因是 " + m[1] + " 个节点都没能导入"
 	next := "核对节点配置后重新导入"

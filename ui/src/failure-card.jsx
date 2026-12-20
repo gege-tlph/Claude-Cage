@@ -7,6 +7,8 @@ import { isRemoteClient } from "./client-context.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { SafetyChecklistContext } from "./safety-message";
+import { failureLead } from "./window-failure.mjs";
+import { usePrivacyMask } from "./privacy-mask.mjs";
 import { TOOL_CANCELED } from "./failure-flows.mjs";
 import "./failure-card.css";
 
@@ -37,6 +39,8 @@ const TOOLS = {
   "update-tools": { label: "更新环境工具", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   "settings:network": { label: "网络与代理", icon: <Globe2 size={15} />, settings: true },
   "settings:dns": { label: "加密 DNS", icon: <SlidersHorizontal size={15} />, settings: true },
+  // The account's card in Claude 账号管理, its 设置 open (main.jsx).
+  "account-exit": { label: "账号出口", icon: <SlidersHorizontal size={15} />, settings: true },
   "settings:project": { label: "环境与恢复", icon: <RotateCcw size={15} />, settings: true },
   "settings:resources": { label: "计算资源", icon: <Cpu size={15} />, settings: true },
   reapply: { label: "重新应用", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
@@ -51,6 +55,10 @@ const TOOLS = {
   "interface-auto": { label: "改回自动", icon: <RefreshCw size={15} />, busy: "应用中", waits: true },
   "open-desktop": { label: "打开 Claude Desktop", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "reopen-desktop": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
+  // The account browser or the numbered Desktop that did not open, on its
+  // own page (window-failure.mjs).
+  "reopen-browser": { label: "重新打开", icon: <Globe2 size={15} />, busy: "打开中", waits: true },
+  "reopen-instance": { label: "重新打开", icon: <AppWindow size={15} />, busy: "打开中", waits: true },
   "install-desktop": { label: "安装 Claude Desktop", icon: <Download size={15} />, busy: "安装中", waits: true },
   "update-desktop": { label: "更新 Claude Desktop", icon: <Download size={15} />, busy: "更新中", waits: true },
   "repair-desktop": { label: "修复 Claude Desktop", icon: <Wrench size={15} />, busy: "修复中", waits: true },
@@ -159,9 +167,11 @@ function Unbroken({ text }) {
 // send a request wait (the backend would refuse them); 诊断包, the log, the
 // checklist and the settings stay (button audit A4).
 // onClose: a card the page lets the user put away (the Desktop page's
-// install failure, which shows nowhere else) ends its tools with 关闭.
+// install failure, which shows nowhere else) ends its tools with 关闭, on
+// their first line also where they take two.
 export function FailureCard({ failure, onTool, hide = [], compact = false, labels = {}, busy = false, onClose }) {
   const tr = useTranslation();
+  const masked = usePrivacyMask();
   const [detoured, setDetoured] = useState(false);
   const level = ICON_STATE[failure.level] ? failure.level : "error";
   let tools = (failure.tools || []).filter((name) => TOOLS[name] && !hide.includes(name));
@@ -171,20 +181,23 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
     return onTool?.(name);
   };
   const reason = namedReason(failure, tr);
+  const lead = failure.lead && (failureLead(failure, masked, tr) || localizeBackendMessage(failure.lead, tr));
   return <section className={`failure-card${compact ? " compact" : ""}`} data-level={level} role="alert">
     <StatusIcon state={ICON_STATE[level]} size={compact ? 18 : 20} className="failure-card-icon" />
     <p className="failure-card-lead">
-      {failure.lead && <b>{localizeBackendMessage(failure.lead, tr)}</b>}
-      {reason && <>{failure.lead ? tr("，") : ""}<Unbroken text={reason} /></>}
+      {lead && <b>{lead}</b>}
+      {reason && <>{lead ? tr("，") : ""}<Unbroken text={reason} /></>}
       {failure.raw && <span className="failure-card-raw">{tr("（最后一条错误：{0}）", failure.raw)}</span>}
     </p>
-    {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), failure.lead && localizeBackendMessage(failure.lead, tr))}</p>}
+    {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), lead)}</p>}
     {failure.next && <p className="failure-card-next">
       <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
     </p>}
     {(tools.length > 0 || onClose) && <div className="failure-card-tools">
-      {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
-      {onClose && <button type="button" onClick={onClose}>{tr("关闭")}</button>}
+      {tools.length > 0 && <div className="failure-card-steps">
+        {tools.map((name, index) => <ToolButton key={name} name={name} primary={index === 0} onTool={runTool} labels={labels} held={busy} />)}
+      </div>}
+      {onClose && <button type="button" className="failure-tool" onClick={onClose}>{tr("关闭")}</button>}
     </div>}
   </section>;
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { backendMessageKeys, localizeBackendMessage } from "./backend-message.mjs";
-import { formatMessage } from "./message-catalog.mjs";
+import { formatMessage, setMessages, translate } from "./message-catalog.mjs";
 import { httpErrorMessage, nativeFailureMessage } from "./error-message.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -28,6 +28,11 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     `订阅更新移除或跳过了当前出口或中转节点 "HK-01"：节点未包含在更新中；原配置已保留，请先应用其他节点再更新`,
     "已导入 18 个节点，跳过 34 个",
     "订阅服务器返回 HTTP 403",
+    // Why an account's exit did not pass (internal/workbench accountExitFailure).
+    "原因是所选节点没有通过出口检查",
+    "原因是所选节点没有通过出口检查：出口位于中国大陆",
+    "原因是所选节点没有通过出口检查：连不上本机代理核心",
+    "原因是账号出口没有通过出口检查：无法确认出口国家或地区",
     "环境存储目录已不存在：E:\CageData",
     "环境存储不可用，请重新连接原磁盘：E:\CageData",
     "测速失败：代理核心返回 HTTP 504",
@@ -151,4 +156,34 @@ test("every job message and setup progress label from the backend is translated 
   ]) {
     assert.equal(localizeBackendMessage(message, localize), english);
   }
+});
+
+test("a cause with values reads on after the exit that did not pass its check", () => {
+  setMessages(JSON.parse(read("./locales/en.json")));
+  try {
+    const why = "原因是所选节点没有通过出口检查：";
+    assert.equal(localizeBackendMessage(why + "检查在 20 秒内没有完成", translate), "the selected node didn't pass the exit check: the check didn't finish within 20 seconds");
+    assert.equal(localizeBackendMessage(why + "3 个出口检测服务都没有返回出口（HTTP 502）", translate),
+      "the selected node didn't pass the exit check: none of the 3 exit check services returned an exit (HTTP 502)");
+    assert.equal(localizeBackendMessage(why + "代理节点拒绝了连接（端口没有开放）", translate),
+      "the selected node didn't pass the exit check: the proxy node refused the connection (its port isn't open)");
+    // A cause that names an adapter in Chinese keeps the name.
+    assert.match(localizeBackendMessage(why + "连接代理节点超时（端口没有应答），本机网卡「以太网」接管了默认路由", translate),
+      /^the selected node didn't pass the exit check: connecting to .*以太网/);
+  } finally {
+    setMessages(null);
+  }
+});
+
+test("encrypted DNS that does not work names every endpoint with its reason", (t) => {
+  setMessages(JSON.parse(read("./locales/en.json")));
+  t.after(() => setMessages({}));
+  assert.equal(localizeBackendMessage("原因是经所选节点用不了加密 DNS（203.0.113.1 查询超时）"),
+    "encrypted DNS doesn't work through the selected node (203.0.113.1: queries timed out)");
+  assert.equal(localizeBackendMessage("经所选节点用不了加密 DNS（1.1.1.1、dns.example 查询超时，9.9.9.9 返回 SERVFAIL，8.8.8.8 返回 HTTP 403）"),
+    "Encrypted DNS doesn't work through the selected node (1.1.1.1, dns.example: queries timed out, 9.9.9.9: answered SERVFAIL, 8.8.8.8: answered HTTP 403)");
+  for (const reason of ["TLS 握手失败", "连接被中断", "连接失败", "响应不完整", "响应无法解析", "查询失败"])
+    assert.doesNotMatch(localizeBackendMessage(`经所选节点用不了加密 DNS（1.1.1.1 ${reason}）`), /\p{Script=Han}|（/u, reason);
+  // A host agent that gives no reasons: the endpoints alone.
+  assert.equal(localizeBackendMessage("原因是经所选节点用不了加密 DNS（1.1.1.1、8.8.8.8）"), "encrypted DNS doesn't work through the selected node (1.1.1.1、8.8.8.8)");
 });

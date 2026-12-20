@@ -668,7 +668,7 @@ func TestAgentLocationFailureReturnsOnlyMeasuredIPAndKeepsGateClosed(t *testing.
 	})
 	physicalProxyInterface = func(context.Context) (string, error) { return "en0", nil }
 	const ip = "8.8.4.4"
-	probeEnvironmentLocation = func(ctx context.Context, _ cage.Config, _ Preferences) (Location, error) {
+	probeEnvironmentLocation = func(ctx context.Context, _ cage.Config, _ exitpolicy.LookupOptions) (Location, error) {
 		client := &http.Client{Transport: browserTransport(func(*http.Request) (*http.Response, error) {
 			return locationResponse(429, "private-provider-body"), nil
 		})}

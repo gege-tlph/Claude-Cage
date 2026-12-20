@@ -309,14 +309,19 @@ type desktopAppState struct {
 	Version   string `json:"version,omitempty"`
 	Previous  string `json:"previous_version,omitempty"`
 	Running   bool   `json:"running"`
-	Failed    bool   `json:"failed"`
+	// Ending: the application has ended and its session is closing. Whether
+	// that was a failure is known once it has closed.
+	Ending bool `json:"ending,omitempty"`
+	Failed bool `json:"failed"`
 	// Fullscreen: the session keeps the application's windows in full
 	// screen, and its screen gets no F11.
 	Fullscreen bool `json:"fullscreen,omitempty"`
 	// FailureReason is oom-kill when the system ended the application to free
 	// memory, otherwise systemd's Result (exit-code, signal, timeout, …).
 	// FailureStatus: the main process's exit status or signal number.
-	// MemoryMiB: the environment's memory, for an oom-kill.
+	// MemoryMiB: the environment's memory, for an oom-kill. FailureID: the
+	// run that failed, a new one for every start.
+	FailureID     string `json:"failure_id,omitempty"`
 	FailureReason string `json:"failure_reason,omitempty"`
 	FailureStatus int    `json:"failure_status,omitempty"`
 	MemoryMiB     int    `json:"memory_mib,omitempty"`
@@ -344,25 +349,31 @@ except (OSError, ValueError):
     pass
 unit = 'desktop-' + instance + '.service'
 state = run('systemctl', 'is-active', unit)
-result, status, memory = '', 0, 0
+result, status, memory, failed_run = '', 0, 0, ''
 if state == 'failed':
-    shown = dict(line.split('=', 1) for line in run('systemctl', 'show', '--property=Result,ExecMainStatus', unit).splitlines() if '=' in line)
+    shown = dict(line.split('=', 1) for line in run('systemctl', 'show', '--property=Result,ExecMainStatus,InvocationID,ActiveEnterTimestampMonotonic', unit).splitlines() if '=' in line)
     result = shown.get('Result', '')
+    # It had opened, then took too long to close: it was closed.
+    if result == 'timeout' and shown.get('ActiveEnterTimestampMonotonic', '0') != '0':
+        state = 'inactive'
+if state == 'failed':
+    failed_run = shown.get('InvocationID', '')
     status = int(shown.get('ExecMainStatus') or 0) if (shown.get('ExecMainStatus') or '0').isdigit() else 0
     try:
         memory = int(next(line.split()[1] for line in open('/proc/meminfo') if line.startswith('MemTotal:'))) // 1024
     except (OSError, StopIteration, ValueError, IndexError):
         pass
 print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'version': record.get('version', ''),
-    'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'failed': state == 'failed',
-    'failure_reason': result if result != 'success' else '', 'failure_status': status,
+    'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'ending': state == 'deactivating', 'failed': state == 'failed',
+    'failure_id': failed_run, 'failure_reason': result if result != 'success' else '', 'failure_status': status,
     'memory_mib': memory if result == 'oom-kill' else 0}))
 APP_STATE`
 
 // desktopAppsRunning tells which of the named applications run, for the
 // sidebar's entries: apps is a comma-separated list of plugin/app keys.
 // Unknown or disabled ones are left out; every one is false while the
-// environment is down. One guest call reads them all.
+// environment is down. One guest call reads them all. openings names, by
+// application, the opening under way and the last one that failed.
 func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 	var targets []desktopAppTarget
 	for _, key := range strings.Split(r.URL.Query().Get("apps"), ",") {
@@ -374,7 +385,7 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 			targets = append(targets, t)
 		}
 	}
-	reply := map[string]bool{}
+	reply := map[string]any{}
 	for _, t := range targets {
 		reply[t.key()] = false
 	}
@@ -398,7 +409,31 @@ func (s *Server) desktopAppsRunning(w http.ResponseWriter, r *http.Request) {
 	for i, t := range targets {
 		reply[t.key()] = i < len(lines) && strings.TrimSpace(lines[i]) == "active"
 	}
+	reply["openings"] = s.desktopAppOpenings(targets)
 	jsonReply(w, reply)
+}
+
+// desktopAppOpening is an application's opening as its row in the sidebar
+// marks it: State is "opening" or "failed".
+type desktopAppOpening struct {
+	Op    string `json:"op"`
+	State string `json:"state"`
+}
+
+func (s *Server) desktopAppOpenings(targets []desktopAppTarget) map[string]desktopAppOpening {
+	openings := map[string]desktopAppOpening{}
+	for _, t := range targets {
+		op := s.desktopAppOps.snapshot(t.id)
+		if op.action != "start" {
+			continue
+		}
+		state := "failed"
+		if op.busy {
+			state = "opening"
+		}
+		openings[t.key()] = desktopAppOpening{Op: op.id, State: state}
+	}
+	return openings
 }
 
 // desktopApp serves one plugin application: its state, the jobs on it and,
@@ -839,10 +874,10 @@ func (s *Server) runDesktopAppSupport(ctx context.Context, t desktopAppTarget) e
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return ctx.Err()
 			}
-			return usererror.Fail("打开 "+t.app.Title, "原因是准备桌面会话超时（60 秒）", "重试打开", ctx.Err(), usererror.ToolOpenApp, usererror.ToolDiagnostics)
+			return usererror.Fail("打开 "+t.app.Title, "原因是准备桌面会话超时（60 秒）", "重新打开", ctx.Err(), usererror.ToolOpenApp, usererror.ToolDiagnostics)
 		}
 		diagnostics.Log("warn", "desktop-app", "support failed: "+lastErrorLine(output.String()))
-		f := usererror.Unrecognized("打开 "+t.app.Title, lastErrorLine(output.String()), "重试打开", err, usererror.ToolOpenApp, usererror.ToolDiagnostics)
+		f := usererror.Unrecognized("打开 "+t.app.Title, lastErrorLine(output.String()), "重新打开", err, usererror.ToolOpenApp, usererror.ToolDiagnostics)
 		f.StuckAt("准备桌面会话")
 		return f
 	}
@@ -895,9 +930,9 @@ func desktopAppSessionFailure(title, action string, cause error, output string) 
 	case strings.Contains(output, "desktop-app-record-invalid"):
 		return usererror.Fail(lead, "原因是 "+title+" 的安装记录无效", "更新 "+title, cause, usererror.ToolUpdateApp)
 	case errors.Is(cause, context.DeadlineExceeded):
-		return usererror.Fail(lead, "原因是打开超时（"+fmt.Sprint(int(cage.ClaudeDesktopOpenTimeout.Seconds()))+" 秒）", "重试打开", cause, usererror.ToolOpenApp, usererror.ToolDiagnostics)
+		return usererror.Fail(lead, "原因是打开超时（"+fmt.Sprint(int(cage.ClaudeDesktopOpenTimeout.Seconds()))+" 秒）", "重新打开", cause, usererror.ToolOpenApp, usererror.ToolDiagnostics)
 	}
-	return usererror.Unrecognized(lead, lastErrorLine(output), "重试打开", cause, usererror.ToolOpenApp, usererror.ToolUpdateApp, usererror.ToolDiagnostics)
+	return usererror.Unrecognized(lead, lastErrorLine(output), "重新打开", cause, usererror.ToolOpenApp, usererror.ToolUpdateApp, usererror.ToolDiagnostics)
 }
 
 // desktopAppInstallFailure: installing or updating the application failed,

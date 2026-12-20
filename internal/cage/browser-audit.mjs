@@ -10,6 +10,11 @@ import { collectDeviceObservation } from "./device-observation.mjs";
 // A close fails mostly while the browser hangs, so the retry runs beside the
 // audit with a short limit per command: waiting for it would push the audit
 // past the host's limit and leave more pages behind (review R12).
+//
+// A settings page whose creation timed out has no ID: Chromium can still open
+// it afterwards (#1722). Its URL stays excluded, and the retries look the page
+// up by that URL and close it; until then the URL stays excluded, also when
+// the page has not appeared yet.
 const leftoversFor = new WeakMap();
 const retries = new WeakMap();
 const retryLimit = 1500;
@@ -24,11 +29,19 @@ function leftovers(exclusions) {
 // browser or a timeout does not match: those keep the record.
 const gone = (error) => /^No target with given id found|^Failed to find browser context with id/.test(error?.message || "");
 
+// A command the browser did not answer in time, which it may still carry out.
+const timedOut = (error) => commandTimeout.test(error?.message || "") || error?.code === "cdp_timeout";
+
+// A close returns false when there was nothing to close yet: the record stays.
 async function closeLeftovers(cdp, exclusions) {
   const list = leftovers(exclusions);
+  // One target list per retry, for the pages known only by their URL.
+  let listed;
+  const pages = () => (listed ??= cdp("Target.getTargets", {}, undefined, retryLimit)
+    .then(({ targetInfos }) => targetInfos || []));
   for (const [key, close] of [...list]) {
     try {
-      await close(cdp);
+      if ((await close(cdp, pages)) === false) continue;
     } catch (error) {
       if (!gone(error)) continue;
     }
@@ -36,6 +49,20 @@ async function closeLeftovers(cdp, exclusions) {
     exclusions.delete(key);
   }
 }
+
+// closePageAt closes the pages open at url, a settings page that opened after
+// its creation timed out.
+const closePageAt = (url) => async (cdp, pages) => {
+  const found = (await pages()).filter((target) => target.url === url);
+  for (const { targetId } of found) {
+    try {
+      await cdp("Target.closeTarget", { targetId }, undefined, retryLimit);
+    } catch (error) {
+      if (!gone(error)) throw error;
+    }
+  }
+  return found.length > 0;
+};
 
 // retryLeftovers starts one retry at a time and returns it, for tests.
 export function retryLeftovers(cdp, exclusions) {
@@ -74,9 +101,12 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
   const url = `about:blank#cage-settings-${randomUUID()}`;
   // Target events can arrive before the createTarget reply.
   exclusions.add(url);
-  let targetId;
+  let targetId, late = false;
   try {
-    ({ targetId } = await openSettingsTarget(cdp, url));
+    ({ targetId } = await openSettingsTarget(cdp, url).catch((error) => {
+      late = timedOut(error);
+      throw error;
+    }));
     const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }, undefined, settingsReadTimeout);
     const response = await cdp("Runtime.evaluate", {
       expression: `(async () => {
@@ -106,7 +136,8 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
         // Keep a page whose close failed excluded; the next audit retries.
         leftovers(exclusions).set(url, (cdp) => cdp("Target.closeTarget", { targetId }, undefined, retryLimit));
       }
-    } else exclusions.delete(url);
+    } else if (late) leftovers(exclusions).set(url, closePageAt(url));
+    else exclusions.delete(url);
   }
 }
 

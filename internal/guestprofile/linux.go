@@ -72,6 +72,9 @@ func (p *Profile) Linux(script string) string {
 			continue
 		}
 		script = strings.ReplaceAll(script, `"--no-first-run",`, `"--no-first-run", `+fmt.Sprintf("%q", flag)+",")
+		// The account browser (desktop-auth-browser.py) starts without
+		// --no-first-run (upstream 984141f8) and takes them at its marker.
+		script = strings.ReplaceAll(script, "# CAGE_PROFILE_BROWSER_FLAGS", fmt.Sprintf("%q", flag)+", # CAGE_PROFILE_BROWSER_FLAGS")
 	}
 	return script
 }

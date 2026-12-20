@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,49 @@ func TestRequestRoundTrip(t *testing.T) {
 	}
 	if err := Clear(dir); err != nil {
 		t.Fatalf("second Clear: %v", err)
+	}
+}
+
+func TestCrashes(t *testing.T) {
+	blob := Request{Heads: 8, Width: 1280, Height: 800, Renderer: RendererZink, Blob: true, Host: "GPU A|windows 1"}
+	plain, software, d3d12 := blob, blob, blob
+	plain.Blob, software.Software, d3d12.Renderer = false, true, RendererD3D12
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		request Request
+		code    uint32
+		want    bool
+	}{
+		{"failed assertion or abort()", blob, 0xc0000409, true},
+		{"access violation", blob, 0xc0000005, true},
+		{"breakpoint", blob, 0x80000003, true},
+		{"abort() of the older C runtime", blob, 3, true},
+		{"the guest powered off", blob, 0, false},
+		{"an error QEMU names, or a forced stop", blob, 1, false},
+		{"a forced stop from PowerShell", blob, 0xffffffff, false},
+		{"the Windows session ends", blob, 0xc000013a, false},
+		{"the Windows session has ended", blob, 0xc0000142, false},
+		{"crash without blob memory", plain, 0xc0000409, false},
+		{"crash of the software display", software, 0xc0000409, false},
+		{"crash of the D3D12 display", d3d12, 0xc0000409, false},
+	} {
+		dir := t.TempDir()
+		if err := RecordCrash(dir, c.request, c.code, at); err != nil {
+			t.Fatal(err)
+		}
+		crash, ok := LastCrash(dir)
+		if ok != c.want || ok && crash != (Crash{Request: blob, Code: c.code, Time: at}) {
+			t.Errorf("%s: %+v, %v", c.name, crash, ok)
+		}
+		for range 2 {
+			if err := ForgetCrash(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, ok := LastCrash(dir); ok {
+			t.Errorf("%s: kept after ForgetCrash", c.name)
+		}
 	}
 }
 
@@ -126,5 +170,71 @@ func TestUsed(t *testing.T) {
 	}
 	if Used(dir, time.Now().Add(time.Hour)) {
 		t.Fatal("an older attempt counted")
+	}
+}
+
+// Without Blob every request gives the device, display, environment and
+// request file it gave before Blob existed.
+func TestBlobOff(t *testing.T) {
+	for _, c := range []struct {
+		r      Request
+		device string
+	}{
+		{Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink}, "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+		{Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A"}, "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+		{Request{Heads: 8, Width: 1280, Height: 800, Software: true}, "virtio-gpu-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800"},
+	} {
+		if got := Device(c.r); got != c.device {
+			t.Fatalf("Device(%+v) = %q", c.r, got)
+		}
+		if env := Env(c.r); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, MeasureMapCacheEnv) }) {
+			t.Fatalf("Env(%+v) = %v", c.r, env)
+		}
+		dir := t.TempDir()
+		if err := Set(dir, c.r); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, requestFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "blob") {
+			t.Fatalf("request file %s", data)
+		}
+	}
+}
+
+func TestBlob(t *testing.T) {
+	r := Request{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererZink, Blob: true}
+	if got := Device(r); got != "virtio-gpu-gl-pci,id=cage-gpu,max_outputs=8,xres=1280,yres=800,blob=on,hostmem=1024M" {
+		t.Fatal(got)
+	}
+	if got := Display(r); got != "sdl,gl=core,window-close=off" {
+		t.Fatal(got)
+	}
+	plain := r
+	plain.Blob = false
+	if env := Env(r); !slices.Equal(env, append(Env(plain), "VIRGL_WIN32_MEASURE_MAP_CACHE=1")) {
+		t.Fatal(env)
+	}
+	dir := t.TempDir()
+	if err := Set(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Get(dir); !ok || got != r {
+		t.Fatalf("Get = %+v, %v", got, ok)
+	}
+	// Blob is zink's alone: D3D12 and the 2D device ignore it.
+	for _, other := range []Request{
+		{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Adapter: "GPU A", Renderer: RendererD3D12, Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Software: true, Blob: true},
+		{Heads: 8, Width: 1280, Height: 800, Renderer: RendererZink, Software: true, Blob: true},
+	} {
+		without := other
+		without.Blob = false
+		if Device(other) != Device(without) || !slices.Equal(Env(other), Env(without)) {
+			t.Fatalf("%+v: %q %v", other, Device(other), Env(other))
+		}
 	}
 }

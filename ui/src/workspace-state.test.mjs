@@ -4,6 +4,7 @@ import {
   batchCloseRows,
   isClientProjectPath,
   liveBrowserSnapshot,
+  precedesTabChoice,
   mergeBrowserTabs,
   splitTab,
   paneDropSide,
@@ -207,6 +208,27 @@ test("a delayed focus for a closed download popup keeps the selected page and do
   assert.equal(liveBrowserSnapshot({ ...stale, tabs: [] }, "report").active, "");
   const next = { ...stale, active: "oldest" };
   assert.equal(liveBrowserSnapshot(next, "report"), next);
+});
+
+test("a browser state sent before the last page choice does not bring the earlier page back", () => {
+  const tabs = [{ id: "home" }, { id: "neighbour" }];
+  const known = new Set(["home", "neighbour"]);
+  const choice = { id: "home", until: Infinity };
+  const late = { active: "neighbour", focus: false, tabs };
+  assert.equal(precedesTabChoice(late, choice, known), true);
+  // The poll's answer carries no focus.
+  assert.equal(precedesTabChoice({ active: "neighbour", tabs }, choice, known), true);
+  // Confirmed, or nothing chosen.
+  assert.equal(precedesTabChoice({ ...late, active: "home" }, choice, known), false);
+  assert.equal(precedesTabChoice(late, null, known), false);
+  // News: a page that asks for focus, one that just opened, the chosen page gone, no page left.
+  assert.equal(precedesTabChoice({ ...late, focus: true }, choice, known), false);
+  assert.equal(precedesTabChoice({ ...late, active: "popup", tabs: [...tabs, { id: "popup" }] }, choice, known), false);
+  assert.equal(precedesTabChoice({ ...late, tabs: [tabs[1]] }, choice, known), false);
+  assert.equal(precedesTabChoice({ active: "", focus: false, tabs: [] }, choice, known), false);
+  // Answered and never confirmed: the browser's states count again.
+  assert.equal(precedesTabChoice(late, { id: "home", until: 1000 }, known, 1000), true);
+  assert.equal(precedesTabChoice(late, { id: "home", until: 1000 }, known, 1001), false);
 });
 
 test("orderedTabs puts a tab a page opened right after that page and its earlier ones", () => {

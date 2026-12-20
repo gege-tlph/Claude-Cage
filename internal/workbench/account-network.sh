@@ -48,7 +48,7 @@ id=${0%/open}; id=${id##*/}
 [[ $id =~ ^[a-f0-9]{24}$ ]]
 args=(--route-id "$id")
 while [[ $# -ge 3 ]]; do
-  [[ $1 == --account-id || $1 == --login-id ]] && [[ $2 =~ ^[a-f0-9]{24}$ ]] || exit 2
+  [[ $1 == --account-id || $1 == --login-id || $1 == --desktop-id ]] && [[ $2 =~ ^[a-f0-9]{24}$ ]] || exit 2
   args+=("$1" "$2"); shift 2
 done
 opener=(sudo nsenter --net=/proc/1/ns/net setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups /usr/local/bin/xdg-open "${args[@]}")

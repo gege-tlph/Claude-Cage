@@ -146,6 +146,17 @@ code, pre, kbd, samp {
 .safety-summary.open > svg {
   color: var(--success);
 }
+/* Open but unwell (加密 DNS 不可用): the warning's color, still. */
+.safety-summary.warning {
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
+  background: color-mix(in srgb, var(--warning) 5%, var(--chrome));
+}
+.safety-summary.warning > svg {
+  color: var(--warning);
+}
+.safety-summary .safety-next > span {
+  color: var(--muted);
+}
 .safety-summary > div {
   flex: 1;
 }
@@ -241,6 +252,29 @@ code, pre, kbd, samp {
 .safety-check .check-remedy {
   margin-top: 5px;
   color: var(--strong);
+}
+/* A check with its state only (safety-state.mjs stateCheck): the summary's
+   line without details, its state level with the 通过 above. */
+.safety-check > .safety-check-line {
+  display: grid;
+  grid-template-columns: 18px 1fr auto 14px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.safety-check-line strong {
+  color: var(--strong);
+  font-size: 0.9286rem;
+  font-weight: 500;
+}
+.safety-check-line span {
+  font-size: 0.8571rem;
+}
+.safety-check.passed .safety-check-line > svg {
+  color: var(--success);
+}
+.safety-check.warning .safety-check-line > svg {
+  color: var(--warning);
 }
 .safety-empty {
   padding: 14px;
@@ -2665,6 +2699,10 @@ svg {
   background: var(--success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
+.status-dot.warning {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
+}
 .status-dot.checking {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
@@ -3517,6 +3555,9 @@ svg {
 /* Status uses a check shape and text as well as the existing success token. */
 .environment-shield.healthy {
   color: var(--success);
+}
+.environment-shield.warning {
+  color: var(--warning);
 }
 .environment-summary {
   display: flex;

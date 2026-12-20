@@ -49,12 +49,13 @@ function UDPMark() {
   </span>;
 }
 
-// NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops when it does
+// NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」, its shield warning while
+// the network is open but unwell (加密 DNS 不可用). The place drops when it does
 // not fit; the privacy mask leaves it (it hides addresses only). The popup
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton). On an open
 // network whose line does not reach Anthropic, that takes the place's place.
-export function NetworkChip({ label, healthy, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+export function NetworkChip({ label, healthy, warning, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -63,7 +64,7 @@ export function NetworkChip({ label, healthy, place, anthropic, exitLines, timez
   return <>
     <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <EnvironmentShield size={14} healthy={healthy} />
+      <EnvironmentShield size={14} healthy={healthy} warning={warning} />
       <span className="status-network-state">{label}</span>
       {unreachable
         ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
@@ -99,7 +100,7 @@ export function NetworkChip({ label, healthy, place, anthropic, exitLines, timez
       </MenuGroup>
       <div className="status-menu-sep" />
       <button type="button" className="popup-menu-item" onClick={close(onSafety)}>
-        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} /></span><span>{tr("网络检查")}</span>
+        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} warning={warning} /></span><span>{tr("网络检查")}</span>
       </button>
       <button type="button" className="popup-menu-item" onClick={close(onNetworkSettings)}>
         <Settings2 size={14} /><span>{tr("网络设置")}</span>

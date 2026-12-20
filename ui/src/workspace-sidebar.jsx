@@ -35,10 +35,12 @@ import { WorkspaceTabs } from "./workspace-tabs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
+import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
+import { DesktopRowStatus } from "./desktop-row-status";
 import {
   canAddProject, canDesktopAction, canManageTerminals, canNewTerminal, canOpenBrowserPage, canOpenDesktopPage, canOpenEditor, canReadSessions,
   canRefreshProjectFiles, canRenameDesktop, canShowDesktop, canUseBrowser, projectMenuItems,
@@ -313,6 +315,7 @@ export function WorkspaceSidebar({
   onClaudeWeb,
   onClaudeDesktop,
   defaultDesktopRunning,
+  defaultDesktopOpening = "",
   onDefaultDesktopStop,
   accountDesktops,
   onDesktopRename,
@@ -390,7 +393,7 @@ export function WorkspaceSidebar({
     if (activeWorkspace)
       setCollapsed((previous) => ({ ...previous, [activeWorkspace]: false }));
   }, [active, activeWorkspace]);
-  const healthy = ready && network.mode === "open";
+  const healthy = networkHealthy(network, ready);
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
   const mainSidebar = (
@@ -454,6 +457,7 @@ export function WorkspaceSidebar({
             renamable={canRenameDesktop(availability)}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
+            defaultOpening={defaultDesktopOpening}
             onDefault={onClaudeDesktop}
             onDefaultStop={onDefaultDesktopStop}
             onRename={onDesktopRename}
@@ -467,7 +471,7 @@ export function WorkspaceSidebar({
             >
               <Monitor size={17} />
               Claude Desktop
-              {defaultDesktopRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
+              <DesktopRowStatus working={defaultDesktopOpening === "opening"} failed={defaultDesktopOpening === "failed"} running={defaultDesktopRunning} />
             </button>
             {defaultDesktopRunning && onDefaultDesktopStop && (
               <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
@@ -495,7 +499,7 @@ export function WorkspaceSidebar({
             {plugins && <HostPluginsNav open={plugins.open} onOpen={plugins.onOpen} />}
             {onTailscale && <button className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`} aria-current={tailscaleOpen ? "page" : undefined} onClick={onTailscale} aria-label={tr("打开 Tailscale")}><Network size={17} />Tailscale</button>}
             {plugins?.pages?.length > 0 && <PluginPagesNav pages={plugins.pages} selected={plugins.pageOpen} floatingOpen={plugins.floatingOpen}
-              running={plugins.running} closing={plugins.closing} onOpen={plugins.onView} onStop={plugins.onStopApp} onData={plugins.onAppData} />}
+              running={plugins.running} openings={plugins.openings} closing={plugins.closing} onOpen={plugins.onView} onStop={plugins.onStopApp} onData={plugins.onAppData} />}
           </>
         )}
       </nav>
@@ -787,7 +791,7 @@ export function WorkspaceSidebar({
       <div className="sidebar-bottom">
         <div className="sidebar-footer-actions">
           <AccountMenu onSettings={onSettings} onStatus={onAccountStatus}
-            environment={{ mode: network.mode, label: healthy ? tr("环境运行正常") : runtimeLabel }} />
+            environment={{ mode: networkDot(network), label: healthy ? tr("环境运行正常") : ready && network.warning ? tr(network.label) : runtimeLabel }} />
           {updateAction}
         </div>
       </div>

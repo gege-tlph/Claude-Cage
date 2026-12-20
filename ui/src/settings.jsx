@@ -9,9 +9,6 @@ import { LanguageSettings } from "./language-settings";
 import { clientKeyboard, getClientContext, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
 import { shortcut, usesControl } from "./platform.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { CageLogo } from "./cage-logo.jsx";
-import { ProductName } from "./product-name.jsx";
 import {
   Bell,
   ChevronDown,
@@ -20,7 +17,6 @@ import {
   Check,
   RotateCcw,
   ChevronLeft,
-  House,
   Settings,
   SlidersHorizontal,
   Palette,
@@ -53,8 +49,10 @@ import { EnvironmentDeviceReset } from "./environment-device-reset";
 import { ResourceSettings } from "./resources";
 import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
-import { useTranslation } from "./interface-language.mjs";
+import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
+import { StatusIcon } from "./status-icon";
+import { languageExitList } from "./language-exit.mjs";
 const sectionGroups = [
   [
     ["account", "账户", UserRound],
@@ -90,7 +88,6 @@ export function SettingsPanel({
   status,
   workspace = "",
   onClose,
-  onHome,
   onSaved,
   onConfirm,
   initialSection = "keyboard",
@@ -151,23 +148,36 @@ export function SettingsPanel({
   // went back may be far above them.
   const failureView = useRef(null);
   useEffect(() => { if (reverted) failureView.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [reverted]);
-  // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs).
+  // 加密 DNS, opened by a failure's 「加密 DNS」 button (failure-flows.mjs);
+  // the checklist's 检查加密 DNS also checks it (dnsCheckRequest).
   const dnsSection = useRef(null), advancedSection = useRef(null);
+  const [dnsCheckRequest, setDNSCheckRequest] = useState(0);
   const sidebar = useRef(null);
   // Counts the ← clicks refused while changes wait; the submit bar flashes.
   const [attention, setAttention] = useState(0);
   useSidebarEdge(sidebar);
+  // While 网络与代理 is loading, the sections after the proxy block are
+  // hidden (proxy.css): the scroll waits for 加密 DNS to show, up to 5 s.
   const openDNS = () => {
     setSection("network");
     setTimeout(() => {
       if (!dnsSection.current) return;
       if (advancedSection.current) advancedSection.current.open = true;
       dnsSection.current.open = true;
-      dnsSection.current.scrollIntoView({ block: "nearest" });
+      const until = Date.now() + 5000;
+      const reveal = () => {
+        const shown = dnsSection.current;
+        if (shown?.getClientRects().length) shown.scrollIntoView({ block: "nearest" });
+        else if (shown && Date.now() < until) requestAnimationFrame(reveal);
+      };
+      reveal();
     }, 0);
   };
   useEffect(() => {
-    const show = (event) => { if (event.detail === "dns") openDNS(); };
+    const show = (event) => {
+      if (event.detail === "dns" || event.detail === "dns-check") openDNS();
+      if (event.detail === "dns-check") setDNSCheckRequest((request) => request + 1);
+    };
     window.addEventListener("cage-settings-section", show);
     return () => window.removeEventListener("cage-settings-section", show);
   }, []);
@@ -212,16 +222,11 @@ export function SettingsPanel({
     setError("");
     setFailure(null);
   };
-  // home: the Cage lite logo in the title bar leaves for 首页, as it does on
-  // the workbench; ‹ leaves for the page settings was opened from.
-  const close = async (home = false) => {
-    const leave = () => {
-      onClose();
-      if (home === true) onHome?.();
-    };
+  // ‹ leaves for the page settings was opened from.
+  const close = async () => {
     if (submitting) return;
     if (status.job?.running && jobId) {
-      leave();
+      onClose();
       return;
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
@@ -238,7 +243,7 @@ export function SettingsPanel({
         confirm: "放弃修改",
       }))
     )
-      leave();
+      onClose();
   };
   // carryOnAfter starts the environment when a failed start sent the user
   // here and it is still stopped; the settings page then closes.
@@ -517,6 +522,9 @@ export function SettingsPanel({
   const currentLoc = probe || status.location;
   // The privacy mask (#804) also covers the exit shown here.
   const masked = usePrivacyMask();
+  // 与出口国家不一致 is about the saved language: not shown while it or
+  // 自动语言 waits to be applied.
+  const languageExits = settingChanged("auto_language", draft, current) || settingChanged("browser_language", draft, current) ? [] : current.language_exit || [];
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -538,40 +546,19 @@ export function SettingsPanel({
       previous?.focus?.();
     };
   }, []);
-  // With the Windows App's own title bar, the title bar keeps the workbench's
-  // logo row and the logo is the way out (to 首页), so settings needs no ‹ of
-  // its own there; 设置 stays at the top of the sidebar.
-  const titleSlot = document.documentElement.dataset.windowFrame === "custom" ? document.getElementById("titlebar-slot") : null;
-  const settingsHeading = titleSlot ? <>
-    {createPortal(<div className="titlebar-start">
-      <button id="settings-back" type="button" className="sidebar-brand titlebar-brand"
-        aria-label={tr("首页")} title={tr("首页")} onClick={() => close(true)}>
-        <CageLogo className="brand-logo" />
-        <ProductName />
-      </button>
-      {/* Where the workbench has its sidebar toggle: the way back, in sight. */}
-      <button type="button" className="icon-button titlebar-sidebar-toggle titlebar-home"
-        aria-label={tr("返回")} title={tr("返回")} onClick={() => close(true)}>
-        <House size={16} />
-      </button>
-    </div>, titleSlot)}
-    <h2>{tr("设置")}</h2>
-  </> : <>
-    <button
-      id="settings-back"
-      className="back-to-workspace"
-      aria-label={tr("返回")}
-      title={tr("返回")}
-      onClick={() => close()}
-    >
-      <ChevronLeft size={20} />
-    </button>
-    <h2>{tr("设置")}</h2>
-  </>;
   return (
     <section className="settings-page" aria-label={tr("设置")}>
       <aside ref={sidebar} className="settings-sidebar">
-        {settingsHeading}
+        <button
+          id="settings-back"
+          className="back-to-workspace"
+          aria-label={tr("返回")}
+          title={tr("返回")}
+          onClick={() => close()}
+        >
+          <ChevronLeft size={20} />
+        </button>
+        <h2>{tr("设置")}</h2>
         <nav aria-label={tr("设置分组")}>
           {sectionGroups.map((group, groupIndex) => (
             <div className="settings-nav-group" key={groupIndex}>
@@ -764,7 +751,7 @@ export function SettingsPanel({
                             placeholder="https://…/dns-query"
                           />
                         </DNSField>
-                        <SettingsDNSCheck draft={draft} update={update} disabled={busy} />
+                        <SettingsDNSCheck draft={draft} update={update} disabled={busy} request={dnsCheckRequest} />
                         <label>
                           {tr("节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）")}
                           <textarea
@@ -949,6 +936,14 @@ export function SettingsPanel({
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>{tr("网页首选语言")}</strong>
+                      {/* Judged by the backend on the saved language; the hover
+                          list names each exit it does not match. */}
+                      {languageExits.length > 0 && (
+                        <small className="settings-row-state" title={languageExitList(languageExits, tr, masked, activeInterfaceLanguage())}>
+                          <StatusIcon state="warn" size={14} />
+                          {tr("与出口国家不一致")}
+                        </small>
+                      )}
                     </div>
                     <div className="settings-row-control">
                       <InlineSelect

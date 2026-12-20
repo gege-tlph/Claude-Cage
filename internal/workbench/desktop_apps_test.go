@@ -508,6 +508,11 @@ func TestDesktopMaintenanceProxyChecksOriginPerRequest(t *testing.T) {
 		{"codex-app", "CONNECT", codex + ":443", true},
 		{"antigravity-app", "CONNECT", metadata + ":443", true},
 		{"antigravity-app", "CONNECT", archive + ":443", true},
+		{"adspower-app", "CONNECT", "api.adspower.com:443", true},
+		{"adspower-app", "CONNECT", "version-v2.adspower.net:443", true},
+		{"adspower-app", "CONNECT", "app-global.adspower.net:443", false},
+		{"adspower-app", "CONNECT", "api.adspower.com:80", false},
+		{"", "CONNECT", "version-v2.adspower.net:443", false},
 		{"", "CONNECT", codex + ":443", false},
 		{"", "CONNECT", metadata + ":443", false},
 		{"codex-app", "CONNECT", archive + ":443", false},
@@ -672,8 +677,19 @@ func TestDesktopAppOpenAndCloseRunBesideJobs(t *testing.T) {
 	if op := s.desktopAppOps.snapshot(id); !op.busy || op.action != "start" || op.message != "正在打开 Antigravity…" || op.failure != nil {
 		t.Fatalf("busy state %+v", op)
 	}
+	// The sidebar's read names the opening, then what became of it.
+	target, _ := s.desktopAppTarget("antigravity-app", "antigravity")
+	opening := func() desktopAppOpening {
+		return s.desktopAppOpenings([]desktopAppTarget{target})["antigravity-app/antigravity"]
+	}
+	if got := opening(); got.State != "opening" || got.Op != first.ID {
+		t.Fatalf("opening %+v", got)
+	}
 	close(release)
 	waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy })
+	if got := opening(); got.State != "" {
+		t.Fatalf("opened %+v", got)
+	}
 
 	s.desktopAppOpRunner = func(context.Context, desktopAppTarget, string) error {
 		return errors.New("ssh: exit status 255")
@@ -684,6 +700,16 @@ func TestDesktopAppOpenAndCloseRunBesideJobs(t *testing.T) {
 	op := waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy && op.failure != nil })
 	if op.failure.Lead != "关闭 Antigravity 失败" || op.failure.Next != "重启环境" || !slices.Contains(op.failure.Tools, usererror.ToolRestart) || slices.Contains(op.failure.Tools, usererror.ToolLog) {
 		t.Fatalf("stop failure %+v", op.failure)
+	}
+	if got := opening(); got.State != "" {
+		t.Fatalf("a failed closing is no opening: %+v", got)
+	}
+	if w := request(s, "POST", path+"start", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", w.Code, w.Body.String())
+	}
+	failed := waitDesktopAppOp(t, s, id, func(op desktopAppOpStatus) bool { return !op.busy && op.failure != nil })
+	if got := opening(); got.State != "failed" || got.Op != failed.id {
+		t.Fatalf("a failed opening: %+v", got)
 	}
 
 	s.setJobForTest(Job{ID: "stop-1", Kind: "stop", Running: true})

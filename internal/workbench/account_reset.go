@@ -488,7 +488,7 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 // template) and the logs stay.
 var accountDataFiles = []string{
 	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
-	"host-cli-account.json", "codex-desktop-projects.json", "network-intent.json",
+	"host-cli-account.json", accountDisplaysFile, "codex-desktop-projects.json", "network-intent.json",
 	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
 	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
 }

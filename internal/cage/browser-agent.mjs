@@ -8,7 +8,7 @@ import http from "node:http";
 import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
+import { LoginBrowser, accountKey, accountLink, formatCDPDiagnostic, isAccountLogin, isClaudeSignIn, magicLinkPage, startNavigation, verificationStatus } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
@@ -18,7 +18,7 @@ import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOp
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { LoadingPoll } from "./browser-loading.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated, startBrowserCompositor } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, displayHasGPU, outputFlags, outputsAccelerated, startBrowserCompositor, webGLFlags } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -48,8 +48,9 @@ try {
 } catch {}
 function rememberSelection() {
   const tab = targets.get(activeId);
-  // An email sign-in link is not reopened at the next start (eeda42c2).
-  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !magicLinkPage(tab.url))
+  // A page whose address carries sign-in data is not reopened at the next
+  // start (eeda42c2; challenge_redirect: upstream a60228382).
+  if (tab && !tab.login && !tab.incognito && !tab.routeScoped && !isAccountLogin(tab.url))
     try {
       writeFileSync(selectionFile, JSON.stringify({ url: tab.url }), {
         mode: 0o600,
@@ -128,6 +129,11 @@ const flags = [
   // written before this service starts.
   `--lang=${process.env.BROWSER_LANG || "en-US"}`,
 ];
+let displayServer = "";
+try {
+  displayServer = readFileSync("/etc/systemd/system/browser-display.service", "utf8");
+} catch {}
+flags.push(...webGLFlags(flags, displayHasGPU(gpuOutputs, displayServer)));
 const freshProfile = !existsSync("/home/cage-browser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
 const compositor = startBrowserCompositor(displayAtStart);
@@ -146,6 +152,13 @@ let navigation = { id: "", back: false, forward: false }, navigationSequence = 0
 const auditExclusions = new Set();
 const auditCreations = new Set(), deferredTargetInfo = new Map();
 let openingTargets = 0;
+// With account browsers (a virtual machine environment) every Claude sign-in
+// page opens in one; the workbench writes this setting at each start.
+const accountBrowsers = config.account_browsers === true;
+// Pages held for the workbench to open in an account browser (/open-link).
+const accountLinks = new Map();
+// Without account browsers a sign-in opens in a login context of this browser,
+// which keeps each account's cookies here between sign-ins.
 const loginBrowser = new LoginBrowser(cdp, new AccountLoginCookies("/home/cage-browser/LoginProfiles"));
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
 const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });
@@ -171,7 +184,7 @@ const browserWheel = new BrowserWheel({
   pointer: pointerProbe,
   activity: displayActivity,
   target: async () => {
-    if (!ready || !targets.has(activeId) || splitView || inspectors.size || !visibility.visible) return null;
+    if (!ready || !targets.has(activeId) || splitView || inspectors.size || !visibility.visible || signInTab(activeId)) return null;
     return session(activeId).catch(() => null);
   },
 });
@@ -479,6 +492,10 @@ async function applyTabColorScheme(sessionId) {
     features: [{ name: "prefers-color-scheme", value: browserTheme }],
   }, sessionId).catch(() => {});
 }
+// A sign-in page and its popups: the session only navigates and reads page
+// state. No injected observer, no frame auto-attach, no file chooser
+// interception, no media emulation, and the wheel stays the display's.
+const signInTab = id => Boolean(targets.get(id)?.login) || loginBrowser.signIn(id);
 async function session(id, timeout = 12000) {
   if (!targets.has(id)) throw new Error("Tab no longer exists");
   if (!sessions.has(id))
@@ -487,6 +504,7 @@ async function session(id, timeout = 12000) {
       cdp("Target.attachToTarget", { targetId: id, flatten: true }, undefined, timeout).then(async (r) => {
         uploadSessions.set(r.sessionId, id);
         await cdp("Page.enable", {}, r.sessionId, timeout);
+        if (signInTab(id)) return r.sessionId;
         await cdp("Page.setInterceptFileChooserDialog", { enabled: true }, r.sessionId, timeout);
         await browserClipboard.attach(r.sessionId, id).then(result => {
           if (result?.skipped.length) console.warn("Browser copy observer skipped a modified or replaced document; reload the page to enable copy buttons.");
@@ -1122,6 +1140,40 @@ const server = http.createServer(async (req, res) => {
       res.end('{"ok":true}');
       return;
     }
+    // A page a program opened (guest-open.sh) that belongs in an account
+    // browser: every Claude sign-in page, and every page of a program on an
+    // account's route. With account browsers it is held here for the
+    // workbench, which opens it in the account's browser; only its ID
+    // crosses the event stream. Without a workbench to take it, it opens
+    // nowhere.
+    if (req.url === "/open-link" && accountBrowsers && accountLink(input)) {
+      if (!events.size || accountLinks.size >= 32) {
+        res.writeHead(409);
+        res.end("{}");
+        return;
+      }
+      const id = randomUUID();
+      const url = checkedURL(input.url);
+      const timer = setTimeout(() => accountLinks.delete(id), 30_000);
+      timer.unref();
+      accountLinks.set(id, { url, route: accountKey(input.route), account: accountKey(input.account), desktop: input.desktop === true, timer });
+      for (const stream of events) stream.write("event: account-link\ndata: " + JSON.stringify({ id }) + "\n\n");
+      res.end('{"ok":true}');
+      return;
+    }
+    // The workbench takes a held page once.
+    if (req.url === "/take-link") {
+      const link = accountLinks.get(input.id);
+      if (!link) {
+        res.writeHead(404);
+        res.end("{}");
+        return;
+      }
+      accountLinks.delete(input.id);
+      clearTimeout(link.timer);
+      res.end(JSON.stringify({ url: link.url, route: link.route, account: link.account, desktop: link.desktop }));
+      return;
+    }
     // An account's browser asked to open (desktop-auth-browser.py): only
     // the display's ID crosses the event stream; sign-in links stay in the
     // account's display (b1b9c671).
@@ -1203,9 +1255,15 @@ const server = http.createServer(async (req, res) => {
         try { return await vault.request(input); }
         catch (error) { return { vaultError: error.message }; }
       }
+      // Without account browsers (a server container) a program's sign-in
+      // page, and an account's page, open in a login context here. A page
+      // the user opens from the workbench (/new without an account) is an
+      // ordinary tab, a sign-in page too.
       const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
-      if (req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
-        const external = req.url === "/new" && !isClaudeSignIn(input.url);
+      const program = req.url === "/open-link";
+      const loginOpen = req.url === "/login-open" || program && Boolean(input.login);
+      if (loginOpen || (req.url === "/new" || program) && (input.route || accountHome) || program && isClaudeSignIn(input.url)) {
+        const external = !loginOpen && !isClaudeSignIn(input.url);
         openingTargets++;
         try {
           return await loginBrowser.open(input.login || randomUUID(), input.url, async tab => {
@@ -1288,12 +1346,13 @@ const server = http.createServer(async (req, res) => {
           rmSync(themeFile, { force: true });
         }
         displaySettings.setTheme(browserTheme);
-        await Promise.allSettled([...sessions.values()].map(async pendingSession => applyTabColorScheme(await pendingSession)));
+        await Promise.allSettled([...sessions].filter(([id]) => !signInTab(id)).map(async ([, pendingSession]) => applyTabColorScheme(await pendingSession)));
         return { ok: true, variant: browserTheme };
       }
       if (req.url === "/resize")
         return resizeDisplay(input.width, input.height, input.scale);
       if (req.url === "/new") return newTab(input.url || undefined, input.incognito === true);
+      if (program) return newTab(input.url || undefined);
       if (req.url === "/editor") return editor(input.workspace || config.workspace);
       if (req.url === "/editor-restart") return restartEditor(input.workspace);
       if (req.url === "/ime") {

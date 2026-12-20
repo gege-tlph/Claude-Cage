@@ -899,6 +899,18 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	if selection.ID == "" && selection.Subject == "" {
 		selection.GuestID = ""
 	}
+	// A conversation of a card waiting for 更换绑定账号 does not resume until
+	// the change is confirmed; one of a card changed that way resumes under
+	// the card's current login (resumeSelection).
+	if existing != "" && record.Account == selection {
+		if a := list.find(selection.ID); a != nil && a.Source == "managed" && a.Status == "changed" && a.guestID() == selection.GuestID {
+			return "", nil, errClaudeNeedsLogin
+		}
+		selection = list.resumeSelection(selection)
+		if selection != record.Account {
+			record.AccountFailure = ""
+		}
+	}
 	prefix, err := mobileLaunchArgs(launcher, selection)
 	if err != nil {
 		return "", nil, err
