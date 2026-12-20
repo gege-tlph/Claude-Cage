@@ -1,8 +1,9 @@
 // The avatar menu (account.jsx AccountMenu; mock B, 695d9f45):
 // its items in their groups and order; 账户, 密码保险箱, 已归档会话, 设置 and
 // 关于 open their settings sections; 外观 and 语言 switch in place with the
-// menu open, and are saved; the line under the name names only a state to
-// mind; the footer has no 设置 button of its own; the menu keeps within the
+// menu open, and are saved; the words after the name are only a state to
+// mind; the row is one line in the links' columns, a long name cut within it;
+// the footer has no 设置 button of its own; the menu keeps within the
 // footer's edges; 退出 Cage lite only with the native bridge, quitting
 // through cageWorkbenchAction("quit").
 import assert from "node:assert/strict";
@@ -54,10 +55,19 @@ try {
   assert.equal(await footer.getByRole("button", { name: /^设置/ }).count(), 0, "the footer still has a 设置 button");
   assert.equal(await footer.locator("svg.lucide-settings").count(), 0, "the footer still has a gear");
   assert.deepEqual(await footer.getByRole("button").evaluateAll((all) => all.map((b) => b.className)), ["account-trigger"]);
-  // A plain account: the name alone, no 本地账户 under it.
-  assert.equal(await trigger.locator(".account-trigger-name small").count(), 0, "a line under the name of a plain account");
+  // A plain account: the name alone, no 本地账户 after it.
+  assert.equal(await trigger.locator(".account-trigger-name small").count(), 0, "words after the name of a plain account");
   assert.equal((await trigger.innerText()).includes("本地账户"), false);
   assert.equal((await trigger.locator(".account-trigger-name").innerText()).trim(), "林间工作室");
+  // Lower than a link, the avatar and the name in the links' columns.
+  const link = page.locator(".sidebar-navigation .sidebar-link").first();
+  const place = async (locator) => { const b = await locator.boundingBox(); return { ...b, center: b.x + b.width / 2 }; };
+  const textLeft = (locator) => locator.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); return Math.min(...[...range.getClientRects()].filter((r) => r.width).map((r) => r.left)); });
+  const name = trigger.locator(".account-trigger-name strong");
+  assert.ok((await place(trigger)).height < (await place(link)).height, "the account row is not lower than a link");
+  assert.ok(Math.abs((await place(trigger.locator(".account-avatar"))).center - (await place(link.locator("svg").first())).center) <= 1, "the avatar is not under the links' icons");
+  const linkText = await link.evaluate((el) => { const range = document.createRange(); const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(); range.selectNodeContents(text); return range.getBoundingClientRect().left; });
+  assert.ok(Math.abs(await textLeft(name) - linkText) <= 1, "the name is not under the links' text");
 
   // The items, their groups and order.
   let menu = await openAccountMenu(page);
@@ -211,7 +221,7 @@ try {
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
 
-// A trusted computer (no password): 受信任的本机 under the name; 设置账户密码 in
+// A trusted computer (no password): 受信任的本机 after the name; 设置账户密码 in
 // place of 锁定, to 设置 › 账户.
 ({ browser, page, state, errors } = await createWorkbench({
   beforeNavigate: async (_page, fixture) => { fixture.account.trusted_local = true; },
@@ -220,6 +230,9 @@ try {
   const trigger = accountMenuTrigger(page);
   assert.equal(await trigger.locator(".account-trigger-name small").innerText(), "受信任的本机");
   assert.equal((await trigger.innerText()).includes("本地账户"), false);
+  // On the name's line.
+  const [own, state1] = [await trigger.locator("strong").boundingBox(), await trigger.locator("small").boundingBox()];
+  assert.ok(state1.x >= own.x + own.width && state1.y < own.y + own.height && state1.y + state1.height > own.y, "受信任的本机 is not on the name's line");
   const menu = await openAccountMenu(page);
   assert.deepEqual((await layout(menu)).at(-1), ["menuitem 设置账户密码", "menuitem 退出 Cage lite"]);
   assert.equal(await menu.getByRole("menuitem", { name: "锁定 Cage lite", exact: true }).count(), 0);
@@ -229,4 +242,24 @@ try {
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
 
-console.log(`PASS: avatar menu items and order, sections, 外观 and 语言 in place and saved, name line, no footer 设置, within the footer, 退出 only with the bridge (shots: ${output})`);
+// A long name with a state and an update: all within the footer, the name cut,
+// the state whole, the update's disc smaller than the avatar.
+const update = { phase: "available", currentVersion: "0.3.3", latestVersion: "0.3.4" };
+({ browser, page, state, errors } = await createWorkbench({
+  nativeRequest: async (body) => (body?.action === "appUpdate" ? update : null),
+  beforeNavigate: async (_page, fixture) => { Object.assign(fixture.account, { trusted_local: true, username: "a-very-long-account-name-that-does-not-fit" }); },
+}));
+try {
+  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("cage-app-update", { detail })), update);
+  const footer = page.locator(".sidebar-footer-actions"), trigger = accountMenuTrigger(page), disc = footer.locator(".app-update-button");
+  await disc.waitFor();
+  const [bottom, row, round, avatar] = await Promise.all([page.locator(".sidebar-bottom"), trigger, disc, trigger.locator(".account-avatar")].map((item) => item.boundingBox()));
+  assert.ok(row.x + row.width <= round.x && round.x + round.width <= bottom.x + bottom.width, "the long name pushes the update out of the sidebar");
+  assert.ok(round.width < avatar.width, "the update's disc is not smaller than the avatar");
+  const cut = (selector) => trigger.locator(selector).evaluate((el) => el.scrollWidth > el.clientWidth);
+  assert.deepEqual([await cut("strong"), await cut("small")], [true, false], "the name is to be cut, the state is not");
+  await shot(page, "row-long-name");
+  assert.deepEqual(errors, []);
+} finally { await browser.close(); }
+
+console.log(`PASS: avatar menu items and order, sections, 外观 and 语言 in place and saved, one-line row, long name, no footer 设置, within the footer, 退出 only with the bridge (shots: ${output})`);

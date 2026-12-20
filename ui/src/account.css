@@ -188,39 +188,51 @@
 .account-menu-root {
   display: contents;
 }
+/* One line, lower than the sidebar's links, in their columns: the avatar
+   under their icons, the name under their text. */
 .account-trigger {
   border: 0;
   background: transparent;
   flex: 1;
   min-width: 0;
+  min-height: 32px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border-radius: 9px;
-  color: var(--ink);
+  gap: 8px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--sidebar-ink, var(--ink));
   text-align: left;
 }
+.account-trigger .account-avatar { width: 20px; height: 20px; font-size: 11px; }
 .account-trigger:hover,
 .account-trigger[aria-expanded="true"] {
   background: var(--selected);
 }
+/* The name, and after it a state to mind; a long name gives way first. */
 .account-trigger-name {
   display: flex;
   flex: 1;
   min-width: 0;
-  flex-direction: column;
-  gap: 3px;
+  align-items: baseline;
+  gap: 8px;
 }
-.account-trigger-name strong {
-  font-size: 13px;
-  font-weight: 550;
+.account-trigger-name:has(small) {
+  display: grid;
+  grid-template-columns: fit-content(max(45%, calc(100% - 5.5rem))) minmax(0, 1fr);
+}
+.account-trigger-name > * {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.account-trigger-name strong {
+  font-size: 0.9286rem;
+  font-weight: 500;
+}
 .account-trigger-name small {
-  font-size: 11px;
+  font-size: 0.7857rem;
   color: var(--muted);
 }
 /* Floats above the account row, as wide as it, instead of taking a row of
@@ -323,8 +335,6 @@
   background: color-mix(in srgb, var(--strong) 16%, transparent);
   box-shadow: none;
 }
-/* Without a line under it the name sits in the middle of the row. */
-.account-trigger-name:not(:has(small)) { justify-content: center; }
 .account-settings {
   max-width: 560px;
 }
@@ -413,7 +423,7 @@
 
 /* Points up while closed and turns down as the menu opens, like the
    status bar's network item (12-08). */
-.account-trigger > svg { flex: none; transition: transform 160ms var(--ease-out, ease-out); }
+.account-trigger > svg { flex: none; color: var(--muted); transition: transform 160ms var(--ease-out, ease-out); }
 .account-trigger[aria-expanded="false"] > svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .account-trigger > svg { transition: none; } }
 
@@ -421,8 +431,8 @@
 
 /* The environment's state on the avatar (option B). */
 .account-avatar-status { position: relative; display: inline-flex; flex: none; }
-/* 11px: at 9 the colour inside the ring was 5px, too small to read (12-11). */
-.account-status-dot { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
+/* 6px of colour inside the ring: 5px was too small to read (12-11). */
+.account-status-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--sidebar, var(--paper)); box-shadow: none !important; }
 /* The ring takes the button's own fill while hovered or open. */
 .account-trigger:hover .account-status-dot,
 .account-trigger[aria-expanded="true"] .account-status-dot { border-color: var(--selected); }
