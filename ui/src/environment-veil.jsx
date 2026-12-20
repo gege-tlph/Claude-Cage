@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Power, RefreshCw } from "lucide-react";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
@@ -21,8 +21,10 @@ import "./environment-veil.css";
 // icon: an application's own picture in place of the crab, on the pages of
 // that application; the crab comes back if the picture does not load.
 // card: what opened here and failed (failure-card.jsx), in place of the title,
-// the line and the button; the crab keeps its place. Every page that opens
-// something shows its failure this way.
+// the line and the button; the crab keeps its place: the height of the crab
+// and what is under it, measured on each drawing without a card, sets the
+// space above it (--veil-content, environment-veil.css). Every page that
+// opens something shows its failure this way.
 // trouble: the veil names a failure: the crab in alarm, the line under the
 // title the whole reason, over lines of its own (problem-veil).
 let lastVeilGone = 0;
@@ -40,12 +42,19 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
   // only changes the crab (crab-motion.mjs: asleep at rest, working while
   // it waits, waking in between).
   const [opensOnWait] = useState(waiting);
+  const root = useRef(null);
   // A veil that replaces another in one commit renders before that one is
   // gone; layout effects run after the removal, so look again there.
   useLayoutEffect(() => { if (!continued && veilContinues()) setContinued(true); }, []);
   useLayoutEffect(() => () => { lastVeilGone = Date.now(); }, []);
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (card || !node) return;
+    const stage = node.querySelector(":scope > .environment-veil-stage"), foot = node.querySelector(":scope > .environment-veil-foot");
+    if (stage && foot) node.style.setProperty("--veil-content", `${foot.getBoundingClientRect().bottom - stage.getBoundingClientRect().top}px`);
+  });
   return (
-    <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""}${card ? " with-card" : ""}${trouble ? " problem-veil" : ""} ${className}`}
+    <div ref={root} className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""}${card ? " with-card" : ""}${trouble ? " problem-veil" : ""} ${className}`}
       {...(card ? {} : { role: trouble ? "alert" : "status", "aria-live": trouble ? "assertive" : "polite" })}>
       <div className="environment-veil-stage">
         {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
