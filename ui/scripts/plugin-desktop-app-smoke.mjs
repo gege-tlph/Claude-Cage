@@ -201,6 +201,8 @@ try {
   await dataMenu.waitFor();
   assert.equal(await dataMenu.getByRole("switch", { name: /应用数据/ }).isChecked(), true);
   assert.equal(await dataMenu.getByRole("switch", { name: /会话记录与登录/ }).isChecked(), false);
+  // The sizes come with the menu's own read (AppDataMenu), a spinner until then.
+  await dataMenu.locator(".app-data-size .spin").first().waitFor({ state: "detached" });
   assert.match(await dataMenu.innerText(), /1\.9 GB[\s\S]*208 MB/);
   assert.equal(await dataMenu.evaluate((el) => el.offsetWidth), 264, "one width wherever it opens");
   await dataMenu.getByRole("button", { name: "导出", exact: true }).click();
