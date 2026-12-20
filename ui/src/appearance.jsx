@@ -14,6 +14,7 @@ import {
   appearanceSurface,
   defaultAppearance,
   normalizeAppearance,
+  presetInfo,
   themeVariables,
 } from "./appearance-state.mjs";
 
@@ -57,7 +58,10 @@ export function AppearanceProvider({ children }) {
   }, []);
   const holiday = appearance.holidayTheme === false ? "" : today;
   const chosen = appearance[variant + "Theme"];
-  const theme = useMemo(() => holidayTheme(chosen, holiday, variant), [chosen, holiday, variant]);
+  // The accessibility themes keep their own colours; the home page still
+  // shows the holiday.
+  const colours = presetInfo[chosen?.preset]?.group === "无障碍" ? "" : holiday;
+  const theme = useMemo(() => holidayTheme(chosen, colours, variant), [chosen, colours, variant]);
   current.current = appearance;
   useEffect(() => {
     let live = true;
@@ -95,8 +99,8 @@ export function AppearanceProvider({ children }) {
     const root = document.documentElement;
     const variables = themeVariables(theme, variant);
     // On a holiday the interface takes its colours (holiday.mjs).
-    Object.assign(variables, holidayVariables(variables, holiday, variant));
-    if (holiday) root.dataset.holiday = holiday;
+    Object.assign(variables, holidayVariables(variables, colours, variant));
+    if (colours) root.dataset.holiday = colours;
     else delete root.dataset.holiday;
     for (const [key, value] of Object.entries(variables))
       root.style.setProperty(key, value);
@@ -137,7 +141,7 @@ export function AppearanceProvider({ children }) {
       }).catch(() =>
         setError("外观已应用到工作台，原生窗口未能同步，请重新打开 Cage lite。"),
       );
-  }, [appearance, theme, holiday, variant, systemReduced]);
+  }, [appearance, theme, colours, variant, systemReduced]);
   // A start under the lock: the backend refuses the sync (423) until the
   // account is open, so it goes again at each unlock (test build, 12-13: the
   // environment stayed light under a dark workbench).
