@@ -69,6 +69,9 @@ try {
   const linkText = await link.evaluate((el) => { const range = document.createRange(); const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(); range.selectNodeContents(text); return range.getBoundingClientRect().left; });
   assert.ok(Math.abs(await textLeft(name) - linkText) <= 1, "the name is not under the links' text");
 
+  // The avatar and the name, no arrow.
+  assert.equal(await trigger.locator("svg").count(), 0, "an arrow in the account row");
+
   // The items, their groups and order.
   let menu = await openAccountMenu(page);
   assert.deepEqual(await layout(menu), [

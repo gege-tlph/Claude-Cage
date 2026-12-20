@@ -11,7 +11,6 @@ import {
   ArrowRight,
   Pencil,
   Check,
-  ChevronDown,
   Eye,
   EyeOff,
   Blocks,
@@ -1221,7 +1220,6 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <strong>{account.username}</strong>
           {subtitle && <small>{subtitle}</small>}
         </span>
-        <ChevronDown size={14} />
       </button>
       {open && (
         <div className="account-menu" role="menu" aria-label={isRemoteClient() ? tr("云端账户菜单") : tr("本地账户菜单")}
