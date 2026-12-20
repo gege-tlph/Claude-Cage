@@ -19,11 +19,11 @@ keywords: 项目 Claude Code 编辑器 code-server Git GitHub gh 提交 推送 �
 
 在项目选择窗口选中项目，点击“编辑名称与文件夹…”可重命名、添加或解绑文件夹。默认文件夹用于关联已有会话历史，需保留。修改绑定后，新建或重新打开 Claude 会话生效；解绑前请保存文件，关闭整个项目的终端、运行中会话和编辑器。文件夹解绑只解除共享，原文件与历史保留。
 
-**Windows 共享项目里的链接和执行权限。** 项目在 NTFS 分区上时，环境里建的符号链接（`ln -s`、`npm install`、`pnpm install`、`uv venv` 等）在 Windows 中是 0 字节的系统文件，链接目标存在 NTFS 扩展属性里。环境里建文件时带的执行权限、或之后用 `chmod +x` 加的执行权限，也存在扩展属性里；在 Windows 上建的文件，要在环境里 `chmod +x` 之后才能直接运行。
+**Windows 共享项目里的链接和执行权限。** 项目在 NTFS 分区上时，环境里建的符号链接（`ln -s`、`npm install`、`pnpm install`、`uv venv` 等）在 Windows 中是内容为目标路径的系统文件；环境认的链接目标存在 NTFS 扩展属性里，在 Windows 上改文件内容不会改变链接。环境里建文件时带的执行权限、或之后用 `chmod +x` 加的执行权限，也存在扩展属性里；在 Windows 上建的文件，要在环境里 `chmod +x` 之后才能直接运行。
 
-**Windows 共享项目里的 Git 仓库。** Windows 上的 Git 看不到环境保存的执行权限。在环境里新建或克隆的仓库会写入 `core.filemode=false`，两边都不把执行权限的差别当成修改，和 Windows 自带 Git 建的仓库一样。要提交一个文件的执行权限，用 `git update-index --chmod=+x 路径`；`git add` 时带上用 `git add --chmod=+x 路径`。
+**Windows 共享项目里的 Git 仓库。** Windows 上的 Git 看不到环境保存的执行权限。在环境里新建或克隆的仓库会写入 `core.filemode=false`，两边都不把执行权限的差别当成修改，和 Windows 自带 Git 建的仓库一样。符号链接在 Windows 上的 Git 里也不算修改（`core.symlinks` 为 `false`，Git for Windows 的默认值）。要提交一个文件的执行权限，用 `git update-index --chmod=+x 路径`；`git add` 时带上用 `git add --chmod=+x 路径`。
 
-**在 Windows 上备份共享项目。** 在 NTFS 分区之间用 robocopy 或 PowerShell 的 `Copy-Item` 复制，会保留扩展属性和系统属性；打成 zip 或 tar 包、拷到 FAT32 或 exFAT 格式的 U 盘、放进网盘时，链接目标和执行权限会丢失，链接只剩 0 字节的普通文件。命令提示符的 `copy` 和不带 `/H` 的 `xcopy` 会跳过这些系统文件。恢复后可在终端用 `readlink 路径` 核对链接，用 `ls -l 路径` 核对执行权限。
+**在 Windows 上备份共享项目。** 在 NTFS 分区之间用 robocopy 或 PowerShell 的 `Copy-Item` 复制，会保留扩展属性和系统属性；打成 zip 或 tar 包、拷到 FAT32 或 exFAT 格式的 U 盘、放进网盘时，执行权限会丢失，链接变成内容为目标路径的普通文件。命令提示符的 `copy` 和不带 `/H` 的 `xcopy` 会跳过这些系统文件。恢复后可在终端用 `readlink 路径` 核对链接，用 `ls -l 路径` 核对执行权限。
 
 环境默认缓存项目文件的名称与属性，减少每次读取都要与本机往返的开销。代价是你在本机上直接修改、删除或追加的文件，环境最多 20 秒后才看到；环境内所做的改动始终立即可见，只有一处例外：同一文件有多个硬链接时，在环境里通过一个路径改权限，其他路径显示的权限要等缓存到期才更新。刚在本机改过文件、需要环境马上看到时，点击“项目”旁加号左边的“刷新项目文件”。正被某个程序打开着的文件仍要等缓存到期。经常在本机和环境里同时编辑同一批文件时，可以在“设置 → 通用”关闭“项目文件缓存”，下次启动环境后每次读取都直接访问本机。
 

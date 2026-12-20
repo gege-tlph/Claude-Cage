@@ -17,6 +17,11 @@ import (
 // cheap hint for directory scans. The named EA holds the unmodified POSIX
 // target and is set atomically with FILE_CREATE, so it moves and is deleted
 // along with the file. The SFTP client cannot read or write EAs as file data.
+//
+// The content is a copy of the target for Windows programs; it is never read
+// back. Windows git checks a link out as a file with this content, and so finds
+// the link unchanged. With an empty file it would report, and commit, an empty
+// target.
 const (
 	guestLinkEA        = "SSHFS.SYMLINK"
 	guestExecEA        = "SSHFS.EXEC"
@@ -53,13 +58,20 @@ func (h *rootedHandlers) symlink(r *sftp.Request) error {
 		return err
 	}
 	ea := guestAttribute(guestLinkEA, []byte(target))
-	fh, err := ntCreateWithEA(parent, base, windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_EA,
+	fh, err := ntCreateWithEA(parent, base,
+		windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_EA|windows.FILE_WRITE_DATA|windows.DELETE,
 		windows.FILE_ATTRIBUTE_SYSTEM, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE,
 		windows.OBJ_DONT_REPARSE, ea)
 	if err != nil {
 		return &os.PathError{Op: "symlink", Path: r.Target, Err: err}
 	}
-	return windows.CloseHandle(fh)
+	defer windows.CloseHandle(fh)
+	if _, err := windows.Write(fh, []byte(target)); err != nil {
+		// Such as a full disk. The client gets an error, so leave no entry.
+		_ = deleteHandle(fh)
+		return &os.PathError{Op: "symlink", Path: r.Target, Err: err}
+	}
+	return nil
 }
 
 // Do not open reparse points (including cloud placeholders) to look
