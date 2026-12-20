@@ -65,8 +65,10 @@ func TestMonitorHealthTickRequiresConsecutiveFailuresWhileVMRunning(t *testing.T
 	}
 
 	var fail atomic.Bool
+	var calls atomic.Int32
 	fail.Store(true)
 	installMockBrowserTransport(s, func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
 		if fail.Load() {
 			return nil, errors.New("transient ssh timeout")
 		}
@@ -96,16 +98,21 @@ func TestMonitorHealthTickRequiresConsecutiveFailuresWhileVMRunning(t *testing.T
 		t.Fatalf("after 2 consecutive failed ticks: ready=%t failures=%d, want ready=false failures=0", s.ready, failures)
 	}
 
-	// When the VM is actually stopped, even the first failed tick drops s.ready immediately.
+	// When the VM is actually stopped, the first tick drops s.ready
+	// without waiting for a health check.
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
 	s.ready = true
 	s.mu.Unlock()
+	before := calls.Load()
 	s.monitorHealthTick("token", &failures)
-	if s.ready {
-		t.Fatal("stopped VM must drop s.ready on the first failed health tick")
+	if s.ready || failures != 0 {
+		t.Fatalf("stopped VM: ready=%t failures=%d, want ready=false failures=0", s.ready, failures)
+	}
+	if got := calls.Load() - before; got != 0 {
+		t.Fatalf("stopped VM was checked %d times", got)
 	}
 
 	// Verify attachContext provides a wider deadline than the 5s controlContext.
