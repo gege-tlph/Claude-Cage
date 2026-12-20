@@ -94,7 +94,7 @@ func TestComponentUpdateAfterControllerHandoff(t *testing.T) {
 			s.exe = "/usr/bin/true"
 			manifest, _ := json.Marshal(cage.RequiredGuestManifest())
 			mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, func(command string) string {
-				if strings.Contains(command, "/etc/workbench/components.updating") {
+				if strings.Contains(command, "components.updating") {
 					return "printf '%s\\n' " + shellescape.Quote("{\"token\":\"guest-token\"}\nvnc-secret\n"+string(manifest))
 				}
 				return ":"
