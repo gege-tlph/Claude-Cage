@@ -283,10 +283,11 @@ func (s *Server) pollAllDesktopFiles(ctx context.Context) (map[string]any, error
 	var data []byte
 	var readErr error
 	const limit = 262144
-	shared := false
+	shared, sessionLost := false, false
 	var reply guestSessionReply
 	if reply, shared, err = s.guestShared(ctx, script); shared {
 		data, stderr.data = reply.stdout, reply.stderr
+		sessionLost = err != nil
 		if err == nil && reply.code != 0 {
 			err = fmt.Errorf("exit status %d", reply.code)
 		}
@@ -319,7 +320,11 @@ func (s *Server) pollAllDesktopFiles(ctx context.Context) (map[string]any, error
 			if f := desktopFilesStopped(string(stderr.data)); f != nil {
 				return nil, f
 			}
-			return nil, executionFailure("连接文件传递服务", err, string(stderr.data))
+			failure := executionFailure("连接文件传递服务", err, string(stderr.data))
+			if sessionLost || guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
+				return nil, environmentConnectionLost{failure}
+			}
+			return nil, failure
 		case readErr != nil:
 			return nil, usererror.Wrap("读取文件传递结果", readErr, "结果没有完整返回，请恢复连接后核对文件是否已收到。")
 		case len(data) > limit:
@@ -420,6 +425,12 @@ func (s *Server) guestFilesForDesktop(ctx context.Context, desktopID, target, me
 	}
 	return result, nil
 }
+
+// environmentConnectionLost is a failure of the SSH connection to the
+// environment itself, not of the service asked.
+type environmentConnectionLost struct{ error }
+
+func (e environmentConnectionLost) Unwrap() error { return e.error }
 
 func (s *Server) fileTargetReady(target, id string) bool {
 	s.mu.Lock()
@@ -607,8 +618,14 @@ func (s *Server) desktopFileRequests(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	result, err := s.pollAllDesktopFiles(ctx)
+	if lost := (environmentConnectionLost{}); errors.As(err, &lost) {
+		// As when the environment stops or reboots: its state says so, the
+		// poll does not (409 is the status of an environment not ready).
+		http.Error(w, "环境尚未就绪", http.StatusConflict)
+		return
+	}
 	if err != nil {
-		// Service/transport failures are not invalid user input. pollAllDesktopFiles has
+		// Service failures are not invalid user input. pollAllDesktopFiles has
 		// already recorded the bounded diagnostic, including the real exit code.
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

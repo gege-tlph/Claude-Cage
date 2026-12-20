@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appInstallProgress, desktopInstallProgress, environmentVeil, veilWaits } from "./environment-veil.mjs";
+import { appInstallProgress, desktopInstallProgress, environmentVeil, veilWaits, vmEndReason } from "./environment-veil.mjs";
 import { networkState } from "./safety-state.mjs";
 
 const open = { gate: { mode: "open", until: new Date(Date.now() + 60000).toISOString() } };
@@ -75,4 +75,16 @@ test("an application's install or update shows its bar on its own page only", ()
   assert.equal(appInstallProgress({ ...job, setup_progress: { ...progress, phase: "desktop" } }, key), null);
   // The Desktop's bar takes no application's progress.
   assert.equal(desktopInstallProgress({ ...job, kind: "claude-desktop-install" }), null);
+});
+
+test("a stopped environment names how it ended by itself", () => {
+  const tr = (text, ...values) => text.replace(/\{(\d+)\}/g, (_, i) => values[i]);
+  assert.equal(vmEndReason(null, tr), "");
+  assert.equal(vmEndReason(undefined, tr), "");
+  assert.equal(vmEndReason({ kind: "reboot", code: 0 }, tr), "环境内部重启");
+  assert.equal(vmEndReason({ kind: "poweroff", code: 0 }, tr), "环境内部关机");
+  assert.equal(vmEndReason({ kind: "panic", code: 0 }, tr), "环境内核崩溃");
+  assert.equal(vmEndReason({ kind: "crash", code: 0xC0000409 }, tr), "虚拟机进程崩溃（0xC0000409）");
+  assert.equal(vmEndReason({ kind: "crash", code: 0x80000003 }, tr), "虚拟机进程崩溃（0x80000003）");
+  assert.equal(vmEndReason({ kind: "exit", code: 1 }, tr), "虚拟机进程退出（退出码 1）");
 });

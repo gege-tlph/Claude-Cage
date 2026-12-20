@@ -329,6 +329,7 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	}
 	timing.stages = append(timing.stages, fmt.Sprintf("consecutive_lock_skips=%d", *skipped))
 	s.recordMonitorTiming("environment", timing)
+	s.restartAfterGuestReboot()
 }
 
 func (s *Server) runCage(args ...string) error {
