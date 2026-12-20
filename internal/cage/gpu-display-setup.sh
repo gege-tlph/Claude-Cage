@@ -14,7 +14,9 @@
 # request nothing is installed, and what is there stays. At a start, a run
 # that has something to install names its steps for the start's job
 # (CAGE_STEP lines: packages, boot kernel, service) and says when it is
-# through; a run that finds everything in place names none. The base build
+# through; a run that finds everything in place names none, also when it
+# only tries the browser's optional compositor (gpu_display_compositor), which
+# is not one of the display's parts and never fails the setup. The base build
 # names no steps: its install has its own progress, read from the
 # "Installing the GPU display packages" line (setup_progress.go). Once the
 # generic kernel runs, the cloud kernel it replaced goes (gpu_display_cleanup).
@@ -27,8 +29,38 @@ done
 gpu_display_steps=
 gpu_display_restart=
 gpu_display_step() { [ -n "${GPU_DISPLAY_INSTALL:-}" ] || echo "CAGE_STEP $1"; }
+# xcompmgr, the compositor of the browser's Xwayland (display-density.mjs
+# starts it when the file is there). Optional: every run that finds it
+# missing tries it once, from APT's cache first, then from the Debian sources
+# with short network timeouts. A failure says which step failed with its exit
+# code and changes nothing else: the display goes on, the browser runs
+# without a compositor, and the next start tries again.
+gpu_display_compositor() {
+  local status=0 step=
+  local fetch='-o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15'
+  echo 'Installing the browser compositor: xcompmgr'
+  # shellcheck disable=SC2086 # $fetch is a list of options
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get $fetch install -y --no-install-recommends --no-remove xcompmgr </dev/null && return 0
+  if command -v cage_prepare_debian_sources >/dev/null 2>&1; then
+    cage_prepare_debian_sources || { status=$?; step='choosing the Debian sources'; }
+  fi
+  if [ "$status" = 0 ]; then
+    # shellcheck disable=SC2086
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get $fetch \
+      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+      -o APT::Update::Error-Mode=any update </dev/null || { status=$?; step='apt-get update'; }
+  fi
+  if [ "$status" = 0 ]; then
+    # shellcheck disable=SC2086
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get $fetch install -y --no-install-recommends --no-remove xcompmgr </dev/null && return 0
+    status=$?
+    step='apt-get install'
+  fi
+  echo "xcompmgr not installed: $step failed (exit $status); the GPU display stays as it is, the browser runs without a compositor, the next start tries again." >&2
+  return 0
+}
 gpu_display_setup() {
-  local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 xcompmgr' missing='' package
+  local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
   # Boot the newest generic kernel while one is installed. Sourced by
   # update-grub after /etc/default/grub, also when a kernel update runs it,
@@ -69,9 +101,9 @@ GRUB_DEFAULTS
         -o APT::Update::Error-Mode=any update </dev/null || return 1
       sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null || return 1
     fi
-    # Adding a compositor to an existing display does not change its kernel.
-    case " $missing " in *" linux-image-amd64 "*) grub_changed=1 ;; esac
+    grub_changed=1
   fi
+  dpkg-query -W -f='${Status}' xcompmgr 2>/dev/null | grep -qx 'install ok installed' || gpu_display_compositor
   if [ "$grub_changed" = 1 ]; then
     gpu_display_steps=1
     gpu_display_step gpu-kernel
@@ -160,4 +192,4 @@ if [ "$gpu_display_wanted" = 1 ]; then
   gpu_display_cleanup
 fi
 unset gpu_display_wanted gpu_display_path gpu_display_steps gpu_display_restart
-unset -f gpu_display_setup gpu_display_cleanup gpu_display_step
+unset -f gpu_display_setup gpu_display_compositor gpu_display_cleanup gpu_display_step
