@@ -162,6 +162,7 @@ systemd-notify() { touch "$TEST_READY"; }
 stub_desktop_files() { exec >/dev/null 2>&1; exec sleep 30; }
 stub_app() { ` + appBody + `; }
 stub_python() { cat >/dev/null; }
+stub_program() { printf '/usr/bin/claude-desktop\n'; }
 `
 			script := claudeDesktopSession
 			script = strings.ReplaceAll(script, "/run/desktop-session", runtimeDir)
@@ -170,6 +171,7 @@ stub_python() { cat >/dev/null; }
 			script = strings.ReplaceAll(script, "/usr/local/libexec/desktop-files", "stub_desktop_files")
 			script = strings.ReplaceAll(script, "/usr/local/libexec/input-session", "stub_app")
 			script = strings.ReplaceAll(script, "/usr/bin/python3", "stub_python")
+			script = strings.ReplaceAll(script, ClaudeDesktopProgram, "stub_program")
 			script = strings.ReplaceAll(script, "command -v xsettingsd", "false")
 			helper := filepath.Join(dir, "desktop-start.sh")
 			if err := os.WriteFile(helper, []byte(desktopStart), 0644); err != nil {
