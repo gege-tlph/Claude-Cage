@@ -26,7 +26,7 @@ import { canDesktopAction } from "./action-availability.mjs";
 import { desktopPageJob } from "./desktop-install-job.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
-import { appDataChecks, appHasData } from "./plugin-desktop-app-state.mjs";
+import { appDataChecks, appHasData, appPollInterval } from "./plugin-desktop-app-state.mjs";
 import { DESKTOP_PAGE_TOOLS, failurePlace, jobAction, requestFailure, runFailed, runFailure, runID } from "./app-page-failure.mjs";
 import { closeFailures, closedFailure, useClosedFailures } from "./closed-failures.js";
 
@@ -313,8 +313,8 @@ export function ClaudeDesktop({
     let disposed = false;
     let timer;
     const poll = async () => {
-      await refresh(() => !disposed);
-      if (!disposed) timer = setTimeout(poll, 5000);
+      const value = await refresh(() => !disposed);
+      if (!disposed) timer = setTimeout(poll, appPollInterval(value));
     };
     poll();
     return () => {

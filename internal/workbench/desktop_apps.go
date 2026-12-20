@@ -309,7 +309,10 @@ type desktopAppState struct {
 	Version   string `json:"version,omitempty"`
 	Previous  string `json:"previous_version,omitempty"`
 	Running   bool   `json:"running"`
-	Failed    bool   `json:"failed"`
+	// Ending: the application has ended and its session is closing. Whether
+	// that was a failure is known once it has closed.
+	Ending bool `json:"ending,omitempty"`
+	Failed bool `json:"failed"`
 	// Fullscreen: the session keeps the application's windows in full
 	// screen, and its screen gets no F11.
 	Fullscreen bool `json:"fullscreen,omitempty"`
@@ -361,7 +364,7 @@ if state == 'failed':
     except (OSError, StopIteration, ValueError, IndexError):
         pass
 print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'version': record.get('version', ''),
-    'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'failed': state == 'failed',
+    'previous_version': record.get('previous_version', ''), 'running': state == 'active', 'ending': state == 'deactivating', 'failed': state == 'failed',
     'failure_id': failed_run, 'failure_reason': result if result != 'success' else '', 'failure_status': status,
     'memory_mib': memory if result == 'oom-kill' else 0}))
 APP_STATE`

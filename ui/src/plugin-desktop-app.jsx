@@ -115,7 +115,7 @@ export function PluginDesktopApp({
   const canSession = !submitting && !jobID && !flow && !sessionBusy && !offline && canAppSession(availability, key);
   const jobFailed = !jobID && !flow && !error && ownJob && !job.running && Boolean(job.error) && !job.canceled && job.id !== closed.job;
   const opFailure = !error && !flow && !jobFailed ? appOpFailure(state, closed.op) : null;
-  const closing = closingElsewhere || Boolean(stopSent) || Boolean(state?.busy && state.action === "stop");
+  const closing = closingElsewhere || Boolean(stopSent) || Boolean(state?.busy && state.action === "stop" || state?.ending);
   const shownJob = job?.running && job.id === endedJob ? null : job;
   const wait = appWait(shownJob, key, state, closing, submitting || jobID ? sent : flow);
   const waitMessage = ownJob && shownJob?.running ? job.message : state?.message;
