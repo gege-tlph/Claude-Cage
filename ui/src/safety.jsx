@@ -16,6 +16,7 @@ import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
 import { interruptionReason, networkState, reportForSharing } from "./safety-state.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
+import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -72,7 +73,8 @@ export function SafetyPanel({
   const network = networkState(status),
     safety = status.safety || {},
     report = safety.report,
-    udpLabel = udpStateLabel(safety.udp, tr);
+    udpLabel = udpStateLabel(safety.udp, tr),
+    anthropic = anthropicLabel(safety.anthropic, tr);
   const busy = Boolean(status.job?.running),
     online = network.mode === "open";
   const passed =
@@ -246,8 +248,17 @@ export function SafetyPanel({
           </>
         ) : null}
         <DeviceChecks disabled={busy || !status.vm_running} />
-        {(udpLabel || report?.checks?.some((check) => !check.critical)) && (
+        {(udpLabel || anthropic || report?.checks?.some((check) => !check.critical)) && (
           <div className="safety-advisories">
+            {anthropic && (
+              <p>
+                {safety.anthropic.state === "reached" ? <Check size={15} /> : safety.anthropic.state === "unreachable" ? <X size={15} className="is-unreachable" /> : <CircleHelp size={15} />}
+                <span>
+                  <strong>{tr("Anthropic 连接")}{tr("：")}</strong>
+                  {[anthropic, anthropicReason(safety.anthropic, tr)].filter(Boolean).join(" · ")}
+                </span>
+              </p>
+            )}
             {udpLabel && (
               <p>
                 {safety.udp.state === "open" ? <Check size={15} /> : <CircleHelp size={15} />}

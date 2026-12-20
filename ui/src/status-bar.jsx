@@ -13,6 +13,7 @@ import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
 import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
+import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
 import "./status-parts.css";
 
 const ITEMS_KEY = "cage-status-items";
@@ -51,17 +52,22 @@ function UDPMark() {
 // NetworkChip: 「外网已放行 · 美国 · 洛杉矶 ⌃」. The place drops when it does
 // not fit; the privacy mask leaves it (it hides addresses only). The popup
 // holds the exit (address, then place), the time zone, the latency and the
-// speed. The mask itself stays in the bar (PrivacyMaskButton).
-export function NetworkChip({ label, healthy, place, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+// speed. The mask itself stays in the bar (PrivacyMaskButton). On an open
+// network whose line does not reach Anthropic, that takes the place's place.
+export function NetworkChip({ label, healthy, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
+  const anthropicState = anthropicLabel(anthropic, tr);
+  const unreachable = anthropic?.state === "unreachable";
   return <>
     <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
       <EnvironmentShield size={14} healthy={healthy} />
       <span className="status-network-state">{label}</span>
-      {place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+      {unreachable
+        ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
+        : place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
@@ -74,6 +80,10 @@ export function NetworkChip({ label, healthy, place, exitLines, timezone, timezo
               : <span key={index} className="status-exit-address"><span>{line}</span><UDPMark /></span>)}
           </span>
         </div>
+        {anthropicState && <div className="status-menu-row">
+          <span className="status-menu-key">Anthropic</span>
+          <span className={`status-menu-value${unreachable ? " is-unreachable" : ""}`} title={anthropicReason(anthropic, tr)}>{[anthropicState, anthropicReason(anthropic, tr)].filter(Boolean).join(" · ")}</span>
+        </div>}
         <button type="button" className="status-menu-row status-menu-link" onClick={close(onRegionSettings)}>
           <span className="status-menu-key">{tr("时区")}</span>
           <span className="status-menu-value">{timezone}{timezoneAuto && <span className="status-menu-muted"> {tr("· 自动")}</span>}</span>
