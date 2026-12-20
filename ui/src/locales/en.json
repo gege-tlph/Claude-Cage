@@ -3189,6 +3189,7 @@
   "TLS 握手失败（{0}）": "the TLS handshake failed ({0})",
   "连接被中断（{0}）": "the connection was cut off ({0})",
   "连接失败（{0}）": "the connection failed ({0})",
+  "返回 HTTP {0}": "answered HTTP {0}",
   "返回 HTTP {0}（{1}）": "answered HTTP {0} ({1})",
   "返回 {0}（{1}）": "answered {0} ({1})",
   "响应不完整（{0}）": "the response was incomplete ({0})",
