@@ -11,5 +11,13 @@ func appendQ35Machine(args []string, accel string) []string {
 		// QEMU's interrupt controller emulation for the Cage Linux guest.
 		machine += ",kernel-irqchip=off"
 	}
-	return appendArgsIfNoConflict(args, "-machine", machine)
+	args = appendArgsIfNoConflict(args, "-machine", machine)
+	if accel == "whpx" {
+		// A guest reset ends WHPX's virtual CPUs with an unrecoverable
+		// exception (exit 4) and QEMU pauses the guest for good. QEMU exits
+		// in its place, and the SHUTDOWN event names the reset
+		// (vmend_watch.go), so the guest's reboot can be a stop and a start.
+		args = appendArgsIfNoConflict(args, "-action", "reboot=shutdown")
+	}
+	return args
 }

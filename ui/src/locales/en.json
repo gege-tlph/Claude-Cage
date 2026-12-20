@@ -8082,5 +8082,10 @@
   "UDP 检测包没有收到有效回复": "No valid reply to the UDP test packets",
   "代理核心没有 UDP 入口": "The proxy core has no UDP entry",
   "本机没有可用端口": "No free port on this computer",
-  "自动前置当前使用的节点未知": "The node the automatic first hop uses now is unknown"
+  "自动前置当前使用的节点未知": "The node the automatic first hop uses now is unknown",
+  "环境内部重启": "Rebooted inside the environment",
+  "环境内部关机": "Shut down inside the environment",
+  "环境内核崩溃": "Environment kernel panic",
+  "虚拟机进程崩溃（{0}）": "VM process crashed ({0})",
+  "虚拟机进程退出（退出码 {0}）": "VM process exited (exit code {0})"
 }

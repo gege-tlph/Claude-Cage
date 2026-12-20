@@ -46,6 +46,19 @@ export const VEIL_TITLES = {
   lost: "浏览器连接中断",
 };
 
+// How a stopped environment ended by itself (status.vm_end, internal/workbench
+// guest_reboot.go), "" when it was stopped on request. tr translates.
+export function vmEndReason(end, tr) {
+  if (!end) return "";
+  switch (end.kind) {
+    case "reboot": return tr("环境内部重启");
+    case "poweroff": return tr("环境内部关机");
+    case "panic": return tr("环境内核崩溃");
+    case "crash": return tr("虚拟机进程崩溃（{0}）", "0x" + Number(end.code).toString(16).toUpperCase().padStart(8, "0"));
+    default: return tr("虚拟机进程退出（退出码 {0}）", String(end.code));
+  }
+}
+
 // A wait, as opposed to a state that waits for the user (stopped, lost):
 // the waits play the startup animation.
 export function veilWaits(state) {

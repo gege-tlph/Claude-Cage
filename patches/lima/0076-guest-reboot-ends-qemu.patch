@@ -1,0 +1,514 @@
+Subject: [PATCH] qemu: a guest reboot ends QEMU on WHPX, and an unrequested end is recorded
+
+diff --git a/pkg/driver/qemu/machine.go b/pkg/driver/qemu/machine.go
+index 0f3d4116c..73d1516f6 100644
+--- a/pkg/driver/qemu/machine.go
++++ b/pkg/driver/qemu/machine.go
+@@ -11,5 +11,13 @@ func appendQ35Machine(args []string, accel string) []string {
+ 		// QEMU's interrupt controller emulation for the Cage Linux guest.
+ 		machine += ",kernel-irqchip=off"
+ 	}
+-	return appendArgsIfNoConflict(args, "-machine", machine)
++	args = appendArgsIfNoConflict(args, "-machine", machine)
++	if accel == "whpx" {
++		// A guest reset ends WHPX's virtual CPUs with an unrecoverable
++		// exception (exit 4) and QEMU pauses the guest for good. QEMU exits
++		// in its place, and the SHUTDOWN event names the reset
++		// (vmend_watch.go), so the guest's reboot can be a stop and a start.
++		args = appendArgsIfNoConflict(args, "-action", "reboot=shutdown")
++	}
++	return args
+ }
+diff --git a/pkg/driver/qemu/machine_test.go b/pkg/driver/qemu/machine_test.go
+index b66c1700d..6bba76adb 100644
+--- a/pkg/driver/qemu/machine_test.go
++++ b/pkg/driver/qemu/machine_test.go
+@@ -15,10 +15,19 @@ func TestWHPXMachineCompatibility(t *testing.T) {
+ 		if got, _ := argValue(args, "-machine"); got != want {
+ 			t.Fatalf("%s: got %q, want %q", accel, got, want)
+ 		}
++		action, ok := argValue(args, "-action")
++		if accel == "whpx" && action != "reboot=shutdown" || accel != "whpx" && ok {
++			t.Fatalf("%s: -action %q, %t", accel, action, ok)
++		}
++	}
++	// An -action of the user's own stays.
++	args := appendQ35Machine([]string{"-action", "reboot=reset"}, "whpx")
++	if got, _ := argValue(args, "-action"); got != "reboot=reset" || len(args) != 4 {
++		t.Fatalf("overrode explicit action: %v", args)
+ 	}
+ 	// Retain Lima's explicit override contract for custom QEMU arguments.
+-	args := appendQ35Machine([]string{"-machine", "q35,accel=whpx,kernel-irqchip=on"}, "whpx")
+-	if len(args) != 2 || args[1] != "q35,accel=whpx,kernel-irqchip=on" {
++	args = appendQ35Machine([]string{"-machine", "q35,accel=whpx,kernel-irqchip=on"}, "whpx")
++	if len(args) != 4 || args[1] != "q35,accel=whpx,kernel-irqchip=on" {
+ 		t.Fatalf("overrode explicit machine: %v", args)
+ 	}
+ }
+diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
+index 45ec8914e..c682cca75 100644
+--- a/pkg/driver/qemu/qemu.go
++++ b/pkg/driver/qemu/qemu.go
+@@ -1131,6 +1131,13 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+ 	const qmpChardev = "char-qmp"
+ 	args = append(args, "-chardev", fmt.Sprintf("socket,id=%s,path=%s,server=on,wait=off", qmpChardev, qmpSock))
+ 	args = append(args, "-qmp", "chardev:"+qmpChardev)
++	eventsSock := filepath.Join(socketDir(cfg.InstanceDir), qmpEventsSock)
++	if err := os.RemoveAll(eventsSock); err != nil {
++		return "", nil, err
++	}
++	const eventsChardev = "char-qmp-events"
++	args = append(args, "-chardev", fmt.Sprintf("socket,id=%s,path=%s,server=on,wait=off", eventsChardev, eventsSock))
++	args = append(args, "-qmp", "chardev:"+eventsChardev)
+ 
+ 	if cfg.VirtioGA {
+ 		// Guest agent via serialport
+diff --git a/pkg/driver/qemu/qemu_driver.go b/pkg/driver/qemu/qemu_driver.go
+index 00b389313..87d94b818 100644
+--- a/pkg/driver/qemu/qemu_driver.go
++++ b/pkg/driver/qemu/qemu_driver.go
+@@ -21,6 +21,7 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"syscall"
+ 	"text/template"
+ 	"time"
+@@ -40,6 +41,7 @@ import (
+ 	"github.com/lima-vm/lima/v2/pkg/driver"
+ 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/entitlementutil"
+ 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
++	"github.com/lima-vm/lima/v2/pkg/driver/qemu/vmend"
+ 	"github.com/lima-vm/lima/v2/pkg/executil"
+ 	"github.com/lima-vm/lima/v2/pkg/limatype"
+ 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+@@ -59,6 +61,9 @@ type LimaQemuDriver struct {
+ 
+ 	qCmd    *exec.Cmd
+ 	qWaitCh chan error
++	// stopping is set once the driver itself ends QEMU: such an end is no
++	// record of vmend.
++	stopping atomic.Bool
+ 
+ 	vhostCmds []*exec.Cmd
+ 
+@@ -403,6 +408,9 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
+ 	if l.Instance.Config.SSH.OverVsock != nil && *l.Instance.Config.SSH.OverVsock {
+ 		logrus.Warn(".ssh.overVsock is not implemented yet for QEMU driver")
+ 	}
++	if err := vmend.Remove(l.Instance.Dir); err != nil {
++		logrus.WithError(err).Warn("Cannot remove the record of QEMU's last end")
++	}
+ 
+ 	qCfg := Config{
+ 		Name:         l.Instance.Name,
+@@ -588,8 +596,10 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
+ 	}
+ 	l.qCmd = qCmd
+ 	l.vhostCmds = vhostCmds
++	shutdowns := watchShutdown(ctx, filepath.Join(socketDir(qCfg.InstanceDir), qmpEventsSock))
+ 	l.qWaitCh = watchQEMU(func() error {
+ 		err := qCmd.Wait()
++		l.recordEnd(shutdowns, qCmd.ProcessState)
+ 		if err := removeSpillDisk(qCfg.SpillDisk); err != nil {
+ 			logrus.WithError(err).Warn("could not remove the swap disk")
+ 		}
+@@ -622,6 +632,23 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
+ 	return l.qWaitCh, nil
+ }
+ 
++// recordEnd keeps an end of QEMU that the driver did not ask for.
++func (l *LimaQemuDriver) recordEnd(shutdowns *shutdownWatch, ended *os.ProcessState) {
++	if ended == nil {
++		return
++	}
++	// The events monitor closes with QEMU; the wait only bounds a stuck read.
++	reason := shutdowns.lastReason(2 * time.Second)
++	if l.stopping.Load() {
++		return
++	}
++	record := vmend.Record{Time: time.Now(), Code: int64(ended.ExitCode()), Reason: reason}
++	logrus.Infof("QEMU ended by itself: exit code %d, shutdown reason %q", record.Code, record.Reason)
++	if err := vmend.Write(l.Instance.Dir, record); err != nil {
++		logrus.WithError(err).Warn("Cannot record QEMU's end")
++	}
++}
++
+ func (l *LimaQemuDriver) Stop(ctx context.Context) error {
+ 	return l.shutdownQEMU(ctx, 3*time.Minute, l.qCmd, l.qWaitCh)
+ }
+@@ -868,6 +895,7 @@ func (l *LimaQemuDriver) killSwtpm() error {
+ }
+ 
+ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration, qCmd *exec.Cmd, qWaitCh chan error) error {
++	l.stopping.Store(true)
+ 	// "power button" refers to ACPI on the most archs, except RISC-V
+ 	logrus.Info("Shutting down QEMU with the power button")
+ 	client := l.usernetClient
+@@ -1027,6 +1055,7 @@ func repeatPowerButton(ctx context.Context, interval time.Duration, press func()
+ }
+ 
+ func (l *LimaQemuDriver) killQEMU(_ context.Context, _ time.Duration, qCmd *exec.Cmd, qWaitCh chan error) error {
++	l.stopping.Store(true)
+ 	var qWaitErr error
+ 	if qCmd.ProcessState == nil {
+ 		if killErr := qCmd.Process.Kill(); killErr != nil {
+diff --git a/pkg/driver/qemu/vmend/vmend.go b/pkg/driver/qemu/vmend/vmend.go
+new file mode 100644
+index 000000000..f44ee7526
+--- /dev/null
++++ b/pkg/driver/qemu/vmend/vmend.go
+@@ -0,0 +1,67 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++// Package vmend keeps how the QEMU of an instance last ended when nothing
++// asked it to: the exit code and the reason of QEMU's last SHUTDOWN event.
++// A stop through the driver leaves no record; a start removes the old one.
++package vmend
++
++import (
++	"encoding/json"
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"time"
++)
++
++// File is the record's name in the instance directory.
++const File = "cage-vm-end.json"
++
++// Reasons of QEMU's SHUTDOWN event (qapi/run-state.json ShutdownCause).
++const (
++	GuestReset    = "guest-reset"
++	GuestShutdown = "guest-shutdown"
++	GuestPanic    = "guest-panic"
++)
++
++// Record is one end of QEMU.
++type Record struct {
++	Time time.Time `json:"time"`
++	// Code is QEMU's exit code; on Windows an exception's NTSTATUS, as
++	// an unsigned number. -1 when it was ended by a signal.
++	Code int64 `json:"code"`
++	// Reason is the reason of the last SHUTDOWN event, "" without one.
++	Reason string `json:"reason,omitempty"`
++}
++
++// Write keeps r for the instance in dir.
++func Write(dir string, r Record) error {
++	data, err := json.Marshal(r)
++	if err != nil {
++		return err
++	}
++	tmp := filepath.Join(dir, File+".tmp")
++	if err := os.WriteFile(tmp, data, 0o644); err != nil {
++		return err
++	}
++	return os.Rename(tmp, filepath.Join(dir, File))
++}
++
++// Read returns the record of the instance in dir, false without a valid one.
++func Read(dir string) (Record, bool) {
++	var r Record
++	data, err := os.ReadFile(filepath.Join(dir, File))
++	if err != nil || json.Unmarshal(data, &r) != nil || r.Time.IsZero() {
++		return Record{}, false
++	}
++	return r, true
++}
++
++// Remove forgets the record of the instance in dir.
++func Remove(dir string) error {
++	if err := os.Remove(filepath.Join(dir, File)); err != nil && !errors.Is(err, fs.ErrNotExist) {
++		return err
++	}
++	return nil
++}
+diff --git a/pkg/driver/qemu/vmend/vmend_test.go b/pkg/driver/qemu/vmend/vmend_test.go
+new file mode 100644
+index 000000000..da9a22012
+--- /dev/null
++++ b/pkg/driver/qemu/vmend/vmend_test.go
+@@ -0,0 +1,47 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package vmend
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestRecordRoundTrip(t *testing.T) {
++	dir := t.TempDir()
++	if _, ok := Read(dir); ok {
++		t.Fatal("a record without a file")
++	}
++	want := Record{Time: time.Date(2026, 12, 21, 4, 8, 32, 0, time.UTC), Code: 0xC0000409, Reason: GuestReset}
++	if err := Write(dir, want); err != nil {
++		t.Fatal(err)
++	}
++	got, ok := Read(dir)
++	if !ok || !got.Time.Equal(want.Time) || got.Code != want.Code || got.Reason != want.Reason {
++		t.Fatalf("Read = %+v, %t; want %+v", got, ok, want)
++	}
++	if err := Remove(dir); err != nil {
++		t.Fatal(err)
++	}
++	if err := Remove(dir); err != nil {
++		t.Fatalf("second Remove: %v", err)
++	}
++	if _, ok := Read(dir); ok {
++		t.Fatal("a record after Remove")
++	}
++}
++
++func TestReadRejectsBrokenRecords(t *testing.T) {
++	dir := t.TempDir()
++	for _, content := range []string{"", "{", `{"code":1}`, `{"time":"0001-01-01T00:00:00Z"}`} {
++		if err := os.WriteFile(filepath.Join(dir, File), []byte(content), 0o644); err != nil {
++			t.Fatal(err)
++		}
++		if r, ok := Read(dir); ok {
++			t.Fatalf("Read(%q) = %+v", content, r)
++		}
++	}
++}
+diff --git a/pkg/driver/qemu/vmend_watch.go b/pkg/driver/qemu/vmend_watch.go
+new file mode 100644
+index 000000000..6c6a97905
+--- /dev/null
++++ b/pkg/driver/qemu/vmend_watch.go
+@@ -0,0 +1,93 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package qemu
++
++import (
++	"bufio"
++	"context"
++	"encoding/json"
++	"net"
++	"sync"
++	"time"
++)
++
++// qmpEventsSock is a second QMP monitor that only shutdownWatch reads: a
++// monitor serves one client at a time, and qmp.sock must stay free for the
++// commands of Stop and others.
++const qmpEventsSock = "qmp-events.sock"
++
++// shutdownWatch reads the reason of QEMU's SHUTDOWN events from the events
++// monitor until QEMU closes it.
++type shutdownWatch struct {
++	done   chan struct{}
++	mu     sync.Mutex
++	reason string
++}
++
++func watchShutdown(ctx context.Context, sock string) *shutdownWatch {
++	w := &shutdownWatch{done: make(chan struct{})}
++	go func() {
++		defer close(w.done)
++		conn := dialEvents(ctx, sock)
++		if conn == nil {
++			return
++		}
++		defer conn.Close()
++		go func() { <-ctx.Done(); conn.Close() }()
++		w.read(conn)
++	}()
++	return w
++}
++
++// dialEvents connects as soon as QEMU listens: QEMU creates the socket
++// before it runs the guest.
++func dialEvents(ctx context.Context, sock string) net.Conn {
++	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
++		if conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", sock); err == nil {
++			return conn
++		}
++		select {
++		case <-ctx.Done():
++			return nil
++		case <-time.After(100 * time.Millisecond):
++		}
++	}
++	return nil
++}
++
++func (w *shutdownWatch) read(conn net.Conn) {
++	lines := bufio.NewScanner(conn)
++	lines.Buffer(make([]byte, 64<<10), 1<<20)
++	if !lines.Scan() { // the greeting
++		return
++	}
++	if _, err := conn.Write([]byte(`{"execute":"qmp_capabilities"}` + "\n")); err != nil {
++		return
++	}
++	for lines.Scan() {
++		var message struct {
++			Event string `json:"event"`
++			Data  struct {
++				Reason string `json:"reason"`
++			} `json:"data"`
++		}
++		if json.Unmarshal(lines.Bytes(), &message) == nil && message.Event == "SHUTDOWN" {
++			w.mu.Lock()
++			w.reason = message.Data.Reason
++			w.mu.Unlock()
++		}
++	}
++}
++
++// lastReason waits up to wait for the monitor to close, then returns the
++// reason of the last SHUTDOWN event, "" without one.
++func (w *shutdownWatch) lastReason(wait time.Duration) string {
++	select {
++	case <-w.done:
++	case <-time.After(wait):
++	}
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	return w.reason
++}
+diff --git a/pkg/driver/qemu/vmend_watch_test.go b/pkg/driver/qemu/vmend_watch_test.go
+new file mode 100644
+index 000000000..1a2e604bb
+--- /dev/null
++++ b/pkg/driver/qemu/vmend_watch_test.go
+@@ -0,0 +1,127 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package qemu
++
++import (
++	"bufio"
++	"context"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/lima-vm/lima/v2/pkg/driver/qemu/vmend"
++	"github.com/lima-vm/lima/v2/pkg/limatype"
++)
++
++// fakeEventsMonitor serves one QMP client: the greeting, the reply to
++// qmp_capabilities, then lines, then it closes.
++func fakeEventsMonitor(t *testing.T, lines ...string) string {
++	t.Helper()
++	// A short directory: a socket's path has to fit 108 bytes.
++	dir, err := os.MkdirTemp("", "ev")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { os.RemoveAll(dir) })
++	sock := filepath.Join(dir, qmpEventsSock)
++	listener, err := net.Listen("unix", sock)
++	if err != nil {
++		t.Skipf("no unix sockets here: %v", err)
++	}
++	t.Cleanup(func() { listener.Close() })
++	go func() {
++		conn, err := listener.Accept()
++		if err != nil {
++			return
++		}
++		defer conn.Close()
++		_, _ = conn.Write([]byte(`{"QMP":{"version":{},"capabilities":["oob"]}}` + "\n"))
++		if command, err := bufio.NewReader(conn).ReadString('\n'); err != nil || !strings.Contains(command, "qmp_capabilities") {
++			return
++		}
++		_, _ = conn.Write([]byte(`{"return":{}}` + "\n"))
++		for _, line := range lines {
++			_, _ = conn.Write([]byte(line + "\n"))
++		}
++	}()
++	return sock
++}
++
++func TestShutdownWatchKeepsTheLastReason(t *testing.T) {
++	for name, c := range map[string]struct {
++		lines []string
++		want  string
++	}{
++		"reset": {[]string{
++			`{"timestamp":{"seconds":1,"microseconds":2},"event":"RESET","data":{"guest":true,"reason":"guest-reset"}}`,
++			`{"timestamp":{"seconds":1,"microseconds":3},"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-reset"}}`,
++		}, vmend.GuestReset},
++		"power off": {[]string{
++			`{"timestamp":{"seconds":1,"microseconds":2},"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-shutdown"}}`,
++		}, vmend.GuestShutdown},
++		"no event":  {nil, ""},
++		"bad lines": {[]string{`not json`, `{"event":"STOP"}`}, ""},
++		"last wins": {[]string{
++			`{"event":"SHUTDOWN","data":{"reason":"host-qmp-system-reset"}}`,
++			`{"event":"SHUTDOWN","data":{"reason":"guest-panic"}}`,
++		}, vmend.GuestPanic},
++	} {
++		t.Run(name, func(t *testing.T) {
++			w := watchShutdown(t.Context(), fakeEventsMonitor(t, c.lines...))
++			if got := w.lastReason(10 * time.Second); got != c.want {
++				t.Fatalf("lastReason = %q, want %q", got, c.want)
++			}
++		})
++	}
++}
++
++func TestShutdownWatchWithoutMonitor(t *testing.T) {
++	ctx, cancel := context.WithCancel(t.Context())
++	w := watchShutdown(ctx, filepath.Join(t.TempDir(), qmpEventsSock))
++	cancel()
++	select {
++	case <-w.done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("the watch did not end with its context")
++	}
++	if got := w.lastReason(0); got != "" {
++		t.Fatalf("lastReason = %q", got)
++	}
++}
++
++func endedProcess(t *testing.T) *os.ProcessState {
++	t.Helper()
++	cmd := exec.Command(os.Args[0], "-test.run=^$")
++	if err := cmd.Run(); err != nil {
++		t.Fatal(err)
++	}
++	return cmd.ProcessState
++}
++
++func TestRecordEnd(t *testing.T) {
++	ended := endedProcess(t)
++	for name, stopping := range map[string]bool{"by itself": false, "stopped by the driver": true} {
++		t.Run(name, func(t *testing.T) {
++			dir := t.TempDir()
++			l := &LimaQemuDriver{Instance: &limatype.Instance{Dir: dir}}
++			l.stopping.Store(stopping)
++			w := watchShutdown(t.Context(), fakeEventsMonitor(t, `{"event":"SHUTDOWN","data":{"reason":"guest-reset"}}`))
++			l.recordEnd(w, ended)
++			record, ok := vmend.Read(dir)
++			if stopping {
++				if ok {
++					t.Fatalf("a record of a requested stop: %+v", record)
++				}
++				return
++			}
++			if !ok || record.Reason != vmend.GuestReset || record.Code != 0 || time.Since(record.Time) > time.Minute {
++				t.Fatalf("record = %+v, %t", record, ok)
++			}
++		})
++	}
++}

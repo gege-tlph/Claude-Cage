@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"text/template"
 	"time"
@@ -40,6 +41,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/driver"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/entitlementutil"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/vmend"
 	"github.com/lima-vm/lima/v2/pkg/executil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
@@ -59,6 +61,9 @@ type LimaQemuDriver struct {
 
 	qCmd    *exec.Cmd
 	qWaitCh chan error
+	// stopping is set once the driver itself ends QEMU: such an end is no
+	// record of vmend.
+	stopping atomic.Bool
 
 	vhostCmds []*exec.Cmd
 
@@ -403,6 +408,9 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	if l.Instance.Config.SSH.OverVsock != nil && *l.Instance.Config.SSH.OverVsock {
 		logrus.Warn(".ssh.overVsock is not implemented yet for QEMU driver")
 	}
+	if err := vmend.Remove(l.Instance.Dir); err != nil {
+		logrus.WithError(err).Warn("Cannot remove the record of QEMU's last end")
+	}
 
 	qCfg := Config{
 		Name:         l.Instance.Name,
@@ -590,9 +598,11 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	}
 	l.qCmd = qCmd
 	l.vhostCmds = vhostCmds
+	shutdowns := watchShutdown(ctx, filepath.Join(socketDir(qCfg.InstanceDir), qmpEventsSock))
 	l.qWaitCh = watchQEMU(func() error {
 		err := qCmd.Wait()
 		recordQEMUCrash(l.Instance.Dir, display, qCmd.ProcessState)
+		l.recordEnd(shutdowns, qCmd.ProcessState)
 		if err := removeSpillDisk(qCfg.SpillDisk); err != nil {
 			logrus.WithError(err).Warn("could not remove the swap disk")
 		}
@@ -633,6 +643,23 @@ func recordQEMUCrash(instanceDir string, display gpuchoice.Request, ended *os.Pr
 	}
 	if err := gpuchoice.RecordCrash(instanceDir, display, uint32(ended.ExitCode()), time.Now()); err != nil {
 		logrus.WithError(err).Warn("Cannot record QEMU's crash")
+	}
+}
+
+// recordEnd keeps an end of QEMU that the driver did not ask for.
+func (l *LimaQemuDriver) recordEnd(shutdowns *shutdownWatch, ended *os.ProcessState) {
+	if ended == nil {
+		return
+	}
+	// The events monitor closes with QEMU; the wait only bounds a stuck read.
+	reason := shutdowns.lastReason(2 * time.Second)
+	if l.stopping.Load() {
+		return
+	}
+	record := vmend.Record{Time: time.Now(), Code: int64(ended.ExitCode()), Reason: reason}
+	logrus.Infof("QEMU ended by itself: exit code %d, shutdown reason %q", record.Code, record.Reason)
+	if err := vmend.Write(l.Instance.Dir, record); err != nil {
+		logrus.WithError(err).Warn("Cannot record QEMU's end")
 	}
 }
 
@@ -882,6 +909,7 @@ func (l *LimaQemuDriver) killSwtpm() error {
 }
 
 func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration, qCmd *exec.Cmd, qWaitCh chan error) error {
+	l.stopping.Store(true)
 	// "power button" refers to ACPI on the most archs, except RISC-V
 	logrus.Info("Shutting down QEMU with the power button")
 	client := l.usernetClient
@@ -1041,6 +1069,7 @@ func repeatPowerButton(ctx context.Context, interval time.Duration, press func()
 }
 
 func (l *LimaQemuDriver) killQEMU(_ context.Context, _ time.Duration, qCmd *exec.Cmd, qWaitCh chan error) error {
+	l.stopping.Store(true)
 	var qWaitErr error
 	if qCmd.ProcessState == nil {
 		if killErr := qCmd.Process.Kill(); killErr != nil {

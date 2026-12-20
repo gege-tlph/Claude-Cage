@@ -59,6 +59,7 @@ type Server struct {
 	ferryCleanup           ferryCleanupState
 	ferryRevokedAt         atomic.Int64
 	shellLoginWatch        shellLoginWatchState
+	guestReboot            guestRebootState // guest_reboot.go
 	desktopCatalogRevision atomic.Uint64
 	versionsRevision       atomic.Uint64
 	displayRate            atomic.Int64 // gpu_display.go
@@ -989,6 +990,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	directory := s.environmentDir()
 	running := vmAlive(s.profile, directory)
 	orphaned := !running && s.vmOrphaned()
+	end := s.vmEnd(running || orphaned)
 	saved := s.savedRestartSettings()
 	gpuUse, gpuInUse := s.runningGPUDisplay(running)
 	untrackedBuild := untrackedBaseBuild(s.profile)
@@ -1012,7 +1014,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"desktop_catalog_revision":   s.desktopCatalogRevision.Load(),
 		"versions_revision":          s.versionsRevision.Load(),
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
-		"workspace": s.workspaceLocked(), "environment_directory": directory,
+		"vm_end": end, "workspace": s.workspaceLocked(), "environment_directory": directory,
 		"environment_identity_directory": identity,
 		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
 		"storage_recovery": s.storageRecoveryStatusLocked(),
