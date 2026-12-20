@@ -773,9 +773,8 @@ button.large {
   gap: 3px 6px;
 }
 .sidebar-footer-actions > .sidebar-link { flex: 1; min-width: 0; }
-/* 有新版本 (as in Codex): a plain disc a size under the
-   avatar, in the ink colour, at the end of the account row; no text, its
-   state is in the hint over it. */
+/* 有新版本 (as in Codex): a plain disc, in the ink colour, at the end of the
+   account row; no text, its state is in the hint over it. */
 .app-update-button {
   position: relative; flex: 0 0 18px; width: 18px; height: 18px; min-height: 18px; padding: 0;
   margin-inline: 2px 10px; align-self: center;
@@ -798,6 +797,10 @@ button.large {
 .app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
 .app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
+/* In the account row: a size under its avatar. */
+.sidebar-footer-actions .app-update-button { flex-basis: 16px; width: 16px; height: 16px; min-height: 16px; margin-inline: 3px 11px; }
+.sidebar-footer-actions .app-update-button > svg { width: 10px; height: 10px; }
+.sidebar-footer-actions .app-update-button > .app-update-ring { width: 13px; height: 13px; }
 /* In the status bar (sidebar collapsed): the same disc,
    above the bar's plain-button rules that would take its colour away. */
 .status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
@@ -2048,6 +2051,8 @@ svg {
   margin-inline-end: -12px;
   padding-inline-end: 12px;
   padding-bottom: 24px;
+  /* No line above the account row: the list fades out before it. */
+  mask-image: linear-gradient(to top, transparent, #000 24px);
 }
 .sidebar-section-heading {
   display: flex;
@@ -2635,7 +2640,6 @@ svg {
 }
 .sidebar-bottom {
   padding: 6px 0;
-  border-top: 1px solid var(--line-subtle);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;

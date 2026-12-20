@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
+import { speedLabel } from "./speed-label.mjs";
 
 // Up arrow on the left, down arrow on the right, in the 24-unit grid and
 // stroke of the lucide icons around it (Activity for latency).
@@ -12,14 +13,6 @@ function SpeedIcon() {
       <path d="M17 4v16M13 16l4 4 4-4" />
     </svg>
   );
-}
-
-function speedLabel(value) {
-  if (value == null) return "—";
-  if (value < 1024) return `${Math.round(value)} B/s`;
-  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB/s`;
-  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MiB/s`;
-  return `${(value / 1024 ** 3).toFixed(1)} GiB/s`;
 }
 
 // One sampler for the whole status bar (useSpeedSampler in StatusBar): the
@@ -105,7 +98,7 @@ export function useSpeedSampler(enabled, key) {
 }
 
 // The proxy's rates, the same on the bar and in the popups: the up/down icon,
-// then both on one line at their own width, 「1.3 KiB/s / 62 B/s」, upload
+// then both on one line at their own width, 「1.3 K/s / 62 B/s」, upload
 // first as the icon's arrows; without a rate the icon and 暂无数据 greyed out,
 // as the latency item.
 export function NetworkSpeed({ enabled, rates, watch = true }) {
