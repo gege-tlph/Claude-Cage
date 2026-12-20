@@ -34,7 +34,10 @@ func TestGPUDisplaySetup(t *testing.T) {
   case "$1" in
     tee|mv|rm|install) "$@" ;;
     env) cat >/dev/null
-      case "$*" in *" -s purge "*) cat '` + slash + `/simulate' 2>/dev/null ;; esac
+      case "$*" in
+        *" -s purge "*) cat '` + slash + `/simulate' 2>/dev/null ;;
+        *" update") if [ -f '` + slash + `/update-works' ]; then return 0; fi ;;
+      esac
       return ` + map[bool]string{true: "0", false: "100"}[apt == 0] + ` ;;
   esac
 }
@@ -49,7 +52,10 @@ dpkg-query() {
 }
 getent() { [ -f '` + slash + `/accounts' ]; }
 id() { [ -f '` + slash + `/accounts' ]; }
-systemctl() { return 1; }
+systemctl() {
+  if [ "$1" = is-active ] && [ -f '` + slash + `/active' ]; then echo active; return 0; fi
+  return 1
+}
 cage_prepare_debian_sources() { :; }
 `
 		script := profile.Linux(gpuDisplaySetup)
@@ -100,7 +106,8 @@ cage_prepare_debian_sources() { :; }
 			}
 			out, recorded := run(t, root, c.env, 0)
 			for _, want := range []string{
-				"apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 xcompmgr",
+				"apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0\n",
+				"install -y --no-install-recommends --no-remove xcompmgr\n",
 				"update-grub",
 				"groupadd --system gpu-desktops",
 				"useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --groups video,render gpu-display",
@@ -175,7 +182,43 @@ cage_prepare_debian_sources() { :; }
 		if !strings.Contains(recorded, "--no-remove xcompmgr") || strings.Contains(recorded, "update-grub") || strings.Contains(out, "CAGE_GPU_DISPLAY restart") {
 			t.Fatalf("unexpected display update:\n%s\n%s", out, recorded)
 		}
+		// The optional compositor alone names no steps of the display.
+		if strings.Contains(out, "CAGE_STEP") || strings.Contains(out, "Installing the GPU display packages") {
+			t.Fatalf("the compositor named the display's steps:\n%s", out)
+		}
 	})
+	// An upgraded environment whose display runs, without the compositor and
+	// without the network: the failure names its step and exit code, the
+	// display and the start go on, no step is named, and the next start
+	// tries again.
+	for _, c := range []struct{ name, works, step string }{{"compositor index update fails", "", "apt-get update failed (exit 100)"}, {"compositor install fails", "update-works", "apt-get install failed (exit 100)"}} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			device(t, root, "0x1af4", "0x1050")
+			os.MkdirAll(filepath.Join(root, "sys/class/drm/card0-Virtual-1"), 0o755)
+			run(t, root, "", 0)
+			for _, name := range []string{"installed", "accounts", "active", "no-compositor", c.works} {
+				if name != "" {
+					os.WriteFile(filepath.Join(root, name), nil, 0o644)
+				}
+			}
+			out, recorded := run(t, root, "", 1)
+			if !strings.Contains(out, "xcompmgr not installed: "+c.step+"; the GPU display stays as it is") {
+				t.Fatalf("no concrete compositor failure:\n%s", out)
+			}
+			if strings.Contains(out, "GPU display setup failed") || strings.Contains(out, "CAGE_STEP") || !strings.Contains(out, "CAGE_GPU_DISPLAY on\n") {
+				t.Fatalf("the compositor failed the display or named steps:\n%s", out)
+			}
+			if !strings.Contains(recorded, "-o APT::Update::Error-Mode=any update") || !strings.Contains(recorded, "systemctl start gpu-display.service") {
+				t.Fatalf("no index update, or the setup stopped:\n%s", recorded)
+			}
+			// The network back: the next start installs it, still without steps.
+			out, recorded = run(t, root, "", 0)
+			if !strings.Contains(recorded, "--no-remove xcompmgr") || strings.Contains(out, "xcompmgr not installed") || strings.Contains(out, "CAGE_STEP") {
+				t.Fatalf("the next start did not install the compositor:\n%s\n%s", out, recorded)
+			}
+		})
+	}
 	t.Run("outputs present", func(t *testing.T) {
 		root := t.TempDir()
 		device(t, root, "0x1af4", "0x1050")

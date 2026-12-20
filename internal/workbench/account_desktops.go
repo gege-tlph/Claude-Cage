@@ -293,6 +293,21 @@ case $display in ''|*[!0-9]*) exit 1 ;; esac
 	return displayResizeScript(run, prelude, "", enter, wid, hei, scale)
 }
 
+// desktopProfile is the profile mode linux-account-desktop.sh gets for the
+// display instance. Every numbered Desktop starts with its account's browser
+// served in the display; a deleted one keeps the browser's data (upstream
+// b1b9c671). persistent deletes Desktop's own data only, legacy the whole
+// profile folder. A display named as the account's browser is persistent
+// also while that browser is off (BrowserProfile false: the default login
+// without an exit keeps the display's ID, and its Chromium data and keyring
+// there, for when it gets an exit again).
+func desktopProfile(instance string, account claudeAccount, action string) string {
+	if account.BrowserProfile || validClaudeID(instance) && (action == "start" || account.BrowserInstanceID == instance) {
+		return "persistent"
+	}
+	return "legacy"
+}
+
 func (s *Server) changeAccountDesktop(parent context.Context, instance string, account claudeAccount, action string) error {
 	if s.desktopAction != nil {
 		return s.desktopAction(parent, instance, account, action)
@@ -363,12 +378,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			envPrefix += "CAGE_ACCOUNT_LANGUAGE=" + shellescape.Quote(lang) + " "
 		}
 	}
-	// Every numbered Desktop starts with its account's browser served in
-	// the display; a deleted one keeps the browser's data (upstream b1b9c671).
-	profile := "legacy"
-	if account.BrowserProfile || action == "start" && validClaudeID(instance) {
-		profile = "persistent"
-	}
+	profile := desktopProfile(instance, account, action)
 	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope, profile, action)
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
