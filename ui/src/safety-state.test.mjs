@@ -239,5 +239,5 @@ test("the shield, the sidebar and the status bar show the warning; the checklist
   const safety = read("./safety.jsx");
   assert.match(safety, /onSettings\("network"\);\s+openSettingsSection\("dns-check"\);/);
   assert.match(read("./settings.jsx"), /event\.detail === "dns-check"\) setDNSCheckRequest/);
-  assert.match(read("./dns-preset.jsx"), /if \(request && !disabled\) void dns\.check\(\);/);
+  assert.match(read("./dns-preset.jsx"), /if \(!request \|\| disabled \|\| handled\.current === request\) return;\s*handled\.current = request;\s*void dns\.check\(\);\s*\}, \[request, disabled\]\);/);
 });

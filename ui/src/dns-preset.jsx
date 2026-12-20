@@ -94,9 +94,13 @@ export function DNSCheckResults({ result, onTool }) {
 export function SettingsDNSCheck({ draft, update, disabled, request = 0 }) {
   const tr = useTranslation();
   const dns = useDNSCheck(draft);
+  // A request made while settings are busy runs once they are free.
+  const handled = useRef(0);
   useEffect(() => {
-    if (request && !disabled) void dns.check();
-  }, [request]);
+    if (!request || disabled || handled.current === request) return;
+    handled.current = request;
+    void dns.check();
+  }, [request, disabled]);
   return <div className="dns-check">
     <button type="button" disabled={disabled || dns.checking} onClick={() => dns.check()} title={tr("经所选节点解析 {0}", "deb.debian.org")}>
       {dns.checking && <LoaderCircle size={15} className="spin" />}{tr("检查加密 DNS")}
