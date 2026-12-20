@@ -28,7 +28,7 @@ gpu_display_steps=
 gpu_display_restart=
 gpu_display_step() { [ -n "${GPU_DISPLAY_INSTALL:-}" ] || echo "CAGE_STEP $1"; }
 gpu_display_setup() {
-  local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
+  local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 xcompmgr' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
   # Boot the newest generic kernel while one is installed. Sourced by
   # update-grub after /etc/default/grub, also when a kernel update runs it,
@@ -62,14 +62,15 @@ GRUB_DEFAULTS
     echo "Installing the GPU display packages:$missing"
     # The full package's archives are in APT's cache: try without fetching
     # the indexes first.
-    if ! sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $packages </dev/null; then
+    if ! sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null; then
       if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources || return 1; fi
       sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
         -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
         -o APT::Update::Error-Mode=any update </dev/null || return 1
-      sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $packages </dev/null || return 1
+      sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null || return 1
     fi
-    grub_changed=1
+    # Adding a compositor to an existing display does not change its kernel.
+    case " $missing " in *" linux-image-amd64 "*) grub_changed=1 ;; esac
   fi
   if [ "$grub_changed" = 1 ]; then
     gpu_display_steps=1

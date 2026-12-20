@@ -20,6 +20,8 @@ import "./environment-veil.css";
 // veil without one (有新版本 on 未启动); the line keeps its height either way.
 // icon: an application's own picture in place of the crab, on the pages of
 // that application; the crab comes back if the picture does not load.
+// trouble: the veil names a failure: the crab in alarm, the line under the
+// title the whole reason, over lines of its own (problem-veil).
 let lastVeilGone = 0;
 const CONTINUE_WITHIN = 800;
 
@@ -27,7 +29,7 @@ const CONTINUE_WITHIN = 800;
 // shows its own at once then, leaving no gap between the two).
 export const veilContinues = () => Date.now() - lastVeilGone < CONTINUE_WITHIN;
 
-export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, note = null, className = "", icon = "" }) {
+export function Veil({ waiting, title, detail = "", progress = null, action = null, control = null, note = null, className = "", icon = "", trouble = false }) {
   const [continued, setContinued] = useState(veilContinues);
   const [iconFailed, setIconFailed] = useState("");
   // The cage shuts only on a veil that opens on a wait; one that starts at
@@ -40,12 +42,13 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
   useLayoutEffect(() => { if (!continued && veilContinues()) setContinued(true); }, []);
   useLayoutEffect(() => () => { lastVeilGone = Date.now(); }, []);
   return (
-    <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""} ${className}`} role="status" aria-live="polite">
+    <div className={`environment-veil ${waiting ? "waiting" : "resting"}${continued ? " continued" : ""}${trouble ? " problem-veil" : ""} ${className}`}
+      role={trouble ? "alert" : "status"} aria-live={trouble ? "assertive" : "polite"}>
       <div className="environment-veil-stage">
         {waiting && <div className="startup-splash-glow" aria-hidden="true" />}
         {icon && iconFailed !== icon
           ? <img className="environment-veil-icon" src={icon} alt="" draggable="false" onError={() => setIconFailed(icon)} />
-          : <CageLogo mood={waiting ? "work" : "sleep"} intro={opensOnWait && !continued} />}
+          : <CageLogo mood={waiting ? "work" : trouble ? "alarm" : "sleep"} intro={opensOnWait && !continued} />}
       </div>
       <h2 key={title}>{title}</h2>
       <p className={`environment-veil-detail${note ? " environment-veil-note" : ""}`}>
@@ -77,6 +80,6 @@ export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onR
     : state === "lost" && onRecover
       ? <button className="primary" disabled={busy} onClick={onRecover}><RefreshCw size={16} />{tr("恢复浏览器")}</button>
       : null;
-  return <Veil waiting={veilWaits(state)} title={tr(VEIL_TITLES[state])} detail={detail} action={action}
+  return <Veil waiting={veilWaits(state)} title={tr(VEIL_TITLES[state])} detail={detail} action={action} trouble={state === "lost"}
     className={`environment-veil-${state} ${className}`} />;
 }

@@ -318,11 +318,11 @@ export function PluginDesktopApp({
     setFailure(null);
     setClosedFailure(opFailure ? opFailure.op : status.job?.id || "");
   };
-  const banner = !shownFailure && (shownError || statusError || state?.failed)
-    ? shownError || statusError || (state?.failure_reason === "oom-kill"
-      ? tr("{0} 因内存不足被关闭 · 环境内存 {1}", title, appDataSize((state.memory_mib || 0) * 1024 * 1024))
-      : tr("{0} 未能启动 · {1}", title, appFailureCause(state, tr)))
-    : "";
+  // Why the application is not running: its last start failed. Shown in
+  // the line under 未启动.
+  const failedDetail = !state?.failed ? "" : state.failure_reason === "oom-kill"
+    ? tr("因内存不足被关闭 · 环境内存 {0}", appDataSize((state.memory_mib || 0) * 1024 * 1024))
+    : tr("未能启动 · {0}", appFailureCause(state, tr));
   const appActions = (
     <button type="button" className="quiet-button" disabled={held} aria-haspopup="menu" aria-expanded={Boolean(manageMenu)}
       onClick={(event) => { const anchor = event.currentTarget; setManageMenu((current) => current ? null : anchor); }}>
@@ -358,12 +358,6 @@ export function PluginDesktopApp({
       {shownError && shownFailure && <div className="desktop-failure">
         <FailureCard compact failure={shownFailure} labels={appToolLabels(title)} onTool={appTool} busy={held} onClose={closeFailure} />
       </div>}
-      {banner && (
-        <div className="connection-banner" role="alert">
-          <SafetyMessage message={banner} />
-          {shownError && <button onClick={closeFailure}>{tr("关闭")}</button>}
-        </div>
-      )}
       <div className="desktop-screen">
         {waitTitle && <Veil waiting title={waitTitle} icon={icon}
           detail={installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : ""}
@@ -399,10 +393,12 @@ export function PluginDesktopApp({
           </div>
         ) : notStarted ? (
           <DesktopNotStarted name={title} icon={icon} opening={opening} disabled={!canSession} onOpen={() => run("start")}
-            control={appActions} note={updateBadge} />
+            control={appActions} note={updateBadge} detail={failedDetail} />
         ) : !state?.installed && !waitTitle && (
           // Not installed, or its status unread: the same veil as 未启动.
           <Veil title={state ? tr("{0} 未安装", title) : title} icon={icon}
+            detail={!state && statusError ? localizeBackendMessage(statusError, tr) : ""}
+            trouble={Boolean(!state && statusError)}
             action={state ? (
               <button type="button" className="primary" disabled={!canRun} onClick={(event) => run("install", event.currentTarget)}>
                 <Download size={16} aria-hidden="true" />{tr("下载并安装")}
@@ -418,6 +414,11 @@ export function PluginDesktopApp({
               <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
             </button>} />
         )}
+        {/* A failure without a card of its own (FailureCard above): named
+            over the screen until 关闭. */}
+        {shownError && !shownFailure && <Veil key="failed" title={tr("操作失败")} icon={icon} trouble
+          note={<SafetyMessage message={shownError} />}
+          action={<button type="button" className="primary" onClick={closeFailure}>{tr("关闭")}</button>} />}
       </div>
     </section>
   );

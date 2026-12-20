@@ -1,13 +1,13 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { HELLO_MS, SLEEP_ZS, WAKE_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
+import { ALARM_MARK, HELLO_MS, SLEEP_ZS, WAKE_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
 import "./cage-logo.css";
 import "./crab-motion.css";
 
 // The Cage mark drawn on the pixel grid of the app icon. The tile takes the
 // theme's paper colour and the cage its strongest ink, so the mark follows
 // light and dark themes; the crab keeps its own colours.
-// mood: how the crab moves (crab-motion.mjs): sleep, work or idle; none for
-// a still mark. Leaving sleep, it wakes first. intro: the cage shuts as the
+// mood: how the crab moves (crab-motion.mjs): sleep, work, idle or alarm;
+// none for a still mark. Leaving sleep, it wakes first, unless for alarm. intro: the cage shuts as the
 // mark appears (the splash, a veil that does not follow another). hello:
 // the arrival it greets (main.jsx homeVisit); it waves once per arrival,
 // unless asleep. inside: drawn with the crab, behind the cage's frame and
@@ -55,15 +55,21 @@ export function CageLogo({ className = "", label, mood = "", intro = false, hell
           ))}
         </g>
       )}
+      {shown === "alarm" && (
+        <g className="cage-mark-alarm">
+          {ALARM_MARK.map((rect, cell) => <rect key={cell} {...rect} />)}
+        </g>
+      )}
     </svg>
   );
 }
 
 // The mood shown: the one asked for, except that leaving sleep plays wake
-// first (the z's go, the eyes open, a hop). A change during the wake ends it.
+// first (the z's go, the eyes open, a hop); a failure startles it awake at
+// once (alarm). A change during the wake ends it.
 function useCrabMood(mood) {
   const [state, setState] = useState({ mood, waking: false });
-  if (state.mood !== mood) setState({ mood, waking: state.mood === "sleep" && Boolean(mood) && mood !== "sleep" });
+  if (state.mood !== mood) setState({ mood, waking: state.mood === "sleep" && Boolean(mood) && mood !== "sleep" && mood !== "alarm" });
   useEffect(() => {
     if (!state.waking) return undefined;
     const timer = setTimeout(() => setState(current => current === state ? { ...current, waking: false } : current), WAKE_MS);

@@ -408,7 +408,8 @@ class SwitchModeTest(unittest.TestCase):
         self.assertIsNotNone(cover)
         self.assertEqual(self.log, ['grab', ('pixmap', 1523, 1106, 24), ('copy', 'screen', (0, 0, 1523, 1106, 0, 0)),
                                     ('cover', 0, 0, 1523, 1106, True), ('input', 2, []), 'map',
-                                    ('switch', 9, [63]), 'free', 'ungrab', 'flush', 'reply'])
+                                    ('switch', 9, [63]), ('back', (0, 0, 1400, 1000, 0, 0)),
+                                    'free', 'ungrab', 'flush', 'reply'])
 
     def test_a_larger_size_covers_the_new_strips_too(self):
         gd.switch_mode(self.display(1400, 1000), 'XWAYLAND0', 'mode-1523x1106')
@@ -417,8 +418,11 @@ class SwitchModeTest(unittest.TestCase):
         self.assertEqual(edges[0], (1399, 0, 1, 1000, 1400, 0))
         self.assertEqual(sum(e[2] for e in edges if e[1] == 0 and e[3] == 1000), 123)
         self.assertEqual(sum(e[3] for e in edges if e[0] == 0 and e[2] == 1523), 106)
-        self.assertEqual(self.log[-8:], [('cover', 0, 0, 1523, 1106, True), ('input', 2, []), 'map',
-                                         ('switch', 7, [63]), 'free', 'ungrab', 'flush', 'reply'])
+        # The screen is drawn at its new size in the batch, so Xwayland's
+        # buffer of that size goes out with the switch.
+        self.assertEqual(self.log[-9:], [('cover', 0, 0, 1523, 1106, True), ('input', 2, []), 'map',
+                                         ('switch', 7, [63]), ('back', (0, 0, 1523, 1106, 0, 0)),
+                                         'free', 'ungrab', 'flush', 'reply'])
 
     def test_without_shape_the_cover_still_holds_the_picture(self):
         gd.switch_mode(self.display(1523, 1106, shape=False), 'XWAYLAND0', 'mode-1400x1000')

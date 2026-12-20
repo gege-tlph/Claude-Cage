@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { verifyBuild } from "./verify-build.mjs";
+import { prefixedBlurOnly, verifyBuild } from "./verify-build.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -51,6 +51,20 @@ test("build verification rejects corrupted or missing frontend resources", async
       } finally { await rm(directory, { recursive: true, force: true }); }
     });
   }
+});
+
+test("a built rule with only the prefixed blur is refused; one with both passes", async (t) => {
+  assert.equal(prefixedBlurOnly(".a{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}.b{backdrop-filter:none}"), "");
+  assert.match(prefixedBlurOnly(".a{color:red}.b{background:red;-webkit-backdrop-filter:blur(24px)saturate(180%)}"), /^background:red;-webkit-backdrop-filter/);
+  const directory = await mkdtemp(join(tmpdir(), "cage-web-blur-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, "assets"));
+  const html = '<div id="root"></div><script type="module" src="/assets/main.js"></script>';
+  await writeFile(join(directory, "index.html"), html);
+  await writeFile(join(directory, "mobile.html"), html);
+  await writeFile(join(directory, "assets/main.js"), "export const valid = true;");
+  await writeFile(join(directory, "assets/main.css"), ".panel{-webkit-backdrop-filter:blur(24px)}");
+  await assert.rejects(verifyBuild(directory), /Blur without backdrop-filter in build resource: assets\/main\.css/);
 });
 
 test("npm scripts invoke local CLIs via node rather than Windows .cmd shims (#651)", async () => {

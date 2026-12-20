@@ -117,7 +117,6 @@
 /* The panel's screen holds noVNC's (.remote-canvas, as on the Desktop page)
    and its cover: the frozen frame and the veils (remote-screen.jsx). */
 .account-desktop-screen {position:relative;min-height:0;flex:1;overflow:hidden;}
-.account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
 /* Each pane's title bar (desktop-title-bar.jsx, 方案 1): the
    title first, the buttons after it, the pin last. */
 .account-desktop-pane header.desktop-title-bar {justify-content:flex-start;}

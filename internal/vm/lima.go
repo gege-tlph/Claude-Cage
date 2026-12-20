@@ -951,9 +951,8 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			return err
 		}
 		started, end, err := boot(inst)
-		// Once more without the display that failed (gpu_display.go), which
-		// this host keeps until its GPU, Windows build or Cage changes: the
-		// software display after the GPU display when it is on, else none.
+		// Skip each failed mode, trying the remaining renderer, then
+		// software when enabled, then a start without a direct display.
 		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), end); retries++ {
 			when := "before the guest's kernel"
 			if end.kernel {

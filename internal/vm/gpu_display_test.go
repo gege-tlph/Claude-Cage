@@ -112,13 +112,14 @@ func TestGPUDisplayNeedsMesa(t *testing.T) {
 	}
 	t.Setenv("AGENT_VM_QEMU_DIR", qemu)
 	request, choice, reason := gpuDisplayFor(dir)
-	if _, err := ProbeHostGPU(); err != nil {
+	gpu, err := ProbeHostGPU()
+	if err != nil {
 		if reason == "" {
 			t.Fatal("GPU display chosen without a GPU")
 		}
 		return
 	}
-	renderers := gpuRenderers()
+	renderers := gpuRenderers(gpu)
 	if reason != "" || request.Heads != gpuHeads || request.Software || choice.fingerprint == "" || choice.mode != renderers[0] {
 		t.Fatalf("gpuDisplayFor = %+v, %+v, %q", request, choice, reason)
 	}
@@ -200,17 +201,25 @@ func TestSoftwareDisplay(t *testing.T) {
 }
 
 func TestGPURenderers(t *testing.T) {
-	t.Setenv(GPURendererEnv, "d3d12")
-	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeD3D12}) {
-		t.Fatalf("kept to d3d12: %v", got)
-	}
-	t.Setenv(GPURendererEnv, "zink")
-	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeZink}) {
-		t.Fatalf("kept to zink: %v", got)
-	}
-	t.Setenv(GPURendererEnv, "")
-	if got := gpuRenderers(); !slices.Equal(got, []string{gpuModeZink, gpuModeD3D12}) {
-		t.Fatalf("gpuRenderers = %v, want zink then d3d12", got)
+	for _, c := range []struct {
+		name     string
+		gpu      HostGPU
+		override string
+		want     []string
+	}{
+		{"Intel integrated", HostGPU{VendorID: 0x8086, Integrated: true}, "", []string{"d3d12", "zink"}},
+		{"Intel discrete or unknown", HostGPU{VendorID: 0x8086}, "", []string{"zink", "d3d12"}},
+		{"AMD integrated", HostGPU{VendorID: 0x1002, Integrated: true}, "", []string{"zink", "d3d12"}},
+		{"NVIDIA", HostGPU{VendorID: 0x10de}, "", []string{"zink", "d3d12"}},
+		{"force D3D12", HostGPU{VendorID: 0x10de}, "d3d12", []string{"d3d12"}},
+		{"force Zink", HostGPU{VendorID: 0x8086, Integrated: true}, "zink", []string{"zink"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(GPURendererEnv, c.override)
+			if got := gpuRenderers(c.gpu); !slices.Equal(got, c.want) {
+				t.Fatalf("gpuRenderers = %v, want %v", got, c.want)
+			}
+		})
 	}
 	if len(gpuModes) != 3 || !slices.Contains(gpuModes, gpuModeZink) {
 		t.Fatalf("gpuModes = %v", gpuModes)
@@ -243,5 +252,30 @@ func TestGPUDisplayInUse(t *testing.T) {
 	}
 	if _, ok := GPUDisplayInUse(dir); ok {
 		t.Fatal("in use after the request was cleared")
+	}
+}
+
+func TestIntelIntegratedFallback(t *testing.T) {
+	t.Setenv(GPUDisplayEnv, "1")
+	t.Setenv(SoftwareDisplayEnv, "")
+	t.Setenv(GPURendererEnv, "")
+	dir := t.TempDir()
+	gpu := HostGPU{Name: "Intel(R) Iris(R) Xe Graphics", VendorID: 0x8086, Integrated: true}
+	for _, want := range []string{gpuModeD3D12, gpuModeZink, gpuModeSoftware} {
+		request, choice, reason := selectGPUDisplay(dir, gpu, "", "intel")
+		if reason != "" || choice.mode != want || request.Software != (want == gpuModeSoftware) ||
+			(request.Renderer == gpuchoice.RendererZink) != (want == gpuModeZink) ||
+			(!request.Software && request.Adapter != gpu.Name) {
+			t.Fatalf("want %s, got %+v, %+v, %q", want, request, choice, reason)
+		}
+		if err := recordGPUFallback(dir, choice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, choice, reason := selectGPUDisplay(dir, gpu, "", "intel"); reason == "" || choice != (gpuChoice{}) {
+		t.Fatalf("expected no direct display, got %+v, %q", choice, reason)
+	}
+	if _, choice, _ := selectGPUDisplay(dir, gpu, "", "new version"); choice.mode != gpuModeD3D12 {
+		t.Fatalf("new version did not retry D3D12: %+v", choice)
 	}
 }

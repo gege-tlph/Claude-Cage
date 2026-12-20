@@ -32,6 +32,7 @@ import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
 import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { Veil } from "./environment-veil.jsx";
 import { PopupMenu } from "./popup-menu";
 import { ferryNode, nodeName, viaUsable } from "./account-exit.mjs";
 import {
@@ -830,7 +831,10 @@ export function DesktopPane({
   clipboardVisibleRef.current = clipboardState.pollingVisible;
   const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop });
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback, onDrop };
-  const [sizeError, setSizeError] = useState(false);
+  // The size the screen could not take: the request's error, until one
+  // succeeds. Closed, its veil stays away until the next 重试调整 or success.
+  const [sizeError, setSizeError] = useState("");
+  const [sizeClosed, setSizeClosed] = useState(false);
   // The screen's connection, frozen frame and veils are the Desktop page's
   // (remote-screen.jsx), so all three places look and behave alike.
   // Another app session (a restarted instance, a browser unit's
@@ -890,7 +894,8 @@ export function DesktopPane({
       channel,
       sizing;
     const valid = () => live && current.current.visible;
-    setSizeError(false);
+    setSizeError("");
+    setSizeClosed(false);
     const path = base;
     const stopSizing = () => {
       sizing?.dispose();
@@ -933,8 +938,8 @@ export function DesktopPane({
             client, container, desktop: true, density: display_scale ?? 1, follow: dynamic_scale === true,
             minWidth: () => splitRef.current ? DESKTOP_MIN_WIDTH : 0,
             resize: (size) => api(path + "/resize", size),
-            onError: () => { if (live) setSizeError(true); },
-            onSuccess: () => { if (live) setSizeError(false); },
+            onError: (error) => { if (live) setSizeError(localizeBackendMessage(error?.message, tr) || tr("画面尺寸未同步")); },
+            onSuccess: () => { if (live) { setSizeError(""); setSizeClosed(false); } },
           });
           sizingRef.current = sizing;
           input.current?.dispose();
@@ -1067,13 +1072,14 @@ export function DesktopPane({
         <div className="remote-canvas" ref={box} />
         {running ? <ScreenCover screen={screen} icon={icon} />
           : <DesktopNotStarted opening={opening} disabled={!openable} onOpen={onOpen} />}
+        {sizeError && !sizeClosed && screen.shown.shown && !screen.shown.veil && (
+          <Veil key="size" trouble title={tr("画面尺寸未同步")} detail={sizeError} icon={icon} className="screen-veil"
+            action={<button type="button" className="primary" onClick={() => { setSizeClosed(false); sizingRef.current?.retry(); }}>
+              <RefreshCw size={16} aria-hidden="true" />{tr("重试调整")}
+            </button>}
+            control={<button type="button" className="quiet-button" onClick={() => setSizeClosed(true)}>{tr("关闭")}</button>} />
+        )}
       </div>
-      {sizeError && screen.shown.shown && (
-        <div className="account-desktop-message" role="alert">
-          {tr("画面尺寸未能同步，显示比例可能不准确。")}{" "}
-          <button onClick={() => sizingRef.current?.retry()}>{tr("重试调整")}</button>
-        </div>
-      )}
     </section>
   );
 }

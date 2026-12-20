@@ -28,6 +28,11 @@ type vaultCandidate struct {
 	Username string `json:"username"`
 	Password string `json:"password,omitempty"`
 	Update   bool   `json:"update"`
+	// Provisional: the sign-in form is still shown (a wrong password, or
+	// not answered yet); Quiet: the site's prompts were declined
+	// vaultQuietAfter times. Either keeps the prompt from opening by itself.
+	Provisional bool `json:"provisional,omitempty"`
+	Quiet       bool `json:"quiet,omitempty"`
 }
 type vaultBrowserState struct {
 	Available  bool             `json:"available"`
@@ -41,7 +46,7 @@ func (s *Server) vaultList(w http.ResponseWriter, r *http.Request) {
 	var out vaultData
 	err := s.account.withVault(r.Context(), false, func(db *vaultData) error {
 		out = *db
-		out.GuestPasswords = nil
+		out.GuestPasswords, out.Dismissed = nil, nil
 		for i := range out.Entries {
 			out.Entries[i].Password = ""
 		}
@@ -178,7 +183,7 @@ func (s *Server) vaultBrowser(w http.ResponseWriter, r *http.Request) {
 	s.account.mu.Unlock()
 	input.Lease = lease
 	var result any = map[string]bool{"ok": true}
-	err := s.account.withVault(r.Context(), input.Action == "save" || input.Action == "never", func(db *vaultData) error {
+	err := s.account.withVault(r.Context(), input.Action == "save" || input.Action == "never" || input.Action == "dismiss", func(db *vaultData) error {
 		if lease == "" || lease != s.account.vaultLease {
 			return errors.New("请重新解锁后重试")
 		}
@@ -203,6 +208,7 @@ func (s *Server) vaultBrowser(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				candidate.Password = ""
+				candidate.Quiet = db.Dismissed[candidate.Origin] >= vaultQuietAfter
 				if !same {
 					pending = append(pending, candidate)
 				}
@@ -236,6 +242,7 @@ func (s *Server) vaultBrowser(w http.ResponseWriter, r *http.Request) {
 			if err != nil || origin != candidate.Origin || candidate.ID != input.Candidate {
 				return errors.New("登录记录已失效，请重新登录")
 			}
+			delete(db.Dismissed, origin)
 			if input.Action == "never" {
 				if !slices.Contains(db.Blocked, origin) {
 					db.Blocked = append(db.Blocked, origin)
@@ -250,6 +257,19 @@ func (s *Server) vaultBrowser(w http.ResponseWriter, r *http.Request) {
 			}
 			return db.save(entry)
 		case "dismiss":
+			// Counted for its site when the page still holds it; an expired
+			// one goes without a count.
+			request := input
+			request.Action = "candidate"
+			var candidate vaultCandidate
+			if s.guestVault(r.Context(), request, &candidate) == nil && candidate.ID == input.Candidate {
+				if origin, err := vaultOrigin(candidate.Origin); err == nil && origin == candidate.Origin {
+					if db.Dismissed == nil {
+						db.Dismissed = map[string]int{}
+					}
+					db.Dismissed[origin] = min(db.Dismissed[origin]+1, vaultQuietAfter)
+				}
+			}
 			var reply map[string]any
 			return s.guestVault(r.Context(), input, &reply)
 		default:

@@ -694,13 +694,6 @@ button.large {
   height: 100% !important;
   overflow: hidden !important;
 }
-.remote-size-warning {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 2;
-}
 .remote-text-input {
   width: 1px;
   height: 24px;
@@ -853,6 +846,34 @@ button.large {
 .browser-download-button.icon-button { position: relative; }
 .browser-download-warning { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--danger, #b42318); }
 .browser-download-button[aria-expanded="true"] { background: var(--selected); }
+/* The button's motion (browser-downloads.jsx DownloadIcon, DownloadRing): the
+   arrow drops in from above, the ground lights up and fades, the ring fills
+   (or turns as a short arc) round the button; a saved file not yet seen
+   leaves a dot where a failure's would be. */
+.browser-download-button > .download-icon { position: relative; }
+.download-arrow.dropping { animation: download-drop 0.5s cubic-bezier(0.3, 0.7, 0.4, 1) both; }
+@keyframes download-drop {
+  0% { transform: translateY(-10px); opacity: 0; }
+  55% { transform: translateY(1.5px); opacity: 1; }
+  78% { transform: translateY(-0.5px); }
+  100% { transform: translateY(0); }
+}
+.download-flash { position: absolute; inset: 0; border-radius: inherit; background: var(--status-blue); opacity: 0; pointer-events: none;
+  animation: download-flash 0.8s ease-out; }
+@keyframes download-flash { from { opacity: 0.18; } to { opacity: 0; } }
+.download-ring { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 1.5; pointer-events: none; transform: rotate(-90deg); }
+.download-ring-track { stroke: currentColor; opacity: 0.14; }
+.download-ring-share { stroke: var(--status-blue); stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset 0.4s ease-out; }
+.download-ring.unknown { animation: download-ring-turn 1.2s linear infinite; }
+@keyframes download-ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+.download-ring.unknown .download-ring-share { stroke-dasharray: 24 76; stroke-dashoffset: 0; transition: none; }
+.download-ring.leaving { animation: download-ring-leave 0.6s ease-in 0.1s both; }
+@keyframes download-ring-leave { from { opacity: 1; } to { opacity: 0; } }
+.browser-download-done { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--status-blue); }
+@media (prefers-reduced-motion: reduce) {
+  .download-arrow.dropping, .download-flash, .download-ring.unknown, .download-ring.leaving { animation: none; }
+  .download-ring-share { transition: none; }
+}
 .browser-upload-body { display: flex; flex-direction: column; gap: 14px; }
 .browser-upload-body label { display: flex; flex-direction: column; gap: 8px; }
 .browser-upload-body input, .browser-upload-body progress { width: 100%; }
@@ -1057,6 +1078,8 @@ button.large {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The workbench's lost connection, over every page and its floating panels. */
+.environment-veil.workbench-veil { z-index: 30; }
 .connection-banner {
   background: color-mix(in srgb, var(--danger) 8%, var(--paper));
   border-bottom: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));

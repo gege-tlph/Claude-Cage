@@ -9,8 +9,8 @@
   transform-box: fill-box;
   transform-origin: center;
 }
-/* The z's rise past the frame. */
-.cage-mark:is(.crab-sleep, .crab-wake) {
+/* The z's rise past the frame; the "!" stands over its corner. */
+.cage-mark:is(.crab-sleep, .crab-wake, .crab-alarm) {
   overflow: visible;
 }
 
@@ -86,6 +86,25 @@
 }
 :where(.crab-idle) .cage-mark-gaze {
   animation: crab-glance 11.3s steps(1, end) infinite;
+}
+
+/* alarm: eyes wide and the "!" in the danger colour; once, as it starts, the
+   crab jumps and shakes, the claws flinch and the "!" pops up. Then nothing
+   moves. */
+.cage-mark-alarm rect {
+  fill: var(--danger, #c43d3d);
+}
+:where(.crab-alarm) .cage-mark-eyes {
+  transform: scaleY(1.15);
+}
+:where(.crab-alarm) .cage-mark-crab {
+  animation: crab-startle 0.6s steps(1, end);
+}
+:where(.crab-alarm) .cage-mark-claw {
+  animation: crab-flinch 0.6s steps(1, end);
+}
+:where(.crab-alarm) .cage-mark-alarm {
+  animation: crab-alarm-pop 0.6s steps(1, end);
 }
 
 /* hello, once per arrival at the home page: the claws wave twice. */
@@ -167,6 +186,27 @@
   77.5% { transform: translateX(-2px); }
   85% { transform: translateX(-1px); }
   86.5%, 100% { transform: translateX(0); }
+}
+@keyframes crab-startle {
+  0% { transform: translate(0, 0); }
+  12% { transform: translate(0, -3px); }
+  25% { transform: translate(-1px, -2px); }
+  37% { transform: translate(1px, -2px); }
+  50% { transform: translate(-1px, -1px); }
+  62% { transform: translate(1px, 0); }
+  75%, 100% { transform: translate(0, 0); }
+}
+/* Up a pixel of the icon (6 units) at once, and back in half steps. */
+@keyframes crab-flinch {
+  0% { transform: translateY(0); }
+  12% { transform: translateY(-6px); }
+  50% { transform: translateY(-3px); }
+  75%, 100% { transform: translateY(0); }
+}
+@keyframes crab-alarm-pop {
+  0% { opacity: 0; transform: translateY(2px); }
+  12% { opacity: 1; transform: translateY(-2px); }
+  25%, 100% { opacity: 1; transform: translateY(0); }
 }
 /* Up a pixel of the icon (6 units) and back, twice, in half steps. */
 @keyframes crab-wave {

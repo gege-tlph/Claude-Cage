@@ -35,6 +35,7 @@ import {
 // The switch row's look (.popup-menu-switch).
 import "./popup-menu.css";
 import { runNativeDesktopChooser } from "./desktop-file-routing.mjs";
+import { busyDownload, downloadMoments, downloadShare } from "./download-motion.mjs";
 
 export function useDownloadNotifications(
   downloads = [],
@@ -262,6 +263,57 @@ function DownloadBar({ item, label }) {
   </div>;
 }
 
+// The 下载 button's motion, on the toolbar and the title bars (not the ⋯
+// menu's item). The arrow drops once as a download starts and again as one
+// is saved, the button's ground lighting up softly with it; a ring round the
+// button fills with the share received, or turns as a short arc while a
+// size is unknown, and fades once all are saved; a saved file the panel has
+// not shown yet leaves a dot. At rest the button is still.
+//
+// Layout effects: the full, fading ring is in place before the frame
+// without the running download is painted.
+function useDownloadMotion(items) {
+  const states = useRef(null);
+  const [drops, setDrops] = useState(0);
+  const [finishing, setFinishing] = useState(false);
+  const key = items.map((item) => `${item.id}:${item.state}`).join("\n");
+  useLayoutEffect(() => {
+    const after = new Map(items.map((item) => [item.id, item.state]));
+    const before = states.current;
+    states.current = after;
+    if (!before) return;
+    const { started, saved } = downloadMoments(before, after);
+    if (started || saved) setDrops((count) => count + 1);
+    if (saved && !items.some(busyDownload)) setFinishing(true);
+  }, [key]);
+  useEffect(() => {
+    if (!finishing) return;
+    const timer = setTimeout(() => setFinishing(false), 700);
+    return () => clearTimeout(timer);
+  }, [finishing]);
+  return { drops, finishing };
+}
+
+// The lucide arrow-down-to-line, its arrow on its own to drop.
+function DownloadIcon({ drops }) {
+  return <svg className="download-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <g key={drops} className={drops ? "download-arrow dropping" : "download-arrow"}>
+      <path d="M12 17V3" /><path d="m6 11 6 6 6-6" />
+    </g>
+    <path d="M19 21H5" />
+  </svg>;
+}
+
+function DownloadRing({ share, leaving }) {
+  const unknown = share === null;
+  return <svg className={`download-ring${unknown ? " unknown" : ""}${leaving ? " leaving" : ""}`} viewBox="0 0 30 30" aria-hidden="true">
+    <circle className="download-ring-track" cx="15" cy="15" r="13" pathLength="100" />
+    <circle className="download-ring-share" cx="15" cy="15" r="13" pathLength="100"
+      style={unknown ? undefined : { strokeDashoffset: 100 - Math.round(share * 1000) / 10 }} />
+  </svg>;
+}
+
 // The downloads taken off a list (从列表移除, 清空列表), by list: the
 // controller keeps them (/browser/files/removed); the environment's own
 // records stay and are left out here.
@@ -417,13 +469,20 @@ export function BrowserDownloads({
   });
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const ids = items.map((item) => item.id).join("\n");
+  const finishedIds = finished.map((item) => item.id).join("\n");
   // The first reading on this computer: what is there already counts as
-  // seen. The panel shown: all it lists is seen.
+  // seen. The panel shown: what it lists finished is seen; a download it
+  // showed running is seen once shown finished, and finishing after the
+  // panel closed it leaves the button's dot.
   useEffect(() => {
     if (!savedRead || (seen !== null && !open)) return;
-    const all = new Set([...(seen || []), ...items.map((item) => item.id)]);
+    const shown = seen === null ? items : finished;
+    const all = new Set([...(seen || []), ...shown.map((item) => item.id)]);
     if (seen === null || all.size !== seen.size) setSeen(keepSeen(all));
-  }, [savedRead, open, ids]);
+  }, [savedRead, open, ids, finishedIds]);
+  const motion = useDownloadMotion(items);
+  const running = items.filter(busyDownload);
+  const unseenSaved = Boolean(seen) && items.some((item) => item.state === "saved" && !item.missing && !seen.has(item.id));
   hidesOnClose.current = !always && !downloadButtonShown(items, new Set(items.map((item) => item.id)));
   if (!menu && !always && !downloadButtonShown(items, seen, open)) return null;
   // 打开文件 / 在文件夹中显示 through the app, for a file saved here.
@@ -474,8 +533,15 @@ export function BrowserDownloads({
           setOpen((value) => !value);
         }}
       >
-        <ArrowDownToLine size={16} />
+        {menu ? <ArrowDownToLine size={16} /> : <>
+          {motion.drops > 0 && <span key={motion.drops} className="download-flash" aria-hidden="true" />}
+          <DownloadIcon drops={motion.drops} />
+          {(running.length > 0 || motion.finishing) &&
+            <DownloadRing share={running.length ? downloadShare(running) : 1} leaving={!running.length} />}
+        </>}
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
+        {!failed && !menu && !running.length && !motion.finishing && unseenSaved &&
+          <span className="browser-download-done" aria-hidden="true" />}
         {/* The list, not the verb: a context key (message-catalog.mjs). */}
         {menu && <span>{tr("下载\u0004列表")}</span>}
       </button>

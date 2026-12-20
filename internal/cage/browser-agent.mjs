@@ -18,7 +18,7 @@ import { BrowserVisibility, openedInNewWindow, reloadUnreachableTabs, rememberOp
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
 import { LoadingPoll } from "./browser-loading.mjs";
 import { nativeInput } from "./native-input.mjs";
-import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, displayDensity, outputFlags, outputsAccelerated, startBrowserCompositor } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -130,6 +130,8 @@ const flags = [
 ];
 const freshProfile = !existsSync("/home/cage-browser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
+const compositor = startBrowserCompositor(displayAtStart);
+if (compositor) process.on("exit", () => compositor.kill());
 const chrome = spawn(browserBinary, flags, {
   stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"],
 });

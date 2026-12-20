@@ -6,6 +6,19 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const defaultDirectory = fileURLToPath(new URL("../../internal/workbench/web/", import.meta.url));
+
+// WebView2 draws no blur for -webkit-backdrop-filter alone. The minifier
+// keeps only the last of the two when a rule lists the prefixed one after
+// backdrop-filter, so the built rule loses the one WebView2 reads. Returns
+// the first such rule's body, or "".
+export function prefixedBlurOnly(css) {
+  for (const [, body] of css.matchAll(/\{([^{}]*)\}/g)) {
+    const names = body.split(";").map((declaration) => declaration.split(":")[0].trim().toLowerCase());
+    if (names.includes("-webkit-backdrop-filter") && !names.includes("backdrop-filter")) return body.trim().slice(0, 160);
+  }
+  return "";
+}
+
 export async function verifyBuild(directory = defaultDirectory) {
   const files = {};
   async function inspect(relative = "") {
@@ -17,6 +30,10 @@ export async function verifyBuild(directory = defaultDirectory) {
       if (bytes.length === 0) throw new Error(`Empty build resource: ${name}`);
       if (/\.(?:js|css|html)$/.test(name)) {
         if (bytes.includes(0)) throw new Error(`NUL bytes in build resource: ${name}`);
+        if (name.endsWith(".css")) {
+          const rule = prefixedBlurOnly(bytes.toString("utf8"));
+          if (rule) throw new Error(`Blur without backdrop-filter in build resource: ${name} (only -webkit-backdrop-filter, which WebView2 ignores): ${rule}`);
+        }
         if (name.endsWith(".js")) {
           const parsed = spawnSync(process.execPath, ["--check", "--input-type=module"], { input: bytes, encoding: "utf8" });
           if (parsed.error) throw parsed.error;

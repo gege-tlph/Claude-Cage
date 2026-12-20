@@ -129,6 +129,67 @@ const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && 
 const edges = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 const samePlace = (a, b) => Boolean(a && b) && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
 
+// A computed corner radius in px: the smaller of its two lengths, a
+// percentage taken of the box's smaller side.
+function cornerRadius(value, width, height) {
+  const lengths = String(value ?? "").trim().split(/\s+/).map((part) => {
+    const n = parseFloat(part);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return part.endsWith("%") ? n / 100 * Math.min(width, height) : n;
+  });
+  return Math.min(...lengths);
+}
+
+// Steps along a rounded corner of this radius, at equal angles: a step
+// reaches beyond the curve by up to the radius times sqrt(1 + sin(a)) - 1,
+// a its angle, which stays under 1 px with one step per 1.25 px of radius
+// (radii up to 30 px; larger ones keep 24 steps).
+export const cornerSteps = (radius) => Math.min(24, Math.max(1, Math.ceil(0.8 * radius)));
+
+// The opening a layer needs, as rectangles: DWM draws over the WebView and
+// cuts the head only in rectangles. An outer shadow goes in the opening:
+// cutting it at the border box leaves dark squares at rounded corners; blur
+// extends about three standard deviations. A layer without one that clips
+// its content to rounded corners opens in steps along them: outside the
+// curve the head's live picture shows, not the one taken a moment ago.
+// Computed lengths are px.
+export function layerOpening(r, style) {
+  const box = edges(r), width = r.right - r.left, height = r.bottom - r.top;
+  if (width <= 0 || height <= 0) return [box];
+  const shadow = style?.boxShadow;
+  let outer = false;
+  for (const part of shadow && shadow !== "none" ? shadow.split(/,(?![^(]*\))/) : []) {
+    if (part.includes("inset")) continue;
+    const lengths = part.match(/-?[\d.]+px/g);
+    if (!lengths || lengths.length < 2) continue;
+    const [x, y, blur = 0, spread = 0] = lengths.map(parseFloat);
+    const reach = Math.ceil(1.5 * blur + spread);
+    box.left = Math.min(box.left, r.left + x - reach);
+    box.right = Math.max(box.right, r.right + x + reach);
+    box.top = Math.min(box.top, r.top + y - reach);
+    box.bottom = Math.max(box.bottom, r.bottom + y + reach);
+    outer = true;
+  }
+  const clips = [style?.overflowX, style?.overflowY].every((value) => value && value !== "visible");
+  if (outer || !clips) return [box];
+  const radius = Math.min(width / 2, height / 2,
+    ...["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => cornerRadius(style[`border${corner}Radius`], width, height)));
+  if (!(radius >= 1)) return [box];
+  // Each step spans the rows from the curve at one angle to the next, as
+  // wide as the curve at its lower row: every pixel of the layer is inside.
+  const rects = height > 2 * radius ? [{ left: r.left, top: r.top + radius, right: r.right, bottom: r.bottom - radius }] : [];
+  const steps = cornerSteps(radius);
+  let depth = 0;
+  for (let step = 1; step <= steps; step++) {
+    const angle = step / steps * Math.PI / 2;
+    const next = radius - radius * Math.cos(angle), inset = radius - radius * Math.sin(angle);
+    rects.push({ left: r.left + inset, top: r.top + depth, right: r.right - inset, bottom: r.top + next });
+    rects.push({ left: r.left + inset, top: r.bottom - next, right: r.right - inset, bottom: r.bottom - depth });
+    depth = next;
+  }
+  return rects;
+}
+
 // The head's picture as the shell took it (takeGpuStill), drawn over the
 // whole framebuffer in noVNC's own buffer: it then scales and moves with the
 // canvas like any picture, and noVNC keeps it when the framebuffer changes
@@ -176,7 +237,7 @@ const AFTER = 150, HOLD = 1000;
 // the latest one is sent. isShown() is the screen's own state (on view,
 // picture shown). takeStill() resolves to the head's picture ({ bitmap }) or
 // null: taken when the pointer goes down on the page outside the screen (a
-// menu or a drag may follow), when a layer appears over the screen, and when
+// menu or a drag may follow), while layers cover the screen, and when
 // the canvas starts to move. Frames are measured only while something may
 // be moving, else every POLL ms.
 export function trackGpuHead(client, container, { post, isShown, takeStill = null, paint = paintStill, doc = document, win = window }) {
@@ -197,12 +258,20 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   const position = (e) => styleOf(e).position;
   const findLayers = (screen, view) => {
     const found = new Map(), empty = new Map();
+    const blank = (e) => {
+      if (!empty.has(e)) empty.set(e, showsNothing(e, styleOf));
+      return empty.get(e);
+    };
+    const beyond = (e) => !e || screen.contains(e) || e.contains(screen);
     for (const [x, y] of samplePoints(view, 48)) {
       if (inside([...found.values()], x, y)) continue;
-      const hit = doc.elementFromPoint(x, y);
-      if (!hit || screen.contains(hit) || hit.contains(screen)) continue;
-      if (!empty.has(hit)) empty.set(hit, showsNothing(hit, styleOf));
-      if (empty.get(hit)) continue;
+      let hit = doc.elementFromPoint(x, y);
+      if (beyond(hit)) continue;
+      // What shows can lie under an element that shows nothing: noVNC's
+      // capture layer covers the whole page while a button is held on the
+      // screen, and the layers under it keep their openings.
+      if (blank(hit)) hit = doc.elementsFromPoint?.(x, y).find((e) => beyond(e) || !blank(e));
+      if (beyond(hit)) continue;
       const layer = layerOf(hit, screen, position);
       found.set(layer, edges(layer.getBoundingClientRect()));
     }
@@ -232,7 +301,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (size) still = { ...still, bitmap, size };
     else if (still?.bitmap !== bitmap) bitmap.close?.();
   };
-  const ask = (now = clock()) => {
+  const ask = (now = clock(), refresh = false) => {
     if (!takeStill || asking || stopped || now - asked < GAP) return;
     asking = true; asked = now;
     Promise.resolve().then(takeStill).then((picture) => {
@@ -241,7 +310,8 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       still?.bitmap?.close?.();
       still = { at: now };
       draw(picture.bitmap);
-      wake();
+      // Refreshing the background must not start another run of animation frames.
+      if (!refresh) wake();
     }, () => { asking = false; });
   };
   const measure = (now) => {
@@ -250,20 +320,16 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     const visible = doc.visibilityState !== "hidden" && isShown();
     const rect = canvas?.getBoundingClientRect();
     const bounds = container.getBoundingClientRect();
-    let holes = [];
+    const holes = [];
     if (visible && rect) {
       const view = intersect(rect, bounds);
       if (view && stale && now - sampled >= RESAMPLE) {
-        const before = layers;
         layers = findLayers(screen, view);
         stale = false; sampled = now;
-        // A layer appeared without a press on the page (a key opened it):
-        // the picture under its see-through parts is taken now.
-        if (layers.some((layer) => !before.includes(layer)) && !(still?.at > now - FRESH)) ask(now);
       }
       for (const layer of layers) {
         if (layer.isConnected === false) { stale = true; wake(); continue; }
-        holes.push(edges(layer.getBoundingClientRect()));
+        holes.push(...layerOpening(layer.getBoundingClientRect(), styleOf(layer)));
       }
     }
     if (rect && place && !samePlace(rect, place)) {
@@ -286,6 +352,10 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (still?.bitmap && size && still.size !== sized) draw(still.bitmap);
     const next = report({ head, shown: visible, canvas: rect, frame: bounds, holes,
       still: (moving || holding) && still?.at >= began - FRESH && Boolean(still?.size), dpr: win.devicePixelRatio });
+    // Guest navigation does not mutate the WebView. Keep the background
+    // current even for a stationary overlay. The idle poll also measures it;
+    // ask limits reads to one in flight and one per GAP. Keep resize holds.
+    if (next?.holes.length && !moving && !holding) ask(now, true);
     if (!sameReport(next, last)) {
       last = next;
       send(next ?? { head, hide: true });

@@ -6,7 +6,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
-import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags, outputsAccelerated } from "./display-density.mjs";
+import { connectedOutput, createDisplaySettings, densitySettings, displayDensity, outputFlags, outputsAccelerated, startBrowserCompositor } from "./display-density.mjs";
+
+test("only the browser on Xwayland starts a compositor and waits for its selection", () => {
+  const calls = [], child = new EventEmitter();
+  const opts = {
+    exists: () => true,
+    start: (path, args) => { calls.push([path, args]); return child; },
+    run: (path, args, options) => {
+      calls.push(path);
+      assert.match(args[1], /_NET_WM_CM_S/);
+      assert.ok(options.timeout > 0);
+    },
+  };
+  const gpu = "XWAYLAND0 connected 1280x800+0+0";
+  assert.equal(startBrowserCompositor("VNC-0 connected", opts), null);
+  assert.equal(startBrowserCompositor("", opts), null);
+  assert.equal(startBrowserCompositor(gpu, { ...opts, exists: () => false }), null);
+  assert.deepEqual(calls, []);
+  assert.equal(startBrowserCompositor(gpu, opts), child);
+  assert.deepEqual(calls, [["/usr/bin/xcompmgr", ["-n"]], "/usr/bin/python3"]);
+});
 
 function fakeManager() {
   const child = new EventEmitter();

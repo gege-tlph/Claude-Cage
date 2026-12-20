@@ -11,15 +11,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// HostGPU is the Direct3D 12 hardware adapter that renders the guest's
-// OpenGL (Mesa's d3d12 driver under virglrenderer in QEMU).
-type HostGPU struct {
-	Name         string
-	VendorID     uint32
-	DedicatedMiB uint64
-}
-
 var (
+	iidDXCoreFactory = windows.GUID{Data1: 0x78ee5945, Data2: 0xc36e, Data3: 0x4b13, Data4: [8]byte{0xa6, 0x69, 0x00, 0x5d, 0xd1, 0x1c, 0x0f, 0x06}}
+	iidDXCoreAdapter = windows.GUID{Data1: 0xf0db4c7f, Data2: 0xfe5a, Data3: 0x42a2, Data4: [8]byte{0xbd, 0x62, 0xf2, 0xa6, 0xcf, 0x6f, 0xc8, 0x3e}}
 	iidIDXGIFactory1 = windows.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
 	iidID3D12Device  = windows.GUID{Data1: 0x189819f1, Data2: 0x1db6, Data3: 0x4b57, Data4: [8]byte{0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}}
 )
@@ -31,6 +25,9 @@ const (
 	vtblRelease                = 2
 	vtblFactoryEnumAdapters1   = 12
 	vtblAdapterGetDesc1        = 10
+	vtblDXCoreGetAdapterByLuid = 4
+	vtblDXCoreGetProperty      = 6
+	dxcoreIsIntegrated         = 12
 	maxAdaptersProbed          = 16
 	adapterDescriptionCapacity = 128
 )
@@ -51,9 +48,33 @@ type dxgiAdapterDesc1 struct {
 // comObject is a COM interface pointer's target: its method table first.
 type comObject struct{ vtbl *[16]uintptr }
 
+//go:uintptrescapes
 func comCall(object *comObject, slot int, args ...uintptr) uintptr {
 	r, _, _ := syscall.SyscallN(object.vtbl[slot], append([]uintptr{uintptr(unsafe.Pointer(object))}, args...)...)
 	return r
+}
+
+// Match the same DXGI adapter even on hybrid laptops. Unknown hardware
+// keeps the existing order. Intel sells both integrated and discrete Arc GPUs.
+func adapterIntegrated(luid windows.LUID) bool {
+	create := windows.NewLazySystemDLL("dxcore.dll").NewProc("DXCoreCreateAdapterFactory")
+	if create.Find() != nil {
+		return false
+	}
+	var factory, adapter *comObject
+	hr, _, _ := create.Call(uintptr(unsafe.Pointer(&iidDXCoreFactory)), uintptr(unsafe.Pointer(&factory)))
+	if int32(hr) < 0 || factory == nil {
+		return false
+	}
+	defer comCall(factory, vtblRelease)
+	hr = comCall(factory, vtblDXCoreGetAdapterByLuid, uintptr(unsafe.Pointer(&luid)), uintptr(unsafe.Pointer(&iidDXCoreAdapter)), uintptr(unsafe.Pointer(&adapter)))
+	if int32(hr) < 0 || adapter == nil {
+		return false
+	}
+	defer comCall(adapter, vtblRelease)
+	var integrated uint8 // DXCoreAdapterProperty::IsIntegrated is a C++ bool.
+	hr = comCall(adapter, vtblDXCoreGetProperty, dxcoreIsIntegrated, unsafe.Sizeof(integrated), uintptr(unsafe.Pointer(&integrated)))
+	return int32(hr) >= 0 && integrated != 0
 }
 
 // ProbeHostGPU returns the first hardware adapter, in DXGI's order (the one
@@ -98,7 +119,11 @@ func ProbeHostGPU() (HostGPU, error) {
 		}
 		comCall(adapter, vtblRelease)
 		if usable {
-			return HostGPU{Name: name, VendorID: desc.VendorID, DedicatedMiB: uint64(desc.DedicatedVideoMemory) >> 20}, nil
+			gpu := HostGPU{Name: name, VendorID: desc.VendorID, DedicatedMiB: uint64(desc.DedicatedVideoMemory) >> 20}
+			if gpu.VendorID == intelVendorID {
+				gpu.Integrated = adapterIntegrated(desc.AdapterLuid)
+			}
+			return gpu, nil
 		}
 		skipped = append(skipped, name)
 	}

@@ -35,25 +35,16 @@
   flex-direction: column;
   border-radius: 16px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--paper) 74%, transparent);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  background: var(--paper);
   border: 1px solid color-mix(in srgb, var(--strong) 11%, transparent);
-  box-shadow:
-    0 20px 52px rgb(0 0 0 / 0.14),
-    0 4px 14px rgb(0 0 0 / 0.06),
-    inset 0 1px 0 rgb(255 255 255 / 0.65);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65);
   transition: width var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
   animation: plugin-floating-in 180ms var(--ease-out);
   will-change: transform;
 }
 :root[data-theme="dark"] .plugin-floating-window {
-  background: color-mix(in srgb, var(--paper) 68%, transparent);
   border-color: rgb(255 255 255 / 0.11);
-  box-shadow:
-    0 24px 60px rgb(0 0 0 / 0.54),
-    0 6px 18px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.09);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09);
 }
 .plugin-floating-window:hover {
   border-color: color-mix(in srgb, var(--strong) 17%, transparent);
@@ -63,16 +54,10 @@
 }
 .plugin-floating-window[data-dragging="true"] {
   transition: none;
-  box-shadow:
-    0 28px 68px rgb(0 0 0 / 0.2),
-    0 8px 22px rgb(0 0 0 / 0.1),
-    inset 0 1px 0 rgb(255 255 255 / 0.72);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.72);
 }
 :root[data-theme="dark"] .plugin-floating-window[data-dragging="true"] {
-  box-shadow:
-    0 32px 76px rgb(0 0 0 / 0.64),
-    0 10px 26px rgb(0 0 0 / 0.4),
-    inset 0 1px 0 rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
 }
 .plugin-floating-window[data-dragging="true"] .plugin-view-frame {
   pointer-events: none;

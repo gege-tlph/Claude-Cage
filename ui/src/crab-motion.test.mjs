@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { SLEEP_ZS, homeMood, setSplashShowing, splashShown, subscribeSplash, zGlyph } from "./crab-motion.mjs";
+import { ALARM_MARK, SLEEP_ZS, homeMood, setSplashShowing, splashShown, subscribeSplash, zGlyph } from "./crab-motion.mjs";
 
 const css = fs.readFileSync(new URL("./crab-motion.css", import.meta.url), "utf8");
 
@@ -77,4 +77,13 @@ test("the hello waits while the startup splash covers the page", () => {
   setSplashShowing(true);
   setSplashShowing(false);
   assert.deepEqual(seen, [true, false]);
+});
+
+test("the alarm's \"!\" stands right of the cage, its dot a cell under its bar", () => {
+  const [bar, dot] = ALARM_MARK;
+  // The cage's frame ends at 92.7 (cage-logo.jsx).
+  assert.ok(bar.x > 92.7 && dot.x === bar.x && dot.width === bar.width);
+  assert.equal(bar.height, 3 * bar.width);
+  assert.equal(dot.y - (bar.y + bar.height), bar.width);
+  assert.equal(dot.height, dot.width);
 });

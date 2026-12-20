@@ -737,7 +737,18 @@ def switch_mode(d, output_name, mode_name):
     picture over everything from before the switch, as large as the larger
     of the two sizes, the strips the old picture does not reach filled with
     its last column and row. The server paints it again within the switch.
-    Returns that window, or None at an unchanged size; it stays until
+
+    The picture also goes back onto the screen itself in the batch, at
+    either size. Xwayland scales its screen onto the output through a
+    viewport whose source takes the screen's new size at the switch, while
+    a buffer of that size goes out only with the next drawing on the screen;
+    a commit in between, such as the one Xwayland makes when the output then
+    takes the new size, sends the larger source with the smaller buffer, and
+    sway ends the connection (source rectangle out of buffer bounds). Under
+    a compositing manager such as xcompmgr -n the server draws nothing onto
+    the screen by itself, the cover included, until the manager paints
+    again; drawn here, the new buffer goes out with the switch.
+    Returns the cover window, or None at an unchanged size; it stays until
     destroyed or until d closes.
     """
     from Xlib import X
@@ -783,8 +794,7 @@ def switch_mode(d, output_name, mode_name):
     request = randr.SetCrtcConfig(display=d.display, opcode=d.display.get_extension_major(randr.extname), defer=True,
                                   crtc=info.crtc, timestamp=X.CurrentTime, config_timestamp=resources.config_timestamp,
                                   x=crtc.x, y=crtc.y, mode=mode.id, rotation=crtc.rotation, outputs=list(crtc.outputs))
-    if not resized:
-        root.copy_area(gc, picture, 0, 0, screen.width, screen.height, 0, 0)
+    root.copy_area(gc, picture, 0, 0, mode.width, mode.height, 0, 0)
     # A window keeps its background.
     picture.free()
     gc.free()

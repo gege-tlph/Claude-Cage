@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -18,6 +18,39 @@ export function densitySettings(scale, theme = "") {
 // The display's connected output in an `xrandr --query` listing: VNC-0 on
 // Xtigervnc, XWAYLAND0 on a GPU output.
 export const connectedOutput = (query) => /^(\S+) connected/m.exec(String(query ?? ""))?.[1] || "VNC-0";
+
+// Rootful Xwayland presents one X screen to sway. Openbox does not
+// composite the windows inside it. Chromium checks for a compositor on
+// startup: without one, autofill popups get an opaque black rectangle.
+// Keep the compositor with the browser session, on this display only. It
+// stays through changes of the screen's size: gpu-display's switch_mode
+// draws the screen in the same batch as the switch.
+const COMPOSITOR = "/usr/bin/xcompmgr";
+
+export function startBrowserCompositor(query, { start = spawn, run = execFileSync, exists = existsSync } = {}) {
+  if (!connectedOutput(query).startsWith("XWAYLAND") || !exists(COMPOSITOR)) return null;
+  const child = start(COMPOSITOR, ["-n"], { stdio: ["ignore", "ignore", "inherit"] });
+  child.on("error", error => console.warn("Browser compositor:", error.message));
+  // Wait for the X selection, rather than assuming the child is ready
+  // once it has been spawned. A broken helper must not block the browser.
+  try {
+    run("/usr/bin/python3", ["-c", `
+import time
+from Xlib.display import Display
+d = Display()
+selection = d.intern_atom("_NET_WM_CM_S%d" % d.get_default_screen())
+for _ in range(50):
+    if d.get_selection_owner(selection):
+        break
+    time.sleep(.01)
+else:
+    raise SystemExit("X11 compositor did not become ready")
+`], { timeout: 1500 });
+  } catch (error) {
+    console.warn("Browser compositor:", error.message);
+  }
+  return child;
+}
 
 // Whether the GPU outputs draw on the host's GPU: gpu-display's heads.json
 // says so; one written before it did is from an accelerated device.

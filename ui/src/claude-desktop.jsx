@@ -361,14 +361,6 @@ export function ClaudeDesktop({
         }}
       />}
       {shownError && shownFailure && <div className="desktop-failure"><FailureCard compact failure={shownFailure} onTool={desktopTool} busy={held} onClose={() => { setError(""); setClosedFailure(status.job?.id || ""); }} /></div>}
-      {!shownFailure && (shownError || statusError || desktop?.failed) && (
-        <div className="connection-banner" role="alert">
-          <SafetyMessage message={shownError || statusError || (desktop?.failure_reason === "oom-kill"
-            ? "环境内存不足，Claude Desktop 已被系统关闭。请在设置中检查计算资源后重新打开。"
-            : "Claude Desktop 未能启动，可重试打开或修复安装。")} />
-          {shownError && <button onClick={() => { setError(""); setClosedFailure(status.job?.id || ""); }}>{tr("关闭")}</button>}
-        </div>
-      )}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入账户解锁。请先保存并关闭应用，再重新打开。")}</div>}
       {busy && ownJob && !waitTitle && (
         <div className="desktop-progress" role="status">
@@ -400,7 +392,13 @@ export function ClaudeDesktop({
           />
         ) : notStarted ? (
           <DesktopNotStarted opening={opening} disabled={!canRun} onOpen={() => run("start")} control={manageActions}
-            note={updateBadge} />
+            note={updateBadge} detail={desktop.failed ? tr(desktop.failure_reason === "oom-kill" ? "因内存不足被关闭" : "上次打开未能启动") : ""} />
+        ) : statusError && !desktop ? (
+          // Its state unread: the reason, and 重新读取状态.
+          <Veil title="Claude Desktop" detail={localizeBackendMessage(statusError, tr)} trouble
+            action={<button type="button" className="primary" disabled={held} onClick={() => refresh()}>
+              <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
+            </button>} />
         ) : !desktop?.installed && (
           <div className="desktop-empty">
             <Monitor size={36} />
@@ -435,6 +433,11 @@ export function ClaudeDesktop({
             </div>
           </div>
         )}
+        {/* A failure without a card of its own (FailureCard above): named
+            over the screen until 关闭. */}
+        {shownError && !shownFailure && <Veil key="failed" title={tr("操作失败")} trouble
+          note={<SafetyMessage message={shownError} />}
+          action={<button type="button" className="primary" onClick={() => { setError(""); setClosedFailure(status.job?.id || ""); }}>{tr("关闭")}</button>} />}
       </div>
     </section>
   );

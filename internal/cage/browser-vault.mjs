@@ -13,8 +13,24 @@ export function vaultPage() {
   const username = list => list.find(el => el.autocomplete === "username") ||
     list.find(el => el.type === "email") || list.find(el =>
       ["text", "tel"].includes(el.type) && !/one-time-code|otp|search|captcha/i.test(`${el.autocomplete} ${el.name} ${el.id}`));
+  // A password-type field named as a code, a PIN or a card's number holds no
+  // account's password: one-time codes, payment and card PINs, CVV.
+  const codeField = el => /one-time-code|^cc-/.test(el.autocomplete) ||
+    /(^|[^a-z])(pin|otp|totp|cvv|cvc|csc|captcha)([^a-z]|$)|one[\s_-]?time|verification[\s_-]?code|security[\s_-]?code|验证码|动态码|校验码|安全码|支付密码|交易密码/i
+      .test(`${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("aria-label") || ""}`.replace(/([a-z])([A-Z])/g, "$1 $2"));
+  // Without a user name beside it, a short all-digit value in a field made
+  // for digits is a PIN.
+  const pin = el => /^\d{1,8}$/.test(el.value) &&
+    (["numeric", "decimal", "tel"].includes(el.inputMode) || (el.maxLength > 0 && el.maxLength <= 8));
+  const shown = el => el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const state = globalThis.credentialHelper = {
     document: crypto.randomUUID(), deadline: 0, lease: "", previousUsername: "", previousAt: 0,
+    // No sign-in form left: the page has loaded (for a second at least) and
+    // shows no password field. A password captured before counts as accepted.
+    clear() {
+      return document.readyState === "complete" && performance.now() > 1000 &&
+        ![...document.querySelectorAll("input[type=password]")].some(el => shown(el) && !codeField(el));
+    },
     fill(value) {
       if (Date.now() >= state.deadline || value.lease !== state.lease || location.origin !== value.origin ||
           location.protocol !== "https:" || value.document !== state.document) return false;
@@ -45,10 +61,10 @@ export function vaultPage() {
     if (location.protocol !== "https:" || Date.now() >= state.deadline) return;
     const list = fields(root || document), user = username(list);
     if (user?.value) { state.previousUsername = user.value; state.previousAt = Date.now(); }
-    const passwords = list.filter(el => el.type === "password" && el.value);
+    const account = user?.value || (Date.now() - state.previousAt < 120000 ? state.previousUsername : "");
+    const passwords = list.filter(el => el.type === "password" && el.value && !codeField(el) && (account || !pin(el)));
     const password = passwords.at(-1)?.value || "";
     if (!password && !user?.value) return;
-    const account = user?.value || (Date.now() - state.previousAt < 120000 ? state.previousUsername : "");
     if (password.length > 8192 || account.length > 1024) return;
     const payload = JSON.stringify({ origin: location.origin, username: account, password,
       document: state.document, lease: state.lease });
@@ -145,9 +161,22 @@ export class BrowserVault {
       for (const [id, old] of this.pending) if (old.tab === entry.tab) this.pending.delete(id);
       const id = randomUUID();
       this.pending.set(id, { id, tab: entry.tab, origin, username: value.username,
-        password: value.password, expires: this.now() + 120000 });
+        password: value.password, expires: this.now() + 120000, provisional: true, page: entry.document, clearAt: 0 });
       while (this.pending.size > 8) this.pending.delete(this.pending.keys().next().value);
     } catch {}
+  }
+  // A captured password stays provisional (no prompt opens for it) until its
+  // tab shows no sign-in form: at the first reading on a page loaded since,
+  // at two readings a second apart on the same page (a form hidden only
+  // while it is sent comes back). A form still there, as after a wrong
+  // password, keeps it provisional until it expires.
+  settle(entry, value) {
+    for (const item of this.pending.values()) {
+      if (item.tab !== entry.tab || !item.provisional) continue;
+      if (!value?.clear) item.clearAt = 0;
+      else if (entry.document !== item.page || (item.clearAt && this.now() - item.clearAt >= 1000)) item.provisional = false;
+      else if (!item.clearAt) item.clearAt = this.now();
+    }
   }
   context(entry) {
     return [...entry.contexts].find(([, frame]) => frame === entry.top)?.[0];
@@ -182,15 +211,17 @@ export class BrowserVault {
             if (!v || location.protocol !== 'https:') return null;
             if (v.lease !== ${JSON.stringify(this.lease)}) { v.previousUsername = ""; v.previousAt = 0; }
             v.lease = ${JSON.stringify(this.lease)}; v.deadline = Date.now() + 6500;
-            return {origin: location.origin, document: v.document};
+            return {origin: location.origin, document: v.document, clear: typeof v.clear === 'function' && v.clear()};
           })()`)]);
+          this.settle(entry, value);
+          const { clear, ...page } = value || {};
           if (value && entry.tab === input.tab && entry.tab === this.active() && !(this.tab(entry.tab)?.login || this.tab(entry.tab)?.incognito))
-            Object.assign(result, value);
+            Object.assign(result, page);
         } catch {} finally { clearTimeout(timer); }
       }));
       // A lock while the pages answered ends this status: report nothing.
       if (this.lease !== input.lease) return { available: true, origin: "", document: "", candidates: [], entries: [] };
-      result.candidates = [...this.pending.values()].map(({ expires, ...value }) => value);
+      result.candidates = [...this.pending.values()].map(({ expires, page, clearAt, ...value }) => value);
       return result;
     }
     if (!this.lease || input.lease !== this.lease) throw new Error("保险箱已锁定，请重试");

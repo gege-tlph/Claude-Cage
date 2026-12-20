@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserCookies } from './browser-cookies.mjs';
-import { BrowserVault } from './browser-vault.mjs';
+import { BrowserVault, vaultPage } from './browser-vault.mjs';
 
 const tab = { targetId: 'tab', url: 'https://sub.example.test/page', browserContextId: 'private-context', incognito: true };
 const cookie = (domain, extra = {}) => ({ name: 'session', value: 'fixture-secret', domain, path: '/', expires: -1, session: true, ...extra });
@@ -277,4 +277,141 @@ test('vault status reports nothing when the vault locks while pages answer', asy
   const value = await status;
   assert.equal(value.origin, '');
   assert.deepEqual(value.candidates, []);
+});
+
+// A vault with one https page in tab "tab": each status reading answers
+// clear (no sign-in form shown) as the test sets it.
+function signInPage() {
+  let clock = 1000, clear = false, world = 1;
+  const vault = new BrowserVault({
+    cdp: async (method, params) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: ++world };
+      if (method === 'Runtime.evaluate' && params.expression.includes('v.lease ='))
+        return { result: { value: { origin: 'https://example.com', document: 'page', clear } } };
+      return {};
+    },
+    active: () => 'tab', tab: () => ({}), now: () => clock,
+  });
+  clearInterval(vault.timer);
+  vault.sessions.set('s1', { tab: 'tab', sid: 's1', top: 'frame', document: 0, contexts: new Map([[1, 'frame']]) });
+  const lease = 'c'.repeat(64);
+  const status = async () => (await vault.request({ action: 'status', lease, tab: 'tab' })).candidates;
+  const submit = (password = 'pw') => vault.event({ sessionId: 's1', method: 'Runtime.bindingCalled', params: {
+    name: 'credentialFormSubmitted', executionContextId: [...vault.sessions.get('s1').contexts.keys()][0],
+    payload: JSON.stringify({ origin: 'https://example.com', username: 'alice', password, document: 'page', lease }) } });
+  const navigate = async () => {
+    vault.event({ sessionId: 's1', method: 'Page.frameNavigated', params: { frame: { id: `frame${world + 1}` } } });
+    await new Promise(r => setTimeout(r, 0));
+  };
+  return { vault, status, submit, navigate, tick: ms => { clock += ms; }, show: form => { clear = !form; } };
+}
+
+test('a password captured at sign-in waits while the sign-in form is still shown', async () => {
+  const page = signInPage();
+  await page.status();
+  page.submit();
+  page.show(true);
+  for (let i = 0; i < 3; i++) {
+    const [candidate] = await page.status();
+    assert.equal(candidate.provisional, true);
+    assert.equal(candidate.page, undefined);
+    assert.equal(candidate.clearAt, undefined);
+    page.tick(2000);
+  }
+  // A wrong password again: a new provisional candidate replaces the old.
+  page.submit('pw2');
+  const candidates = await page.status();
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].provisional, true);
+});
+
+test('a password is offered at the first reading of a page loaded after sign-in without a form', async () => {
+  const page = signInPage();
+  await page.status();
+  page.submit();
+  await page.navigate();
+  page.show(true);
+  assert.equal((await page.status())[0].provisional, true);
+  page.show(false);
+  assert.equal((await page.status())[0].provisional, false);
+});
+
+test('on the same page the form must stay gone for two readings a second apart', async () => {
+  const page = signInPage();
+  await page.status();
+  page.submit();
+  page.show(false);
+  assert.equal((await page.status())[0].provisional, true);
+  page.tick(700);
+  // The form comes back (it was hidden only while sent): the count starts over.
+  page.show(true);
+  assert.equal((await page.status())[0].provisional, true);
+  page.show(false);
+  page.tick(700);
+  assert.equal((await page.status())[0].provisional, true);
+  page.tick(700);
+  assert.equal((await page.status())[0].provisional, true);
+  page.tick(400);
+  assert.equal((await page.status())[0].provisional, false);
+});
+
+// vaultPage in a page of plain objects: the fields of one form, a click on
+// its 登录 button; returns what the page sent to the agent.
+function signInWith(inputs) {
+  class Input {
+    constructor(fields) {
+      Object.assign(this, { disabled: false, readOnly: false, type: 'text', value: '', name: '', id: '', placeholder: '',
+        autocomplete: '', inputMode: '', maxLength: -1, isConnected: true, label: null }, fields);
+    }
+    getClientRects() { return [{}]; }
+    getAttribute(name) { return name === 'aria-label' ? this.label : null; }
+  }
+  const handlers = {}, sent = [];
+  const form = { querySelectorAll: () => inputs.map(fields => new Input(fields)) };
+  const page = {
+    window: globalThis, top: globalThis, HTMLInputElement: Input, getComputedStyle: () => ({ visibility: 'visible' }),
+    location: { protocol: 'https:', origin: 'https://example.com' },
+    document: { readyState: 'complete', querySelectorAll: () => [], addEventListener: (type, handler) => { handlers[type] = handler; } },
+    credentialFormSubmitted: payload => sent.push(JSON.parse(payload)),
+  };
+  const saved = Object.fromEntries(Object.keys(page).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  try {
+    Object.assign(globalThis, page);
+    vaultPage();
+    globalThis.credentialHelper.deadline = Date.now() + 5000;
+    const button = { type: 'submit', form, textContent: '登录', value: '', getAttribute: () => null };
+    handlers.click({ isTrusted: true, target: { closest: () => button } });
+  } finally {
+    delete globalThis.credentialHelper;
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+  return sent;
+}
+
+test('an account password is captured at sign-in', () => {
+  const [sent] = signInWith([{ type: 'email', value: 'alice@example.com' }, { type: 'password', name: 'password', value: 'hunter22' }]);
+  assert.equal(sent.username, 'alice@example.com');
+  assert.equal(sent.password, 'hunter22');
+  // A name that only contains "pin" is not a PIN.
+  assert.equal(signInWith([{ type: 'password', name: 'spinnerPassword', value: 'hunter22' }])[0].password, 'hunter22');
+});
+
+test('codes, PINs and card numbers in password fields are never offered for saving', () => {
+  const account = { type: 'email', value: 'alice@example.com' };
+  for (const field of [
+    { autocomplete: 'one-time-code' }, { autocomplete: 'cc-csc' }, { name: 'payPin' }, { id: 'user_pin' },
+    { name: 'otp' }, { label: 'CVV' }, { placeholder: '请输入支付密码' }, { placeholder: '短信验证码' }, { name: 'securityCode' },
+  ]) {
+    const [sent] = signInWith([account, { type: 'password', value: '482913', ...field }]);
+    assert.equal(sent.password, '', JSON.stringify(field));
+  }
+  // Without an account name: a short number in a field made for digits.
+  assert.deepEqual(signInWith([{ type: 'password', value: '123456', inputMode: 'numeric' }]), []);
+  assert.deepEqual(signInWith([{ type: 'password', value: '1234', maxLength: 6 }]), []);
+  assert.equal(signInWith([{ type: 'password', value: '123456' }])[0].password, '123456');
+  // With one, the same number is that account's password.
+  assert.equal(signInWith([account, { type: 'password', value: '123456', inputMode: 'numeric' }])[0].password, '123456');
 });

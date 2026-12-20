@@ -221,18 +221,21 @@ export function useScreenWanted(screen, wanted, session = "") {
 // canDesktopAction, or a request of this page still on its way. control: a
 // second button beside 打开 (the page's 管理). note: a button under the
 // title (the page's 有新版本); like control, gone while it opens.
+// detail: why it is not running (its last start failed), in that line in
+// place of note.
 // name: the application, Claude Desktop unless a plugin desktop application.
-export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, name = "", icon = "" }) {
+export function DesktopNotStarted({ opening = false, disabled = false, onOpen, control = null, note = null, detail = "", name = "", icon = "" }) {
   const tr = useTranslation();
   // Not tr("打开"): that key is a switch's 「Turn on」 in en.json, and one key
   // has one translation; 「打开 {0}」 with an empty {0} reads 「打开」 / 「Open」.
   const openLabel = tr("打开 {0}", "").trim();
   return <Veil waiting={opening} title={name ? (opening ? tr("正在打开 {0}", name) : tr("{0} 未启动", name))
-    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")} className="desktop-not-started" icon={icon}
+    : opening ? tr("正在打开 Claude Desktop") : tr("Claude Desktop 未启动")}
+    className="desktop-not-started" trouble={Boolean(detail) && !opening} icon={icon} detail={opening ? "" : detail}
     action={<button type="button" className="primary" disabled={disabled || opening} onClick={onOpen}>
       <AppWindow size={16} aria-hidden="true" />{openLabel}
     </button>}
-    control={opening ? null : control} note={opening ? null : note} />;
+    control={opening ? null : control} note={opening || detail ? null : note} />;
 }
 
 // The frozen frame and the screen's veils, over the screen in rootProps'
@@ -257,7 +260,7 @@ export function ScreenCover({ screen, onReopen, icon = "" }) {
       {shown.label && <div className={`remote-reconnecting${nudged ? " pulse" : ""}`} role="status">{tr("正在重新连接")}</div>}
     </div>
     {!veil && shown.shown && headMissing >= 0 && (
-      <Veil key="gpu" title={tr("未找到画面窗口 cage-head-{0}", headMissing)} icon={icon} className="screen-veil" />
+      <Veil key="gpu" trouble title={tr("未找到画面窗口 cage-head-{0}", headMissing)} icon={icon} className="screen-veil" />
     )}
     {veil === "waiting" && (
       // The first connection is a wait like the environment's: the same
@@ -269,7 +272,7 @@ export function ScreenCover({ screen, onReopen, icon = "" }) {
     {veil === "resting" && (
       // Retries, automatic or from the button, only spin its icon: the
       // title and the button stay as they are.
-      <Veil key="resting" title={tr("画面连接已断开")} icon={icon} className={`screen-veil${leaving}`}
+      <Veil key="resting" trouble title={tr("画面连接已断开")} icon={icon} className={`screen-veil${leaving}`}
         action={<button type="button" className="primary" aria-busy={shown.retrying || undefined}
           onClick={() => machine.retryNow()}>
           <RefreshCw size={16} className={shown.retrying ? "spin" : undefined} aria-hidden="true" />{tr("重新连接画面")}

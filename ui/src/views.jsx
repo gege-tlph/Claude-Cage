@@ -18,6 +18,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
 import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
+import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
@@ -62,7 +63,10 @@ export const RemoteView = forwardRef(function RemoteView(
     current = useRef({ visible, keyboard, onStatus, onFallback }),
     displayResize = useRef();
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom, minWidth };
-  const [sizeError, setSizeError] = useState(false);
+  // The size the screen could not take: the request's error, until one
+  // succeeds. Closed, its veil stays away until the next 重试调整 or success.
+  const [sizeError, setSizeError] = useState("");
+  const [sizeClosed, setSizeClosed] = useState(false);
   // Focus on the Desktop's title bar (desktop-title-bar.jsx) stays there.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus: desktop ? ".chrome, .desktop-title-bar" : undefined, onStatus, onDisconnect });
   const { attempt, shown } = screen;
@@ -109,7 +113,8 @@ export const RemoteView = forwardRef(function RemoteView(
       sizing,
       keys,
       stopMotion;
-    setSizeError(false);
+    setSizeError("");
+    setSizeClosed(false);
     const desktopPrefix = desktop ? "/claude-desktop" : "";
     // A hidden or unmounted screen drops its unanswered credentials request:
     // only the next connection's answer opens a session.
@@ -160,8 +165,8 @@ export const RemoteView = forwardRef(function RemoteView(
             zoom: () => current.current.zoom,
             minWidth: () => current.current.minWidth,
             resize: (size) => api(desktop ? "/claude-desktop/resize" : "/browser/resize", size),
-            onError: () => setSizeError(true),
-            onSuccess: () => setSizeError(false),
+            onError: (error) => setSizeError(localizeBackendMessage(error?.message, tr) || tr("画面尺寸未同步")),
+            onSuccess: () => { setSizeError(""); setSizeClosed(false); },
           });
           displayResize.current = sizing;
           const desktopText = desktop && desktopTextInput(
@@ -287,11 +292,12 @@ export const RemoteView = forwardRef(function RemoteView(
   return (
     <div {...screen.rootProps} className={`remote-view ${visible ? "" : "concealed"}`}>
       <div className="remote-canvas" ref={box} />
-      {sizeError && shown.shown && (
-        <div className="remote-size-warning connection-banner" role="alert">
-          {tr("画面尺寸未能同步，显示比例可能不准确。")}
-          <button onClick={() => displayResize.current?.retry()}>{tr("重试调整")}</button>
-        </div>
+      {sizeError && !sizeClosed && shown.shown && !shown.veil && (
+        <Veil key="size" trouble title={tr("画面尺寸未同步")} detail={sizeError} className="screen-veil"
+          action={<button type="button" className="primary" onClick={() => { setSizeClosed(false); displayResize.current?.retry(); }}>
+            <RefreshCw size={16} aria-hidden="true" />{tr("重试调整")}
+          </button>}
+          control={<button type="button" className="quiet-button" onClick={() => setSizeClosed(true)}>{tr("关闭")}</button>} />
       )}
       <ScreenCover screen={screen} onReopen={onReopen} />
     </div>

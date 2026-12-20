@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { drawsBox, gpuHead, intersect, layerOf, paintStill, PASS_THROUGH, report, samplePoints, sameReport, showsNothing, showsThrough, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
+import { cornerSteps, drawsBox, gpuHead, intersect, layerOf, layerOpening, paintStill, PASS_THROUGH, report, samplePoints, sameReport, showsNothing, showsThrough, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -151,6 +151,28 @@ test("the picture opens for layers that show, not for see-through ones", () => {
   win.now = 2100; win.mutated();
   frames.shift()(2100);
   assert.deepEqual(posts[1].holes, [{ x: 100, y: 100, w: 120, h: 80 }]);
+  stop();
+});
+
+test("a layer under one that shows nothing keeps its opening", () => {
+  const shown = { tagName: "ASIDE", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgb(30, 30, 30)", backgroundImage: "none", boxShadow: "none" },
+    getBoundingClientRect: () => rect(100, 100, 220, 180), contains: () => false, parentElement: null };
+  const capture = { tagName: "DIV", childNodes: [], style: { opacity: "1", position: "fixed", backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", boxShadow: "none" },
+    getBoundingClientRect: () => rect(0, 0, 500, 400), contains: () => false, parentElement: null };
+  const { win, frames, events } = fakeWindow({ getComputedStyle: (e, pseudo) => pseudo ? undefined : e.style });
+  const canvas = { getBoundingClientRect: () => rect(10, 10, 410, 310) };
+  const screen = { contains: (e) => e === canvas || e === screen };
+  canvas.parentElement = screen;
+  const container = { querySelector: () => canvas, getBoundingClientRect: () => rect(0, 0, 500, 400) };
+  const onPanel = (x, y) => x >= 100 && x < 220 && y >= 100 && y < 180;
+  // A button held on the screen: noVNC's capture layer is over everything.
+  const doc = { ...events, body: {}, visibilityState: "visible",
+    elementFromPoint: () => capture,
+    elementsFromPoint: (x, y) => onPanel(x, y) ? [capture, shown, canvas, screen] : [capture, canvas, screen] };
+  const posts = [];
+  const stop = trackGpuHead({ _fbName: "gpu-head-0" }, container, { post: (r) => posts.push(r), isShown: () => true, doc, win });
+  frames.shift()(1000);
+  assert.deepEqual(posts[0].holes, [{ x: 100, y: 100, w: 120, h: 80 }]);
   stop();
 });
 
@@ -591,4 +613,81 @@ test("no picture: the shell said no, a buffer of the wrong size, no WebView2", a
   assert.deepEqual(webview.released, [wrong]);
   assert.equal(await takeGpuStill(0, { native: () => assert.fail(), webview: undefined, win: stillWin }), null);
   assert.equal(webview.listening, 0);
+});
+
+test("outer shadows extend the opening, inset shadows do not, and the view clips it", () => {
+  const t = setup();
+  const panel = menu({ current: rect(100, 100, 216, 186) });
+  panel.style.boxShadow = "rgba(0, 0, 0, 0.56) 0px 28px 72px 0px, rgb(0, 0, 0) 0px 6px 20px 0px, inset 0px 0px 150px 0px";
+  t.state.layer = panel;
+  t.run(1000);
+  assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 20, w: 314, h: 290 }]);
+  t.stop();
+});
+
+test("stationary overlays refresh behind a guest page change without a drag or a stream of placement reports", async () => {
+  let taken = 0;
+  const t = setup({ takeStill: async () => ({ bitmap: { id: ++taken, close() {} } }) });
+  t.state.layer = menu({ current: rect(100, 100, 216, 186) });
+  t.run(1000);
+  await tick();
+  t.run(1100);
+  await tick();
+  assert.equal(taken, 1);
+  t.run(1600);
+  await tick();
+  assert.deepEqual(t.painted.map(([b]) => b.id), [1, 2]);
+  assert.equal(t.frames.length, 0);
+  t.win.now = 1850; t.intervals[0]();
+  await tick();
+  assert.equal(t.painted.at(-1)[0].id, 3);
+  assert.equal(t.posts.length, 1);
+  t.doc.visibilityState = "hidden";
+  t.win.now = 2100; t.intervals[0]();
+  await tick();
+  assert.equal(taken, 3);
+  t.doc.visibilityState = "visible";
+  t.state.layer = null; t.win.mutated(); t.run(2500);
+  await tick();
+  assert.equal(taken, 3);
+  t.stop();
+});
+
+test("a rounded layer that clips its content opens in steps along its corners", () => {
+  for (const radius of [6, 16, 30]) {
+    const r = rect(100, 50, 416, 366), px = `${radius}px`;
+    const style = { boxShadow: "rgba(255, 255, 255, 0.09) 0px 1px 0px 0px inset", overflowX: "hidden", overflowY: "hidden",
+      borderTopLeftRadius: px, borderTopRightRadius: px, borderBottomRightRadius: px, borderBottomLeftRadius: px };
+    const opening = layerOpening(r, style);
+    assert.equal(opening.length, 1 + 2 * cornerSteps(radius));
+    const covered = (x, y) => opening.some((o) => x >= o.left && x < o.right && y >= o.top && y < o.bottom);
+    // Corner centres, to measure each point against the curve.
+    const centres = [[r.left + radius, r.top + radius], [r.right - radius, r.top + radius], [r.right - radius, r.bottom - radius], [r.left + radius, r.bottom - radius]];
+    const beyond = (x, y) => {
+      const [cx, cy] = centres.reduce((a, c) => Math.hypot(x - c[0], y - c[1]) < Math.hypot(x - a[0], y - a[1]) ? c : a);
+      const inCorner = (x < r.left + radius || x > r.right - radius) && (y < r.top + radius || y > r.bottom - radius);
+      return inCorner ? Math.hypot(x - cx, y - cy) - radius : -1;
+    };
+    for (let x = r.left + 0.25; x < r.right; x += 0.5) {
+      for (let y = r.top + 0.25; y < r.bottom; y += 0.5) {
+        const outside = beyond(x, y);
+        // Every point of the rounded box is open; the steps reach less than
+        // a pixel beyond the curve.
+        if (outside <= 0) assert.ok(covered(x, y), `inside at ${x},${y}`);
+        else if (outside >= 1) assert.ok(!covered(x, y), `radius ${radius}: beyond the curve at ${x},${y}`);
+      }
+    }
+  }
+});
+
+test("a pill opens without a middle band; a layer that does not clip, or casts a shadow, opens as its box", () => {
+  const pill = rect(0, 0, 140, 36);
+  const clipped = { overflowX: "hidden", overflowY: "hidden", borderTopLeftRadius: "999px", borderTopRightRadius: "999px", borderBottomRightRadius: "999px", borderBottomLeftRadius: "999px" };
+  const steps = layerOpening(pill, clipped);
+  assert.equal(steps.length, 2 * cornerSteps(18));
+  assert.ok(steps.every((o) => o.top >= 0 && o.bottom <= 36 && o.left >= 0 && o.right <= 140));
+  assert.ok(steps.some((o) => o.left === 0 && o.right === 140));
+  assert.deepEqual(layerOpening(pill, { ...clipped, overflowX: "visible", overflowY: "visible" }), [pill]);
+  assert.deepEqual(layerOpening(pill, { ...clipped, borderTopLeftRadius: "0px" }), [pill]);
+  assert.deepEqual(layerOpening(pill, { ...clipped, boxShadow: "rgba(0, 0, 0, 0.2) 0px 4px 0px 0px" }), [rect(0, 0, 140, 40)]);
 });

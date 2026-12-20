@@ -128,7 +128,7 @@ import {
   canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
-import { EnvironmentVeil } from "./environment-veil.jsx";
+import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
@@ -495,6 +495,9 @@ function App() {
   const paneSide = id => !split ? "" : id === active ? layout.side :
     layout.side === "left" ? "right" : "left";
   const running = Boolean(status?.vm_running);
+  // The browser that does not answer: the browser area's veil names it, the
+  // way the environment's own states are named there.
+  const browserLost = shouldShowBrowserError({ browserError, browserVisible, managementPage, running, connectionError });
   // QEMU outlived its host agent: not running, but only a stop ends it (#508).
   const orphaned = !running && Boolean(status?.vm_orphaned);
   const currentClient = getClientContext();
@@ -3047,21 +3050,13 @@ function App() {
               {environmentBusy && <div className="progress-line" />}
             </div>
           )}
-          {shouldShowBrowserError({ browserError, browserVisible, managementPage, running, connectionError }) && <div className="connection-banner" role="status">
-            <span>{tr("环境里的浏览器暂时无法连接。")}{browserError}</span>
-            <button onClick={() => refreshStatus.current?.()}>{tr("重试")}</button>
-          </div>}
+          {/* The workbench's own connection: a veil over every page, which
+              all show what was read before it ended. */}
           {connectionError && (
-            <div className="connection-banner" role="alert">
-              {tr("工作台连接中断，后台状态暂时未知。")}
-              <button
-                onClick={() =>
-                  nativeAvailable() ? native("reconnect") : location.reload()
-                }
-              >
-                {tr("重新连接工作台")}
-              </button>
-            </div>
+            <Veil key="workbench-disconnected" className="workbench-veil" trouble title={tr("工作台连接中断")} detail={connectionError}
+              action={<button className="primary" onClick={() => nativeAvailable() ? native("reconnect") : location.reload()}>
+                <RefreshCw size={16} aria-hidden="true" />{tr("重新连接工作台")}
+              </button>} />
           )}
           {managementPage && (
             <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
@@ -3201,11 +3196,15 @@ function App() {
                         onInternal={openInternalPage} onOpenPage={openSettingsPageResult} onConfirm={confirm} />}
                       {status.ready && <RemoteView ref={remote} retainWhileHidden={retainBrowser} visible={Boolean(liveBrowserVisible && !settingsOpen && liveBrowser?.kind !== "browser-settings")}
                         copyScope={webPanes.map(tab => `${tab.id}:${tab.document || ""}`).join("|")}
-                        focused={!browserVeil && (dualBrowser || liveBrowser?.id === active)} keyboard={status.keyboard}
+                        focused={!browserVeil && !browserLost && (dualBrowser || liveBrowser?.id === active)} keyboard={status.keyboard}
                         systemClipboard={browser.capabilities?.systemClipboard !== false}
                         tabId={liveBrowser?.id} onStatus={notify}
                         onFallback={(text, message) => setTransfer({ text, message })} />}
                       {browserVeil ? environmentVeilFor("browser")
+                        : browserLost ? <Veil key="browser-lost" trouble title={tr(VEIL_TITLES.lost)} detail={browserError}
+                          action={<button className="primary" onClick={() => refreshStatus.current?.()}>
+                            <RefreshCw size={16} aria-hidden="true" />{tr("重试")}
+                          </button>} />
                         : status.ready && !splitReady && <div className="view-overlay">{tr("正在调整浏览器布局…")}</div>}
                     </div>
                   </section>

@@ -42,6 +42,7 @@ dpkg() { echo amd64; }
 uname() { cat '` + slash + `/uname' 2>/dev/null || echo 6.12.48+deb13-cloud-amd64; }
 dpkg-query() {
   case "$*" in
+    *xcompmgr*) if [ -f '` + slash + `/installed' ] && [ ! -f '` + slash + `/no-compositor' ]; then echo 'install ok installed'; fi ;;
     *cloud-amd64*) if [ -f '` + slash + `/cloud' ]; then printf 'linux-image-cloud-amd64\tinstall ok installed\nlinux-image-6.12.48+deb13-cloud-amd64\tinstall ok installed\nlinux-image-6.1.0-9-cloud-amd64\tdeinstall ok config-files\n'; fi ;;
     *) if [ -f '` + slash + `/installed' ]; then echo 'install ok installed'; fi ;;
   esac
@@ -99,7 +100,7 @@ cage_prepare_debian_sources() { :; }
 			}
 			out, recorded := run(t, root, c.env, 0)
 			for _, want := range []string{
-				"apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0",
+				"apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 xcompmgr",
 				"update-grub",
 				"groupadd --system gpu-desktops",
 				"useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --groups video,render gpu-display",
@@ -163,6 +164,18 @@ cage_prepare_debian_sources() { :; }
 			}
 		})
 	}
+	t.Run("upgrade only missing compositor", func(t *testing.T) {
+		root := t.TempDir()
+		device(t, root, "0x1af4", "0x1050")
+		os.MkdirAll(filepath.Join(root, "sys/class/drm/card0-Virtual-1"), 0o755)
+		run(t, root, "", 0)
+		os.WriteFile(filepath.Join(root, "installed"), nil, 0o644)
+		os.WriteFile(filepath.Join(root, "no-compositor"), nil, 0o644)
+		out, recorded := run(t, root, "", 0)
+		if !strings.Contains(recorded, "--no-remove xcompmgr") || strings.Contains(recorded, "update-grub") || strings.Contains(out, "CAGE_GPU_DISPLAY restart") {
+			t.Fatalf("unexpected display update:\n%s\n%s", out, recorded)
+		}
+	})
 	t.Run("outputs present", func(t *testing.T) {
 		root := t.TempDir()
 		device(t, root, "0x1af4", "0x1050")

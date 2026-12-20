@@ -16,7 +16,7 @@ export function usePasswordVault(ready, tab) {
   const [state, setState] = useState(emptyBrowser);
   const refresh = useRef(null), mutation = useRef(0);
   useEffect(() => {
-    let cancelled = false, timer, running = false;
+    let cancelled = false, timer, running = false, waiting = false;
     setState(emptyBrowser);
     const poll = async () => {
       if (running || cancelled || !ready) return;
@@ -25,13 +25,17 @@ export function usePasswordVault(ready, tab) {
       clearTimeout(timer);
       try {
         const value = await api("/vault/browser", { action: "status", tab });
+        waiting = Boolean(value?.candidates?.some(candidate => candidate.provisional));
         if (!cancelled && revision === mutation.current) setState({ ...emptyBrowser, ...value,
           entries: value?.entries || [], candidates: value?.candidates || [], tab });
       } catch (error) {
+        waiting = false;
         if (!cancelled) setState({ ...emptyBrowser, message: error.message });
       } finally {
         running = false;
-        if (!cancelled && ready) timer = setTimeout(poll, 2000);
+        // A sign-in waiting to be confirmed is read more often: the prompt
+        // opens soon after the sign-in form goes.
+        if (!cancelled && ready) timer = setTimeout(poll, waiting ? 700 : 2000);
       }
     };
     refresh.current = poll;
@@ -51,7 +55,9 @@ export function usePasswordVault(ready, tab) {
 // the end of the address bar, shown while the site has saved accounts or a
 // password waits to be saved, opens a panel under it. Click an account to
 // fill it and the panel goes: the page shows it filled. After a sign-in the
-// save / update prompt opens by itself, once; closed, the key keeps a dot.
+// save / update prompt opens by itself, once, when the sign-in form has gone
+// (provisional until then) and the site was not declined three times
+// (quiet); closed, or not opened, the key keeps a dot.
 // The ⋯ menu keeps one 密码 item that opens the same panel.
 const siteHost = (tab, origin) => {
   try { return new URL(tab.url || origin).host; } catch { return origin || ""; }
@@ -74,11 +80,12 @@ export function BrowserPasswordKey({ tab, vault, ready, open, onOpen, onClose, o
   const [host, setHost] = useState(null);
   useLayoutEffect(() => { setHost(key.current?.closest(".address-bar-wrap") || null); });
   // A new save / update prompt opens the panel by itself, once; the page keeps the focus.
+  const opens = Boolean(candidate && !candidate.provisional && !candidate.quiet);
   useEffect(() => {
-    if (!candidate || seen.current.has(candidate.id)) return;
+    if (!opens || seen.current.has(candidate.id)) return;
     seen.current.add(candidate.id);
     onOpen("auto");
-  }, [candidate?.id]);
+  }, [candidate?.id, opens]);
   useEffect(() => { setFailure(null); }, [open, tab.id, candidate?.id]);
   useEffect(() => {
     if (!open) return;

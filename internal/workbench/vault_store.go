@@ -33,7 +33,14 @@ type vaultData struct {
 	Entries        []vaultEntry      `json:"entries"`
 	Blocked        []string          `json:"blocked"`
 	GuestPasswords map[string]string `json:"guest_passwords,omitempty"`
+	// Dismissed counts, by site, the save prompts answered 暂不保存 since the
+	// site's last save: from vaultQuietAfter on, its prompts no longer open
+	// by themselves.
+	Dismissed map[string]int `json:"dismissed,omitempty"`
 }
+
+const vaultQuietAfter = 3
+
 type vaultEnvelope struct {
 	Version int    `json:"version"`
 	Nonce   []byte `json:"nonce"`

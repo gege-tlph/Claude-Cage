@@ -18,15 +18,12 @@ import (
 
 // GPU display: on a Windows host with a Direct3D 12 GPU, a start gives the
 // guest a virtio-gpu-gl device whose outputs the desktop window shows
-// directly (gpuchoice), rendered through Vulkan where the host has it, else
-// through Direct3D 12. The software display gives the same outputs on the
+// directly (gpuchoice), rendered through Vulkan or Direct3D 12 in the
+// order chosen by gpuRenderers. The software display gives the same outputs on the
 // 2D device instead, to every start on Windows without the GPU display: the
 // guest draws in software and the window shows its pictures without the VNC
-// path. A guest
-// without the display stack ignores either device and keeps its VNC
-// displays. A start that fails before the guest's kernel with one is made
-// again without it, and that is kept for this host until its GPU (for the
-// GPU display), its Windows build or Cage changes.
+// path. A guest without the display stack keeps its VNC displays.
+// gpuRetry decides which startup failures skip a mode on this host.
 const (
 	// GPUDisplayEnv set to 1 turns the GPU display on (the workbench sets
 	// it for a start when the setting is on).
@@ -39,6 +36,17 @@ const (
 	gpuOutputHeight    = 800
 	gpuFallbackFile    = "cage-gpu-fallback.json"
 )
+
+const intelVendorID = 0x8086
+
+// HostGPU describes the first eligible DXGI adapter. Integrated is
+// queried only for Intel, where it affects automatic renderer selection.
+type HostGPU struct {
+	Name         string
+	VendorID     uint32
+	DedicatedMiB uint64
+	Integrated   bool
+}
 
 // GPURendererEnv set to zink or d3d12 keeps the GPU display to that
 // renderer.
@@ -148,21 +156,28 @@ func gpuDisplayHost() (HostGPU, string) {
 
 // gpuDisplayFor: the first mode that has not failed on this host among
 // those that are on: the GPU display's when it is on and this host can give
-// it (zink where the host has Vulkan, then d3d12), then the software
+// it (in gpuRenderers order), then the software
 // display's unless it is turned off. Else the reason for none ("off" when
 // none is on).
 func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	if runtime.GOOS != "windows" {
 		return gpuchoice.Request{}, gpuChoice{}, "off"
 	}
+	gpu, unavailable := gpuDisplayHost()
+	if unavailable != "" && os.Getenv(SoftwareDisplayEnv) != "0" {
+		gpu, _ = ProbeHostGPU()
+	}
+	return selectGPUDisplay(dir, gpu, unavailable, gpuFingerprint(gpu))
+}
+
+func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string) (gpuchoice.Request, gpuChoice, string) {
 	var candidates []string
 	reason := "off"
-	gpu, unavailable := gpuDisplayHost()
 	if os.Getenv(GPUDisplayEnv) == "1" {
 		if unavailable != "" {
 			reason = unavailable
 		} else {
-			candidates = append(candidates, gpuRenderers()...)
+			candidates = append(candidates, gpuRenderers(gpu)...)
 		}
 	}
 	if os.Getenv(SoftwareDisplayEnv) != "0" {
@@ -171,13 +186,6 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	if len(candidates) == 0 {
 		return gpuchoice.Request{}, gpuChoice{}, reason
 	}
-	// The host is named by its GPU whether or not the GPU display can be
-	// had: a mode that failed is tried again once the GPU, the Windows
-	// build or Cage changed.
-	if unavailable != "" {
-		gpu, _ = ProbeHostGPU()
-	}
-	fingerprint := gpuFingerprint(gpu)
 	failed := failedGPUModes(dir, fingerprint)
 	for _, mode := range candidates {
 		if slices.Contains(failed, mode) {
@@ -202,15 +210,17 @@ func gpuDisplayFor(dir string) (gpuchoice.Request, gpuChoice, string) {
 	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
 }
 
-// Explicit overrides pin the renderer. Normal starts retry through the
-// existing per-host failure record when QEMU cannot start with Zink.
-func gpuRenderers() []string {
+// Explicit overrides pin the renderer. Only automatic starts try both.
+func gpuRenderers(gpu HostGPU) []string {
 	switch os.Getenv(GPURendererEnv) {
 	case gpuModeZink:
 		return []string{gpuModeZink}
 	case gpuModeD3D12:
 		return []string{gpuModeD3D12}
 	default:
+		if gpu.VendorID == intelVendorID && gpu.Integrated {
+			return []string{gpuModeD3D12, gpuModeZink}
+		}
 		return []string{gpuModeZink, gpuModeD3D12}
 	}
 }

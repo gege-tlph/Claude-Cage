@@ -324,3 +324,62 @@ func TestVaultRevealTrustedLocalNeedsSystemSignIn(t *testing.T) {
 		t.Fatal("agent revealed with a proof")
 	}
 }
+
+func TestVaultBrowserDeclinedSiteStopsOpeningPrompts(t *testing.T) {
+	s := testServer(t)
+	s.ready, s.credentials.Token = true, "vault-guest-test"
+	password, provisional := "site-secret", true
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sent vaultBrowserInput
+		if json.NewDecoder(r.Body).Decode(&sent) != nil {
+			t.Error("invalid body")
+		}
+		candidate := vaultCandidate{ID: "candidate", Origin: "https://mail.example.com", Username: "alice", Password: password, Provisional: provisional}
+		switch sent.Action {
+		case "status":
+			jsonReply(w, vaultBrowserState{Available: true, Origin: "https://mail.example.com", Candidates: []vaultCandidate{candidate}})
+		case "candidate":
+			jsonReply(w, candidate)
+		default:
+			jsonReply(w, map[string]bool{"ok": true})
+		}
+	}))
+	defer guest.Close()
+	s.browserControl = localBrowserClient(t, s.lifetimeContext(), guest)
+	status := func() vaultCandidate {
+		t.Helper()
+		w := request(s, "POST", "/api/vault/browser", s.origin, `{"action":"status","tab":"tab"}`, true)
+		var state vaultBrowserState
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &state) != nil || len(state.Candidates) != 1 {
+			t.Fatal("status", w.Code, w.Body.String())
+		}
+		return state.Candidates[0]
+	}
+	if c := status(); !c.Provisional || c.Quiet {
+		t.Fatalf("a provisional candidate passes through as it is: %+v", c)
+	}
+	provisional = false
+	for i := 1; i <= vaultQuietAfter; i++ {
+		if c := status(); c.Provisional || c.Quiet {
+			t.Fatalf("declined %d times, quiet too early: %+v", i-1, c)
+		}
+		if w := request(s, "POST", "/api/vault/browser", s.origin, `{"action":"dismiss","candidate":"candidate"}`, true); w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if c := status(); !c.Quiet {
+		t.Fatalf("declined %d times, still opens: %+v", vaultQuietAfter, c)
+	}
+	w := request(s, "GET", "/api/vault", s.origin, "", true)
+	if strings.Contains(w.Body.String(), "dismissed") {
+		t.Fatal("the vault list carries the declined sites", w.Body.String())
+	}
+	// Saved from the key after all: the count starts over.
+	if w := request(s, "POST", "/api/vault/browser", s.origin, `{"action":"save","candidate":"candidate"}`, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	password = "new-secret"
+	if c := status(); c.Quiet || !c.Update {
+		t.Fatalf("a save did not reset the count: %+v", c)
+	}
+}

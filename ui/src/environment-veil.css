@@ -64,6 +64,15 @@
   max-width: 100%;
 }
 .environment-veil-detail > span { display: inline-block; animation: splash-status-in 260ms ease-out; }
+/* A veil that names a failure shows its whole reason, over lines of its own. */
+.problem-veil .environment-veil-detail {
+  height: auto;
+  min-height: 1.5em;
+  max-width: min(560px, 100%);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 /* A button in that line (有新版本 on 未启动): centred on it, at its own
    size; the line keeps its height, so nothing under it moves. */
 .environment-veil-detail.environment-veil-note {
