@@ -249,7 +249,7 @@ func TestGateOpensUDPOnlyWithAProbedRoute(t *testing.T) {
 	if s := g.Status(); !s.UDP || !s.SupportsUDP || !s.PolicyVerified || !g.Allows("udp", testUDP) {
 		t.Fatalf("not open: %+v", s)
 	}
-	for _, dst := range []string{"8.8.8.8:53", "192.168.1.1:3478", "127.0.0.1:3478", "239.255.255.250:1900", "169.254.169.254:80", "[2606:4700:4700::1111]:3478", "1.1.1.1:0"} {
+	for _, dst := range []string{"8.8.8.8:53", "8.8.8.8:123", "192.168.1.1:3478", "127.0.0.1:3478", "239.255.255.250:1900", "169.254.169.254:80", "[2606:4700:4700::1111]:3478", "1.1.1.1:0"} {
 		if g.Allows("udp", netip.MustParseAddrPort(dst)) {
 			t.Fatal("allowed " + dst)
 		}

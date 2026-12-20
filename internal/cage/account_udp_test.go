@@ -134,7 +134,7 @@ func TestAccountDatagramsLeaveThroughTheirOwnEntry(t *testing.T) {
 	if f.probes.Load() != 1 {
 		t.Fatalf("%d probes", f.probes.Load())
 	}
-	for _, to := range []string{"10.0.0.1:443", "127.0.0.1:443", "8.8.8.8:53", "224.0.0.251:5353", "255.255.255.255:67"} {
+	for _, to := range []string{"10.0.0.1:443", "127.0.0.1:443", "8.8.8.8:53", "8.8.8.8:123", "224.0.0.251:5353", "255.255.255.255:67"} {
 		a.send(5001, to, "no")
 		if got := a.next(150 * time.Millisecond); got != "" {
 			t.Fatalf("%s: %q", to, got)

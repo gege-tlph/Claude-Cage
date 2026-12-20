@@ -33,10 +33,17 @@ type udpPermit struct {
 }
 
 // udpPublic says dst is a public IPv4 address guest datagrams may go to.
-// Port 53 stays with the gateway's resolver, which uses encrypted DNS.
+// Port 53 stays with the gateway's resolver, which uses encrypted DNS. Port
+// 123 (NTP) stays closed: the host sets the guest's clock every 10 seconds,
+// and a guest that also follows time servers is set back and forth whenever
+// the host's clock differs from theirs.
 func (g *EgressGate) udpPublic(dst netip.AddrPort) bool {
 	addr := dst.Addr().Unmap()
-	return addr.Is4() && dst.Port() != 0 && dst.Port() != 53 && !addr.IsMulticast() && g.raw.public.Allows("udp", dst)
+	switch dst.Port() {
+	case 0, 53, 123:
+		return false
+	}
+	return addr.Is4() && !addr.IsMulticast() && g.raw.public.Allows("udp", dst)
 }
 
 // setUDP registers a probed route, or withdraws UDP when route is nil. While
