@@ -34,7 +34,8 @@ export function DeviceChecks({ target, disabled = false }) {
         <dt>{tr("图形渲染器")}</dt><dd>{report.browser.webgl.renderer || tr("未观测")}</dd>
         <dt>{tr("显示尺寸")}</dt><dd>{report.browser.screen.width} × {report.browser.screen.height}{tr("，像素比") + " "}{report.browser.screen.pixel_ratio}</dd>
         <dt>{tr("诊断文档视口")}</dt><dd>{report.browser.viewport.width} × {report.browser.viewport.height}</dd>
-        <dt>{tr("设备内存")}</dt><dd>{report.browser.device_memory ? `${report.browser.device_memory} GB` : tr("未观测")}</dd>
+        {report.browser.device_memory > 0 && <><dt>{tr("设备内存")}</dt><dd>{report.browser.device_memory} GB</dd></>}
+        <dt>{tr("环境内存")}</dt><dd>{report.system?.memory_kib > 0 ? `${(report.system.memory_kib / 1048576).toFixed(1)} GiB` : tr("未观测")}</dd>
         <dt>{tr("处理器线程")}</dt><dd>{report.browser.hardware_concurrency || tr("未观测")}</dd>
         <dt>{tr("时区")}</dt><dd>{report.browser.timezone || tr("未观测")}</dd>
         <dt>{tr("语言")}</dt><dd>{report.browser.language || tr("未观测")}</dd>

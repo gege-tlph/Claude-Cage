@@ -69,6 +69,9 @@ type deviceSystemObservation struct {
 	// where the guest's programs read the card's own name instead
 	// (gpu-names.py); empty where they read the driver's.
 	GraphicsDriver string `json:"graphics_driver,omitempty"`
+	// MemoryKiB is the guest's MemTotal, which navigator.deviceMemory is
+	// rounded from; the diagnostic document, not a secure context, has none.
+	MemoryKiB int64 `json:"memory_kib,omitempty"`
 }
 
 type deviceCheckItem struct {
@@ -270,6 +273,14 @@ try:
         result['audio_description']=str(sinks[0].get('description',''))[:128]
 except Exception:
     pass
+try:
+    with open('/proc/meminfo') as meminfo:
+        for line in meminfo:
+            if line.startswith('MemTotal:'):
+                result['memory_kib']=int(line.split()[1])
+                break
+except Exception:
+    pass
 print(json.dumps(result))
 CAGE_DEVICE_SYSTEM`
 
@@ -307,7 +318,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	report := deviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []deviceCheckItem{}}
 	if data, e := s.guest(ctx, deviceSystemProbe); e == nil {
 		var machine deviceSystemObservation
-		if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) && publicDeviceText(machine.GraphicsDriver, 256) {
+		if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) && publicDeviceText(machine.GraphicsDriver, 256) && machine.MemoryKiB >= 0 && machine.MemoryKiB < 1<<34 {
 			report.System = &machine
 		}
 	}

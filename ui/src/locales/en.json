@@ -1627,6 +1627,7 @@
   "诊断包已保存。分享前请检查其中内容。": "Diagnostics saved. Check its contents before sharing.",
   "诊断文档视口": "Diagnostic document viewport",
   "设备内存": "Device memory",
+  "环境内存": "Environment memory",
   "处理器线程": "Processor threads",
   "试验功能": "Experimental features",
   "该终端中的交互命令可能被中断。网页和其他终端不受影响。": "Interactive commands in this terminal may be interrupted. Pages and other terminals aren't affected.",
