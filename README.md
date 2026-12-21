@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/gege-tlph/Claude-Cage?include_prereleases)](https://github.com/gege-tlph/Claude-Cage/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[下载](https://github.com/gege-tlph/Claude-Cage/releases) · [上游项目](https://github.com/Lee-xeo/Claude-Cage) · [使用文档（上游）](https://claude-cage.com/docs/)**
+**[下载](https://github.com/gege-tlph/Claude-Cage/releases) · [使用教程（Wiki）](https://github.com/gege-tlph/Claude-Cage/wiki) · [上游项目](https://github.com/Lee-xeo/Claude-Cage) · [使用文档（上游）](https://claude-cage.com/docs/)**
 
 </div>
 
@@ -30,6 +30,21 @@
    不信任这个证书也能使用，但 Windows 会显示发布者未知，应用内更新也不能自动安装。
 
 English: [README.en.md](README.en.md)
+
+第一次使用，按 [Wiki 使用教程](https://github.com/gege-tlph/Claude-Cage/wiki) 从安装走到第一个项目。
+
+## 主要功能
+
+- **隔离环境**：QEMU 运行的 Debian 13 虚拟机，Claude Code、Claude Desktop 和浏览器都在里面；项目只共享你打开的文件夹。
+- **自己的出口**：导入 Clash/Mihomo 订阅或配置、HTTP/SOCKS5 节点，可串联中转和出口；外网在联网检查通过后才放行。
+- **多个 Claude 账号**：每个账号有自己的账号浏览器和登录状态，可按额度均衡或按顺序分配，也可以给账号单独指定出口。
+- **环境浏览器与 Claude Desktop**：画面在 Windows 上直接显示在窗口里，默认用本机显卡加速（设置 › 通用 › GPU 加速）；插件还能带桌面应用，如 Codex、Antigravity。
+- **终端与项目**：Claude 终端、普通终端、分屏、独立工作树；Windows 共享项目里可以建符号链接和带执行权限的文件。
+- **远程主机**：侧栏的 SSH 主机列表，连接自己的服务器。
+- **插件**：MCP 工具加工作台页面，来自插件市场。
+- **其他**：密码保险箱、局域网直连、Tailscale、节日主题（设置 › 外观里可以关）。
+
+各版本新增的功能和已知问题见 [docs/releases](docs/releases)。
 
 ## 截图
 
@@ -62,9 +77,10 @@ Cage lite 在 Windows 上用 QEMU 运行一台 Debian 13 虚拟机（下称“�
 
 ## 网络模型
 
-- 公网出站只有 IPv4 TCP。连接在 Windows 侧的虚拟网卡出口交给 Mihomo，代理不可用时没有直连回退。
+- 公网出站以 IPv4 TCP 为主。连接在 Windows 侧的虚拟网卡出口交给 Mihomo，代理不可用时没有直连回退。
 - DNS 经同一代理转为 DoH，不回退到 Windows 的 DNS。
-- 公网 UDP、IPv6、ICMP，以及到 Windows 本机和局域网的直连都被拦下。这些限制在虚拟机外执行，环境里的 sudo 关不掉。
+- IPv6、ICMP，以及到 Windows 本机和局域网的直连都被拦下。这些限制在虚拟机外执行，环境里的 sudo 关不掉。
+- UDP（0.3.4 起）：设置 › 网络与代理 › 高级的「为支持的出口节点启用 UDP」，默认打开。外网放行前先经当前线路探测，出口节点支持才放行；数据报只从出口节点发出，不支持时只有 TCP，浏览器自动回退到 TCP。单独指定出口的账号用自己出口的 UDP。环境里的 ping 由网关经出口连目标的 443 或 80 端口后应答，不再对任何地址都「通」。
 - 外网闸门：环境启动或换节点后，先跑一轮网络与隔离检查（出站、DNS、UDP、IPv6、时区与语言、共享目录、管理接口、代理故障关闭、出口规则等 11 项），全部通过才放行；检查期间和失败时外网保持关闭。第三方 IP 信誉只作参考，不参与判定。
 - 代理核心退出或不再响应时，自动重新应用当前节点，完整检查通过后才恢复外网。
 - 可选“局域网直连”（设置 → 网络与代理）：填一个 10.0.0.0/8、172.16.0.0/12 或 192.168.0.0/16 内的网段，外网放行期间环境可以用 TCP 直连其中的设备，不经代理。Windows 本机地址始终不开放，外网关闭时它也一起关闭。
