@@ -381,6 +381,16 @@ func qemuFailure(action string, cause error, output string, facts failureFacts) 
 	fail := func(reason, next string, tools ...string) *usererror.Failure {
 		return usererror.Fail(action, reason, next, cause, tools...)
 	}
+	// QEMU never ran the guest's firmware, at last without a direct display
+	// (vm.NoFirmwareFailure); the words name the wait and the display modes
+	// skipped, up to their closing parenthesis.
+	if at := strings.Index(message, vm.NoFirmwareFailure); at >= 0 {
+		words := message[at:]
+		if end := strings.Index(words, "）"); end >= 0 {
+			words = words[:end+len("）")]
+		}
+		return fail("原因是"+words, "导出诊断包反馈", usererror.ToolDiagnostics, usererror.ToolLog)
+	}
 	// The guest's kernel oopsed in its processor-cache lookup and the boot
 	// stopped (vm.CacheDivideErrorFailure, #1102). The start already tried
 	// the compatible processor model where it had begun with the host's.

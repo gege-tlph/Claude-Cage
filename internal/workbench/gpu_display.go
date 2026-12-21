@@ -2,9 +2,11 @@ package workbench
 
 import (
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"sync"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 )
 
@@ -78,4 +80,26 @@ func (s *Server) gpuDisplaySwitch(w http.ResponseWriter, r *http.Request) {
 	pending := s.restartPendingLocked(running, saved)
 	s.mu.Unlock()
 	jsonReply(w, map[string]any{"gpu_display": next.GPUDisplay, "balanced_display": next.BalancedDisplay, "restart_pending": pending})
+}
+
+// restoreGPUDisplay turns GPU 加速 on once for a profile saved before
+// GPUDisplayRestored, where it may have been turned off after a start whose
+// display mode could not run: integrated GPUs have Direct3D 12 only since,
+// and a mode whose firmware never runs is left out on that computer
+// (vm.gpuRetry). Turned off after this, it stays off. Runs as the profile is
+// read, before any request.
+func (s *Server) restoreGPUDisplay() {
+	if s.preferences.GPUDisplayRestored {
+		return
+	}
+	s.preferences.GPUDisplayRestored = true
+	if !s.preferences.GPUDisplay && defaultGPUDisplay() {
+		s.preferences.GPUDisplay = true
+		s.preferences.settleDisplay()
+		diagnostics.Log("info", "settings", "GPU 加速 turned on once for a profile saved by an earlier version")
+	}
+	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), s.preferences); err != nil {
+		diagnostics.Log("warn", "settings", "GPU 加速 could not be saved turned on again; the next start of Cage turns it on again: "+err.Error())
+		s.preferences.GPUDisplayRestored = false
+	}
 }

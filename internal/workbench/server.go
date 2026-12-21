@@ -307,7 +307,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		return err
 	}
 	defer listener.Close()
-	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true, GPUDisplay: defaultGPUDisplay()}}
+	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true, GPUDisplay: defaultGPUDisplay(), GPUDisplayRestored: true}}
 	s.probeAnthropic = cage.ProbeAnthropic
 	s.jobs.decorate = s.ferryFailureTools
 	if !clientOnly && fullConfigPath == "" {
@@ -355,7 +355,10 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			s.preferences.AutoLanguage = false
 			// 优先流畅 is on for new installs only; a saved profile keeps its value.
 			s.preferences.BalancedDisplay = false
+			// A profile saved before GPUDisplayRestored has it turned on once.
+			s.preferences.GPUDisplayRestored = false
 			_ = json.Unmarshal(b, &s.preferences)
+			s.restoreGPUDisplay()
 		}
 		s.preferences.settleDisplay()
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
@@ -1093,6 +1096,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	hostTools, hostPluginsOff, hostModeOn := s.preferences.HostTools, s.preferences.HostPluginsOff, s.preferences.HostModeOn
 	autoDismissHostTerminals := s.preferences.AutoDismissHostTerminals
 	densityChecked := s.preferences.DisplayDensityChecked
+	gpuDisplayRestored := s.preferences.GPUDisplayRestored
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
 	input.InstallTLS12Compat = s.preferences.InstallTLS12Compat
@@ -1119,6 +1123,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	// 本机 Claude 退出后关闭标签 has its own switch and route as well.
 	input.AutoDismissHostTerminals = autoDismissHostTerminals
 	input.DisplayDensityChecked = densityChecked
+	input.GPUDisplayRestored = gpuDisplayRestored
 	input.settleDisplay()
 	old, err := loadConfig(s.configPath)
 	if err != nil {

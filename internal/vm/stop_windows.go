@@ -9,6 +9,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"golang.org/x/sys/windows"
 )
@@ -115,4 +116,33 @@ func stopOrphanedInstance(ctx context.Context, inst *limatype.Instance) error {
 		return nil
 	}
 	return stopOrphanedWithHooks(ctx, inst.Dir, qmpSocketCandidatesWindows(inst.Dir), waitExit, forceStop)
+}
+
+// endQEMU ends the instance's QEMU at once, when its PID file still names
+// the instance's QEMU (watchFirmware: a guest that never ran).
+func endQEMU(inst *limatype.Instance) error {
+	pid, err := store.ReadPIDFile(filepath.Join(inst.Dir, filenames.PIDFile(string(limatype.QEMU))))
+	if err != nil || pid <= 0 {
+		return err
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(handle)
+	image := make([]uint16, 32768)
+	size := uint32(len(image))
+	if err := windows.QueryFullProcessImageName(handle, 0, &image[0], &size); err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Base(windows.UTF16ToString(image[:size])), "qemu-system-x86_64.exe") || !isQEMU(pid, inst.Dir, inst.Name) {
+		return fmt.Errorf("process %d is not the instance's QEMU", pid)
+	}
+	if err := windows.TerminateProcess(handle, 1); err != nil {
+		return err
+	}
+	if state, err := windows.WaitForSingleObject(handle, 5000); err != nil || state != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("QEMU %d did not end within 5 s", pid)
+	}
+	return nil
 }

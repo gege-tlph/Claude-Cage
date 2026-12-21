@@ -35,6 +35,9 @@ type Preferences struct {
 	// where it exists (defaultGPUDisplay); off is saved, so a profile
 	// without the key takes the default.
 	GPUDisplay bool `json:"gpu_display"`
+	// GPUDisplayRestored records that GPUDisplay was turned on once for a
+	// profile saved before it (restoreGPUDisplay). Owned by the server.
+	GPUDisplayRestored bool `json:"gpu_display_restored,omitempty"`
 	// HostTools lets Claude in the environment run commands on this computer.
 	HostTools bool `json:"host_tools,omitempty"`
 	// HostPluginsOff names the plugins the user turned off, separated by

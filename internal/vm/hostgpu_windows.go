@@ -54,8 +54,10 @@ func comCall(object *comObject, slot int, args ...uintptr) uintptr {
 	return r
 }
 
-// Match the same DXGI adapter even on hybrid laptops. Unknown hardware
-// keeps the existing order. Intel sells both integrated and discrete Arc GPUs.
+// adapterIntegrated: whether DXCore reads the adapter as the processor's own
+// graphics (Intel, AMD), matched by LUID so that a hybrid laptop's adapters
+// stay apart. Intel sells both integrated and discrete Arc GPUs. Unknown
+// hardware reads as discrete.
 func adapterIntegrated(luid windows.LUID) bool {
 	create := windows.NewLazySystemDLL("dxcore.dll").NewProc("DXCoreCreateAdapterFactory")
 	if create.Find() != nil {
@@ -120,9 +122,7 @@ func ProbeHostGPU() (HostGPU, error) {
 		comCall(adapter, vtblRelease)
 		if usable {
 			gpu := HostGPU{Name: name, VendorID: desc.VendorID, DedicatedMiB: uint64(desc.DedicatedVideoMemory) >> 20}
-			if gpu.VendorID == intelVendorID {
-				gpu.Integrated = adapterIntegrated(desc.AdapterLuid)
-			}
+			gpu.Integrated = adapterIntegrated(desc.AdapterLuid)
 			return gpu, nil
 		}
 		skipped = append(skipped, name)

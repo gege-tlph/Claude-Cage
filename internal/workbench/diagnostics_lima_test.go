@@ -16,10 +16,13 @@ func TestLimaInstanceStateNamesDisplayPortAndPIDs(t *testing.T) {
 	dir := t.TempDir()
 	rule := "portForwards:\n- guestIP: 127.0.0.1\n  guestPortRange: [15900, 15900]\n  hostIP: 127.0.0.1\n  hostPortRange: [5573, 5573]\n  proto: tcp\n"
 	files := map[string]string{
-		"lima.yaml":     rule,
-		"ha.pid":        strconv.Itoa(os.Getpid()) + "\n",
-		"qemu.pid":      "not a pid",
-		"ha.stdout.log": "{}\n",
+		"lima.yaml":              rule,
+		"ha.pid":                 strconv.Itoa(os.Getpid()) + "\n",
+		"qemu.pid":               "not a pid",
+		"ha.stdout.log":          "{}\n",
+		"cage-gpu.json":          `{"heads":8,"width":1280,"height":800,"adapter":"Intel(R) Arc(TM) Graphics","host":"Intel(R) Arc(TM) Graphics|8086|windows 26200|cage 0.3.4"}`,
+		"cage-gpu-fallback.json": `{"fingerprint":"Intel(R) Arc(TM) Graphics|8086|windows 26200|cage 0.3.4","failed":["d3d12"]}`,
+		"cage-cpu-fallback.json": "not json",
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
@@ -31,8 +34,9 @@ func TestLimaInstanceStateNamesDisplayPortAndPIDs(t *testing.T) {
 		t.Fatalf("name %q", supplement.Name)
 	}
 	var state struct {
-		VNC   string                   `json:"vnc_host_address"`
-		Files map[string]limaFileState `json:"files"`
+		VNC     string                     `json:"vnc_host_address"`
+		Files   map[string]limaFileState   `json:"files"`
+		Choices map[string]json.RawMessage `json:"choices"`
 	}
 	// Read it back from a bundle: the record must survive redaction.
 	var bundle bytes.Buffer
@@ -51,6 +55,20 @@ func TestLimaInstanceStateNamesDisplayPortAndPIDs(t *testing.T) {
 	if err := json.NewDecoder(f).Decode(&state); err != nil {
 		t.Fatal(err)
 	}
+	compact := func(raw json.RawMessage) string {
+		var b bytes.Buffer
+		_ = json.Compact(&b, raw)
+		return b.String()
+	}
+	if gpu := compact(state.Choices["cage-gpu_json"]); gpu != files["cage-gpu.json"] {
+		t.Errorf("display request %q", gpu)
+	}
+	if fallback := compact(state.Choices["cage-gpu-fallback_json"]); fallback != files["cage-gpu-fallback.json"] {
+		t.Errorf("display fallback %q", fallback)
+	}
+	if _, ok := state.Choices["cage-cpu-fallback_json"]; ok {
+		t.Error("a record that is not JSON was copied")
+	}
 	if state.VNC != "127.0.0.1:5573" {
 		t.Errorf("display %q", state.VNC)
 	}
@@ -60,7 +78,8 @@ func TestLimaInstanceStateNamesDisplayPortAndPIDs(t *testing.T) {
 	if qemu, ok := state.Files["qemu_pid"]; !ok || qemu.PID != 0 || qemu.Alive != nil {
 		t.Errorf("qemu.pid %+v", qemu)
 	}
-	if _, ok := state.Files["serial_log"]; ok || len(state.Files) != len(files) {
+	// The choice records are not among the files listed.
+	if _, ok := state.Files["serial_log"]; ok || len(state.Files) != len(files)-3 {
 		t.Errorf("files %v", state.Files)
 	}
 }

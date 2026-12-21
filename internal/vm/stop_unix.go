@@ -54,3 +54,7 @@ func stopOrphanedInstance(ctx context.Context, inst *limatype.Instance) error {
 		},
 	)
 }
+
+// endQEMU leaves QEMU to the hostagent: the firmware watch runs under WHPX
+// only (watchFirmware).
+func endQEMU(*limatype.Instance) error { return nil }

@@ -32,6 +32,8 @@ func TestGPURetry(t *testing.T) {
 		{"after the kernel, QEMU still running (SSH, a wait)", failed, true, startEnd{kernel: true}, false},
 		{"QEMU ended after the kernel", failed, true, startEnd{kernel: true, qemuEnded: true}, true},
 		{"the processor watch's verdict", errors.Join(errHostCPUBoot, failed), true, startEnd{qemuEnded: true}, false},
+		{"the firmware never ran", errors.Join(errNoFirmware, failed), true, startEnd{}, true},
+		{"the firmware never ran, no direct display", errors.Join(errNoFirmware, failed), false, startEnd{}, false},
 	} {
 		if got := gpuRetry(c.err, c.used, c.end); got != c.want {
 			t.Errorf("%s: gpuRetry = %v", c.name, got)
@@ -213,9 +215,10 @@ func TestGPURenderers(t *testing.T) {
 		override string
 		want     []string
 	}{
-		{"Intel integrated", HostGPU{VendorID: 0x8086, Integrated: true}, "", []string{"d3d12", "zink"}},
+		{"Intel integrated", HostGPU{VendorID: 0x8086, Integrated: true}, "", []string{"d3d12"}},
 		{"Intel discrete or unknown", HostGPU{VendorID: 0x8086}, "", []string{"zink", "d3d12"}},
-		{"AMD integrated", HostGPU{VendorID: 0x1002, Integrated: true}, "", []string{"zink", "d3d12"}},
+		{"AMD integrated", HostGPU{VendorID: 0x1002, Integrated: true}, "", []string{"d3d12"}},
+		{"AMD discrete", HostGPU{VendorID: 0x1002}, "", []string{"zink", "d3d12"}},
 		{"NVIDIA", HostGPU{VendorID: 0x10de}, "", []string{"zink", "d3d12"}},
 		{"force D3D12", HostGPU{VendorID: 0x10de}, "d3d12", []string{"d3d12"}},
 		{"force Zink", HostGPU{VendorID: 0x8086, Integrated: true}, "zink", []string{"zink"}},
@@ -448,6 +451,7 @@ func TestDisplayOrderByGPU(t *testing.T) {
 	intelDiscrete := HostGPU{Name: "Intel(R) Arc(TM) A770 Graphics", VendorID: 0x8086}
 	nvidia := HostGPU{Name: "NVIDIA GeForce RTX 4070 Laptop GPU", VendorID: 0x10de}
 	amd := HostGPU{Name: "AMD Radeon RX 7800 XT", VendorID: 0x1002}
+	amdIntegrated := HostGPU{Name: "AMD Radeon(TM) 780M", VendorID: 0x1002, Integrated: true}
 	for _, c := range []struct {
 		name     string
 		gpu      HostGPU
@@ -456,7 +460,8 @@ func TestDisplayOrderByGPU(t *testing.T) {
 		failed   []string
 		want     string
 	}{
-		{"Intel integrated", intelIntegrated, "", "", nil, "d3d12 zink 2d"},
+		{"Intel integrated", intelIntegrated, "", "", nil, "d3d12 2d"},
+		{"AMD integrated", amdIntegrated, "", "1", nil, "d3d12 2d"},
 		{"Intel discrete", intelDiscrete, "", "", nil, "zink d3d12 2d"},
 		{"NVIDIA", nvidia, "", "", nil, "zink-blob zink d3d12 2d"},
 		{"AMD", amd, "", "", nil, "zink-blob zink d3d12 2d"},
@@ -499,13 +504,13 @@ func TestDisplayOrderByGPU(t *testing.T) {
 	}
 }
 
-func TestIntelIntegratedFallback(t *testing.T) {
+func TestIntegratedFallback(t *testing.T) {
 	t.Setenv(GPUDisplayEnv, "1")
 	t.Setenv(SoftwareDisplayEnv, "")
 	t.Setenv(GPURendererEnv, "")
 	dir := t.TempDir()
 	gpu := HostGPU{Name: "Intel(R) Iris(R) Xe Graphics", VendorID: 0x8086, Integrated: true}
-	for _, want := range []string{gpuModeD3D12, gpuModeZink, gpuModeSoftware} {
+	for _, want := range []string{gpuModeD3D12, gpuModeSoftware} {
 		request, choice, reason := selectGPUDisplay(dir, gpu, "", "intel")
 		if reason != "" || choice.mode != want || request.Software != (want == gpuModeSoftware) ||
 			(request.Renderer == gpuchoice.RendererZink) != (want == gpuModeZink) ||

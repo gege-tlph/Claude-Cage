@@ -933,9 +933,15 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			var kernel atomic.Bool
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
+			go watchFirmware(startCtx, cancel, inst, started, console, endQEMU)
 			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
-			if err != nil && errors.Is(context.Cause(startCtx), errHostCPUBoot) {
-				err = errors.Join(errHostCPUBoot, err)
+			if err != nil {
+				switch cause := context.Cause(startCtx); {
+				case errors.Is(cause, errNoFirmware):
+					err = errors.Join(errNoFirmware, err)
+				case errors.Is(cause, errHostCPUBoot):
+					err = errors.Join(errHostCPUBoot, err)
+				}
 			}
 			end := startEnd{kernel: kernel.Load()}
 			if err != nil {
@@ -955,7 +961,10 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		// software when enabled, then a start without a direct display.
 		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), end); retries++ {
 			when := "before the guest's kernel"
-			if end.kernel {
+			switch {
+			case errors.Is(err, errNoFirmware):
+				when = fmt.Sprintf("with the guest's firmware not running within %s of QEMU's start", firmwareWait)
+			case end.kernel:
 				when = "with QEMU ending after the guest's kernel"
 			}
 			diagnostics.Log("warn", "vm/start", "start with "+display.name()+" failed "+when+", starting without it: "+diagnostics.Redact(err.Error()))

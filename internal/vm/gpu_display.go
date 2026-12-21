@@ -42,8 +42,8 @@ const (
 
 const intelVendorID = 0x8086
 
-// HostGPU describes the first eligible DXGI adapter. Integrated is
-// queried only for Intel, where it affects automatic renderer selection.
+// HostGPU describes the first eligible DXGI adapter. Integrated: DXCore
+// reads it as the processor's own graphics, of any vendor (gpuRenderers).
 type HostGPU struct {
 	Name         string
 	VendorID     uint32
@@ -268,7 +268,11 @@ func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string, 
 	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
 }
 
-// Explicit overrides pin the renderer. Only automatic starts try both.
+// gpuRenderers: the renderers an automatic start tries, in order. An
+// integrated GPU, Intel's or AMD's, has Direct3D 12 only: their Vulkan
+// drivers can hold QEMU in zink's set-up for good, before the guest runs,
+// where their Direct3D 12 drivers start. An explicit override
+// (GPURendererEnv) pins the renderer on any GPU.
 func gpuRenderers(gpu HostGPU) []string {
 	switch os.Getenv(GPURendererEnv) {
 	case gpuModeZink:
@@ -276,8 +280,8 @@ func gpuRenderers(gpu HostGPU) []string {
 	case gpuModeD3D12:
 		return []string{gpuModeD3D12}
 	default:
-		if gpu.VendorID == intelVendorID && gpu.Integrated {
-			return []string{gpuModeD3D12, gpuModeZink}
+		if gpu.Integrated {
+			return []string{gpuModeD3D12}
 		}
 		return []string{gpuModeZink, gpuModeD3D12}
 	}
@@ -347,15 +351,24 @@ func forgetGPUFallback(dir string) error {
 }
 
 // gpuRetry: whether a failed start that had a direct display is made again
-// without it. The processor watch's verdict never counts against the
-// display. A start that ended before its kernel does: QEMU that cannot set
-// up OpenGL or SDL exits at once. After the kernel, only QEMU ending by
+// without it. A start whose firmware never ran (watchFirmware) does: a
+// display whose driver holds QEMU in its set-up stops it before the guest
+// runs, which no processor model does. The processor watch's verdict, given
+// once the firmware ran, never counts against the display. A start that
+// ended before its kernel does: QEMU that cannot set up OpenGL or SDL exits
+// at once. After the kernel, only QEMU ending by
 // itself does, for no cause of its own that its error output names (WHPX,
 // guest memory): a renderer that fails at the guest's first drawing, or a
 // GPU that resets, ends QEMU then. A start that failed otherwise after its
 // kernel (SSH, provisioning, a wait that ran out) was not the display's.
 func gpuRetry(err error, used bool, end startEnd) bool {
-	if err == nil || !used || errors.Is(err, errHostCPUBoot) {
+	if err == nil || !used {
+		return false
+	}
+	if errors.Is(err, errNoFirmware) {
+		return true
+	}
+	if errors.Is(err, errHostCPUBoot) {
 		return false
 	}
 	return !end.kernel || end.qemuEnded

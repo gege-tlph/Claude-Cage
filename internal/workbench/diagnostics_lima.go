@@ -89,10 +89,31 @@ func limaInstanceState(role, dir string) diagnostics.Supplement {
 	}
 	if runtime.GOOS == "windows" {
 		state["hostagent_stop_event"] = host.InstanceHostagentRunning(dir)
+		if gpu, err := vm.ProbeHostGPU(); err == nil {
+			state["host_gpu"] = map[string]any{"name": gpu.Name, "vendor_id": strconv.FormatUint(uint64(gpu.VendorID), 16), "integrated": gpu.Integrated, "dedicated_mib": gpu.DedicatedMiB}
+		} else {
+			state["host_gpu"] = map[string]any{"error": err.Error()}
+		}
+	}
+	// What the last starts chose and skipped for display and processor: the
+	// records are small and name modes, models and the GPU only.
+	choices := map[string]json.RawMessage{}
+	for _, name := range limaChoiceFiles {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil && len(b) < 4096 && json.Valid(b) {
+			choices[fileKey(name)] = b
+		}
+	}
+	if len(choices) > 0 {
+		state["choices"] = choices
 	}
 	b, _ := json.MarshalIndent(state, "", "  ")
 	return diagnostics.Supplement{Name: "lima/" + role + "/state.json", Data: b}
 }
+
+// limaChoiceFiles: the display (gpuchoice, vm) and processor (cpuchoice)
+// records of an instance.
+var limaChoiceFiles = []string{"cage-gpu.json", "cage-gpu-attempt.json", "cage-gpu-crash.json", "cage-gpu-fallback.json", "cage-cpu-attempt.json", "cage-cpu-fallback.json"}
 
 // fileKey spells a file name without dots: redaction takes a dotted name such
 // as lima.yaml for a host.

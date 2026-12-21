@@ -41,7 +41,9 @@ func TestServeShutdownHandoff(t *testing.T) {
 		{"saved sharp display", `{"balanced_display":false}`, true, false, false, gpuDefault},
 		{"saved balanced display", `{"balanced_display":true}`, true, false, true, gpuDefault},
 		{"saved balanced display with GPU display", `{"balanced_display":true,"gpu_display":true}`, true, false, true, true},
-		{"saved GPU display off", `{"gpu_display":false}`, true, false, false, false},
+		// GPU 加速 turned off by an earlier version is turned on once (restoreGPUDisplay).
+		{"saved GPU display off by an earlier version", `{"gpu_display":false}`, true, false, false, gpuDefault},
+		{"saved GPU display off", `{"gpu_display":false,"gpu_display_restored":true}`, true, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testServeShutdownHandoff(t, tc.saved, tc.timezone, tc.language, tc.balanced, tc.gpu)
