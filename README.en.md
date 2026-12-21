@@ -58,16 +58,20 @@ These are done on Cage lite's own main line:
 - **Symbolic links and execute permission in shared projects** (since 0.3.4): `npm`, `pnpm`, `uv` and `git` can create links, and `chmod +x` survives a restart.
 - **Plugins with desktop apps**: apps such as Codex and Antigravity install into the environment with one sidebar entry, repair, update check and data management.
 - **Automatic restart when the environment reboots itself** (since 0.3.4): at most 3 times in 10 minutes.
+- **Lighter on memory and processor**: with memory set to automatic, the environment's memory is reclaimed by actual pressure (calculated more accurately since 0.3.4); leaving the display connection open no longer makes the window's memory grow; the terminal history slides in a fixed block of memory under heavy output; an account browser nobody is watching minimizes itself (one core from 40–50% down to 0–6% on the test environment). Settings › Environment and recovery shows live CPU, memory, disk and host use.
+- **A cleaner, friendlier interface**: the pages and the settings menu were redesigned as a whole (General, Appearance, Notifications, Remote connection, Network and proxy, Time zone and language, Environment and recovery, About); every menu a button opens floats under it, one at a time, without stretching the page; a page you open switches at once with a veil while it waits; the status bar only reminds you of states that outlive their page; the interface shows names and states, not explanatory sentences.
+- **Errors say which step failed and which log to read**: a failure card names the step, the cause and what was kept, and points to the log (for example `control.log` in the private profile, `cloud-host/setup.log`, the hostagent log, the proxy log), with Reopen and Close; the status bar has an operation log; Settings › About exports a diagnostics bundle with paths and emails masked; exit codes are written in words (137 becomes "signal 9").
+- **Many bugs fixed**: each version's fixes and changes are listed one by one in the release notes (more than a hundred per version from 0.3.2 to 0.3.4), and what is still open is listed under Known issues.
 
 ## Screenshots
 
 | Terminal and project | Network and isolation checks |
 | :---: | :---: |
 | <a href="assets/readme/workbench-en.png"><img src="assets/readme/workbench-en.png" alt="Terminal and project" width="420" /></a> | <a href="assets/readme/network-checks-en.png"><img src="assets/readme/network-checks-en.png" alt="Network and isolation checks" width="420" /></a> |
-| **Environment browser and floating plugin view** | **Claude Desktop** |
-| <a href="assets/readme/browser-plugin-en.png"><img src="assets/readme/browser-plugin-en.png" alt="Environment browser and floating plugin view" width="420" /></a> | <a href="assets/readme/claude-desktop-en.png"><img src="assets/readme/claude-desktop-en.png" alt="Claude Desktop" width="420" /></a> |
+| **Environment browser: the real GPU** | **Claude Desktop** |
+| <a href="assets/readme/browser-fingerprint-en.png"><img src="assets/readme/browser-fingerprint-en.png" alt="Environment browser: the real GPU in a WebGL report" width="420" /></a> | <a href="assets/readme/claude-desktop-en.png"><img src="assets/readme/claude-desktop-en.png" alt="Claude Desktop" width="420" /></a> |
 
-Screenshots from 0.2.2, with the exit IP blurred. The exit is in Tokyo and the environment language is set automatically to Japanese, so Desktop shows Japanese text. The check names in the network panel are not translated yet.
+All four are from the 0.3.4 test build in the dark theme. The terminal shows the processor model, core count, AVX / AVX2 / AVX-512 and the graphics device inside the environment; the browser shows the WebGL report on browserleaks.com, where the unmasked renderer is this computer's real graphics card (OpenGL 4.5). The exit is in Manila and the environment language is en-PH, so Desktop shows English. Exit IPs are hidden or blurred.
 
 ## Requirements
 
