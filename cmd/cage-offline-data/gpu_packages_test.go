@@ -18,7 +18,12 @@ func TestCollectDownloadsGPUDisplayPackages(t *testing.T) {
 	if installed == nil || downloaded == nil {
 		t.Fatalf("package lists not found: setup %v, collect %v", installed != nil, downloaded != nil)
 	}
-	if string(installed[1]) != downloaded[1] {
-		t.Fatalf("collect.sh downloads %q, the GPU display installs %q", downloaded[1], installed[1])
+	// The display's parts, then the browser's optional compositor, which
+	// gpu_display_compositor installs on its own.
+	if !regexp.MustCompile(`--no-remove xcompmgr <`).Match(setup) {
+		t.Fatal("the GPU display no longer installs the compositor xcompmgr")
+	}
+	if want := string(installed[1]) + " xcompmgr"; want != downloaded[1] {
+		t.Fatalf("collect.sh downloads %q, the GPU display installs %q", downloaded[1], want)
 	}
 }
