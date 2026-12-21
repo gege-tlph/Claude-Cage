@@ -120,6 +120,7 @@ func TestHostCPURetry(t *testing.T) {
 	}{
 		{"the watch's verdict", errors.Join(errHostCPUBoot, other), false, true, true},
 		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), true, true, true},
+		{"the firmware did not run without a direct display either", errors.Join(errNoFirmware, other), false, true, true},
 		{"ended before the kernel", other, false, true, false},
 		{"failed after the kernel", other, true, false, false},
 		{"a cache divide error, then no boot progress", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, true, true},

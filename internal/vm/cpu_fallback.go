@@ -40,7 +40,9 @@ var errHostCPUBoot = errors.New("the guest did not boot with the host processor"
 // such an oops: a kernel can boot on after one, and the compatible model is
 // the one #1102 saw it with.
 func hostCPURetry(err error, kernel, cacheDivide bool) (retry, keep bool) {
-	if errors.Is(err, errHostCPUBoot) || cacheDivide && errors.Is(err, instance.ErrBootProgressTimeout) {
+	// A firmware that did not run without a direct display either
+	// (watchFirmware) is the processor's as well.
+	if errors.Is(err, errHostCPUBoot) || errors.Is(err, errNoFirmware) || cacheDivide && errors.Is(err, instance.ErrBootProgressTimeout) {
 		return true, true
 	}
 	return !kernel, false

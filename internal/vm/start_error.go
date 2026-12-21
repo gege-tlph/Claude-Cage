@@ -28,12 +28,13 @@ const CacheDivideErrorFailure = "Linux 内核读取 CPU 缓存信息时发生除
 // guest's firmware with any display (watchFirmware); the workbench reads it.
 const NoFirmwareFailure = "虚拟机固件没有运行"
 
-// noFirmwareFailure: NoFirmwareFailure, the wait, and the display modes this
-// host skips by now.
-func noFirmwareFailure(dir string) string {
+// noFirmwareFailure: NoFirmwareFailure, the wait, and the display modes the
+// start tried before it went without a direct display (noFirmwareError).
+func noFirmwareFailure(cause error) string {
 	words := fmt.Sprintf("%s（QEMU 启动后 %d 秒内串口没有输出", NoFirmwareFailure, int(firmwareWait.Seconds()))
-	if fallback, ok := readGPUFallback(dir); ok && len(fallback.Failed) > 0 {
-		words += "；已跳过的显示方式：" + strings.Join(fallback.Failed, ", ")
+	var tried *noFirmwareError
+	if errors.As(cause, &tried) && len(tried.modes) > 0 {
+		words += "；尝试过的显示方式：" + strings.Join(tried.modes, ", ")
 	}
 	return words + "）"
 }
@@ -45,7 +46,7 @@ func vmStartError(cause error, inst *limatype.Instance, since time.Time) error {
 		return cause
 	}
 	if errors.Is(cause, errNoFirmware) {
-		return fmt.Errorf("QEMU 启动失败：%s；%w", noFirmwareFailure(inst.Dir), cause)
+		return fmt.Errorf("QEMU 启动失败：%s；%w", noFirmwareFailure(cause), cause)
 	}
 	if _, message, ok := strings.Cut(cause.Error(), "qemu[loader]: "); ok {
 		message, _, _ = strings.Cut(message, "\n")

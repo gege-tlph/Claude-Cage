@@ -343,6 +343,28 @@ func recordGPUFallback(dir string, choice gpuChoice) error {
 	return os.Rename(path+".tmp", path)
 }
 
+// forgetGPUModes takes modes off the record of the instance in dir; the
+// record goes when no mode is left (an empty one reads as Direct3D 12's).
+func forgetGPUModes(dir string, modes []string) error {
+	fallback, ok := readGPUFallback(dir)
+	if !ok {
+		return nil
+	}
+	left := slices.DeleteFunc(slices.Clone(fallback.Failed), func(mode string) bool { return slices.Contains(modes, mode) })
+	if len(left) == 0 {
+		return forgetGPUFallback(dir)
+	}
+	data, err := json.Marshal(gpuFallback{Fingerprint: fallback.Fingerprint, Failed: left})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, gpuFallbackFile)
+	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
 func forgetGPUFallback(dir string) error {
 	if err := os.Remove(filepath.Join(dir, gpuFallbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -353,8 +375,9 @@ func forgetGPUFallback(dir string) error {
 // gpuRetry: whether a failed start that had a direct display is made again
 // without it. A start whose firmware never ran (watchFirmware) does: a
 // display whose driver holds QEMU in its set-up stops it before the guest
-// runs, which no processor model does. The processor watch's verdict, given
-// once the firmware ran, never counts against the display. A start that
+// runs. When a start without a direct display stops there too, the modes
+// left out for it are cleared again (forgetGPUModes). The processor watch's
+// verdict, given once the firmware ran, never counts against the display. A start that
 // ended before its kernel does: QEMU that cannot set up OpenGL or SDL exits
 // at once. After the kernel, only QEMU ending by
 // itself does, for no cause of its own that its error output names (WHPX,

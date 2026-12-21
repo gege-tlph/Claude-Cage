@@ -933,7 +933,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			var kernel atomic.Bool
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
-			go watchFirmware(startCtx, cancel, inst, started, console, endQEMU)
+			go watchFirmware(startCtx, cancel, inst, started, console, holdQEMU)
 			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
 			if err != nil {
 				switch cause := context.Cause(startCtx); {
@@ -957,6 +957,14 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			return err
 		}
 		started, end, err := boot(inst)
+		// The modes left out because the firmware did not run with them.
+		var firmwareModes []string
+		failed := func(err error, inst *limatype.Instance, started time.Time) error {
+			if errors.Is(err, errNoFirmware) {
+				err = &noFirmwareError{modes: firmwareModes, err: err}
+			}
+			return vmStartError(err, inst, started)
+		}
 		// Skip each failed mode, trying the remaining renderer, then
 		// software when enabled, then a start without a direct display.
 		for retries := 0; retries < len(gpuModes) && ctx.Err() == nil && gpuRetry(err, gpuchoice.Used(inst.Dir, started), end); retries++ {
@@ -975,6 +983,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
 				return vmStartError(errors.Join(err, recordErr), inst, started)
 			}
+			if errors.Is(err, errNoFirmware) {
+				firmwareModes = append(firmwareModes, display.mode)
+			}
 			var prepareErr error
 			if display, prepareErr = prepareGPUDisplay(dir, inst.Memory); prepareErr != nil {
 				return vmStartError(errors.Join(err, prepareErr), inst, started)
@@ -984,12 +995,22 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			}
 			started, end, err = boot(inst)
 		}
+		// The firmware did not run without a direct display either (or the
+		// start was ended before that was known): the modes left out for it
+		// did not stop it, and stay in use on this host.
+		if len(firmwareModes) > 0 && (errors.Is(err, errNoFirmware) || ctx.Err() != nil) {
+			if forgetErr := forgetGPUModes(inst.Dir, firmwareModes); forgetErr != nil {
+				diagnostics.Log("warn", "vm/start", "display modes left out for a firmware that did not run stay left out: "+diagnostics.Redact(forgetErr.Error()))
+			} else {
+				diagnostics.Log("warn", "vm/start", "the guest's firmware did not run without a direct display either; "+strings.Join(firmwareModes, ", ")+" stay in use on this host")
+			}
+		}
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
-			return vmStartError(err, inst, started)
+			return failed(err, inst, started)
 		}
 		retry, keep := hostCPURetry(err, end.kernel, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
-			return vmStartError(err, inst, started)
+			return failed(err, inst, started)
 		}
 		// Once more with the compatible model (hostCPURetry). When that
 		// fails too the processor was not the cause, and the next start
@@ -1010,7 +1031,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return vmStartError(err, inst, started)
+		return failed(err, inst, started)
 	})
 }
 
