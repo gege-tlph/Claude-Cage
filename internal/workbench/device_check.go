@@ -33,7 +33,12 @@ type deviceObservation struct {
 		Width  int `json:"width"`
 		Height int `json:"height"`
 	} `json:"viewport"`
-	Canvas struct {
+	// DeviceMemory is navigator.deviceMemory in GiB, 0 when the page has none.
+	DeviceMemory        float64 `json:"device_memory"`
+	HardwareConcurrency int     `json:"hardware_concurrency"`
+	TimeZone            string  `json:"timezone"`
+	Language            string  `json:"language"`
+	Canvas              struct {
 		State    string `json:"state"`
 		Checksum string `json:"checksum,omitempty"`
 	} `json:"canvas"`
@@ -94,7 +99,8 @@ func (v *deviceObservation) valid() bool {
 			return false
 		}
 	}
-	if !publicDeviceText(v.WebGL.API, 16) {
+	if !publicDeviceText(v.WebGL.API, 16) || !publicDeviceText(v.TimeZone, 64) || !publicDeviceText(v.Language, 35) ||
+		v.DeviceMemory < 0 || v.DeviceMemory > 1024 || v.HardwareConcurrency < 0 || v.HardwareConcurrency > 4096 {
 		return false
 	}
 	if v.Canvas.State != "passed" && v.Canvas.State != "failed" && v.Canvas.State != "blocked" && v.Canvas.State != "unavailable" {

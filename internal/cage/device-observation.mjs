@@ -10,6 +10,12 @@ export async function collectDeviceObservation() {
       mobile: navigator.userAgentData.mobile,
     } : null,
     screen: { width: screen.width, height: screen.height, color_depth: screen.colorDepth, pixel_ratio: devicePixelRatio },
+    // What pages read of the machine besides the card: navigator.deviceMemory
+    // follows the guest's memory, which an automatic size sets at each start.
+    device_memory: typeof navigator.deviceMemory === "number" ? navigator.deviceMemory : 0,
+    hardware_concurrency: Number.isInteger(navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 0,
+    timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })(),
+    language: typeof navigator.language === "string" ? navigator.language : "",
     viewport: { width: innerWidth, height: innerHeight },
     canvas: { state: "unavailable" },
     webgl: { state: "unavailable", vendor: "", renderer: "", version: "" },

@@ -118,9 +118,10 @@ class BrowserGLTest(unittest.TestCase):
             self.assertEqual(gn.browser_gl(ZINK, core), SETTLED, core)
         self.assertEqual(gn.browser_gl('virgl (Mesa Intel(R) Xe Graphics (TGL GT2))', (4, 3)), SETTLED)
 
-    def test_from_4_6_on_the_programs_report_the_drivers(self):
+    def test_from_4_6_on_the_programs_report_4_5_as_well(self):
+        # One version whether or not the host maps its memory into the guest.
         for core in ((4, 6), (4, 7), (5, 0)):
-            self.assertEqual(gn.browser_gl(ZINK, core), {}, core)
+            self.assertEqual(gn.browser_gl(ZINK, core), SETTLED, core)
 
     def test_below_4_3_the_programs_keep_theirs(self):
         self.assertEqual(gn.browser_gl('virgl (D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU))', (4, 2)), {})
@@ -185,11 +186,12 @@ class MainTest(unittest.TestCase):
         return status, out.getvalue(), err.getvalue(), asked
 
     def test_the_variables_one_a_line(self):
-        self.assertEqual(self.run_main(['browser-gl'], ('Mesa', ZINK, (4, 3))),
-                         (0, 'MESA_GL_VERSION_OVERRIDE=4.5\nMESA_GLSL_VERSION_OVERRIDE=450\n', '', [True]))
+        for core in ((4, 3), (4, 6)):
+            self.assertEqual(self.run_main(['browser-gl'], ('Mesa', ZINK, core)),
+                             (0, 'MESA_GL_VERSION_OVERRIDE=4.5\nMESA_GLSL_VERSION_OVERRIDE=450\n', '', [True]), core)
 
     def test_nothing_to_write(self):
-        for answer in (None, ('Mesa', ZINK, None), ('Mesa', ZINK, (4, 2)), ('Mesa', ZINK, (4, 6)), ('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)', (4, 5))):
+        for answer in (None, ('Mesa', ZINK, None), ('Mesa', ZINK, (4, 2)), ('Mesa', 'llvmpipe (LLVM 19.1.7, 256 bits)', (4, 5))):
             self.assertEqual(self.run_main(['browser-gl'], answer), (0, '', '', [True]), answer)
 
     def test_the_card_cannot_be_asked(self):

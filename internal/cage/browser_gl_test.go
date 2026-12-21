@@ -57,7 +57,7 @@ func TestBrowserGLStep(t *testing.T) {
 	for _, step := range []struct{ name, answer, want string }{
 		{"a driver that reaches 4.3 to 4.5", settled, browserGLVariables},
 		{"the same again", settled, browserGLVariables},
-		{"no answer, as from a driver that reaches 4.6", ":", ""},
+		{"no answer, as from a driver below 4.3", ":", ""},
 		{"settled once more", settled, browserGLVariables},
 		{"the card cannot be asked", "return 1", ""},
 		{"still not", "return 1", ""},

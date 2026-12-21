@@ -21,3 +21,12 @@ test("Canvas privacy failures are reported separately from successful rendering"
   assert.equal(result.canvas.state, "blocked");
   assert.equal(result.webgl.state, "unavailable");
 });
+
+test("the machine values a page reads are reported, 0 or empty when the page has none", async () => {
+  const run = async navigator => vm.runInContext(`(${collectDeviceObservation.toString()})()`, vm.createContext({ navigator, screen: { width: 800, height: 600, colorDepth: 24 }, devicePixelRatio: 1, innerWidth: 800, innerHeight: 600,
+    document: { createElement: () => ({ getContext: () => null }) }, setTimeout, Intl }));
+  const seen = await run({ userAgent: "test-browser", platform: "test-platform", deviceMemory: 8, hardwareConcurrency: 16, language: "en-PH" });
+  assert.deepEqual([seen.device_memory, seen.hardware_concurrency, seen.language, typeof seen.timezone], [8, 16, "en-PH", "string"]);
+  const none = await run({ userAgent: "test-browser", platform: "test-platform" });
+  assert.deepEqual([none.device_memory, none.hardware_concurrency, none.language], [0, 0, ""]);
+});
