@@ -32,7 +32,9 @@ page.on("request", (request) => {
 try {
   // Lose the gateway while the workbench still shows the previous environment.
   await page.route("**/api/**", refused);
-  await page.locator(".connection-banner").waitFor();
+  // The workbench's lost connection: the veil over every page, with 重新连接工作台.
+  await page.getByRole("alert").filter({ has: page.getByRole("heading", { name: "工作台连接中断", exact: true }) })
+    .getByRole("button", { name: "重新连接工作台", exact: true }).waitFor();
   await quit();
   const dialog = page.getByRole("dialog", { name: "退出 Cage lite" });
   await dialog.getByRole("button", { name: "取消" }).click();

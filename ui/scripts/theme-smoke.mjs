@@ -146,7 +146,9 @@ try {
   await editor().getByLabel("主题名称", { exact: true }).press("Escape");
   await editor().getByLabel("主题名称", { exact: true }).waitFor({ state: "detached" });
   assert.equal(await editor().count(), 1, "Escape in the name field closed the dialog");
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "另存为我的主题");
+  // The button comes back with the footer; the focus follows on the next frame.
+  await page.waitForFunction(() => document.activeElement?.textContent === "另存为我的主题", null, { timeout: 2000 })
+    .catch(async () => assert.fail(`the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}, not on 另存为我的主题`));
   assert.equal(state.appearance.customThemes.length, 0);
   checks.push("命名框 Esc 只取消命名，弹窗保留，焦点回到另存为");
   await editor().getByRole("button", { name: "另存为我的主题", exact: true }).click();

@@ -48,10 +48,13 @@ try {
     title: sessions[0].title, cli_session_id: sessions[0].id }];
   await page.getByRole("tab", { name: sessions[0].title, exact: true }).waitFor();
   // A project shows its first five sessions; 展开显示 lists the rest (444cedf1).
-  await page.locator(".workspace-sidebar").getByRole("button", { name: "展开显示" }).click();
+  // The projects' sidebar, not the SSH hosts' sub-page beside it (also a
+  // .workspace-sidebar, in the page while closed).
+  const sidebar = page.getByRole("complementary", { name: "项目与终端", exact: true });
+  await sidebar.getByRole("button", { name: "展开显示" }).click();
   await page.getByRole("button", { name: sessions.at(-1).title, exact: true }).waitFor();
   // Let the opened list settle before hovering a row: its actions show only under the pointer.
-  await page.locator(".workspace-sidebar").evaluate(node => Promise.all(node.getAnimations({ subtree: true })
+  await sidebar.evaluate(node => Promise.all(node.getAnimations({ subtree: true })
     .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
     .map(animation => animation.finished)));
   await mkdir(output, { recursive: true });

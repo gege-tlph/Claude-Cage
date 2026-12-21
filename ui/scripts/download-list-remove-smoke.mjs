@@ -113,6 +113,11 @@ const showDesktops = async () => {
   await instancePane.waitFor();
 };
 // Waits for the rows a list should hold, then compares them.
+// The focus moves on the frame after the row goes (focusAfterRemoval).
+const expectFocus = async (check, arg, what) => {
+  await page.waitForFunction(check, arg, { timeout: 2000 })
+    .catch(async () => assert.fail(`${what}: the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`));
+};
 const expectListed = async (names, what) => {
   for (let tries = 0; tries < 60 && JSON.stringify(await listed()) !== JSON.stringify([...names].sort()); tries++) await page.waitForTimeout(50);
   assert.deepEqual(await listed(), [...names].sort(), what);
@@ -141,7 +146,7 @@ try {
   await removeRow("报告.pdf").click();
   await expectListed(["已删文件.zip", "失败.zip", "取消.dmg", "进行中.mp4", "历史.txt"], "从列表移除 left the row");
   assert.deepEqual(removals.at(-1), { target: "browser", ids: [uuid(1)] });
-  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("download-remove")), true, "the focus left the list");
+  await expectFocus(() => document.activeElement?.classList.contains("download-remove"), null, "the focus left the list");
   const fileCalls = () => calls.filter((call) => ["browserDownloadAction", "saveBrowserDownload"].includes(call.action));
   assert.deepEqual(fileCalls(), [], "从列表移除 reached a file");
   await page.reload();
@@ -172,7 +177,7 @@ try {
   await expectListed(["进行中.mp4"], "the browser's 清空列表");
   assert.deepEqual(removals.at(-1), { target: "browser", ids: [uuid(2), uuid(3), uuid(4), uuid(6)].sort() });
   assert.equal(await clear.isDisabled(), true);
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "关闭面板", "the focus left the panel");
+  await expectFocus(() => document.activeElement?.getAttribute("aria-label") === "关闭面板", null, "the focus left the panel");
   await showDesktops();
   await openDesktopPanel(instancePane);
   await expectListed(["实例导出.pdf", "实例历史.csv"], "the browser's 清空列表 reached a Desktop's list");

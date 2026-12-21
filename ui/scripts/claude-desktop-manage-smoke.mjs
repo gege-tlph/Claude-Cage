@@ -111,6 +111,8 @@ try {
   await menu.getByRole("menuitem", { name: "数据管理" }).click();
   const dataMenu = page.getByRole("dialog", { name: "Claude Desktop 数据管理", exact: true });
   await dataMenu.waitFor();
+  // The sizes come with the menu's own read (AppDataMenu), a spinner until then.
+  await dataMenu.locator(".app-data-size .spin").first().waitFor({ state: "detached" });
   assert.match(await dataMenu.innerText(), /700 MB[\s\S]*50 MB/);
   await dataMenu.getByRole("button", { name: "导出", exact: true }).click();
   await page.getByText("已导出到 D:\\Backup\\Claude Desktop-数据-20261215.tar.gz").waitFor();
