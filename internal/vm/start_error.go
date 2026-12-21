@@ -33,7 +33,7 @@ const NoFirmwareFailure = "虚拟机固件没有运行"
 func noFirmwareFailure(dir string) string {
 	words := fmt.Sprintf("%s（QEMU 启动后 %d 秒内串口没有输出", NoFirmwareFailure, int(firmwareWait.Seconds()))
 	if fallback, ok := readGPUFallback(dir); ok && len(fallback.Failed) > 0 {
-		words += "；已跳过的显示方式：" + strings.Join(fallback.Failed, "、")
+		words += "；已跳过的显示方式：" + strings.Join(fallback.Failed, ", ")
 	}
 	return words + "）"
 }

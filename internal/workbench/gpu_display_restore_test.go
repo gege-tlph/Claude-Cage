@@ -31,10 +31,10 @@ func TestRestoreGPUDisplayOnce(t *testing.T) {
 
 func TestNoFirmwareNamesTheSkippedModes(t *testing.T) {
 	healthyHost(t)
-	output := "Error: QEMU 启动失败：虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12、2d）；the guest's firmware did not run\n" +
+	output := "Error: QEMU 启动失败：虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12, 2d）；the guest's firmware did not run\n" +
 		"did not receive an event with the `running` status\n"
 	f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{})
-	if f == nil || f.Reason != "原因是虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12、2d）" ||
+	if f == nil || f.Reason != "原因是虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12, 2d）" ||
 		f.Next != "导出诊断包反馈" || !slices.Contains(f.Tools, usererror.ToolDiagnostics) {
 		t.Fatalf("%+v", f)
 	}

@@ -83,7 +83,7 @@ func TestNoFirmwareFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := noFirmwareFailure(dir); got != "虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12、2d）" {
+	if got := noFirmwareFailure(dir); got != "虚拟机固件没有运行（QEMU 启动后 60 秒内串口没有输出；已跳过的显示方式：d3d12, 2d）" {
 		t.Fatalf("with skipped modes: %q", got)
 	}
 	err := vmStartError(errors.Join(errNoFirmware, errors.New("did not receive an event with the `running` status")), &limatype.Instance{Dir: dir}, time.Now())
