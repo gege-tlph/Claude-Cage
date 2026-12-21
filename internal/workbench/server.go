@@ -355,10 +355,14 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			s.preferences.AutoLanguage = false
 			// 优先流畅 is on for new installs only; a saved profile keeps its value.
 			s.preferences.BalancedDisplay = false
-			// A profile saved before GPUDisplayRestored has it turned on once.
+			// A profile saved before GPUDisplayRestored has it turned on once;
+			// one that cannot be read is left as it is on disk.
 			s.preferences.GPUDisplayRestored = false
-			_ = json.Unmarshal(b, &s.preferences)
-			s.restoreGPUDisplay()
+			if json.Unmarshal(b, &s.preferences) == nil {
+				s.restoreGPUDisplay()
+			} else {
+				s.preferences.GPUDisplayRestored = true
+			}
 		}
 		s.preferences.settleDisplay()
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
