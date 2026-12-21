@@ -46,15 +46,30 @@ English: [README.en.md](README.en.md)
 
 各版本新增的功能和已知问题见 [docs/releases](docs/releases)。
 
+## Cage lite 的改进
+
+下面这些是 Cage lite 主线自己做的：
+
+- **显卡加速的画面**（0.3.3 起）：浏览器、Claude Desktop 和账号浏览器的画面直接显示在窗口里，不再经画面连接传过来。默认用这台电脑的显卡绘制（先 Vulkan，Intel 核显先 Direct3D 12，都不行就由处理器绘制），帧率跟屏幕刷新率走；底栏的闪电显示是否在用。
+- **真实的显卡信息**：环境里的网页和程序读到的是这台电脑显卡的厂商和型号（写法和 Linux 驱动一致，如 NVIDIA 带 `/PCIe/SSE2`），OpenGL 4.5 起，WebGL 可以直接用。
+- **真实的处理器**（0.3.3 起）：环境用这台电脑的处理器型号，带 AVX、AVX2、AVX-512 等指令，环境里的软件能用上；名称取同款芯片的另一个型号名，随环境保存。起不来时自动换兼容型号再试。
+- **UDP 经出口节点**（0.3.4 起）：HTTP/3、QUIC 可用，数据报只从出口发出；每个账号可以用自己出口的 UDP。
+- **每个账号自己的浏览器和出口**：登录页都在账号浏览器里打开，终端、Claude Code、Desktop 和浏览器走同一个出口；出口检查不通过就不打开。
+- **启动更快**：测试环境上从点击到可用，由约 80 秒降到 41–54 秒。
+- **更多导入格式**：AmneziaWG（1.5/2/3）和 WireGuard 的 `.conf`、Quantumult X 的 VLESS WebSocket 节点、Shadowrocket 的 `socks://` 分享链接。
+- **共享项目里的符号链接和执行权限**（0.3.4 起）：`npm`、`pnpm`、`uv`、`git` 都能建链接，`chmod +x` 重开环境后仍有效。
+- **插件带桌面应用**：Codex、Antigravity 这类应用装进环境，侧栏一个入口，有修复、检查更新、数据管理。
+- **环境自己重启时自动拉起**（0.3.4 起）：10 分钟内最多 3 次。
+
 ## 截图
 
 | 终端与项目 | 网络与隔离检查 |
 | :---: | :---: |
 | <a href="assets/readme/workbench-zh.png"><img src="assets/readme/workbench-zh.png" alt="终端与项目" width="420" /></a> | <a href="assets/readme/network-checks-zh.png"><img src="assets/readme/network-checks-zh.png" alt="网络与隔离检查" width="420" /></a> |
-| **环境浏览器与插件浮窗** | **Claude Desktop** |
-| <a href="assets/readme/browser-plugin-zh.png"><img src="assets/readme/browser-plugin-zh.png" alt="环境浏览器与插件浮窗" width="420" /></a> | <a href="assets/readme/claude-desktop-zh.png"><img src="assets/readme/claude-desktop-zh.png" alt="Claude Desktop" width="420" /></a> |
+| **环境浏览器：原生指纹与显卡** | **Claude Desktop** |
+| <a href="assets/readme/browser-fingerprint-zh.png"><img src="assets/readme/browser-fingerprint-zh.png" alt="环境浏览器：原生指纹与显卡" width="420" /></a> | <a href="assets/readme/claude-desktop-zh.png"><img src="assets/readme/claude-desktop-zh.png" alt="Claude Desktop" width="420" /></a> |
 
-截图来自 0.2.2，出口 IP 已打码。出口在东京，环境语言自动设为日语，所以 Desktop 显示日文。
+浏览器那张来自 0.3.4 测试版，在 ip.net.coffee 上看：时区、语言跟随出口（Asia/Manila、en-PH）并通过一致性检测，页面读到的是 Linux 版 Chrome 和这台电脑真实显卡的 WebGL 渲染器（OpenGL 4.5）。其余三张来自 0.2.2。出口 IP 都已打码；Desktop 那张的出口在东京，环境语言自动设为日语，所以显示日文。
 
 ## 运行要求
 

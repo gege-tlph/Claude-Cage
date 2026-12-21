@@ -44,6 +44,21 @@ An independent fork of [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) · 
 
 What each version adds, and its known issues: [docs/releases](docs/releases) (Chinese).
 
+## What Cage lite adds
+
+These are done on Cage lite's own main line:
+
+- **GPU-accelerated display** (since 0.3.3): the browser, Claude Desktop and account browsers are drawn directly in the window instead of through a remote-display connection. Your graphics card renders by default (Vulkan first, Direct3D 12 first on Intel integrated graphics, the processor as the last resort), the frame rate follows the screen refresh rate, and the lightning icon in the status bar shows whether it is on.
+- **Real graphics card information**: pages and programs inside the environment read the vendor and model of this computer's graphics card, spelled like the Linux driver does (for example NVIDIA with `/PCIe/SSE2`), with OpenGL 4.5 and up, so WebGL works.
+- **Real processor** (since 0.3.3): the environment uses this computer's processor model, with AVX, AVX2, AVX-512 and the like, so software inside can use them. The name shown is another model name of the same chip and is kept with the environment. If the environment does not start, it retries with a compatible model.
+- **UDP through the exit node** (since 0.3.4): HTTP/3 and QUIC work, datagrams leave from the exit only, and an account can use its own exit's UDP.
+- **A browser and an exit per account**: sign-in pages open in the account browser, and the terminal, Claude Code, Desktop and browser share one exit; if the exit check fails, nothing opens.
+- **Faster start**: from click to usable, about 80 s down to 41–54 s on the test environment.
+- **More import formats**: AmneziaWG (1.5/2/3) and WireGuard `.conf`, Quantumult X VLESS WebSocket nodes, and Shadowrocket `socks://` share links.
+- **Symbolic links and execute permission in shared projects** (since 0.3.4): `npm`, `pnpm`, `uv` and `git` can create links, and `chmod +x` survives a restart.
+- **Plugins with desktop apps**: apps such as Codex and Antigravity install into the environment with one sidebar entry, repair, update check and data management.
+- **Automatic restart when the environment reboots itself** (since 0.3.4): at most 3 times in 10 minutes.
+
 ## Screenshots
 
 | Terminal and project | Network and isolation checks |
