@@ -8,7 +8,7 @@ An independent fork of [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) · 
 
 [![Release](https://img.shields.io/github/v/release/gege-tlph/Claude-Cage?include_prereleases)](https://github.com/gege-tlph/Claude-Cage/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[Download](https://github.com/gege-tlph/Claude-Cage/releases) · [Upstream project](https://github.com/Lee-xeo/Claude-Cage) · [Documentation (upstream)](https://claude-cage.com/docs/)**
+**[Download](https://github.com/gege-tlph/Claude-Cage/releases) · [Usage guide (Wiki, Chinese)](https://github.com/gege-tlph/Claude-Cage/wiki) · [Upstream project](https://github.com/Lee-xeo/Claude-Cage) · [Documentation (upstream)](https://claude-cage.com/docs/)**
 
 [简体中文](README.md) · English
 
@@ -30,6 +30,19 @@ An independent fork of [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) · 
    Import-Certificate -FilePath .\cage-lite-signing.cer -CertStoreLocation Cert:\CurrentUser\Root
    ```
    Cage lite works without trusting this certificate, but Windows shows the publisher as unknown and in-app updates cannot install automatically.
+
+## Features
+
+- **Isolated environment**: a Debian 13 virtual machine in QEMU runs Claude Code, Claude Desktop and the browser; only the folders you open are shared.
+- **Your own exit**: import a Clash/Mihomo subscription or configuration, or an HTTP/SOCKS5 node, optionally chained through a relay; internet access opens only after the network checks pass.
+- **Several Claude accounts**: each account has its own account browser and sign-in, assigned by remaining quota or in list order, and can be given its own exit.
+- **Environment browser and Claude Desktop**: displayed directly in the Windows window and accelerated by your graphics card by default (Settings › General › GPU acceleration); plugins can also bring desktop apps such as Codex and Antigravity.
+- **Terminals and projects**: Claude terminals, plain terminals, split view, separate worktrees; symbolic links and executable files work in shared Windows projects.
+- **Remote hosts**: an SSH host list in the sidebar for your own servers.
+- **Plugins**: MCP tools plus workbench pages from the plugin market.
+- **More**: password vault, Direct LAN, Tailscale, holiday theme (can be turned off in Settings › Appearance).
+
+What each version adds, and its known issues: [docs/releases](docs/releases) (Chinese).
 
 ## Screenshots
 
@@ -62,9 +75,10 @@ Cage lite runs a Debian 13 virtual machine (the "environment") in QEMU on Window
 
 ## Network model
 
-- Public outbound traffic is IPv4 TCP only. Connections are handed to Mihomo at the virtual NIC on the Windows side; there is no direct fallback when the proxy is unavailable.
+- Public outbound traffic is mainly IPv4 TCP. Connections are handed to Mihomo at the virtual NIC on the Windows side; there is no direct fallback when the proxy is unavailable.
 - DNS goes through the same proxy as DoH and never falls back to Windows DNS.
-- Public UDP, IPv6, ICMP, and direct connections to Windows itself or the LAN are blocked. These limits are enforced outside the virtual machine; sudo inside the environment cannot turn them off.
+- IPv6, ICMP, and direct connections to Windows itself or the LAN are blocked. These limits are enforced outside the virtual machine; sudo inside the environment cannot turn them off.
+- UDP (since 0.3.4): "Enable UDP for supporting exit nodes" under Settings › Network and proxy › Advanced, on by default. Before internet access opens, the current route is probed, and UDP is allowed only if the exit node supports it; datagrams leave from the exit node only. If it does not, only TCP works and browsers fall back to TCP by themselves. An account with its own exit uses that exit's UDP. Ping inside the environment is answered by the gateway only after it reaches the target on port 443 or 80 through the exit; it no longer succeeds for every address.
 - Internet gate: after the environment starts or the node changes, a round of network and isolation checks runs (outbound, DNS, UDP, IPv6, time zone and language, shared folders, management API, proxy-failure shutdown, exit rules: 11 in total). Internet access opens only when all pass, and stays closed while checking and on failure. Third-party IP reputation is reference only and does not affect the decision.
 - When the proxy core exits or stops responding, the current node is re-applied automatically, and internet access resumes only after a full check passes.
 - Optional "Direct LAN" (Settings → Network and proxy): enter a range inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16, and while internet access is allowed the environment can reach devices there over TCP without the proxy. Windows' own addresses are never opened, and Direct LAN closes together with internet access.
