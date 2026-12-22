@@ -19,9 +19,10 @@ const (
 )
 
 // UnsupportedVolume names the file system of dir's volume when it cannot hold
-// an environment (exFAT, FAT32, or a network drive as VolumeNetwork), and ""
-// when it can or cannot be read. dir is read where it really is: storage
-// moved to another disk is reached through a junction in the profile.
+// an environment (exFAT, FAT32, NTFS on a Mac, or a network drive as
+// VolumeNetwork), and "" when it can or cannot be read. dir is read where it
+// really is: storage moved to another disk is reached through a link or
+// junction in the profile.
 func UnsupportedVolume(dir string) string { return unsupportedVolume(physicalDir(dir)) }
 
 // physicalDir is dir, or its nearest parent that exists, with links and

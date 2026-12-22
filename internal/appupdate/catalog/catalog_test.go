@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +90,104 @@ func TestSelectFromReleaseManifest(t *testing.T) {
 	}
 	if c, err := Select([]Release{release}, "0.2.3", "windows", "amd64"); err != nil || c != nil {
 		t.Fatalf("the installed version was offered: %+v %v", c, err)
+	}
+}
+
+// published is release version with the named files, as the manifest lists it.
+func published(version string, names ...string) Release {
+	r := Release{Tag: "v" + version}
+	for _, name := range append(names, "SHA256SUMS") {
+		r.Assets = append(r.Assets, Asset{
+			Name: name, URL: "https://github.com/" + Repository + "/releases/download/v" + version + "/" + name,
+			Size: 900, Digest: "sha256:" + strings.Repeat("a", 64), State: "uploaded",
+		})
+	}
+	return r
+}
+
+// 0.3.4 was published for Windows only: 0.3.3 on another computer is not the
+// latest version, and there is nothing to install.
+func TestNewestSkippedNamesThePlatformWithoutAnInstaller(t *testing.T) {
+	windows := published("0.3.4", "Cage-0.3.4-windows-amd64-setup.exe", "Cage-0.3.4-windows-amd64-update.exe")
+	silicon := published("0.3.4", "Cage-0.3.4-windows-amd64-setup.exe", "Cage-0.3.4-macos-arm64.dmg")
+	intel := published("0.3.4", "Cage-0.3.4-macos-amd64.dmg")
+	for _, tc := range []struct {
+		name, os, arch string
+		release        Release
+		missing        string
+	}{
+		{"Intel Mac", "darwin", "amd64", windows, "Mac"},
+		{"Apple Silicon Mac", "darwin", "arm64", windows, "Mac"},
+		{"Linux", "linux", "amd64", windows, "Linux"},
+		{"Android", "android", "arm64", windows, "Android"},
+		{"Windows", "windows", "amd64", intel, "Windows"},
+		{"no files at all", "darwin", "amd64", Release{Tag: "v0.3.4"}, "Mac"},
+		// Only the other kind of Mac has an installer.
+		{"Intel Mac beside Apple Silicon", "darwin", "amd64", silicon, "Intel Mac"},
+		{"Apple Silicon Mac beside Intel", "darwin", "arm64", intel, "Apple Silicon Mac"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			releases := []Release{tc.release}
+			if c, err := Select(releases, "0.3.3", tc.os, tc.arch); err != nil || c != nil {
+				t.Fatalf("selected %+v: %v", c, err)
+			}
+			if got := NewestSkipped(releases, "0.3.3", tc.os, tc.arch); got == nil || *got != (Skipped{Version: "0.3.4", Missing: tc.missing}) {
+				t.Fatalf("skipped %+v, want one without an installer for %s", got, tc.missing)
+			}
+			if got := NewestSkipped(releases, "0.3.4", tc.os, tc.arch); got != nil {
+				t.Fatalf("the running version was named as a newer one: %+v", got)
+			}
+		})
+	}
+}
+
+// A release whose installer Select refuses does have one.
+func TestNewestSkippedTellsARefusedInstallerFromNone(t *testing.T) {
+	for name, damage := range map[string]func(*Release){
+		"address":           func(r *Release) { r.Assets[0].URL = "https://example.com/" + r.Assets[0].Name },
+		"checksums address": func(r *Release) { r.Assets[1].URL = "https://example.com/SHA256SUMS" },
+		"no digest":         func(r *Release) { r.Assets = r.Assets[:1]; r.Assets[0].Digest = "" },
+		"empty":             func(r *Release) { r.Assets[0].Size = 0 },
+		"too large":         func(r *Release) { r.Assets[0].Size = MaxArchive + 1 },
+		"still uploading":   func(r *Release) { r.Assets[0].State = "starter" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			releases := []Release{published("0.3.4", "Cage-0.3.4-macos-amd64.dmg")}
+			if c, err := Select(releases, "0.3.3", "darwin", "amd64"); err != nil || c == nil {
+				t.Fatalf("the undamaged release is not offered: %+v %v", c, err)
+			}
+			damage(&releases[0])
+			if c, err := Select(releases, "0.3.3", "darwin", "amd64"); err != nil || c != nil {
+				t.Fatalf("selected %+v: %v", c, err)
+			}
+			if got := NewestSkipped(releases, "0.3.3", "darwin", "amd64"); got == nil || *got != (Skipped{Version: "0.3.4"}) {
+				t.Fatalf("skipped %+v", got)
+			}
+		})
+	}
+}
+
+func TestNewestSkippedFollowsTheChannel(t *testing.T) {
+	draft, prerelease := published("0.5.0"), published("0.4.0-rc.1")
+	draft.Draft, prerelease.Prerelease = true, true
+	releases := []Release{published("0.3.4"), draft, prerelease, published("0.3.5"), published("0.4.0-rc.2"), {Tag: "0.6.0"}, {Tag: "v1"}, published("0.3.3")}
+	for current, want := range map[string]string{
+		"0.3.3": "0.3.5", "0.3.4": "0.3.5", "0.3.5": "", "0.9.0": "",
+		"0.3.5-rc.1": "0.4.0-rc.2", "0.4.0-rc.1": "0.4.0-rc.2", "0.4.0-rc.2": "",
+	} {
+		got := NewestSkipped(releases, current, "darwin", "arm64")
+		if want == "" && got != nil || want != "" && (got == nil || got.Version != want) {
+			t.Errorf("%s: skipped %+v, want %q", current, got, want)
+		}
+	}
+}
+
+func TestSelectOffersAnOlderReleaseWithAnInstaller(t *testing.T) {
+	releases := []Release{published("0.3.5", "Cage-0.3.5-windows-amd64-setup.exe"), published("0.3.4", "Cage-0.3.4-macos-arm64.dmg")}
+	for range 2 {
+		if c, err := Select(releases, "0.3.3", "darwin", "arm64"); err != nil || c == nil || c.Version != "0.3.4" {
+			t.Fatalf("selected %+v: %v", c, err)
+		}
+		releases[0], releases[1] = releases[1], releases[0]
 	}
 }

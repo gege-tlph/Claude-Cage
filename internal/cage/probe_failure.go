@@ -3,6 +3,7 @@ package cage
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -168,6 +169,22 @@ func ProxyDialFailureSince(since time.Time) *usererror.Failure {
 // hostTUNAdapter is a variable for tests.
 var hostTUNAdapter = managedproxy.HostTUNAdapter
 
+// macTUNAdapter is hostTUNAdapter on a Mac and "" elsewhere. There it names
+// only a tunnel that stops what leaves through the card, and such a one stops
+// the lookup of the node, or leaves no route to it, before a connection can
+// time out.
+func macTUNAdapter() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	return hostTUNAdapter()
+}
+
+func tunnelFailure(reason string, step error) *usererror.Failure {
+	return usererror.Because(reason, "关闭其他代理软件的 TUN 模式或全局 VPN 后重试", step,
+		usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics)
+}
+
 func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 	node := probeNode(failure.Hop)
 	switch failure.Stage {
@@ -189,6 +206,9 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			return usererror.Because(fmt.Sprintf("原因是%s的域名没有解析到地址", node), "更新订阅，或核对节点的服务器域名",
 				ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics).OnRoute()
 		}
+		if adapter := macTUNAdapter(); adapter != "" {
+			return tunnelFailure(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答，本机网卡「%s」接管了默认路由", node, adapter), ErrProxyResolveFailed)
+		}
 		return usererror.Because(fmt.Sprintf("原因是解析%s域名的 DNS 都没有应答", node), "确认本机网络已连接并核对节点 DNS；本机能访问这些 DNS 时，检查 VPN 或内容过滤器是否拦截了绑定物理网卡的连接",
 			ErrProxyResolveFailed, usererror.ToolSettingsNetwork, usererror.ToolDiagnostics)
 	case managedproxy.DialStageConnect:
@@ -198,6 +218,9 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			reason, next = fmt.Sprintf("原因是%s拒绝了连接（端口没有开放）", node), "更新订阅，或换一个节点"
 		case "unreachable":
 			reason, next = fmt.Sprintf("原因是本机网络没有到%s的路由", node), "确认本机网络已连接，或换一个节点"
+			if adapter := macTUNAdapter(); adapter != "" {
+				return tunnelFailure(fmt.Sprintf("原因是本机网络没有到%s的路由，本机网卡「%s」接管了默认路由", node, adapter), ErrProxyConnectFailed).OnRoute()
+			}
 		case "reset":
 			reason, next = fmt.Sprintf("原因是到%s的连接被重置", node), "稍后重试，或换一个节点"
 			// Only a single node's reset is known to follow the lookup: on a
@@ -213,9 +236,7 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 			// This computer's routing comes before the node's address below:
 			// another DoH would not help.
 			if adapter := hostTUNAdapter(); adapter != "" {
-				reason = fmt.Sprintf("原因是连接%s超时（端口没有应答），本机网卡「%s」接管了默认路由", node, adapter)
-				return usererror.Because(reason, "关闭其他代理软件的 TUN 模式或全局 VPN 后重试", ErrProxyConnectFailed,
-					usererror.ToolSettingsNetwork, usererror.ToolReapply, usererror.ToolDiagnostics).OnRoute()
+				return tunnelFailure(fmt.Sprintf("原因是连接%s超时（端口没有应答），本机网卡「%s」接管了默认路由", node, adapter), ErrProxyConnectFailed).OnRoute()
 			}
 		}
 		// The core dials an address only after the name resolved: the address

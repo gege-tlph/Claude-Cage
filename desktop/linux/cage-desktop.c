@@ -568,12 +568,13 @@ static void language_refreshed(JsonObject *object, const GError *error, gpointer
 }
 // Linux packages are installed by the system. The App only learns whether a
 // newer package was published, so the workbench can point to it.
-static char *update_latest;
+static char *update_latest, *update_reason;
 static gboolean update_checking;
 typedef struct { GSubprocess *process; GCancellable *cancel; guint deadline; PendingReply *pending; } UpdateCheck;
 static void reply_update_state(WebKitScriptMessageReply *reply, JSCContext *context) {
     const char *text = CAGE_CLIENT_ONLY
         ? "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。"
+        : update_reason ? update_reason
         : "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage lite，再安装新版 .deb；用户数据会保留。";
     char *version = quote(CAGE_VERSION), *message = quote(text), *latest = update_latest ? quote(update_latest) : NULL;
     char *state = latest
@@ -604,11 +605,18 @@ static void update_check_finished(GObject *source, GAsyncResult *result, gpointe
             JsonObject *state = json_node_get_object(json_parser_get_root(parser));
             const char *phase = text_member(state, "phase"), *latest = text_member(state, "latestVersion");
             gsize length = strlen(latest);
-            if (!strcmp(phase, "available") && length > 0 && length <= 64 &&
+            // "manual": a newer release with nothing to install here; its message says why.
+            gboolean manual = !strcmp(phase, "manual");
+            if ((manual || !strcmp(phase, "available")) && length > 0 && length <= 64 &&
                 strspn(latest, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-") == length) {
                 g_free(update_latest);
                 update_latest = g_strdup(latest);
-            } else if (!strcmp(phase, "current")) g_clear_pointer(&update_latest, g_free);
+                g_free(update_reason);
+                update_reason = manual ? g_strdup(text_member(state, "message")) : NULL;
+            } else if (!strcmp(phase, "current")) {
+                g_clear_pointer(&update_latest, g_free);
+                g_clear_pointer(&update_reason, g_free);
+            }
         }
         g_object_unref(parser);
     }

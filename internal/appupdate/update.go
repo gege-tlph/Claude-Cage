@@ -82,17 +82,31 @@ func checkRelease(ctx context.Context, client *http.Client) (State, *candidate, 
 	metadata, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 	state := State{CurrentVersion: version.Version}
-	release, err := findRelease(metadata, client, version.Version)
+	release, skipped, err := findRelease(metadata, client, version.Version)
 	if err != nil {
 		state.fail(err)
 		return state, nil, err
 	}
-	if release == nil {
-		state.Phase, state.Message = "current", "已是当前更新通道的最新版本"
-	} else {
+	switch {
+	case release != nil:
 		state.Phase, state.LatestVersion, state.Message = "available", release.Version, "发现新版本，可下载更新"
+	case skipped != nil:
+		// The App and the command line lead to the release page instead.
+		state.Phase, state.LatestVersion, state.Message = "manual", skipped.Version, skippedMessage(*skipped)
+	default:
+		state.Phase, state.Message = "current", "已是当前更新通道的最新版本"
 	}
 	return state, release, nil
+}
+
+// skippedMessage says why a newer release is not offered. It is shown after
+// that release's version: over the sidebar's update button, in 设置 › 关于 and
+// in the terminal.
+func skippedMessage(skipped catalog.Skipped) string {
+	if skipped.Missing == "" {
+		return usererror.Notice("无法自动更新", "原因是这个版本的安装包信息不完整或有误", "", nil).Error()
+	}
+	return "这个版本没有 " + skipped.Missing + " 安装包。"
 }
 
 type proxyUnavailableError struct{ message string }
@@ -404,12 +418,36 @@ func limitedBody(resp *http.Response, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func findRelease(ctx context.Context, client *http.Client, current string) (*candidate, error) {
+// earlierReleaseTimeout is for the second look of findRelease: the newest
+// release is known by then, and a slow answer must not cost that one.
+const earlierReleaseTimeout = 20 * time.Second
+
+// findRelease is the release to install or, when there is none, the newer one
+// that cannot be installed here. With neither, the running version is the latest.
+func findRelease(ctx context.Context, client *http.Client, current string) (*candidate, *catalog.Skipped, error) {
 	releases, err := publishedReleases(ctx, client, current)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH)
+	c, err := catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH)
+	if err != nil || c != nil {
+		return c, nil, err
+	}
+	skipped := catalog.NewestSkipped(releases, current, runtime.GOOS, runtime.GOARCH)
+	if skipped == nil || semver.Prerelease("v"+current) != "" {
+		return nil, skipped, nil
+	}
+	// The manifest names the newest release alone, and what it had when the
+	// manifest was written. One before it may have an installer for this
+	// computer, or the newest has got one since.
+	ctx, cancel := context.WithTimeout(ctx, earlierReleaseTimeout)
+	defer cancel()
+	if releases, err = allReleases(ctx, client); err == nil {
+		if c, err = catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH); err == nil && c != nil {
+			return c, nil, nil
+		}
+	}
+	return nil, skipped, nil
 }
 
 // publishedReleases reads the latest release's manifest (catalog.ManifestName)
@@ -434,6 +472,10 @@ func publishedReleases(ctx context.Context, client *http.Client, current string)
 			return nil, err
 		}
 	}
+	return allReleases(ctx, client)
+}
+
+func allReleases(ctx context.Context, client *http.Client) ([]release, error) {
 	resp, err := request(ctx, client, releasesURL)
 	if err != nil {
 		return nil, err
