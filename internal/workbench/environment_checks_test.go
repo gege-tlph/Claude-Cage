@@ -58,8 +58,6 @@ func TestUnexplainedStartChecksTheComputer(t *testing.T) {
 			"原因是 Windows 虚拟化未就绪", []string{"start"}},
 		{"exFAT", func() { hostVolume = func(string) string { return "exFAT" } }, failureFacts{dir: `E:\env`},
 			"原因是环境目录所在磁盘不支持（exFAT）", []string{"settings:project"}},
-		{"network drive", func() { hostVolume = func(string) string { return host.VolumeNetwork } }, failureFacts{dir: `Z:\env`},
-			"原因是环境目录所在磁盘不支持（网络驱动器）", []string{"settings:project"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			healthyHost(t)
@@ -75,6 +73,34 @@ func TestUnexplainedStartChecksTheComputer(t *testing.T) {
 	hostFreeGiB = func(string) (int, bool) { return 1, true }
 	if f := environmentFailure("stop", "停止环境", cause, output, failureFacts{dir: `C:\env`}); !f.Unknown {
 		t.Fatalf("stop: %+v", f)
+	}
+}
+
+// A disk that cannot hold the environment is named in the words of this
+// system, with the kind of disk to move it to.
+func TestUnsupportedDiskNamesTheKindToMoveTo(t *testing.T) {
+	healthyHost(t)
+	goos := hostGOOS
+	t.Cleanup(func() { hostGOOS = goos })
+	for _, tc := range []struct{ goos, volume, kind, disk string }{
+		{"windows", "exFAT", "exFAT", "NTFS"},
+		{"windows", host.VolumeNetwork, "网络驱动器", "NTFS"},
+		{"darwin", "exFAT", "exFAT", "APFS"},
+		{"darwin", "NTFS", "NTFS", "APFS"},
+		{"darwin", host.VolumeNetwork, "网络磁盘", "APFS"},
+	} {
+		hostGOOS = tc.goos
+		hostVolume = func(string) string { return tc.volume }
+		f := environmentFailure("up", "启动环境", errors.New("exit status 1"), "exit status 1", failureFacts{dir: "/env"})
+		want := "启动环境失败，原因是环境目录所在磁盘不支持（" + tc.kind + "）。解决建议：在环境与恢复 › 资源中把环境目录迁到 " + tc.disk + " 磁盘。"
+		if f == nil || f.Error() != want || !reflect.DeepEqual(f.Tools, []string{"settings:project"}) {
+			t.Errorf("%s, %s: %+v, want %q", tc.goos, tc.volume, f, want)
+		}
+		// The settings refuse to move a folder the user linked by hand.
+		f = environmentFailure("up", "启动环境", errors.New("exit status 1"), "exit status 1", failureFacts{dir: "/env", linked: true})
+		if f == nil || f.Next != "把手动链接的环境目录移回 "+tc.disk+" 磁盘后重试" || !reflect.DeepEqual(f.Tools, []string{"start"}) {
+			t.Errorf("%s, %s, linked: %+v", tc.goos, tc.volume, f)
+		}
 	}
 }
 
@@ -98,6 +124,8 @@ func TestAccessDeniedNamesWhatWasRefused(t *testing.T) {
 		`Error: fork/exec C:\Program Files\Cage lite\qemu\qemu-system-x86_64.exe: Access is denied.`: "原因是系统拒绝运行 QEMU（qemu-system-x86_64.exe）",
 		`Error: open C:\CageData\lima\claude-cage-x\diffdisk: Access is denied.`:                     `原因是系统拒绝写入环境目录（C:\CageData\lima）`,
 		`Error: open somewhere: permission denied`:                                                   "原因是系统拒绝访问环境所需的文件或程序",
+		// Virtualization.framework, on a Mac in Chinese.
+		`Error Domain=NSPOSIXErrorDomain Code=13 Description="未能完成该操作。权限被拒绝" UserInfo={}`: "原因是系统拒绝访问环境所需的文件或程序",
 	} {
 		f := environmentFailure("up", "启动环境", cause, output, failureFacts{dir: `C:\CageData\lima`})
 		if f == nil || f.Reason != want {
@@ -121,6 +149,8 @@ func TestQEMUMemoryErrorSaysWhatIsNeeded(t *testing.T) {
 func TestNoSpaceTellsTheComputerFromTheVirtualDisk(t *testing.T) {
 	healthyHost(t)
 	output := "qemu[stderr]: write failed: No space left on device"
+	// Virtualization.framework names it in the language of the Mac.
+	localized := `Error Domain=NSPOSIXErrorDomain Code=28 Description="未能完成该操作。设备上没有剩余空间" UserInfo={}`
 	for _, tc := range []struct {
 		free   int
 		reason string
@@ -134,6 +164,24 @@ func TestNoSpaceTellsTheComputerFromTheVirtualDisk(t *testing.T) {
 		if f == nil || f.Reason != tc.reason || !reflect.DeepEqual(f.Tools, tc.tools) {
 			t.Fatalf("free %d GiB: %+v", tc.free, f)
 		}
+		if f := environmentFailure("up", "启动环境", errors.New("exit status 1"), localized, failureFacts{dir: `C:\env`}); f == nil || f.Reason != tc.reason {
+			t.Fatalf("free %d GiB, in Chinese: %+v", tc.free, f)
+		}
+	}
+	// Creating the virtual disk on exFAT fails so with any room left.
+	hostVolume = func(string) string { return "exFAT" }
+	if f := environmentFailure("up", "启动环境", errors.New("exit status 1"), output, failureFacts{dir: `E:\env`}); f == nil || f.Reason != "原因是环境目录所在磁盘不支持（exFAT）" {
+		t.Fatalf("on exFAT: %+v", f)
+	}
+	// On HFS+ the file of the virtual disk needs its full size: the computer's disk is short.
+	hostVolume = func(string) string { return "" }
+	hostFreeGiB = func(string) (int, bool) { return 3, true }
+	refused := "level=fatal msg=\"truncate /Volumes/Ext/lima/claude-cage-x/disk.lima-1.tmp: no space left on device\""
+	if f := environmentFailure("up", "启动环境", errors.New("exit status 1"), refused, failureFacts{dir: "/Volumes/Ext/lima"}); f == nil || f.Reason != "原因是环境所在磁盘空间不足（剩余 3 GiB）" {
+		t.Fatalf("on HFS+: %+v", f)
+	}
+	if f := environmentFailure("up", "启动环境", errors.New("exit status 1"), "truncate: failed to truncate 'x' at 9 bytes: No space left on device", failureFacts{dir: "/env"}); f == nil || f.Reason != "原因是环境的虚拟磁盘已满" {
+		t.Fatalf("inside the environment: %+v", f)
 	}
 }
 

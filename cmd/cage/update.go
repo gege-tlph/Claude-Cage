@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/catalog"
 	"github.com/Lee-xeo/Claude-Cage/internal/workbench"
 	"golang.org/x/term"
 )
@@ -37,15 +38,25 @@ func runHostUpdate(ctx context.Context, config string, opts hostUpdateOptions, s
 	if err != nil {
 		return err
 	}
-	if release.Phase == "current" {
-		fmt.Fprintf(stdout, "Cage lite %s 已是当前更新通道的最新版本。\n", release.CurrentVersion)
-		return nil
-	}
-	fmt.Fprintf(stdout, "Cage lite %s 可升级到 %s。\n", release.CurrentVersion, release.LatestVersion)
-	if opts.check {
+	if !reportHostUpdate(stdout, release) || opts.check {
 		return nil
 	}
 	return installHostUpdate(ctx, config, release, stdin, stdout, stderr, opts.assumeYes)
+}
+
+// reportHostUpdate prints what the check found and says whether it can be
+// installed. A newer release without an installer for this computer cannot.
+func reportHostUpdate(out io.Writer, release appupdate.State) bool {
+	switch release.Phase {
+	case "current":
+		fmt.Fprintf(out, "Cage lite %s 已是当前更新通道的最新版本。\n", release.CurrentVersion)
+		return false
+	case "manual":
+		fmt.Fprintf(out, "Cage lite %s 有新版本 %s。%s\n发布页面：%s\n", release.CurrentVersion, release.LatestVersion, release.Message, catalog.ReleasesPage)
+		return false
+	}
+	fmt.Fprintf(out, "Cage lite %s 可升级到 %s。\n", release.CurrentVersion, release.LatestVersion)
+	return true
 }
 
 func confirmHostUpdate(ctx context.Context, in *os.File, out io.Writer, prompt string, assumeYes bool) error {

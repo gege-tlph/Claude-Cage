@@ -574,7 +574,9 @@ final class CageAppUpdater {
                                 visible["retryable"] = false
                                 visible["retryAt"] = ""
                                 visible["officialUpgrade"] = false
-                            } else if visible["phase"] as? String == "current" {
+                            } else if ["current", "manual"].contains(visible["phase"] as? String ?? "") {
+                                // The backend's own "manual": a newer release it
+                                // cannot install here. Its message says why.
                                 visible["officialUpgrade"] = false
                             } else {
                                 visible["officialUpgrade"] = unsignedSource

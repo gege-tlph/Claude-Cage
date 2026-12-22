@@ -63,9 +63,11 @@ function updateRow(item, own, checking, failure, tr) {
   if (phase === "installing") return { icon: "busy", title: tr("正在安装 {0}", next) };
   if (phase === "ready") return { icon: "selected", title: tr("{0} 已下载", next), action: "install" };
   // Where the system installs updates the phase is always "manual", with a
-  // version only when there is a newer one.
-  if (phase === "manual" && next) return { icon: "info", title: tr("有新版本 {0}", next), action: "releases" };
-  if (!item) return { icon: "idle", title: tr("尚未检查"), action: "check" };
+  // version only when there is a newer one. Its message says why the App does
+  // not install that one itself, or how this one is updated (the Intel test App
+  // and the light client do not check).
+  if (phase === "manual" && next) return { icon: "info", title: tr("有新版本 {0}", next), detail: localizeBackendMessage(own.state.message, tr), action: "releases" };
+  if (!item) return { icon: "idle", title: tr("尚未检查"), detail: phase === "manual" && own.state.message ? localizeBackendMessage(own.state.message, tr) : "", action: "check" };
   if (item.error) {
     const retry = Date.parse(item.retryAt || "");
     return { icon: "fail", title: failure ? tr("更新失败") : localizeBackendMessage(item.error, tr), action: "check", detail: retry ? tr("{0} 后可重试", clockTime(retry)) : "" };
@@ -141,11 +143,13 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
   const version = loading ? tr("正在读取…") : build?.version || tr("未知");
   const channel = build?.version?.includes("-") ? tr("预发行版") : tr("正式版");
   const commit = build?.commit ? <code title={build.commit}>{build.commit.slice(0, 12)}</code> : <span>{loading ? tr("正在读取…") : tr("未记录")}</span>;
+  const checkButton = <ActionButton phase={checking ? "busy" : "idle"} busyLabel={tr("正在检查")} disabled={coolingDown} onClick={check}>
+    {coolingDown ? tr("等待重试") : tr("检查更新")}</ActionButton>;
   const action = row.action === "download" ? <button className="primary" onClick={() => void own.run("install")}>{tr("下载更新")}</button>
     : row.action === "install" ? <button className="primary" onClick={() => void own.run("install")}>{tr("安装并重启")}</button>
-      : row.action === "releases" ? <button onClick={reference("releases")}>{tr("查看新版本")}</button>
-        : row.action === "check" ? <ActionButton phase={checking ? "busy" : "idle"} busyLabel={tr("正在检查")} disabled={coolingDown} onClick={check}>
-          {coolingDown ? tr("等待重试") : tr("检查更新")}</ActionButton>
+      // An installer for this computer may still be published.
+      : row.action === "releases" ? <>{checkButton}<button onClick={reference("releases")}>{tr("查看新版本")}</button></>
+        : row.action === "check" ? checkButton
           : null;
   const detail = row.detail || (item && checkedAt && row.percent == null && row.icon !== "busy" ? tr("检查于 {0}", clockTime(checkedAt)) : "");
   // The sidebar's temporary notice would say the same again over this page

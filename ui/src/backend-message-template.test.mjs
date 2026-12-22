@@ -104,6 +104,22 @@ test("English names the step a Windows update preparation stopped at", () => {
   }
 });
 
+// internal/appupdate skippedMessage, shown after the newer version's number.
+test("English says why a newer release isn't offered here", () => {
+  setMessages(english);
+  try {
+    for (const [zh, en] of [
+      ["这个版本没有 Mac 安装包。", "This version has no Mac installer."],
+      ["这个版本没有 Apple Silicon Mac 安装包。", "This version has no Apple Silicon Mac installer."],
+      ["无法自动更新，原因是这个版本的安装包信息不完整或有误。", "Can't update automatically, this version's installer information is incomplete or wrong."],
+    ]) {
+      assert.equal(localizeBackendMessage(zh, translate), en);
+    }
+  } finally {
+    setMessages({});
+  }
+});
+
 test("an allocation failure lists each account's reason in English", () => {
   setMessages(english);
   try {

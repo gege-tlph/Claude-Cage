@@ -8,6 +8,7 @@ import { activeInterfaceLanguage, useTranslation } from "./interface-language.mj
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { FailureCard } from "./failure-card";
 import { updateFailure, updateFailureLine } from "./update-failure.mjs";
+import { releaseOnlyVersion } from "./app-update-state.mjs";
 
 const activePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 const checkInterval = 6 * 60 * 60 * 1000;
@@ -22,6 +23,8 @@ export function useAppUpdates() {
   const coolingDown = state.phase === "failed" && retryAt > Date.now();
   const current = useRef(state);
   current.current = state;
+  const releaseOnly = useRef("");
+  releaseOnly.current = releaseOnlyVersion(releaseOnly.current, state);
   const requestPending = useRef(false);
   const lastCheck = useRef(0);
   // A newer version downloads by itself and then waits for a click
@@ -118,7 +121,7 @@ export function useAppUpdates() {
     const timer = setTimeout(() => setStartupFailure(""), 20000);
     return () => clearTimeout(timer);
   }, [startupFailure]);
-  return { state, run, available, startupFailure, coolingDown, quiet, installationPrompt, setInstallationPrompt };
+  return { state, run, available, startupFailure, coolingDown, quiet, installationPrompt, setInstallationPrompt, releaseOnly: Boolean(releaseOnly.current) };
 }
 
 export function AppUpdateDialog({ updates, onStatus }) {
@@ -183,12 +186,15 @@ export function AppUpdateDialog({ updates, onStatus }) {
 
 export function AppUpdateButton({ updates }) {
   const tr = useTranslation();
-  const { state, run, available, startupFailure, coolingDown, quiet } = updates;
-  const busy = activePhases.has(state.phase);
-  const failed = state.phase === "failed";
+  const { state, run, available, startupFailure, quiet } = updates;
   // A platform that installs packages itself reports "manual" with the newer
-  // version; the button then opens the release page instead of installing.
-  const manual = state.phase === "manual";
+  // version, as does a release without an installer for this computer; the
+  // button then opens the release page instead of installing, also while that
+  // release is checked again and when such a check fails.
+  const manual = updates.releaseOnly;
+  const coolingDown = updates.coolingDown && !manual;
+  const busy = activePhases.has(state.phase) && !manual;
+  const failed = state.phase === "failed" && !manual;
   const visible = state.latestVersion && ["available", "ready", "failed", "manual", ...activePhases].includes(state.phase);
   const announcedFailure = useRef("");
   const [failure, setFailure] = useState("");
@@ -219,7 +225,7 @@ export function AppUpdateButton({ updates }) {
     : failed ? tr("{0}，点击重试", state.message ? localizeBackendMessage(updateFailureLine(state.message), tr) : tr("更新未完成"))
     : busy ? label
     : ready ? tr("{0} 已下载，点击安装", state.latestVersion)
-    : manual ? tr("新版本 {0} 已发布。{1}点击打开发布页面。", state.latestVersion, state.message ? localizeBackendMessage(state.message, tr) + " " : "")
+    : manual ? tr("新版本 {0} 已发布。{1}点击打开发布页面。", state.latestVersion, state.phase === "manual" && state.message ? localizeBackendMessage(state.message, tr) + " " : "")
     : state.officialUpgrade ? tr("更新至 {0}。当前为本地未签名构建，更新后将切换为官方签名发行版（配置、账户、项目和虚拟机磁盘会保留，本地源码改动不会保留）。", state.latestVersion)
     : tr("更新至 {0}。先下载并验证，安装前会提示你保存工作并手动停止环境。", state.latestVersion);
   // A small plain disc at the end of the account row, a size under the

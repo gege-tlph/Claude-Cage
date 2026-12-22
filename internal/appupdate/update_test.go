@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/catalog"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 func fixtureRelease(v string, pre bool) release {
@@ -147,11 +150,67 @@ func TestPrivateReleaseAndMissingProxyDoNotReportCurrent(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "")
 	t.Setenv("no_proxy", "")
-	if _, err := findRelease(context.Background(), responseClient(`{"message":"Not Found"}`, 404), "0.1.0"); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+	if _, _, err := findRelease(context.Background(), responseClient(`{"message":"Not Found"}`, 404), "0.1.0"); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
 	if code := Run(filepath.Join(t.TempDir(), "config.json"), []string{"check"}, &output); code == 0 || strings.Contains(output.String(), `"phase":"current"`) {
 		t.Fatal(code, output.String())
+	}
+}
+
+// 0.3.4 was published for Windows only, and 0.3.3 on a Mac called itself the
+// latest version. The desktop shells read this line.
+func TestCheckNamesANewerReleaseWithoutAnInstaller(t *testing.T) {
+	platform := map[string]string{"darwin": "Mac", "windows": "Windows", "linux": "Linux"}[runtime.GOOS]
+	if _, err := catalog.Select(nil, "0.3.3", runtime.GOOS, runtime.GOARCH); err != nil {
+		t.Skip(err)
+	}
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "0.3.3"
+	for _, tc := range []struct{ tag, want string }{
+		{"v0.3.4", `{"phase":"manual","currentVersion":"0.3.3","latestVersion":"0.3.4","message":"这个版本没有 ` + platform + ` 安装包。","retryAt":""}`},
+		{"v0.3.3", `{"phase":"current","currentVersion":"0.3.3","message":"已是当前更新通道的最新版本","retryAt":""}`},
+		{"v0.3.2", `{"phase":"current","currentVersion":"0.3.3","message":"已是当前更新通道的最新版本","retryAt":""}`},
+	} {
+		state, selected, err := checkRelease(context.Background(), responseClient(`{"tag_name":"`+tc.tag+`","assets":[]}`, 200))
+		line, _ := json.Marshal(state)
+		if err != nil || selected != nil || string(line) != tc.want {
+			t.Errorf("%s: %s %+v %v", tc.tag, line, selected, err)
+		}
+	}
+	// An earlier release may have an installer for this computer: the list is
+	// asked then, and only then. Without its answer the newest is still news.
+	name := "Cage-0.3.5-" + map[string]string{"darwin/arm64": "macos-arm64.dmg", "darwin/amd64": "macos-amd64.dmg", "windows/amd64": "windows-amd64-setup.exe", "linux/amd64": "linux-amd64.deb"}[runtime.GOOS+"/"+runtime.GOARCH]
+	installable := release{Tag: "v0.3.5", Assets: []asset{{Name: name, URL: "https://github.com/" + repository + "/releases/download/v0.3.5/" + name, Size: 3, Digest: "sha256:" + strings.Repeat("a", 64), State: "uploaded"}}}
+	for _, tc := range []struct {
+		latest       release
+		list         int
+		phase, found string
+		asked        string
+	}{
+		{release{Tag: "v0.3.6"}, 200, "available", "0.3.5", "github.com,api.github.com"},
+		{release{Tag: "v0.3.5"}, 200, "available", "0.3.5", "github.com,api.github.com"},
+		{release{Tag: "v0.3.6"}, 503, "manual", "0.3.6", "github.com,api.github.com"},
+		{installable, 200, "available", "0.3.5", "github.com"},
+		{release{Tag: "v0.3.3"}, 200, "current", "", "github.com"},
+	} {
+		var asked []string
+		client := aboutClient(t, func(r *http.Request) (int, any) {
+			asked = append(asked, r.URL.Host)
+			if r.URL.Host == "github.com" {
+				return 200, tc.latest
+			}
+			return tc.list, []release{{Tag: "v0.3.6"}, installable}
+		})
+		state, _, err := checkRelease(context.Background(), client)
+		if err != nil || state.Phase != tc.phase || state.LatestVersion != tc.found || strings.Join(asked, ",") != tc.asked {
+			t.Errorf("latest %s, list %d: %+v asked %v %v", tc.latest.Tag, tc.list, state, asked, err)
+		}
+	}
+	// The release has an installer, only not one that can be checked.
+	if got := skippedMessage(catalog.Skipped{Version: "0.3.4"}); strings.Contains(got, "没有") || !strings.Contains(got, "安装包信息不完整或有误") {
+		t.Error(got)
 	}
 }

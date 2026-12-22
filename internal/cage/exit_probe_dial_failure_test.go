@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -283,6 +284,29 @@ func TestConnectTimeoutNamesHostTUN(t *testing.T) {
 	withHostTUN(t, "")
 	if f := probeDialFailure(timeout); strings.Contains(f.Reason+f.Next, "TUN") {
 		t.Fatalf("without TUN: %q / %q", f.Reason, f.Next)
+	}
+}
+
+// On a Mac a tunnel is named only when it stops what leaves through the card
+// (managedproxy.HostTUNAdapter). The lookup of the node meets that first.
+func TestMacTunnelIsNamedBeforeAnyConnection(t *testing.T) {
+	for _, failure := range []managedproxy.DialFailure{
+		{Stage: managedproxy.DialStageResolve, Cause: "unavailable"},
+		{Stage: managedproxy.DialStageConnect, Cause: "unreachable"},
+		{Stage: managedproxy.DialStageConnect, Cause: "unreachable", DomainServer: true},
+	} {
+		withHostTUN(t, "")
+		plain := probeDialFailure(failure)
+		withHostTUN(t, "Work VPN")
+		f := probeDialFailure(failure)
+		named := strings.Contains(f.Reason, "，本机网卡「Work VPN」接管了默认路由") && f.Next == "关闭其他代理软件的 TUN 模式或全局 VPN 后重试"
+		if named != (runtime.GOOS == "darwin") || f.Route != plain.Route || strings.Contains(plain.Reason, "接管") {
+			t.Errorf("%+v: %q / %q, without a tunnel %q", failure, f.Reason, f.Next, plain.Reason)
+		}
+	}
+	withHostTUN(t, "Work VPN")
+	if f := probeDialFailure(managedproxy.DialFailure{Stage: managedproxy.DialStageResolve, Cause: "not-found"}); strings.Contains(f.Reason, "Work VPN") {
+		t.Errorf("a name that does not exist was blamed on the tunnel: %q", f.Reason)
 	}
 }
 

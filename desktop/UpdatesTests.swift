@@ -290,7 +290,7 @@ enum UpdatesTests {
             #!/bin/sh
             printf '%s\\n' "$2" >> '\(requestsFile.path)'
             phase="$(cat '\(phaseFile.path)')"
-            if [ "$2" = "download" ]; then
+            if [ "$2" = "download" ] && [ "$phase" != "manual" ]; then
               printf '%s\\n' '{"phase":"failed","message":"download-invoked","retryable":true,"retryAt":""}'
               exit 1
             fi
@@ -324,6 +324,9 @@ enum UpdatesTests {
                 if team == nil && !allowUnsignedUpgrade && backendPhase == "available" {
                     try expect(!seenPhases.contains("available") && !seenPhases.contains("downloading"), "ineligible unsigned macOS build exposed automatic install")
                 }
+                if backendPhase == "manual" {
+                    try expect(seenPhases == ["checking", "manual"], "a release without a Mac installer went through \(seenPhases)")
+                }
                 return finalState
             }
 
@@ -344,7 +347,19 @@ enum UpdatesTests {
             let signedCheck = try exercise("check", backendPhase: "available", team: "WBR2J2NFHN", allowUnsignedUpgrade: true, expectedArg: "check", expectedPhase: "available")
             try expect(signedCheck["officialUpgrade"] as? Bool != true, "signed macOS build must not mark officialUpgrade")
             _ = try exercise("install", backendPhase: "available", team: "WBR2J2NFHN", allowUnsignedUpgrade: true, expectedArg: "download", expectedPhase: "failed")
-            print("PASS: macOS updater unsigned manual fallback, eligible official upgrade, and signed download eligibility")
+
+            // The backend answers "manual" itself, and ends normally, when the
+            // newer release has no installer for this Mac.
+            for (team, eligible) in [(nil, false), (nil, true), ("WBR2J2NFHN", true)] as [(String?, Bool)] {
+                for op in ["check", "install"] {
+                    let downloads = op == "install" && (team != nil || eligible)
+                    let st = try exercise(op, backendPhase: "manual", team: team, allowUnsignedUpgrade: eligible, expectedArg: downloads ? "download" : "check", expectedPhase: "manual")
+                    try expect(st["latestVersion"] as? String == "99.0.0", "release without a Mac installer lost its version")
+                    try expect(st["message"] as? String == "fixture", "the backend's reason was replaced: \(String(describing: st["message"]))")
+                    try expect(st["officialUpgrade"] as? Bool != true, "a release without a Mac installer must not advertise officialUpgrade")
+                }
+            }
+            print("PASS: macOS updater unsigned manual fallback, eligible official upgrade, signed download eligibility, and a newer release without a Mac installer")
         }
 
         if CommandLine.arguments.count == 2 {

@@ -107,7 +107,12 @@ await about({ phase: "manual", currentVersion: "0.2.5", latestVersion: "0.2.6", 
   await region.getByText("有新版本 0.2.6", { exact: true }).waitFor();
   await region.getByRole("button", { name: "查看新版本", exact: true }).waitFor();
 });
-console.log("PASS: a manual update names a newer version only when there is one");
+await about({ phase: "manual", currentVersion: "0.2.5", latestVersion: "0.2.6", message: "这个版本没有 Mac 安装包。" }, known, async (page, region) => {
+  await region.getByText("有新版本 0.2.6", { exact: true }).waitFor();
+  assert.equal(await region.locator(".about-update-row small").innerText(), "这个版本没有 Mac 安装包。");
+  await region.getByRole("button", { name: "查看新版本", exact: true }).waitFor();
+});
+console.log("PASS: a manual update names a newer version only when there is one, and says why it is not installed here");
 
 // The release channel is only named with a version: not while it is read, nor
 // when it is unknown.
